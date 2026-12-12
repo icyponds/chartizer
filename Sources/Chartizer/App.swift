@@ -15,7 +15,12 @@ struct ChartizerApp: App {
             ContentView()
                 .environment(store)
                 .frame(minWidth: 900, minHeight: 560)
-                .onAppear { NSApp.activate(ignoringOtherApps: true) }
+                .overlay(alignment: .bottom) { AgentToastView().environment(store) }
+                .onAppear {
+                    NSApp.activate(ignoringOtherApps: true)
+                    ControlServer.shared.store = store
+                    ControlServer.shared.setEnabled(LocalPrefs.shared.bool("aiControl", default: Defaults.aiControl))
+                }
         }
         .windowToolbarStyle(.unifiedCompact)
         .commands {
@@ -662,6 +667,13 @@ struct DetailView: View {
                     .help("Futures curve: every contract month, vs 1W / 1M / 3M / 1Y ago")
             }
             Color.clear.frame(width: 0, height: 0)
+                .onChange(of: store.panelRequest) { _, r in
+                    // Panels opened by an AI agent (open_panel).
+                    guard let r else { return }
+                    showFinancials = r.name == "financials" && (store.selectedSymbol.map(SymbolMap.hasFinancials) ?? false)
+                    showCurve = r.name == "curve" && store.selectedSymbol.flatMap(CurveSpec.of) != nil
+                    if r.name == "none" { store.showSearch = false }
+                }
                 .sheet(isPresented: $showCurve) {
                     if let s = store.selectedSymbol { FuturesCurveView(symbol: s).dismissOnOutsideClick() }
                 }
@@ -763,6 +775,7 @@ struct SettingsView: View {
     @StateVar private var secContact = LocalPrefs.shared.string(forKey: "secContact") ?? ""
     @StateVar private var flashTicks = LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks)
     @StateVar private var confirmReset = false
+    @StateVar private var aiControl = LocalPrefs.shared.bool("aiControl", default: Defaults.aiControl)
 
     var body: some View {
         @Bindable var store = store
@@ -776,6 +789,9 @@ struct SettingsView: View {
             Toggle("Flash price changes", isOn: $flashTicks)
                 .help("Briefly flash prices green or red when they tick up or down")
                 .onChange(of: flashTicks) { _, v in LocalPrefs.shared.set(v, forKey: "flashTicks") }
+            Toggle("Allow AI control (MCP)", isOn: $aiControl)
+                .help("Lets an AI agent on this Mac (Claude Code, Claude Desktop…) use every Chartizer feature through the chartizer-mcp tool. Local only: a socket in Application Support/Chartizer that only your user can open.")
+                .onChange(of: aiControl) { _, v in LocalPrefs.shared.set(v, forKey: "aiControl"); ControlServer.shared.setEnabled(v) }
             TextField("Email for SEC (earnings dates)", text: $secContact)
                 .onChange(of: secContact) { _, v in LocalPrefs.shared.set(v, forKey: "secContact") }
             Text("Stocks: Yahoo is free and usually within a few seconds of live. Crypto streams live from the first exchange that lists the pair: Coinbase, Kraken, Binance (public data), then OKX; USD markets before USDT. An exchange prefix such as KRAKEN:BTCUSD picks one. Earnings dates come from SEC filings; SEC requires a contact email, which is sent only to SEC. Economic series come from FRED, DVOL from Deribit. The token is stored in your Mac's Keychain.")
@@ -796,6 +812,7 @@ struct SettingsView: View {
             Button("Reset", role: .destructive) {
                 store.resetToDefaults()
                 flashTicks = Defaults.flashTicks; secContact = ""
+                aiControl = Defaults.aiControl; ControlServer.shared.setEnabled(Defaults.aiControl)
             }
         } message: {
             Text("Chart options, indicators, moving averages, timeframe and app preferences go back to their defaults. Watchlists, drawings and saved layouts are kept.")

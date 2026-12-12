@@ -9,6 +9,11 @@ let package = Package(
             name: "Chartizer",
             path: "Sources/Chartizer",
             swiftSettings: [.unsafeFlags(["-Osize"])]
+        ),
+        // MCP bridge for AI agents (see README, "AI control").
+        .executableTarget(
+            name: "chartizer-mcp",
+            path: "Sources/ChartizerMCP"
         )
     ]
 )

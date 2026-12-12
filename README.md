@@ -37,6 +37,29 @@ All free and keyless; quotes may be delayed depending on the exchange.
 
 Chartizer is a personal tool, not financial advice. Respect each source's terms of use.
 
+## AI control (MCP)
+
+Chartizer can be driven by an AI agent such as Claude Code or Claude Desktop through the Model Context Protocol. This is off by default.
+
+1. In Chartizer, open Settings and turn on **Allow AI control (MCP)**. The app then listens on a local socket,
+   `~/Library/Application Support/Chartizer/control.sock`, which only your user can open. Nothing listens on the network.
+2. Register the bridge that `./build.sh` puts inside the app:
+
+   ```bash
+   claude mcp add chartizer -- /Applications/Chartizer.app/Contents/MacOS/chartizer-mcp
+   ```
+
+   Use the path where your copy of `Chartizer.app` lives. For Claude Desktop, add the same command under `mcpServers`.
+
+The agent gets one tool for each feature:
+
+- **Reading:** chart state, bars, quotes, events, financials, futures curves, symbol search, screenshots.
+- **Changing:** symbol, timeframe, chart type and style, scale toggles, indicators and their panes, moving averages,
+  compares, drawings, layouts, watchlists and sections, panels, preferences, reset to defaults.
+
+Every change shows a "Changed by AI agent" note in the window with an Undo button. The agent also has an `undo` tool.
+The tool list comes from the app (`Sources/Chartizer/Control.swift`), so new features only need a command there.
+
 ## Settings and development notes
 
 Every setting has one shipped default, defined in `Sources/Chartizer/Defaults.swift`. Whatever you change is saved on

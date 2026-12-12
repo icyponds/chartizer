@@ -9,6 +9,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp .build/release/Chartizer "$APP/Contents/MacOS/Chartizer"
 strip -x "$APP/Contents/MacOS/Chartizer" || true
+cp .build/release/chartizer-mcp "$APP/Contents/MacOS/chartizer-mcp"
+strip -x "$APP/Contents/MacOS/chartizer-mcp" || true
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

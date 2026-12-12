@@ -21,6 +21,8 @@ enum Defaults {
     static let locked = false, logScale = false, percentScale = false, inverted = false, autoScale = true
     static let extendedHours = true
     static let flashTicks = true
+    /// Local AI control server for the chartizer-mcp bridge (Control.swift). Off until the user turns it on.
+    static let aiControl = false
     /// Watchlist share of the window width until the user drags the divider.
     static let watchlistFraction = 0.24
     static var favoriteIntervals: [Interval] { Interval.defaultFavorites }
@@ -42,7 +44,7 @@ final class LocalPrefs: @unchecked Sendable {
         } else {
             // First run with this file: bring over what earlier versions kept in the app's preferences.
             for k in ["chart.eth", "tf.favorites", "chart.hidden", "watchlist.collapsed", "watchlist.colWidths",
-                      "flashTicks", "secContact", "fin.tab", "curve.overlays"] {
+                      "flashTicks", "aiControl", "secContact", "fin.tab", "curve.overlays"] {
                 if let v = UserDefaults.standard.object(forKey: k) { dict[k] = v }
             }
             if !dict.isEmpty { write() }

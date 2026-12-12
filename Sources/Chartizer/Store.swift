@@ -135,7 +135,7 @@ final class Store {
         set { Keychain.write("tradier", newValue); tokenCache = newValue; Task { await reloadAll() } }
     }
 
-    private var dataProvider: DataProvider {
+    var dataProvider: DataProvider {
         // Crypto -> Coinbase, "AAPL/COST"-style expressions, stocks -> Yahoo (or Tradier when chosen).
         if provider == .tradier, !tradierToken.isEmpty { return RoutedProvider(stocks: TradierProvider(token: tradierToken)) }
         return RoutedProvider(stocks: YahooProvider())
@@ -144,6 +144,10 @@ final class Store {
     // MARK: Chart UI state used by App/ChartView (missing from the v2 Store.swift)
     var searchText = ""
     var showSearch = false
+    /// AI control (Control.swift): undo snapshots, the "Changed by AI agent" toast, and panel open requests.
+    @ObservationIgnored var agentUndo: [AgentSnapshot] = []
+    var agentToast: AgentToast?
+    var panelRequest: PanelRequest?
     var searchForCompare = false
     var activeTool: DrawingTool?
     var locked = false { didSet { scheduleUISave() } }
