@@ -49,3 +49,22 @@ extension View {
     func dismissOnOutsideClick() -> some View { self }
 }
 #endif
+
+/// The one way to close a panel (options, financials, futures curve…): an × in a glass circle at the top left of its
+/// header, where the Mac puts a window's close button. Esc and a click outside close it too (Mac), a swipe down (iOS).
+struct PanelCloseButton: View {
+    @Environment(\.dismiss) private var dismiss
+    var action: (() -> Void)? = nil
+    var body: some View {
+        Button { (action ?? { dismiss() })() } label: {
+            Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).frame(width: 24, height: 24)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .glassCircle()
+        .keyboardShortcut(.cancelAction)
+        .help("Close (Esc)")
+        .accessibilityLabel("Close")
+    }
+}

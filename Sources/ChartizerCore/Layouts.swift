@@ -156,11 +156,11 @@ struct LayoutMenu: View {
             HStack(spacing: 3) {
                 Image(systemName: "rectangle.3.group")
                 if !compact { Text(cur.name).lineLimit(1) }
-                if store.layoutModified { Circle().fill(Color.secondary).frame(width: 5, height: 5).help("Changed since saved") }
+                if store.layoutModified { Circle().fill(Color.secondary).frame(width: 5, height: 5).tip("Changed since saved") }
             }
         }
         .borderlessMenu().fixedSize()
-        .help("Chart layouts: indicators, chart type, timeframe and options")
+        .tip("Chart layouts: indicators, chart type, timeframe and options")
         .sheet(item: $nameEdit) { e in
             SectionNameSheet(title: e.rename == nil ? "Save layout as" : "Rename layout", name: e.name, placeholder: "Layout name") { n in
                 if let id = e.rename { store.renameLayout(id, to: n) } else { store.saveLayoutAs(n) }

@@ -198,11 +198,11 @@ struct FuturesCurveView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
+                PanelCloseButton()
                 Text("\(spec?.name ?? SymbolMap.display(symbol)) futures curve").font(.title3.weight(.semibold))
                     .lineLimit(1).minimumScaleFactor(0.7)
                 Text(spec.map { "\($0.root) · \($0.exchange)" } ?? "").foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
-                Button { dismiss() } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).keyboardShortcut(.cancelAction)
             }
             if let contracts {
                 if contracts.count < 2 {

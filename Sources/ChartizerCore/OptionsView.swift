@@ -7,6 +7,7 @@ struct OptionsView: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     let symbol: String
+    @StateVar private var dragWidth: Double?
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     @StateVar private var page = 0
@@ -32,9 +33,10 @@ struct OptionsView: View {
             }
             #else
             HStack(spacing: 0) {
-                OptionChainView().frame(minWidth: 560, maxWidth: .infinity)
-                Divider()
-                StrategyBuilderView().frame(width: 430)
+                OptionChainView().frame(minWidth: 420, maxWidth: .infinity)
+                StrategyDivider(width: Binding(get: { dragWidth ?? o.strategyWidth }, set: { dragWidth = $0 }),
+                                onEnd: { if let w = dragWidth { o.strategyWidth = w; dragWidth = nil } })
+                StrategyBuilderView().frame(width: dragWidth ?? o.strategyWidth)
             }
             #endif
         }
@@ -46,6 +48,7 @@ struct OptionsView: View {
 
     private func header(_ o: OptionsState) -> some View {
         HStack(spacing: 12) {
+            PanelCloseButton()
             TickerLogo(symbol: symbol)
             Text("\(SymbolMap.display(symbol)) options").font(.title3.weight(.semibold)).lineLimit(1)
             if o.spot > 0 { Text(fmt(o.spot)).font(.title3.monospacedDigit()) }
@@ -59,7 +62,6 @@ struct OptionsView: View {
             Spacer()
             Button { Task { await store.loadOptionChain(symbol: symbol, expiry: o.expiry, force: true) } } label: { Image(systemName: "arrow.clockwise") }
                 .buttonStyle(.borderless).help("Reload the chain")
-            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).glassProminentButton()
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
     }
@@ -70,11 +72,19 @@ struct OptionsView: View {
 struct OptionChainView: View {
     @Environment(Store.self) private var store
     @StateVar private var showColumns = false
-    private let colW: CGFloat = Platform.isPhone ? 52 : 54
+    /// Columns shrink (down to 70 %) so both sides fit the room the chain has; past that it scrolls sideways.
+    @StateVar private var availableWidth: CGFloat = 0
+    @StateVar private var fit: CGFloat = 1
+    private var colW: CGFloat { (Platform.isPhone ? 52 : 54) * fit }
     /// Greeks are short numbers: narrower columns, so all four fit beside the prices.
-    private func w(_ c: OptionColumn) -> CGFloat { [.gamma, .theta, .vega, .rho].contains(c) ? colW - 8 : colW }
+    private func w(_ c: OptionColumn) -> CGFloat { [.gamma, .theta, .vega, .rho].contains(c) ? colW - 8 * fit : colW }
     private func sideW(_ cols: [OptionColumn]) -> CGFloat { cols.map { w($0) + 4 }.reduce(0, +) }
-    private let strikeW: CGFloat = Platform.isPhone ? 64 : 70
+    private var strikeW: CGFloat { (Platform.isPhone ? 64 : 70) * fit }
+    private func fitScale(_ cols: [OptionColumn]) -> CGFloat {
+        guard availableWidth > 0 else { return 1 }
+        let need = cols.map { ([.gamma, .theta, .vega, .rho].contains($0) ? 46.0 : 54.0) + 4 }.reduce(0, +) * 2 + 70
+        return min(1, max(0.7, availableWidth / need))
+    }
 
     var body: some View {
         let o = store.options
@@ -95,6 +105,7 @@ struct OptionChainView: View {
 
     private func expiries(_ o: OptionsState) -> some View {
         HStack(spacing: 8) {
+            ScrollViewReader { strip in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
                     let exps = o.chain?.expiries ?? []
@@ -120,9 +131,17 @@ struct OptionChainView: View {
                             .overlay(Capsule().stroke(sel ? Color.clear : Color.secondary.opacity(0.25)))
                         }
                         .buttonStyle(.plain)
+                        .id(e)
+                        .help("\(OptionDays.label(e)) expiry, \(OptionDays.dte(e)) days")
                     }
                 }
                 .padding(.vertical, 6)
+            }
+            // The chosen expiry is always in view (the panel opens on the one about a month out).
+            .onChange(of: o.chain?.expiry, initial: true) { _, e in
+                guard let e, let hit = o.chain?.expiries.first(where: { Calendar.current.isDate($0, inSameDayAs: e) }) else { return }
+                DispatchQueue.main.async { withAnimation { strip.scrollTo(hit, anchor: .center) } }
+            }
             }
             Divider().frame(height: 22)
             Stepper("±\(o.strikeCount) strikes", value: Binding(get: { o.strikeCount }, set: { o.strikeCount = min(max($0, 3), 60) }), in: 3...60)
@@ -156,18 +175,36 @@ struct OptionChainView: View {
                 .checkboxStyle()
             }
             Divider()
-            Button("Reset to defaults") { o.columns = OptionsState.defaultColumns; o.strikeCount = Defaults.optionStrikes; o.allStrikes = Defaults.optionAllStrikes }
+            Toggle("Only strikes with both a call and a put", isOn: Binding(get: { o.twoSidedOnly }, set: { o.twoSidedOnly = $0 }))
+                .checkboxStyle()
+                .help("Index weeklies list many strikes on one side only; hiding them keeps each row a call and a put")
+            Text("Empty columns (no volume or open interest from the source) are hidden.").font(.caption).foregroundStyle(.secondary)
+            Divider()
+            Button("Reset to defaults") {
+                o.columns = OptionsState.defaultColumns; o.strikeCount = Defaults.optionStrikes; o.allStrikes = Defaults.optionAllStrikes
+                o.twoSidedOnly = Defaults.optionTwoSidedOnly; o.strategyWidth = Defaults.optionStrategyWidth
+            }
         }
         .padding(12)
     }
 
     private func table(_ c: OptionChain, _ o: OptionsState) -> some View {
-        let cols = o.columns
-        let ks = c.strikes
-        let atm = c.atmStrike ?? c.underlying
+        // Columns with nothing in them for this chain (Yahoo has no volume / open interest on many index options) are left out.
+        let cols = o.columns.filter { col in
+            switch col {
+            case .volume: (c.calls + c.puts).contains { $0.volume != nil }
+            case .openInterest: (c.calls + c.puts).contains { $0.openInterest != nil }
+            default: true
+            }
+        }
+        let twoSided = Set(c.calls.map(\.strike)).intersection(c.puts.map(\.strike))
+        // Strikes listed on one side only are hidden unless that would leave almost nothing.
+        let ks = o.twoSidedOnly && twoSided.count >= 5 ? c.strikes.filter { twoSided.contains($0) } : c.strikes
+        let atm = ks.min { abs($0 - (c.atmStrike ?? c.underlying)) < abs($1 - (c.atmStrike ?? c.underlying)) } ?? c.underlying
         let i = ks.firstIndex(of: atm) ?? 0
         let shown = o.allStrikes ? ks : Array(ks[max(i - o.strikeCount, 0)..<min(i + o.strikeCount + 1, ks.count)])
         let firstAbove = shown.firstIndex { $0 >= c.underlying }
+        let scale = fitScale(cols)
         return ScrollView(.horizontal) { VStack(spacing: 0) {
             // Header: CALLS | strike | PUTS
             HStack(spacing: 0) {
@@ -199,11 +236,13 @@ struct OptionChainView: View {
             }
         }
         .frame(minWidth: sideW(cols) * 2 + strikeW) }
-        .font(.system(size: 11).monospacedDigit())
+        .font(.system(size: 11 * min(1, scale + 0.05)).monospacedDigit())
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
+        .onChange(of: scale, initial: true) { _, v in if abs(v - fit) > 0.005 { fit = v } }
     }
 
     private func headerCell(_ col: OptionColumn) -> some View {
-        Text(col.title).frame(width: w(col), alignment: .trailing).padding(.trailing, 4)
+        Text(col.title).lineLimit(1).minimumScaleFactor(0.7).frame(width: w(col), alignment: .trailing).padding(.trailing, 4)
     }
 
     private func spotRow(_ c: OptionChain) -> some View {
@@ -310,6 +349,7 @@ struct StrategyBuilderView: View {
                         }
                     }
                     .fixedSize()
+                    .help("Strategies you saved: load or delete")
                 }
                 legs(o)
                 HStack {
@@ -321,6 +361,7 @@ struct StrategyBuilderView: View {
                         Button("Buy \(Int(o.strategy.multiplier)) shares") { addATM(.underlying, Int(o.strategy.multiplier)) }
                     }
                     .fixedSize()
+                    .help("Add a call, a put or shares to the strategy")
                     Spacer()
                     if !o.strategy.legs.isEmpty {
                         Button("Save…") { saveName = o.strategy.name; saving = true }.glassProminentButton()
@@ -682,5 +723,29 @@ struct PayoffChart: View {
         #if os(macOS)
         if let m = box.monitor { NSEvent.removeMonitor(m); box.monitor = nil }
         #endif
+    }
+}
+
+/// The line between the chain and the strategy builder: drag it to give either more room (Mac).
+struct StrategyDivider: View {
+    @Binding var width: Double
+    var onEnd: () -> Void
+    @StateVar private var start: Double?
+    var body: some View {
+        Divider()
+            .overlay {
+                Color.clear.frame(width: 9).contentShape(Rectangle())
+                    #if os(macOS)
+                    .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+                    #endif
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { g in
+                            let s = start ?? width
+                            if start == nil { start = width }
+                            width = min(max(s - g.translation.width, 320), 760)
+                        }
+                        .onEnded { _ in start = nil; onEnd() })
+            }
+            .help("Drag to resize the chain and the strategy")
     }
 }

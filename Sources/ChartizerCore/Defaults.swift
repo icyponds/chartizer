@@ -34,6 +34,10 @@ enum Defaults {
     static let optionStrikes = 15
     /// The chain shows every listed strike instead of ± optionStrikes around the money.
     static let optionAllStrikes = false
+    /// Options chain: hide strikes listed on one side only (index weeklies list many calls-only / puts-only strikes).
+    static let optionTwoSidedOnly = true
+    /// Options panel (Mac): width of the strategy builder beside the chain.
+    static let optionStrategyWidth: Double = 430
     /// Sync watchlists, layouts, strategies and settings through iCloud Drive (off until turned on in Settings).
     static let iCloudSync = false
     /// Chain columns on a phone, each side.

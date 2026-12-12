@@ -654,6 +654,16 @@ final class OptionsState {
         get { _ = colsVersion; return (LocalPrefs.shared.object(forKey: "options.allStrikes") as? Bool) ?? Defaults.optionAllStrikes }
         set { LocalPrefs.shared.set(newValue, forKey: "options.allStrikes"); colsVersion += 1 }
     }
+    var twoSidedOnly: Bool {
+        get { _ = colsVersion; return (LocalPrefs.shared.object(forKey: "options.twoSided") as? Bool) ?? Defaults.optionTwoSidedOnly }
+        set { LocalPrefs.shared.set(newValue, forKey: "options.twoSided"); colsVersion += 1 }
+    }
+    var strategyWidth: Double {
+        get { _ = colsVersion; return (LocalPrefs.shared.object(forKey: "options.strategyWidth") as? Double) ?? Defaults.optionStrategyWidth }
+        set { LocalPrefs.shared.set(newValue, forKey: "options.strategyWidth"); colsVersion += 1 }
+    }
+    /// Increases with each chain request: an answer that arrives after a newer request is dropped.
+    var requestSeq = 0
     private var colsVersion = 0
     var evaluationDate: Date { Date().addingTimeInterval(daysForward * 86400) }
 
@@ -690,8 +700,10 @@ extension Store {
     func loadOptionChain(symbol: String? = nil, expiry: Date? = nil, force: Bool = false) async {
         let o = options
         guard let sym = symbol ?? selectedSymbol else { return }
+        o.requestSeq += 1
+        let seq = o.requestSeq
         o.loading = true; o.error = nil
-        defer { o.loading = false }
+        defer { if seq == o.requestSeq { o.loading = false } }
         if o.strategy.symbol != sym { o.strategy = OptionStrategy(symbol: sym); o.daysForward = 0; o.ivShift = 0 }
         if case .futures = OptionVenue.of(sym) {
             o.chain = nil
@@ -713,10 +725,13 @@ extension Store {
                 want = target
                 c = try await OptionsProvider.shared.chain(sym, expiry: target, rate: rate, maxAge: force ? 0 : 60)
             }
+            // A newer request (another expiry clicked meanwhile) wins.
+            guard seq == o.requestSeq else { return }
             o.chain = c; o.expiry = c.expiry; o.spotOverride = nil
             o.strategy.model = c.model; o.strategy.multiplier = c.multiplier; o.strategy.rate = c.rate; o.strategy.yield = c.yield
             if let v = c.atmIV { o.defaultIV = v }
         } catch {
+            guard seq == o.requestSeq else { return }
             o.chain = nil; o.error = error.localizedDescription
         }
     }

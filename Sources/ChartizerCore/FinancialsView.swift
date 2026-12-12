@@ -20,12 +20,11 @@ struct FinancialsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
+                PanelCloseButton()
                 TickerLogo(symbol: symbol)
                 Text(data?.name ?? SymbolMap.display(symbol)).font(.title3.weight(.semibold)).lineLimit(1)
                 Text(SymbolMap.display(symbol)).foregroundStyle(.secondary)
                 Spacer()
-                Button { dismiss() } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless).keyboardShortcut(.cancelAction).help("Close (Esc)")
             }
             if let data {
                 let picker = Picker("", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
@@ -54,7 +53,6 @@ struct FinancialsView: View {
                     Image(systemName: "chart.bar.doc.horizontal").font(.system(size: 30)).foregroundStyle(.secondary)
                     Text("No financials available for \(SymbolMap.display(symbol))").font(.headline)
                     Text(error).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Button("Close") { dismiss() }.glassProminentButton().padding(.top, 6)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {

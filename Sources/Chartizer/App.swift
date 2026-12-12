@@ -780,7 +780,7 @@ struct DetailView: View {
         }
         ToolbarItem(placement: .primaryAction) {
             Button { Task { await store.reloadAll() } } label: { Image(systemName: "arrow.clockwise") }
-                .help(store.lastUpdate.map { "Reload · updated \($0.formatted(date: .omitted, time: .standard))" } ?? "Reload")
+                .tip(store.lastUpdate.map { "Reload · updated \($0.formatted(date: .omitted, time: .standard))" } ?? "Reload")
         }
     }
 
@@ -820,7 +820,7 @@ struct DetailView: View {
             if let s = store.selectedSymbol { FinancialsView(symbol: s).dismissOnOutsideClick() }
         }
         .sheet(isPresented: $showOptions) {
-            if let s = store.selectedSymbol { OptionsView(symbol: s).environment(store) }
+            if let s = store.selectedSymbol { OptionsView(symbol: s).environment(store).dismissOnOutsideClick() }
         }
         .background(Color.clear.sheet(isPresented: $showCurve) {
             if let s = store.selectedSymbol { FuturesCurveView(symbol: s).dismissOnOutsideClick() }
@@ -895,17 +895,17 @@ struct DetailView: View {
                 Button { showFinancials = true } label: { barLabel("Financials", "chart.bar.doc.horizontal", level) }
                     .buttonStyle(.borderless).fixedSize()
                     .keyboardShortcut(live ? KeyboardShortcut("e", modifiers: [.command]) : nil)
-                    .help("Earnings, revenue, P/E (⌘E)")
+                    .tip("Earnings, revenue, P/E (⌘E)")
                     .disabled(!(store.selectedSymbol.map(SymbolMap.hasFinancials) ?? false))
                 Button { showOptions = true } label: { barLabel("Options", "list.number", level) }
                     .buttonStyle(.borderless).fixedSize()
                     .keyboardShortcut(live ? KeyboardShortcut("o", modifiers: [.command]) : nil)
-                    .help("Options chain and strategy builder (⌘O)")
+                    .tip("Options chain and strategy builder (⌘O)")
                     .disabled(store.selectedSymbol.map { OptionVenue.of($0) == .none } ?? true)
                 if store.selectedSymbol.flatMap(CurveSpec.of) != nil {
                     Button { showCurve = true } label: { barLabel("Curve", "chart.line.uptrend.xyaxis", level) }
                         .buttonStyle(.borderless).fixedSize()
-                        .help("Futures curve: every contract month, vs 1W / 1M / 3M / 1Y ago")
+                        .tip("Futures curve: every contract month, vs 1W / 1M / 3M / 1Y ago")
                 }
         }
         .padding(.horizontal, 4)
@@ -936,10 +936,10 @@ struct DetailView: View {
                     Text(SymbolMap.display(store.selectedSymbol ?? "Search")).fontWeight(.semibold)
                     if let sel = store.selectedSymbol { DelayBadge(symbol: sel) }
                 }
-            }.buttonStyle(.borderless).help("Symbol search (or just start typing)").fixedSize()
+            }.buttonStyle(.borderless).tip("Symbol search (or just start typing)").fixedSize()
             Button { store.searchForCompare = true; store.searchText = ""; store.showSearch = true } label: {
                 Image(systemName: "plus.circle")
-            }.buttonStyle(.borderless).help("Compare or add symbol")
+            }.buttonStyle(.borderless).tip("Compare or add symbol")
         }
     }
 
@@ -955,9 +955,10 @@ struct DetailView: View {
                         .selectedChip(store.interval == iv)
                 }
                 .buttonStyle(.borderless).fixedSize()
+                .tip("\(iv.longName.prefix(1).uppercased() + iv.longName.dropFirst()) chart")
             }
             let chevron = Button { showTimeframes.toggle() } label: { Image(systemName: "chevron.down").padding(.horizontal, 3) }
-                .buttonStyle(.borderless).help("All timeframes (star one to pin it to the bar)")
+                .buttonStyle(.borderless).tip("All timeframes (star one to pin it to the bar)")
             if live {
                 chevron.popover(isPresented: $showTimeframes, arrowEdge: .bottom) {
                     TimeframePicker(onPick: { showTimeframes = false }).environment(store)
@@ -971,13 +972,13 @@ struct DetailView: View {
             if let i = store.windowIndex(windowID) { store.chartWindows[i].showWatchlist.toggle(); store.scheduleGridSave() }
         } label: { Image(systemName: "sidebar.right") }
             .buttonStyle(.borderless).fixedSize()
-            .help("Show or hide the watchlist in this window")
+            .tip("Show or hide the watchlist in this window")
     }
 
     @ViewBuilder private func indicatorsButton(_ level: Int, live: Bool) -> some View {
         let b = Button { showIndicators.toggle() } label: { barLabel("Indicators", "function", level) }
             .buttonStyle(.borderless).fixedSize()
-            .help("Indicator library (⌘/)")
+            .tip("Indicator library (⌘/)")
         if live {
             b.keyboardShortcut("/", modifiers: [.command])
                 .popover(isPresented: $showIndicators) {
@@ -1001,7 +1002,7 @@ struct DetailView: View {
             }
         } label: { Image(systemName: "chevron.right.2") }
             .borderlessMenu().menuIndicator(.hidden).fixedSize()
-            .help("More: charts in this window, watchlist")
+            .tip("More: charts in this window, watchlist")
     }
 
     /// Floating over the chart's bottom edge: the data source or an error on the left; the scale buttons
@@ -1213,6 +1214,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Debug hook for test copies: CHARTIZER_HIDDEN=1 runs without a Dock icon, never comes to the front, and
         // keeps every window below the desktop picture, where nobody sees or clicks it. Window captures
         // (`screencapture -l`, which needs the window on a screen) and the MCP screenshot still work.
+        // A toolbar item that holds several controls gets the first control's tooltip for all of them; each control
+        // carries its own (`tip`), so the item's is cleared. CHARTIZER_DUMP_TOOLBAR=1 prints what's left.
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                // Only items wide enough to hold a group of controls (a single button keeps its own tooltip).
+                for w in NSApp.windows { for item in w.toolbar?.items ?? [] where item.toolTip != nil && (item.view?.frame.width ?? 0) > 120 {
+                    if ProcessInfo.processInfo.environment["CHARTIZER_DUMP_TOOLBAR"] == "1" {
+                        FileHandle.standardError.write("toolbar item \(item.itemIdentifier.rawValue) tooltip: \(item.toolTip!)\n".data(using: .utf8)!)
+                    }
+                    item.toolTip = nil
+                } }
+            }
+        }
         if ProcessInfo.processInfo.environment["CHARTIZER_HIDDEN"] == "1" {
             NSApp.setActivationPolicy(.accessory)
             let below = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)

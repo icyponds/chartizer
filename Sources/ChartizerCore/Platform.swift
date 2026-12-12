@@ -148,6 +148,15 @@ extension View {
         }
     }
 
+    /// A small round glass button background (close buttons).
+    @ViewBuilder func glassCircle() -> some View {
+        if #available(macOS 26, iOS 26, *) {
+            self.glassEffect(Glass.regular.interactive(true), in: Circle())
+        } else {
+            self.background(.regularMaterial, in: Circle())
+        }
+    }
+
     /// A glass rounded panel (floating controls, sidebars, search).
     @ViewBuilder func glassPanel(cornerRadius: CGFloat = 12, interactive: Bool = false) -> some View {
         if #available(macOS 26, iOS 26, *) {
@@ -205,3 +214,26 @@ extension EnvironmentValues {
     /// Legends that would sit beside them move right; the others stay where they are.
     @Entry var legendClearance: CGRect = .zero
 }
+
+// MARK: - Tooltips
+
+extension View {
+    /// A tooltip that works everywhere, toolbar included: in a Mac toolbar item SwiftUI's `.help` shows the first
+    /// tooltip of the whole item on every control in it, so this also puts an AppKit tooltip on the control's own area.
+    func tip(_ text: String) -> some View {
+        #if os(macOS)
+        self.help(text).overlay(TooltipArea(text: text).allowsHitTesting(false))
+        #else
+        self.help(text)
+        #endif
+    }
+}
+
+#if os(macOS)
+private struct TooltipArea: NSViewRepresentable {
+    let text: String
+    final class V: NSView { override func hitTest(_ point: NSPoint) -> NSView? { nil } }
+    func makeNSView(context: Context) -> V { let v = V(); v.toolTip = text; return v }
+    func updateNSView(_ v: V, context: Context) { if v.toolTip != text { v.toolTip = text } }
+}
+#endif

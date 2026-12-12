@@ -106,13 +106,13 @@ struct ChartTypeMenu: View {
             }
             .borderlessMenu().menuIndicator(.hidden).fixedSize()
             .opacity(forcedLine ? 0.45 : 1)
-            .help("Chart type: \(store.chartStyle.type.rawValue)")
+            .tip("Chart type: \(store.chartStyle.type.rawValue)")
             if forcedLine {
                 Text("Line (close-only data)").font(.caption2).foregroundStyle(.secondary).fixedSize()
-                    .help("This series only has closing prices, so it's drawn as a line. Your chart type is unchanged.")
+                    .tip("This series only has closing prices, so it's drawn as a line. Your chart type is unchanged.")
             }
             Button { showStyle.toggle() } label: { Image(systemName: "slider.horizontal.3") }
-                .buttonStyle(.borderless).help("Chart style settings")
+                .buttonStyle(.borderless).tip("Chart style settings")
                 .popover(isPresented: $showStyle, arrowEdge: .bottom) { ChartStyleSettings().environment(store) }
         }
     }
