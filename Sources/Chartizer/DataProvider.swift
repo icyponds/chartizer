@@ -465,8 +465,9 @@ struct RoutedProvider: DataProvider {
     let stocks: DataProvider
     let crypto = MultiCryptoProvider()
 
-    private enum Source { case crypto, cnbc, fred, dvol, none, yahoo }
+    private enum Source { case crypto, cnbc, fred, dvol, cap, none, yahoo }
     private func source(_ s: String) -> Source {
+        if CapSeries.of(s) != nil { return .cap }
         if SymbolMap.cryptoProduct(s) != nil { return .crypto }
         if SymbolMap.cnbcSymbol(s) != nil { return .cnbc }
         if SymbolMap.fredSeries(s) != nil { return .fred }
@@ -485,6 +486,7 @@ struct RoutedProvider: DataProvider {
             return try await stocks.bars(symbol: symbol, interval: interval)
         case .fred: return try await FREDProvider.shared.bars(symbol: symbol, interval: interval)
         case .dvol: return try await DeribitDVOLProvider().bars(symbol: symbol, interval: interval)
+        case .cap: return try await CryptoCapProvider.shared.bars(CapSeries.of(symbol)!, interval: interval)
         case .none: throw DataError.badResponse("No free data source for \(SymbolMap.display(symbol)) yet")
         case .yahoo:
             if WTIRoll.applies(symbol), !interval.isIntraday {
@@ -509,9 +511,14 @@ struct RoutedProvider: DataProvider {
         async let fq = (try? await FREDProvider.shared.quotes(symbols: by[.fred] ?? [])) ?? [:]
         async let bq = (try? await CNBCProvider.shared.quotes(symbols: by[.cnbc] ?? [])) ?? [:]
         async let dq = (try? await DeribitDVOLProvider().quotes(symbols: by[.dvol] ?? [])) ?? [:]
+        async let kq: [String: Quote] = {
+            var o: [String: Quote] = [:]
+            for s in by[.cap] ?? [] { if let c = CapSeries.of(s), let q = try? await CryptoCapProvider.shared.quote(c) { o[s] = q } }
+            return o
+        }()
         async let sq = (by[.yahoo] ?? []).isEmpty ? [:] : stocks.quotes(symbols: by[.yahoo]!)
         var out = try await sq
-        for part in await [cq, fq, dq, bq] { out.merge(part) { a, _ in a } }
+        for part in await [cq, fq, dq, bq, kq] { out.merge(part) { a, _ in a } }
         return out
     }
 

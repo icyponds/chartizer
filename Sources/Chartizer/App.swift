@@ -500,8 +500,8 @@ struct SearchPanel: View {
                         DelayBadge(symbol: h.symbol)
                     }.frame(width: 120, alignment: .leading)
                     Text(h.name).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(h.exchange).foregroundStyle(.secondary).font(.caption).lineLimit(1)
-                        .frame(width: 90, alignment: .leading)
+                    Text(h.exchange).foregroundStyle(.secondary).font(.caption).lineLimit(1).truncationMode(.tail)
+                        .frame(width: 130, alignment: .leading)
                     Group {
                         if !h.kind.isEmpty {
                             Text(h.kind).font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
@@ -524,7 +524,7 @@ struct SearchPanel: View {
             }
         }
         .padding(16)
-        .frame(width: 560)
+        .frame(width: 620)
         .onAppear { focused = true }
         .task(id: store.searchText) {
             try? await Task.sleep(for: .milliseconds(150))
@@ -893,7 +893,7 @@ struct TopQuote: View {
             if let q = cell.quote {
                 Text(fmt(q.price)).monospacedDigit().fontWeight(.semibold).tickFlash(cell.flash)
                 if showChange {
-                    Text(String(format: "%+.2f (%+.2f%%)", q.change, q.changePercent)).monospacedDigit()
+                    Text(fmtChange(q.change, price: q.price) + String(format: " (%+.2f%%)", q.changePercent)).monospacedDigit()
                         .foregroundStyle(q.change >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
                 }
                 if showExt, let e = q.ext, let l = q.extLabel, let p = q.extChangePercent {

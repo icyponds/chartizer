@@ -536,9 +536,73 @@ struct SearchHit: Identifiable, Hashable {
     var id: String { symbol }
 }
 
+/// Where a symbol trades, as a short name with a country flag ("🇯🇵 Tokyo", "🇺🇸 NASDAQ").
+/// `code` is Yahoo's exchange code when known; otherwise it's worked out from the symbol.
+enum ExchangeName {
+    private static let byCode: [String: (String, String)] = [
+        "NMS": ("🇺🇸", "NASDAQ"), "NGM": ("🇺🇸", "NASDAQ"), "NCM": ("🇺🇸", "NASDAQ"), "NAS": ("🇺🇸", "NASDAQ"),
+        "NYQ": ("🇺🇸", "NYSE"), "PCX": ("🇺🇸", "NYSE Arca"), "ASE": ("🇺🇸", "NYSE American"), "BTS": ("🇺🇸", "Cboe BZX"),
+        "PNK": ("🇺🇸", "OTC"), "OQB": ("🇺🇸", "OTC"), "OQX": ("🇺🇸", "OTC"),
+        "JPX": ("🇯🇵", "Tokyo"), "TYO": ("🇯🇵", "Tokyo"), "OSA": ("🇯🇵", "Osaka"),
+        "TAI": ("🇹🇼", "Taiwan"), "TWO": ("🇹🇼", "Taipei Exchange"),
+        "KSC": ("🇰🇷", "Korea"), "KOE": ("🇰🇷", "KOSDAQ"),
+        "HKG": ("🇭🇰", "Hong Kong"), "SHH": ("🇨🇳", "Shanghai"), "SHZ": ("🇨🇳", "Shenzhen"),
+        "LSE": ("🇬🇧", "London"), "IOB": ("🇬🇧", "London IOB"),
+        "GER": ("🇩🇪", "Xetra"), "FRA": ("🇩🇪", "Frankfurt"), "XETRA": ("🇩🇪", "Xetra"), "STU": ("🇩🇪", "Stuttgart"),
+        "PAR": ("🇫🇷", "Euronext Paris"), "AMS": ("🇳🇱", "Euronext Amsterdam"), "BRU": ("🇧🇪", "Euronext Brussels"),
+        "MIL": ("🇮🇹", "Milan"), "MCE": ("🇪🇸", "Madrid"), "EBS": ("🇨🇭", "SIX Swiss"), "STO": ("🇸🇪", "Stockholm"),
+        "CPH": ("🇩🇰", "Copenhagen"), "OSL": ("🇳🇴", "Oslo"), "HEL": ("🇫🇮", "Helsinki"),
+        "TOR": ("🇨🇦", "Toronto"), "VAN": ("🇨🇦", "TSX Venture"), "CNQ": ("🇨🇦", "CSE"),
+        "ASX": ("🇦🇺", "ASX"), "NZE": ("🇳🇿", "NZX"), "NSI": ("🇮🇳", "India NSE"), "BSE": ("🇮🇳", "India BSE"),
+        "SES": ("🇸🇬", "Singapore"), "SAO": ("🇧🇷", "B3 São Paulo"), "MEX": ("🇲🇽", "Mexico"), "JNB": ("🇿🇦", "Johannesburg"),
+        "TLV": ("🇮🇱", "Tel Aviv"), "SAU": ("🇸🇦", "Saudi"),
+        "CME": ("🇺🇸", "CME"), "NYM": ("🇺🇸", "NYMEX"), "CMX": ("🇺🇸", "COMEX"), "CBT": ("🇺🇸", "CBOT"),
+        "NYB": ("🇺🇸", "ICE US"), "ICE": ("🇺🇸", "ICE"), "CBO": ("🇺🇸", "Cboe"), "CCY": ("🌐", "FX"), "CCC": ("🌐", "Crypto"),
+        "SNP": ("🇺🇸", "S&P"), "DJI": ("🇺🇸", "Dow Jones"), "WCB": ("🇺🇸", "Cboe"), "NIM": ("🇺🇸", "NASDAQ"),
+    ]
+    private static let bySuffix: [String: (String, String)] = [
+        "T": ("🇯🇵", "Tokyo"), "TW": ("🇹🇼", "Taiwan"), "TWO": ("🇹🇼", "Taipei Exchange"), "KS": ("🇰🇷", "Korea"),
+        "KQ": ("🇰🇷", "KOSDAQ"), "HK": ("🇭🇰", "Hong Kong"), "SS": ("🇨🇳", "Shanghai"), "SZ": ("🇨🇳", "Shenzhen"),
+        "L": ("🇬🇧", "London"), "DE": ("🇩🇪", "Xetra"), "F": ("🇩🇪", "Frankfurt"), "PA": ("🇫🇷", "Euronext Paris"),
+        "AS": ("🇳🇱", "Euronext Amsterdam"), "MI": ("🇮🇹", "Milan"), "MC": ("🇪🇸", "Madrid"), "SW": ("🇨🇭", "SIX Swiss"),
+        "TO": ("🇨🇦", "Toronto"), "V": ("🇨🇦", "TSX Venture"), "AX": ("🇦🇺", "ASX"), "NS": ("🇮🇳", "India NSE"),
+        "BO": ("🇮🇳", "India BSE"), "SI": ("🇸🇬", "Singapore"), "SA": ("🇧🇷", "B3 São Paulo"), "ST": ("🇸🇪", "Stockholm"),
+        "CO": ("🇩🇰", "Copenhagen"), "OL": ("🇳🇴", "Oslo"), "HE": ("🇫🇮", "Helsinki"), "TA": ("🇮🇱", "Tel Aviv"),
+    ]
+
+    static func of(_ symbol: String, code: String? = nil, display: String? = nil) -> String {
+        func fmt(_ p: (String, String)) -> String { p.0 + " " + p.1 }
+        if let c = code?.uppercased(), let p = byCode[c] {
+            if c == "CCC" || c == "CCY" { return fmt((p.0, display ?? p.1)) }
+            return fmt(p)
+        }
+        if CapSeries.of(symbol) != nil { return "🌐 CoinMarketCap" }
+        if let (exch, _, _) = SymbolMap.cryptoParts(symbol) {
+            return "🌐 " + (exch.isEmpty ? "Crypto" : exch.capitalized.replacingOccurrences(of: "Okx", with: "OKX"))
+        }
+        if SymbolMap.dvolCurrency(symbol) != nil { return "🌐 Deribit" }
+        if SymbolMap.fredSeries(symbol) != nil { return "🇺🇸 FRED" }
+        if SymbolMap.cnbcSymbol(symbol) != nil { return "🌐 Bonds (CNBC)" }
+        let y = SymbolMap.yahoo(symbol)
+        if y.hasSuffix("=F") || symbol.hasSuffix("!") { return "🇺🇸 Futures" + (display.map { " · \($0)" } ?? "") }
+        if y.hasSuffix("=X") { return "🌐 FX" }
+        if let dot = y.lastIndex(of: "."), let p = bySuffix[String(y[y.index(after: dot)...])] { return fmt(p) }
+        if let d = display, !d.isEmpty { return d }
+        return y.hasPrefix("^") ? "Index" : ""
+    }
+}
+
 /// Common instruments, matched by symbol, name or keywords ("crude", "2 year", "euro").
 private let builtIn: [(String, String, String, String)] = [   // symbol, name, kind, extra keywords
     ("CL1!", "Crude Oil WTI Futures", "futures", "crude oil wti usoil"),
+    ("CRYPTOCAP:TOTAL", "Crypto total market cap", "index", "crypto total market cap"),
+    ("CRYPTOCAP:TOTAL2", "Crypto market cap excluding BTC", "index", "crypto total2 altcoins market cap"),
+    ("CRYPTOCAP:TOTAL3", "Crypto market cap excluding BTC and ETH", "index", "crypto total3 altcoins market cap"),
+    ("CRYPTOCAP:OTHERS", "Crypto market cap excluding the top 10", "index", "crypto others market cap"),
+    ("CRYPTOCAP:BTC.D", "Bitcoin dominance, %", "index", "bitcoin btc dominance"),
+    ("CRYPTOCAP:ETH.D", "Ether dominance, %", "index", "ether eth dominance"),
+    ("CRYPTOCAP:USDT.D", "Tether dominance, %", "index", "tether usdt dominance stablecoin"),
+    ("CRYPTOCAP:USDT + CRYPTOCAP:USDC", "USDT + USDC market cap", "index", "stablecoin usdt usdc market cap"),
     ("UKOIL", "Brent Crude Oil", "futures", "brent crude oil"),
     ("NG1!", "Natural Gas Futures", "futures", "natural gas natgas"),
     ("RB1!", "RBOB Gasoline Futures", "futures", "gasoline rbob"),
@@ -604,7 +668,7 @@ func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [Searc
     for (sym, name, kind, words) in builtIn {
         let disp = SymbolMap.display(sym).lowercased()
         if disp.hasPrefix(lq) || sym.lowercased().hasPrefix(lq) || (lq.count >= 2 && (name.lowercased().contains(lq) || words.contains(lq))) {
-            add(SearchHit(symbol: sym, name: name, exchange: "", kind: kind))
+            add(SearchHit(symbol: sym, name: name, exchange: ExchangeName.of(sym), kind: kind))
         }
     }
     // 2. Continuous futures typed as root + 1!/2! (CL1!, 6E1!, BTC1!).
@@ -617,18 +681,18 @@ func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [Searc
                let res = ((o["chart"] as? [String: Any])?["result"] as? [[String: Any]])?.first {
                 let meta = res["meta"] as? [String: Any]
                 out.insert(SearchHit(symbol: uq, name: (meta?["shortName"] as? String) ?? "\(uq.dropLast(2)) continuous futures",
-                                     exchange: (meta?["exchangeName"] as? String) ?? "", kind: "futures"), at: 0)
+                                     exchange: ExchangeName.of(uq, code: meta?["exchangeName"] as? String), kind: "futures"), at: 0)
             }
         }
     }
     // 3. Symbols already in the watchlists.
     for s in watchlistSymbols where !s.hasPrefix("###") && SymbolMap.display(s).lowercased().hasPrefix(lq) {
-        add(SearchHit(symbol: s, name: "In your watchlists", exchange: "", kind: instrumentKind(s)))
+        add(SearchHit(symbol: s, name: CapSeries.of(s)?.name ?? "In your watchlists", exchange: ExchangeName.of(s), kind: instrumentKind(s)))
     }
     // 3b. Crypto: every exchange that lists the coin, best first (Coinbase, Kraken, Binance, OKX).
     for p in CryptoDirectory.shared.search(raw) {
         add(SearchHit(symbol: "\(p.venue.rawValue):\(p.base)\(p.quote)", name: "\(p.base) / \(p.quote == "USD" ? "US Dollar" : p.quote)",
-                      exchange: p.venue.title, kind: "crypto"))
+                      exchange: "🌐 " + p.venue.title, kind: "crypto"))
     }
     // 4. Yahoo search: every instrument type.
     guard Expr.parse(raw) == nil, var c = URLComponents(string: "https://query2.finance.yahoo.com/v1/finance/search") else { return out }
@@ -642,6 +706,7 @@ func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [Searc
     for q in quotes {
         guard let s = q["symbol"] as? String else { continue }
         let type = (q["quoteType"] as? String) ?? ""
+        if type == "OPTION" { continue }   // option contracts can't be charted here
         var sym = s, kind = ""
         switch type {
         case "CRYPTOCURRENCY": sym = "COINBASE:" + s.replacingOccurrences(of: "-", with: ""); kind = "crypto"
@@ -654,7 +719,7 @@ func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [Searc
         default: kind = type.lowercased()
         }
         add(SearchHit(symbol: sym, name: (q["shortname"] as? String) ?? (q["longname"] as? String) ?? "",
-                      exchange: (q["exchDisp"] as? String) ?? "", kind: kind))
+                      exchange: ExchangeName.of(s, code: q["exchange"] as? String, display: q["exchDisp"] as? String), kind: kind))
     }
     return out
 }

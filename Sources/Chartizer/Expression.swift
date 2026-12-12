@@ -38,6 +38,8 @@ indirect enum Expr {
         var p = Parser(Array(text.uppercased()))
         guard let e = p.expr(), p.atEnd else { return nil }
         if case .sym = e { return nil }
+        // A bare number ("2330", "7203") is a ticker being typed, not a formula: formulas need at least one symbol.
+        if e.symbols.isEmpty { return nil }
         return e
     }
 

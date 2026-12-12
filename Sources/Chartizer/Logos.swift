@@ -42,10 +42,11 @@ enum LogoResolver {
             return .symbol("waveform.path.ecg", Color(hex: "#7E57C2"))
         }
         // Crypto
-        if exch == "CRYPTOCAP" {
-            let base = sym.split(separator: ".").first.map(String.init) ?? sym
-            if base == "TOTAL" { return .symbol("bitcoinsign.circle.fill", Color(hex: "#F7931A")) }
-            return coin(base)
+        if let c = CapSeries.of(u) {
+            switch c {
+            case .total, .total2, .total3, .others, .othersD: return .symbol("globe", Color(hex: "#2962FF"))
+            default: return coin(String(c.rawValue.split(separator: ".")[0]))
+            }
         }
         if let p = SymbolMap.cryptoProduct(u), let base = p.split(separator: "-").first { return coin(String(base)) }
 

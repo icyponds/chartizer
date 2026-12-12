@@ -16,6 +16,12 @@ enum FeedDelay: Equatable {
     static func of(_ raw: String) -> FeedDelay? {
         if Expr.parse(raw) != nil || SymbolMap.cryptoProduct(raw) != nil || SymbolMap.dvolCurrency(raw) != nil { return nil }
         if SymbolMap.fredSeries(raw) != nil { return .endOfDay(source: "FRED") }
+        if let c = CapSeries.of(raw) {
+            switch c {
+            case .usdt, .usdc, .usdtD, .usdcD, .others, .othersD: return .delayed(minutes: 1, source: "CoinGecko / DefiLlama")
+            default: return .delayed(minutes: 5, source: "CoinMarketCap")
+            }
+        }
         if SymbolMap.cnbcSymbol(raw) != nil { return nil }
         let y = SymbolMap.yahoo(raw)
         if y.hasSuffix("=F") || raw.hasSuffix("!") {

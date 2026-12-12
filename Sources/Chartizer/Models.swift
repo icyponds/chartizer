@@ -279,7 +279,7 @@ enum SymbolMap {
     static let cryptoQuotes = ["USD", "USDT", "USDC", "EUR", "BTC"]
 
     static let cryptoExchanges: Set<String> = ["COINBASE", "BINANCE", "BINANCEUS", "KRAKEN", "BITSTAMP", "GEMINI", "CRYPTO", "BITFINEX",
-                                               "CRYPTOCAP", "OKX", "BYBIT", "KUCOIN", "MEXC", "GATEIO", "BITGET", "HTX", "CRYPTOCOM"]
+                                               "OKX", "BYBIT", "KUCOIN", "MEXC", "GATEIO", "BITGET", "HTX", "CRYPTOCOM"]
 
     /// Exchange prefix, base and quote of a crypto symbol ("KRAKEN:KASUSD" -> KRAKEN, KAS, USD; "BTC-USD" -> "", BTC, USD).
     static func cryptoParts(_ raw: String) -> (String, String, String)? {
@@ -385,7 +385,7 @@ enum SymbolMap {
     /// Symbols with no free data source yet (computed crypto market caps, China 10Y).
     static func unsupported(_ raw: String) -> Bool {
         let u = raw.uppercased()
-        return u.hasPrefix("CRYPTOCAP:")
+        return u.hasPrefix("CRYPTOCAP:") && CapSeries.of(u) == nil
     }
 
     /// Short name for display.

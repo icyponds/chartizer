@@ -1069,7 +1069,7 @@ struct ChartView: View {
                     Text("H").foregroundStyle(.secondary) + Text(fmt(b.high))
                     Text("L").foregroundStyle(.secondary) + Text(fmt(b.low))
                     Text("C").foregroundStyle(.secondary) + Text(fmt(b.close))
-                    Text(String(format: "%+.2f (%+.2f%%)", chg, chgPct)).foregroundColor(chg >= 0 ? upColor : downColor)
+                    Text(fmtChange(chg, price: b.close) + String(format: " (%+.2f%%)", chgPct)).foregroundColor(chg >= 0 ? upColor : downColor)
                     if closeOnly { Text("close only").font(.system(size: 10)).foregroundStyle(.secondary) }
                 }
                 .allowsHitTesting(false)
@@ -1173,8 +1173,19 @@ func niceStep(_ raw: Double) -> Double {
 func fmt(_ v: Double) -> String {
     // Below 1, keep about 4 significant digits (0.02384, 0.00001234), like a typical tick size.
     let a = abs(v)
+    // Market caps and other huge values: 1.726T, 312.4B.
+    if a >= 1e9, a.isFinite {
+        let (div, unit) = a >= 1e12 ? (1e12, "T") : (1e9, "B")
+        return (v < 0 ? "-" : "") + String(format: a / div >= 100 ? "%.1f%@" : "%.3f%@", a / div, unit)
+    }
     let d = a >= 1 || a == 0 || !a.isFinite ? 2 : min(10, max(4, 3 - Int(floor(log10(a)))))
     return v.formatted(.number.precision(.fractionLength(d)))
+}
+
+/// Signed change, compact (−423.1M) when the price itself is in the billions.
+func fmtChange(_ c: Double, price: Double) -> String {
+    let s = c >= 0 ? "+" : "-"
+    return abs(price) >= 1e9 ? s + compact(abs(c)) : String(format: "%+.2f", c)
 }
 
 func pct(_ v: Double) -> String { String(format: "%+.2f%%", v) }
