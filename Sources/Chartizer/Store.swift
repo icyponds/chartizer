@@ -128,7 +128,14 @@ final class Store {
         UserDefaults.standard.set(favoriteIntervals.map(\.rawValue), forKey: "tf.favorites")
     }
     var drawings: [String: [Drawing]] = [:]   // by symbol
-    var compareSymbols: [String] = [] { didSet { if oldValue != compareSymbols { Task { await loadCompares() } } } }
+    var compareSymbols: [String] = [] {
+        didSet {
+            guard oldValue != compareSymbols else { return }
+            // Back to the $ axis once the last compare is removed (comparing switched it to %).
+            if compareSymbols.isEmpty, !oldValue.isEmpty { percentScale = false }
+            Task { await loadCompares() }
+        }
+    }
     var compareBars: [String: [Bar]] = [:]
 
     func addCompare(_ raw: String) {
@@ -244,6 +251,13 @@ final class Store {
     }
 
     // MARK: Watchlist UI state (saved in UserDefaults)
+
+    /// Hidden chart legend items (averages, volume, compares), saved in UserDefaults "chart.hidden".
+    var hiddenSeries: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "chart.hidden") ?? [])
+    func toggleHidden(_ key: String) {
+        if hiddenSeries.contains(key) { hiddenSeries.remove(key) } else { hiddenSeries.insert(key) }
+        UserDefaults.standard.set(Array(hiddenSeries), forKey: "chart.hidden")
+    }
 
     /// Collapsed sections, keyed "<list id>|<section name>".
     var collapsedSections: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "watchlist.collapsed") ?? [])

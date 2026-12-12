@@ -63,6 +63,11 @@ struct ChartView: View {
     var onDeleteDrawing: (UUID) -> Void = { _ in }
     var onToolFinished: () -> Void = {}
     var onSetAutoScale: (Bool) -> Void = { _ in }
+    /// Hidden legend items: "ma" (all averages), "ma:<id>", "volume", "cmp:<symbol>".
+    var hidden: Set<String> = []
+    var onToggleHidden: (String) -> Void = { _ in }
+    var onRemoveCompare: (String) -> Void = { _ in }
+    var onRemoveAllCompares: () -> Void = {}
 
     @StateVar private var visibleCount: Double = 150
     @StateVar private var rightOffset: Double = 0          // bars hidden past the right edge
@@ -79,6 +84,11 @@ struct ChartView: View {
     @StateVar private var selected: UUID?
     @StateVar private var ref = ChartRef()
     @StateVar private var fin: Financials?
+    @StateVar private var legendHover: String?
+    @StateVar private var showMASettings = false
+    private var showVolume: Bool { !hidden.contains("volume") }
+    private func maVisible(_ ma: MovingAverage) -> Bool { !hidden.contains("ma") && !hidden.contains("ma:\(ma.id)") }
+    private func compareVisible(_ s: String) -> Bool { !hidden.contains("cmp:\(s)") }
     /// True when most bars have no range (open = high = low = close): the source only publishes closes.
     private var closeOnly: Bool {
         let n = min(bars.count, 200)
@@ -148,6 +158,7 @@ struct ChartView: View {
             .contextMenu {
                 if let s = selected { Button("Delete drawing") { onDeleteDrawing(s); selected = nil } }
                 Button("Reset chart view") { resetView() }
+                if !compares.isEmpty { Button("Remove all compares") { onRemoveAllCompares() } }
             }
         }
         .onAppear { recompute(); installScrollMonitor() }
@@ -389,7 +400,8 @@ struct ChartView: View {
                           plot: plot, opts: options, base: base)
         var lo = Double.infinity, hi = -Double.infinity
         for i in start..<end { lo = min(lo, proto.v(bars[i].low)); hi = max(hi, proto.v(bars[i].high)) }
-        for line in compareLines where line.count == bars.count {
+        for (k, line) in compareLines.enumerated() where line.count == bars.count
+            && (k >= compares.count || compareVisible(compares[k].symbol)) {
             let cb = (start..<end).first { !line[$0].isNaN }.map { line[$0] }
             for i in start..<end where !line[i].isNaN {
                 // In $ mode compares share the price axis; in % mode each is measured from its own start.
@@ -401,7 +413,8 @@ struct ChartView: View {
         let pad = (hi - lo) * 0.08
         let range = (hi - lo) + 2 * pad
         // Leave the bottom ~20% for volume so candles don't sit on the bars.
-        var r = (lo: lo - pad - range * 0.2, hi: hi + pad)
+        let hasVolume = showVolume && bars[start..<end].contains { $0.volume > 0 }
+        var r = (lo: lo - pad - range * (hasVolume ? 0.2 : 0), hi: hi + pad)
         if options.autoScale { ref.lastRange = r } else if let m = manualRange { r = m }
         return Frame(start: start, end: end, lastIndexF: lastF, perBar: perBar,
                      lo: r.lo, hi: r.hi, plot: plot, opts: options, base: base)
@@ -453,7 +466,7 @@ struct ChartView: View {
         var maxVol = 0.0
         for i in f.start..<f.end { maxVol = max(maxVol, bars[i].volume) }
         let bodyW = max(f.perBar * 0.7, 1)
-        if maxVol > 0 {
+        if maxVol > 0, showVolume {
             var upV = Path(), dnV = Path()
             let vh = plot.height * 0.18
             for i in f.start..<f.end {
@@ -485,10 +498,10 @@ struct ChartView: View {
         clip.stroke(upBody, with: .color(ink), lineWidth: 1)
         clip.fill(dnBody, with: .color(ink))
 
-        for (k, ma) in averages.enumerated() where k < maLines.count && maLines[k].count == bars.count {
+        for (k, ma) in averages.enumerated() where k < maLines.count && maLines[k].count == bars.count && maVisible(ma) {
             strokeLine(clip, maLines[k], f, color: Color(hex: ma.colorHex), width: 1.2, base: nil)
         }
-        for (k, c) in compares.enumerated() where k < compareLines.count && compareLines[k].count == bars.count {
+        for (k, c) in compares.enumerated() where k < compareLines.count && compareLines[k].count == bars.count && compareVisible(c.symbol) {
             let line = compareLines[k]
             let cb = (f.start..<f.end).first { !line[$0].isNaN }.map { line[$0] }
             strokeLine(clip, line, f, color: Color(hex: c.colorHex), width: 2, base: options.percent ? cb : nil)
@@ -824,22 +837,43 @@ struct ChartView: View {
                     Text(String(format: "%+.2f (%+.2f%%)", chg, chgPct)).foregroundColor(chg >= 0 ? upColor : downColor)
                     if closeOnly { Text("close only").font(.system(size: 10)).foregroundStyle(.secondary) }
                 }
+                .allowsHitTesting(false)
                 if !averages.isEmpty {
-                    HStack(spacing: 6) {
-                        Text("3 EMAs & MAs").foregroundStyle(.secondary)
+                    legendRow("ma", hidden: hidden.contains("ma"), onGear: { showMASettings = true }) {
+                        Text("\(averages.count) EMAs & MAs").foregroundStyle(.secondary)
                         ForEach(Array(averages.enumerated()), id: \.element.id) { k, ma in
                             let v = k < maLines.count && i < maLines[k].count ? maLines[k][i] : .nan
                             Text(v.isNaN ? "–" : fmt(v)).foregroundColor(Color(hex: ma.colorHex))
+                                .opacity(maVisible(ma) ? 1 : 0.35)
                                 .help("\(ma.kind.rawValue) \(ma.length)")
                         }
                     }
+                    .popover(isPresented: $showMASettings, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Moving averages").font(.headline)
+                            ForEach(averages) { ma in
+                                Toggle(isOn: Binding(get: { !hidden.contains("ma:\(ma.id)") }, set: { _ in onToggleHidden("ma:\(ma.id)") })) {
+                                    HStack(spacing: 6) {
+                                        Circle().fill(Color(hex: ma.colorHex)).frame(width: 8, height: 8)
+                                        Text("\(ma.kind.rawValue) \(ma.length)")
+                                    }
+                                }
+                                .toggleStyle(.checkbox)
+                            }
+                        }
+                        .padding(12)
+                    }
                 }
-                if b.volume > 0 { Text("Vol ").foregroundStyle(.secondary) + Text(compact(b.volume)).foregroundColor(vc) }
+                if bars.contains(where: { $0.volume > 0 }) {
+                    legendRow("volume", hidden: hidden.contains("volume")) {
+                        Text("Vol ").foregroundStyle(.secondary) + Text(compact(b.volume)).foregroundColor(vc)
+                    }
+                }
                 ForEach(Array(compares.enumerated()), id: \.element.symbol) { k, c in
                     let line = k < compareLines.count ? compareLines[k] : []
                     let v = i < line.count ? line[i] : .nan
                     let cb = (f.start..<f.end).first { $0 < line.count && !line[$0].isNaN }.map { line[$0] }
-                    HStack(spacing: 4) {
+                    legendRow("cmp:\(c.symbol)", hidden: !compareVisible(c.symbol), onRemove: { onRemoveCompare(c.symbol) }) {
                         Circle().fill(Color(hex: c.colorHex)).frame(width: 8, height: 8)
                         Text(SymbolMap.display(c.symbol)).fontWeight(.medium)
                         Text(v.isNaN ? "–" : (options.percent ? pct(f.label(fromV: f.v(v, base: cb))) : fmt(v)))
@@ -857,8 +891,30 @@ struct ChartView: View {
             }
             .font(.system(size: 12).monospacedDigit())
             .foregroundColor(.black)
-            .allowsHitTesting(false)
         }
+    }
+
+    /// A legend line that shows eye / gear / × buttons on hover. Hidden items stay, greyed out.
+    private func legendRow<Content: View>(_ key: String, hidden isHidden: Bool, onGear: (() -> Void)? = nil,
+                                          onRemove: (() -> Void)? = nil, @ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 6) { content() }.opacity(isHidden ? 0.4 : 1)
+            if legendHover == key || isHidden {
+                HStack(spacing: 4) {
+                    Button { onToggleHidden(key) } label: { Image(systemName: isHidden ? "eye.slash" : "eye") }
+                        .help(isHidden ? "Show" : "Hide")
+                    if let onGear { Button(action: onGear) { Image(systemName: "gearshape") }.help("Settings") }
+                    if let onRemove { Button(action: onRemove) { Image(systemName: "xmark") }.help("Remove") }
+                }
+                .buttonStyle(.borderless).foregroundStyle(Color(white: 0.3))
+                .padding(.horizontal, 4).padding(.vertical, 1)
+                .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.9)))
+            }
+        }
+        .padding(.vertical, 1).padding(.trailing, 4)
+        .background(RoundedRectangle(cornerRadius: 4).fill(legendHover == key ? Color(white: 0.93) : .clear))
+        .contentShape(Rectangle())
+        .onHover { legendHover = $0 ? key : (legendHover == key ? nil : legendHover) }
     }
 
     private func dateLabel(_ d: Date) -> String {

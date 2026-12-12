@@ -478,7 +478,11 @@ struct DetailView: View {
                         onUpdateDrawing: store.updateDrawing,
                         onDeleteDrawing: store.removeDrawing,
                         onToolFinished: { store.activeTool = nil },
-                        onSetAutoScale: { store.autoScale = $0 })
+                        onSetAutoScale: { store.autoScale = $0 },
+                        hidden: store.hiddenSeries,
+                        onToggleHidden: { store.toggleHidden($0) },
+                        onRemoveCompare: { s in store.compareSymbols.removeAll { $0 == s }; store.compareBars[s] = nil },
+                        onRemoveAllCompares: { store.compareSymbols = []; store.compareBars = [:] })
                     .id("\(store.barsSymbol ?? "")-\(store.interval.rawValue)")
                 }
             }
