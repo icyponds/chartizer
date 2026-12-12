@@ -93,13 +93,22 @@ struct OptionChainView: View {
         HStack(spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
-                    ForEach(o.chain?.expiries ?? [], id: \.self) { e in
+                    let exps = o.chain?.expiries ?? []
+                    ForEach(Array(exps.enumerated()), id: \.element) { k, e in
+                        // A year marker where the year changes along the strip.
+                        if k > 0, OptionDays.year(e) != OptionDays.year(exps[k - 1]) {
+                            VStack(spacing: 1) {
+                                Rectangle().fill(Color.secondary.opacity(0.35)).frame(width: 1, height: 12)
+                                Text(String(OptionDays.year(e))).font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 3)
+                        }
                         let sel = o.chain.map { Calendar.current.isDate($0.expiry, inSameDayAs: e) } ?? false
                         Button {
                             Task { await store.loadOptionChain(symbol: o.chain?.symbol, expiry: e) }
                         } label: {
                             VStack(spacing: 0) {
-                                Text(e.formatted(.dateTime.month(.abbreviated).day())).font(.system(size: 11, weight: sel ? .semibold : .regular))
+                                Text(OptionDays.label(e)).font(.system(size: 11, weight: sel ? .semibold : .regular))
                                 Text("\(OptionDays.dte(e))d").font(.system(size: 9)).foregroundStyle(.secondary)
                             }
                             .padding(.horizontal, 7).padding(.vertical, 3)
@@ -149,7 +158,7 @@ struct OptionChainView: View {
             // Header: CALLS | strike | PUTS
             HStack(spacing: 0) {
                 Text("CALLS").font(.caption.weight(.semibold)).frame(width: CGFloat(cols.count) * colW)
-                Text(c.expiry.formatted(.dateTime.month(.abbreviated).day().year())).font(.caption2).foregroundStyle(.secondary).frame(width: strikeW)
+                Text(OptionDays.label(c.expiry)).font(.caption2).foregroundStyle(.secondary).frame(width: strikeW)
                 Text("PUTS").font(.caption.weight(.semibold)).frame(width: CGFloat(cols.count) * colW)
             }
             .padding(.top, 6)
@@ -270,7 +279,7 @@ struct StrategyBuilderView: View {
                     Menu("Saved") {
                         if o.saved.isEmpty { Text("No saved strategies") }
                         ForEach(o.saved) { st in
-                            Menu("\(st.name) · \(SymbolMap.display(st.symbol))") {
+                            Menu("\(st.name) · \(SymbolMap.display(st.symbol))\(st.firstExpiry.map { " · " + OptionDays.label($0) } ?? "")") {
                                 Button("Load") { Task { await store.loadStrategy(st) } }
                                 Button("Delete", role: .destructive) { store.deleteStrategy(st.id) }
                             }
@@ -325,7 +334,7 @@ struct StrategyBuilderView: View {
                 Text("Qty").frame(width: 64, alignment: .leading)
                 Text("Type").frame(width: 46, alignment: .leading)
                 Text("Strike").frame(width: 70, alignment: .trailing)
-                Text("Expiry").frame(width: 62, alignment: .trailing)
+                Text("Expiry").frame(width: 66, alignment: .trailing)
                 Text("Price").frame(width: 64, alignment: .trailing)
                 Text("IV").frame(width: 52, alignment: .trailing)
                 Spacer()
@@ -345,7 +354,7 @@ struct StrategyBuilderView: View {
                         if l.kind == .underlying { Text("") } else { strikeMenu(i, l, o) }
                     }
                     .frame(width: 70, alignment: .trailing)
-                    Text(l.kind == .underlying ? "" : l.expiry.formatted(.dateTime.month(.abbreviated).day())).frame(width: 62, alignment: .trailing)
+                    Text(l.kind == .underlying ? "" : OptionDays.label(l.expiry)).lineLimit(1).frame(width: 66, alignment: .trailing)
                     TextField("", value: Binding(get: { l.price }, set: { if o.strategy.legs.indices.contains(i) { o.strategy.legs[i].price = $0 } }),
                               format: .number.precision(.fractionLength(2)))
                         .multilineTextAlignment(.trailing).frame(width: 64).textFieldStyle(.roundedBorder)
@@ -412,7 +421,7 @@ struct StrategyBuilderView: View {
             HStack {
                 Text("Date").foregroundStyle(.secondary).frame(width: 64, alignment: .leading)
                 Slider(value: Binding(get: { min(o.daysForward, maxDays) }, set: { o.daysForward = $0.rounded() }), in: 0...max(maxDays, 1))
-                Text(o.daysForward == 0 ? "Today" : o.evaluationDate.formatted(.dateTime.month(.abbreviated).day())).monospacedDigit().frame(width: 70, alignment: .trailing)
+                Text(o.daysForward == 0 ? "Today" : OptionDays.label(o.evaluationDate)).monospacedDigit().lineLimit(1).frame(width: 70, alignment: .trailing)
             }
             HStack {
                 Text("IV change").foregroundStyle(.secondary).frame(width: 64, alignment: .leading)

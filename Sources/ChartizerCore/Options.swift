@@ -689,5 +689,20 @@ enum OptionDays {
 
     static func day(_ d: Date) -> String { nyDay.string(from: d) }
     static func dteValue(_ d: Date) -> Double { d.timeIntervalSinceNow / 86400 }
-    static func dte(_ d: Date) -> Int { max(Int((d.timeIntervalSinceNow / 86400).rounded(.up)), 0) }
+    /// Days to expiry: calendar days from today to the expiry date, both in New York time (Dec 12 → Jan 8 is 27).
+    static func dte(_ d: Date, from now: Date = Date()) -> Int {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "America/New_York")!
+        return max(cal.dateComponents([.day], from: cal.startOfDay(for: now), to: cal.startOfDay(for: d)).day ?? 0, 0)
+    }
+    /// "Jan 8 '27": the expiry as shown in the app (always with the year, so contracts a year apart don't look alike).
+    static func label(_ d: Date) -> String {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "America/New_York")
+        f.dateFormat = "MMM d ''yy"
+        return f.string(from: d)
+    }
+    static func year(_ d: Date) -> Int {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "America/New_York")!
+        return cal.component(.year, from: d)
+    }
 }

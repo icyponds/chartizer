@@ -4,6 +4,7 @@ import AppKit
 @main
 struct ChartizerApp: App {
     @StateVar private var store = Store()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {
         // Running as a bare SwiftPM binary: make sure we show up as a normal app with a Dock icon.
@@ -952,3 +953,57 @@ struct SplitHandle: View {
             .padding(.horizontal, -3)
     }
 }
+
+/// Quit always works (Dock, ⌘Q, the app menu, an AppleEvent): AppKit refuses to terminate while a sheet is attached
+/// ("User canceled"), so open sheets, popovers and modal sessions are closed first. State is saved on the
+/// willTerminate notification (Store).
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // The Dock's Quit and `tell application … to quit` arrive as a quit Apple Event, which AppKit answers with
+        // "User canceled" while a sheet is open, before asking this delegate. Handle it here instead.
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleQuit(_:reply:)),
+                                                     forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEQuitApplication))
+    }
+
+    @objc func handleQuit(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        MainActor.assumeIsolated { Self.quitClosingPanels() }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated { () -> NSApplication.TerminateReply in
+            guard Self.hasModals else { return .terminateNow }
+            Self.quitClosingPanels()
+            return .terminateCancel      // quitClosingPanels terminates once the panels are gone
+        }
+    }
+
+    /// SwiftUI owns its sheets, so they're closed through the app's state (as `open_panel none` does); once none is
+    /// attached, terminate. If something still holds on after about a second, save and exit anyway.
+    @MainActor static func quitClosingPanels(attempt: Int = 0) {
+        if let store = ControlServer.shared.store {
+            store.panelRequest = PanelRequest(name: "none")
+            store.showSearch = false
+        }
+        closeModals()
+        if !hasModals {
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+        } else if attempt < 6 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { quitClosingPanels(attempt: attempt + 1) }
+        } else {
+            if let store = ControlServer.shared.store { store.saveGridNow(); store.saveUIStateNow() }
+            exit(0)
+        }
+    }
+
+    @MainActor static var hasModals: Bool { NSApp.modalWindow != nil || NSApp.windows.contains { $0.attachedSheet != nil } }
+
+    @MainActor static func closeModals() {
+        if NSApp.modalWindow != nil { NSApp.abortModal() }
+        // One pass over a snapshot of the windows: ending a sheet may only detach it on the next run loop turn.
+        for w in NSApp.windows {
+            if let sheet = w.attachedSheet { w.endSheet(sheet); sheet.orderOut(nil) }
+        }
+        for w in NSApp.windows where w.isVisible && w.className.contains("Popover") { w.orderOut(nil) }
+    }
+}
+
