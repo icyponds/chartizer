@@ -36,7 +36,7 @@ struct MobileRoot: View {
         TabView(selection: $tab) {
             WatchlistsTab(openChart: { tab = .chart })
                 .tabItem { Label("Watchlists", systemImage: "list.bullet") }.tag(MobileTab.watchlists)
-            ChartTab()
+            ChartTab(openSearch: { tab = .search })
                 .tabItem { Label("Chart", systemImage: "chart.xyaxis.line") }.tag(MobileTab.chart)
             SearchTab(openChart: { tab = .chart })
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(MobileTab.search)
@@ -62,6 +62,8 @@ struct WatchlistsTab: View {
     @StateVar private var newList = false
     @StateVar private var newSection = false
     @StateVar private var name = ""
+    @StateVar private var renameList = false
+    @StateVar private var renamingSection: String?
 
     var body: some View {
         NavigationStack {
@@ -88,6 +90,13 @@ struct WatchlistsTab: View {
                             .foregroundStyle(.secondary)
                         }
                         .listRowBackground(Color.secondary.opacity(0.06))
+                        .contextMenu {
+                            Button { name = sec; renamingSection = sec } label: { Label("Rename section", systemImage: "pencil") }
+                            Button { store.editCurrentList { $0.removeSection(sec) } } label: { Label("Remove section, keep tickers", systemImage: "rectangle.badge.minus") }
+                            Button(role: .destructive) { store.editCurrentList { $0.deleteSectionAndTickers(sec) } } label: {
+                                Label("Delete section and tickers", systemImage: "trash")
+                            }
+                        }
                     } else {
                         Button { store.selectedSymbol = sym; openChart() } label: { MobileWatchRow(symbol: sym, cell: store.cell(sym)) }
                             .buttonStyle(.plain)
@@ -98,6 +107,15 @@ struct WatchlistsTab: View {
                             .contextMenu {
                                 Button { store.selectedSymbol = sym; openChart() } label: { Label("Open chart", systemImage: "chart.xyaxis.line") }
                                 Button { store.addCompare(sym) } label: { Label("Compare with current chart", systemImage: "plus.forwardslash.minus") }
+                                if let l = store.currentList, !l.sections.isEmpty {
+                                    let here = l.section(of: sym)
+                                    Menu {
+                                        if here != nil { Button("No section (top)") { store.editCurrentList { $0.move(sym, toSection: nil) } } }
+                                        ForEach(l.sections.filter { $0 != here }, id: \.self) { sec in
+                                            Button(sec) { store.editCurrentList { $0.move(sym, toSection: sec) } }
+                                        }
+                                    } label: { Label("Move to section", systemImage: "arrow.right.square") }
+                                }
                                 Button(role: .destructive) { store.removeSymbol(sym) } label: { Label("Remove", systemImage: "trash") }
                             }
                     }
@@ -119,6 +137,9 @@ struct WatchlistsTab: View {
                         UndoRedoItems()
                         Button { name = ""; newSection = true } label: { Label("Add section", systemImage: "rectangle.split.1x2") }
                         Button { name = ""; newList = true } label: { Label("New watchlist", systemImage: "plus.rectangle.on.rectangle") }
+                        if let l = store.currentList {
+                            Button { name = l.name; renameList = true } label: { Label("Rename \(l.name)", systemImage: "pencil") }
+                        }
                         if let l = store.currentList, store.watchlists.count > 1 {
                             Button(role: .destructive) { store.deleteList(l.id) } label: { Label("Delete \(l.name)", systemImage: "trash") }
                         }
@@ -128,6 +149,16 @@ struct WatchlistsTab: View {
             .alert("New watchlist", isPresented: $newList) {
                 TextField("Name", text: $name)
                 Button("Create") { if !name.isEmpty { store.addList(name) } }
+                Button("Cancel", role: .cancel) {}
+            }
+            .alert("Rename watchlist", isPresented: $renameList) {
+                TextField("Name", text: $name)
+                Button("Rename") { if !name.isEmpty, let id = store.currentList?.id { store.renameList(id, to: name) } }
+                Button("Cancel", role: .cancel) {}
+            }
+            .alert("Rename section", isPresented: Binding(get: { renamingSection != nil }, set: { if !$0 { renamingSection = nil } })) {
+                TextField("Name", text: $name)
+                Button("Rename") { if let old = renamingSection, !name.isEmpty { store.editCurrentList { $0.renameSection(old, to: name) } } }
                 Button("Cancel", role: .cancel) {}
             }
             .alert("New section", isPresented: $newSection) {
@@ -199,6 +230,7 @@ struct MobileWatchRow: View {
 
 struct ChartTab: View {
     @Environment(Store.self) private var store
+    var openSearch: () -> Void = {}
     @StateVar private var sheet: MobileSheet?
 
     enum MobileSheet: String, Identifiable { case financials, curve, options, indicators, style; var id: String { rawValue } }
@@ -244,6 +276,8 @@ struct ChartTab: View {
                         if let k = StudyKind.allCases.first(where: { $0.short.lowercased() == n.lowercased() || $0.rawValue.lowercased() == n.lowercased() }) { store.addStudy(k) }
                     }
                 }
+                // Debug: CHARTIZER_COMPARE=MSFT,QQQ compares those with the chart.
+                for c in (ProcessInfo.processInfo.environment["CHARTIZER_COMPARE"] ?? "").split(separator: ",") { store.addCompare(String(c)) }
                 if let name = ProcessInfo.processInfo.environment["CHARTIZER_SHEET"] {
                     try? await Task.sleep(for: .seconds(2))
                     sheet = MobileSheet(rawValue: name)
@@ -282,6 +316,7 @@ struct ChartTab: View {
                 if SymbolMap.cryptoProduct(sym) != nil {
                     Menu { CryptoFeedItems(symbol: sym) } label: { Label("Data source", systemImage: "antenna.radiowaves.left.and.right") }
                 }
+                Button { store.searchForCompare = true; openSearch() } label: { Label("Compare with…", systemImage: "plus.forwardslash.minus") }
                 Divider()
                 Toggle("Invert", isOn: Binding(get: { store.inverted }, set: { store.inverted = $0 }))
                 if !store.compareSymbols.isEmpty {
@@ -351,6 +386,15 @@ struct SearchTab: View {
     var body: some View {
         NavigationStack {
             List {
+                if store.searchForCompare {
+                    HStack {
+                        Label("Pick a symbol to compare with \(SymbolMap.display(store.selectedSymbol ?? ""))", systemImage: "plus.forwardslash.minus")
+                            .font(.subheadline)
+                        Spacer()
+                        Button("Cancel") { store.searchForCompare = false }.buttonStyle(.borderless)
+                    }
+                    .listRowBackground(Color.accentColor.opacity(0.1))
+                }
                 if Expr.parse(text) != nil {
                     Button { open(text) } label: { Label("Chart the formula \(text.uppercased())", systemImage: "function") }
                 }
@@ -375,6 +419,13 @@ struct SearchTab: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button { store.searchForCompare = false; open(h.symbol) } label: { Label("Open chart", systemImage: "chart.xyaxis.line") }
+                            Button { compare(h.symbol) } label: { Label("Compare with current chart", systemImage: "plus.forwardslash.minus") }
+                        }
+                        .swipeActions(edge: .leading) {
+                            Button { compare(h.symbol) } label: { Label("Compare", systemImage: "plus.forwardslash.minus") }.tint(.accentColor)
+                        }
                         let inList = store.currentList?.symbols.contains(h.symbol) ?? false
                         Button { if !inList { store.addSymbol(h.symbol) } } label: {
                             Image(systemName: inList ? "checkmark.circle.fill" : "plus.circle").font(.title3)
@@ -405,10 +456,18 @@ struct SearchTab: View {
         }
     }
 
+    /// Opens the symbol, or adds it as a compare when "Compare with…" sent the person here.
     private func open(_ raw: String) {
         let s = raw.trimmingCharacters(in: .whitespaces).uppercased().replacingOccurrences(of: " ", with: "")
         guard !s.isEmpty else { return }
+        if store.searchForCompare { compare(s); return }
         store.selectedSymbol = s
+        openChart()
+    }
+
+    private func compare(_ s: String) {
+        store.searchForCompare = false
+        store.addCompare(s)
         openChart()
     }
 }

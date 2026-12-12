@@ -6,7 +6,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Feature | iOS | Notes |
 |---|---|---|
 | Watchlists: lists, sections, collapse, reorder, remove | ✓ | Swipe to remove, drag to reorder |
-| Watchlists: rename list or section, move a symbol between sections | ✗ | |
+| Watchlists: rename list or section, move a symbol between sections | ✓ | Long-press a section header or a ticker; Rename in the ⋯ menu |
 | Watchlists: same lists as the Mac | ✓ | iCloud Drive sync (Settings), or export / import |
 | Watchlist rows: logo, flag, last, change, extended hours | ✓ | |
 | Watchlist rows: names under symbols (futures, econ, bonds, crypto) | ◐ | Futures only so far |
@@ -20,7 +20,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Log, %, invert, auto scale, ETH | ✓ | Chart menu |
 | Indicators: add, settings, panes | ✓ | Add and remove; edit each from the Indicators sheet ("On the chart" → Edit); move panes (price chart too) with a long press on a legend |
 | Moving averages set | ✓ | |
-| Compare symbols | ✗ | |
+| Compare symbols | ✓ | Chart menu → Compare with…, or long-press / swipe a search result or watchlist row; remove from the legend |
 | Drawing tools, magnet mode (snap to OHLC) | ✗ | Touch drawing UI needed; the magnet toggle comes with it |
 | E / D event bubbles and cards | ✓ | Shared; larger touch target |
 | D badge (delayed data), EOD badge | ✓ | Shared row code |
