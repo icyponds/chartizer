@@ -148,7 +148,9 @@ final class Store {
     var activeTool: DrawingTool?
     var locked = false { didSet { scheduleUISave() } }
     var logScale = false { didSet { scheduleUISave() } }
-    var percentScale = false { didSet { scheduleUISave() } }
+    var percentScale = false { didSet { scheduleUISave(); percentFromCompare = false } }
+    /// True while % scale is on only because a compare turned it on.
+    @ObservationIgnored private var percentFromCompare = false
     var inverted = false { didSet { scheduleUISave() } }
     var autoScale = true { didSet { scheduleUISave() } }
     /// Extended trading hours (pre/post-market) on intraday stock charts.
@@ -195,7 +197,8 @@ final class Store {
             guard oldValue != compareSymbols else { return }
             scheduleUISave()
             // Back to the $ axis once the last compare is removed (comparing switched it to %).
-            if compareSymbols.isEmpty, !oldValue.isEmpty { percentScale = false }
+            // Only undoes the switch the compare made: if the user had chosen %, it stays.
+            if compareSymbols.isEmpty, !oldValue.isEmpty, percentFromCompare { percentScale = false }
             Task { await loadCompares() }
         }
     }
@@ -205,7 +208,7 @@ final class Store {
         let s = raw.trimmingCharacters(in: .whitespaces).uppercased().replacingOccurrences(of: " ", with: "")
         guard !s.isEmpty, s != selectedSymbol, !compareSymbols.contains(s) else { return }
         compareSymbols.append(s)
-        if !percentScale { percentScale = true }   // comparing switches to % scale
+        if !percentScale { percentScale = true; percentFromCompare = true }   // comparing switches to % scale
     }
 
     func loadCompares() async {

@@ -115,13 +115,7 @@ struct ChartView: View {
     private func maVisible(_ ma: MovingAverage) -> Bool { !hidden.contains("ma") && !hidden.contains("ma:\(ma.id)") }
     private func compareVisible(_ s: String) -> Bool { !hidden.contains("cmp:\(s)") }
     /// True when most bars have no range (open = high = low = close): the source only publishes closes.
-    private var closeOnly: Bool {
-        let n = min(bars.count, 200)
-        // Thin crypto markets have many single-trade minutes; those are real candles, not a close-only feed.
-        guard n > 0, SymbolMap.cryptoProduct(symbol) == nil else { return false }
-        let flat = bars.suffix(n).filter { $0.high == $0.low }.count
-        return Double(flat) / Double(n) > 0.8
-    }
+    private var closeOnly: Bool { isCloseOnly(bars, symbol: symbol) }
     @StateVar private var eventPopover: EventPop?
     @StateVar private var pointer = false
 

@@ -203,7 +203,17 @@ actor CryptoCapProvider {
         let m = interval.minutes
         switch s {
         case .total, .total2, .total3, .btcD, .ethD, .btc, .eth:
-            let g: [G] = m == nil ? try await daily() : (m! < 60 ? try await fiveMin() : try await hourly())
+            // Merge resolutions so recent bars are real candles: daily closes for the long history, hourly samples
+            // for the last 90 days, 5-minute samples for the last week (finer data replaces coarser where both exist).
+            var layers: [[G]] = []
+            if m == nil { layers.append(try await daily()) }
+            if m == nil || m! >= 60 { if let h = try? await hourly() { layers.append(h) } }
+            if let f = try? await fiveMin() { layers.append(f) } else if m != nil && m! < 60 { throw DataError.badResponse("No 5-minute data") }
+            var g: [G] = []
+            for layer in layers {
+                guard let start = layer.first?.t else { continue }
+                g = g.filter { $0.t < start } + layer
+            }
             var pts = g.compactMap { x in value(s, x).map { P(t: x.t, v: $0) } }
             if let l = try? await latest(), let v = value(s, l.0), l.0.t > (pts.last?.t ?? 0) { pts.append(P(t: l.0.t, v: v)) }
             return pts
@@ -239,20 +249,7 @@ actor CryptoCapProvider {
         guard !pts.isEmpty else { throw DataError.badResponse("No data yet for \(s.rawValue)") }
         // Daily points are closes; intraday points are 5-minute or hourly samples that resample into candles.
         let raw = pts.map { Bar(time: Date(timeIntervalSince1970: $0.t), open: $0.v, high: $0.v, low: $0.v, close: $0.v, volume: 0) }
-        if interval == .d1 { return dailyCloses(raw) }
-        return resample(interval.minutes == nil ? dailyCloses(raw) : raw, to: interval, timeZone: TimeZone(identifier: "UTC")!)
-    }
-
-    /// One bar per UTC day (the last value of the day).
-    private func dailyCloses(_ b: [Bar]) -> [Bar] {
-        var out: [Bar] = []
-        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
-        for x in b {
-            let day = cal.startOfDay(for: x.time)
-            if let l = out.last, l.time == day { out[out.count - 1] = Bar(time: day, open: x.close, high: x.close, low: x.close, close: x.close, volume: 0) }
-            else { out.append(Bar(time: day, open: x.close, high: x.close, low: x.close, close: x.close, volume: 0)) }
-        }
-        return out
+        return resample(raw, to: interval, timeZone: TimeZone(identifier: "UTC")!)
     }
 
     /// Latest value with the change over 24 hours.

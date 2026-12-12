@@ -55,6 +55,16 @@ struct ChartStyle: Codable, Equatable {
     }
 }
 
+/// True when most bars have no range (open = high = low = close): the source only publishes closes, so the chart
+/// draws a line whatever type is chosen. Derived from the data each time, never saved.
+func isCloseOnly(_ bars: [Bar], symbol: String) -> Bool {
+    let n = min(bars.count, 200)
+    // Thin crypto markets have many single-trade minutes; those are real candles, not a close-only feed.
+    guard n > 0, SymbolMap.cryptoProduct(symbol) == nil else { return false }
+    let flat = bars.suffix(n).filter { $0.high == $0.low }.count
+    return Double(flat) / Double(n) > 0.8
+}
+
 /// Heikin-Ashi bars: averaged candles that smooth out noise. Used for drawing only; the price axis and
 /// last-price label keep the real close.
 func heikinAshi(_ b: [Bar]) -> [Bar] {
@@ -74,6 +84,9 @@ func heikinAshi(_ b: [Bar]) -> [Bar] {
 struct ChartTypeMenu: View {
     @Environment(Store.self) private var store
     @StateVar private var showStyle = false
+    private var forcedLine: Bool {
+        !store.chartStyle.type.usesLine && store.barsSymbol.map { isCloseOnly(store.bars, symbol: $0) } == true
+    }
 
     var body: some View {
         HStack(spacing: 2) {
@@ -89,7 +102,12 @@ struct ChartTypeMenu: View {
                 Image(systemName: store.chartStyle.type.icon)
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .opacity(forcedLine ? 0.45 : 1)
             .help("Chart type: \(store.chartStyle.type.rawValue)")
+            if forcedLine {
+                Text("Line (close-only data)").font(.caption2).foregroundStyle(.secondary).fixedSize()
+                    .help("This series only has closing prices, so it's drawn as a line. Your chart type is unchanged.")
+            }
             Button { showStyle.toggle() } label: { Image(systemName: "slider.horizontal.3") }
                 .buttonStyle(.borderless).help("Chart style settings")
                 .popover(isPresented: $showStyle, arrowEdge: .bottom) { ChartStyleSettings().environment(store) }
