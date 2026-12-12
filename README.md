@@ -61,6 +61,8 @@ The agent gets one tool for each feature:
 - **Reading:** chart state, bars, quotes, events, financials, futures curves, symbol search, screenshots.
 - **Changing:** symbol, timeframe, chart type and style, scale toggles, indicators and their panes, moving averages,
   compares, drawings, layouts, watchlists and sections, panels, preferences, reset to defaults.
+- **Charts and windows:** grid layout, active chart, per-chart symbol and timeframe, shared timeframe, sync options,
+  windows (open, close, list), watchlist panel.
 
 Every change shows a "Changed by AI agent" note in the window with an Undo button. The agent also has an `undo` tool.
 The tool list comes from the app (`Sources/Chartizer/Control.swift`), so new features only need a command there.
