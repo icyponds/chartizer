@@ -181,6 +181,15 @@ final class Store {
     /// Indicators from the library (Bollinger Bands, RSI, MACD…), in the order added.
     var studies: [Study] = [] { didSet { scheduleUISave() } }
     func addStudy(_ k: StudyKind) { studies.append(Study(k)) }
+    /// Moves a pane indicator above (-1) or below (+1) the neighbouring pane.
+    func movePane(_ id: UUID, by d: Int) {
+        let panes = studies.indices.filter { !studies[$0].kind.overlay }
+        guard let k = panes.firstIndex(where: { studies[$0].id == id }), panes.indices.contains(k + d) else { return }
+        studies.swapAt(panes[k], panes[k + d])
+    }
+    func setPaneHeight(_ id: UUID, _ h: Double) {
+        if let i = studies.firstIndex(where: { $0.id == id }) { studies[i].paneHeight = h }
+    }
     func removeStudy(_ id: UUID) { studies.removeAll { $0.id == id }; hiddenSeries.remove("st:\(id)") }
     var compareSymbols: [String] = [] {
         didSet {

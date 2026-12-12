@@ -104,6 +104,8 @@ struct Study: Codable, Identifiable, Hashable {
     var kind: StudyKind
     var params: [Double]
     var colorHex: String
+    /// Height of its pane below the chart, once the user has resized it.
+    var paneHeight: Double? = nil
 
     init(_ kind: StudyKind) {
         self.kind = kind; params = kind.params.map(\.1); colorHex = kind.defaultColor

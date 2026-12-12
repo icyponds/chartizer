@@ -77,11 +77,20 @@ struct ChartView: View {
 
     private var paneStudies: [Study] { studies.filter { !$0.kind.overlay } }
     private func studyVisible(_ s: Study) -> Bool { !hidden.contains("st:\(s.id)") }
-    /// Height of each oscillator pane for a chart area of height `h`.
-    private func paneHeight(_ h: CGFloat) -> CGFloat {
+    @StateVar private var paneDrag: (id: UUID, start: CGFloat, height: CGFloat)?
+    /// Heights of the oscillator panes for a chart area of height `h` (resized ones keep their height;
+    /// all shrink together if they'd leave the price chart under 120 pt).
+    private func paneHeights(_ h: CGFloat) -> [CGFloat] {
         let n = CGFloat(paneStudies.count)
-        guard n > 0 else { return 0 }
-        return min(min(140, max(70, h * 0.2)), h * 0.6 / n)
+        guard n > 0 else { return [] }
+        let d = min(min(140, max(70, h * 0.2)), h * 0.6 / n)
+        var hs = paneStudies.map { st -> CGFloat in
+            if let p = paneDrag, p.id == st.id { return p.height }
+            return st.paneHeight.map { CGFloat($0) } ?? d
+        }.map { min(max($0, 40), 600) }
+        let room = max(h - 120, 40 * n), total = hs.reduce(0, +)
+        if total > room { hs = hs.map { $0 * room / total } }
+        return hs
     }
 
     @StateVar private var visibleCount: Double = 150
@@ -127,14 +136,15 @@ struct ChartView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let paneH = paneHeight(geo.size.height - timeAxisHeight)
+            let paneHs = paneHeights(geo.size.height - timeAxisHeight)
             let plot = CGRect(x: 0, y: 0, width: max(geo.size.width - axisWidth, 10),
-                              height: max(geo.size.height - timeAxisHeight - paneH * CGFloat(paneStudies.count), 10))
+                              height: max(geo.size.height - timeAxisHeight - paneHs.reduce(0, +), 10))
             let _ = { ref.plotWidth = plot.width; ref.locked = options.locked }()
             ZStack(alignment: .topLeading) {
-                Canvas(rendersAsynchronously: false) { ctx, _ in draw(ctx, plot: plot, paneH: paneH) }
+                Canvas(rendersAsynchronously: false) { ctx, _ in draw(ctx, plot: plot, panes: paneHs) }
                 legend(plot: plot).padding(8)
-                paneLegends(plot: plot, paneH: paneH)
+                paneLegends(plot: plot, panes: paneHs)
+                paneDividers(plot: plot, panes: paneHs, width: geo.size.width)
                 if let p = eventPopover {
                     Color.clear.frame(width: 16, height: 16)
                         .position(p.anchor)
@@ -452,8 +462,8 @@ struct ChartView: View {
                  at: CGPoint(x: x + 6, y: y), anchor: .leading)
     }
 
-    private func draw(_ ctx: GraphicsContext, plot: CGRect, paneH: CGFloat = 0) {
-        let full = CGRect(x: plot.minX, y: plot.minY, width: plot.width, height: plot.height + paneH * CGFloat(paneStudies.count))
+    private func draw(_ ctx: GraphicsContext, plot: CGRect, panes: [CGFloat] = []) {
+        let full = CGRect(x: plot.minX, y: plot.minY, width: plot.width, height: plot.height + panes.reduce(0, +))
         guard let f = frame(plot) else { return }
         let textColor = Color(white: 0.2)
         let font = Font.system(size: 11).monospacedDigit()
@@ -483,7 +493,7 @@ struct ChartView: View {
         }
 
         drawTimeAxis(ctx, f, full, textColor)
-        drawPanes(ctx, f, plot, paneH)
+        drawPanes(ctx, f, plot, panes)
 
         var clip = ctx
         clip.clip(to: Path(plot))
@@ -646,11 +656,13 @@ struct ChartView: View {
     }
 
     /// Oscillator panes under the price chart, each with its own scale, guide levels and last-value tag.
-    private func drawPanes(_ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect, _ paneH: CGFloat) {
-        guard paneH > 0 else { return }
+    private func paneTop(_ plot: CGRect, _ panes: [CGFloat], _ k: Int) -> CGFloat { plot.maxY + panes.prefix(k).reduce(0, +) }
+
+    private func drawPanes(_ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect, _ panes: [CGFloat]) {
+        guard !panes.isEmpty else { return }
         let font = Font.system(size: 10).monospacedDigit()
-        for (k, st) in paneStudies.enumerated() {
-            let r = CGRect(x: plot.minX, y: plot.maxY + CGFloat(k) * paneH, width: plot.width, height: paneH)
+        for (k, st) in paneStudies.enumerated() where k < panes.count {
+            let r = CGRect(x: plot.minX, y: paneTop(plot, panes, k), width: plot.width, height: panes[k])
             var sep = Path(); sep.move(to: CGPoint(x: 0, y: r.minY)); sep.addLine(to: CGPoint(x: r.maxX + axisWidth, y: r.minY))
             ctx.stroke(sep, with: .color(Color(white: 0.82)), lineWidth: 1)
             var axis = Path(); axis.move(to: CGPoint(x: r.maxX, y: r.minY)); axis.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
@@ -702,8 +714,9 @@ struct ChartView: View {
     }
 
     /// Legend rows for overlays (inside the main legend) and one per pane.
-    private func studyLegendRow(_ st: Study, index i: Int) -> some View {
-        legendRow("st:\(st.id)", hidden: !studyVisible(st), onGear: { studySettings = st.id }, onRemove: { onRemoveStudy(st.id) }) {
+    private func studyLegendRow(_ st: Study, index i: Int, onUp: (() -> Void)? = nil, onDown: (() -> Void)? = nil) -> some View {
+        legendRow("st:\(st.id)", hidden: !studyVisible(st), onGear: { studySettings = st.id }, onRemove: { onRemoveStudy(st.id) },
+                  onUp: onUp, onDown: onDown) {
             Text(st.title).foregroundStyle(.secondary)
             if let out = studyOut[st.id] {
                 ForEach(Array(out.lines.enumerated()), id: \.offset) { _, l in
@@ -712,22 +725,58 @@ struct ChartView: View {
                 }
             }
         }
+        .contextMenu {
+            if !st.kind.overlay {
+                Button("Move pane up") { onUp?() }.disabled(onUp == nil)
+                Button("Move pane down") { onDown?() }.disabled(onDown == nil)
+                Divider()
+            }
+            Button("Settings…") { studySettings = st.id }
+            Button(studyVisible(st) ? "Hide" : "Show") { onToggleHidden("st:\(st.id)") }
+            Button("Remove \(st.kind.short)") { onRemoveStudy(st.id) }
+        }
         .popover(isPresented: Binding(get: { studySettings == st.id }, set: { if !$0 { studySettings = nil } }), arrowEdge: .bottom) {
             StudySettings(id: st.id).environment(store)
         }
     }
 
-    @ViewBuilder private func paneLegends(plot: CGRect, paneH: CGFloat) -> some View {
-        if paneH > 0, let f = frame(plot), !bars.isEmpty {
+    /// Drag the line above a pane to resize it.
+    @ViewBuilder private func paneDividers(plot: CGRect, panes: [CGFloat], width: CGFloat) -> some View {
+        ForEach(Array(paneStudies.enumerated()), id: \.element.id) { k, st in
+            if k < panes.count {
+                Color.clear
+                    .frame(width: width, height: 7)
+                    .contentShape(Rectangle())
+                    .onHover { inside in if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() } }
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .local)
+                        .onChanged { v in
+                            let start = paneDrag?.id == st.id ? paneDrag!.start : panes[k]
+                            paneDrag = (st.id, start, min(max(start - v.translation.height, 40), 600))
+                        }
+                        .onEnded { _ in
+                            if let p = paneDrag { store.setPaneHeight(p.id, Double(p.height)) }
+                            paneDrag = nil
+                        })
+                    .offset(y: paneTop(plot, panes, k) - 3)
+                    .help("Drag to resize")
+            }
+        }
+    }
+
+    @ViewBuilder private func paneLegends(plot: CGRect, panes: [CGFloat]) -> some View {
+        if !panes.isEmpty, let f = frame(plot), !bars.isEmpty {
             let i: Int = {
                 if let h = hover, h.x < plot.maxX { return min(max(f.index(atX: h.x), 0), bars.count - 1) }
                 return bars.count - 1
             }()
+            let n = paneStudies.count
             ForEach(Array(paneStudies.enumerated()), id: \.element.id) { k, st in
-                studyLegendRow(st, index: i)
+                studyLegendRow(st, index: i,
+                               onUp: k > 0 ? { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(st.id, by: -1) } } : nil,
+                               onDown: k < n - 1 ? { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(st.id, by: 1) } } : nil)
                     .font(.system(size: 11).monospacedDigit())
                     .padding(.leading, 8)
-                    .offset(y: plot.maxY + CGFloat(k) * paneH + 3)
+                    .offset(y: paneTop(plot, panes, k) + 3)
             }
         }
     }
@@ -1083,13 +1132,16 @@ struct ChartView: View {
 
     /// A legend line that shows eye / gear / × buttons on hover. Hidden items stay, greyed out.
     private func legendRow<Content: View>(_ key: String, hidden isHidden: Bool, onGear: (() -> Void)? = nil,
-                                          onRemove: (() -> Void)? = nil, @ViewBuilder _ content: () -> Content) -> some View {
+                                          onRemove: (() -> Void)? = nil, onUp: (() -> Void)? = nil, onDown: (() -> Void)? = nil,
+                                          @ViewBuilder _ content: () -> Content) -> some View {
         HStack(spacing: 6) {
             HStack(spacing: 6) { content() }.opacity(isHidden ? 0.4 : 1)
             if legendHover == key || isHidden {
                 HStack(spacing: 4) {
                     Button { onToggleHidden(key) } label: { Image(systemName: isHidden ? "eye.slash" : "eye") }
                         .help(isHidden ? "Show" : "Hide")
+                    if let onUp { Button(action: onUp) { Image(systemName: "chevron.up") }.help("Move pane up") }
+                    if let onDown { Button(action: onDown) { Image(systemName: "chevron.down") }.help("Move pane down") }
                     if let onGear { Button(action: onGear) { Image(systemName: "gearshape") }.help("Settings") }
                     if let onRemove { Button(action: onRemove) { Image(systemName: "xmark") }.help("Remove") }
                 }
