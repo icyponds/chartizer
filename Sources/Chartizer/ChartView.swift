@@ -462,6 +462,22 @@ struct ChartView: View {
         var clip = ctx
         clip.clip(to: Path(plot))
 
+        // Pre-market / after-hours / overnight background (US stocks, intraday only).
+        if interval.isIntraday, SymbolMap.hasExtendedSession(symbol) {
+            var ext = Path(), night = Path()
+            for i in f.start..<f.end {
+                let x = f.x(i) - f.perBar / 2
+                let r = CGRect(x: x, y: plot.minY, width: f.perBar + 0.5, height: plot.height)
+                switch USSession.of(bars[i].time) {
+                case .pre, .post: ext.addRect(r)
+                case .overnight: night.addRect(r)
+                case .regular: break
+                }
+            }
+            clip.fill(ext, with: .color(Color(red: 0.90, green: 0.93, blue: 0.97)))
+            clip.fill(night, with: .color(Color(red: 0.93, green: 0.91, blue: 0.97)))
+        }
+
         // Volume (bottom 18% of plot)
         var maxVol = 0.0
         for i in f.start..<f.end { maxVol = max(maxVol, bars[i].volume) }

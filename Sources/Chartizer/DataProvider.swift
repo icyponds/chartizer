@@ -57,7 +57,7 @@ private func list(_ any: Any?) -> [[String: Any]] {
 struct YahooProvider: DataProvider {
     private let headers = ["User-Agent": "Mozilla/5.0 (Macintosh)"]
 
-    private func chart(_ symbol: String, range: String, interval: String, events: String? = nil) async throws -> [String: Any] {
+    private func chart(_ symbol: String, range: String, interval: String, events: String? = nil, prePost: Bool = false) async throws -> [String: Any] {
         var c = URLComponents(string: "https://query1.finance.yahoo.com/v8/finance/chart/")!
         c.path += SymbolMap.yahoo(symbol)
         // Yahoo silently downsamples range=max (e.g. 1wk comes back as ~3-month bars), so full history is
@@ -68,7 +68,7 @@ struct YahooProvider: DataProvider {
         } else {
             c.queryItems = [.init(name: "range", value: range)]
         }
-        c.queryItems! += [.init(name: "interval", value: interval), .init(name: "includePrePost", value: "false")]
+        c.queryItems! += [.init(name: "interval", value: interval), .init(name: "includePrePost", value: prePost ? "true" : "false")]
         if let events { c.queryItems!.append(.init(name: "events", value: events)) }
         let obj = try await getJSON(c.url!, headers: headers)
         guard let chart = obj["chart"] as? [String: Any],
@@ -91,11 +91,14 @@ struct YahooProvider: DataProvider {
         default:
             switch interval {
             case .w1, .w2: (range, iv) = ("max", "1wk")
-            case .mo1, .mo3, .mo6, .mo12: (range, iv) = ("max", "1mo")
+            // Yahoo's 1mo series is shorter than its daily one (^GSPC: 1985 vs 1927), so months are built from days.
+            case .mo1, .mo3, .mo6, .mo12: (range, iv) = ("max", "1d")
             default: (range, iv) = ("max", "1d")
             }
         }
-        let r = try await chart(symbol, range: range, interval: iv)
+        // Extended hours (pre/post-market) on intraday charts unless the "ETH" toggle is off.
+        let eth = interval.isIntraday && (UserDefaults.standard.object(forKey: "chart.eth") as? Bool ?? true)
+        let r = try await chart(symbol, range: range, interval: iv, prePost: eth)
         let ts = r["timestamp"] as? [Any] ?? []
         guard let q = ((r["indicators"] as? [String: Any])?["quote"] as? [[String: Any]])?.first else { return [] }
         let o = q["open"] as? [Any] ?? [], h = q["high"] as? [Any] ?? [], l = q["low"] as? [Any] ?? []
@@ -133,11 +136,21 @@ struct YahooProvider: DataProvider {
         try await withThrowingTaskGroup(of: (String, Quote?).self) { group in
             for s in symbols {
                 group.addTask {
-                    guard let r = try? await chart(s, range: "1d", interval: "1d"),
+                    let ext = SymbolMap.hasExtendedSession(s)
+                    guard let r = try? await (ext ? chart(s, range: "1d", interval: "15m", prePost: true)
+                                                   : chart(s, range: "1d", interval: "1d")),
                           let meta = r["meta"] as? [String: Any],
                           let price = num(meta["regularMarketPrice"]) else { return (s, nil) }
                     let prev = num(meta["chartPreviousClose"]) ?? num(meta["previousClose"]) ?? price
-                    return (s, Quote(price: price, previousClose: prev))
+                    var q = Quote(price: price, previousClose: prev)
+                    // Latest pre/post-market trade: the last 15m bar outside the regular session.
+                    if ext, let ts = r["timestamp"] as? [Any], let lastT = ts.last.flatMap(num),
+                       let closes = ((r["indicators"] as? [String: Any])?["quote"] as? [[String: Any]])?.first?["close"] as? [Any],
+                       let lastC = closes.reversed().lazy.compactMap(num).first {
+                        let s = USSession.of(Date(timeIntervalSince1970: lastT))
+                        if s == .pre || s == .post { q.ext = lastC; q.extLabel = s == .pre ? "pre" : "post" }
+                    }
+                    return (s, q)
                 }
             }
             var out: [String: Quote] = [:]

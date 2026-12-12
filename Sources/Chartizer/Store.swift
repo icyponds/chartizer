@@ -116,6 +116,14 @@ final class Store {
     var percentScale = false
     var inverted = false
     var autoScale = true
+    /// Extended trading hours (pre/post-market) on intraday stock charts.
+    var extendedHours: Bool = UserDefaults.standard.object(forKey: "chart.eth") as? Bool ?? true {
+        didSet {
+            guard oldValue != extendedHours else { return }
+            UserDefaults.standard.set(extendedHours, forKey: "chart.eth")
+            if interval.isIntraday { Task { await loadBars() } }
+        }
+    }
     /// Starred timeframes shown in the top bar, saved in UserDefaults "tf.favorites".
     var favoriteIntervals: [Interval] = {
         let raw = UserDefaults.standard.stringArray(forKey: "tf.favorites")

@@ -22,6 +22,35 @@ struct Quote: Sendable {
     let previousClose: Double
     var change: Double { price - previousClose }
     var changePercent: Double { previousClose == 0 ? 0 : change / previousClose * 100 }
+    /// Pre-market / after-hours price (stocks), and which session it's from ("pre" / "post").
+    var ext: Double? = nil
+    var extLabel: String? = nil
+    var extChangePercent: Double? { ext.map { price == 0 ? 0 : ($0 - price) / price * 100 } }
+}
+
+/// US stock session for a bar time: regular 9:30–16:00 ET, pre 4:00–9:30, post 16:00–20:00, else overnight.
+enum USSession { case regular, pre, post, overnight
+    static func of(_ t: Date) -> USSession {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "America/New_York")!
+        let c = cal.dateComponents([.hour, .minute], from: t)
+        let m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+        switch m {
+        case 570..<960: return .regular
+        case 240..<570: return .pre
+        case 960..<1200: return .post
+        default: return .overnight
+        }
+    }
+}
+
+extension SymbolMap {
+    /// US-listed stock or ETF on Yahoo (has pre/post-market sessions), as opposed to futures, indices, FX, crypto, bonds.
+    static func hasExtendedSession(_ raw: String) -> Bool {
+        guard cryptoProduct(raw) == nil, cnbcSymbol(raw) == nil, fredSeries(raw) == nil, dvolCurrency(raw) == nil,
+              Expr.parse(raw) == nil else { return false }
+        let y = yahoo(raw)
+        return !y.hasPrefix("^") && !y.hasSuffix("=F") && !y.hasSuffix("=X") && !y.contains(".")
+    }
 }
 
 /// Timeframe range (seconds left out). Raw values are what the toolbar shows.

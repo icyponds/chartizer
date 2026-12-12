@@ -265,7 +265,13 @@ struct WatchRow: View {
             }
             .frame(width: widths[0], alignment: .leading)
             Group {
-                Text(quote.map { fmt($0.price) } ?? "–").frame(width: widths[1], alignment: .trailing)
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(quote.map { fmt($0.price) } ?? "–")
+                    if let q = quote, let e = q.ext, let l = q.extLabel {
+                        Text("\(l) \(fmt(e))").font(.system(size: 9)).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: widths[1], alignment: .trailing)
                 Text(quote.map { String(format: "%+.2f%%", $0.changePercent) } ?? "").frame(width: widths[2], alignment: .trailing)
                     .foregroundStyle((quote?.change ?? 0) >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
             }
@@ -549,6 +555,13 @@ struct DetailView: View {
                 Text(fmt(q.price)).monospacedDigit().fontWeight(.semibold)
                 Text(String(format: "%+.2f (%+.2f%%)", q.change, q.changePercent)).monospacedDigit()
                     .foregroundStyle(q.change >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
+                if let e = q.ext, let l = q.extLabel, let p = q.extChangePercent {
+                    Text(l).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 4).background(Capsule().fill(Color.secondary.opacity(0.15)))
+                    Text(fmt(e)).monospacedDigit()
+                    Text(String(format: "%+.2f%%", p)).monospacedDigit()
+                        .foregroundStyle(p >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
+                }
             }
             Button { Task { await store.reloadAll() } } label: { Image(systemName: "arrow.clockwise") }
                 .buttonStyle(.borderless).help("Reload")
@@ -570,6 +583,7 @@ struct DetailView: View {
             Toggle("%", isOn: $store.percentScale).help("Percentage price scale (great for comparing)")
             Toggle("log", isOn: $store.logScale).help("Logarithmic price scale")
             Toggle("invert", isOn: $store.inverted).help("Invert the chart")
+            Toggle("ETH", isOn: $store.extendedHours).help("Extended trading hours: pre-market and after-hours on intraday stock charts")
             Toggle("auto", isOn: $store.autoScale)
                 .help("Auto-fit the price scale to the visible bars. Dragging the chart up/down or the price axis turns it off.")
         }
