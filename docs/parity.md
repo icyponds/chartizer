@@ -7,7 +7,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 |---|---|---|
 | Watchlists: lists, sections, collapse, reorder, remove | ✓ | Swipe to remove, drag to reorder |
 | Watchlists: rename list or section, move a symbol between sections | ✗ | |
-| Watchlists: same lists as the Mac | ✗ | Simulator reads the Mac's files; phone needs LAN sync or import (planned) |
+| Watchlists: same lists as the Mac | ✓ | iCloud Drive sync (Settings), or export / import |
 | Watchlist rows: logo, flag, last, change, extended hours | ✓ | |
 | Watchlist rows: names under symbols (futures, econ, bonds, crypto) | ◐ | Futures only so far |
 | Watchlist tick flash | ✓ | Shared row code |
@@ -39,7 +39,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Settings: reset to defaults | ✓ | |
 | Settings: preferences (flash, names, futures names…) | ◐ | Reset only |
 | Undo / redo of changes | ✗ | Mac has ⌘Z and agent undo |
-| Config sync with the Mac (LAN), export / import | ✗ | Planned |
+| Config sync with the Mac (iCloud Drive), export / import | ✓ | Pick iCloud Drive/Chartizer once in Files |
 | AI control (MCP server) | Mac-only | An iPhone app can't host a local server for other apps |
 | Window tabs (⌘T), several windows | Mac-only | iPad multi-window later |
 | Menu bar commands, keyboard shortcuts | Mac-only | Touch equivalents in menus |
