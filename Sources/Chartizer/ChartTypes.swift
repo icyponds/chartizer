@@ -1,0 +1,164 @@
+import SwiftUI
+
+// Chart types (candles, bars, Heikin-Ashi, line, area, baseline…) and their colors. One ChartStyle is saved in
+// settings.json and in each layout; Defaults.chartStyle is the shipped look (hollow white up, solid black down).
+
+enum ChartType: String, Codable, CaseIterable, Identifiable {
+    case bars = "Bars", candles = "Candles", hollow = "Hollow candles", heikinAshi = "Heikin-Ashi"
+    case volumeCandles = "Volume candles", line = "Line", lineMarkers = "Line with markers", step = "Step line"
+    case area = "Area", hlcArea = "HLC area", baseline = "Baseline", columns = "Columns", highLow = "High-low"
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .bars: "chart.bar.xaxis"; case .candles, .volumeCandles: "chart.bar.fill"; case .hollow: "chart.bar"
+        case .heikinAshi: "chart.bar.doc.horizontal"; case .line: "chart.xyaxis.line"; case .lineMarkers: "point.topleft.down.to.point.bottomright.curvepath"
+        case .step: "stairs"; case .area, .hlcArea: "chart.line.uptrend.xyaxis"; case .baseline: "chart.line.flattrend.xyaxis"
+        case .columns: "chart.bar"; case .highLow: "arrow.up.and.down"
+        }
+    }
+    /// Types drawn from candle bodies (whose colors the candle settings control).
+    var usesCandles: Bool { [.candles, .hollow, .heikinAshi, .volumeCandles].contains(self) }
+    var usesLine: Bool { [.line, .lineMarkers, .step, .area, .hlcArea, .baseline].contains(self) }
+}
+
+struct ChartStyle: Codable, Equatable {
+    var type: ChartType = .candles
+    // Candles: body, border and wick colors for up and down bars, each part switchable.
+    var upBody = "#FFFFFF", downBody = "#000000"
+    var upBorder = "#000000", downBorder = "#000000"
+    var upWick = "#000000", downWick = "#000000"
+    var showBody = true, showBorder = true, showWick = true
+    /// Bars, columns, hollow candles, high-low and baseline use these.
+    var upColor = "#089981", downColor = "#F23645"
+    /// Width of candle bodies and bars as a share of the space per bar.
+    var thickness = 0.7
+    var lineColor = "#000000", lineWidth = 1.5
+    /// Fill under area / HLC area / baseline charts.
+    var areaOpacity = 0.15
+    /// Baseline level as a share of the visible price range (0.5 = middle).
+    var baselineLevel = 0.5
+
+    // Old settings files may lack newer keys: decode what's there and keep defaults for the rest.
+    init() {}
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        let x = ChartStyle()
+        func v<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { ((try? c.decodeIfPresent(T.self, forKey: k)) ?? nil) ?? def }
+        type = v(.type, x.type); upBody = v(.upBody, x.upBody); downBody = v(.downBody, x.downBody)
+        upBorder = v(.upBorder, x.upBorder); downBorder = v(.downBorder, x.downBorder)
+        upWick = v(.upWick, x.upWick); downWick = v(.downWick, x.downWick)
+        showBody = v(.showBody, x.showBody); showBorder = v(.showBorder, x.showBorder); showWick = v(.showWick, x.showWick)
+        upColor = v(.upColor, x.upColor); downColor = v(.downColor, x.downColor); thickness = v(.thickness, x.thickness)
+        lineColor = v(.lineColor, x.lineColor); lineWidth = v(.lineWidth, x.lineWidth)
+        areaOpacity = v(.areaOpacity, x.areaOpacity); baselineLevel = v(.baselineLevel, x.baselineLevel)
+    }
+}
+
+/// Heikin-Ashi bars: averaged candles that smooth out noise. Used for drawing only; the price axis and
+/// last-price label keep the real close.
+func heikinAshi(_ b: [Bar]) -> [Bar] {
+    var out: [Bar] = []
+    out.reserveCapacity(b.count)
+    for (i, x) in b.enumerated() {
+        let c = (x.open + x.high + x.low + x.close) / 4
+        let o = i == 0 ? (x.open + x.close) / 2 : (out[i - 1].open + out[i - 1].close) / 2
+        out.append(Bar(time: x.time, open: o, high: max(x.high, o, c), low: min(x.low, o, c), close: c, volume: x.volume))
+    }
+    return out
+}
+
+// MARK: - Picker and style settings
+
+/// Chart-type menu for the top bar.
+struct ChartTypeMenu: View {
+    @Environment(Store.self) private var store
+    @StateVar private var showStyle = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Menu {
+                ForEach(ChartType.allCases) { t in
+                    Button { store.chartStyle.type = t } label: {
+                        if store.chartStyle.type == t { Label(t.rawValue, systemImage: "checkmark") } else { Text(t.rawValue) }
+                    }
+                }
+                Divider()
+                Button("Style settings…") { showStyle = true }
+            } label: {
+                Image(systemName: store.chartStyle.type.icon)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("Chart type: \(store.chartStyle.type.rawValue)")
+            Button { showStyle.toggle() } label: { Image(systemName: "slider.horizontal.3") }
+                .buttonStyle(.borderless).help("Chart style settings")
+                .popover(isPresented: $showStyle, arrowEdge: .bottom) { ChartStyleSettings().environment(store) }
+        }
+    }
+}
+
+struct ChartStyleSettings: View {
+    @Environment(Store.self) private var store
+
+    private func color(_ kp: WritableKeyPath<ChartStyle, String>) -> Binding<Color> {
+        Binding(get: { Color(hex: store.chartStyle[keyPath: kp]) }, set: { store.chartStyle[keyPath: kp] = $0.hexString })
+    }
+    private func flag(_ kp: WritableKeyPath<ChartStyle, Bool>) -> Binding<Bool> {
+        Binding(get: { store.chartStyle[keyPath: kp] }, set: { store.chartStyle[keyPath: kp] = $0 })
+    }
+    private func num(_ kp: WritableKeyPath<ChartStyle, Double>) -> Binding<Double> {
+        Binding(get: { store.chartStyle[keyPath: kp] }, set: { store.chartStyle[keyPath: kp] = $0 })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Type", selection: Binding(get: { store.chartStyle.type }, set: { store.chartStyle.type = $0 })) {
+                ForEach(ChartType.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .frame(width: 260)
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                GridRow {
+                    Text("").gridColumnAlignment(.leading)
+                    Text("Up").font(.caption).foregroundStyle(.secondary)
+                    Text("Down").font(.caption).foregroundStyle(.secondary)
+                }
+                GridRow { Toggle("Body", isOn: flag(\.showBody)); picker(\.upBody); picker(\.downBody) }
+                GridRow { Toggle("Border", isOn: flag(\.showBorder)); picker(\.upBorder); picker(\.downBorder) }
+                GridRow { Toggle("Wick", isOn: flag(\.showWick)); picker(\.upWick); picker(\.downWick) }
+                GridRow { Text("Bars, baseline"); picker(\.upColor); picker(\.downColor) }
+                GridRow {
+                    Text("Line")
+                    picker(\.lineColor)
+                    Stepper(String(format: "%.1f pt", store.chartStyle.lineWidth), value: num(\.lineWidth), in: 0.5...5, step: 0.5)
+                        .fixedSize()
+                }
+            }
+            LabeledSlider(title: "Bar thickness", value: num(\.thickness), range: 0.1...1)
+            LabeledSlider(title: "Area fill", value: num(\.areaOpacity), range: 0...0.6)
+            LabeledSlider(title: "Baseline level", value: num(\.baselineLevel), range: 0...1)
+            HStack {
+                Spacer()
+                Button("Reset to defaults") { store.chartStyle = Defaults.chartStyle }
+            }
+        }
+        .padding(14)
+        .frame(width: 320)
+    }
+
+    private func picker(_ kp: WritableKeyPath<ChartStyle, String>) -> some View {
+        ColorPicker("", selection: color(kp)).labelsHidden()
+    }
+}
+
+private struct LabeledSlider: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var body: some View {
+        HStack {
+            Text(title).frame(width: 100, alignment: .leading)
+            Slider(value: $value, in: range)
+            Text(String(format: "%.0f%%", value * 100)).monospacedDigit().frame(width: 40, alignment: .trailing)
+        }
+    }
+}

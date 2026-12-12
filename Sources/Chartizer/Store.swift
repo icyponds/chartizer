@@ -170,6 +170,8 @@ final class Store {
         LocalPrefs.shared.set(favoriteIntervals.map(\.rawValue), forKey: "tf.favorites")
     }
     var drawings: [String: [Drawing]] = [:] { didSet { scheduleUISave() } }   // by symbol
+    /// Chart type and candle colors.
+    var chartStyle: ChartStyle = Defaults.chartStyle { didSet { scheduleUISave() } }
     /// Indicators from the library (Bollinger Bands, RSI, MACD…), in the order added.
     var studies: [Study] = [] { didSet { scheduleUISave() } }
     func addStudy(_ k: StudyKind) { studies.append(Study(k)) }
@@ -363,6 +365,7 @@ final class Store {
         var interval: Interval?
         var movingAverages: [MovingAverage]?
         var provider: ProviderKind?
+        var chartStyle: ChartStyle?
     }
     @ObservationIgnored private var uiLoaded = false
     @ObservationIgnored private var uiSaveTask: Task<Void, Never>?
@@ -381,6 +384,7 @@ final class Store {
             if let v = u.interval { interval = v }
             if let v = u.movingAverages { movingAverages = v }
             if let v = u.provider { provider = v }
+            chartStyle = u.chartStyle ?? Defaults.chartStyle
             if let w = u.watchlistWidth, w.isFinite, w >= 150 { savedWatchlistWidth = CGFloat(w); watchlistWidth = CGFloat(w) }
             if !compareSymbols.isEmpty { Task { await loadCompares() } }
         }
@@ -402,6 +406,7 @@ final class Store {
         locked = Defaults.locked; logScale = Defaults.logScale; percentScale = Defaults.percentScale
         inverted = Defaults.inverted; autoScale = Defaults.autoScale
         movingAverages = Defaults.movingAverages; studies = Defaults.studies; interval = Defaults.interval
+        chartStyle = Defaults.chartStyle
         compareSymbols = []; compareBars = [:]
         LocalPrefs.shared.reset()
         hiddenSeries = []; collapsedSections = []
@@ -417,7 +422,7 @@ final class Store {
         let u = UIState(locked: locked, logScale: logScale, percentScale: percentScale, inverted: inverted, autoScale: autoScale,
                         compareSymbols: compareSymbols, drawings: drawings, watchlistWidth: savedWatchlistWidth.map(Double.init),
                         studies: studies, symbol: selectedSymbol, interval: interval, movingAverages: movingAverages,
-                        provider: provider)
+                        provider: provider, chartStyle: chartStyle)
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let d = try? enc.encode(u) else { return }
         try? FileManager.default.createDirectory(at: Self.settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -70,6 +70,7 @@ struct ChartView: View {
     var onRemoveCompare: (String) -> Void = { _ in }
     var onRemoveAllCompares: () -> Void = {}
     var studies: [Study] = []
+    var style = Defaults.chartStyle
     var onRemoveStudy: (UUID) -> Void = { _ in }
     @StateVar private var studyOut: [UUID: StudyOutput] = [:]
     @StateVar private var studySettings: UUID?
@@ -532,23 +533,7 @@ struct ChartView: View {
         }
 
         // Close-only series (FRED, spreads of them) draw as a line, instead of flat dashes.
-        if closeOnly {
-            strokeLine(clip, bars.map(\.close), f, color: ink, width: 1.5, base: nil)
-        }
-        // Candles: hollow white up, solid black down.
-        var upBody = Path(), dnBody = Path(), wicks = Path()
-        for i in f.start..<f.end where !closeOnly {
-            let b = bars[i]
-            let x = f.x(i)
-            let y1 = f.y(b.open), y2 = f.y(b.close)
-            let body = CGRect(x: x - bodyW / 2, y: min(y1, y2), width: bodyW, height: max(abs(y1 - y2), 1))
-            wicks.move(to: CGPoint(x: x, y: f.y(b.high))); wicks.addLine(to: CGPoint(x: x, y: f.y(b.low)))
-            if b.close >= b.open { upBody.addRect(body) } else { dnBody.addRect(body) }
-        }
-        clip.stroke(wicks, with: .color(ink), lineWidth: 1)
-        clip.fill(upBody, with: .color(paper))
-        clip.stroke(upBody, with: .color(ink), lineWidth: 1)
-        clip.fill(dnBody, with: .color(ink))
+        drawPrice(clip, f, plot)
 
         for (k, ma) in averages.enumerated() where k < maLines.count && maLines[k].count == bars.count && maVisible(ma) {
             strokeLine(clip, maLines[k], f, color: Color(hex: ma.colorHex), width: 1.2, base: nil)
@@ -778,6 +763,119 @@ struct ChartView: View {
                     .padding(.leading, 8)
                     .offset(y: paneTop(plot, panes, k) + 3)
             }
+        }
+    }
+
+    /// The price series in the chosen chart type. Close-only feeds are always a line.
+    private func drawPrice(_ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect) {
+        let st = style
+        let type: ChartType = closeOnly && !st.type.usesLine ? .line : st.type
+        let range = f.start..<f.end
+        let w = max(f.perBar * CGFloat(st.thickness), 1)
+        let up = Color(hex: st.upColor), dn = Color(hex: st.downColor), lineC = Color(hex: st.lineColor)
+        let lw = CGFloat(st.lineWidth)
+
+        func linePath(_ v: (Int) -> Double, step: Bool = false) -> Path {
+            var p = Path(); var last: CGPoint?
+            for i in max(f.start - 1, 0)..<min(f.end + 1, bars.count) {
+                let pt = CGPoint(x: f.x(i), y: f.y(v(i)))
+                if let l = last { if step { p.addLine(to: CGPoint(x: pt.x, y: l.y)) }; p.addLine(to: pt) } else { p.move(to: pt) }
+                last = pt
+            }
+            return p
+        }
+        func closed(_ p: Path, to y: CGFloat) -> Path {
+            var a = p
+            let lo = max(f.start - 1, 0), hi = min(f.end, bars.count - 1)
+            guard hi >= lo else { return a }
+            a.addLine(to: CGPoint(x: f.x(hi), y: y)); a.addLine(to: CGPoint(x: f.x(lo), y: y)); a.closeSubpath()
+            return a
+        }
+
+        switch type {
+        case .candles, .hollow, .heikinAshi, .volumeCandles:
+            let src = type == .heikinAshi ? heikinAshi(bars) : bars
+            let maxV = type == .volumeCandles ? max(range.map { bars[$0].volume }.max() ?? 0, 1) : 1
+            // Group by color so each part is one fill or stroke per color.
+            var bodies: [String: Path] = [:], hollowBodies: [String: Path] = [:], borders: [String: Path] = [:], wicks: [String: Path] = [:]
+            for i in range {
+                let b = src[i], x = f.x(i)
+                let isUp = b.close >= b.open
+                var bw = w
+                if type == .volumeCandles { bw = max(1, f.perBar * 0.95 * CGFloat(0.15 + 0.85 * bars[i].volume / maxV)) }
+                let y1 = f.y(b.open), y2 = f.y(b.close)
+                let body = CGRect(x: x - bw / 2, y: min(y1, y2), width: bw, height: max(abs(y1 - y2), 1))
+                if type == .hollow {
+                    // Hollow when it closed above its open; colored by the change from the previous close.
+                    let c = i > 0 && b.close < src[i - 1].close ? st.downColor : st.upColor
+                    if st.showWick { wicks[c, default: Path()].move(to: CGPoint(x: x, y: f.y(b.high))); wicks[c]!.addLine(to: CGPoint(x: x, y: f.y(b.low))) }
+                    if isUp { hollowBodies[c, default: Path()].addRect(body) } else { bodies[c, default: Path()].addRect(body) }
+                    continue
+                }
+                if st.showWick {
+                    let c = isUp ? st.upWick : st.downWick
+                    wicks[c, default: Path()].move(to: CGPoint(x: x, y: f.y(b.high))); wicks[c]!.addLine(to: CGPoint(x: x, y: f.y(b.low)))
+                }
+                if st.showBody { bodies[isUp ? st.upBody : st.downBody, default: Path()].addRect(body) }
+                if st.showBorder { borders[isUp ? st.upBorder : st.downBorder, default: Path()].addRect(body) }
+            }
+            for (c, p) in wicks { ctx.stroke(p, with: .color(Color(hex: c)), lineWidth: 1) }
+            for (c, p) in bodies { ctx.fill(p, with: .color(Color(hex: c))) }
+            for (c, p) in hollowBodies { ctx.fill(p, with: .color(paper)); ctx.stroke(p, with: .color(Color(hex: c)), lineWidth: 1) }
+            for (c, p) in borders { ctx.stroke(p, with: .color(Color(hex: c)), lineWidth: 1) }
+        case .bars, .highLow:
+            var upP = Path(), dnP = Path()
+            let tick = max(min(w / 2, 6), 1)
+            for i in range {
+                let b = bars[i], x = f.x(i)
+                var p = Path()
+                p.move(to: CGPoint(x: x, y: f.y(b.high))); p.addLine(to: CGPoint(x: x, y: f.y(b.low)))
+                if type == .bars {
+                    p.move(to: CGPoint(x: x - tick, y: f.y(b.open))); p.addLine(to: CGPoint(x: x, y: f.y(b.open)))
+                    p.move(to: CGPoint(x: x, y: f.y(b.close))); p.addLine(to: CGPoint(x: x + tick, y: f.y(b.close)))
+                }
+                if b.close >= b.open { upP.addPath(p) } else { dnP.addPath(p) }
+            }
+            let bw: CGFloat = type == .highLow ? max(min(w, 4), 1.5) : (f.perBar > 6 ? 1.5 : 1)
+            ctx.stroke(upP, with: .color(up), lineWidth: bw); ctx.stroke(dnP, with: .color(dn), lineWidth: bw)
+        case .columns:
+            var upP = Path(), dnP = Path()
+            for i in range {
+                let b = bars[i], y = f.y(b.close)
+                let r = CGRect(x: f.x(i) - w / 2, y: y, width: w, height: max(plot.maxY - y, 1))
+                if i == 0 || b.close >= bars[i - 1].close { upP.addRect(r) } else { dnP.addRect(r) }
+            }
+            ctx.fill(upP, with: .color(up.opacity(0.7))); ctx.fill(dnP, with: .color(dn.opacity(0.7)))
+        case .line, .lineMarkers, .step:
+            ctx.stroke(linePath({ bars[$0].close }, step: type == .step), with: .color(lineC), lineWidth: lw)
+            if type == .lineMarkers {
+                let r = max(1.5, min(3, f.perBar * 0.25))
+                for i in range { ctx.fill(Path(ellipseIn: CGRect(x: f.x(i) - r, y: f.y(bars[i].close) - r, width: 2 * r, height: 2 * r)), with: .color(lineC)) }
+            }
+        case .area:
+            let p = linePath { bars[$0].close }
+            ctx.fill(closed(p, to: plot.maxY), with: .linearGradient(Gradient(colors: [lineC.opacity(st.areaOpacity * 2), lineC.opacity(st.areaOpacity * 0.2)]),
+                                                                       startPoint: CGPoint(x: 0, y: plot.minY), endPoint: CGPoint(x: 0, y: plot.maxY)))
+            ctx.stroke(p, with: .color(lineC), lineWidth: lw)
+        case .hlcArea:
+            let hi = linePath { bars[$0].high }, lo = linePath { bars[$0].low }, cl = linePath { bars[$0].close }
+            ctx.fill(closed(hi, to: plot.maxY), with: .color(up.opacity(st.areaOpacity)))
+            ctx.fill(closed(lo, to: plot.maxY), with: .color(paper))
+            ctx.fill(closed(lo, to: plot.maxY), with: .color(dn.opacity(st.areaOpacity * 0.5)))
+            ctx.stroke(hi, with: .color(up), lineWidth: 1); ctx.stroke(lo, with: .color(dn), lineWidth: 1)
+            ctx.stroke(cl, with: .color(lineC), lineWidth: lw)
+        case .baseline:
+            // Green above the base level, red below; the level is a share of the visible range.
+            let baseY = plot.minY + plot.height * CGFloat(1 - st.baselineLevel)
+            let p = linePath { bars[$0].close }
+            for (color, rect) in [(up, CGRect(x: plot.minX, y: plot.minY, width: plot.width, height: baseY - plot.minY)),
+                                  (dn, CGRect(x: plot.minX, y: baseY, width: plot.width, height: plot.maxY - baseY))] {
+                var c = ctx; c.clip(to: Path(rect))
+                c.fill(closed(p, to: baseY), with: .color(color.opacity(st.areaOpacity)))
+                c.stroke(p, with: .color(color), lineWidth: lw)
+            }
+            var b = Path(); b.move(to: CGPoint(x: plot.minX, y: baseY)); b.addLine(to: CGPoint(x: plot.maxX, y: baseY))
+            ctx.stroke(b, with: .color(Color(white: 0.5)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
         }
     }
 

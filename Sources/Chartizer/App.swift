@@ -588,6 +588,7 @@ struct DetailView: View {
                         onRemoveCompare: { s in store.compareSymbols.removeAll { $0 == s }; store.compareBars[s] = nil },
                         onRemoveAllCompares: { store.compareSymbols = []; store.compareBars = [:] },
                         studies: store.studies,
+                        style: store.chartStyle,
                         onRemoveStudy: { store.removeStudy($0) })
                     .id("\(store.barsSymbol ?? "")-\(store.interval.rawValue)")
                 }
@@ -629,6 +630,7 @@ struct DetailView: View {
                 }
 
             Divider().frame(height: 18)
+            ChartTypeMenu()
             Button { showIndicators.toggle() } label: { Label("Indicators", systemImage: "function") }
                 .buttonStyle(.borderless).fixedSize()
                 .keyboardShortcut("/", modifiers: [.command])

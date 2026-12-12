@@ -17,6 +17,7 @@ enum Defaults {
          MovingAverage(kind: .sma, length: 200, colorHex: "#111111")]
     }
     static let studies: [Study] = []
+    static let chartStyle = ChartStyle()
     static let locked = false, logScale = false, percentScale = false, inverted = false, autoScale = true
     static let extendedHours = true
     static let flashTicks = true
