@@ -241,7 +241,8 @@ enum TA {
 }
 
 extension Study {
-    func compute(_ bars: [Bar], intraday: Bool) -> StudyOutput {
+    /// `utcSessions`: 24-hour markets (crypto) start a new VWAP session at 00:00 UTC instead of New York midnight.
+    func compute(_ bars: [Bar], intraday: Bool, utcSessions: Bool = false) -> StudyOutput {
         let c = bars.map(\.close), h = bars.map(\.high), l = bars.map(\.low), v = bars.map(\.volume)
         let hl2 = bars.map { ($0.high + $0.low) / 2 }, hlc3 = bars.map { ($0.high + $0.low + $0.close) / 3 }
         let col = colorHex
@@ -276,7 +277,7 @@ extension Study {
         case .vwap:
             // Resets each session on intraday charts; on daily and longer, each year (an anchored VWAP).
             var out = [Double](repeating: .nan, count: N)
-            var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "America/New_York")!
+            var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: utcSessions ? "UTC" : "America/New_York")!
             var pv = 0.0, vol = 0.0
             for i in 0..<N {
                 let newPeriod = i == 0 || (intraday ? !cal.isDate(bars[i].time, inSameDayAs: bars[i - 1].time)
@@ -284,7 +285,8 @@ extension Study {
                 if newPeriod { pv = 0; vol = 0 }
                 let w = v[i] > 0 ? v[i] : 1
                 pv += hlc3[i] * w; vol += w
-                out[i] = pv / vol
+                // Leave a gap where a new session starts, so the line doesn't jump across it.
+                out[i] = newPeriod && i > 0 ? .nan : pv / vol
             }
             return StudyOutput(lines: [line("VWAP", out)])
         case .supertrend:

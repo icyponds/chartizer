@@ -329,7 +329,8 @@ struct ChartView: View {
         let closes = bars.map(\.close)
         maLines = averages.map { $0.kind == .sma ? sma(closes, $0.length) : ema(closes, $0.length) }
         var so: [UUID: StudyOutput] = [:]
-        for s in studies { so[s.id] = s.compute(bars, intraday: interval.isIntraday) }
+        let utc = SymbolMap.cryptoProduct(symbol) != nil || CapSeries.of(symbol) != nil
+        for s in studies { so[s.id] = s.compute(bars, intraday: interval.isIntraday, utcSessions: utc) }
         studyOut = so
         // Line each compare series up with the main bars (last value at or before each bar).
         let slack: TimeInterval = interval.isIntraday ? 1 : 12 * 3600

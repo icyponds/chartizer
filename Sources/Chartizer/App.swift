@@ -631,6 +631,7 @@ struct DetailView: View {
 
             Divider().frame(height: 18)
             ChartTypeMenu()
+            LayoutMenu()
             Button { showIndicators.toggle() } label: { Label("Indicators", systemImage: "function") }
                 .buttonStyle(.borderless).fixedSize()
                 .keyboardShortcut("/", modifiers: [.command])

@@ -83,6 +83,7 @@ final class Store {
             if let id = local.selected, local.lists.contains(where: { $0.id == id }) { selectedListID = id }
         }
         loadUIState()
+        loadLayouts()
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.saveUIStateNow() }
         }
@@ -170,6 +171,10 @@ final class Store {
         LocalPrefs.shared.set(favoriteIntervals.map(\.rawValue), forKey: "tf.favorites")
     }
     var drawings: [String: [Drawing]] = [:] { didSet { scheduleUISave() } }   // by symbol
+    /// Saved layouts (layouts.json) and which one is in use.
+    var layouts: [ChartLayout] = []
+    var currentLayoutID: UUID = ChartLayout.defaultID
+    var layoutIncludesSymbol = false
     /// Chart type and candle colors.
     var chartStyle: ChartStyle = Defaults.chartStyle { didSet { scheduleUISave() } }
     /// Indicators from the library (Bollinger Bands, RSI, MACD…), in the order added.
