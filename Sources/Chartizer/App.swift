@@ -505,8 +505,9 @@ struct WatchRow: View {
                 .foregroundStyle((quote?.change ?? 0) >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
         }
         .font(.system(size: 12))
-        // Every row the same height, whether or not it has a second line (post-market price, name).
-        .frame(minHeight: 28)
+        // Every row exactly the same height, whether or not it has a second line (post-market price, name). With
+        // heights that varied by row, the list re-measured rows when one was clicked and its scroll position jumped.
+        .frame(height: 30)
     }
 
     /// A name line for tickers that don't say what they are (not plain stocks and ETFs, which have logos).
@@ -589,6 +590,7 @@ struct SectionHeader: View {
                 .help("Section options")
         }
         .padding(.top, 6)
+        .frame(height: 26)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture(count: 2) { draft = name.capitalized; renaming = true; focused = true }
