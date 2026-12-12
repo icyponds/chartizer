@@ -65,6 +65,7 @@ struct DelayBadge: View {
             }
             .font(.system(size: 8, weight: .bold))
             .baselineOffset(6)
+            .lineLimit(1).fixedSize()
             .help(d.tooltip)
         }
     }

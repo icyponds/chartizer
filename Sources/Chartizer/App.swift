@@ -470,6 +470,9 @@ struct WatchRow: View {
                     // Futures: what the contract is, in the size of the pre/post line.
                     if store.showFuturesNames, let f = FuturesInfo.of(symbol) {
                         Text(f.label).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                    } else if let n = subtitle {
+                        // Yields, economic series, crypto, indices, spreads: what the ticker is.
+                        Text(n).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                     }
                 }
             }
@@ -488,6 +491,15 @@ struct WatchRow: View {
                 .foregroundStyle((quote?.change ?? 0) >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
         }
         .font(.system(size: 12))
+        // Every row the same height, whether or not it has a second line (post-market price, name).
+        .frame(minHeight: 28)
+    }
+
+    /// A name line for tickers that don't say what they are (not plain stocks and ETFs, which have logos).
+    private var subtitle: String? {
+        if case .remote = LogoResolver.kind(symbol), SymbolMap.cryptoProduct(symbol) == nil { return nil }
+        if let e = Expr.parse(symbol), e.orderedSymbols.count > 1 { return "Spread" }
+        return SymbolNames.shared.describe(symbol)?.name
     }
 }
 

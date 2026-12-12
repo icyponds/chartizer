@@ -221,13 +221,14 @@ private struct LogoView: View {
     var body: some View {
         switch kind {
         case .pair(let a, let b):
+            // Two smaller logos overlapping diagonally, in the space of one, so spreads line up with the other rows.
             ZStack(alignment: .topLeading) {
-                LogoView(kind: a, size: size)
-                LogoView(kind: b, size: size)
-                    .overlay(Circle().stroke(Color.windowBackground, lineWidth: 1.5))
-                    .offset(x: size * 0.55)
+                LogoView(kind: a, size: size * 0.68)
+                LogoView(kind: b, size: size * 0.68)
+                    .overlay(Circle().stroke(Color.windowBackground, lineWidth: 1))
+                    .offset(x: size * 0.32, y: size * 0.32)
             }
-            .frame(width: size * 1.55, height: size, alignment: .leading)
+            .frame(width: size, height: size, alignment: .topLeading)
         default:
             single.frame(width: size, height: size).clipShape(Circle())
         }
