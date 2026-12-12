@@ -154,8 +154,17 @@ struct ChartView: View {
 
     /// Floating tools over the chart's left edge end at this window x (Mac): legends start past them.
     @Environment(\.legendClearance) private var legendClearance
-    @StateVar private var globalMinX: CGFloat = 0
-    private var legendInset: CGFloat { max(0, legendClearance - globalMinX - 8) }
+    @StateVar private var globalOrigin: CGPoint = .zero
+    @StateVar private var mainLegendHeight: CGFloat = 40
+    /// How far a legend spanning `top..<top+height` (chart coordinates) moves right: only when it sits beside the
+    /// floating drawing tools.
+    private func legendInset(top: CGFloat, height: CGFloat) -> CGFloat {
+        let r = legendClearance
+        guard r != .zero else { return 0 }
+        let a = globalOrigin.y + top, b = a + height
+        guard b > r.minY - 2, a < r.maxY + 2 else { return 0 }
+        return max(0, r.maxX + 6 - globalOrigin.x - 8)
+    }
 
     private let axisWidth: CGFloat = 76
     private let timeAxisHeight: CGFloat = 24
@@ -171,13 +180,15 @@ struct ChartView: View {
             let _ = { ref.plotWidth = plot.width; ref.plot = plot; ref.locked = options.locked }()
             ZStack(alignment: .topLeading) {
                 Canvas(rendersAsynchronously: false) { ctx, _ in draw(ctx, plot: plot, panes: paneHs) }
-                legend(plot: plot).padding(8).padding(.leading, legendInset).offset(y: plot.minY)
+                legend(plot: plot)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mainLegendHeight = $0 }
+                    .padding(8).padding(.leading, legendInset(top: plot.minY + 8, height: mainLegendHeight)).offset(y: plot.minY)
                 paneLegends(plot: plot, panes: paneHs)
                 paneDividers(plot: plot, panes: paneHs, width: geo.size.width)
                 if let p = eventPopover { eventCard(p, plot: plot) }
             }
             .background(paper)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { globalMinX = $0 }
+            .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { globalOrigin = $0 }
             .environment(\.colorScheme, T.dark ? .dark : .light)
             .contentShape(Rectangle())
             .onContinuousHover { phase in
@@ -911,7 +922,7 @@ struct ChartView: View {
                                onUp: pos > 0 && paneEditable ? { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(st.id, by: -1) } } : nil,
                                onDown: pos < n - 1 && paneEditable ? { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(st.id, by: 1) } } : nil)
                     .font(.system(size: 11).monospacedDigit())
-                    .padding(.leading, 8 + legendInset)
+                    .padding(.leading, 8 + legendInset(top: paneTop(plot, panes, k) + 3, height: 18))
                     .offset(y: paneTop(plot, panes, k) + 3)
             }
         }

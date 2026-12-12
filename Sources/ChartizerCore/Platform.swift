@@ -201,6 +201,7 @@ extension View {
 }
 
 extension EnvironmentValues {
-    /// Window x where floating controls over the charts' left edge end (the Mac's drawing tools); 0 = none.
-    @Entry var legendClearance: CGFloat = 0
+    /// Window frame of the floating controls over the charts' left edge (the Mac's drawing tools); .zero = none.
+    /// Legends that would sit beside them move right; the others stay where they are.
+    @Entry var legendClearance: CGRect = .zero
 }

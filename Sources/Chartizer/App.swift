@@ -717,19 +717,21 @@ struct DetailView: View {
         attachPanels(chart)
     }
 
-    @StateVar private var chartMinX: CGFloat = 0
+    @StateVar private var railFrame: CGRect = .zero
     /// Window x where the drawing-tools strip ends: legends of charts under it start past this.
-    private var legendClearance: CGFloat { chartMinX + 8 + (store.toolRailCollapsed ? 32 : 36) + 6 }
 
     private var chart: some View {
         ChartGridView(windowID: windowID)
             // The drawing tools float over the chart's left edge (candles and lines run underneath); legends start
             // to the right of them.
-            .environment(\.legendClearance, legendClearance)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { chartMinX = $0 }
+            .environment(\.legendClearance, railFrame)
             .extendsUnderSidebar()
             .overlay(alignment: .topLeading) {
-                ToolRail().padding(.leading, 8).padding(.vertical, 10).frame(maxHeight: .infinity, alignment: .center)
+                ToolRail()
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { r in
+                        withAnimation(.easeOut(duration: 0.15)) { railFrame = r }
+                    }
+                    .padding(.leading, 8).padding(.vertical, 10).frame(maxHeight: .infinity, alignment: .center)
             }
             // The scale buttons float over the chart's bottom-right corner.
             .overlay(alignment: .bottom) { floatingControls }
