@@ -339,7 +339,7 @@ struct WatchRow: View {
             HStack(spacing: 6) {
                 TickerLogo(symbol: symbol)
                 Text(SymbolMap.display(symbol)).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
-                    .layoutPriority(1)
+                    .minimumScaleFactor(0.8).layoutPriority(1)
                 DelayBadge(symbol: symbol).padding(.leading, -4)
             }
         } last: {
@@ -793,9 +793,9 @@ struct WatchColumns<A: View, B: View, C: View>: View {
             symbol().padding(.trailing, 4).frame(minWidth: 40, idealWidth: widths[0], maxWidth: widths[0], alignment: .leading)
                 .overlay(alignment: .trailing) { edge(0) }
                 .layoutPriority(1)
-            last().padding(.trailing, 6).frame(width: widths[1], alignment: .trailing)
+            last().minimumScaleFactor(0.7).padding(.trailing, 6).frame(width: widths[1], alignment: .trailing)
                 .overlay(alignment: .trailing) { edge(1) }
-            chg().padding(.trailing, 6).frame(width: widths[2], alignment: .trailing)
+            chg().minimumScaleFactor(0.7).padding(.trailing, 6).frame(width: widths[2], alignment: .trailing)
                 .overlay(alignment: .trailing) { edge(2) }
             Spacer(minLength: 0)
         }
