@@ -29,7 +29,8 @@ struct AgentSnapshot {
     var magnetMode: Bool? = nil
     /// Brokerage data sources: order and the ones switched off.
     var dataSources: ([BrokerID], Set<BrokerID>)? = nil
-    var theme: String? = nil
+    /// Appearance, light theme, dark theme.
+    var theme: (AppearanceMode, String, String)? = nil
     var extHours: (String, Double)? = nil
 }
 
@@ -47,7 +48,7 @@ extension Store {
                                        chainView: (options.columns, options.strikeCount, options.allStrikes),
                                        cryptoFeeds: (LocalPrefs.shared.object(forKey: "crypto.feeds") as? [String: String]) ?? [:],
                                        magnetMode: MagnetState.shared.mode,
-                                       dataSources: (BrokerHub.shared.order, BrokerHub.shared.disabled), theme: chartTheme,
+                                       dataSources: (BrokerHub.shared.order, BrokerHub.shared.disabled), theme: (appearance, lightTheme, darkTheme),
                                        extHours: (extHoursColor, extHoursOpacity))
     }
 
@@ -127,7 +128,11 @@ extension Store {
         if let (o, off) = s.dataSources, BrokerHub.shared.order != o || BrokerHub.shared.disabled != off {
             BrokerHub.shared.order = o; BrokerHub.shared.disabled = off
         }
-        if let t = s.theme, chartTheme != t { chartTheme = t }
+        if let (m, l, d) = s.theme {
+            if lightTheme != l { lightTheme = l }
+            if darkTheme != d { darkTheme = d }
+            if appearance != m { appearance = m }
+        }
         if let e = s.extHours, e.0 != extHoursColor || e.1 != extHoursOpacity { extHoursColor = e.0; extHoursOpacity = e.1 }
         if let (c, n, all) = s.chainView {
             if options.columns != c { options.columns = c }

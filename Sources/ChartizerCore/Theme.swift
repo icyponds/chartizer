@@ -191,7 +191,69 @@ private extension Array {
     nonisolated(unsafe) static let shared = ThemeState()
     var id: String = Defaults.chartTheme
     var current: ChartTheme { ChartTheme.named(id) ?? .paper }
+    /// The system is in dark mode (read by SystemAppearance).
+    var systemDark = SystemAppearance.isDark
+    /// Match system is on: the app's windows follow the system rather than being forced light or dark.
+    var followsSystem = Defaults.appearance == .system
 }
+
+/// Light / dark: follow the system, or keep one.
+enum AppearanceMode: String, Codable, CaseIterable, Identifiable {
+    case system, light, dark
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .system: "Match system"
+        case .light: "Always light"
+        case .dark: "Always dark"
+        }
+    }
+}
+
+/// The system's light / dark mode, and its changes (also those of "Auto", at sunset and sunrise).
+enum SystemAppearance {
+    static var isDark: Bool {
+        // Debug hook for tests: a file holding "dark" or "light" stands in for the system setting.
+        if let p = ProcessInfo.processInfo.environment["CHARTIZER_FAKE_APPEARANCE"] {
+            return (try? String(contentsOfFile: p, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) == "dark"
+        }
+        #if os(macOS)
+        // The global preference, not NSApp.effectiveAppearance: the app sets its own appearance from the theme.
+        CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
+        return (CFPreferencesCopyAppValue("AppleInterfaceStyle" as CFString, kCFPreferencesAnyApplication) as? String) == "Dark"
+        #else
+        return UIScreen.main.traitCollection.userInterfaceStyle == .dark
+        #endif
+    }
+
+    #if os(macOS)
+    nonisolated(unsafe) private static var observers: [NSObjectProtocol] = []
+    /// Calls `changed` on the main actor whenever the system switches (and when the app comes to the front).
+    @MainActor static func observe(_ changed: @escaping @MainActor (Bool) -> Void) {
+        guard observers.isEmpty else { return }
+        let fire: @Sendable (Notification) -> Void = { _ in
+            // The preference is written just before the notification; read it a moment later.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { MainActor.assumeIsolated { changed(isDark) } }
+        }
+        observers.append(DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main, using: fire))
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main, using: fire))
+    }
+    #endif
+}
+
+#if os(iOS)
+/// Reads the system's light / dark mode on the phone: the root view's color scheme while Match system leaves it unforced.
+struct SystemAppearanceReader: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    let store: Store
+    func body(content: Content) -> some View {
+        content.onChange(of: scheme, initial: true) { _, s in
+            if store.appearance == .system { store.systemAppearanceChanged(s == .dark) }
+        }
+    }
+}
+#endif
 
 // MARK: - Picker
 
@@ -236,24 +298,40 @@ struct ThemePicker: View {
     var columns = 2
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            Picker("Appearance", selection: Binding(get: { store.appearance }, set: { store.appearance = $0 })) {
+                ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 380)
+            Text(store.appearance == .system
+                 ? "Pick a light theme and a dark theme: the app switches with the system's light and dark mode."
+                 : "The app stays \(store.appearance == .dark ? "dark" : "light"), whatever the system's mode.")
+                .font(.caption).foregroundStyle(.secondary)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
                 ForEach(ChartTheme.all) { t in
-                    Button { store.chartTheme = t.id } label: {
+                    let picked = t.id == (t.dark ? store.darkTheme : store.lightTheme)
+                    let showing = store.chartTheme == t.id
+                    Button { store.pickTheme(t.id) } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             ThemePreview(theme: t)
                                 .frame(height: 56)
                                 .clipShape(RoundedRectangle(cornerRadius: 6))
                                 .overlay(RoundedRectangle(cornerRadius: 6)
-                                    .strokeBorder(store.chartTheme == t.id ? Color.accentColor : Color.secondary.opacity(0.25),
-                                                  lineWidth: store.chartTheme == t.id ? 2 : 1))
-                            Text(t.name).font(.caption).lineLimit(1)
-                                .foregroundStyle(store.chartTheme == t.id ? Color.accentColor : Color.primary)
+                                    .strokeBorder(showing ? Color.accentColor : picked ? Color.accentColor.opacity(0.5) : Color.secondary.opacity(0.25),
+                                                  lineWidth: picked ? 2 : 1))
+                            HStack(spacing: 4) {
+                                Text(t.name).lineLimit(1)
+                                Spacer(minLength: 2)
+                                if picked { Text(t.dark ? "Dark" : "Light").foregroundStyle(.secondary) }
+                            }
+                            .font(.caption)
+                            .foregroundStyle(showing ? Color.accentColor : Color.primary)
                         }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(t.name) theme")
-                    .accessibilityAddTraits(store.chartTheme == t.id ? .isSelected : [])
+                    .accessibilityLabel("\(t.name) theme, \(t.dark ? "dark" : "light")")
+                    .accessibilityAddTraits(picked ? .isSelected : [])
                 }
             }
             Button("Reset colors to theme") { store.resetColorsToTheme() }
@@ -274,5 +352,23 @@ extension Color {
         UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
         #endif
         return 0.299 * r + 0.587 * g + 0.114 * b > 0.62
+    }
+}
+
+/// Settings rows: appearance, and the theme for light and for dark mode.
+struct AppearanceSettings: View {
+    @Environment(Store.self) private var store
+    var body: some View {
+        Picker("Appearance", selection: Binding(get: { store.appearance }, set: { store.appearance = $0 })) {
+            ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) }
+        }
+        Picker("Light theme", selection: Binding(get: { store.lightTheme }, set: { store.lightTheme = $0 })) {
+            ForEach(ChartTheme.all.filter { !$0.dark }) { Text($0.name).tag($0.id) }
+        }
+        .disabled(store.appearance == .dark)
+        Picker("Dark theme", selection: Binding(get: { store.darkTheme }, set: { store.darkTheme = $0 })) {
+            ForEach(ChartTheme.all.filter(\.dark)) { Text($0.name).tag($0.id) }
+        }
+        .disabled(store.appearance == .light)
     }
 }

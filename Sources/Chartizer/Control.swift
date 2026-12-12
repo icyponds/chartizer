@@ -338,12 +338,17 @@ enum AppCommands {
         return l
     }
 
+    static func appearanceInfo(_ s: Store) -> [String: Any] {
+        ["mode": s.appearance.rawValue, "light_theme": s.lightTheme, "dark_theme": s.darkTheme,
+         "system_dark": ThemeState.shared.systemDark, "showing": s.chartTheme, "dark": s.showsDark]
+    }
+
     static func state(_ s: Store) -> [String: Any] {
         [
             "symbol": s.selectedSymbol ?? NSNull(), "symbol_name": s.selectedSymbol.flatMap { SymbolNames.shared.legendLabel($0) } ?? NSNull(),
             "timeframe": s.interval.rawValue, "chart_type": s.chartStyle.type.rawValue,
             "magnet_mode": MagnetState.shared.mode,
-            "theme": s.chartTheme,
+            "theme": s.chartTheme, "appearance": s.appearance.rawValue, "light_theme": s.lightTheme, "dark_theme": s.darkTheme,
             "chart_style": json(s.chartStyle),
             "indicators": s.studies.map { var i = $0.info; i["visible"] = !s.hiddenSeries.contains("st:\($0.id)"); return i },
             "moving_averages": s.movingAverages.map { ["id": $0.id.uuidString, "kind": $0.kind.rawValue, "length": $0.length, "color": $0.colorHex,
@@ -822,17 +827,39 @@ enum AppCommands {
             return paneList(s)
         })
         c.append(AppCommand(name: "list_themes", summary: "Chart themes: one palette for the chart, volume, moving averages, every indicator, drawings and volume profiles.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
-            ChartTheme.all.map { ["id": $0.id, "name": $0.name, "dark": $0.dark, "current": $0.id == s.chartTheme] as [String: Any] }
+            ChartTheme.all.map { ["id": $0.id, "name": $0.name, "dark": $0.dark, "current": $0.id == s.chartTheme,
+                                  "picked": $0.id == ($0.dark ? s.darkTheme : s.lightTheme)] as [String: Any] }
         })
-        c.append(AppCommand(name: "set_theme", summary: "Switch the chart theme. Colors picked by hand stay; reset_colors puts every color back to the theme's.",
+        c.append(AppCommand(name: "get_appearance", summary: "Light / dark: the mode (system = Match system, light, dark), the light and dark chart themes, whether the system is dark, and the theme showing.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+            appearanceInfo(s)
+        })
+        c.append(AppCommand(name: "set_appearance", summary: "Set light / dark: mode system (follow the system's light and dark mode), light or dark; and the theme used in light mode and in dark mode.",
+                   params: [.opt("mode", .string, "Match system, always light or always dark", choices: AppearanceMode.allCases.map(\.rawValue)),
+                            .opt("light_theme", .string, "Theme for light mode (a light theme)", choices: ChartTheme.all.filter { !$0.dark }.map(\.id)),
+                            .opt("dark_theme", .string, "Theme for dark mode (a dark theme)", choices: ChartTheme.all.filter(\.dark).map(\.id))]) { (s: Store, a: CommandArgs) async throws -> Any in
+            if let t = a.optString("light_theme") {
+                guard let th = ChartTheme.named(t), !th.dark else { throw ControlError("\(t) isn't a light theme") }
+                s.lightTheme = th.id
+            }
+            if let t = a.optString("dark_theme") {
+                guard let th = ChartTheme.named(t), th.dark else { throw ControlError("\(t) isn't a dark theme") }
+                s.darkTheme = th.id
+            }
+            if let m = a.optString("mode") {
+                guard let v = AppearanceMode(rawValue: m) else { throw ControlError("Unknown mode \(m)") }
+                s.appearance = v
+            }
+            return appearanceInfo(s)
+        })
+        c.append(AppCommand(name: "set_theme", summary: "Pick a chart theme: it becomes the light or the dark theme, by its kind (see set_appearance). Under always light / dark, a theme of the other kind switches the mode. Colors picked by hand stay; reset_colors puts every color back to the theme's.",
                    params: [.opt("theme", .string, "Theme id or name", choices: ChartTheme.all.map(\.id)),
                             .opt("reset_colors", .boolean, "Drop hand-picked candle, moving average and indicator colors")]) { (s: Store, a: CommandArgs) async throws -> Any in
             if let t = a.optString("theme") {
                 guard let th = ChartTheme.named(t) else { throw ControlError("Unknown theme \(t)") }
-                s.chartTheme = th.id
+                s.pickTheme(th.id)
             }
             if a.bool("reset_colors") == true { s.resetColorsToTheme() }
-            return ["theme": s.chartTheme]
+            return appearanceInfo(s)
         })
         c.append(AppCommand(name: "list_panes", summary: "The chart's panes top to bottom, the price chart included (id \"price\").", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
             paneList(s)

@@ -25,6 +25,7 @@ struct ChartizerApp: App {
                 // left the glass sidebar and tool rail dark until the window lost focus.
                 .preferredColorScheme(ThemeState.shared.current.dark ? .dark : .light)
                 .onChange(of: ThemeState.shared.id, initial: true) { _, _ in ThemeAppearance.apply() }
+                .onAppear { SystemAppearance.observe { dark in if store.appearance == .system { store.systemAppearanceChanged(dark) } } }
                 .environment(store)
                 .frame(minWidth: 900, minHeight: 560)
                 .overlay(alignment: .bottom) { AgentToastView().environment(store) }
@@ -1066,6 +1067,7 @@ struct SettingsView: View {
         @Bindable var store = store
         Form {
             DataSourcesSettings()
+            AppearanceSettings()
             Toggle("Flash price changes", isOn: $flashTicks)
                 .help("Briefly flash prices green or red when they tick up or down")
                 .onChange(of: flashTicks) { _, v in LocalPrefs.shared.set(v, forKey: "flashTicks") }

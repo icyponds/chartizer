@@ -251,9 +251,65 @@ final class Store {
     @ObservationIgnored private var suspectTicks: [String: [Double]] = [:]
     @ObservationIgnored private var lastHealReload = Date.distantPast
     var chartStyle: ChartStyle = Defaults.chartStyle { willSet { noteUserChange() } didSet { scheduleUISave() } }
-    /// Chart theme id (Theme.swift); synced with the other chart settings.
-    var chartTheme: String = Defaults.chartTheme {
+    /// The chart theme showing now (Theme.swift): the light or the dark one, by `appearance`. Set through
+    /// `pickTheme`, `appearance`, `lightTheme` and `darkTheme`.
+    private(set) var chartTheme: String = Defaults.chartTheme {
         didSet { ThemeState.shared.id = chartTheme; if oldValue != chartTheme { scheduleUISave() } }
+    }
+    /// Match system, always light or always dark; synced.
+    var appearance: AppearanceMode = Defaults.appearance {
+        willSet { if newValue != appearance { noteUserChange() } }
+        didSet {
+            ThemeState.shared.followsSystem = appearance == .system
+            if appearance == .system { ThemeState.shared.systemDark = SystemAppearance.isDark }
+            updateTheme(); if oldValue != appearance { scheduleUISave() }
+        }
+    }
+    /// The theme for light mode and the one for dark mode; synced.
+    var lightTheme: String = Defaults.lightTheme {
+        willSet { if newValue != lightTheme { noteUserChange() } }
+        didSet { updateTheme(); if oldValue != lightTheme { scheduleUISave() } }
+    }
+    var darkTheme: String = Defaults.darkTheme {
+        willSet { if newValue != darkTheme { noteUserChange() } }
+        didSet { updateTheme(); if oldValue != darkTheme { scheduleUISave() } }
+    }
+    /// Light or dark now: the system's under Match system.
+    var showsDark: Bool {
+        switch appearance {
+        case .system: ThemeState.shared.systemDark
+        case .light: false
+        case .dark: true
+        }
+    }
+    private func updateTheme() {
+        let id = showsDark ? darkTheme : lightTheme
+        if chartTheme != id { chartTheme = id }
+    }
+    /// A theme picked from the list becomes the light or the dark theme, by its kind. Under Always light / dark, a
+    /// theme of the other kind switches to that mode, so the pick shows.
+    func pickTheme(_ id: String) {
+        guard let t = ChartTheme.named(id) else { return }
+        if t.dark { darkTheme = t.id } else { lightTheme = t.id }
+        if appearance == .light, t.dark { appearance = .dark }
+        if appearance == .dark, !t.dark { appearance = .light }
+    }
+    /// The system switched between light and dark.
+    func systemAppearanceChanged(_ dark: Bool) {
+        guard ThemeState.shared.systemDark != dark else { return }
+        ThemeState.shared.systemDark = dark
+        updateTheme()
+    }
+    /// Light and dark themes from settings.json, or from the single theme saved before there were two.
+    private func applyAppearance(_ u: UIState) {
+        let old = u.theme.flatMap(ChartTheme.named)
+        let l = u.lightTheme ?? (old.map { $0.dark ? nil : $0.id } ?? nil) ?? Defaults.lightTheme
+        let d = u.darkTheme ?? (old.map { $0.dark ? $0.id : nil } ?? nil) ?? Defaults.darkTheme
+        if lightTheme != l { lightTheme = l }
+        if darkTheme != d { darkTheme = d }
+        let m = u.appearance ?? Defaults.appearance
+        if appearance != m { appearance = m }
+        updateTheme()
     }
     /// Back to the theme's colors: candle colors, moving averages and indicators lose the colors picked by hand.
     func resetColorsToTheme() {
@@ -567,7 +623,11 @@ final class Store {
         var movingAverages: [MovingAverage]?
         var provider: ProviderKind?
         var chartStyle: ChartStyle?
+        /// The theme showing when saved (before light and dark themes, the only one).
         var theme: String?
+        var appearance: AppearanceMode?
+        var lightTheme: String?
+        var darkTheme: String?
         var zoom: [String: Double]?
     }
     @ObservationIgnored private var uiLoaded = false
@@ -589,7 +649,7 @@ final class Store {
             if let v = u.movingAverages { movingAverages = Self.dedupedAverages(v) }
             if let v = u.provider { provider = v }
             chartStyle = u.chartStyle ?? Defaults.chartStyle
-            chartTheme = u.theme ?? Defaults.chartTheme
+            applyAppearance(u)
             zoomBars = u.zoom ?? [:]
             if let w = u.watchlistWidth, w.isFinite, w >= 150 { savedWatchlistWidth = CGFloat(w); watchlistWidth = CGFloat(w) }
             if !compareSymbols.isEmpty { Task { await loadCompares() } }
@@ -610,7 +670,7 @@ final class Store {
         if let v = u.studies, studies != v { studies = v }
         if let v = u.movingAverages.map(Self.dedupedAverages), movingAverages != v { movingAverages = v }
         if let v = u.chartStyle, chartStyle != v { chartStyle = v }
-        if let v = u.theme, chartTheme != v { chartTheme = v }
+        applyAppearance(u)
         if let v = u.zoom, zoomBars != v { zoomBars = v }
     }
 
@@ -634,7 +694,7 @@ final class Store {
         movingAverages = Defaults.movingAverages; studies = Defaults.studies; interval = Defaults.interval
         IndicatorDefaults.clearAll()
         chartStyle = Defaults.chartStyle
-        chartTheme = Defaults.chartTheme
+        appearance = Defaults.appearance; lightTheme = Defaults.lightTheme; darkTheme = Defaults.darkTheme
         extHoursColor = Defaults.extHoursColor; extHoursOpacity = Defaults.extHoursOpacity
         zoomBars = [:]
         compareSymbols = []; compareBars = [:]
@@ -658,7 +718,8 @@ final class Store {
         let u = UIState(locked: locked, logScale: logScale, percentScale: percentScale, inverted: inverted, autoScale: autoScale,
                         compareSymbols: compareSymbols, drawings: drawings, watchlistWidth: savedWatchlistWidth.map(Double.init),
                         studies: studies, symbol: selectedSymbol, interval: interval, movingAverages: movingAverages,
-                        provider: provider, chartStyle: chartStyle, theme: chartTheme, zoom: zoomBars.isEmpty ? nil : zoomBars)
+                        provider: provider, chartStyle: chartStyle, theme: chartTheme,
+                        appearance: appearance, lightTheme: lightTheme, darkTheme: darkTheme, zoom: zoomBars.isEmpty ? nil : zoomBars)
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let d = try? enc.encode(u) else { return }
         try? FileManager.default.createDirectory(at: Self.settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)

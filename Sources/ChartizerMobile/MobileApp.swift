@@ -12,7 +12,9 @@ struct ChartizerMobileApp: App {
         WindowGroup {
             MobileRoot()
                 .environment(store)
-                .preferredColorScheme(ThemeState.shared.current.dark ? .dark : .light)
+                // Match system leaves the scheme to the system (SystemAppearanceReader reads it); otherwise the theme's.
+                .modifier(SystemAppearanceReader(store: store))
+                .preferredColorScheme(ThemeState.shared.followsSystem ? nil : ThemeState.shared.current.dark ? .dark : .light)
                 .onAppear { store.ensureWindow(Store.mainWindowID); CloudSync.shared.start(store: store) }
                 .onChange(of: phase) { _, p in if p == .active, CloudSync.shared.enabled { CloudSync.shared.syncNow() } }
         }
@@ -601,6 +603,7 @@ struct MobileSettings: View {
         NavigationStack {
             Form {
                 Section("Display") {
+                    AppearanceSettings()
                     Toggle("Flash price changes", isOn: $flashTicks)
                         .onChange(of: flashTicks) { _, v in LocalPrefs.shared.set(v, forKey: "flashTicks") }
                     Toggle("Futures names in the watchlist", isOn: $store.showFuturesNames)
