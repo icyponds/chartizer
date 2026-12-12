@@ -69,7 +69,7 @@ enum Interval: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
 
     /// Default starred timeframes (the default favorites).
-    static let defaultFavorites: [Interval] = [.m5, .m15, .h1, .h4, .d1, .w1, .mo1, .mo12]
+    static let defaultFavorites: [Interval] = [.m5, .m15, .h1, .h4, .d1, .w1, .mo1, .mo3, .mo6, .mo12]
 
     /// Groups for the timeframe picker, as a dropdown.
     static let groups: [(String, [Interval])] = [
@@ -85,8 +85,12 @@ enum Interval: String, CaseIterable, Identifiable, Codable {
         if let m = minutes { return m < 60 ? "\(m) minute\(m == 1 ? "" : "s")" : "\(m / 60) hour\(m == 60 ? "" : "s")" }
         if let d = days { return "\(d) day\(d == 1 ? "" : "s")" }
         if let w = weeks { return "\(w) week\(w == 1 ? "" : "s")" }
-        let n = months ?? 1
-        return "\(n) month\(n == 1 ? "" : "s")"
+        switch months ?? 1 {
+        case 3: return "3 months (quarterly)"
+        case 6: return "6 months (half-year)"
+        case 12: return "12 months (1 year)"
+        case let n: return "\(n) month\(n == 1 ? "" : "s")"
+        }
     }
 
     /// Minutes per bar for intraday timeframes, nil otherwise.

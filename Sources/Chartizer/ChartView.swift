@@ -207,6 +207,9 @@ struct ChartView: View {
 
     // MARK: Interaction
 
+    /// Bars across the plot: the zoom level, but no wider than the data, so short histories (quarterly, yearly)
+    /// fill the chart instead of sitting at the right edge.
+    private var viewCount: Double { min(visibleCount, max(Double(bars.count) + 2, 10)) }
     private func resetView() { visibleCount = 150; rightOffset = 0; manualRange = nil; onSetAutoScale(true) }
     private func clampCount(_ c: Double) -> Double { min(max(c, 10), max(Double(bars.count) + 20, 30)) }
     private func clampOffset(_ o: Double) -> Double { min(max(o, -visibleCount * 0.8), max(Double(bars.count) - 5, 0)) }
@@ -218,7 +221,7 @@ struct ChartView: View {
             guard hover != nil, !ref.locked else { return e }
             let dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
             if abs(dx) > abs(dy) {
-                let perBar = max(ref.plotWidth / visibleCount, 0.5)
+                let perBar = max(ref.plotWidth / viewCount, 0.5)
                 rightOffset = clampOffset(rightOffset + dx / perBar)
             } else if dy != 0 {
                 // dy > 0 zooms in, dy < 0 zooms out.
@@ -342,6 +345,8 @@ struct ChartView: View {
             var j = 0
             for e in events where e.time >= bars[0].time && e.time <= Date() {
                 while j + 1 < bars.count && bars[j + 1].time <= e.time { j += 1 }
+                // One marker per kind per bar (the latest): on quarterly/yearly bars several fall in one bar.
+                idx[j, default: []].removeAll { $0.kind == e.kind }
                 idx[j, default: []].append(e)
             }
         }
@@ -419,9 +424,9 @@ struct ChartView: View {
     private func frame(_ plot: CGRect) -> Frame? {
         guard !bars.isEmpty else { return nil }
         let lastF = Double(bars.count - 1) - rightOffset
-        let perBar = plot.width / visibleCount
+        let perBar = plot.width / viewCount
         let end = max(0, min(bars.count, safeInt(lastF.rounded(.up)) + 1))
-        let start = max(0, min(safeInt((lastF - visibleCount).rounded(.down)), bars.count - 1))
+        let start = max(0, min(safeInt((lastF - viewCount).rounded(.down)), bars.count - 1))
         guard start < end else { return nil }
         let base = bars[start].close
         let proto = Frame(start: start, end: end, lastIndexF: lastF, perBar: perBar, lo: 0, hi: 1,

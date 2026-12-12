@@ -165,7 +165,7 @@ final class Store {
             if interval.isIntraday { Task { await loadBars() } }
         }
     }
-    /// Starred timeframes shown in the top bar, saved in UserDefaults "tf.favorites".
+    /// Starred timeframes shown in the top bar, saved in prefs.json "tf.favorites".
     var favoriteIntervals: [Interval] = {
         let raw = LocalPrefs.shared.stringArray(forKey: "tf.favorites")
         return raw.map { r in Interval.allCases.filter { r.contains($0.rawValue) } } ?? Defaults.favoriteIntervals
