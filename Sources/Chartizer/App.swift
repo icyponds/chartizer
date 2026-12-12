@@ -1059,6 +1059,7 @@ struct DetailView: View {
 
 
 struct SettingsView: View {
+    private static var screenHeight: CGFloat { NSScreen.main?.visibleFrame.height ?? 900 }
     @Environment(Store.self) private var store
     @StateVar private var secContact = LocalPrefs.shared.string(forKey: "secContact") ?? ""
     @StateVar private var flashTicks = LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks)
@@ -1087,8 +1088,11 @@ struct SettingsView: View {
             Text("Stocks: your connected brokers first (above), then Yahoo, which is free and usually within a few seconds of live. Crypto streams live from the first exchange that lists the pair: Coinbase, Kraken, Binance (public data), then OKX; USD markets before USDT. An exchange prefix such as KRAKEN:BTCUSD picks one. Earnings dates come from SEC filings; SEC requires a contact email, which is sent only to SEC. Economic series come from FRED, DVOL from Deribit.")
                 .font(.caption).foregroundStyle(.secondary).frame(width: 380, alignment: .leading)
         }
-        .padding()
-        .frame(width: 440)
+        // Grouped forms scroll: expanding a section (a broker's keys) scrolls inside the window instead of growing it
+        // past the bottom of the screen. The height fits the screen.
+        .formStyle(.grouped)
+        .frame(width: 480)
+        .frame(minHeight: 360, idealHeight: min(680, Self.screenHeight - 80), maxHeight: Self.screenHeight - 60)
         .safeAreaInset(edge: .bottom) {
             HStack {
                 Text("Settings are saved on this Mac in Application Support/Chartizer.").font(.caption).foregroundStyle(.secondary)
