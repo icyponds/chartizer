@@ -6,7 +6,10 @@ import SwiftUI
 //  • Yahoo fundamentals-timeseries: reported revenue and GAAP diluted EPS, quarterly and annual (no login needed).
 //  • Yahoo quoteSummary (needs a cookie + "crumb", fetched anonymously): market cap, trailing/forward P/E,
 //    analyst EPS/revenue estimates (avg/high/low/# analysts) for this and next quarter and year,
-//    and adjusted EPS actual vs. estimate for the last 4 quarters.
+//    and adjusted EPS actual vs. estimate for the last 4 quarters; its "earnings" module has revenue from the
+//    latest earnings releases, which fills quarters reported before the 10-Q/10-K is filed.
+//  • Nasdaq analyst forecasts: consensus EPS for the next ~5 quarters and 2 fiscal years (adds the periods Yahoo
+//    doesn't have).
 
 struct Estimate: Sendable { var avg: Double?, high: Double?, low: Double?, count: Int? }
 
@@ -20,6 +23,8 @@ struct FinPeriod: Identifiable, Sendable {
     var epsEst: Estimate?
     var revenue: Double?
     var revEst: Estimate?
+    /// Revenue taken from the earnings release because the quarterly filing isn't out yet.
+    var revenueFromRelease = false
     var eps: Double? { epsActual ?? epsGAAP }
 }
 
@@ -43,6 +48,10 @@ struct Financials: Sendable {
     /// Reported line items by series name ("quarterlyTotalRevenue", "annualNetIncome", …), oldest first.
     var statements: [String: [FinPoint]] = [:]
     var fromSEC = false
+    /// Revenue per quarter from Yahoo's earnings module (latest releases), oldest first.
+    var releaseRevenue: [Double] = []
+    /// Where forward estimates came from ("Yahoo", "Nasdaq").
+    var estimateSources: [String] = []
 }
 
 struct FinPoint: Sendable { let date: Date; let value: Double }
@@ -104,6 +113,7 @@ actor FinancialsProvider {
         async let series = timeseries(sym)
         async let summary = quoteSummary(sym)
         async let filings = SECFacts.shared.series(raw)
+        async let forecasts = nasdaqForecasts(sym)
         var ts = (try? await series) ?? [:]
         var f = (try? await summary) ?? Financials()
         // SEC filings: up to ~10 years of quarterly/annual revenue, GAAP EPS and income lines. They replace Yahoo's
@@ -114,6 +124,8 @@ actor FinancialsProvider {
         f.statements = ts.mapValues { $0.map { FinPoint(date: $0.0, value: $0.1) } }
         if ts.isEmpty && f.marketCap == nil { throw DataError.badResponse("No financial data for \(SymbolMap.display(raw))") }
         merge(&f, ts)
+        fillFromReleases(&f)
+        addForecasts(&f, await forecasts)
         cache[sym] = (Date(), f)
         return f
     }
@@ -151,7 +163,7 @@ actor FinancialsProvider {
             do {
                 let crumb = try await getCrumb(force: attempt > 0)
                 var c = URLComponents(string: "https://query2.finance.yahoo.com/v10/finance/quoteSummary/\(sym)")!
-                c.queryItems = [.init(name: "modules", value: "price,summaryDetail,defaultKeyStatistics,earningsTrend,earningsHistory,calendarEvents"),
+                c.queryItems = [.init(name: "modules", value: "price,summaryDetail,defaultKeyStatistics,earningsTrend,earningsHistory,calendarEvents,earnings"),
                                 .init(name: "crumb", value: crumb)]
                 let o = try await json(c.url!)
                 guard let r = ((o["quoteSummary"] as? [String: Any])?["result"] as? [[String: Any]])?.first else {
@@ -204,6 +216,10 @@ actor FinancialsProvider {
             f.quarterly.append(p)
         }
 
+        // Revenue in the latest earnings releases (last 4 quarters, oldest first).
+        let chart = ((r["earnings"] as? [String: Any])?["financialsChart"] as? [String: Any])?["quarterly"] as? [[String: Any]]
+        f.releaseRevenue = (chart ?? []).compactMap { raw($0, "revenue") }
+
         // Forward estimates: this/next quarter (0q, +1q) and this/next fiscal year (0y, +1y).
         for t in ((r["earningsTrend"] as? [String: Any])?["trend"] as? [[String: Any]]) ?? [] {
             guard let period = t["period"] as? String, let ed = t["endDate"] as? String, let end = Self.ymd.date(from: ed) else { continue }
@@ -218,6 +234,104 @@ actor FinancialsProvider {
             if period.hasSuffix("q") { f.quarterly.append(p) } else if period.hasSuffix("y") { f.annual.append(p) }
         }
         return f
+    }
+
+    // MARK: releases and forecasts
+
+    /// Quarters reported in an earnings release but not yet filed (no 10-Q/10-K, so no revenue from SEC or Yahoo's
+    /// timeseries): take revenue from the release. The release's quarters line up with the latest reported quarters;
+    /// that alignment is only trusted when the quarters both sources have agree within 1%.
+    private func fillFromReleases(_ f: inout Financials) {
+        let rel = f.releaseRevenue
+        guard !rel.isEmpty else { return }
+        let reported = f.quarterly.indices.filter { !f.quarterly[$0].isEstimate }.sorted { f.quarterly[$0].end < f.quarterly[$1].end }
+        let tail = Array(reported.suffix(rel.count))
+        guard tail.count == rel.count else { return }
+        var matches = 0
+        for (i, v) in zip(tail, rel) {
+            if let known = f.quarterly[i].revenue {
+                guard abs(known - v) <= 0.01 * abs(known) else { return }
+                matches += 1
+            }
+        }
+        guard matches > 0 else { return }
+        for (i, v) in zip(tail, rel) where f.quarterly[i].revenue == nil {
+            f.quarterly[i].revenue = v
+            f.quarterly[i].revenueFromRelease = true
+        }
+        // A fiscal year whose 4 quarters are all reported but whose annual report isn't filed: revenue is their sum.
+        for i in f.annual.indices where f.annual[i].revenue == nil {
+            let end = f.annual[i].end
+            let qs = f.quarterly.filter { !$0.isEstimate && $0.end <= end.addingTimeInterval(86400 * 5) && $0.end > end.addingTimeInterval(-86400 * 360) }
+            let revs = qs.compactMap(\.revenue)
+            guard qs.count == 4, revs.count == 4, qs.contains(where: \.revenueFromRelease) else { continue }
+            f.annual[i].revenue = revs.reduce(0, +)
+            f.annual[i].revenueFromRelease = true
+            f.annual[i].isEstimate = false
+        }
+    }
+
+    private struct Forecast { let end: Date; let annual: Bool; let est: Estimate }
+
+    /// Nasdaq's consensus EPS forecasts (US listings): fills periods Yahoo has no estimate for, and adds the later ones.
+    private func nasdaqForecasts(_ sym: String) async -> [Forecast] {
+        guard !sym.contains("."), !sym.contains("^"), !sym.contains("="), !sym.contains("-"),
+              let url = URL(string: "https://api.nasdaq.com/api/analyst/\(sym)/earnings-forecast") else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue(ua, forHTTPHeaderField: "User-Agent")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (d, _) = try? await session.data(for: req),
+              let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+              let data = o["data"] as? [String: Any] else { return [] }
+        let monthYear: DateFormatter = {
+            let f = DateFormatter(); f.dateFormat = "MMM yyyy"; f.locale = Locale(identifier: "en_US_POSIX")
+            f.timeZone = TimeZone(identifier: "UTC"); return f
+        }()
+        var out: [Forecast] = []
+        for (key, annual) in [("quarterlyForecast", false), ("yearlyForecast", true)] {
+            for row in ((data[key] as? [String: Any])?["rows"] as? [[String: Any]]) ?? [] {
+                guard let label = row["fiscalEnd"] as? String, let start = monthYear.date(from: label),
+                      let avg = num(row["consensusEPSForecast"]) else { continue }
+                // The period ends on the last day of that month.
+                let end = Calendar.utc.date(byAdding: DateComponents(month: 1, day: -1), to: start) ?? start
+                out.append(Forecast(end: end, annual: annual,
+                                    est: Estimate(avg: avg, high: num(row["highEPSForecast"]), low: num(row["lowEPSForecast"]),
+                                                  count: num(row["noOfEstimates"]).map { Int($0) })))
+            }
+        }
+        return out
+    }
+
+    private func addForecasts(_ f: inout Financials, _ list: [Forecast]) {
+        if f.quarterly.contains(where: \.isEstimate) || f.annual.contains(where: \.isEstimate) { f.estimateSources.append("Yahoo") }
+        var used = false
+        // Different sources sometimes count EPS differently (GAAP vs adjusted, or a shifted fiscal year). Only add
+        // Nasdaq's periods when it agrees with Yahoo within 8% on the periods both have.
+        func agrees(_ periods: [FinPeriod], annual: Bool) -> Bool {
+            for fc in list where fc.annual == annual {
+                guard let y = periods.first(where: { $0.key == Self.key(fc.end) && $0.isEstimate })?.epsEst?.avg, let n = fc.est.avg else { continue }
+                if abs(y - n) > 0.08 * max(abs(y), abs(n), 0.05) { return false }
+            }
+            return true
+        }
+        let okQ = agrees(f.quarterly, annual: false), okY = agrees(f.annual, annual: true)
+        for fc in list where fc.annual ? okY : okQ {
+            let k = Self.key(fc.end)
+            func apply(_ periods: inout [FinPeriod]) {
+                if let i = periods.firstIndex(where: { $0.key == k }) {
+                    guard periods[i].isEstimate, periods[i].epsEst == nil else { return }
+                    periods[i].epsEst = fc.est; used = true
+                } else if !periods.contains(where: { !$0.isEstimate && $0.end >= fc.end }) {
+                    periods.append(FinPeriod(key: k, end: fc.end, isEstimate: true, epsEst: fc.est)); used = true
+                }
+            }
+            if fc.annual { apply(&f.annual) } else { apply(&f.quarterly) }
+        }
+        if used {
+            f.estimateSources.append("Nasdaq")
+            f.quarterly.sort { $0.end < $1.end }
+            f.annual.sort { $0.end < $1.end }
+        }
     }
 
     // MARK: merge
@@ -372,8 +486,11 @@ struct EventDetailView: View {
             row("Reported", big(p.revenue))
             row("Estimate", big(p.revEst?.avg))
             surprise(p.revenue, p.revEst?.avg, money: false)
+            if p.revenueFromRelease {
+                Text("Revenue from the earnings release; the quarterly filing isn't out yet.").font(.caption2).foregroundStyle(.secondary)
+            }
             if p.epsEst == nil || p.revEst == nil {
-                Text("Yahoo only keeps estimates for recent quarters.").font(.caption2).foregroundStyle(.secondary)
+                Text("Free sources only keep estimates for recent quarters.").font(.caption2).foregroundStyle(.secondary)
             }
         } else {
             Text("No reported figures for this quarter in Yahoo's free data.").foregroundStyle(.secondary)

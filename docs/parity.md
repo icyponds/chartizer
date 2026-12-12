@@ -27,7 +27,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Multi-chart grid and per-chart timeframes | ✗ | Phone: 1, 2 or 4 stacked planned |
 | Layouts: save, load, rename | ✗ | |
 | Financials: all tabs | ✓ | |
-| Forward earnings estimates | ✗ | Mac missing too (queued) |
+| Forward earnings estimates (multi-year) | ✓ | Same financials sheet |
 | Futures curve and structure label | ✓ | |
 | Options: chain, greeks, Columns | ✓ | Greeks toggle on phone |
 | Options: 35 grouped strategies (delta-picked strikes), legs, payoff, saved strategies | ✓ | Shared view |

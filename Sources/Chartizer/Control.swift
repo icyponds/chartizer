@@ -412,7 +412,7 @@ enum AppCommands {
             func period(_ p: FinPeriod) -> [String: Any] {
                 ["period_end": iso(p.end), "estimate": p.isEstimate, "eps_adjusted": num(p.epsActual), "eps_gaap": num(p.epsGAAP),
                  "eps_estimate": num(p.epsEst?.avg), "eps_high": num(p.epsEst?.high), "eps_low": num(p.epsEst?.low), "analysts": p.epsEst?.count ?? NSNull(),
-                 "revenue": num(p.revenue), "revenue_estimate": num(p.revEst?.avg)]
+                 "revenue": num(p.revenue), "revenue_estimate": num(p.revEst?.avg), "revenue_from_release": p.revenueFromRelease]
             }
             return ["symbol": sym, "name": f.name ?? NSNull(), "currency": f.currency ?? NSNull(), "market_cap": num(f.marketCap),
                     "pe_trailing": num(f.trailingPE), "pe_forward": num(f.forwardPE), "eps_trailing": num(f.trailingEPS), "eps_forward": num(f.forwardEPS),
@@ -421,6 +421,19 @@ enum AppCommands {
                     "dividend_pay_date": iso(f.dividendPayDate), "payout_ratio": num(f.payoutRatio),
                     "quarterly": f.quarterly.map(period), "annual": f.annual.map(period),
                     "statements": f.statements.mapValues { $0.map { ["date": iso($0.date), "value": $0.value] } }]
+        })
+        c.append(AppCommand(name: "get_estimates", summary: "Analyst consensus for the coming quarters and fiscal years: EPS (avg/high/low, analysts) and revenue, with the sources used (Yahoo for the next 2 quarters and years with revenue, Nasdaq for EPS further out).",
+                   params: [.opt("symbol", .string, "Defaults to the chart's symbol")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+            let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
+            let f = try await FinancialsProvider.shared.load(sym)
+            func period(_ p: FinPeriod, annual: Bool) -> [String: Any] {
+                ["period": periodLabel(p.end, annual: annual), "period_end": iso(p.end),
+                 "eps": num(p.epsEst?.avg), "eps_high": num(p.epsEst?.high), "eps_low": num(p.epsEst?.low), "analysts": p.epsEst?.count ?? NSNull(),
+                 "revenue": num(p.revEst?.avg), "revenue_high": num(p.revEst?.high), "revenue_low": num(p.revEst?.low)]
+            }
+            return ["symbol": sym, "sources": f.estimateSources,
+                    "quarters": f.quarterly.filter(\.isEstimate).map { period($0, annual: false) },
+                    "years": f.annual.filter(\.isEstimate).map { period($0, annual: true) }]
         })
         c.append(AppCommand(name: "get_futures_curve", summary: "Futures curve: every listed contract's price, with the curve 1 week, 1/3 months and 1 year ago.",
                    params: [.opt("symbol", .string, "e.g. CL1!, USOIL, GC1!, ES1!; defaults to the chart's symbol")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
