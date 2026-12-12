@@ -28,9 +28,14 @@ struct FinancialsView: View {
                     .buttonStyle(.borderless).keyboardShortcut(.cancelAction).help("Close (Esc)")
             }
             if let data {
-                Picker("", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                let picker = Picker("", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                     .onChange(of: tab) { _, t in LocalPrefs.shared.set(t.rawValue, forKey: "fin.tab") }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
+                #if os(macOS)
+                picker
+                #else
+                ScrollView(.horizontal, showsIndicators: false) { picker }
+                #endif
                 ScrollView {
                     Group {
                         switch tab {
@@ -58,7 +63,7 @@ struct FinancialsView: View {
         }
         .padding(16)
         // Fixed size: a flexible frame here made the sheet re-layout forever on empty content.
-        .frame(width: data == nil ? 520 : 920, height: data == nil ? 260 : 780, alignment: .top)
+        .sheetSize(width: data == nil ? 520 : 920, height: data == nil ? 260 : 780)
         .task(id: symbol) {
             async let divs = (try? YahooProvider().events(symbol: symbol)) ?? []
             do { data = try await FinancialsProvider.shared.load(symbol) } catch { self.error = error.localizedDescription }
@@ -279,6 +284,23 @@ struct MetricCard: View {
     @StateVar private var basis = 0
     @StateVar private var shift = 0           // periods scrolled back from the latest
 
+    @ViewBuilder private var titleAndBasis: some View {
+        Text(title).font(.headline)
+        if bases.count > 1 {
+            Picker("", selection: $basis) { ForEach(bases.indices, id: \.self) { Text(bases[$0]).tag($0) } }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+        }
+    }
+
+    @ViewBuilder private func periodControls(s: Int, maxShift: Int, window: Int) -> some View {
+        Button { shift = min(maxShift, s + window / 2) } label: { Image(systemName: "chevron.left") }
+            .disabled(s >= maxShift).help("Earlier periods")
+        Button { shift = max(0, s - window / 2) } label: { Image(systemName: "chevron.right") }
+            .disabled(s == 0).help("Later periods")
+        Picker("", selection: $annual) { Text("Quarterly").tag(false); Text("Annual").tag(true) }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
+    }
+
     var body: some View {
         let all = groups(annual, basis)
         let window = annual ? 7 : 10
@@ -286,19 +308,13 @@ struct MetricCard: View {
         let s = min(shift, maxShift)
         let visible = Array(all.dropLast(s).suffix(window))
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Text(title).font(.headline)
-                if bases.count > 1 {
-                    Picker("", selection: $basis) { ForEach(bases.indices, id: \.self) { Text(bases[$0]).tag($0) } }
-                        .pickerStyle(.segmented).labelsHidden().fixedSize()
+            // One row when it fits (Mac, iPad); on a phone the title and basis go above the period controls.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { titleAndBasis; Spacer(); periodControls(s: s, maxShift: maxShift, window: window) }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) { titleAndBasis; Spacer() }
+                    HStack(spacing: 10) { Spacer(); periodControls(s: s, maxShift: maxShift, window: window) }
                 }
-                Spacer()
-                Button { shift = min(maxShift, s + window / 2) } label: { Image(systemName: "chevron.left") }
-                    .disabled(s >= maxShift).help("Earlier periods")
-                Button { shift = max(0, s - window / 2) } label: { Image(systemName: "chevron.right") }
-                    .disabled(s == 0).help("Later periods")
-                Picker("", selection: $annual) { Text("Quarterly").tag(false); Text("Annual").tag(true) }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
             }
             .buttonStyle(.borderless)
             if visible.isEmpty {

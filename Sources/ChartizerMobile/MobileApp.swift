@@ -1,0 +1,422 @@
+import SwiftUI
+
+// Chartizer for iPhone and iPad. The data feeds, store, charts, financials, options and curves are the Mac app's
+// (Sources/ChartizerCore); this file is the phone's shell: a tab bar with Watchlists, Chart, Search and Settings.
+
+@main
+struct ChartizerMobileApp: App {
+    @StateVar private var store = Store()
+
+    var body: some Scene {
+        WindowGroup {
+            MobileRoot()
+                .environment(store)
+                .onAppear { store.ensureWindow(Store.mainWindowID) }
+        }
+    }
+}
+
+enum MobileTab: Hashable { case watchlists, chart, search, settings }
+
+struct MobileRoot: View {
+    @Environment(Store.self) private var store
+    @StateVar private var tab: MobileTab = {
+        switch ProcessInfo.processInfo.environment["CHARTIZER_TAB"] {
+        case "chart": .chart
+        case "search": .search
+        case "settings": .settings
+        default: .watchlists
+        }
+    }()
+
+    var body: some View {
+        TabView(selection: $tab) {
+            WatchlistsTab(openChart: { tab = .chart })
+                .tabItem { Label("Watchlists", systemImage: "list.bullet") }.tag(MobileTab.watchlists)
+            ChartTab()
+                .tabItem { Label("Chart", systemImage: "chart.xyaxis.line") }.tag(MobileTab.chart)
+            SearchTab(openChart: { tab = .chart })
+                .tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(MobileTab.search)
+            MobileSettings()
+                .tabItem { Label("Settings", systemImage: "gearshape") }.tag(MobileTab.settings)
+        }
+    }
+}
+
+// MARK: - Watchlists
+
+struct WatchlistsTab: View {
+    @Environment(Store.self) private var store
+    let openChart: () -> Void
+    @StateVar private var newList = false
+    @StateVar private var newSection = false
+    @StateVar private var name = ""
+
+    var body: some View {
+        NavigationStack {
+            let all = store.currentList?.symbols ?? []
+            let visible: [(Int, String)] = {
+                var out: [(Int, String)] = []
+                var hidden = false
+                for (i, s) in all.enumerated() {
+                    if Watchlist.isHeader(s) { hidden = store.isCollapsed(String(s.dropFirst(3))); out.append((i, s)) }
+                    else if !hidden { out.append((i, s)) }
+                }
+                return out
+            }()
+            List {
+                ForEach(visible, id: \.1) { _, sym in
+                    if Watchlist.isHeader(sym) {
+                        let sec = String(sym.dropFirst(3))
+                        Button { store.toggleCollapsed(sec) } label: {
+                            HStack {
+                                Image(systemName: store.isCollapsed(sec) ? "chevron.right" : "chevron.down").font(.caption2.weight(.bold))
+                                Text(sec).font(.caption.weight(.semibold))
+                                Spacer()
+                            }
+                            .foregroundStyle(.secondary)
+                        }
+                        .listRowBackground(Color.secondary.opacity(0.06))
+                    } else {
+                        Button { store.selectedSymbol = sym; openChart() } label: { MobileWatchRow(symbol: sym, cell: store.cell(sym)) }
+                            .buttonStyle(.plain)
+                            .listRowBackground(store.selectedSymbol == sym ? Color.accentColor.opacity(0.08) : nil)
+                            .swipeActions {
+                                Button(role: .destructive) { store.removeSymbol(sym) } label: { Label("Remove", systemImage: "trash") }
+                            }
+                            .contextMenu {
+                                Button { store.selectedSymbol = sym; openChart() } label: { Label("Open chart", systemImage: "chart.xyaxis.line") }
+                                Button { store.addCompare(sym) } label: { Label("Compare with current chart", systemImage: "plus.forwardslash.minus") }
+                                Button(role: .destructive) { store.removeSymbol(sym) } label: { Label("Remove", systemImage: "trash") }
+                            }
+                    }
+                }
+                .onMove { from, to in
+                    let src = IndexSet(from.map { visible[$0].0 })
+                    let dst = to < visible.count ? visible[to].0 : all.count
+                    store.moveSymbols(from: src, to: dst)
+                }
+            }
+            .listStyle(.plain)
+            .refreshable { await store.refreshQuotes() }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) { listPicker }
+                ToolbarItem(placement: .topBarLeading) { EditButton() }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { name = ""; newSection = true } label: { Label("Add section", systemImage: "rectangle.split.1x2") }
+                        Button { name = ""; newList = true } label: { Label("New watchlist", systemImage: "plus.rectangle.on.rectangle") }
+                        if let l = store.currentList, store.watchlists.count > 1 {
+                            Button(role: .destructive) { store.deleteList(l.id) } label: { Label("Delete \(l.name)", systemImage: "trash") }
+                        }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                }
+            }
+            .alert("New watchlist", isPresented: $newList) {
+                TextField("Name", text: $name)
+                Button("Create") { if !name.isEmpty { store.addList(name) } }
+                Button("Cancel", role: .cancel) {}
+            }
+            .alert("New section", isPresented: $newSection) {
+                TextField("Name", text: $name)
+                Button("Add") { if !name.isEmpty { store.editCurrentList { $0.symbols.append(Watchlist.header(name)) } } }
+                Button("Cancel", role: .cancel) {}
+            }
+        }
+    }
+
+    private var listPicker: some View {
+        Menu {
+            ForEach(store.watchlists) { l in
+                Button { store.selectedListID = l.id } label: {
+                    if l.id == store.currentList?.id { Label(l.name, systemImage: "checkmark") } else { Text(l.name) }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(store.currentList?.name ?? "Watchlist").font(.headline)
+                Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(.primary)
+        }
+    }
+}
+
+struct MobileWatchRow: View {
+    @Environment(Store.self) private var store
+    let symbol: String
+    let cell: QuoteCell
+
+    var body: some View {
+        let q = cell.quote
+        HStack(spacing: 10) {
+            TickerLogo(symbol: symbol, size: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(SymbolMap.display(symbol)).font(.body.weight(.semibold)).lineLimit(1)
+                    DelayBadge(symbol: symbol)
+                }
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(q.map { fmt($0.price) } ?? "–").font(.body.monospacedDigit()).tickFlash(cell.flash)
+                if let q, let e = q.ext, let l = q.extLabel {
+                    Text("\(l) \(fmt(e))").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            }
+            Text(q.map { String(format: "%+.2f%%", $0.changePercent) } ?? "")
+                .font(.callout.weight(.semibold).monospacedDigit()).foregroundStyle(.white)
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .frame(width: 76, height: 28)
+                .background(RoundedRectangle(cornerRadius: 6).fill(q == nil ? Color.secondary.opacity(0.3)
+                                                                   : (q!.change >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))))
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+    }
+
+    private var subtitle: String {
+        if let f = FuturesInfo.of(symbol), store.showFuturesNames { return f.label }
+        return SymbolNames.shared.legendLabel(symbol) ?? ""
+    }
+}
+
+// MARK: - Chart
+
+struct ChartTab: View {
+    @Environment(Store.self) private var store
+    @StateVar private var sheet: MobileSheet?
+
+    enum MobileSheet: String, Identifiable { case financials, curve, options, indicators, style; var id: String { rawValue } }
+
+    var body: some View {
+        @Bindable var store = store
+        NavigationStack {
+            VStack(spacing: 0) {
+                header
+                timeframes
+                Divider()
+                ChartGridView(windowID: Store.mainWindowID)
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
+            .sheet(item: $sheet) { s in
+                NavigationStack {
+                    Group {
+                        if let sym = store.selectedSymbol {
+                            switch s {
+                            case .financials: FinancialsView(symbol: sym)
+                            case .curve: FuturesCurveView(symbol: sym)
+                            case .options: OptionsView(symbol: sym)
+                            case .indicators: IndicatorPicker()
+                            case .style: ScrollView { ChartStyleSettings() }
+                            }
+                        }
+                    }
+                    .environment(store)
+                }
+                .presentationDragIndicator(.visible)
+            }
+            .onChange(of: store.panelRequest) { _, r in
+                if let r { sheet = MobileSheet(rawValue: r.name) }
+            }
+            .task {
+                // Debug: CHARTIZER_SHEET=options|financials|curve opens that panel for screenshots.
+                if let name = ProcessInfo.processInfo.environment["CHARTIZER_SHEET"] {
+                    try? await Task.sleep(for: .seconds(2))
+                    sheet = MobileSheet(rawValue: name)
+                }
+            }
+        }
+    }
+
+    private var header: some View {
+        let sym = store.selectedSymbol ?? ""
+        return HStack(spacing: 10) {
+            TickerLogo(symbol: sym, size: 30)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(SymbolMap.display(sym)).font(.headline).lineLimit(1)
+                TopQuote(cell: store.cell(sym)).font(.caption)
+            }
+            Spacer()
+            if CurveSpec.of(sym) != nil {
+                Button { sheet = .curve } label: { Image(systemName: "chart.line.uptrend.xyaxis") }
+            }
+            if OptionVenue.of(sym) != .none {
+                Button { sheet = .options } label: { Image(systemName: "list.number") }
+            }
+            if SymbolMap.hasFinancials(sym) {
+                Button { sheet = .financials } label: { Image(systemName: "doc.text.magnifyingglass") }
+            }
+            Menu {
+                Button { sheet = .indicators } label: { Label("Indicators", systemImage: "function") }
+                ChartTypeMenu()
+                Button { sheet = .style } label: { Label("Chart style", systemImage: "paintpalette") }
+                Divider()
+                Toggle("Log scale", isOn: Binding(get: { store.logScale }, set: { store.logScale = $0 }))
+                Toggle("Percent scale", isOn: Binding(get: { store.percentScale }, set: { store.percentScale = $0 }))
+                Toggle("Invert", isOn: Binding(get: { store.inverted }, set: { store.inverted = $0 }))
+                Toggle("Auto scale", isOn: Binding(get: { store.autoScale }, set: { store.autoScale = $0 }))
+                if !store.compareSymbols.isEmpty {
+                    Button(role: .destructive) { store.compareSymbols = []; store.compareBars = [:] } label: { Label("Remove compares", systemImage: "xmark") }
+                }
+            } label: { Image(systemName: "slider.horizontal.3") }
+        }
+        .font(.title3)
+        .padding(.horizontal, 14).padding(.vertical, 8)
+    }
+
+    private var timeframes: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    // Starred timeframes (shared with the Mac's favorites setting), the current one, and the rest in a menu.
+                    let shown = Interval.allCases.filter { store.favoriteIntervals.contains($0) || $0 == store.interval }
+                    ForEach(shown) { iv in
+                        let on = store.interval == iv
+                        Button { store.interval = iv } label: {
+                            Text(iv.rawValue).font(.subheadline.weight(on ? .bold : .regular))
+                                .foregroundStyle(on ? Color.accentColor : .primary)
+                                .padding(.horizontal, 9).padding(.vertical, 5)
+                                .background(Capsule().fill(on ? Color.accentColor.opacity(0.14) : .clear))
+                        }
+                        .buttonStyle(.plain).id(iv)
+                    }
+                    Menu {
+                        ForEach(Interval.groups, id: \.0) { title, items in
+                            Section(title) {
+                                ForEach(items) { iv in
+                                    Button { store.interval = iv } label: {
+                                        if store.interval == iv { Label(iv.longName, systemImage: "checkmark") } else { Text(iv.longName) }
+                                    }
+                                }
+                            }
+                        }
+                        Divider()
+                        Button { store.toggleFavorite(store.interval) } label: {
+                            Label(store.favoriteIntervals.contains(store.interval) ? "Unstar \(store.interval.longName)" : "Star \(store.interval.longName)",
+                                  systemImage: store.favoriteIntervals.contains(store.interval) ? "star.slash" : "star")
+                        }
+                    } label: {
+                        Image(systemName: "chevron.down.circle").font(.subheadline).padding(.horizontal, 6).padding(.vertical, 5)
+                    }
+                }
+                .padding(.horizontal, 10).padding(.bottom, 6)
+            }
+            .onAppear { proxy.scrollTo(store.interval, anchor: .center) }
+        }
+    }
+}
+
+// MARK: - Search
+
+struct SearchTab: View {
+    @Environment(Store.self) private var store
+    let openChart: () -> Void
+    @StateVar private var text = ""
+    @StateVar private var hits: [SearchHit] = []
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if Expr.parse(text) != nil {
+                    Button { open(text) } label: { Label("Chart the formula \(text.uppercased())", systemImage: "function") }
+                }
+                ForEach(hits) { h in
+                    HStack(spacing: 10) {
+                        Button { open(h.symbol) } label: {
+                            HStack(spacing: 10) {
+                                TickerLogo(symbol: h.symbol, size: 28)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    HStack(spacing: 4) {
+                                        Text(SymbolMap.display(h.symbol)).font(.body.weight(.semibold))
+                                        DelayBadge(symbol: h.symbol)
+                                    }
+                                    Text(h.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                                VStack(alignment: .trailing, spacing: 1) {
+                                    Text(h.exchange).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                    if !h.kind.isEmpty { Text(h.kind).font(.caption2.weight(.semibold)).foregroundStyle(.secondary) }
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        let inList = store.currentList?.symbols.contains(h.symbol) ?? false
+                        Button { if !inList { store.addSymbol(h.symbol) } } label: {
+                            Image(systemName: inList ? "checkmark.circle.fill" : "plus.circle").font(.title3)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(inList ? "In \(store.currentList?.name ?? "watchlist")" : "Add to \(store.currentList?.name ?? "watchlist")")
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle("Search")
+            .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Ticker, name, or AAPL/COST")
+            .textInputAutocapitalization(.characters)
+            .autocorrectionDisabled()
+            .onSubmit(of: .search) { if Expr.parse(text) != nil { open(text) } else if let h = hits.first { open(h.symbol) } }
+            .task(id: text) {
+                try? await Task.sleep(for: .milliseconds(150))
+                let q = text
+                let r = await searchSymbols(q, watchlistSymbols: store.watchlists.flatMap(\.symbols))
+                if q == text { hits = r }
+            }
+        }
+    }
+
+    private func open(_ raw: String) {
+        let s = raw.trimmingCharacters(in: .whitespaces).uppercased().replacingOccurrences(of: " ", with: "")
+        guard !s.isEmpty else { return }
+        store.selectedSymbol = s
+        openChart()
+    }
+}
+
+// MARK: - Settings
+
+struct MobileSettings: View {
+    @Environment(Store.self) private var store
+    @StateVar private var flashTicks = LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks)
+    @StateVar private var secContact = LocalPrefs.shared.string(forKey: "secContact") ?? ""
+    @StateVar private var confirmReset = false
+
+    var body: some View {
+        @Bindable var store = store
+        NavigationStack {
+            Form {
+                Section("Display") {
+                    Toggle("Flash price changes", isOn: $flashTicks)
+                        .onChange(of: flashTicks) { _, v in LocalPrefs.shared.set(v, forKey: "flashTicks") }
+                    Toggle("Futures names in the watchlist", isOn: $store.showFuturesNames)
+                }
+                Section {
+                    TextField("Email for SEC (earnings dates)", text: $secContact)
+                        .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .onChange(of: secContact) { _, v in LocalPrefs.shared.set(v, forKey: "secContact") }
+                } header: { Text("Data") } footer: {
+                    Text("Stocks, ETFs, indices and futures from Yahoo; crypto live from Coinbase, Kraken, Binance and OKX; options from Yahoo and Deribit; earnings dates from SEC filings (SEC asks for a contact email, sent only to SEC); economic series from FRED.")
+                }
+                Section {
+                    Button("Reset to defaults…", role: .destructive) { confirmReset = true }
+                } footer: {
+                    Text("Settings, watchlists and layouts are saved on this device. AI control (MCP) is in the Mac app only.")
+                }
+            }
+            .navigationTitle("Settings")
+            .confirmationDialog("Reset all settings to defaults?", isPresented: $confirmReset, titleVisibility: .visible) {
+                Button("Reset", role: .destructive) {
+                    store.resetToDefaults()
+                    flashTicks = Defaults.flashTicks; secContact = ""
+                    store.showFuturesNames = Defaults.showFuturesNames
+                }
+            } message: {
+                Text("Chart options, indicators, moving averages, timeframe and preferences go back to their defaults. Watchlists, drawings and saved layouts are kept.")
+            }
+        }
+    }
+}

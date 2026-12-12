@@ -24,13 +24,40 @@ extended-hours stock data, financials and futures curves, all from free data sou
   (marked with a pin, click it to go back). Sync options: symbol, same timeframe, crosshair, time range.
   The window grid is saved in windows.json and in saved layouts.
 
+## iPhone and iPad
+
+The iOS app (iOS 17+) shares the Mac app's data feeds, charts, financials, options and futures curves
+(`Sources/ChartizerCore`), with a tab bar: **Watchlists**, **Chart**, **Search**, **Settings**. From a chart, the
+buttons at the top open options, financials and the futures curve; the sliders button has indicators, chart type and
+style, and scale options. Pinch to zoom, drag to pan, long-press a watchlist row for more, swipe to remove.
+Settings and watchlists are saved on the device. AI control (MCP) is in the Mac app only: iOS apps can't
+host a local server for other apps.
+
+Build (needs Xcode with the iOS platform, and `brew install xcodegen`):
+
+```sh
+./build-ios.sh          # unsigned dist/Chartizer-iOS.ipa, for sideloading
+./build-ios.sh sim      # dist/Chartizer-iOS-sim.app for the simulator
+```
+
+Install on your phone, either way:
+
+- **Xcode** (simplest): run `./build-ios.sh` once (it generates `ios/ChartizerMobile.xcodeproj`), open that project,
+  select the ChartizerMobile target → Signing & Capabilities → Team: your Apple ID (a free "Personal Team" works),
+  plug in the phone, pick it as the destination and press Run. On the phone, turn on Settings → Privacy & Security →
+  Developer Mode, and trust your developer profile under Settings → General → VPN & Device Management.
+- **Sideloadly, AltStore or SideStore**: open `dist/Chartizer-iOS.ipa` in one of them and sign it with your Apple ID.
+
+With a free Apple ID the app's signature lasts 7 days; run it from Xcode again (or refresh in AltStore/SideStore) to
+renew it. Your watchlists and settings stay on the phone.
+
 ## Build
 
 Requires macOS 14+ and the Swift toolchain (Xcode or Command Line Tools).
 
 ```sh
 ./build.sh          # builds dist/Chartizer.app
-./clean.sh          # removes .build and dist (build output only)
+./clean.sh          # removes .build, dist and the generated iOS project (build output only)
 open dist/Chartizer.app
 ```
 

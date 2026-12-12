@@ -199,7 +199,8 @@ struct FuturesCurveView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("\(spec?.name ?? SymbolMap.display(symbol)) futures curve").font(.title3.weight(.semibold))
-                Text(spec.map { "\($0.root) · \($0.exchange)" } ?? "").foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                Text(spec.map { "\($0.root) · \($0.exchange)" } ?? "").foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 Button { dismiss() } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).keyboardShortcut(.cancelAction)
             }
@@ -209,20 +210,7 @@ struct FuturesCurveView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     summary(contracts)
-                    HStack(spacing: 14) {
-                        HStack(spacing: 4) { Circle().fill(Color(hex: "#2962FF")).frame(width: 8, height: 8); Text("Today") }
-                        ForEach(Overlay.allCases, id: \.self) { o in
-                            Toggle(isOn: Binding(get: { overlays.contains(o) }, set: {
-                                if $0 { overlays.insert(o) } else { overlays.remove(o) }
-                                LocalPrefs.shared.set(Overlay.allCases.filter(overlays.contains).map(\.rawValue).joined(separator: ","), forKey: "curve.overlays")
-                            })) {
-                                HStack(spacing: 4) { Circle().fill(o.color).frame(width: 8, height: 8); Text(o.title) }
-                            }
-                            .checkboxStyle()
-                        }
-                        Spacer()
-                    }
-                    .font(.callout)
+                    overlayPicker.font(.callout)
                     chart(contracts).frame(height: 300)
                     table(contracts)
                     Text("Source: Yahoo Finance contract prices (delayed). Past curves use each contract's own close on that date; contracts that have expired since aren't available, so older curves start at today's front month.")
@@ -233,7 +221,7 @@ struct FuturesCurveView: View {
             }
         }
         .padding(16)
-        .frame(width: 900, height: 760, alignment: .top)
+        .sheetSize(width: 900, height: 760)
         .task(id: symbol) {
             guard let spec else { contracts = []; return }
             contracts = await CurveProvider.shared.load(spec)
@@ -256,7 +244,9 @@ struct FuturesCurveView: View {
              whole >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645")),
             ("Structure", shape.label, nil),
         ]
-        return HStack(alignment: .top, spacing: 28) {
+        let grid = Platform.isPhone ? [GridItem(.flexible(), alignment: .topLeading), GridItem(.flexible(), alignment: .topLeading)]
+                                    : Array(repeating: GridItem(.fixed(190), spacing: 28, alignment: .topLeading), count: items.count)
+        return LazyVGrid(columns: grid, alignment: .leading, spacing: 10) {
             ForEach(items, id: \.0) { i in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(i.0).font(.caption).foregroundStyle(.secondary)
@@ -342,8 +332,45 @@ struct FuturesCurveView: View {
         }
     }
 
+    private func setOverlay(_ o: Overlay, _ on: Bool) {
+        if on { overlays.insert(o) } else { overlays.remove(o) }
+        LocalPrefs.shared.set(Overlay.allCases.filter(overlays.contains).map(\.rawValue).joined(separator: ","), forKey: "curve.overlays")
+    }
+
+    /// Checkboxes on the Mac; on iOS, chips that scroll sideways ("1W" "1M" …), tap to show or hide.
+    @ViewBuilder private var overlayPicker: some View {
+        #if os(macOS)
+        HStack(spacing: 14) {
+            HStack(spacing: 4) { Circle().fill(Color(hex: "#2962FF")).frame(width: 8, height: 8); Text("Today") }
+            ForEach(Overlay.allCases, id: \.self) { o in
+                Toggle(isOn: Binding(get: { overlays.contains(o) }, set: { setOverlay(o, $0) })) {
+                    HStack(spacing: 4) { Circle().fill(o.color).frame(width: 8, height: 8); Text(o.title) }
+                }
+                .checkboxStyle()
+            }
+            Spacer()
+        }
+        #else
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                HStack(spacing: 4) { Circle().fill(Color(hex: "#2962FF")).frame(width: 8, height: 8); Text("Today") }.padding(.trailing, 4)
+                ForEach(Overlay.allCases, id: \.self) { o in
+                    let on = overlays.contains(o)
+                    Button { setOverlay(o, !on) } label: {
+                        HStack(spacing: 4) { Circle().fill(o.color).frame(width: 8, height: 8); Text(o.title) }
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(Capsule().fill(on ? o.color.opacity(0.18) : Color.secondary.opacity(0.08)))
+                            .overlay(Capsule().stroke(on ? o.color : .clear))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        #endif
+    }
+
     private func table(_ cs: [CurveContract]) -> some View {
-        ScrollView {
+        ScrollView(Platform.isPhone ? [.vertical, .horizontal] : .vertical) {
             Grid(alignment: .trailing, horizontalSpacing: 18, verticalSpacing: 3) {
                 GridRow {
                     Text("Contract").gridColumnAlignment(.leading)

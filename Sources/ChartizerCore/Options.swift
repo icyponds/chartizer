@@ -510,9 +510,12 @@ final class OptionsState {
     var defaultIV = 0.3
 
     var spot: Double { chain?.underlying ?? spotOverride ?? 0 }
+    /// Phones get their own, shorter column set (three a side fit the screen).
+    static let columnsKey = Platform.isPhone ? "options.columns.phone" : "options.columns"
+    static let defaultColumns = Platform.isPhone ? Defaults.optionColumnsPhone : Defaults.optionColumns
     var columns: [OptionColumn] {
-        get { (LocalPrefs.shared.object(forKey: "options.columns") as? [String])?.compactMap(OptionColumn.init(rawValue:)) ?? Defaults.optionColumns }
-        set { LocalPrefs.shared.set(newValue.map(\.rawValue), forKey: "options.columns"); colsVersion += 1 }
+        get { (LocalPrefs.shared.object(forKey: Self.columnsKey) as? [String])?.compactMap(OptionColumn.init(rawValue:)) ?? Self.defaultColumns }
+        set { LocalPrefs.shared.set(newValue.map(\.rawValue), forKey: Self.columnsKey); colsVersion += 1 }
     }
     var strikeCount: Int {
         get { _ = colsVersion; return (LocalPrefs.shared.object(forKey: "options.strikes") as? Int) ?? Defaults.optionStrikes }

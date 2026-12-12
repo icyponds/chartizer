@@ -32,6 +32,8 @@ enum Defaults {
     /// of the money, and the chain's columns (each side; puts mirror calls).
     static let optionRate = 0.04
     static let optionStrikes = 15
+    /// Chain columns on a phone, each side.
+    static let optionColumnsPhone: [OptionColumn] = [.delta, .bid, .ask]
     /// The chain opens on the expiry nearest this many days out.
     static let optionDays = 30.0
     static let optionColumns: [OptionColumn] = [.last, .change, .volume, .openInterest, .iv, .delta, .bid, .ask]

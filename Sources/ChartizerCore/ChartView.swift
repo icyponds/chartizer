@@ -193,6 +193,12 @@ struct ChartView: View {
             }
         }
         .onAppear { recompute(); installScrollMonitor() }
+        .task {
+            // Phones: start at about 5 points per bar rather than the Mac's 150 bars.
+            guard !Platform.isMac else { return }
+            try? await Task.sleep(for: .milliseconds(60))
+            if ref.plotWidth > 0, ref.plotWidth < 700 { visibleCount = clampCount(max(40, ref.plotWidth / 5)) }
+        }
         .onChange(of: visibleCount) { _, _ in reportView() }
         .onChange(of: rightOffset) { _, _ in reportView() }
         .onChange(of: syncView) { _, v in applyView(v) }
@@ -970,13 +976,16 @@ struct ChartView: View {
         let range = f.start..<f.end
         let levels = range.map(level)
         let minGap: CGFloat = 60
-        var chosen = 4
+        // The finest level whose labels all fit. If none fit (a narrow chart), the coarsest level with at least two
+        // boundaries in view, thinned by the gap check below: a few months on a phone still get month labels.
+        var chosen: Int?
         for L in 0...4 {
             let n = levels.filter { $0 >= L }.count
             if n > 0, plot.width / CGFloat(n) >= minGap { chosen = L; break }
         }
+        let shown = chosen ?? (2...4).reversed().first { L in levels.filter { $0 >= L }.count >= 2 } ?? 2
         var lastX = -CGFloat.infinity
-        for (k, i) in range.enumerated() where levels[k] >= chosen {
+        for (k, i) in range.enumerated() where levels[k] >= shown {
             let x = f.x(i)
             guard x - lastX >= minGap, x > plot.minX + 16, x < plot.maxX - 16 else { continue }
             let d = bars[i].time
@@ -1251,7 +1260,17 @@ struct ChartView: View {
             let vc = b.close >= b.open ? upColor : downColor
             let chg = i > 0 ? b.close - bars[i - 1].close : 0
             let chgPct = i > 0 && bars[i - 1].close != 0 ? chg / bars[i - 1].close * 100 : 0
+            let narrow = plot.width < 520
             VStack(alignment: .leading, spacing: 3) {
+                if narrow {
+                    HStack(spacing: 6) {
+                        Text("O").foregroundStyle(.secondary) + Text(fmt(b.open))
+                        Text("H").foregroundStyle(.secondary) + Text(fmt(b.high))
+                        Text("L").foregroundStyle(.secondary) + Text(fmt(b.low))
+                        Text("C").foregroundStyle(.secondary) + Text(fmt(b.close))
+                    }
+                    .lineLimit(1).allowsHitTesting(false)
+                } else {
                 HStack(spacing: 8) {
                     // "ZC1! · Corn Futures · CBOT · W": what the chart is, shortened first when the chart is narrow.
                     Text(([SymbolMap.display(symbol), SymbolNames.shared.legendLabel(symbol)].compactMap { $0 } + [interval.rawValue]).joined(separator: " · "))
@@ -1264,10 +1283,12 @@ struct ChartView: View {
                     if closeOnly { Text("close only").font(.system(size: 10)).foregroundStyle(.secondary) }
                 }
                 .allowsHitTesting(false)
+                }
                 if !averages.isEmpty {
                     legendRow("ma", hidden: hidden.contains("ma"), onGear: { showMASettings = true }) {
-                        Text("\(averages.count) EMAs & MAs").foregroundStyle(.secondary)
-                        ForEach(Array(averages.enumerated()), id: \.element.id) { k, ma in
+                        Text(narrow ? "\(averages.count) MAs" : "\(averages.count) EMAs & MAs").foregroundStyle(.secondary)
+                        // Narrow charts: as many values as fit (about 55 points each).
+                        ForEach(Array(averages.enumerated().prefix(narrow ? max(Int((plot.width - 110) / 55), 0) : averages.count)), id: \.element.id) { k, ma in
                             let v = k < maLines.count && i < maLines[k].count ? maLines[k][i] : .nan
                             Text(v.isNaN ? "–" : fmt(v)).foregroundColor(Color(hex: ma.colorHex))
                                 .opacity(maVisible(ma) ? 1 : 0.35)

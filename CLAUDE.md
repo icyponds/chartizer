@@ -10,10 +10,14 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
 - `Sources/Chartizer`: the Mac app's shell (windows, menus, settings) and the MCP server (Control.swift,
   OptionsCommands.swift). SwiftPM builds it as one module together with ChartizerCore, so nothing needs `public`.
 - `Sources/ChartizerMCP`: the stdio bridge for MCP clients.
+- `Sources/ChartizerMobile`: the iOS app's shell (tab bar: watchlists, chart, search, settings). Project in
+  `ios/project.yml` (XcodeGen); `./build-ios.sh` builds an unsigned .ipa, `./build-ios.sh sim` a simulator app.
+  Debug hooks: `CHARTIZER_TAB=chart|search|settings`, `CHARTIZER_SHEET=options|financials|curve` (pass them with
+  `SIMCTL_CHILD_` in front to `xcrun simctl launch`). iOS has no MCP server.
 
 ## Rules
 
-- Every setting gets one shipped default in `Sources/Chartizer/Defaults.swift`. What the user changes is saved locally in
+- Every setting gets one shipped default in `Sources/ChartizerCore/Defaults.swift`. What the user changes is saved locally in
   `~/Library/Application Support/Chartizer/` (settings.json, prefs.json, layouts.json, watchlists.json). Nothing
   user-specific (watchlists, layouts, keys, emails, paths) goes into the repository.
 - Offer a way back to the default ("Reset to defaults") for anything configurable.

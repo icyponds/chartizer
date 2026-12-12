@@ -7,28 +7,51 @@ struct OptionsView: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     let symbol: String
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @StateVar private var page = 0
+    #endif
 
     var body: some View {
         let o = store.options
         VStack(spacing: 0) {
             header(o)
             Divider()
+            #if os(iOS)
+            if sizeClass == .compact {
+                // Phone: the chain and the strategy as two pages.
+                Picker("", selection: $page) { Text("Chain").tag(0); Text("Strategy (\(o.strategy.legs.count))").tag(1) }
+                    .pickerStyle(.segmented).padding(.horizontal, 12).padding(.vertical, 6)
+                if page == 0 { OptionChainView() } else { StrategyBuilderView() }
+            } else {
+                HStack(spacing: 0) {
+                    OptionChainView().frame(maxWidth: .infinity)
+                    Divider()
+                    StrategyBuilderView().frame(width: 400)
+                }
+            }
+            #else
             HStack(spacing: 0) {
                 OptionChainView().frame(minWidth: 560, maxWidth: .infinity)
                 Divider()
                 StrategyBuilderView().frame(width: 430)
             }
+            #endif
         }
+        #if os(macOS)
         .frame(minWidth: 1100, idealWidth: 1340, maxWidth: .infinity, minHeight: 720, idealHeight: 820, maxHeight: .infinity)
+        #endif
         .task(id: symbol) { await store.loadOptionChain(symbol: symbol) }
     }
 
     private func header(_ o: OptionsState) -> some View {
         HStack(spacing: 12) {
             TickerLogo(symbol: symbol)
-            Text("\(SymbolMap.display(symbol)) options").font(.title3.weight(.semibold))
+            Text("\(SymbolMap.display(symbol)) options").font(.title3.weight(.semibold)).lineLimit(1)
             if o.spot > 0 { Text(fmt(o.spot)).font(.title3.monospacedDigit()) }
-            if let c = o.chain {
+            if !Platform.isMac {
+                // Phone: no room for the source line in the header (it's under the chain).
+            } else if let c = o.chain {
                 Text("\(c.source) · as of \(c.asOf.formatted(date: .omitted, time: .shortened))").font(.caption).foregroundStyle(.secondary)
                 if let v = c.atmIV { Text("ATM IV \(String(format: "%.1f%%", v * 100))").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
             }
@@ -47,7 +70,7 @@ struct OptionsView: View {
 struct OptionChainView: View {
     @Environment(Store.self) private var store
     @StateVar private var showColumns = false
-    private let colW: CGFloat = 54, strikeW: CGFloat = 70
+    private let colW: CGFloat = Platform.isPhone ? 52 : 54, strikeW: CGFloat = Platform.isPhone ? 64 : 70
 
     var body: some View {
         let o = store.options
@@ -110,7 +133,7 @@ struct OptionChainView: View {
                 .checkboxStyle()
             }
             Divider()
-            Button("Reset to defaults") { o.columns = Defaults.optionColumns; o.strikeCount = Defaults.optionStrikes }
+            Button("Reset to defaults") { o.columns = OptionsState.defaultColumns; o.strikeCount = Defaults.optionStrikes }
         }
         .padding(12)
     }

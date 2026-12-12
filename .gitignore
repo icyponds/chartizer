@@ -4,6 +4,7 @@ dist/
 .DS_Store
 *.xcuserstate
 xcuserdata/
+ios/*.xcodeproj/
 .swiftpm/
 .env
 .env.*

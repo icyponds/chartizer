@@ -51,6 +51,15 @@ enum Platform {
     static let isMac = false
     #endif
 
+    /// An iPhone (compact screens get shorter layouts).
+    @MainActor static var isPhone: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        false
+        #endif
+    }
+
     /// Whether the app is in front (live feeds slow down otherwise).
     @MainActor static var appActive: Bool {
         #if os(macOS)
@@ -94,6 +103,15 @@ extension View {
         }
         #else
         return self
+        #endif
+    }
+
+    /// Fixed sheet size on macOS; the whole screen on iOS.
+    func sheetSize(width: CGFloat, height: CGFloat) -> some View {
+        #if os(macOS)
+        return frame(width: width, height: height, alignment: .top)
+        #else
+        return frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         #endif
     }
 
