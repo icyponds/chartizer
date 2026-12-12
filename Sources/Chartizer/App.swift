@@ -541,6 +541,7 @@ struct DetailView: View {
     @Environment(Store.self) private var store
     @StateVar private var showIndicators = false
     @StateVar private var showFinancials = false
+    @StateVar private var showCurve = false
     @StateVar private var showTimeframes = false
 
     var body: some View {
@@ -629,6 +630,22 @@ struct DetailView: View {
                     if let s = ProcessInfo.processInfo.environment["CHARTIZER_FIN"] {
                         store.selectedSymbol = s
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { showFinancials = true }
+                    }
+                }
+            if store.selectedSymbol.flatMap(CurveSpec.of) != nil {
+                Button { showCurve = true } label: { Label("Curve", systemImage: "chart.line.uptrend.xyaxis") }
+                    .buttonStyle(.borderless).fixedSize()
+                    .help("Futures curve: every contract month, vs 1W / 1M / 3M / 1Y ago")
+            }
+            Color.clear.frame(width: 0, height: 0)
+                .sheet(isPresented: $showCurve) {
+                    if let s = store.selectedSymbol { FuturesCurveView(symbol: s) }
+                }
+                .onAppear {
+                    // Debug: CHARTIZER_CURVE=CL1! opens the curve for that symbol.
+                    if let s = ProcessInfo.processInfo.environment["CHARTIZER_CURVE"] {
+                        store.selectedSymbol = s
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { showCurve = true }
                     }
                 }
 
