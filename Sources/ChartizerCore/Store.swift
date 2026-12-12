@@ -20,7 +20,7 @@ private struct Settings: Codable {
 
 @MainActor @Observable
 final class Store {
-    var watchlists: [Watchlist] = [] { didSet { save() } }
+    var watchlists: [Watchlist] = [] { willSet { noteUserChange() } didSet { save() } }
     var selectedListID: UUID? { didSet { save(); Task { await refreshQuotes() } } }
     var selectedSymbol: String? {
         didSet {
@@ -63,7 +63,7 @@ final class Store {
         didSet { LocalPrefs.shared.set(showFuturesNames, forKey: "watchlist.futuresNames") }
     }
     @ObservationIgnored var eventCardShown: String?
-    var movingAverages: [MovingAverage] = [] { didSet { save() } }
+    var movingAverages: [MovingAverage] = [] { willSet { noteUserChange() } didSet { save() } }
     var provider: ProviderKind = .yahoo { didSet { if loaded { save(); Task { await reloadAll() } } } }
 
     /// Latest quotes. Not observed as a whole: each symbol's row observes only its own `QuoteCell`, so a tick on
@@ -94,6 +94,13 @@ final class Store {
     var lastUpdate: Date?
 
     @ObservationIgnored private var loaded = false
+    // Undo / redo of the person's changes (AgentState.swift).
+    @ObservationIgnored var userUndo: [AgentSnapshot] = []
+    @ObservationIgnored var userRedo: [AgentSnapshot] = []
+    @ObservationIgnored var lastUserChange = Date.distantPast
+    @ObservationIgnored var restoringUndo = false
+    var undoVersion = 0
+    var loadedForUndo: Bool { loaded && uiLoadedForUndo }
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var lastFullBarLoad = Date.distantPast
 
@@ -219,7 +226,7 @@ final class Store {
         favoriteIntervals = Interval.allCases.filter(set.contains)
         LocalPrefs.shared.set(favoriteIntervals.map(\.rawValue), forKey: "tf.favorites")
     }
-    var drawings: [String: [Drawing]] = [:] { didSet { scheduleUISave() } }   // by symbol
+    var drawings: [String: [Drawing]] = [:] { willSet { noteUserChange() } didSet { scheduleUISave() } }   // by symbol
     /// Saved layouts (layouts.json) and which one is in use.
     var layouts: [ChartLayout] = []
     var currentLayoutID: UUID = ChartLayout.defaultID
@@ -227,7 +234,7 @@ final class Store {
     /// Chart type and candle colors.
     @ObservationIgnored private var suspectTicks: [String: [Double]] = [:]
     @ObservationIgnored private var lastHealReload = Date.distantPast
-    var chartStyle: ChartStyle = Defaults.chartStyle { didSet { scheduleUISave() } }
+    var chartStyle: ChartStyle = Defaults.chartStyle { willSet { noteUserChange() } didSet { scheduleUISave() } }
     /// Chart theme id (Theme.swift); synced with the other chart settings.
     var chartTheme: String = Defaults.chartTheme {
         didSet { ThemeState.shared.id = chartTheme; if oldValue != chartTheme { scheduleUISave() } }
@@ -242,7 +249,7 @@ final class Store {
         for i in studies.indices { studies[i].colorHex = studies[i].kind.defaultColor }
     }
     /// Indicators from the library (Bollinger Bands, RSI, MACD…), in the order added.
-    var studies: [Study] = [] { didSet { scheduleUISave() } }
+    var studies: [Study] = [] { willSet { noteUserChange() } didSet { scheduleUISave() } }
 
     /// Chart zoom as the number of bars across the chart, anchored to the latest bar: per chart and timeframe
     /// ("<chart id>|<timeframe>"), plus the last zoom used on each timeframe ("*|<timeframe>") for charts that
@@ -318,6 +325,7 @@ final class Store {
     }
     func removeStudy(_ id: UUID) { studies.removeAll { $0.id == id }; hiddenSeries.remove("st:\(id)") }
     var compareSymbols: [String] = [] {
+        willSet { noteUserChange() }
         didSet {
             guard oldValue != compareSymbols else { return }
             scheduleUISave()
@@ -531,6 +539,7 @@ final class Store {
         var zoom: [String: Double]?
     }
     @ObservationIgnored private var uiLoaded = false
+    var uiLoadedForUndo: Bool { uiLoaded }
     @ObservationIgnored private var uiSaveTask: Task<Void, Never>?
 
     static var settingsURL: URL { LocalWatchlists.url.deletingLastPathComponent().appendingPathComponent("settings.json") }

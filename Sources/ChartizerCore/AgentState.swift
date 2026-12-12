@@ -34,19 +34,66 @@ struct AgentSnapshot {
 
 extension Store {
     func snapshotForAgent() {
-        agentUndo.append(AgentSnapshot(layout: captureLayout(name: "", includeSymbol: false), symbol: selectedSymbol, compares: compareSymbols,
+        agentUndo.append(makeSnapshot())
+        if agentUndo.count > 30 { agentUndo.removeFirst() }
+    }
+
+    func makeSnapshot() -> AgentSnapshot {
+        AgentSnapshot(layout: captureLayout(name: "", includeSymbol: false), symbol: selectedSymbol, compares: compareSymbols,
                                        drawings: drawings, watchlists: watchlists, selectedList: selectedListID,
                                        windows: { captureLiveCell(); return chartWindows }(),
                                        strategy: options.strategy, savedStrategies: options.saved, zoomBars: zoomBars,
                                        chainView: (options.columns, options.strikeCount, options.allStrikes),
                                        cryptoFeeds: (LocalPrefs.shared.object(forKey: "crypto.feeds") as? [String: String]) ?? [:],
                                        magnetMode: MagnetState.shared.mode,
-                                       dataSources: (BrokerHub.shared.order, BrokerHub.shared.disabled), theme: chartTheme))
-        if agentUndo.count > 30 { agentUndo.removeFirst() }
+                                       dataSources: (BrokerHub.shared.order, BrokerHub.shared.disabled), theme: chartTheme)
     }
 
     @discardableResult func undoAgentChange() -> Bool {
         guard let s = agentUndo.popLast() else { return false }
+        restore(s)
+        agentToast = nil
+        return true
+    }
+
+    // MARK: Undo / redo of the person's own changes (watchlists, indicators, drawings, compares, style)
+
+    /// Before a change: keep the state as it was, once per burst (a drag or a typed value is one step).
+    func noteUserChange() {
+        guard loadedForUndo, !restoringUndo else { return }
+        if Date().timeIntervalSince(lastUserChange) > 1 {
+            userUndo.append(makeSnapshot())
+            if userUndo.count > 50 { userUndo.removeFirst() }
+            userRedo = []
+            undoVersion += 1
+        }
+        lastUserChange = Date()
+    }
+
+    var canUndo: Bool { _ = undoVersion; return !userUndo.isEmpty }
+    var canRedo: Bool { _ = undoVersion; return !userRedo.isEmpty }
+
+    func undoUserChange() {
+        guard let s = userUndo.popLast() else { return }
+        userRedo.append(makeSnapshot())
+        restoring { restore(s) }
+    }
+
+    func redoUserChange() {
+        guard let s = userRedo.popLast() else { return }
+        userUndo.append(makeSnapshot())
+        restoring { restore(s) }
+    }
+
+    private func restoring(_ f: () -> Void) {
+        restoringUndo = true
+        f()
+        restoringUndo = false
+        lastUserChange = .distantPast
+        undoVersion += 1
+    }
+
+    func restore(_ s: AgentSnapshot) {
         // Grids first (window frames stay where they are now), then the live chart's own setup.
         for w in s.windows {
             guard let i = windowIndex(w.id) else { continue }
@@ -85,8 +132,6 @@ extension Store {
             if options.allStrikes != all { options.allStrikes = all }
         }
         if options.saved != s.savedStrategies { options.saved = s.savedStrategies; options.persist() }
-        agentToast = nil
-        return true
     }
 }
 

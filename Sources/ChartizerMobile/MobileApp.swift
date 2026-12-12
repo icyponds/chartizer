@@ -116,6 +116,7 @@ struct WatchlistsTab: View {
                 ToolbarItem(placement: .topBarLeading) { EditButton() }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        UndoRedoItems()
                         Button { name = ""; newSection = true } label: { Label("Add section", systemImage: "rectangle.split.1x2") }
                         Button { name = ""; newList = true } label: { Label("New watchlist", systemImage: "plus.rectangle.on.rectangle") }
                         if let l = store.currentList, store.watchlists.count > 1 {
@@ -274,6 +275,7 @@ struct ChartTab: View {
                 Button { sheet = .financials } label: { Image(systemName: "doc.text.magnifyingglass") }
             }
             Menu {
+                UndoRedoItems()
                 Button { sheet = .indicators } label: { Label("Indicators", systemImage: "function") }
                 ChartTypeMenu()
                 Button { sheet = .style } label: { Label("Chart style", systemImage: "paintpalette") }
@@ -458,6 +460,19 @@ struct MobileSettings: View {
                 }
             } message: {
                 Text("Chart options, indicators, moving averages, timeframe and preferences go back to their defaults. Watchlists, drawings and saved layouts are kept.")
+            }
+        }
+    }
+}
+
+/// Undo / Redo at the top of a menu (the iPhone's ⌘Z), shown only when there is something to undo or redo.
+struct UndoRedoItems: View {
+    @Environment(Store.self) private var store
+    var body: some View {
+        if store.canUndo || store.canRedo {
+            ControlGroup {
+                Button { store.undoUserChange() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }.disabled(!store.canUndo)
+                Button { store.redoUserChange() } label: { Label("Redo", systemImage: "arrow.uturn.forward") }.disabled(!store.canRedo)
             }
         }
     }

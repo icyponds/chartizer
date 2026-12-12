@@ -942,6 +942,17 @@ enum AppCommands {
             MagnetState.shared.mode = a.bool("on") ?? false
             return ["magnet_mode": MagnetState.shared.mode]
         })
+        c.append(AppCommand(name: "undo_edit", summary: "Undo the last change made in the app (by the person or an agent): watchlists, indicators, drawings, compares, moving averages, chart style. Same as ⌘Z.",
+                            mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+            guard s.canUndo else { throw ControlError("Nothing to undo") }
+            s.undoUserChange()
+            return ["can_undo": s.canUndo, "can_redo": s.canRedo]
+        })
+        c.append(AppCommand(name: "redo_edit", summary: "Redo the last undone change (⇧⌘Z).", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+            guard s.canRedo else { throw ControlError("Nothing to redo") }
+            s.redoUserChange()
+            return ["can_undo": s.canUndo, "can_redo": s.canRedo]
+        })
         c.append(AppCommand(name: "list_data_sources", summary: "Brokerage accounts used for stock, ETF and index data (E*TRADE, tastytrade, Schwab, Tradier, Alpaca): their order, whether each is on and connected, what each offers, and for a symbol which source served its quotes, chart history and options (Yahoo when no broker did). Connecting a broker needs the person's own keys and sign-in, in Settings → Data sources; it can't be done here.",
                             params: [.opt("symbol", .string, "Symbol (default: the chart's)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
             let hub = BrokerHub.shared, sym = a.optString("symbol") ?? s.selectedSymbol ?? ""

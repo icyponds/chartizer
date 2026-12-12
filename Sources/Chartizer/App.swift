@@ -39,6 +39,17 @@ struct ChartizerApp: App {
         .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
             CommandGroup(replacing: .newItem) { NewWindowButton(store: store) }
+            // ⌘Z / ⇧⌘Z: text being edited first (its own undo), else the last chart or watchlist change.
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo") {
+                    if NSApp.keyWindow?.firstResponder is NSText { NSApp.sendAction(Selector(("undo:")), to: nil, from: nil) }
+                    else { store.undoUserChange() }
+                }.keyboardShortcut("z")
+                Button("Redo") {
+                    if NSApp.keyWindow?.firstResponder is NSText { NSApp.sendAction(Selector(("redo:")), to: nil, from: nil) }
+                    else { store.redoUserChange() }
+                }.keyboardShortcut("z", modifiers: [.command, .shift])
+            }
             CommandGroup(after: .toolbar) {
                 Button("Symbol Search…") { store.searchForCompare = false; store.showSearch = true }
                     .keyboardShortcut("k")

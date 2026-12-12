@@ -38,7 +38,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Crypto feed picker (venue, spot, perp), Hyperliquid, perp funding and OI | ✓ | ⋯ → Data source; source and funding under the quote |
 | Settings: reset to defaults | ✓ | |
 | Settings: preferences (flash, names, futures names…) | ◐ | Reset only |
-| Undo / redo of changes | ✗ | Mac has ⌘Z and agent undo |
+| Undo / redo of changes | ✓ | Undo and Redo at the top of the chart and watchlist menus (Mac: ⌘Z, ⇧⌘Z) |
 | Config sync with the Mac (iCloud Drive), export / import | ✓ | Pick iCloud Drive/Chartizer once in Files |
 | AI control (MCP server) | Mac-only | An iPhone app can't host a local server for other apps |
 | Window tabs (⌘T), several windows | Mac-only | iPad multi-window later |
