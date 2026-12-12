@@ -174,6 +174,10 @@ struct ChartView: View {
     @StateVar private var eventIdx: [Int: [ChartEvent]] = [:]
     @StateVar private var pending: [ChartPoint] = []
     @StateVar private var selected: UUID?
+    /// A selected indicator, moving average or compare (legend key: "st:<id>", "ma:<id>", "cmp:<symbol>"):
+    /// drawn thicker, its legend line highlighted; Delete removes it.
+    @StateVar private var selectedSeries: String?
+    @FocusState private var chartFocused: Bool
     @StateVar private var ref = ChartRef()
     @StateVar private var fin: Financials?
     @StateVar private var legendHover: String?
@@ -229,6 +233,23 @@ struct ChartView: View {
                 paneLegends(plot: plot, panes: paneHs)
                 paneDividers(plot: plot, panes: paneHs, width: geo.size.width)
                 if let p = eventPopover { eventCard(p, plot: plot) }
+                #if os(iOS)
+                // The phone has no Delete key: the selected line gets a Remove button.
+                if let k = selectedSeries, paneEditable {
+                    HStack(spacing: 10) {
+                        Text(seriesName(k)).font(.callout.weight(.medium)).lineLimit(1)
+                        Button(role: .destructive) { selectedSeries = nil; removeSeries(k) } label: {
+                            Label(k == "volume" ? "Hide" : "Remove", systemImage: k == "volume" ? "eye.slash" : "trash")
+                        }
+                        Button { selectedSeries = nil } label: { Image(systemName: "xmark") }.accessibilityLabel("Deselect")
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .glassCapsule(interactive: true)
+                    .frame(width: plot.width)
+                    // Above the volume bars, so a selected volume stays in view.
+                    .offset(y: plot.maxY - plot.height * 0.18 - 50)
+                }
+                #endif
             }
             .background(paper)
             .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { globalOrigin = $0 }
@@ -269,11 +290,12 @@ struct ChartView: View {
             }, including: activeTool == nil ? .all : .subviews)
             .onTapGesture { loc in tap(at: loc, plot: plot) }
             .focusable()
+            .focused($chartFocused)
             .focusEffectDisabled()
             #if os(macOS)
-            .onDeleteCommand { if let s = selected { onDeleteDrawing(s); selected = nil } }
+            .onDeleteCommand { deleteSelection() }
             #endif
-            .onKeyPress(.escape) { eventPopover = nil; pending = []; selected = nil; onToolFinished(); return .handled }
+            .onKeyPress(.escape) { eventPopover = nil; pending = []; selected = nil; selectedSeries = nil; onToolFinished(); return .handled }
             .contextMenu {
                 if let s = selected { Button("Delete drawing") { onDeleteDrawing(s); selected = nil } }
                 if paneEditable {
@@ -593,6 +615,14 @@ struct ChartView: View {
     }
 
     private func tap(at loc: CGPoint, plot: CGRect) {
+        // A click in an indicator pane selects its indicator.
+        if !plot.contains(loc), activeTool == nil, let k = paneStudies.indices.first(where: { k in
+            k < ref.paneHs.count && CGRect(x: plot.minX, y: paneTop(plot, ref.paneHs, k), width: plot.width, height: ref.paneHs[k]).contains(loc)
+        }) {
+            selected = nil
+            selectedSeries = paneEditable ? "st:\(paneStudies[k].id)" : nil
+            return
+        }
         guard plot.contains(loc), let f = frame(plot) else { return }
         if activeTool == nil, let m = marker(at: loc, f, plot) {
             // A second click on the same bubble closes its card.
@@ -616,6 +646,71 @@ struct ChartView: View {
             return
         }
         selected = drawings.first { hitTest($0, loc, f) }?.id
+        selectedSeries = selected == nil && paneEditable ? seriesHit(loc, f) : nil
+    }
+
+    /// The front-most line (moving average, overlay indicator, compare) within a few points of a click.
+    private func seriesHit(_ loc: CGPoint, _ f: Frame) -> String? {
+        let i = f.index(atX: loc.x)
+        guard i >= 0, i < bars.count else { return nil }
+        let tol: CGFloat = 6
+        // Distance from the click to a line's segment around bar i.
+        func near(_ v: [Double], base: Double? = nil, y: ((Double) -> CGFloat)? = nil) -> Bool {
+            let yf = y ?? { f.y($0, base: base) }
+            for j in max(i - 1, 0)...min(i + 1, v.count - 1) where j < v.count && !v[j].isNaN {
+                if abs(yf(v[j]) - loc.y) <= tol, abs(f.x(j) - loc.x) <= max(f.perBar, tol) { return true }
+                if j + 1 < v.count, !v[j + 1].isNaN, loc.x >= f.x(j), loc.x <= f.x(j + 1) {
+                    let t = (loc.x - f.x(j)) / max(f.x(j + 1) - f.x(j), 0.001)
+                    let yy = yf(v[j]) + (yf(v[j + 1]) - yf(v[j])) * t
+                    if abs(yy - loc.y) <= tol { return true }
+                }
+            }
+            return false
+        }
+        for key in layerKeys.reversed() {
+            if key == "volume", showVolume {
+                // A volume bar (bottom 18% of the plot), or just above its top.
+                var maxVol = 0.0
+                for j in f.start..<f.end { maxVol = max(maxVol, bars[j].volume) }
+                let vh = ref.plot.height * 0.18
+                if maxVol > 0, loc.y >= ref.plot.maxY - vh, loc.y >= ref.plot.maxY - CGFloat(bars[i].volume / maxVol) * vh - 4 { return key }
+            } else if key == "ma" {
+                for (k, ma) in averages.enumerated().reversed() where k < maLines.count && maVisible(ma) && near(maLines[k]) { return "ma:\(ma.id)" }
+            } else if key.hasPrefix("cmp:"), let k = compares.firstIndex(where: { "cmp:\($0.symbol)" == key }), k < compareLines.count,
+                      compareVisible(compares[k].symbol) {
+                let line = compareLines[k]
+                let cb = (f.start..<f.end).first { !line[$0].isNaN }.map { line[$0] }
+                if near(line, base: options.percent ? cb : nil) { return key }
+            } else if let st = studies.first(where: { "st:\($0.id)" == key }), studyVisible(st), st.kind == .vpFixed || st.kind == .vpVisible {
+                if onProfile(st, loc, f, ref.plot) { return key }
+            } else if let st = studies.first(where: { "st:\($0.id)" == key }), studyVisible(st), let out = overlayOutput(st, f) {
+                if out.lines.contains(where: { !$0.hidden && $0.style != .histogram && near($0.values, y: { f.y($0) }) }) { return key }
+            }
+        }
+        return nil
+    }
+
+    /// Delete / Backspace: the selected drawing, or the selected indicator, moving average or compare.
+    private func deleteSelection() {
+        if let s = selected { onDeleteDrawing(s); selected = nil; return }
+        guard paneEditable, let k = selectedSeries else { return }
+        selectedSeries = nil
+        removeSeries(k)
+    }
+
+    private func seriesName(_ k: String) -> String {
+        if k.hasPrefix("ma:"), let ma = averages.first(where: { "ma:\($0.id)" == k }) { return ma.label }
+        if k.hasPrefix("cmp:") { return SymbolMap.display(String(k.dropFirst(4))) }
+        if k == "volume" { return "Volume" }
+        if let st = studies.first(where: { "st:\($0.id)" == k }) { return st.kind.rawValue }
+        return k
+    }
+
+    private func removeSeries(_ k: String) {
+        if k.hasPrefix("st:"), let id = UUID(uuidString: String(k.dropFirst(3))) { onRemoveStudy(id) }
+        else if k.hasPrefix("ma:"), let id = UUID(uuidString: String(k.dropFirst(3))) { store.movingAverages.removeAll { $0.id == id } }
+        else if k.hasPrefix("cmp:") { onRemoveCompare(String(k.dropFirst(4))) }
+        else if k == "volume", !hidden.contains("volume") { onToggleHidden("volume") }    // volume isn't removed, it's hidden
     }
 
     private func recompute() {
@@ -871,7 +966,7 @@ struct ChartView: View {
     }
 
     /// Lines, histograms, dots and band fills of one indicator, with `y` mapping values to the drawing area.
-    private func drawStudy(_ ctx: GraphicsContext, _ out: StudyOutput, _ f: Frame, y: (Double) -> CGFloat, zeroY: CGFloat? = nil) {
+    private func drawStudy(_ ctx: GraphicsContext, _ out: StudyOutput, _ f: Frame, y: (Double) -> CGFloat, zeroY: CGFloat? = nil, emphasis: CGFloat = 0) {
         let lo = max(f.start - 1, 0)
         for (a, b, hex) in out.fills where a < out.lines.count && b < out.lines.count && !out.lines[a].hidden && !out.lines[b].hidden {
             let la = out.lines[a].values, lb = out.lines[b].values
@@ -897,10 +992,12 @@ struct ChartView: View {
                 for i in range where !v[i].isNaN {
                     let yy = y(v[i])
                     let c = line.colors.map { tc($0[i]) } ?? color
-                    ctx.fill(Path(CGRect(x: f.x(i) - w / 2, y: min(yy, base), width: w, height: max(1, abs(base - yy)))), with: .color(c))
+                    let r = CGRect(x: f.x(i) - w / 2, y: min(yy, base), width: w, height: max(1, abs(base - yy)))
+                    ctx.fill(Path(r), with: .color(c))
+                    if emphasis > 0 { ctx.stroke(Path(r), with: .color(T.textColor.opacity(0.55)), lineWidth: 0.8) }
                 }
             case .dots:
-                let r = max(1.2, min(2.5, f.perBar * 0.2))
+                let r = max(1.2, min(2.5, f.perBar * 0.2)) + emphasis * 0.7
                 for i in range where !v[i].isNaN {
                     ctx.fill(Path(ellipseIn: CGRect(x: f.x(i) - r, y: y(v[i]) - r, width: 2 * r, height: 2 * r)), with: .color(color))
                 }
@@ -915,7 +1012,7 @@ struct ChartView: View {
                     } else { path.move(to: pt); started = true }
                     last = pt
                 }
-                ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: line.width, dash: line.style == .dashed ? [4, 3] : []))
+                ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: line.width + emphasis, dash: line.style == .dashed ? [4, 3] : []))
             }
         }
     }
@@ -938,7 +1035,8 @@ struct ChartView: View {
         case "price": drawPrice(clip, f, plot)
         case "ma":
             for (k, ma) in averages.enumerated() where k < maLines.count && maLines[k].count == bars.count && maVisible(ma) {
-                strokeLine(clip, maLines[k], f, color: tc(ma.colorHex), width: CGFloat(ma.width ?? 1.2), base: nil, dashed: ma.dashed == true)
+                strokeLine(clip, maLines[k], f, color: tc(ma.colorHex), width: CGFloat(ma.width ?? 1.2) + (selectedSeries == "ma:\(ma.id)" ? 1.5 : 0),
+                           base: nil, dashed: ma.dashed == true)
             }
         case "drawings": drawDrawings(clip, f, plot)
         default:
@@ -947,13 +1045,13 @@ struct ChartView: View {
                 guard k < compareLines.count, compareLines[k].count == bars.count, compareVisible(c.symbol) else { return }
                 let line = compareLines[k]
                 let cb = (f.start..<f.end).first { !line[$0].isNaN }.map { line[$0] }
-                strokeLine(clip, line, f, color: tc(c.colorHex), width: 2, base: options.percent ? cb : nil)
+                strokeLine(clip, line, f, color: tc(c.colorHex), width: selectedSeries == key ? 3.5 : 2, base: options.percent ? cb : nil)
             } else if let st = studies.first(where: { "st:\($0.id)" == key }), studyVisible(st) {
                 if st.kind == .vpVisible || st.kind == .vpFixed {
                     drawProfiles(clip, st, f, plot)
                     drawPriorLevelTags(ctx, st, f, plot)
                 } else if let out = overlayOutput(st, f), out.lines.first?.values.count == bars.count {
-                    drawStudy(clip, out, f, y: { f.y($0) })
+                    drawStudy(clip, out, f, y: { f.y($0) }, emphasis: selectedSeries == key ? 1.5 : 0)
                 }
             }
         }
@@ -973,8 +1071,15 @@ struct ChartView: View {
                 let r = CGRect(x: f.x(i) - bodyW / 2, y: plot.maxY - h, width: bodyW, height: h)
                 if b.close >= b.open { upV.addRect(r) } else { dnV.addRect(r) }
             }
-            clip.fill(upV, with: .color(Color(hex: T.volUp).opacity(T.volOpacity)))
-            clip.fill(dnV, with: .color(Color(hex: T.volDown).opacity(T.volOpacity)))
+            // Selected: stronger, each bar outlined.
+            let sel = selectedSeries == "volume"
+            let op = sel ? min(T.volOpacity + 0.3, 1) : T.volOpacity
+            clip.fill(upV, with: .color(Color(hex: T.volUp).opacity(op)))
+            clip.fill(dnV, with: .color(Color(hex: T.volDown).opacity(op)))
+            if sel {
+                clip.stroke(upV, with: .color(T.textColor.opacity(0.55)), lineWidth: 0.8)
+                clip.stroke(dnV, with: .color(T.textColor.opacity(0.55)), lineWidth: 0.8)
+            }
         }
     }
 
@@ -1015,7 +1120,7 @@ struct ChartView: View {
                 ctx.fill(band, with: .color(tc(st.colorHex).opacity(0.05)))
             }
             var clip = ctx; clip.clip(to: Path(r))
-            drawStudy(clip, out, f, y: yv, zeroY: yv(0))
+            drawStudy(clip, out, f, y: yv, zeroY: yv(0), emphasis: selectedSeries == "st:\(st.id)" ? 1.5 : 0)
             // Axis labels: guide levels, or the scale's ends.
             let marks = out.levels.isEmpty ? [lo + (hi - lo) * 0.15, hi - (hi - lo) * 0.15] : out.levels
             for m in marks where yv(m) > r.minY + 8 && yv(m) < r.maxY - 6 {
@@ -1704,16 +1809,33 @@ struct ChartView: View {
         }
         .padding(.vertical, 1).padding(.trailing, 4)
         .background(RoundedRectangle(cornerRadius: 4).fill(legendHover == key ? Color(hex: T.hover) : .clear))
+        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor.opacity(legendSelected(key) ? 0.8 : 0), lineWidth: 1.5))
         .contentShape(Rectangle())
         .onHover { legendHover = $0 ? key : (legendHover == key ? nil : legendHover) }
         .contextMenu {
             // Right-click (long-press on the phone): visual order, for what's drawn on the price chart.
             if paneEditable, layerKeys.contains(key) { visualOrderMenu(key) }
+            if paneEditable, key.hasPrefix("st:") || key.hasPrefix("cmp:") || key == "volume" {
+                Button(key == "volume" ? "Hide" : "Remove", systemImage: key == "volume" ? "eye.slash" : "trash", role: .destructive) { removeSeries(key) }
+            }
         }
+        #if os(macOS)
+        // A click selects the line (Delete removes it); the buttons on the row still work.
+        .simultaneousGesture(TapGesture().onEnded {
+            guard paneEditable, key.hasPrefix("st:") || key.hasPrefix("cmp:") || key == "volume" else { return }
+            selected = nil; selectedSeries = key; chartFocused = true
+        })
+        #endif
         #if os(iOS)
         // No hover on the phone: a tap on a legend line opens its settings.
         .highPriorityGesture(TapGesture().onEnded { onGear?() }, including: onGear == nil ? .subviews : .all)
         #endif
+    }
+
+    /// The legend line of the selection ("ma" for one of the averages).
+    private func legendSelected(_ key: String) -> Bool {
+        guard let s = selectedSeries else { return false }
+        return s == key || (key == "ma" && s.hasPrefix("ma:"))
     }
 
     /// "Visual order" submenu: bring a price-chart layer forward or send it back.
@@ -1920,18 +2042,10 @@ extension ChartView {
     /// Draws a profile study: rows (up / down), value area, POC, VAH / VAL, outline and labels, in theme colors.
     private func drawProfiles(_ ctx: GraphicsContext, _ st: Study, _ f: Frame, _ plot: CGRect) {
         let o = st.vpOptions
-        let widthPct = CGFloat(min(max(st.p(2), 2), 100)) / 100, alpha = min(max(st.p(3), 5), 100) / 100
-        var items: [(VPProfile, CGFloat, CGFloat, CGFloat)] = []      // profile, x0, x1, max length
-        if st.kind == .vpVisible {
-            if let p = visibleProfile(st, f) { items.append((p, plot.minX, plot.maxX, plot.width * widthPct)) }
-        } else {
-            for p in fixedProfiles[st.id] ?? [] {
-                let i0 = barIndex(atOrAfter: p.start), i1 = barIndex(atOrAfter: p.end) - 1
-                guard i0 <= i1, i1 >= f.start - 1, i0 <= f.end else { continue }
-                let x0 = f.x(i0) - f.perBar / 2, x1 = f.x(i1) + f.perBar / 2
-                items.append((p, x0, x1, (x1 - x0) * widthPct))
-            }
-        }
+        let sel = selectedSeries == "st:\(st.id)"
+        // Selected: stronger fill and an outline in the text color.
+        let alpha = min(min(max(st.p(3), 5), 100) / 100 + (sel ? 0.25 : 0), 1)
+        let items = profileItems(st, f, plot)
         let font = Font.system(size: 9, weight: .medium).monospacedDigit()
         for (p, x0, x1, W) in items {
             let mx = p.maxRow
@@ -1960,7 +2074,7 @@ extension ChartView {
             }
             // The outline steps row by row, from the lowest price up (empty rows at the base line), so it is one
             // continuous staircase without diagonals.
-            if o.drawStyle != .filled {
+            if o.drawStyle != .filled || sel {
                 let base = o.left ? x0 : x1, dir: CGFloat = o.left ? 1 : -1
                 for (k, r) in p.rows.enumerated() {
                     let top = f.y(p.price(row: Double(k + 1))), bot = f.y(p.price(row: Double(k)))
@@ -1968,15 +2082,55 @@ extension ChartView {
                     outline.append(CGPoint(x: x, y: bot)); outline.append(CGPoint(x: x, y: top))
                 }
             }
-            if o.drawStyle != .filled, outline.count > 1 {
+            if o.drawStyle != .filled || sel, outline.count > 1 {
                 // One continuous stepped outline of the histogram. Outline only: in the up color at the
                 // profile's opacity, so it reads like the filled version without the fill.
                 var path = Path(); path.move(to: CGPoint(x: o.left ? x0 : x1, y: outline[0].y))
                 for pt in outline { path.addLine(to: pt) }
                 path.addLine(to: CGPoint(x: o.left ? x0 : x1, y: outline.last!.y))
-                let c = o.drawStyle == .outline ? Color(hex: T.profileUp).opacity(min(1, alpha + 0.2)) : Color(hex: T.profileOutline)
-                ctx.stroke(path, with: .color(c), style: StrokeStyle(lineWidth: o.lineWidth, lineJoin: .miter))
+                let c = sel ? T.textColor.opacity(0.85)
+                    : o.drawStyle == .outline ? Color(hex: T.profileUp).opacity(min(1, alpha + 0.2)) : Color(hex: T.profileOutline)
+                ctx.stroke(path, with: .color(c), style: StrokeStyle(lineWidth: o.lineWidth + (sel ? 0.8 : 0), lineJoin: .miter))
             }
+            drawProfileExtras(ctx, st, p, x0, x1, W, f, plot, font)
+        }
+    }
+
+    /// Each profile on screen: profile, left and right x, and the longest row's length.
+    private func profileItems(_ st: Study, _ f: Frame, _ plot: CGRect) -> [(VPProfile, CGFloat, CGFloat, CGFloat)] {
+        let widthPct = CGFloat(min(max(st.p(2), 2), 100)) / 100
+        var items: [(VPProfile, CGFloat, CGFloat, CGFloat)] = []      // profile, x0, x1, max length
+        if st.kind == .vpVisible {
+            if let p = visibleProfile(st, f) { items.append((p, plot.minX, plot.maxX, plot.width * widthPct)) }
+        } else {
+            for p in fixedProfiles[st.id] ?? [] {
+                let i0 = barIndex(atOrAfter: p.start), i1 = barIndex(atOrAfter: p.end) - 1
+                guard i0 <= i1, i1 >= f.start - 1, i0 <= f.end else { continue }
+                let x0 = f.x(i0) - f.perBar / 2, x1 = f.x(i1) + f.perBar / 2
+                items.append((p, x0, x1, (x1 - x0) * widthPct))
+            }
+        }
+        return items
+    }
+
+    /// Whether a point is on one of a volume profile's rows.
+    private func onProfile(_ st: Study, _ loc: CGPoint, _ f: Frame, _ plot: CGRect) -> Bool {
+        let o = st.vpOptions
+        for (p, x0, x1, W) in profileItems(st, f, plot) where p.maxRow > 0 {
+            for (k, r) in p.rows.enumerated() where r.total > 0 {
+                let top = f.y(p.price(row: Double(k + 1))), bot = f.y(p.price(row: Double(k)))
+                guard loc.y >= min(top, bot) - 1, loc.y <= max(top, bot) + 1 else { continue }
+                let len = CGFloat(r.total / p.maxRow) * W
+                let inX = o.left ? (loc.x >= x0 && loc.x <= x0 + len + 3) : (loc.x <= x1 && loc.x >= x1 - len - 3)
+                if inX { return true }
+            }
+        }
+        return false
+    }
+
+    private func drawProfileExtras(_ ctx: GraphicsContext, _ st: Study, _ p: VPProfile, _ x0: CGFloat, _ x1: CGFloat, _ W: CGFloat, _ f: Frame, _ plot: CGRect, _ font: Font) {
+        let o = st.vpOptions
+        do {
             if o.valueArea {
                 for v in [p.vah, p.val] {
                     var l = Path(); l.move(to: CGPoint(x: x0, y: f.y(v))); l.addLine(to: CGPoint(x: x1, y: f.y(v)))

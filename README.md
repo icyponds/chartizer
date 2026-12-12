@@ -39,6 +39,9 @@ extended-hours stock data, financials and futures curves, all from free data sou
   and their fill, and decimals. "Save as my default" makes new charts and new copies start that way; "Reset" goes back
   to your default or the shipped one. See [docs/indicators.md](docs/indicators.md) (`set_moving_averages`,
   `update_indicator` with `source`, `ma_type`, `offset`, `lines`, `levels`, `precision`, `save_as_default`, `reset`)
+- Click a line on the chart (a moving average, an indicator, a compare), a volume bar, a volume profile or an
+  indicator pane, or its legend line, to select it: it's drawn bolder and its legend line is outlined. Delete removes it
+  (volume is hidden), Esc deselects, ⌘Z brings it back. On iPhone tap it, then Remove
 - Visual order: right-click a legend line or the chart (long-press on iPhone) → Visual order → Bring to front /
   Bring forward / Send backward / Send to back, for price, volume, the moving averages, each overlay indicator or
   compare, and drawings. Saved with the chart and its layouts (`get_visual_order`, `set_visual_order`)

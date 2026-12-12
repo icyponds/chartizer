@@ -757,6 +757,7 @@ final class Store {
     /// Hidden chart legend items (averages, volume, compares), saved in UserDefaults "chart.hidden".
     var hiddenSeries: Set<String> = Set(LocalPrefs.shared.stringArray(forKey: "chart.hidden") ?? [])
     func toggleHidden(_ key: String) {
+        noteUserChange()
         if hiddenSeries.contains(key) { hiddenSeries.remove(key) } else { hiddenSeries.insert(key) }
         LocalPrefs.shared.set(Array(hiddenSeries), forKey: "chart.hidden")
     }
