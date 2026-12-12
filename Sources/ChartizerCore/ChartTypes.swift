@@ -130,9 +130,20 @@ struct ChartStyleSettings: View {
     }
 
     var body: some View {
+        #if os(macOS)
+        ScrollView { content.padding(16) }
+            .frame(width: 400)
+            .frame(maxHeight: 720)
+            .fixedSize(horizontal: false, vertical: true)
+        #else
+        content.padding(16)
+        #endif
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Theme").font(.headline)
-            ThemePicker(columns: Platform.isMac ? 4 : 2).frame(maxWidth: 540)
+            ThemePicker(columns: 3)
             Divider()
             Picker("Type", selection: Binding(get: { store.chartStyle.type }, set: { store.chartStyle.type = $0 })) {
                 ForEach(ChartType.allCases) { Text($0.rawValue).tag($0) }
@@ -169,8 +180,7 @@ struct ChartStyleSettings: View {
                 }
             }
         }
-        .padding(14)
-        .frame(width: 320)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func picker(_ kp: WritableKeyPath<ChartStyle, String>) -> some View {

@@ -302,11 +302,13 @@ struct ThemePicker: View {
                 ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: 380)
+            .labelsHidden()
+            .fixedSize(horizontal: false, vertical: true)
             Text(store.appearance == .system
                  ? "Pick a light theme and a dark theme: the app switches with the system's light and dark mode."
                  : "The app stays \(store.appearance == .dark ? "dark" : "light"), whatever the system's mode.")
                 .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
                 ForEach(ChartTheme.all) { t in
                     let picked = t.id == (t.dark ? store.darkTheme : store.lightTheme)
@@ -319,13 +321,19 @@ struct ThemePicker: View {
                                 .overlay(RoundedRectangle(cornerRadius: 6)
                                     .strokeBorder(showing ? Color.accentColor : picked ? Color.accentColor.opacity(0.5) : Color.secondary.opacity(0.25),
                                                   lineWidth: picked ? 2 : 1))
-                            HStack(spacing: 4) {
-                                Text(t.name).lineLimit(1)
-                                Spacer(minLength: 2)
-                                if picked { Text(t.dark ? "Dark" : "Light").foregroundStyle(.secondary) }
-                            }
-                            .font(.caption)
-                            .foregroundStyle(showing ? Color.accentColor : Color.primary)
+                                // The light or dark pick: a small badge in the thumbnail's corner.
+                                .overlay(alignment: .topTrailing) {
+                                    if picked {
+                                        Text(t.dark ? "Dark" : "Light")
+                                            .font(.system(size: 9, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 5).padding(.vertical, 1.5)
+                                            .background(Capsule().fill(Color.accentColor))
+                                            .padding(4)
+                                    }
+                                }
+                            Text(t.name).font(.caption).lineLimit(1).truncationMode(.tail)
+                                .foregroundStyle(showing ? Color.accentColor : Color.primary)
                         }
                         .contentShape(Rectangle())
                     }

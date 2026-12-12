@@ -303,7 +303,8 @@ struct ChartView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
                     #if os(macOS)
                     // In a window of its own, which window captures can find (a popover of a hidden copy isn't drawn).
-                    let content: AnyView = p == "ma" ? AnyView(ScrollView { MovingAverageEditor() }.frame(height: 620))
+                    let content: AnyView = p == "style" ? AnyView(ChartStyleSettings())
+                        : p == "ma" ? AnyView(ScrollView { MovingAverageEditor() }.frame(height: 620))
                         : studies.first { $0.kind.short.lowercased() == p.lowercased() }.map { AnyView(StudySettings(id: $0.id)) } ?? AnyView(Text("No \(p)"))
                     let w = NSWindow(contentViewController: NSHostingController(rootView: content.environment(store)))
                     w.title = "Settings preview"; w.isReleasedWhenClosed = false; w.orderFront(nil)
