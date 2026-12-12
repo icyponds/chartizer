@@ -11,14 +11,14 @@ trap 'rm -rf "$DD"' EXIT
 (cd ios && xcodegen generate --quiet)
 mkdir -p dist
 if [[ "${1:-}" == "sim" ]]; then
-  xcodebuild -quiet -project ios/ChartizerMobile.xcodeproj -scheme ChartizerMobile -configuration Release \
+  xcodebuild -quiet -project ios/ChartizerMobile.xcodeproj -scheme Chartizer -configuration Release \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DD" build
   rm -rf dist/Chartizer-iOS-sim.app
   cp -R "$DD/Build/Products/Release-iphonesimulator/Chartizer.app" dist/Chartizer-iOS-sim.app
   echo "Built dist/Chartizer-iOS-sim.app"
   exit 0
 fi
-xcodebuild -quiet -project ios/ChartizerMobile.xcodeproj -scheme ChartizerMobile -configuration Release \
+xcodebuild -quiet -project ios/ChartizerMobile.xcodeproj -scheme Chartizer -configuration Release \
   -destination 'generic/platform=iOS' -derivedDataPath "$DD" \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
 STAGE="$DD/ipa"
