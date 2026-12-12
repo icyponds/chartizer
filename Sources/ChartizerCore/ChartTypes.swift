@@ -122,7 +122,7 @@ struct ChartStyleSettings: View {
     @Environment(Store.self) private var store
 
     private func color(_ kp: WritableKeyPath<ChartStyle, String>) -> Binding<Color> {
-        Binding(get: { Color(hex: store.chartStyle[keyPath: kp]) }, set: { store.chartStyle[keyPath: kp] = $0.hexString })
+        Binding(get: { Color(hex: ThemeState.shared.current.apply(store.chartStyle)[keyPath: kp]) }, set: { store.chartStyle[keyPath: kp] = $0.hexString })
     }
     private func flag(_ kp: WritableKeyPath<ChartStyle, Bool>) -> Binding<Bool> {
         Binding(get: { store.chartStyle[keyPath: kp] }, set: { store.chartStyle[keyPath: kp] = $0 })
@@ -133,6 +133,9 @@ struct ChartStyleSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Text("Theme").font(.headline)
+            ThemePicker(columns: Platform.isMac ? 4 : 2).frame(maxWidth: 540)
+            Divider()
             Picker("Type", selection: Binding(get: { store.chartStyle.type }, set: { store.chartStyle.type = $0 })) {
                 ForEach(ChartType.allCases) { Text($0.rawValue).tag($0) }
             }

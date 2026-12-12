@@ -25,6 +25,7 @@ struct AgentSnapshot {
     /// Crypto data source picked per symbol (Feed menu).
     var cryptoFeeds: [String: String]? = nil
     var magnetMode: Bool? = nil
+    var theme: String? = nil
 }
 
 extension Store {
@@ -35,7 +36,7 @@ extension Store {
                                        strategy: options.strategy, savedStrategies: options.saved, zoomBars: zoomBars,
                                        chainView: (options.columns, options.strikeCount, options.allStrikes),
                                        cryptoFeeds: (LocalPrefs.shared.object(forKey: "crypto.feeds") as? [String: String]) ?? [:],
-                                       magnetMode: MagnetState.shared.mode))
+                                       magnetMode: MagnetState.shared.mode, theme: chartTheme))
         if agentUndo.count > 30 { agentUndo.removeFirst() }
     }
 
@@ -69,6 +70,7 @@ extension Store {
             Task { await reloadAll() }
         }
         if let m = s.magnetMode, MagnetState.shared.mode != m { MagnetState.shared.mode = m }
+        if let t = s.theme, chartTheme != t { chartTheme = t }
         if let (c, n, all) = s.chainView {
             if options.columns != c { options.columns = c }
             if options.strikeCount != n { options.strikeCount = n }

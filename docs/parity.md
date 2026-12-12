@@ -47,6 +47,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Watchlist as a floating glass panel over the mirrored chart | ✓ | Watchlists tab (full screen on a phone) |
 | Drawing tools in a glass strip over the chart, legends start past it (foldable) | – | Mac-only: no drawing on the phone yet |
 | One selected-item style (soft accent pill) everywhere | ✓ | Same shared modifier |
+| Chart themes (8), whole-chart palette | ✓ | Chart style sheet; dark themes make the app dark |
 | Scale switches (% log ETH auto) as floating glass capsules | ✓ | Same shared control (ScaleControls); invert stays in the ⋯ menu |
 | Symbol search as a floating glass panel (like Spotlight) | ✓ | Search tab |
 | Glass buttons (Done, Save, Close; option legs) | ✓ | Same shared views |

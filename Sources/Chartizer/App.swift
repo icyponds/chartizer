@@ -20,6 +20,8 @@ struct ChartizerApp: App {
         // One window group; each window has an id that keys its chart grid in windows.json.
         WindowGroup("Chartizer", for: UUID.self) { $windowID in
             ContentView(windowID: windowID ?? Store.mainWindowID)
+                // Dark chart themes make the whole window dark, so the watchlist and toolbar match.
+                .preferredColorScheme(ThemeState.shared.current.dark ? .dark : nil)
                 .environment(store)
                 .frame(minWidth: 900, minHeight: 560)
                 .overlay(alignment: .bottom) { AgentToastView().environment(store) }

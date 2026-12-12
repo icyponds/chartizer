@@ -87,14 +87,14 @@ enum StudyKind: String, Codable, CaseIterable, Identifiable {
 
     var defaultColor: String {
         switch self {
-        case .bb, .bbPct, .bbWidth: "#2962FF"; case .keltner: "#00897B"; case .donchian: "#2196F3"; case .envelope: "#FF6D00"
-        case .vwap: "#9C27B0"; case .supertrend: "#089981"; case .psar: "#2962FF"; case .ichimoku: "#2962FF"
-        case .rsi: "#7E57C2"; case .macd: "#2962FF"; case .stoch, .stochRSI: "#2962FF"; case .atr: "#B71C1C"
-        case .adx: "#FF5252"; case .cci: "#2196F3"; case .willr: "#7E57C2"; case .mfi: "#7E57C2"; case .obv: "#2962FF"
-        case .cmf: "#43A047"; case .roc: "#2962FF"; case .mom: "#2962FF"; case .ao: "#089981"; case .trix: "#F23645"
-        case .aroon: "#FF6D00"; case .hv: "#2962FF"; case .relVol: "#2962FF"; case .ultimate: "#F23645"
-        case .chaikinOsc: "#EC407A"
-        default: "#FF6D00"
+        case .bb, .bbPct, .bbWidth: Palette.blue; case .keltner: Palette.teal; case .donchian: Palette.sky; case .envelope: Palette.orange
+        case .vwap: Palette.magenta; case .supertrend: Palette.up; case .psar: Palette.blue; case .ichimoku: Palette.blue
+        case .rsi: Palette.purple; case .macd: Palette.blue; case .stoch, .stochRSI: Palette.blue; case .atr: Palette.darkRed
+        case .adx: Palette.coral; case .cci: Palette.sky; case .willr: Palette.purple; case .mfi: Palette.purple; case .obv: Palette.blue
+        case .cmf: Palette.green; case .roc: Palette.blue; case .mom: Palette.blue; case .ao: Palette.up; case .trix: Palette.down
+        case .aroon: Palette.orange; case .hv: Palette.blue; case .relVol: Palette.blue; case .ultimate: Palette.down
+        case .chaikinOsc: Palette.pink
+        default: Palette.orange
         }
     }
 }
@@ -263,18 +263,18 @@ extension Study {
             if kind == .bbWidth {
                 return StudyOutput(lines: [line("BBW", c.indices.map { i in m[i].isNaN || m[i] == 0 ? .nan : (up[i] - lo[i]) / m[i] })])
             }
-            return StudyOutput(lines: [line("Basis", m, "#FF6D00"), line("Upper", up), line("Lower", lo)], fills: [(1, 2, col)])
+            return StudyOutput(lines: [line("Basis", m, Palette.orange), line("Upper", up), line("Lower", lo)], fills: [(1, 2, col)])
         case .keltner:
             let m = TA.ema(c, n(0)), a = TA.atr(bars, n(2)), k = p(1)
             return StudyOutput(lines: [line("Basis", m), line("Upper", TA.zip2(m, a) { $0 + k * $1 }), line("Lower", TA.zip2(m, a) { $0 - k * $1 })],
                                fills: [(1, 2, col)])
         case .donchian:
             let up = TA.highest(h, n(0)), lo = TA.lowest(l, n(0))
-            return StudyOutput(lines: [line("Upper", up), line("Lower", lo), line("Basis", TA.zip2(up, lo) { ($0 + $1) / 2 }, "#FF6D00")],
+            return StudyOutput(lines: [line("Upper", up), line("Lower", lo), line("Basis", TA.zip2(up, lo) { ($0 + $1) / 2 }, Palette.orange)],
                                fills: [(0, 1, col)])
         case .envelope:
             let m = TA.sma(c, n(0)), k = p(1) / 100
-            return StudyOutput(lines: [line("Basis", m, "#FF6D00"), line("Upper", m.map { $0 * (1 + k) }), line("Lower", m.map { $0 * (1 - k) })],
+            return StudyOutput(lines: [line("Basis", m, Palette.orange), line("Upper", m.map { $0 * (1 + k) }), line("Lower", m.map { $0 * (1 - k) })],
                                fills: [(1, 2, col)])
         case .vwap:
             // Resets each session on intraday charts; on daily and longer, each year (an anchored VWAP).
@@ -303,8 +303,8 @@ extension Study {
                 if trendUp, c[i] < finalDn { trendUp = false } else if !trendUp, c[i] > finalUp { trendUp = true }
                 if trendUp { dnL[i] = finalDn } else { upL[i] = finalUp }
             }
-            return StudyOutput(lines: [StudyLine(name: "Up trend", values: dnL, colorHex: "#089981", style: .stepped, width: 1.6),
-                                       StudyLine(name: "Down trend", values: upL, colorHex: "#F23645", style: .stepped, width: 1.6)])
+            return StudyOutput(lines: [StudyLine(name: "Up trend", values: dnL, colorHex: Palette.up, style: .stepped, width: 1.6),
+                                       StudyLine(name: "Down trend", values: upL, colorHex: Palette.down, style: .stepped, width: 1.6)])
         case .psar:
             var out = [Double](repeating: .nan, count: N)
             guard N > 2 else { return StudyOutput(lines: [line("SAR", out, nil, .dots)]) }
@@ -329,9 +329,9 @@ extension Study {
             let spanA0 = TA.zip2(conv, base) { ($0 + $1) / 2 }
             // Spans are plotted `shift` bars ahead; values past the last bar are dropped.
             func fwd(_ x: [Double]) -> [Double] { (0..<N).map { $0 - shift >= 0 ? x[$0 - shift] : .nan } }
-            return StudyOutput(lines: [line("Conversion", conv, "#2962FF"), line("Base", base, "#B71C1C"),
-                                       line("Span A", fwd(spanA0), "#43A047"), line("Span B", fwd(spanB0), "#F23645")],
-                               fills: [(2, 3, "#43A047")])
+            return StudyOutput(lines: [line("Conversion", conv, Palette.blue), line("Base", base, Palette.darkRed),
+                                       line("Span A", fwd(spanA0), Palette.green), line("Span B", fwd(spanB0), Palette.down)],
+                               fills: [(2, 3, Palette.green)])
         case .wma: return StudyOutput(lines: [line("WMA", TA.wma(c, n(0)))])
         case .hma:
             let k = n(0)
@@ -370,21 +370,21 @@ extension Study {
             let sig = TA.ema(m, n(2)), hist = TA.zip2(m, sig) { $0 - $1 }
             let colors = hist.indices.map { i -> String in
                 let x = hist[i], prev = i > 0 ? hist[i - 1] : .nan
-                if x >= 0 { return prev.isNaN || x >= prev ? "#26A69A" : "#B2DFDB" }
-                return prev.isNaN || x <= prev ? "#FF5252" : "#FFCDD2"
+                if x >= 0 { return prev.isNaN || x >= prev ? Palette.histUp : Palette.histUpSoft }
+                return prev.isNaN || x <= prev ? Palette.coral : Palette.histDownSoft
             }
-            return StudyOutput(lines: [StudyLine(name: "Histogram", values: hist, colorHex: "#26A69A", style: .histogram, colors: colors),
-                                       line("MACD", m, col), line("Signal", sig, "#FF6D00")], levels: [0])
+            return StudyOutput(lines: [StudyLine(name: "Histogram", values: hist, colorHex: Palette.histUp, style: .histogram, colors: colors),
+                                       line("MACD", m, col), line("Signal", sig, Palette.orange)], levels: [0])
         case .stoch:
             let hh = TA.highest(h, n(0)), ll = TA.lowest(l, n(0))
             let raw = c.indices.map { i in hh[i].isNaN || hh[i] == ll[i] ? Double.nan : 100 * (c[i] - ll[i]) / (hh[i] - ll[i]) }
             let k = TA.sma(raw, n(1)), d = TA.sma(k, n(2))
-            return StudyOutput(lines: [line("%K", k), line("%D", d, "#FF6D00")], levels: [20, 50, 80], range: (0, 100))
+            return StudyOutput(lines: [line("%K", k), line("%D", d, Palette.orange)], levels: [20, 50, 80], range: (0, 100))
         case .stochRSI:
             let r = TA.rsi(c, n(0)), hh = TA.highest(r, n(1)), ll = TA.lowest(r, n(1))
             let raw = r.indices.map { i in hh[i].isNaN || hh[i] == ll[i] ? Double.nan : 100 * (r[i] - ll[i]) / (hh[i] - ll[i]) }
             let k = TA.sma(raw, n(2)), d = TA.sma(k, n(3))
-            return StudyOutput(lines: [line("%K", k), line("%D", d, "#FF6D00")], levels: [20, 50, 80], range: (0, 100))
+            return StudyOutput(lines: [line("%K", k), line("%D", d, Palette.orange)], levels: [20, 50, 80], range: (0, 100))
         case .atr:
             return StudyOutput(lines: [line("ATR", TA.atr(bars, n(0)))])
         case .adx:
@@ -398,7 +398,7 @@ extension Study {
             let pdi = TA.zip2(TA.rma(pdm, n(0)), tr) { $1 == 0 ? 0 : 100 * $0 / $1 }
             let mdi = TA.zip2(TA.rma(mdm, n(0)), tr) { $1 == 0 ? 0 : 100 * $0 / $1 }
             let dx = TA.zip2(pdi, mdi) { $0 + $1 == 0 ? 0 : 100 * abs($0 - $1) / ($0 + $1) }
-            return StudyOutput(lines: [line("ADX", TA.rma(dx, n(0)), "#FF5252"), line("+DI", pdi, "#2962FF"), line("−DI", mdi, "#FF6D00")],
+            return StudyOutput(lines: [line("ADX", TA.rma(dx, n(0)), Palette.coral), line("+DI", pdi, Palette.blue), line("−DI", mdi, Palette.orange)],
                                levels: [20], range: (0, 100))
         case .cci:
             let m = TA.sma(hlc3, n(0))
@@ -438,8 +438,8 @@ extension Study {
             return StudyOutput(lines: [line("Mom", TA.change(c, n(0)))], levels: [0])
         case .ao:
             let ao = TA.zip2(TA.sma(hl2, 5), TA.sma(hl2, 34)) { $0 - $1 }
-            let colors = ao.indices.map { i in i > 0 && !ao[i - 1].isNaN && ao[i] < ao[i - 1] ? "#F23645" : "#089981" }
-            return StudyOutput(lines: [StudyLine(name: "AO", values: ao, colorHex: "#089981", style: .histogram, colors: colors)], levels: [0])
+            let colors = ao.indices.map { i in i > 0 && !ao[i - 1].isNaN && ao[i] < ao[i - 1] ? Palette.down : Palette.up }
+            return StudyOutput(lines: [StudyLine(name: "AO", values: ao, colorHex: Palette.up, style: .histogram, colors: colors)], levels: [0])
         case .trix:
             let e3 = TA.ema(TA.ema(TA.ema(c.map { log(max($0, 1e-12)) }, n(0)), n(0)), n(0))
             return StudyOutput(lines: [line("TRIX", e3.indices.map { i in i > 0 && !e3[i].isNaN && !e3[i - 1].isNaN ? 10000 * (e3[i] - e3[i - 1]) : .nan })],
@@ -454,7 +454,7 @@ extension Study {
                     up[i] = 100 * Double(k - (i - hi)) / Double(k); dn[i] = 100 * Double(k - (i - lo)) / Double(k)
                 }
             }
-            return StudyOutput(lines: [line("Up", up, "#FF6D00"), line("Down", dn, "#2962FF")], range: (0, 100))
+            return StudyOutput(lines: [line("Up", up, Palette.orange), line("Down", dn, Palette.blue)], range: (0, 100))
         case .hv:
             let r = c.indices.map { i in i > 0 && c[i - 1] > 0 && c[i] > 0 ? log(c[i] / c[i - 1]) : Double.nan }
             let periods: Double = intraday ? 252 * 6.5 * 60 / 60 : 252      // intraday treated per hour-ish; daily → annual
@@ -462,7 +462,7 @@ extension Study {
         case .relVol:
             let avg = TA.sma(v, n(0))
             let rv = v.indices.map { i in i > 0 && !avg[i - 1].isNaN && avg[i - 1] > 0 ? v[i] / avg[i - 1] : Double.nan }
-            let colors = bars.map { $0.close >= $0.open ? "#26A69A" : "#EF5350" }
+            let colors = bars.map { $0.close >= $0.open ? Palette.histUp : Palette.histDown }
             return StudyOutput(lines: [StudyLine(name: "RVol", values: rv, colorHex: col, style: .histogram, colors: colors)], levels: [1])
         case .ultimate:
             var bp = [Double](repeating: .nan, count: N), tr = bp

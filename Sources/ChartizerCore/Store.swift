@@ -219,6 +219,19 @@ final class Store {
     var layoutIncludesSymbol = false
     /// Chart type and candle colors.
     var chartStyle: ChartStyle = Defaults.chartStyle { didSet { scheduleUISave() } }
+    /// Chart theme id (Theme.swift); synced with the other chart settings.
+    var chartTheme: String = Defaults.chartTheme {
+        didSet { ThemeState.shared.id = chartTheme; if oldValue != chartTheme { scheduleUISave() } }
+    }
+    /// Back to the theme's colors: candle colors, moving averages and indicators lose the colors picked by hand.
+    func resetColorsToTheme() {
+        let d = ChartStyle()
+        chartStyle.upBody = d.upBody; chartStyle.downBody = d.downBody; chartStyle.upBorder = d.upBorder
+        chartStyle.downBorder = d.downBorder; chartStyle.upWick = d.upWick; chartStyle.downWick = d.downWick
+        chartStyle.lineColor = d.lineColor; chartStyle.upColor = d.upColor; chartStyle.downColor = d.downColor
+        for i in movingAverages.indices { movingAverages[i].colorHex = Palette.movingAverages[i % Palette.movingAverages.count] }
+        for i in studies.indices { studies[i].colorHex = studies[i].kind.defaultColor }
+    }
     /// Indicators from the library (Bollinger Bands, RSI, MACD…), in the order added.
     var studies: [Study] = [] { didSet { scheduleUISave() } }
 
@@ -464,6 +477,7 @@ final class Store {
         var movingAverages: [MovingAverage]?
         var provider: ProviderKind?
         var chartStyle: ChartStyle?
+        var theme: String?
         var zoom: [String: Double]?
     }
     @ObservationIgnored private var uiLoaded = false
@@ -484,6 +498,7 @@ final class Store {
             if let v = u.movingAverages { movingAverages = v }
             if let v = u.provider { provider = v }
             chartStyle = u.chartStyle ?? Defaults.chartStyle
+            chartTheme = u.theme ?? Defaults.chartTheme
             zoomBars = u.zoom ?? [:]
             if let w = u.watchlistWidth, w.isFinite, w >= 150 { savedWatchlistWidth = CGFloat(w); watchlistWidth = CGFloat(w) }
             if !compareSymbols.isEmpty { Task { await loadCompares() } }
@@ -504,6 +519,7 @@ final class Store {
         if let v = u.studies, studies != v { studies = v }
         if let v = u.movingAverages, movingAverages != v { movingAverages = v }
         if let v = u.chartStyle, chartStyle != v { chartStyle = v }
+        if let v = u.theme, chartTheme != v { chartTheme = v }
         if let v = u.zoom, zoomBars != v { zoomBars = v }
     }
 
@@ -523,6 +539,7 @@ final class Store {
         inverted = Defaults.inverted; autoScale = Defaults.autoScale
         movingAverages = Defaults.movingAverages; studies = Defaults.studies; interval = Defaults.interval
         chartStyle = Defaults.chartStyle
+        chartTheme = Defaults.chartTheme
         zoomBars = [:]
         compareSymbols = []; compareBars = [:]
         if let w = windowIndex(liveWindow) {
@@ -545,7 +562,7 @@ final class Store {
         let u = UIState(locked: locked, logScale: logScale, percentScale: percentScale, inverted: inverted, autoScale: autoScale,
                         compareSymbols: compareSymbols, drawings: drawings, watchlistWidth: savedWatchlistWidth.map(Double.init),
                         studies: studies, symbol: selectedSymbol, interval: interval, movingAverages: movingAverages,
-                        provider: provider, chartStyle: chartStyle, zoom: zoomBars.isEmpty ? nil : zoomBars)
+                        provider: provider, chartStyle: chartStyle, theme: chartTheme, zoom: zoomBars.isEmpty ? nil : zoomBars)
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let d = try? enc.encode(u) else { return }
         try? FileManager.default.createDirectory(at: Self.settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)

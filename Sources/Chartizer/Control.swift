@@ -194,6 +194,7 @@ enum AppCommands {
             "symbol": s.selectedSymbol ?? NSNull(), "symbol_name": s.selectedSymbol.flatMap { SymbolNames.shared.legendLabel($0) } ?? NSNull(),
             "timeframe": s.interval.rawValue, "chart_type": s.chartStyle.type.rawValue,
             "magnet_mode": MagnetState.shared.mode,
+            "theme": s.chartTheme,
             "chart_style": json(s.chartStyle),
             "indicators": s.studies.map { var i = $0.info; i["visible"] = !s.hiddenSeries.contains("st:\($0.id)"); return i },
             "moving_averages": s.movingAverages.map { ["id": $0.id.uuidString, "kind": $0.kind.rawValue, "length": $0.length, "color": $0.colorHex] },
@@ -583,6 +584,19 @@ enum AppCommands {
             if let d = a.optString("direction") { s.movePane(id, by: d == "up" ? -1 : 1) }
             if let h = a.double("height") { s.setPaneHeight(id, min(max(h, 40), 600)) }
             return paneList(s)
+        })
+        c.append(AppCommand(name: "list_themes", summary: "Chart themes: one palette for the chart, volume, moving averages, every indicator, drawings and volume profiles.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+            ChartTheme.all.map { ["id": $0.id, "name": $0.name, "dark": $0.dark, "current": $0.id == s.chartTheme] as [String: Any] }
+        })
+        c.append(AppCommand(name: "set_theme", summary: "Switch the chart theme. Colors picked by hand stay; reset_colors puts every color back to the theme's.",
+                   params: [.opt("theme", .string, "Theme id or name", choices: ChartTheme.all.map(\.id)),
+                            .opt("reset_colors", .boolean, "Drop hand-picked candle, moving average and indicator colors")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            if let t = a.optString("theme") {
+                guard let th = ChartTheme.named(t) else { throw ControlError("Unknown theme \(t)") }
+                s.chartTheme = th.id
+            }
+            if a.bool("reset_colors") == true { s.resetColorsToTheme() }
+            return ["theme": s.chartTheme]
         })
         c.append(AppCommand(name: "list_panes", summary: "The chart's panes top to bottom, the price chart included (id \"price\").", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
             paneList(s)

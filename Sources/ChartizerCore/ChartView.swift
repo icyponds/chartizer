@@ -9,13 +9,17 @@ extension Color {
     }
 }
 
-// Volume colours: teal up / salmon down; candles are black & white.
-private let upColor = Color(hex: "#26A69A")
-private let downColor = Color(hex: "#EF5350")
-private let ink = Color.black
-private let paper = Color.white
-private let toolBlue = Color(hex: "#2962FF")
-let compareColors = ["#FF6D00", "#7B1FA2", "#0091EA", "#C51162", "#00BFA5", "#6D4C41"]
+// Every color comes from the chart theme (Theme.swift): chrome from its tokens, data colors through `tc`, which maps
+// Paper's palette to the theme's and leaves the user's own colors alone.
+private var T: ChartTheme { ThemeState.shared.current }
+private func tc(_ hex: String) -> Color { T.color(hex) }
+/// Legend change text (+1.2% / −0.8%).
+private var upColor: Color { Color(hex: T.changeUp) }
+private var downColor: Color { tc(T.changeDown) }
+private var ink: Color { tc(T.line) }
+private var paper: Color { T.bg }
+private var toolBlue: Color { tc(Palette.blue) }
+let compareColors = [Palette.orange, Palette.violet, Palette.cyan, Palette.rose, Palette.aqua, Palette.brown]
 
 struct CompareSeries: Equatable {
     let symbol: String
@@ -159,6 +163,7 @@ struct ChartView: View {
     var body: some View {
         // The placing preview redraws when magnet mode turns on or off (⌘ pressed without moving the mouse).
         let _ = activeTool != nil ? MagnetState.shared.active : false
+        let _ = ThemeState.shared.id
         GeometryReader { geo in
             let paneHs = paneHeights(geo.size.height - timeAxisHeight)
             let plot = CGRect(x: 0, y: paneHs.prefix(panesAbove).reduce(0, +), width: max(geo.size.width - axisWidth, 10),
@@ -173,7 +178,7 @@ struct ChartView: View {
             }
             .background(paper)
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { globalMinX = $0 }
-            .environment(\.colorScheme, .light)
+            .environment(\.colorScheme, T.dark ? .dark : .light)
             .contentShape(Rectangle())
             .onContinuousHover { phase in
                 if case .active(let p) = phase { hover = p } else { hover = nil }
@@ -587,21 +592,21 @@ struct ChartView: View {
 
     private func tag(_ ctx: GraphicsContext, _ text: String, y: CGFloat, x: CGFloat, color: Color) {
         ctx.fill(Path(CGRect(x: x, y: y - 10, width: axisWidth, height: 20)), with: .color(color))
-        ctx.draw(Text(text).font(.system(size: 11, weight: .semibold).monospacedDigit()).foregroundColor(.white),
+        ctx.draw(Text(text).font(.system(size: 11, weight: .semibold).monospacedDigit()).foregroundColor(color.isLight ? .black : .white),
                  at: CGPoint(x: x + 6, y: y), anchor: .leading)
     }
 
     private func draw(_ ctx: GraphicsContext, plot: CGRect, panes: [CGFloat] = []) {
         let full = CGRect(x: plot.minX, y: 0, width: plot.width, height: plot.height + panes.reduce(0, +))
         guard let f = frame(plot) else { return }
-        let textColor = Color(white: 0.2)
-        let font = Font.system(size: 11).monospacedDigit()
+        let textColor = T.textColor
+        let font = T.monospaced ? Font.system(size: 11, design: .monospaced) : Font.system(size: 11).monospacedDigit()
 
         // Axis lines (no grid)
         var axisLine = Path()
         axisLine.move(to: CGPoint(x: plot.maxX, y: plot.minY)); axisLine.addLine(to: CGPoint(x: plot.maxX, y: plot.maxY))
         axisLine.addLine(to: CGPoint(x: plot.minX, y: plot.maxY))
-        ctx.stroke(axisLine, with: .color(Color(white: 0.85)), lineWidth: 1)
+        ctx.stroke(axisLine, with: .color(Color(hex: T.axis)), lineWidth: 1)
 
         // Price axis labels
         let lv = f.label(fromV: f.lo), hv = f.label(fromV: f.hi)
@@ -656,15 +661,15 @@ struct ChartView: View {
                 let r = CGRect(x: f.x(i) - bodyW / 2, y: plot.maxY - h, width: bodyW, height: h)
                 if b.close >= b.open { upV.addRect(r) } else { dnV.addRect(r) }
             }
-            clip.fill(upV, with: .color(upColor.opacity(0.5)))
-            clip.fill(dnV, with: .color(downColor.opacity(0.5)))
+            clip.fill(upV, with: .color(Color(hex: T.volUp).opacity(T.volOpacity)))
+            clip.fill(dnV, with: .color(Color(hex: T.volDown).opacity(T.volOpacity)))
         }
 
         // Close-only series (FRED, spreads of them) draw as a line, instead of flat dashes.
         drawPrice(clip, f, plot)
 
         for (k, ma) in averages.enumerated() where k < maLines.count && maLines[k].count == bars.count && maVisible(ma) {
-            strokeLine(clip, maLines[k], f, color: Color(hex: ma.colorHex), width: 1.2, base: nil)
+            strokeLine(clip, maLines[k], f, color: tc(ma.colorHex), width: 1.2, base: nil)
         }
         for st in studies where st.kind.overlay && studyVisible(st) {
             if let out = studyOut[st.id], out.lines.first?.values.count == bars.count { drawStudy(clip, out, f, y: { f.y($0) }) }
@@ -672,7 +677,7 @@ struct ChartView: View {
         for (k, c) in compares.enumerated() where k < compareLines.count && compareLines[k].count == bars.count && compareVisible(c.symbol) {
             let line = compareLines[k]
             let cb = (f.start..<f.end).first { !line[$0].isNaN }.map { line[$0] }
-            strokeLine(clip, line, f, color: Color(hex: c.colorHex), width: 2, base: options.percent ? cb : nil)
+            strokeLine(clip, line, f, color: tc(c.colorHex), width: 2, base: options.percent ? cb : nil)
         }
 
         drawEvents(clip, f, plot)
@@ -696,7 +701,7 @@ struct ChartView: View {
             let y = f.y(lastV, base: options.percent ? cb : nil)
             guard y > plot.minY && y < plot.maxY else { continue }
             tag(ctx, options.percent ? pct(f.label(fromV: f.v(lastV, base: cb))) : fmt(lastV), y: y, x: plot.maxX,
-                color: Color(hex: c.colorHex))
+                color: tc(c.colorHex))
         }
 
         // Another chart's crosshair (grid sync): the vertical line at the same time.
@@ -718,11 +723,11 @@ struct ChartView: View {
             let bottomZone = showVolume ? plot.height * 0.18 : Self.markerR * 2 + 6
             if plot.contains(h), h.y < plot.maxY - bottomZone {
                 let pv = f.price(atY: h.y)
-                tag(ctx, options.percent ? pct(f.label(fromV: f.v(pv))) : fmt(pv), y: h.y, x: plot.maxX, color: Color(white: 0.3))
+                tag(ctx, options.percent ? pct(f.label(fromV: f.v(pv))) : fmt(pv), y: h.y, x: plot.maxX, color: Color(hex: T.tag))
             }
             let dl = dateLabel(bars[i].time)
             let w = CGFloat(dl.count) * 7 + 14
-            ctx.fill(Path(CGRect(x: x - w / 2, y: full.maxY + 2, width: w, height: 20)), with: .color(Color(white: 0.3)))
+            ctx.fill(Path(CGRect(x: x - w / 2, y: full.maxY + 2, width: w, height: 20)), with: .color(Color(hex: T.tag)))
             ctx.draw(Text(dl).font(font).foregroundColor(.white), at: CGPoint(x: x, y: full.maxY + 12))
         }
     }
@@ -741,11 +746,11 @@ struct ChartView: View {
                     top.append(CGPoint(x: f.x(i), y: y(la[i]))); bottom.append(CGPoint(x: f.x(i), y: y(lb[i]))); i += 1
                 }
                 var p = Path(); p.addLines(top + bottom.reversed()); p.closeSubpath()
-                ctx.fill(p, with: .color(Color(hex: hex).opacity(0.08)))
+                ctx.fill(p, with: .color(tc(hex).opacity(0.08)))
             }
         }
         for line in out.lines {
-            let v = line.values, color = Color(hex: line.colorHex)
+            let v = line.values, color = tc(line.colorHex)
             let range = lo..<min(f.end + 1, v.count)
             switch line.style {
             case .histogram:
@@ -753,7 +758,7 @@ struct ChartView: View {
                 let w = max(1, f.perBar * 0.6)
                 for i in range where !v[i].isNaN {
                     let yy = y(v[i])
-                    let c = line.colors.map { Color(hex: $0[i]) } ?? color
+                    let c = line.colors.map { tc($0[i]) } ?? color
                     ctx.fill(Path(CGRect(x: f.x(i) - w / 2, y: min(yy, base), width: w, height: max(1, abs(base - yy)))), with: .color(c))
                 }
             case .dots:
@@ -791,9 +796,9 @@ struct ChartView: View {
             // The separator on the side facing the price chart.
             let sepY = k < panesAbove ? r.maxY : r.minY
             var sep = Path(); sep.move(to: CGPoint(x: 0, y: sepY)); sep.addLine(to: CGPoint(x: r.maxX + axisWidth, y: sepY))
-            ctx.stroke(sep, with: .color(Color(white: 0.82)), lineWidth: 1)
+            ctx.stroke(sep, with: .color(Color(hex: T.separator)), lineWidth: 1)
             var axis = Path(); axis.move(to: CGPoint(x: r.maxX, y: r.minY)); axis.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
-            ctx.stroke(axis, with: .color(Color(white: 0.85)), lineWidth: 1)
+            ctx.stroke(axis, with: .color(Color(hex: T.axis)), lineWidth: 1)
             guard studyVisible(st), let out = studyOut[st.id], let first = out.lines.first, first.values.count == bars.count else { continue }
             // Scale: fixed (RSI 0–100) or fitted to the visible values.
             var lo = Double.infinity, hi = -Double.infinity
@@ -809,23 +814,23 @@ struct ChartView: View {
             let yv: (Double) -> CGFloat = { v in bot - CGFloat((v - lo) / (hi - lo)) * (bot - top) }
             for lv in out.levels {
                 var p = Path(); p.move(to: CGPoint(x: r.minX, y: yv(lv))); p.addLine(to: CGPoint(x: r.maxX, y: yv(lv)))
-                ctx.stroke(p, with: .color(Color(white: 0.6)), style: StrokeStyle(lineWidth: 0.8, dash: [3, 3]))
+                ctx.stroke(p, with: .color(Color(hex: T.guide)), style: StrokeStyle(lineWidth: 0.8, dash: [3, 3]))
             }
             if out.range != nil, out.levels.count >= 2 {
                 var band = Path(); band.addRect(CGRect(x: r.minX, y: yv(out.levels.last!), width: r.width, height: yv(out.levels.first!) - yv(out.levels.last!)))
-                ctx.fill(band, with: .color(Color(hex: st.colorHex).opacity(0.05)))
+                ctx.fill(band, with: .color(tc(st.colorHex).opacity(0.05)))
             }
             var clip = ctx; clip.clip(to: Path(r))
             drawStudy(clip, out, f, y: yv, zeroY: yv(0))
             // Axis labels: guide levels, or the scale's ends.
             let marks = out.levels.isEmpty ? [lo + (hi - lo) * 0.15, hi - (hi - lo) * 0.15] : out.levels
             for m in marks where yv(m) > r.minY + 8 && yv(m) < r.maxY - 6 {
-                ctx.draw(Text(paneLabel(m)).font(font).foregroundColor(Color(white: 0.35)), at: CGPoint(x: r.maxX + 6, y: yv(m)), anchor: .leading)
+                ctx.draw(Text(paneLabel(m)).font(font).foregroundColor(T.textColor), at: CGPoint(x: r.maxX + 6, y: yv(m)), anchor: .leading)
             }
             if let lastLine = out.lines.first(where: { $0.style != .histogram }) ?? out.lines.first,
                let lv = lastLine.values.last(where: { !$0.isNaN }) {
                 let yy = min(max(yv(lv), r.minY + 8), r.maxY - 8)
-                ctx.fill(Path(CGRect(x: r.maxX, y: yy - 8, width: axisWidth, height: 16)), with: .color(Color(hex: lastLine.colorHex)))
+                ctx.fill(Path(CGRect(x: r.maxX, y: yy - 8, width: axisWidth, height: 16)), with: .color(tc(lastLine.colorHex)))
                 ctx.draw(Text(paneLabel(lv)).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundColor(.white),
                          at: CGPoint(x: r.maxX + 6, y: yy), anchor: .leading)
             }
@@ -848,7 +853,7 @@ struct ChartView: View {
             if let out = studyOut[st.id] {
                 ForEach(Array(out.lines.enumerated()), id: \.offset) { _, l in
                     let v = i < l.values.count ? l.values[i] : .nan
-                    Text(v.isNaN ? "–" : (st.kind.overlay ? fmt(v) : paneLabel(v))).foregroundColor(Color(hex: l.colorHex))
+                    Text(v.isNaN ? "–" : (st.kind.overlay ? fmt(v) : paneLabel(v))).foregroundColor(tc(l.colorHex))
                 }
             }
         }
@@ -914,11 +919,11 @@ struct ChartView: View {
 
     /// The price series in the chosen chart type. Close-only feeds are always a line.
     private func drawPrice(_ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect) {
-        let st = style
+        let st = T.apply(style)
         let type: ChartType = closeOnly && !st.type.usesLine ? .line : st.type
         let range = f.start..<f.end
         let w = max(f.perBar * CGFloat(st.thickness), 1)
-        let up = Color(hex: st.upColor), dn = Color(hex: st.downColor), lineC = Color(hex: st.lineColor)
+        let up = tc(st.upColor), dn = tc(st.downColor), lineC = tc(st.lineColor)
         let lw = CGFloat(st.lineWidth)
 
         func linePath(_ v: (Int) -> Double, step: Bool = false) -> Path {
@@ -965,10 +970,10 @@ struct ChartView: View {
                 if st.showBody { bodies[isUp ? st.upBody : st.downBody, default: Path()].addRect(body) }
                 if st.showBorder { borders[isUp ? st.upBorder : st.downBorder, default: Path()].addRect(body) }
             }
-            for (c, p) in wicks { ctx.stroke(p, with: .color(Color(hex: c)), lineWidth: 1) }
-            for (c, p) in bodies { ctx.fill(p, with: .color(Color(hex: c))) }
-            for (c, p) in hollowBodies { ctx.fill(p, with: .color(paper)); ctx.stroke(p, with: .color(Color(hex: c)), lineWidth: 1) }
-            for (c, p) in borders { ctx.stroke(p, with: .color(Color(hex: c)), lineWidth: 1) }
+            for (c, p) in wicks { ctx.stroke(p, with: .color(tc(c)), lineWidth: 1) }
+            for (c, p) in bodies { ctx.fill(p, with: .color(tc(c))) }
+            for (c, p) in hollowBodies { ctx.fill(p, with: .color(paper)); ctx.stroke(p, with: .color(tc(c)), lineWidth: 1) }
+            for (c, p) in borders { ctx.stroke(p, with: .color(tc(c)), lineWidth: 1) }
         case .bars, .highLow:
             var upP = Path(), dnP = Path()
             let tick = max(min(w / 2, 6), 1)
@@ -1017,8 +1022,8 @@ struct ChartView: View {
             let baseY = plot.minY + plot.height * CGFloat(1 - st.baselineLevel)
             let p = linePath { bars[$0].close }
             // Black and white: one line in the line color, a gray fill above the level and a lighter one below.
-            let above: (Color, Double) = st.monoBars ? (Color(white: 0.35), st.areaOpacity) : (up, st.areaOpacity)
-            let below: (Color, Double) = st.monoBars ? (Color(white: 0.35), st.areaOpacity * 0.4) : (dn, st.areaOpacity)
+            let above: (Color, Double) = st.monoBars ? (Color(hex: T.guide), st.areaOpacity) : (up, st.areaOpacity)
+            let below: (Color, Double) = st.monoBars ? (Color(hex: T.guide), st.areaOpacity * 0.4) : (dn, st.areaOpacity)
             for (fill, rect) in [(above, CGRect(x: plot.minX, y: plot.minY, width: plot.width, height: baseY - plot.minY)),
                                  (below, CGRect(x: plot.minX, y: baseY, width: plot.width, height: plot.maxY - baseY))] {
                 var c = ctx; c.clip(to: Path(rect))
@@ -1027,7 +1032,7 @@ struct ChartView: View {
             }
             if st.monoBars { ctx.stroke(p, with: .color(lineC), lineWidth: lw) }
             var b = Path(); b.move(to: CGPoint(x: plot.minX, y: baseY)); b.addLine(to: CGPoint(x: plot.maxX, y: baseY))
-            ctx.stroke(b, with: .color(Color(white: 0.5)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            ctx.stroke(b, with: .color(Color(hex: T.guide)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
         }
     }
 
@@ -1122,7 +1127,7 @@ struct ChartView: View {
         if let next = fin?.nextEarnings, let last = bars.last, next > last.time {
             let x = f.x(index(of: next))
             if x > plot.minX, x < plot.maxX {
-                items.append(EventPop(kind: .upcoming, date: next, amount: nil, anchor: CGPoint(x: x, y: 0), color: Color(white: 0.45)))
+                items.append(EventPop(kind: .upcoming, date: next, amount: nil, anchor: CGPoint(x: x, y: 0), color: Color(hex: T.guide)))
             }
         }
         // Left to right, earnings before dividends on the same bar; each takes the lowest row with room.
@@ -1152,9 +1157,9 @@ struct ChartView: View {
         case .earnings:
             if let a = e.value ?? fin?.quarter(reportedOn: e.time)?.eps,
                let est = e.estimate ?? fin?.quarter(reportedOn: e.time)?.epsEst?.avg {
-                return a >= est ? Color(hex: "#089981") : Color(hex: "#F23645")
+                return a >= est ? tc(Palette.up) : tc(Palette.down)
             }
-            return Color(hex: "#787B86")
+            return tc(Palette.gray)
         }
     }
 
@@ -1286,7 +1291,7 @@ struct ChartView: View {
     }
 
     private func render(_ d: Drawing, _ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect, preview: Bool) {
-        let c = Color(hex: d.colorHex)
+        let c = tc(d.colorHex)
         let isSel = d.id == selected
         let width: CGFloat = isSel ? 2.2 : 1.4
         let style = preview ? StrokeStyle(lineWidth: 1.4, dash: [5, 3]) : StrokeStyle(lineWidth: width)
@@ -1300,17 +1305,17 @@ struct ChartView: View {
                 let y = f.y(price)
                 if let py = prevY {
                     ctx.fill(Path(CGRect(x: x0, y: min(py, y), width: x1 - x0, height: abs(y - py))),
-                             with: .color(Color(hex: hex).opacity(0.08)))
+                             with: .color(tc(hex).opacity(0.08)))
                 }
-                ctx.stroke(line(CGPoint(x: x0, y: y), CGPoint(x: x1, y: y)), with: .color(Color(hex: hex)), style: style)
-                label(ctx, "\(String(format: "%g", lvl)) (\(fmt(price)))", at: CGPoint(x: x0 - 4, y: y), color: Color(hex: hex), anchor: .trailing)
+                ctx.stroke(line(CGPoint(x: x0, y: y), CGPoint(x: x1, y: y)), with: .color(tc(hex)), style: style)
+                label(ctx, "\(String(format: "%g", lvl)) (\(fmt(price)))", at: CGPoint(x: x0 - 4, y: y), color: tc(hex), anchor: .trailing)
                 prevY = y
             }
-            ctx.stroke(line(a, b), with: .color(Color(white: 0.5)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            ctx.stroke(line(a, b), with: .color(Color(hex: T.guide)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
         case .priceRange:
             let r = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
             let up = d.b.price >= d.a.price
-            let col = up ? toolBlue : Color(hex: "#F23645")
+            let col = up ? toolBlue : tc(Palette.down)
             ctx.fill(Path(r), with: .color(col.opacity(0.12)))
             ctx.stroke(line(CGPoint(x: r.midX, y: a.y), CGPoint(x: r.midX, y: b.y)), with: .color(col), style: style)
             ctx.stroke(line(CGPoint(x: a.x, y: r.midY), CGPoint(x: b.x, y: r.midY)), with: .color(col), style: style)
@@ -1327,17 +1332,17 @@ struct ChartView: View {
             let x1 = max(b.x, a.x + 40)
             let tgt = CGRect(x: a.x, y: min(a.y, b.y), width: x1 - a.x, height: abs(b.y - a.y))
             let stp = CGRect(x: a.x, y: min(a.y, s.y), width: x1 - a.x, height: abs(s.y - a.y))
-            ctx.fill(Path(tgt), with: .color(Color(hex: "#089981").opacity(0.2)))
-            ctx.fill(Path(stp), with: .color(Color(hex: "#F23645").opacity(0.2)))
-            ctx.stroke(line(CGPoint(x: a.x, y: a.y), CGPoint(x: x1, y: a.y)), with: .color(Color(white: 0.4)), style: style)
+            ctx.fill(Path(tgt), with: .color(tc(Palette.up).opacity(0.2)))
+            ctx.fill(Path(stp), with: .color(tc(Palette.down).opacity(0.2)))
+            ctx.stroke(line(CGPoint(x: a.x, y: a.y), CGPoint(x: x1, y: a.y)), with: .color(Color(hex: T.guide)), style: style)
             let reward = abs(d.b.price - d.a.price), risk = abs(stop.price - d.a.price)
             let rr = risk > 0 ? reward / risk : 0
             label(ctx, "Target \(fmt(d.b.price)) (\(pct((d.b.price / d.a.price - 1) * 100)))",
-                  at: CGPoint(x: (a.x + x1) / 2, y: b.y + (b.y < a.y ? -10 : 10)), color: Color(hex: "#089981"))
+                  at: CGPoint(x: (a.x + x1) / 2, y: b.y + (b.y < a.y ? -10 : 10)), color: tc(Palette.up))
             label(ctx, "Stop \(fmt(stop.price)) (\(pct((stop.price / d.a.price - 1) * 100)))",
-                  at: CGPoint(x: (a.x + x1) / 2, y: s.y + (s.y > a.y ? 10 : -10)), color: Color(hex: "#F23645"))
+                  at: CGPoint(x: (a.x + x1) / 2, y: s.y + (s.y > a.y ? 10 : -10)), color: tc(Palette.down))
             label(ctx, "\(d.tool == .longPosition ? "Long" : "Short")  R:R \(String(format: "%.2f", rr))",
-                  at: CGPoint(x: (a.x + x1) / 2, y: a.y - 9), color: Color(white: 0.25))
+                  at: CGPoint(x: (a.x + x1) / 2, y: a.y - 9), color: T.textColor)
         case .rectangle:
             let p = outline(d, f, plot)
             ctx.fill(p, with: .color(c.opacity(0.12)))
@@ -1418,7 +1423,7 @@ struct ChartView: View {
                         // Narrow charts: as many values as fit (about 55 points each).
                         ForEach(Array(averages.enumerated().prefix(narrow ? max(Int((plot.width - 110) / 55), 0) : averages.count)), id: \.element.id) { k, ma in
                             let v = k < maLines.count && i < maLines[k].count ? maLines[k][i] : .nan
-                            Text(v.isNaN ? "–" : fmt(v)).foregroundColor(Color(hex: ma.colorHex))
+                            Text(v.isNaN ? "–" : fmt(v)).foregroundColor(tc(ma.colorHex))
                                 .opacity(maVisible(ma) ? 1 : 0.35)
                                 .help("\(ma.kind.rawValue) \(ma.length)")
                         }
@@ -1429,7 +1434,7 @@ struct ChartView: View {
                             ForEach(averages) { ma in
                                 Toggle(isOn: Binding(get: { !hidden.contains("ma:\(ma.id)") }, set: { _ in onToggleHidden("ma:\(ma.id)") })) {
                                     HStack(spacing: 6) {
-                                        Circle().fill(Color(hex: ma.colorHex)).frame(width: 8, height: 8)
+                                        Circle().fill(tc(ma.colorHex)).frame(width: 8, height: 8)
                                         Text("\(ma.kind.rawValue) \(ma.length)")
                                     }
                                 }
@@ -1450,10 +1455,10 @@ struct ChartView: View {
                     let v = i < line.count ? line[i] : .nan
                     let cb = (f.start..<f.end).first { $0 < line.count && !line[$0].isNaN }.map { line[$0] }
                     legendRow("cmp:\(c.symbol)", hidden: !compareVisible(c.symbol), onRemove: { onRemoveCompare(c.symbol) }) {
-                        Circle().fill(Color(hex: c.colorHex)).frame(width: 8, height: 8)
+                        Circle().fill(tc(c.colorHex)).frame(width: 8, height: 8)
                         Text(SymbolMap.display(c.symbol)).fontWeight(.medium)
                         Text(v.isNaN ? "–" : (options.percent ? pct(f.label(fromV: f.v(v, base: cb))) : fmt(v)))
-                            .foregroundColor(Color(hex: c.colorHex))
+                            .foregroundColor(tc(c.colorHex))
                     }
                 }
                 ForEach(Array((eventIdx[i] ?? []).enumerated()), id: \.offset) { _, e in
@@ -1466,7 +1471,7 @@ struct ChartView: View {
                 }
             }
             .font(.system(size: 12).monospacedDigit())
-            .foregroundColor(.black)
+            .foregroundColor(T.textColor)
         }
     }
 
@@ -1485,13 +1490,13 @@ struct ChartView: View {
                     if let onGear { Button(action: onGear) { Image(systemName: "gearshape") }.help("Settings") }
                     if let onRemove { Button(action: onRemove) { Image(systemName: "xmark") }.help("Remove") }
                 }
-                .buttonStyle(.borderless).foregroundStyle(Color(white: 0.25))
+                .buttonStyle(.borderless).foregroundStyle(T.textColor)
                 .padding(.horizontal, 6).padding(.vertical, 2)
                 .glassCapsule(interactive: true)
             }
         }
         .padding(.vertical, 1).padding(.trailing, 4)
-        .background(RoundedRectangle(cornerRadius: 4).fill(legendHover == key ? Color(white: 0.93) : .clear))
+        .background(RoundedRectangle(cornerRadius: 4).fill(legendHover == key ? Color(hex: T.hover) : .clear))
         .contentShape(Rectangle())
         .onHover { legendHover = $0 ? key : (legendHover == key ? nil : legendHover) }
     }
