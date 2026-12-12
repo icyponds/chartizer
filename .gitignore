@@ -11,3 +11,7 @@ xcuserdata/
 *.p12
 *.key
 secrets*
+
+# Personal config never belongs in the repo
+watchlists.json
+*.local.json

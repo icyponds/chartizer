@@ -66,12 +66,11 @@ final class Store {
             movingAverages = s.movingAverages
             provider = s.provider
         } else {
-            let main = Watchlist(name: "Main", symbols: ["SPY", "QQQ", "AAPL", "MSFT", "NVDA"])
-            watchlists = [main]
-            selectedListID = main.id
+            watchlists = LocalWatchlists.defaults
+            selectedListID = watchlists[0].id
             selectedSymbol = "SPY"
             interval = .w1
-            // Default "3 EMAs & MAs" setup.
+            // Default EMA/SMA 20/50/100/200 set.
             movingAverages = [
                 MovingAverage(kind: .ema, length: 20, colorHex: "#7FE85A"),
                 MovingAverage(kind: .ema, length: 50, colorHex: "#EE8E3C"),
@@ -83,13 +82,10 @@ final class Store {
                 MovingAverage(kind: .sma, length: 200, colorHex: "#111111"),
             ]
         }
-        // One-time: load the default watchlists, keeping any list made in the app (except the placeholder "Main").
-        if !UserDefaults.standard.bool(forKey: "seeded.tvlists.v1") {
-            let mine = watchlists.filter { $0.name != "Main" && !TVWatchlists.all.map(\.name).contains($0.name) }
-            watchlists = TVWatchlists.all + mine
-            selectedListID = watchlists[0].id
-            if selectedSymbol == "SPY" { selectedSymbol = "SPX" }
-            UserDefaults.standard.set(true, forKey: "seeded.tvlists.v1")
+        // Watchlists come from the local config file when present (they never live in the source tree).
+        if let local = LocalWatchlists.load() {
+            watchlists = local.lists
+            if let id = local.selected, local.lists.contains(where: { $0.id == id }) { selectedListID = id }
         }
         loaded = true
         save()
@@ -103,6 +99,7 @@ final class Store {
         let s = Settings(watchlists: watchlists, selectedListID: selectedListID, selectedSymbol: selectedSymbol,
                          interval: interval, movingAverages: movingAverages, provider: provider)
         if let data = try? JSONEncoder().encode(s) { UserDefaults.standard.set(data, forKey: "settings.v3") }
+        LocalWatchlists.save(watchlists, selected: selectedListID)
     }
 
     // MARK: Data
@@ -420,7 +417,7 @@ enum Keychain {
     }
 }
 
-/// Ticker search for the type-anywhere box: built-in instruments and the person's watchlists first, then
+/// Ticker search for the type-anywhere box: built-in instruments and the user's watchlists first, then
 /// continuous futures (CL1!), then Yahoo search (stocks, ETFs, futures, indices, FX, crypto).
 struct SearchHit: Identifiable, Hashable {
     let symbol: String; let name: String; let exchange: String; var kind: String = ""
