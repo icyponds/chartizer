@@ -39,7 +39,7 @@ struct CryptoFeedItems: View {
 
     private func item(_ p: CryptoPair, _ current: String?) -> some View {
         Button { store.setCryptoFeed(p.symbol, for: symbol) } label: {
-            let t = "\(p.venue.title)  \(p.base)/\(p.quote)\(p.perp ? " perp" : "")"
+            let t = p.label
             if current == p.symbol { Label(t, systemImage: "checkmark") } else { Text(t) }
         }
     }

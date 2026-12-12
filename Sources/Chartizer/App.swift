@@ -1020,7 +1020,8 @@ struct DetailView: View {
             Spacer(minLength: 0)
             ScaleControls()
         }
-        .padding(.leading, 60).padding(.trailing, 10).padding(.bottom, 8)
+        // Just above the date axis (24 pt), so its labels are never covered.
+        .padding(.leading, 60).padding(.trailing, 10).padding(.bottom, 30)
     }
 }
 

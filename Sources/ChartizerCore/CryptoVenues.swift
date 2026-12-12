@@ -24,7 +24,7 @@ struct CryptoPair: Hashable, Sendable {
     let ws: String          // id on the venue's websocket: BTC-USD, BTC/USD, btcusdt, BTC-USDT, HYPE / @107 (Hyperliquid)
     var perp = false
     var key: String { "\(venue.rawValue):\(ws)" }
-    var label: String { "\(venue.title) \(base)/\(quote)\(perp ? " perp" : "")" }
+    var label: String { "\(venue.title) · \(base)/\(quote) · \(perp ? "perp" : "spot")" }
     /// The symbol that names exactly this market: HYPERLIQUID:HYPEUSD.P, KRAKEN:BTCUSD.
     var symbol: String { "\(venue.rawValue):\(base)\(quote)\(perp ? ".P" : "")" }
 }
@@ -101,13 +101,25 @@ final class CryptoDirectory: @unchecked Sendable {
         LocalPrefs.shared.set(m.isEmpty ? nil : m, forKey: "crypto.feeds")
     }
 
-    /// Every market for this coin: spot (USD, USDT, USDC) and perpetuals, on each exchange.
+    /// Every market for this coin on each exchange, read from the exchanges' own market lists: spot in every quote
+    /// currency (USD, USDC, USDT, EUR, BTC…) and perpetuals. Per exchange: dollar quotes first, then the rest.
     func feeds(for raw: String) -> [CryptoPair] {
         guard let (_, base, _) = SymbolMap.cryptoParts(raw), isLoaded else { return [] }
+        let all = lock.withLock { snap?.markets } ?? [:]
+        let rank = ["USD": 0, "USDC": 1, "USDT": 2, "USDH": 3, "USDE": 4, "EUR": 5, "BTC": 6, "ETH": 7]
         var out: [CryptoPair] = []
         for v in CryptoVenue.allCases {
-            for q in ["USD", "USDC", "USDT"] { if let p = market(v, base, q) { out.append(p); break } }
-            for q in ["USD", "USDT", "USDC"] { if let p = market(v, base, q, perp: true) { out.append(p); break } }
+            var spot: [CryptoPair] = [], perps: [CryptoPair] = []
+            for (k, ids) in all[v.rawValue] ?? [:] where ids.count == 2 && k.hasPrefix("\(base)/") {
+                let perp = k.hasSuffix(".P")
+                let q = String(k.dropFirst(base.count + 1).dropLast(perp ? 2 : 0))
+                // Quotes a symbol can name (KRAKEN:BTCEUR, BINANCE:ETHBTC); others (USDH, USDE…) can't be picked.
+                guard SymbolMap.cryptoQuotes.contains(q) else { continue }
+                let p = CryptoPair(venue: v, base: base, quote: q, rest: ids[0], ws: ids[1], perp: perp)
+                if perp { perps.append(p) } else { spot.append(p) }
+            }
+            let order: (CryptoPair, CryptoPair) -> Bool = { (rank[$0.quote] ?? 99, $0.quote) < (rank[$1.quote] ?? 99, $1.quote) }
+            out += spot.sorted(by: order) + perps.sorted(by: order)
         }
         return out
     }
@@ -244,7 +256,8 @@ final class CryptoDirectory: @unchecked Sendable {
                 guard let name = u["name"] as? String, let tk = u["tokens"] as? [Int], tk.count == 2,
                       let b0 = names[tk[0]], let q0 = names[tk[1]] else { continue }
                 let b = unwrap[b0] ?? b0, q = unwrap[q0] ?? q0
-                guard ["USDC", "USDT", "USDH", "USD"].contains(q), m["\(b)/\(q)"] == nil else { continue }
+                // Every quote currency; where a wrapped and a native token give the same pair, the first (oldest) wins.
+                guard m["\(b)/\(q)"] == nil else { continue }
                 m["\(b)/\(q)"] = [name, name]
             }
         }
@@ -289,7 +302,10 @@ struct MultiCryptoProvider: DataProvider {
             CryptoSources.shared.record(symbol, sources: [p.label], seams: [])
             return main
         }
-        let others = CryptoDirectory.shared.feeds(for: symbol).filter { !$0.perp && $0 != p && $0.venue != p.venue }
+        // Only dollar markets join (a EUR or BTC price isn't the same series).
+        let others = CryptoDirectory.shared.feeds(for: symbol).filter {
+            !$0.perp && $0 != p && $0.venue != p.venue && ["USD", "USDC", "USDT"].contains($0.quote)
+        }
         var best: (CryptoPair, [Bar])?
         await withTaskGroup(of: (CryptoPair, [Bar]?).self) { g in
             for o in others { g.addTask { (o, try? await self.marketBars(o, .d1)) } }
