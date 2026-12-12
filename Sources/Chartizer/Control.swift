@@ -125,7 +125,10 @@ enum AppCommands {
         if let d = SymbolNames.shared.describe(sym) {
             out["name"] = d.name; out["exchange"] = d.exchange ?? NSNull(); out["contract_month"] = d.month ?? NSNull()
         }
-        if let f = FuturesInfo.of(sym) { out["futures_root"] = f.root; out["contract_month"] = f.month ?? "front month" }
+        if let f = FuturesInfo.of(sym) {
+            out["futures_root"] = f.root; out["contract_month"] = f.month ?? "front month"
+            out["data_symbol"] = SymbolMap.yahoo(sym)      // the Yahoo contract its prices come from
+        }
         return out
     }
 

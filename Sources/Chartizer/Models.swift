@@ -48,7 +48,7 @@ extension SymbolMap {
     /// A company (stock/ETF on Yahoo) that can have earnings, i.e. not an index, future, FX pair, crypto, bond, macro series or formula.
     static func hasFinancials(_ raw: String) -> Bool {
         guard cryptoProduct(raw) == nil, CapSeries.of(raw) == nil, cnbcSymbol(raw) == nil, fredSeries(raw) == nil, dvolCurrency(raw) == nil,
-              Expr.parse(raw) == nil, !raw.hasSuffix("!") else { return false }
+              Expr.parse(raw) == nil, !raw.hasSuffix("!"), FuturesInfo.of(raw) == nil else { return false }
         let y = yahoo(raw)
         return !y.hasPrefix("^") && !y.hasSuffix("=F") && !y.hasSuffix("=X") && !y.contains("-USD")
     }
@@ -347,6 +347,7 @@ enum SymbolMap {
         default: break
         }
         if sym.hasSuffix("1!") { return String(sym.dropLast(2)) + "=F" }   // continuous futures: CL1! -> CL=F
+        if let c = FuturesInfo.yahooContract(sym) { return c }             // ZCZ6 -> ZCZ26.CBT, CL2! -> CLG27.NYM
         // Currency pairs: EURUSD, FX:GBPJPY -> EURUSD=X.
         let ccy: Set<String> = ["USD", "EUR", "JPY", "GBP", "CHF", "CAD", "AUD", "NZD", "CNY", "CNH", "HKD", "SGD", "SEK", "NOK",
                                 "DKK", "MXN", "ZAR", "TRY", "INR", "KRW", "BRL", "PLN", "ILS", "TWD", "THB"]

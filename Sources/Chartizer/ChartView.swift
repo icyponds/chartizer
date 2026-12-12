@@ -1277,7 +1277,7 @@ struct ChartView: View {
                 ForEach(studies.filter(\.kind.overlay)) { st in studyLegendRow(st, index: i) }
                 if bars.contains(where: { $0.volume > 0 }) {
                     legendRow("volume", hidden: hidden.contains("volume")) {
-                        Text(SymbolMap.yahoo(symbol).hasSuffix("=F") || symbol.hasSuffix("!") ? "Vol (front-month futures) " : "Vol ").foregroundStyle(.secondary) + Text(compact(b.volume)).foregroundColor(vc)
+                        Text(SymbolMap.yahoo(symbol).hasSuffix("=F") ? "Vol (front-month futures) " : "Vol ").foregroundStyle(.secondary) + Text(compact(b.volume)).foregroundColor(vc)
                     }
                 }
                 ForEach(Array(compares.enumerated()), id: \.element.symbol) { k, c in

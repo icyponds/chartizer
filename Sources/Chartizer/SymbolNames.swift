@@ -8,6 +8,10 @@ struct FuturesInfo: Equatable {
     let name: String          // "Corn"
     let exchange: String      // "CBOT"
     let month: String?        // "2nd month", "Dec 2026"; nil for the front month (N = 1)
+    var nth: Int? = nil       // continuous: 1 for ZC1!, 2 for ZC2!
+    var contract: (month: Int, year: Int)? = nil   // dated: ZCZ6 → (12, 2026)
+
+    static func == (a: Self, b: Self) -> Bool { a.root == b.root && a.month == b.month }
 
     /// "Corn · Dec 2026", or just "Corn" for the front month.
     var label: String { month.map { "\(name) · \($0)" } ?? name }
@@ -69,15 +73,54 @@ struct FuturesInfo: Equatable {
             let rest = s.dropFirst(len)
             // A bare root (CL, GE, ZS…) is a stock ticker, not a future: a contract needs N! or a month and year.
             if rest.hasSuffix("!"), let n = Int(rest.dropLast()), n >= 1 {
-                return FuturesInfo(root: root, name: name, exchange: ex, month: n == 1 ? nil : "\(ordinal(n)) month")
+                return FuturesInfo(root: root, name: name, exchange: ex, month: n == 1 ? nil : "\(ordinal(n)) month", nth: n)
             }
             if let code = rest.first, let m = monthCodes[code], let yy = Int(rest.dropFirst()), (1...4).contains(rest.count - 1) {
                 let year = fullYear(yy, digits: rest.count - 1)
                 let mon = DateFormatter().shortMonthSymbols[m - 1]
-                return FuturesInfo(root: root, name: name, exchange: ex, month: "\(mon) \(year)")
+                return FuturesInfo(root: root, name: name, exchange: ex, month: "\(mon) \(year)", contract: (m, year))
             }
         }
         return nil
+    }
+
+    /// Yahoo's suffix for dated contracts of each exchange (ZCZ26.CBT).
+    private static let yahooSuffix = ["CBOT": "CBT", "CME": "CME", "NYMEX": "NYM", "COMEX": "CMX", "ICE US": "NYB", "MGEX": "MGE"]
+    private static let monthLetters = Array("FGHJKMNQUVXZ")
+    /// Micro and mini contracts list the same months as their full-size root.
+    private static let curveRoot = ["MES": "ES", "MNQ": "NQ", "M2K": "RTY", "MYM": "YM", "MCL": "CL", "QM": "CL", "QG": "NG",
+                                    "MGC": "GC", "SIL": "SI", "MHG": "HG", "M6E": "6E", "M6B": "6B"]
+
+    /// The Yahoo ticker of a dated contract (ZCZ6 → ZCZ26.CBT) or of the Nth nearest contract (CL2! → CLG27.NYM);
+    /// nil for front months (Yahoo's ZC=F) and for exchanges Yahoo doesn't carry.
+    static func yahooContract(_ raw: String, now: Date = Date()) -> String? {
+        guard let f = of(raw), let sfx = yahooSuffix[f.exchange] else { return nil }
+        if let (m, y) = f.contract {
+            return "\(f.root)\(monthLetters[m - 1])\(String(format: "%02d", y % 100)).\(sfx)"
+        }
+        guard let n = f.nth, n >= 2, let spec = CurveSpec.of("\(curveRoot[f.root] ?? f.root)1!") else { return nil }
+        let live = spec.contracts(from: now).filter { !expired(root: spec.root, month: $0.month, now: now) }
+        guard live.count >= n else { return nil }
+        // Same month as the full-size curve, with this root and its exchange.
+        let code = live[n - 1].symbol.dropFirst(spec.root.count).prefix(3)
+        return "\(f.root)\(code).\(sfx)"
+    }
+
+    /// Whether a contract month is no longer the one traded, matching when Yahoo's front month (=F) rolls: energy
+    /// expires late in the month before delivery; index and currency futures trade into mid-month of their own;
+    /// physically delivered grains, softs, metals, livestock and Treasuries roll before their month begins.
+    private static func expired(root: String, month: Date, now: Date) -> Bool {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+        let c = cal.dateComponents([.year, .month, .day], from: now)
+        let cm = cal.dateComponents([.year, .month], from: month)
+        let monthsAhead = (cm.year! - c.year!) * 12 + (cm.month! - c.month!)
+        if ["CL", "BZ", "NG", "RB", "HO"].contains(root) {
+            return monthsAhead <= 0 || (monthsAhead == 1 && c.day! >= 19)
+        }
+        if ["ES", "NQ", "RTY", "YM", "6E", "6J", "6B"].contains(root) {
+            return monthsAhead < 0 || (monthsAhead == 0 && c.day! >= 14)
+        }
+        return monthsAhead <= 0
     }
 
     private static func ordinal(_ n: Int) -> String {

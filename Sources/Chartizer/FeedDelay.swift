@@ -24,9 +24,9 @@ enum FeedDelay: Equatable {
         }
         if SymbolMap.cnbcSymbol(raw) != nil { return nil }
         let y = SymbolMap.yahoo(raw)
-        if y.hasSuffix("=F") || raw.hasSuffix("!") {
+        if y.hasSuffix("=F") || raw.hasSuffix("!") || FuturesInfo.of(raw) != nil {
             let ice = ["BZ=F", "KC=F", "CC=F", "SB=F", "CT=F", "OJ=F", "DX=F"]
-            return .delayed(minutes: 10, source: ice.contains(y) ? "Yahoo/ICE" : "Yahoo/CME")
+            return .delayed(minutes: 10, source: ice.contains(y) || y.hasSuffix(".NYB") ? "Yahoo/ICE" : "Yahoo/CME")
         }
         if y.hasPrefix("^") {
             let idx: [String: (Int, String)] = [
