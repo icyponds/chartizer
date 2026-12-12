@@ -136,6 +136,14 @@ enum AppCommands {
     /// Name, exchange, kind and (futures) contract month of a symbol.
     static func describe(_ sym: String) -> [String: Any] {
         var out: [String: Any] = ["symbol": sym, "display": SymbolMap.display(sym), "kind": instrumentKind(sym)]
+        if let i = Instrument.parse(sym), let data = try? JSONEncoder().encode(i),
+           let obj = try? JSONSerialization.jsonObject(with: data) {
+            out["instrument"] = obj
+            // Each source's symbol for it, by its rules; "lookup" where the source needs its own id (IBKR conids).
+            var ps: [String: Any] = [:]
+            for t in SymbolTranslators.all { ps[t.provider] = t.symbol(for: i) ?? (t.needsLookup(i) ? "lookup" : NSNull()) }
+            out["provider_symbols"] = ps
+        }
         if let d = SymbolNames.shared.describe(sym) {
             out["name"] = d.name; out["exchange"] = d.exchange ?? NSNull(); out["contract_month"] = d.month ?? NSNull()
         }

@@ -122,6 +122,8 @@ The agent gets one tool for each feature:
   `build_strategy` (preset or legs), `list_strategy_presets`, `apply_preset`, `add_option_leg`, `remove_option_leg`, `get_payoff`, `save_strategy`,
   `list_strategies`, `load_strategy`, `delete_strategy`, `set_payoff_range` (payoff chart zoom), `set_option_columns`,
   `set_option_strikes` (±N or all; `get_option_chain` takes `all_strikes`); `open_panel` with `options`.
+- **Symbols:** `describe_symbol` also returns the parsed instrument (asset class, root, venue, contract month,
+  option fields) and each data source's symbol for it (Yahoo, Schwab, E*TRADE, Tradier, Alpaca, tastytrade; IBKR by lookup).
 - **Zoom:** `get_zoom`, `set_zoom` (candle width in points per bar, saved per chart, the same on every timeframe).
 - **Drawing:** `set_magnet_mode` (snap points to high, low, open or close; `get_state` shows `magnet_mode`).
 - **Crypto feeds:** `list_crypto_feeds`, `set_crypto_feed`, `get_perp_stats` (`describe_symbol` shows the bar sources).
