@@ -1173,6 +1173,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // "User canceled" while a sheet is open, before asking this delegate. Handle it here instead.
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleQuit(_:reply:)),
                                                      forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEQuitApplication))
+        // Debug hook for test copies: CHARTIZER_HIDDEN=1 runs without a Dock icon, never comes to the front, and
+        // keeps every window below the desktop picture, where nobody sees or clicks it. Window captures
+        // (`screencapture -l`, which needs the window on a screen) and the MCP screenshot still work.
+        if ProcessInfo.processInfo.environment["CHARTIZER_HIDDEN"] == "1" {
+            NSApp.setActivationPolicy(.accessory)
+            let below = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
+            // A window is pushed down as soon as it updates or becomes key (before it's drawn on screen), and a
+            // timer catches anything else.
+            let push: @Sendable (Any) -> Void = { _ in
+                MainActor.assumeIsolated {
+                    for w in NSApp.windows where w.level != below {
+                        w.level = below
+                        w.ignoresMouseEvents = true
+                        if let vis = NSScreen.main?.visibleFrame, !vis.intersects(w.frame) {
+                            w.setFrameOrigin(NSPoint(x: vis.minX + 40, y: vis.maxY - w.frame.height - 40))
+                        }
+                        w.orderBack(nil)
+                    }
+                    if NSApp.isActive { NSApp.deactivate() }
+                }
+            }
+            for n in [NSWindow.didUpdateNotification, NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
+                NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { push($0) }
+            }
+            Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { push($0) }
+        }
     }
 
     @objc func handleQuit(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {

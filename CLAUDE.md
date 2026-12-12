@@ -26,6 +26,9 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
   `CHARTIZER_CURVE`. Test in a copy of the app with a different bundle id so the real settings aren't touched.
 - Linked against the macOS 26+ SDK (build.sh records it with vtool), a copy launched in the background (`open -g`)
   opens no window until it gets a reopen event: `osascript -e 'tell application id "<bundle id>" to reopen'`.
+- Test copies never show on the owner's screen: launch them with `open -n -g -j --env CHARTIZER_HIDDEN=1 …`. That
+  debug hook gives the copy no Dock icon, never activates it, and keeps its windows below the desktop picture with
+  mouse events ignored; `screencapture -l <window id>` and the MCP `screenshot` still capture them.
 - Liquid Glass helpers live in Platform.swift (`glassCapsule`, `glassPanel`, `GlassGroup`, `glassButton`,
   `glassProminentButton`, `extendsUnderSidebar`), each with a material fallback before macOS 26 / iOS 26.
 - `CHARTIZER_SYNC_DIR=/tmp/x` points iCloud sync at a scratch folder (two test copies, or a copy and the simulator,

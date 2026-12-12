@@ -802,7 +802,7 @@ enum AppCommands {
 
 /// PNG of the main window's content.
 @MainActor func windowPNG() -> Data? {
-    guard let main = NSApp.windows.filter({ $0.isVisible && $0.contentView != nil && $0.sheetParent == nil }).max(by: { $0.frame.width < $1.frame.width }) else { return nil }
+    guard let main = NSApp.windows.filter({ ($0.isVisible || $0.level.rawValue < 0) && $0.contentView != nil && $0.sheetParent == nil }).max(by: { $0.frame.width < $1.frame.width }) else { return nil }
     // An open panel (Financials, Options, curve) is what's on screen: capture it instead.
     guard let sheet = main.attachedSheet else {
         guard let v = main.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }
