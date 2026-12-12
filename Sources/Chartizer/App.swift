@@ -492,20 +492,23 @@ struct SearchPanel: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             List(Array(hits.enumerated()), id: \.element.id) { k, h in
-                HStack {
-                    TickerLogo(symbol: h.symbol)
+                // Fixed columns so every row's symbol, name, exchange and type start at the same x.
+                HStack(spacing: 8) {
+                    TickerLogo(symbol: h.symbol).frame(width: 30, alignment: .leading)
                     HStack(spacing: 2) {
-                        Text(SymbolMap.display(h.symbol)).fontWeight(.semibold)
+                        Text(SymbolMap.display(h.symbol)).fontWeight(.semibold).lineLimit(1).truncationMode(.tail)
                         DelayBadge(symbol: h.symbol)
-                    }.frame(width: 110, alignment: .leading)
-                    Text(h.name).lineLimit(1)
-                    Spacer()
-                    Text(h.exchange).foregroundStyle(.secondary).font(.caption)
-                    if !h.kind.isEmpty {
-                        Text(h.kind).font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
-                            .padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(Capsule().fill(Color.secondary.opacity(0.15)))
-                    }
+                    }.frame(width: 120, alignment: .leading)
+                    Text(h.name).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(h.exchange).foregroundStyle(.secondary).font(.caption).lineLimit(1)
+                        .frame(width: 90, alignment: .leading)
+                    Group {
+                        if !h.kind.isEmpty {
+                            Text(h.kind).font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(Capsule().fill(Color.secondary.opacity(0.15)))
+                        }
+                    }.frame(width: 64, alignment: .trailing)
                 }
                 .contentShape(Rectangle())
                 .listRowBackground(k == pick ? Color.accentColor.opacity(0.15) : Color.clear)

@@ -321,13 +321,15 @@ struct FuturesCurveView: View {
             Grid(alignment: .trailing, horizontalSpacing: 18, verticalSpacing: 3) {
                 GridRow {
                     Text("Contract").gridColumnAlignment(.leading)
+                    Text("Symbol").gridColumnAlignment(.leading)
                     Text("Last")
                     ForEach(Overlay.allCases, id: \.self) { o in Text("vs \(o.rawValue)") }
                 }
                 .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 ForEach(cs) { c in
                     GridRow {
-                        Text("\(c.label)  ").fontWeight(.medium) + Text(c.symbol).foregroundColor(.secondary).font(.caption)
+                        Text(c.label).fontWeight(.medium).lineLimit(1)
+                        Text(c.symbol).foregroundStyle(.secondary).lineLimit(1)
                         Text(fmt(c.last))
                         ForEach(Overlay.allCases, id: \.self) { o in
                             if let p = past(c, o) {

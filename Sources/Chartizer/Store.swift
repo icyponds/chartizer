@@ -91,6 +91,10 @@ final class Store {
         if let v = env["CHARTIZER_SYMBOL"] { selectedSymbol = v }
         if let v = env["CHARTIZER_LIST"], let l = watchlists.first(where: { $0.name == v }) { selectedListID = l.id }
         if let v = env["CHARTIZER_INTERVAL"], let i = Interval(rawValue: v) { interval = i }
+        // CHARTIZER_SEARCH=text opens symbol search with that query.
+        if let q = env["CHARTIZER_SEARCH"] {
+            Task { @MainActor [weak self] in try? await Task.sleep(for: .seconds(2)); self?.searchText = q; self?.showSearch = true }
+        }
         // CHARTIZER_SYMBOL_SEQ=A,B,C switches symbol every 5s (captures of symbol switching).
         if let seq = env["CHARTIZER_SYMBOL_SEQ"]?.split(separator: ",").map(String.init), !seq.isEmpty {
             Task { @MainActor [weak self] in
