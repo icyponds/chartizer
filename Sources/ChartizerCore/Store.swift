@@ -460,6 +460,21 @@ final class Store {
         uiLoaded = true
     }
 
+    /// settings.json without what is per device (symbol, timeframe, compares, panel width), after a sync.
+    func reloadSharedUIState() {
+        guard let d = try? Data(contentsOf: Self.settingsURL), let u = try? JSONDecoder().decode(UIState.self, from: d) else { return }
+        if locked != u.locked { locked = u.locked }
+        if logScale != u.logScale { logScale = u.logScale }
+        if inverted != u.inverted { inverted = u.inverted }
+        if autoScale != u.autoScale { autoScale = u.autoScale }
+        if percentScale != u.percentScale { percentScale = u.percentScale }
+        if drawings != u.drawings { drawings = u.drawings }
+        if let v = u.studies, studies != v { studies = v }
+        if let v = u.movingAverages, movingAverages != v { movingAverages = v }
+        if let v = u.chartStyle, chartStyle != v { chartStyle = v }
+        if let v = u.zoom, zoomBars != v { zoomBars = v }
+    }
+
     private func scheduleUISave() {
         guard uiLoaded else { return }
         uiSaveTask?.cancel()
@@ -483,6 +498,7 @@ final class Store {
         }
         setPreset(.single)
         LocalPrefs.shared.reset()
+        CloudSync.shared.setEnabled(Defaults.iCloudSync)
         hiddenSeries = []; collapsedSections = []
         extendedHours = Defaults.extendedHours
         favoriteIntervals = Defaults.favoriteIntervals

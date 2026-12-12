@@ -27,6 +27,7 @@ struct ChartizerApp: App {
                     // Test copies (another bundle id) open in the background and never take the keyboard from you.
                     if Bundle.main.bundleIdentifier == "local.chartizer" { NSApp.activate(ignoringOtherApps: true) }
                     ControlServer.shared.store = store
+                    CloudSync.shared.start(store: store)
                     ControlServer.shared.setEnabled(LocalPrefs.shared.bool("aiControl", default: Defaults.aiControl))
                 }
         }
@@ -979,6 +980,7 @@ struct SettingsView: View {
                 .onChange(of: aiControl) { _, v in LocalPrefs.shared.set(v, forKey: "aiControl"); ControlServer.shared.setEnabled(v) }
             TextField("Email for SEC (earnings dates)", text: $secContact)
                 .onChange(of: secContact) { _, v in LocalPrefs.shared.set(v, forKey: "secContact") }
+            SyncSettingsSection()
             Text("Stocks: Yahoo is free and usually within a few seconds of live. Crypto streams live from the first exchange that lists the pair: Coinbase, Kraken, Binance (public data), then OKX; USD markets before USDT. An exchange prefix such as KRAKEN:BTCUSD picks one. Earnings dates come from SEC filings; SEC requires a contact email, which is sent only to SEC. Economic series come from FRED, DVOL from Deribit. The token is stored in your Mac's Keychain.")
                 .font(.caption).foregroundStyle(.secondary).frame(width: 380, alignment: .leading)
         }

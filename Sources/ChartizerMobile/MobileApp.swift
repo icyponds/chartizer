@@ -6,12 +6,14 @@ import SwiftUI
 @main
 struct ChartizerMobileApp: App {
     @StateVar private var store = Store()
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
             MobileRoot()
                 .environment(store)
-                .onAppear { store.ensureWindow(Store.mainWindowID) }
+                .onAppear { store.ensureWindow(Store.mainWindowID); CloudSync.shared.start(store: store) }
+                .onChange(of: phase) { _, p in if p == .active, CloudSync.shared.enabled { CloudSync.shared.syncNow() } }
         }
     }
 }
@@ -406,6 +408,11 @@ struct MobileSettings: View {
                         .onChange(of: secContact) { _, v in LocalPrefs.shared.set(v, forKey: "secContact") }
                 } header: { Text("Data") } footer: {
                     Text("Stocks, ETFs, indices and futures from Yahoo; crypto live from Coinbase, Kraken, Binance and OKX; options from Yahoo and Deribit; earnings dates from SEC filings (SEC asks for a contact email, sent only to SEC); economic series from FRED.")
+                }
+                Section {
+                    SyncSettingsSection()
+                } header: { Text("Sync with your Mac") } footer: {
+                    Text("Turn it on on the Mac too. Pick iCloud Drive → Chartizer once; watchlists, layouts, strategies and settings then stay the same on both.")
                 }
                 Section {
                     Button("Reset to defaults…", role: .destructive) { confirmReset = true }

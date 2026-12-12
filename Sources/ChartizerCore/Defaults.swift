@@ -34,6 +34,8 @@ enum Defaults {
     static let optionStrikes = 15
     /// The chain shows every listed strike instead of ± optionStrikes around the money.
     static let optionAllStrikes = false
+    /// Sync watchlists, layouts, strategies and settings through iCloud Drive (off until turned on in Settings).
+    static let iCloudSync = false
     /// Chain columns on a phone, each side.
     static let optionColumnsPhone: [OptionColumn] = [.delta, .bid, .ask]
     /// The phone's "Greeks" view of the chain, each side.
@@ -80,6 +82,12 @@ final class LocalPrefs: @unchecked Sendable {
     func set(_ v: Any?, forKey k: String) {
         lock.lock(); dict[k] = v; lock.unlock()
         write()
+    }
+
+    /// Re-reads prefs.json (after a sync brought in another device's changes).
+    func reload() {
+        guard let d = try? Data(contentsOf: Self.url), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
+        lock.lock(); dict = o; lock.unlock()
     }
 
     /// Forget every preference (back to Defaults).

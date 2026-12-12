@@ -284,6 +284,31 @@ enum AppCommands {
             let id = s.newWindowState(); open(id)
             return ["window": s.chartWindows.count]
         })
+        c.append(AppCommand(name: "sync_status", summary: "iCloud Drive sync: on or off, the folder, last sync, what changed last, errors, and the files that sync.", mutates: false) { (_: Store, _: CommandArgs) async throws -> Any in
+            CloudSync.shared.status
+        })
+        c.append(AppCommand(name: "sync_now", summary: "Sync with iCloud Drive now (when sync is on). Returns what moved.") { (_: Store, _: CommandArgs) async throws -> Any in
+            guard CloudSync.shared.enabled else { throw ControlError("Sync is off (set_sync_enabled)") }
+            let c = CloudSync.shared.syncNow()
+            var st = CloudSync.shared.status; st["changed"] = c
+            return st
+        })
+        c.append(AppCommand(name: "set_sync_enabled", summary: "Turn iCloud Drive sync of watchlists, layouts, strategies and settings on or off (default off). The first sync merges this Mac's files with the folder's; nothing is dropped.",
+                            params: [.req("enabled", .boolean, "On or off")]) { (_: Store, a: CommandArgs) async throws -> Any in
+            CloudSync.shared.setEnabled(a.bool("enabled") ?? false)
+            return CloudSync.shared.status
+        })
+        c.append(AppCommand(name: "export_settings", summary: "Write watchlists, layouts, strategies and settings to one JSON file (the sync fallback).",
+                            params: [.req("path", .string, "File to write")], mutates: false) { (_: Store, a: CommandArgs) async throws -> Any in
+            let u = URL(fileURLWithPath: (try a.string("path") as NSString).expandingTildeInPath)
+            try CloudSync.shared.exportBundle().write(to: u, options: .atomic)
+            return ["path": u.path]
+        })
+        c.append(AppCommand(name: "import_settings", summary: "Merge a file from export_settings into this Mac's settings (item by item; nothing here is dropped).",
+                            params: [.req("path", .string, "File to read")]) { (_: Store, a: CommandArgs) async throws -> Any in
+            let u = URL(fileURLWithPath: (try a.string("path") as NSString).expandingTildeInPath)
+            return ["changed": try CloudSync.shared.importBundle(Data(contentsOf: u))]
+        })
         c.append(AppCommand(name: "list_tabs", summary: "Windows grouped by tab bar: each group lists its tabs (window numbers, title, active chart) and which tab is showing.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
             WindowTracker.syncTabGroups(s)
             var groups: [[String: Any]] = [], seen = Set<UUID>()
