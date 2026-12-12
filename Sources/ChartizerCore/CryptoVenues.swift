@@ -488,7 +488,14 @@ actor HyperliquidContexts {
         guard let a = await CryptoDirectory.hlPost(["type": type]) as? [Any], a.count == 2,
               let uni = (a[0] as? [String: Any])?[key] as? [[String: Any]], let ctx = a[1] as? [[String: Any]] else { return [:] }
         var out: [String: [String: Any]] = [:]
-        for (u, c) in zip(uni, ctx) { if let n = u["name"] as? String { out[n] = c } }
+        // Spot contexts are a longer list than the spot universe, in another order, and name their market ("coin":
+        // "@107"): match on that. Pairing them by position gave HYPE/USDT the price of USDT0/USDC (1.00).
+        // Perp contexts carry no name and follow the universe's order.
+        if ctx.first?["coin"] != nil {
+            for c in ctx { if let n = c["coin"] as? String { out[n] = c } }
+        } else {
+            for (u, c) in zip(uni, ctx) { if let n = u["name"] as? String { out[n] = c } }
+        }
         return out
     }
 }

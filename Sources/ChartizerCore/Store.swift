@@ -218,6 +218,8 @@ final class Store {
     var currentLayoutID: UUID = ChartLayout.defaultID
     var layoutIncludesSymbol = false
     /// Chart type and candle colors.
+    @ObservationIgnored private var suspectTicks: [String: [Double]] = [:]
+    @ObservationIgnored private var lastHealReload = Date.distantPast
     var chartStyle: ChartStyle = Defaults.chartStyle { didSet { scheduleUISave() } }
     /// Chart theme id (Theme.swift); synced with the other chart settings.
     var chartTheme: String = Defaults.chartTheme {
@@ -380,7 +382,7 @@ final class Store {
         }
         guard !syms.isEmpty else { return }
         do {
-            let q = try await dataProvider.quotes(symbols: syms)
+            let q = try await dataProvider.quotes(symbols: syms).filter { acceptPrice($0.key, $0.value.price) }
             quotes.merge(q) { _, new in new }
             lastUpdate = Date()
             patchLastBar()
@@ -403,7 +405,7 @@ final class Store {
         var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
         let symbols = Set(watchlists.flatMap(\.symbols) + [selectedSymbol].compactMap { $0 } + compareSymbols).union(gridSymbols)
         for s in symbols {
-            guard let p = CryptoDirectory.shared.resolve(s), let t = ticks[p.key] else { continue }
+            guard let p = CryptoDirectory.shared.resolve(s), let t = ticks[p.key], acceptPrice(s, t.price) else { continue }
             let prev = quotes[s]?.previousClose ?? t.price
             quotes[s] = Quote(price: t.price, previousClose: prev)
             guard s == selectedSymbol, s == barsSymbol, Expr.parse(s) == nil, let last = bars.last else { continue }
@@ -423,6 +425,29 @@ final class Store {
                                            low: min(last.low, t.price), close: t.price, volume: last.volume + t.size)
             }
         }
+    }
+
+    /// Bad-tick guard for every live price (quotes and websocket trades): a price more than 20 % (crypto) or 12 %
+    /// (everything else) away from the chart's last close, or the last accepted price, is held back until three in a
+    /// row agree with each other; the chart's bars are reloaded meanwhile, so a real move shows from the exchange's
+    /// own candles. Rejections are logged (CHARTIZER_TICKLOG=1 or Console).
+    func acceptPrice(_ s: String, _ p: Double) -> Bool {
+        guard p.isFinite, p > 0 else { return false }
+        let ref = (s == barsSymbol ? bars.last?.close : nil) ?? quotes[s]?.price
+        guard let ref, ref > 0 else { return true }
+        let limit = CryptoDirectory.shared.resolve(s) != nil || SymbolMap.cryptoProduct(s) != nil ? 0.20 : 0.12
+        if abs(p / ref - 1) <= limit { suspectTicks[s] = nil; return true }
+        var held = suspectTicks[s] ?? []
+        if let first = held.first, abs(p / first - 1) > 0.02 { held = [] }
+        held.append(p)
+        suspectTicks[s] = held
+        FileHandle.standardError.write("[ticks] \(s): held back \(p) (reference \(ref), \(held.count) in a row)\n".data(using: .utf8)!)
+        if s == barsSymbol, Date().timeIntervalSince(lastHealReload) > 60 {
+            lastHealReload = Date()
+            Task { await loadBars() }
+        }
+        if held.count >= 3 { suspectTicks[s] = nil; return true }
+        return false
     }
 
     /// Moves the newest bar with the latest quote so the chart ticks between full reloads.
