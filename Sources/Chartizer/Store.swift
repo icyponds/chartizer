@@ -27,7 +27,19 @@ final class Store {
     var movingAverages: [MovingAverage] = [] { didSet { save() } }
     var provider: ProviderKind = .yahoo { didSet { save(); Task { await reloadAll() } } }
 
-    var quotes: [String: Quote] = [:]
+    /// Latest quotes. Not observed as a whole: each symbol's row observes only its own `QuoteCell`, so a tick on
+    /// BTC redraws one row instead of re-laying out the whole watchlist (that cost 10–17% CPU while streaming).
+    @ObservationIgnored var quotes: [String: Quote] = [:] {
+        didSet {
+            for (k, v) in quotes where oldValue[k] != v { cell(k).quote = v }
+        }
+    }
+    @ObservationIgnored private var quoteCells: [String: QuoteCell] = [:]
+    func cell(_ symbol: String) -> QuoteCell {
+        if let c = quoteCells[symbol] { return c }
+        let c = QuoteCell(); c.quote = quotes[symbol]; quoteCells[symbol] = c
+        return c
+    }
     /// Live crypto over websocket; REST polling only refreshes the daily-change baseline for those symbols.
     @ObservationIgnored private let cryptoStream = CryptoStream()
     @ObservationIgnored private var cryptoBaselineAt = Date.distantPast
@@ -267,7 +279,6 @@ final class Store {
                                            low: min(last.low, t.price), close: t.price, volume: last.volume + t.size)
             }
         }
-        lastUpdate = Date()
     }
 
     /// Moves the newest bar with the latest quote so the chart ticks between full reloads.
@@ -532,4 +543,10 @@ func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [Searc
                       exchange: (q["exchDisp"] as? String) ?? "", kind: kind))
     }
     return out
+}
+
+/// One symbol's live quote, observed individually by the views that show it.
+@MainActor @Observable
+final class QuoteCell {
+    var quote: Quote?
 }

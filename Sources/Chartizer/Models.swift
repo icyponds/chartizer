@@ -17,7 +17,7 @@ struct ChartEvent: Sendable {
     let estimate: Double?   // EPS estimate (earnings only)
 }
 
-struct Quote: Sendable {
+struct Quote: Sendable, Equatable {
     let price: Double
     let previousClose: Double
     var change: Double { price - previousClose }

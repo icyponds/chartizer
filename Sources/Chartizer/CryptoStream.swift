@@ -3,7 +3,7 @@ import Foundation
 
 /// Live crypto prices over Coinbase Exchange's public websocket (no key). One shared connection carries the
 /// `ticker` channel for every crypto pair in any watchlist, the open chart and its compares.
-/// Ticks are coalesced and handed to the Store at most 4×/second, so the UI stays cheap.
+/// Ticks are coalesced and handed to the Store at most 3×/second, so the UI stays cheap.
 @MainActor
 final class CryptoStream {
     struct Tick { var price: Double; var size: Double; var time: Date }
@@ -31,7 +31,7 @@ final class CryptoStream {
         }
         flushTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(250))
+                try? await Task.sleep(for: .milliseconds(333))
                 self?.flush()
             }
         }

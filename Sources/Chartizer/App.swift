@@ -272,7 +272,7 @@ struct WatchlistView: View {
                                                       bottom: 0, trailing: watchInset))
                             .selectionDisabled()
                     } else {
-                        WatchRow(symbol: sym, quote: store.quotes[sym], widths: store.fittedColWidths).tag(sym)
+                        WatchRow(symbol: sym, cell: store.cell(sym), widths: store.fittedColWidths).tag(sym)
                             .listRowInsets(EdgeInsets(top: 3, leading: watchInset,
                                                       bottom: 3, trailing: watchInset))
                             .contextMenu {
@@ -330,10 +330,11 @@ struct WatchlistView: View {
 
 struct WatchRow: View {
     let symbol: String
-    let quote: Quote?
+    let cell: QuoteCell
     var widths: [CGFloat] = Store.defaultColWidths
 
     var body: some View {
+        let quote = cell.quote
         WatchColumns(widths: widths) {
             HStack(spacing: 6) {
                 TickerLogo(symbol: symbol)
@@ -635,18 +636,7 @@ struct DetailView: View {
                 }
             }
             Spacer()
-            if let s = store.selectedSymbol, let q = store.quotes[s] {
-                Text(fmt(q.price)).monospacedDigit().fontWeight(.semibold)
-                Text(String(format: "%+.2f (%+.2f%%)", q.change, q.changePercent)).monospacedDigit()
-                    .foregroundStyle(q.change >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
-                if let e = q.ext, let l = q.extLabel, let p = q.extChangePercent {
-                    Text(l).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                        .padding(.horizontal, 4).background(Capsule().fill(Color.secondary.opacity(0.15)))
-                    Text(fmt(e)).monospacedDigit()
-                    Text(String(format: "%+.2f%%", p)).monospacedDigit()
-                        .foregroundStyle(p >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
-                }
-            }
+            if let s = store.selectedSymbol { TopQuote(cell: store.cell(s)) }
             Button { Task { await store.reloadAll() } } label: { Image(systemName: "arrow.clockwise") }
                 .buttonStyle(.borderless).help("Reload")
         }
@@ -814,3 +804,25 @@ struct WatchColumns<A: View, B: View, C: View>: View {
 
 /// Horizontal inset shared by the watchlist header and rows.
 let watchInset: CGFloat = 10
+
+/// Last price and change in the top bar; observes only the selected symbol's quote.
+struct TopQuote: View {
+    let cell: QuoteCell
+    var body: some View {
+        HStack(spacing: 8) {
+            if let q = cell.quote {
+                Text(fmt(q.price)).monospacedDigit().fontWeight(.semibold)
+                Text(String(format: "%+.2f (%+.2f%%)", q.change, q.changePercent)).monospacedDigit()
+                    .foregroundStyle(q.change >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
+                if let e = q.ext, let l = q.extLabel, let p = q.extChangePercent {
+                    Text(l).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 4).background(Capsule().fill(Color.secondary.opacity(0.15)))
+                    Text(fmt(e)).monospacedDigit()
+                    Text(String(format: "%+.2f%%", p)).monospacedDigit()
+                        .foregroundStyle(p >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
+                }
+            }
+        }
+        .lineLimit(1).fixedSize()      // never wrap the price; the timeframe bar gives way instead
+    }
+}
