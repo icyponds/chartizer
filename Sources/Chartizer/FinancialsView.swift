@@ -313,13 +313,13 @@ struct MetricCard: View {
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.05)))
         .onChange(of: annual) { _, a in shift = 0; pickBasis(a) }
         .onAppear { pickBasis(annual) }
+        .onChange(of: basis) { _, _ in shift = 0 }
     }
 
     /// e.g. annual adjusted EPS isn't in the free data: fall back to a basis that has reported values.
     private func pickBasis(_ a: Bool) {
         if !groups(a, basis).contains(where: { $0.reported != nil }),
            let b = bases.indices.first(where: { groups(a, $0).contains { $0.reported != nil } }) { basis = b }
-        .onChange(of: basis) { _, _ in shift = 0 }
     }
 
     private var legend: some View {
