@@ -20,6 +20,8 @@ struct AgentSnapshot {
     let strategy: OptionStrategy
     let savedStrategies: [OptionStrategy]
     let zoomBars: [String: Double]
+    /// Options chain view: columns, strikes each side, all strikes.
+    var chainView: ([OptionColumn], Int, Bool)? = nil
 }
 
 extension Store {
@@ -27,7 +29,8 @@ extension Store {
         agentUndo.append(AgentSnapshot(layout: captureLayout(name: "", includeSymbol: false), symbol: selectedSymbol, compares: compareSymbols,
                                        drawings: drawings, watchlists: watchlists, selectedList: selectedListID,
                                        windows: { captureLiveCell(); return chartWindows }(),
-                                       strategy: options.strategy, savedStrategies: options.saved, zoomBars: zoomBars))
+                                       strategy: options.strategy, savedStrategies: options.saved, zoomBars: zoomBars,
+                                       chainView: (options.columns, options.strikeCount, options.allStrikes)))
         if agentUndo.count > 30 { agentUndo.removeFirst() }
     }
 
@@ -51,6 +54,11 @@ extension Store {
         selectedListID = s.selectedList
         options.strategy = s.strategy
         if zoomBars != s.zoomBars { zoomBars = s.zoomBars }
+        if let (c, n, all) = s.chainView {
+            if options.columns != c { options.columns = c }
+            if options.strikeCount != n { options.strikeCount = n }
+            if options.allStrikes != all { options.allStrikes = all }
+        }
         if options.saved != s.savedStrategies { options.saved = s.savedStrategies; options.persist() }
         agentToast = nil
         return true

@@ -375,21 +375,22 @@ extension OptionStrategy {
     /// Value of the position per unit at underlying `s` on `date` (legs past expiry at intrinsic value).
     func value(at s: Double, on date: Date, ivShift: Double = 0) -> Double {
         legs.reduce(0) { sum, l in
-            guard let r = l.kind.right else { return sum + Double(l.quantity) * s }
+            // Shares count one by one; contracts are per unit and get the multiplier in pnl().
+            guard let r = l.kind.right else { return sum + Double(l.quantity) * s / max(multiplier, 1) }
             let t = OptionMath.years(l.expiry, from: date)
             let v = OptionMath.price(r, s: s, k: l.strike, t: t, r: rate, q: model == .black76 ? rate : yield, vol: max(l.iv * (1 + ivShift), 0.001))
             return sum + Double(l.quantity) * v
         }
     }
 
-    var entryCost: Double { legs.reduce(0) { $0 + Double($1.quantity) * ($1.kind == .underlying ? $1.strike : $1.price) } }
+    var entryCost: Double { legs.reduce(0) { $0 + Double($1.quantity) * ($1.kind == .underlying ? $1.strike / max(multiplier, 1) : $1.price) } }
 
     func pnl(at s: Double, on date: Date, ivShift: Double = 0) -> Double { (value(at: s, on: date, ivShift: ivShift) - entryCost) * multiplier }
 
     /// Position greeks now (or on `date`) at `spot`.
     func greeks(spot: Double, on date: Date = Date(), ivShift: Double = 0) -> OptionGreeks {
         legs.reduce(OptionGreeks()) { sum, l in
-            guard let r = l.kind.right else { return sum + OptionGreeks(delta: Double(l.quantity)) * multiplier }
+            guard let r = l.kind.right else { return sum + OptionGreeks(delta: Double(l.quantity)) }
             let g = OptionMath.greeks(r, s: spot, k: l.strike, t: OptionMath.years(l.expiry, from: date), r: rate,
                                       q: model == .black76 ? rate : yield, vol: max(l.iv * (1 + ivShift), 0.001))
             return sum + g * (Double(l.quantity) * multiplier)
@@ -448,40 +449,142 @@ extension OptionStrategy {
     }
 }
 
-/// Ready-made strategies built around the money of a chain.
+/// Ready-made strategies built around the money of a chain, in groups (the Strategies menu and `list_strategy_presets`).
 enum StrategyPreset: String, CaseIterable, Identifiable {
-    case longCall = "Long call", longPut = "Long put", coveredCall = "Covered call", protectivePut = "Protective put"
+    // Single legs
+    case longCall = "Long call", longPut = "Long put", shortCall = "Short call", shortPut = "Short put (cash-secured)"
+    // With shares
+    case coveredCall = "Covered call", protectivePut = "Protective put", collar = "Collar"
+    // Vertical spreads
     case bullCall = "Bull call spread", bearPut = "Bear put spread", bullPut = "Bull put spread (credit)", bearCall = "Bear call spread (credit)"
+    // Volatility
     case straddle = "Long straddle", strangle = "Long strangle", shortStraddle = "Short straddle", shortStrangle = "Short strangle"
-    case ironCondor = "Iron condor", ironButterfly = "Iron butterfly", butterfly = "Call butterfly", calendar = "Call calendar", collar = "Collar"
+    case strip = "Strip", strap = "Strap"
+    // Butterflies and condors
+    case ironCondor = "Iron condor", reverseIronCondor = "Reverse iron condor", ironButterfly = "Iron butterfly"
+    case butterfly = "Call butterfly", putButterfly = "Put butterfly", brokenWing = "Broken-wing butterfly", condor = "Call condor"
+    // Ratios
+    case callRatio = "Call ratio spread", putRatio = "Put ratio spread", callBackspread = "Call backspread", putBackspread = "Put backspread"
+    // Synthetics and combos
+    case syntheticLong = "Synthetic long", syntheticShort = "Synthetic short", riskReversal = "Risk reversal", jadeLizard = "Jade lizard"
+    // Time spreads
+    case calendar = "Call calendar", putCalendar = "Put calendar", diagonal = "Call diagonal"
     var id: String { rawValue }
 
-    /// Legs as (kind, quantity, strike offset in strike steps from the money, use the next expiry).
-    var shape: [(LegKind, Int, Int, Bool)] {
+    static let groups: [(String, [StrategyPreset])] = [
+        ("Single legs", [.longCall, .longPut, .shortCall, .shortPut]),
+        ("With shares", [.coveredCall, .protectivePut, .collar]),
+        ("Vertical spreads", [.bullCall, .bearPut, .bullPut, .bearCall]),
+        ("Volatility", [.straddle, .strangle, .shortStraddle, .shortStrangle, .strip, .strap]),
+        ("Butterflies and condors", [.ironCondor, .reverseIronCondor, .ironButterfly, .butterfly, .putButterfly, .brokenWing, .condor]),
+        ("Ratios", [.callRatio, .putRatio, .callBackspread, .putBackspread]),
+        ("Synthetics and combos", [.syntheticLong, .syntheticShort, .riskReversal, .jadeLizard]),
+        ("Time spreads", [.calendar, .putCalendar, .diagonal]),
+    ]
+    var group: String { Self.groups.first { $0.1.contains(self) }?.0 ?? "" }
+
+    /// Market view, for the menu icon.
+    var icon: String {
         switch self {
-        case .longCall: [(.call, 1, 0, false)]
-        case .longPut: [(.put, 1, 0, false)]
-        case .coveredCall: [(.underlying, 100, 0, false), (.call, -1, 2, false)]
-        case .protectivePut: [(.underlying, 100, 0, false), (.put, 1, -2, false)]
-        case .bullCall: [(.call, 1, 0, false), (.call, -1, 3, false)]
-        case .bearPut: [(.put, 1, 0, false), (.put, -1, -3, false)]
-        case .bullPut: [(.put, -1, -1, false), (.put, 1, -4, false)]
-        case .bearCall: [(.call, -1, 1, false), (.call, 1, 4, false)]
-        case .straddle: [(.call, 1, 0, false), (.put, 1, 0, false)]
-        case .strangle: [(.call, 1, 2, false), (.put, 1, -2, false)]
-        case .shortStraddle: [(.call, -1, 0, false), (.put, -1, 0, false)]
-        case .shortStrangle: [(.call, -1, 2, false), (.put, -1, -2, false)]
-        case .ironCondor: [(.put, 1, -5, false), (.put, -1, -2, false), (.call, -1, 2, false), (.call, 1, 5, false)]
-        case .ironButterfly: [(.put, 1, -3, false), (.put, -1, 0, false), (.call, -1, 0, false), (.call, 1, 3, false)]
-        case .butterfly: [(.call, 1, -2, false), (.call, -2, 0, false), (.call, 1, 2, false)]
-        case .calendar: [(.call, -1, 0, false), (.call, 1, 0, true)]
-        case .collar: [(.underlying, 100, 0, false), (.put, 1, -2, false), (.call, -1, 2, false)]
+        case .longCall, .shortPut, .coveredCall, .bullCall, .bullPut, .syntheticLong, .riskReversal, .callBackspread, .strap, .jadeLizard: "arrow.up.right"
+        case .longPut, .shortCall, .bearPut, .bearCall, .syntheticShort, .putBackspread, .strip: "arrow.down.right"
+        case .straddle, .strangle, .reverseIronCondor: "arrow.up.and.down"
+        case .shortStraddle, .shortStrangle, .ironCondor, .ironButterfly, .butterfly, .putButterfly, .brokenWing, .condor, .callRatio, .putRatio: "arrow.left.and.right"
+        case .protectivePut, .collar: "shield"
+        case .calendar, .putCalendar, .diagonal: "calendar"
         }
     }
 
+    /// One line: what it is for.
+    var blurb: String {
+        switch self {
+        case .longCall: "Bullish; risk limited to the premium"
+        case .longPut: "Bearish; risk limited to the premium"
+        case .shortCall: "Bearish to flat; collects premium, unlimited risk"
+        case .shortPut: "Bullish to flat; collects premium, may buy the shares"
+        case .coveredCall: "Own the shares, sell an out-of-the-money call for income"
+        case .protectivePut: "Own the shares, buy a put as insurance"
+        case .collar: "Shares with a bought put paid for by a sold call"
+        case .bullCall: "Moderately bullish debit spread"
+        case .bearPut: "Moderately bearish debit spread"
+        case .bullPut: "Bullish credit spread below the price"
+        case .bearCall: "Bearish credit spread above the price"
+        case .straddle: "A big move either way; buys both at the money"
+        case .strangle: "A big move either way, cheaper than a straddle"
+        case .shortStraddle: "Price stays put; collects the most premium"
+        case .shortStrangle: "Price stays in a range; wider than a short straddle"
+        case .strip: "A big move, more likely down (2 puts, 1 call)"
+        case .strap: "A big move, more likely up (2 calls, 1 put)"
+        case .ironCondor: "Range-bound credit with limited risk"
+        case .reverseIronCondor: "A move out of the range, limited risk"
+        case .ironButterfly: "Pinned near the price, credit with limited risk"
+        case .butterfly: "Pinned near the middle strike, cheap debit"
+        case .putButterfly: "Same as a call butterfly, with puts"
+        case .brokenWing: "Butterfly with a wider upper wing: little or no risk below"
+        case .condor: "Range-bound debit spread with calls"
+        case .callRatio: "Mildly bullish; sells two calls for each one bought"
+        case .putRatio: "Mildly bearish; sells two puts for each one bought"
+        case .callBackspread: "Strongly bullish; buys two calls for each one sold"
+        case .putBackspread: "Strongly bearish; buys two puts for each one sold"
+        case .syntheticLong: "Acts like owning shares"
+        case .syntheticShort: "Acts like shorting shares"
+        case .riskReversal: "Bullish: sells a put to buy a call"
+        case .jadeLizard: "Short put plus a bear call spread; no risk above"
+        case .calendar: "Price stays near the strike; sells near, buys later"
+        case .putCalendar: "Same as a call calendar, with puts"
+        case .diagonal: "Calendar with a higher short strike: mildly bullish"
+        }
+    }
+
+    /// Legs: kind, quantity, strike offset in strike steps from the money, use a later expiry, and the target delta
+    /// (absolute) used to pick the strike instead of the offset when the chain has greeks and width is 1.
+    var legs: [(LegKind, Int, Int, Bool, Double?)] {
+        switch self {
+        case .longCall: [(.call, 1, 0, false, nil)]
+        case .longPut: [(.put, 1, 0, false, nil)]
+        case .shortCall: [(.call, -1, 2, false, 0.30)]
+        case .shortPut: [(.put, -1, -2, false, 0.30)]
+        case .coveredCall: [(.underlying, 100, 0, false, nil), (.call, -1, 2, false, 0.30)]
+        case .protectivePut: [(.underlying, 100, 0, false, nil), (.put, 1, -2, false, 0.30)]
+        case .collar: [(.underlying, 100, 0, false, nil), (.put, 1, -2, false, 0.25), (.call, -1, 2, false, 0.25)]
+        case .bullCall: [(.call, 1, 0, false, nil), (.call, -1, 3, false, 0.30)]
+        case .bearPut: [(.put, 1, 0, false, nil), (.put, -1, -3, false, 0.30)]
+        case .bullPut: [(.put, -1, -1, false, 0.30), (.put, 1, -4, false, 0.15)]
+        case .bearCall: [(.call, -1, 1, false, 0.30), (.call, 1, 4, false, 0.15)]
+        case .straddle: [(.call, 1, 0, false, nil), (.put, 1, 0, false, nil)]
+        case .strangle: [(.call, 1, 2, false, 0.25), (.put, 1, -2, false, 0.25)]
+        case .shortStraddle: [(.call, -1, 0, false, nil), (.put, -1, 0, false, nil)]
+        case .shortStrangle: [(.call, -1, 2, false, 0.20), (.put, -1, -2, false, 0.20)]
+        case .strip: [(.call, 1, 0, false, nil), (.put, 2, 0, false, nil)]
+        case .strap: [(.call, 2, 0, false, nil), (.put, 1, 0, false, nil)]
+        case .ironCondor: [(.put, 1, -5, false, 0.10), (.put, -1, -2, false, 0.20), (.call, -1, 2, false, 0.20), (.call, 1, 5, false, 0.10)]
+        case .reverseIronCondor: [(.put, -1, -5, false, 0.10), (.put, 1, -2, false, 0.25), (.call, 1, 2, false, 0.25), (.call, -1, 5, false, 0.10)]
+        case .ironButterfly: [(.put, 1, -3, false, 0.20), (.put, -1, 0, false, nil), (.call, -1, 0, false, nil), (.call, 1, 3, false, 0.20)]
+        case .butterfly: [(.call, 1, -2, false, nil), (.call, -2, 0, false, nil), (.call, 1, 2, false, nil)]
+        case .putButterfly: [(.put, 1, 2, false, nil), (.put, -2, 0, false, nil), (.put, 1, -2, false, nil)]
+        case .brokenWing: [(.call, 1, -2, false, nil), (.call, -2, 0, false, nil), (.call, 1, 4, false, nil)]
+        case .condor: [(.call, 1, -3, false, nil), (.call, -1, -1, false, nil), (.call, -1, 1, false, nil), (.call, 1, 3, false, nil)]
+        case .callRatio: [(.call, 1, 0, false, nil), (.call, -2, 3, false, 0.25)]
+        case .putRatio: [(.put, 1, 0, false, nil), (.put, -2, -3, false, 0.25)]
+        case .callBackspread: [(.call, -1, 0, false, nil), (.call, 2, 3, false, 0.25)]
+        case .putBackspread: [(.put, -1, 0, false, nil), (.put, 2, -3, false, 0.25)]
+        case .syntheticLong: [(.call, 1, 0, false, nil), (.put, -1, 0, false, nil)]
+        case .syntheticShort: [(.call, -1, 0, false, nil), (.put, 1, 0, false, nil)]
+        case .riskReversal: [(.put, -1, -2, false, 0.25), (.call, 1, 2, false, 0.25)]
+        case .jadeLizard: [(.put, -1, -2, false, 0.30), (.call, -1, 2, false, 0.30), (.call, 1, 4, false, 0.15)]
+        case .calendar: [(.call, -1, 0, false, nil), (.call, 1, 0, true, nil)]
+        case .putCalendar: [(.put, -1, 0, false, nil), (.put, 1, 0, true, nil)]
+        case .diagonal: [(.call, -1, 2, false, 0.30), (.call, 1, 0, true, nil)]
+        }
+    }
+    /// Without the target deltas (older callers).
+    var shape: [(LegKind, Int, Int, Bool)] { legs.map { ($0.0, $0.1, $0.2, $0.3) } }
+
     static func named(_ s: String) -> StrategyPreset? {
-        let k = s.lowercased().replacingOccurrences(of: "_", with: " ")
-        return allCases.first { $0.rawValue.lowercased() == k || $0.rawValue.lowercased().hasPrefix(k) }
+        let k = s.lowercased().replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")
+        func norm(_ x: String) -> String { x.lowercased().replacingOccurrences(of: "-", with: " ") }
+        return allCases.first { norm($0.rawValue) == k } ?? allCases.first { norm($0.rawValue).hasPrefix(k) }
+            ?? allCases.first { norm($0.rawValue).replacingOccurrences(of: "long ", with: "") == k }
     }
 }
 
@@ -546,6 +649,10 @@ final class OptionsState {
     var strikeCount: Int {
         get { _ = colsVersion; return (LocalPrefs.shared.object(forKey: "options.strikes") as? Int) ?? Defaults.optionStrikes }
         set { LocalPrefs.shared.set(newValue, forKey: "options.strikes"); colsVersion += 1 }
+    }
+    var allStrikes: Bool {
+        get { _ = colsVersion; return (LocalPrefs.shared.object(forKey: "options.allStrikes") as? Bool) ?? Defaults.optionAllStrikes }
+        set { LocalPrefs.shared.set(newValue, forKey: "options.allStrikes"); colsVersion += 1 }
     }
     private var colsVersion = 0
     var evaluationDate: Date { Date().addingTimeInterval(daysForward * 86400) }
@@ -666,9 +773,18 @@ extension Store {
         let firstExpiry = o.chain?.expiry ?? Date().addingTimeInterval(30 * 86400)
         var nextChain: OptionChain?
         if let ne = nextExpiry { nextChain = try? await OptionsProvider.shared.chain(sym, expiry: ne, rate: s.rate) }
-        for (kind, q, off, later) in p.shape {
-            let k = strikes[min(max(atmIdx + off * width, 0), strikes.count - 1)]
-            let mult = kind == .underlying ? q * Int(o.strategy.multiplier) / 100 : q
+        for (kind, q, off, later, target) in p.legs {
+            var k = strikes[min(max(atmIdx + off * width, 0), strikes.count - 1)]
+            // Pick by delta when the chain has greeks (e.g. the 20-delta short strikes of a strangle), on the side
+            // the offset points to, keeping the leg off the money.
+            if width == 1, let target, let c = o.chain, let r = kind.right {
+                let side = (r == .call ? c.calls : c.puts).filter { off > 0 ? $0.strike > o.spot : $0.strike < o.spot }
+                if let best = side.filter({ $0.greeks != nil && ($0.bid ?? 0) + ($0.ask ?? 0) > 0 })
+                    .min(by: { abs(abs($0.greeks!.delta) - target) < abs(abs($1.greeks!.delta) - target) }) {
+                    k = best.strike
+                }
+            }
+            let mult = kind == .underlying ? q * Int(max(o.strategy.multiplier, 1)) / 100 : q
             if kind == .underlying { addTheoreticalLeg(.underlying, quantity: mult, strike: o.spot, expiry: firstExpiry); continue }
             if later, let nc = nextChain, let c = nc.contract(kind.right!, k) {
                 let px = (q > 0 ? c.ask : c.bid).flatMap { $0 > 0 ? $0 : nil } ?? c.mid ?? 0

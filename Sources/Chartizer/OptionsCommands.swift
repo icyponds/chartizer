@@ -94,9 +94,10 @@ enum OptionsCommands {
         })
         c.append(AppCommand(name: "get_option_chain", summary: "Option chain for one expiry: per strike, call and put bid/ask/last/volume/open interest, implied volatility and greeks (computed from the mid).",
                             params: [.opt("symbol", .string, "Symbol"), .opt("expiry", .string, "YYYY-MM-DD (default: nearest)"),
-                                     .opt("strikes", .integer, "Strikes on each side of the money (default 10)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+                                     .opt("strikes", .integer, "Strikes on each side of the money (default 10)"),
+                                     .opt("all_strikes", .boolean, "Every listed strike")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
             let ch = try await ensureChain(s, a)
-            let n = a.int("strikes") ?? 10
+            let n = a.bool("all_strikes") == true ? ch.strikes.count : (a.int("strikes") ?? 10)
             let ks = ch.strikes, atm = ch.atmStrike ?? ch.underlying
             let i = ks.firstIndex(of: atm) ?? 0
             let shown = Array(ks[max(i - n, 0)..<min(i + n + 1, ks.count)])
@@ -188,6 +189,43 @@ enum OptionsCommands {
                 s.options.columns = cols
             }
             return s.options.columns.map(\.rawValue)
+        })
+        c.append(AppCommand(name: "set_option_strikes", summary: "How many strikes the options chain shows: count on each side of the money, or all (every listed strike). Saved on this Mac. reset: ±15.",
+                            params: [.opt("count", .integer, "Strikes each side, 3–60"), .opt("all", .boolean, "Show every listed strike"),
+                                     .opt("reset", .boolean, "Back to the default (±15, not all)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let o = s.options
+            if a.bool("reset") == true { o.strikeCount = Defaults.optionStrikes; o.allStrikes = Defaults.optionAllStrikes }
+            if let n = a.int("count") { o.strikeCount = min(max(n, 3), 60); if a.bool("all") == nil { o.allStrikes = false } }
+            if let v = a.bool("all") { o.allStrikes = v }
+            return ["count": o.strikeCount, "all": o.allStrikes]
+        })
+        c.append(AppCommand(name: "list_strategy_presets", summary: "Ready-made option strategies by group, with what each is for and its legs (offsets in strike steps from the money; target delta when strikes are picked by delta).",
+                            params: [], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+            StrategyPreset.groups.map { g, items in
+                ["group": g, "presets": items.map { p in
+                    ["name": p.rawValue, "description": p.blurb,
+                     "legs": p.legs.map { l in
+                         var d: [String: Any] = ["type": l.0 == .underlying ? "shares" : (l.0 == .call ? "call" : "put"), "quantity": l.1, "strike_offset": l.2]
+                         if l.3 { d["later_expiry"] = true }
+                         if let t = l.4 { d["target_delta"] = t }
+                         return d
+                     }] as [String: Any]
+                }] as [String: Any]
+            }
+        })
+        c.append(AppCommand(name: "apply_preset", summary: "Build a ready-made strategy (see list_strategy_presets) around the money of the chart's symbol, or symbol. Same as build_strategy with preset.",
+                            params: [.req("preset", .string, "Preset name, e.g. 'Iron condor', 'Jade lizard'"), .opt("symbol", .string, "Symbol"),
+                                     .opt("expiry", .string, "YYYY-MM-DD (default: nearest)"), .opt("width", .integer, "Strike steps between legs; above 1 skips delta picking"),
+                                     .opt("open", .boolean, "Show the Options panel (default true)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let p = try a.string("preset")
+            guard let preset = StrategyPreset.named(p) else { throw ControlError("Unknown preset \(p). See list_strategy_presets.") }
+            let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
+            await s.loadOptionChain(symbol: sym)
+            if let e = a.optString("expiry") { await s.loadOptionChain(symbol: sym, expiry: try expiry(e, in: s.options.chain)) }
+            guard s.options.spot > 0 else { throw ControlError(s.options.error ?? "No price for \(sym)") }
+            await s.applyPreset(preset, width: max(a.int("width") ?? 1, 1))
+            if a.bool("open") ?? true { s.panelRequest = PanelRequest(name: "options") }
+            return analysisInfo(s)
         })
         c.append(AppCommand(name: "set_payoff_range", summary: "Zoom the payoff chart: the price range shown (min/max) and optionally the P&L range (pnl_min/pnl_max; left out, it fits the curves). Saved with the strategy. reset: back to the default fit.",
                             params: [.opt("min", .number, "Lowest price shown"), .opt("max", .number, "Highest price shown"),

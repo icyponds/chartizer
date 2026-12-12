@@ -16,9 +16,10 @@ extended-hours stock data, financials and futures curves, all from free data sou
 - Earnings and dividend markers with reported vs. estimate details
 - Financials sheet: overview, earnings, estimates, dividends, income statement
 - Futures curve with historical overlays
-- Options (⌘O): chain with bid/ask/last/volume/open interest, IV and greeks (pick the columns), and a strategy
-  builder: click an ask to buy or a bid to sell, or start from a preset (spreads, straddles, condors, butterflies,
-  calendars…). Payoff at expiry and on any date with an IV change, max profit/loss, breakevens, probability of
+- Options (⌘O): chain with bid/ask/last/volume/open interest, IV and greeks (pick the columns; ±15 strikes or All
+  strikes), and a strategy builder: click an ask to buy or a bid to sell, or start from one of 35 strategies in the
+  Strategies menu (single legs, covered/collar, verticals, straddles/strangles, condors and butterflies, ratios and
+  backspreads, synthetics, jade lizard, calendars and diagonals), with short strikes picked by delta. Payoff at expiry and on any date with an IV change, max profit/loss, breakevens, probability of
   profit, position greeks (delta, gamma, theta, vega, rho). Zoom the payoff chart with scroll or pinch, drag to pan,
   drag an axis to scale it, double-click to reset; the zoom is saved with the strategy. Strategies are saved in strategies.json. Stocks, ETFs and indices from Yahoo, BTC and
   ETH from Deribit; futures have no free chain, so their legs are priced with Black-76 from a volatility you set.
@@ -97,9 +98,9 @@ The agent gets one tool for each feature:
 - **Changing:** symbol, timeframe, chart type and style, scale toggles, indicators and their panes, moving averages,
   compares, drawings, layouts, watchlists and sections, panels, preferences, reset to defaults.
 - **Options:** `get_option_expiries`, `get_option_chain`, `get_greeks` (price/IV/greeks from inputs),
-  `build_strategy` (preset or legs), `add_option_leg`, `remove_option_leg`, `get_payoff`, `save_strategy`,
-  `list_strategies`, `load_strategy`, `delete_strategy`, `set_payoff_range` (payoff chart zoom), `set_option_columns`;
-  `open_panel` with `options`.
+  `build_strategy` (preset or legs), `list_strategy_presets`, `apply_preset`, `add_option_leg`, `remove_option_leg`, `get_payoff`, `save_strategy`,
+  `list_strategies`, `load_strategy`, `delete_strategy`, `set_payoff_range` (payoff chart zoom), `set_option_columns`,
+  `set_option_strikes` (±N or all; `get_option_chain` takes `all_strikes`); `open_panel` with `options`.
 - **Zoom:** `get_zoom`, `set_zoom` (bars across a chart, saved per chart and timeframe).
 - **Charts and windows:** grid layout, active chart, per-chart symbol and timeframe, shared timeframe, sync options,
   windows (open, close, list), watchlist panel.
@@ -107,7 +108,7 @@ The agent gets one tool for each feature:
 Every change shows a "Changed by AI agent" note in the window with an Undo button. The agent also has an `undo` tool.
 The tool list comes from the app (`Sources/Chartizer/Control.swift`), so new features only need a command there.
 
-Every tool (76): `add_compare`, `add_drawing`, `add_indicator`, `add_option_leg`, `add_section`, `build_strategy`, `clear_pane_interval`, `close_window`, `collapse_section`, `create_watchlist`, `delete_layout`, `delete_strategy`, `delete_watchlist`, `describe_symbol`, `get_bars`, `get_events`, `get_financials`, `get_futures_curve`, `get_greeks`, `get_option_chain`, `get_option_expiries`, `get_payoff`, `get_quotes`, `get_state`, `get_zoom`, `list_chart_types`, `list_drawings`, `list_indicator_types`, `list_layouts`, `list_strategies`, `list_watchlists`, `list_windows`, `load_layout`, `load_strategy`, `move_indicator_pane`, `move_watchlist`, `new_window`, `open_panel`, `remove_compare`, `remove_drawing`, `remove_indicator`, `remove_option_leg`, `remove_section`, `rename_layout`, `rename_section`, `rename_watchlist`, `reset_to_defaults`, `save_layout`, `save_strategy`, `screenshot`, `search`, `select_chart`, `select_watchlist`, `set_chart_style`, `set_chart_sync`, `set_chart_type`, `set_grid`, `set_moving_averages`, `set_option_columns`, `set_pane_interval`, `set_pane_symbol`, `set_payoff_range`, `set_preferences`, `set_shared_timeframe`, `set_symbol`, `set_timeframe`, `set_toggles`, `set_visibility`, `set_zoom`, `show_event_card`, `show_watchlist`, `undo`, `update_indicator`, `watchlist_add`, `watchlist_move_symbol`, `watchlist_remove`.
+Every tool (79): `add_compare`, `add_drawing`, `add_indicator`, `add_option_leg`, `add_section`, `apply_preset`, `build_strategy`, `clear_pane_interval`, `close_window`, `collapse_section`, `create_watchlist`, `delete_layout`, `delete_strategy`, `delete_watchlist`, `describe_symbol`, `get_bars`, `get_events`, `get_financials`, `get_futures_curve`, `get_greeks`, `get_option_chain`, `get_option_expiries`, `get_payoff`, `get_quotes`, `get_state`, `get_zoom`, `list_chart_types`, `list_drawings`, `list_indicator_types`, `list_layouts`, `list_strategies`, `list_strategy_presets`, `list_watchlists`, `list_windows`, `load_layout`, `load_strategy`, `move_indicator_pane`, `move_watchlist`, `new_window`, `open_panel`, `remove_compare`, `remove_drawing`, `remove_indicator`, `remove_option_leg`, `remove_section`, `rename_layout`, `rename_section`, `rename_watchlist`, `reset_to_defaults`, `save_layout`, `save_strategy`, `screenshot`, `search`, `select_chart`, `select_watchlist`, `set_chart_style`, `set_chart_sync`, `set_chart_type`, `set_grid`, `set_moving_averages`, `set_option_columns`, `set_option_strikes`, `set_pane_interval`, `set_pane_symbol`, `set_payoff_range`, `set_preferences`, `set_shared_timeframe`, `set_symbol`, `set_timeframe`, `set_toggles`, `set_visibility`, `set_zoom`, `show_event_card`, `show_watchlist`, `undo`, `update_indicator`, `watchlist_add`, `watchlist_move_symbol`, `watchlist_remove`.
 
 ## Settings and development notes
 

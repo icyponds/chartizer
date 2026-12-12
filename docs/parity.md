@@ -30,9 +30,9 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Forward earnings estimates | ✗ | Mac missing too (queued) |
 | Futures curve and structure label | ✓ | |
 | Options: chain, greeks, Columns | ✓ | Greeks toggle on phone |
-| Options: presets, legs, payoff, saved strategies | ✓ | |
+| Options: 35 grouped strategies (delta-picked strikes), legs, payoff, saved strategies | ✓ | Shared view |
 | Options: payoff zoom | ✓ | Pinch, drag, double-tap |
-| Options: all strikes | ✗ | Queued on both |
+| Options: all strikes | ✓ | "All" toggle |
 | Search: results, add to watchlist, instant local results | ✓ | Type-anywhere is Mac-only (no hardware keyboard needed on iOS) |
 | Search: exchange column, flags, spot/perp tags | ◐ | Exchange shown; tags queued |
 | Crypto feed picker (venue, spot, perp) | ✗ | Queued on both |

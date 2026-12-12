@@ -32,6 +32,8 @@ enum Defaults {
     /// of the money, and the chain's columns (each side; puts mirror calls).
     static let optionRate = 0.04
     static let optionStrikes = 15
+    /// The chain shows every listed strike instead of ± optionStrikes around the money.
+    static let optionAllStrikes = false
     /// Chain columns on a phone, each side.
     static let optionColumnsPhone: [OptionColumn] = [.delta, .bid, .ask]
     /// The phone's "Greeks" view of the chain, each side.

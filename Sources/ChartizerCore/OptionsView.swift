@@ -126,7 +126,10 @@ struct OptionChainView: View {
             }
             Divider().frame(height: 22)
             Stepper("±\(o.strikeCount) strikes", value: Binding(get: { o.strikeCount }, set: { o.strikeCount = min(max($0, 3), 60) }), in: 3...60)
-                .font(.caption).fixedSize()
+                .font(.caption).fixedSize().disabled(o.allStrikes).opacity(o.allStrikes ? 0.5 : 1)
+            Toggle(Platform.isPhone ? "All" : "All strikes", isOn: Binding(get: { o.allStrikes }, set: { o.allStrikes = $0 }))
+                .toggleStyle(.button).font(.caption).fixedSize()
+                .help("Show every listed strike (the table opens at the money)")
             if Platform.isPhone {
                 Toggle("Greeks", isOn: Binding(get: { o.phoneGreeks }, set: { o.phoneGreeks = $0 }))
                     .toggleStyle(.button).font(.caption).fixedSize()
@@ -153,7 +156,7 @@ struct OptionChainView: View {
                 .checkboxStyle()
             }
             Divider()
-            Button("Reset to defaults") { o.columns = OptionsState.defaultColumns; o.strikeCount = Defaults.optionStrikes }
+            Button("Reset to defaults") { o.columns = OptionsState.defaultColumns; o.strikeCount = Defaults.optionStrikes; o.allStrikes = Defaults.optionAllStrikes }
         }
         .padding(12)
     }
@@ -163,7 +166,7 @@ struct OptionChainView: View {
         let ks = c.strikes
         let atm = c.atmStrike ?? c.underlying
         let i = ks.firstIndex(of: atm) ?? 0
-        let shown = Array(ks[max(i - o.strikeCount, 0)..<min(i + o.strikeCount + 1, ks.count)])
+        let shown = o.allStrikes ? ks : Array(ks[max(i - o.strikeCount, 0)..<min(i + o.strikeCount + 1, ks.count)])
         let firstAbove = shown.firstIndex { $0 >= c.underlying }
         return ScrollView(.horizontal) { VStack(spacing: 0) {
             // Header: CALLS | strike | PUTS
@@ -192,6 +195,7 @@ struct OptionChainView: View {
                 }
                 .onAppear { proxy.scrollTo(atm, anchor: .center) }
                 .onChange(of: c.expiry) { _, _ in proxy.scrollTo(atm, anchor: .center) }
+                .onChange(of: o.allStrikes) { _, _ in DispatchQueue.main.async { proxy.scrollTo(atm, anchor: .center) } }
             }
         }
         .frame(minWidth: sideW(cols) * 2 + strikeW) }
@@ -284,10 +288,18 @@ struct StrategyBuilderView: View {
                 HStack {
                     Text(o.strategy.legs.isEmpty ? "Strategy" : o.strategy.name).font(.headline)
                     Spacer()
-                    Menu("Presets") {
-                        ForEach(StrategyPreset.allCases) { p in Button(p.rawValue) { Task { await store.applyPreset(p) } } }
-                    }
-                    .fixedSize()
+                    Menu {
+                        ForEach(StrategyPreset.groups, id: \.0) { title, items in
+                            Section(title) {
+                                ForEach(items) { p in
+                                    Button { Task { await store.applyPreset(p) } } label: {
+                                        Label { Text(p.rawValue); Text(p.blurb) } icon: { Image(systemName: p.icon) }
+                                    }
+                                }
+                            }
+                        }
+                    } label: { Label("Strategies", systemImage: "square.stack.3d.up") }
+                    .fixedSize().help("Ready-made strategies around the money; short strikes picked by delta")
                     Menu("Saved") {
                         if o.saved.isEmpty { Text("No saved strategies") }
                         ForEach(o.saved) { st in
