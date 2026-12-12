@@ -138,9 +138,7 @@ struct LayoutMenu: View {
         let builtIn = cur.id == ChartLayout.defaultID
         Menu {
             ForEach(store.allLayouts) { l in
-                Button { store.applyLayout(l) } label: {
-                    if l.id == cur.id { Label(l.name, systemImage: "checkmark") } else { Text(l.name) }
-                }
+                MenuChoice(l.name, selected: l.id == cur.id) { store.applyLayout(l) }
             }
             Divider()
             Button("Save layout") { builtIn ? (nameEdit = NameEdit(rename: nil, name: "")) : store.saveCurrentLayout() }

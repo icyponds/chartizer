@@ -237,3 +237,20 @@ private struct TooltipArea: NSViewRepresentable {
     func updateNSView(_ v: V, context: Context) { if v.toolTip != text { v.toolTip = text } }
 }
 #endif
+
+/// A menu item for one of several choices. It is a Toggle, so the system draws its own checkmark beside the current
+/// choice on the Mac and iOS alike (a Label with a "checkmark" icon doesn't show in Mac menus).
+struct MenuChoice: View {
+    let title: String
+    var icon: String?
+    let selected: Bool
+    let action: () -> Void
+    init(_ title: String, icon: String? = nil, selected: Bool, action: @escaping () -> Void) {
+        self.title = title; self.icon = icon; self.selected = selected; self.action = action
+    }
+    var body: some View {
+        Toggle(isOn: Binding(get: { selected }, set: { _ in action() })) {
+            if let icon { Label(title, systemImage: icon) } else { Text(title) }
+        }
+    }
+}

@@ -23,10 +23,7 @@ struct CryptoFeedItems: View {
         let _ = store.cryptoFeedVersion
         let current = CryptoDirectory.shared.feed(for: symbol)
         let def = CryptoDirectory.shared.resolve(symbol, override: false)
-        Button { store.setCryptoFeed(nil, for: symbol) } label: {
-            let t = "Default: \(def?.label ?? "first exchange that lists it"), longest history"
-            if current == nil { Label(t, systemImage: "checkmark") } else { Text(t) }
-        }
+        MenuChoice("Default: \(def?.label ?? "first exchange that lists it"), longest history", selected: current == nil) { store.setCryptoFeed(nil, for: symbol) }
         let feeds = CryptoDirectory.shared.feeds(for: symbol)
         let spot = feeds.filter { !$0.perp }, perp = feeds.filter(\.perp)
         if !spot.isEmpty {
@@ -38,10 +35,7 @@ struct CryptoFeedItems: View {
     }
 
     private func item(_ p: CryptoPair, _ current: String?) -> some View {
-        Button { store.setCryptoFeed(p.symbol, for: symbol) } label: {
-            let t = p.label
-            if current == p.symbol { Label(t, systemImage: "checkmark") } else { Text(t) }
-        }
+        MenuChoice(p.label, selected: current == p.symbol) { store.setCryptoFeed(p.symbol, for: symbol) }
     }
 }
 

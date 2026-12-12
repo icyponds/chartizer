@@ -200,7 +200,7 @@ struct ToolRail: View {
             ForEach(DrawingTool.favorites) { t in toolButton(t, icon: t.icon, help: t.rawValue) }
             Menu {
                 ForEach(DrawingTool.allCases.filter { !DrawingTool.favorites.contains($0) }) { t in
-                    Button(t.rawValue) { store.activeTool = t }
+                    MenuChoice(t.rawValue, icon: t.icon, selected: store.activeTool == t) { store.activeTool = store.activeTool == t ? nil : t }
                 }
             } label: { Image(systemName: "ellipsis") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 28).help("More drawing tools")
@@ -305,9 +305,7 @@ struct WatchlistView: View {
                         Button("Add section…") { sectionEdit = SectionEdit(old: nil) }
                     Divider()
                     ForEach(store.watchlists) { w in
-                        Button { store.selectedListID = w.id } label: {
-                            if w.id == store.currentList?.id { Label(w.name, systemImage: "checkmark") } else { Text(w.name) }
-                        }
+                        MenuChoice(w.name, selected: w.id == store.currentList?.id) { store.selectedListID = w.id }
                     }
                     Divider()
                     Button("New watchlist…") { listNameEdit = ListNameEdit(list: nil, name: "") }
@@ -1022,7 +1020,8 @@ struct DetailView: View {
         Menu {
             Menu("Charts in this window") {
                 ForEach(GridPreset.presets.flatMap(\.1).prefix(14), id: \.self) { p in
-                    Button(p.count == 1 ? "1 chart" : "\(p.name)  (\(p.count) charts)") { store.setPreset(p, window: windowID) }
+                    MenuChoice(p.count == 1 ? "1 chart" : "\(p.name)  (\(p.count) charts)",
+                               selected: store.chartWindows.first { $0.id == windowID }?.preset == p) { store.setPreset(p, window: windowID) }
                 }
             }
             Button(store.chartWindows.first { $0.id == windowID }?.showWatchlist ?? true ? "Hide watchlist" : "Show watchlist") {

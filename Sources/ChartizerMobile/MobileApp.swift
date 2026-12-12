@@ -195,9 +195,7 @@ struct WatchlistsTab: View {
     private var listPicker: some View {
         Menu {
             ForEach(store.watchlists) { l in
-                Button { store.selectedListID = l.id } label: {
-                    if l.id == store.currentList?.id { Label(l.name, systemImage: "checkmark") } else { Text(l.name) }
-                }
+                MenuChoice(l.name, selected: l.id == store.currentList?.id) { store.selectedListID = l.id }
             }
         } label: {
             HStack(spacing: 4) {
@@ -405,9 +403,7 @@ struct ChartTab: View {
                                                ("4 (2 × 2)", .init(groups: [2, 2]))] + (pad ? [("2 side by side", .init(groups: [2])), ("6 (3 × 2)", .init(groups: [2, 2, 2]))] : [])
         return Menu {
             ForEach(options, id: \.0) { name, p in
-                Button { store.setPreset(p, window: Store.mainWindowID) } label: {
-                    if st?.preset == p { Label(name, systemImage: "checkmark") } else { Text(name) }
-                }
+                MenuChoice(name, selected: st?.preset == p) { store.setPreset(p, window: Store.mainWindowID) }
             }
             if n > 1, let st {
                 Divider()
@@ -426,9 +422,7 @@ struct ChartTab: View {
         let builtIn = cur.id == ChartLayout.defaultID
         return Menu {
             ForEach(store.allLayouts) { l in
-                Button { store.applyLayout(l) } label: {
-                    if l.id == cur.id { Label(l.name, systemImage: "checkmark") } else { Text(l.name) }
-                }
+                MenuChoice(l.name, selected: l.id == cur.id) { store.applyLayout(l) }
             }
             Divider()
             Button { if builtIn { askName(nil, "") } else { store.saveCurrentLayout() } } label: { Label("Save layout", systemImage: "square.and.arrow.down") }
@@ -468,9 +462,7 @@ struct ChartTab: View {
                         ForEach(Interval.groups, id: \.0) { title, items in
                             Section(title) {
                                 ForEach(items) { iv in
-                                    Button { store.interval = iv } label: {
-                                        if store.interval == iv { Label(iv.longName, systemImage: "checkmark") } else { Text(iv.longName) }
-                                    }
+                                    MenuChoice(iv.longName, selected: store.interval == iv) { store.interval = iv }
                                 }
                             }
                         }

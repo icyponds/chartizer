@@ -95,9 +95,7 @@ struct ChartTypeMenu: View {
         HStack(spacing: 2) {
             Menu {
                 ForEach(ChartType.allCases) { t in
-                    Button { store.chartStyle.type = t } label: {
-                        if store.chartStyle.type == t { Label(t.rawValue, systemImage: "checkmark") } else { Text(t.rawValue) }
-                    }
+                    MenuChoice(t.rawValue, icon: t.icon, selected: store.chartStyle.type == t) { store.chartStyle.type = t }
                 }
                 Divider()
                 Button("Style settings…") { showStyle = true }
