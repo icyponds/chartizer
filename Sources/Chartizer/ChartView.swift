@@ -38,6 +38,7 @@ struct ChartOptions: Equatable {
 /// Values the AppKit scroll monitor reads; it outlives any single view value.
 private final class ChartRef {
     var plotWidth: CGFloat = 1
+    var plot: CGRect = .zero
     var locked = false
     var lastRange: (lo: Double, hi: Double)?   // most recent auto-fitted price range
     var lastTag: (rect: CGRect, text: String)?  // where the last-price label was drawn, for the tick flash
@@ -131,7 +132,9 @@ struct ChartView: View {
         let date: Date
         let amount: Double?
         let anchor: CGPoint
+        var color: Color = .gray
     }
+    @StateVar private var cardSize = CGSize(width: 294, height: 160)
 
     private let axisWidth: CGFloat = 76
     private let timeAxisHeight: CGFloat = 24
@@ -141,21 +144,13 @@ struct ChartView: View {
             let paneHs = paneHeights(geo.size.height - timeAxisHeight)
             let plot = CGRect(x: 0, y: 0, width: max(geo.size.width - axisWidth, 10),
                               height: max(geo.size.height - timeAxisHeight - paneHs.reduce(0, +), 10))
-            let _ = { ref.plotWidth = plot.width; ref.locked = options.locked }()
+            let _ = { ref.plotWidth = plot.width; ref.plot = plot; ref.locked = options.locked }()
             ZStack(alignment: .topLeading) {
                 Canvas(rendersAsynchronously: false) { ctx, _ in draw(ctx, plot: plot, panes: paneHs) }
                 legend(plot: plot).padding(8)
                 paneLegends(plot: plot, panes: paneHs)
                 paneDividers(plot: plot, panes: paneHs, width: geo.size.width)
-                if let p = eventPopover {
-                    Color.clear.frame(width: 16, height: 16)
-                        .position(p.anchor)
-                        .popover(isPresented: Binding(get: { eventPopover != nil }, set: { if !$0 { eventPopover = nil } }),
-                                 arrowEdge: .top) {
-                            EventDetailView(kind: p.kind, date: p.date, symbol: symbol, amount: p.amount)
-                                .onKeyPress(.escape) { eventPopover = nil; return .handled }
-                        }
-                }
+                if let p = eventPopover { eventCard(p, plot: plot) }
             }
             .background(paper)
             .environment(\.colorScheme, .light)
@@ -173,7 +168,7 @@ struct ChartView: View {
                 }
             }
             .gesture(DragGesture(minimumDistance: 3)
-                .onChanged { g in drag(g, plot: plot) }
+                .onChanged { g in eventPopover = nil; drag(g, plot: plot) }
                 .onEnded { _ in dragStart = nil; dragHandle = nil })
             .simultaneousGesture(MagnifyGesture()
                 .onChanged { g in
@@ -187,7 +182,7 @@ struct ChartView: View {
             .focusable()
             .focusEffectDisabled()
             .onDeleteCommand { if let s = selected { onDeleteDrawing(s); selected = nil } }
-            .onKeyPress(.escape) { pending = []; selected = nil; onToolFinished(); return .handled }
+            .onKeyPress(.escape) { eventPopover = nil; pending = []; selected = nil; onToolFinished(); return .handled }
             .contextMenu {
                 if let s = selected { Button("Delete drawing") { onDeleteDrawing(s); selected = nil } }
                 Button("Reset chart view") { resetView() }
@@ -198,6 +193,21 @@ struct ChartView: View {
         .onChange(of: visibleCount) { _, _ in reportView() }
         .onChange(of: rightOffset) { _, _ in reportView() }
         .onChange(of: syncView) { _, v in applyView(v) }
+        // Event cards opened or closed by an AI agent (show_event_card), on the live chart.
+        .onChange(of: store.eventCardRequest) { _, r in
+            guard paneEditable, let r else { return }
+            if r.hide { eventPopover = nil; return }
+            guard let f = frame(ref.plot) else { return }
+            let cal = Calendar(identifier: .gregorian)
+            eventPopover = markerSpots(f, ref.plot).filter { r.kind == nil || $0.kind == r.kind }
+                .min { abs($0.date.timeIntervalSince(r.date)) < abs($1.date.timeIntervalSince(r.date)) }
+                .flatMap { abs($0.date.timeIntervalSince(r.date)) < 4 * 86400 || cal.isDate($0.date, inSameDayAs: r.date) ? $0 : nil }
+            if eventPopover == nil { store.eventCardShown = "not found on screen" }
+        }
+        .onChange(of: eventPopover) { _, p in
+            guard paneEditable else { return }
+            store.eventCardShown = p.map { "\($0.kind == .dividend ? "dividend" : $0.kind == .upcoming ? "next earnings" : "earnings") \($0.date.formatted(.iso8601.year().month().day()))" }
+        }
         .onDisappear {
             if let m = scrollMonitor { NSEvent.removeMonitor(m); scrollMonitor = nil }
             if pointer { NSCursor.pop(); pointer = false }
@@ -330,9 +340,11 @@ struct ChartView: View {
     private func tap(at loc: CGPoint, plot: CGRect) {
         guard plot.contains(loc), let f = frame(plot) else { return }
         if activeTool == nil, let m = marker(at: loc, f, plot) {
-            eventPopover = m
+            // A second click on the same bubble closes its card.
+            eventPopover = eventPopover.map { $0.date == m.date && $0.kind == m.kind } == true ? nil : m
             return
         }
+        if eventPopover != nil { eventPopover = nil; return }   // a click elsewhere closes the card
         if let tool = activeTool, !options.locked {
             pending.append(chartPoint(loc, f))
             guard pending.count >= tool.clicks else { return }
@@ -615,7 +627,9 @@ struct ChartView: View {
             let x = f.x(i)
             cross.move(to: CGPoint(x: x, y: full.minY)); cross.addLine(to: CGPoint(x: x, y: full.maxY))
             ctx.stroke(cross, with: .color(textColor.opacity(0.5)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-            if plot.contains(h) {
+            // No price tag over the volume bars and event bubbles at the bottom of the plot.
+            let bottomZone = showVolume ? plot.height * 0.18 : Self.markerR * 2 + 6
+            if plot.contains(h), h.y < plot.maxY - bottomZone {
                 let pv = f.price(atY: h.y)
                 tag(ctx, options.percent ? pct(f.label(fromV: f.v(pv))) : fmt(pv), y: h.y, x: plot.maxX, color: Color(white: 0.3))
             }
@@ -984,17 +998,48 @@ struct ChartView: View {
             var y = plot.maxY - r - 3
             for e in evs {
                 out.append(EventPop(kind: e.kind == .dividend ? .dividend : .earnings, date: e.time, amount: e.value,
-                                    anchor: CGPoint(x: f.x(i), y: y)))
+                                    anchor: CGPoint(x: f.x(i), y: y), color: eventColor(e)))
                 y -= 2 * r + 2
             }
         }
         if let next = fin?.nextEarnings, let last = bars.last, next > last.time {
             let x = f.x(index(of: next))
             if x > plot.minX, x < plot.maxX {
-                out.append(EventPop(kind: .upcoming, date: next, amount: nil, anchor: CGPoint(x: x, y: plot.maxY - r - 3)))
+                out.append(EventPop(kind: .upcoming, date: next, amount: nil, anchor: CGPoint(x: x, y: plot.maxY - r - 3), color: Color(white: 0.45)))
             }
         }
         return out
+    }
+
+    /// Bubble color: dividends blue; earnings green on a beat, red on a miss, grey without an estimate.
+    private func eventColor(_ e: ChartEvent) -> Color {
+        switch e.kind {
+        case .dividend: return toolBlue
+        case .earnings:
+            if let a = e.value ?? fin?.quarter(reportedOn: e.time)?.eps,
+               let est = e.estimate ?? fin?.quarter(reportedOn: e.time)?.epsEst?.avg {
+                return a >= est ? Color(hex: "#089981") : Color(hex: "#F23645")
+            }
+            return Color(hex: "#787B86")
+        }
+    }
+
+    /// The event's card: above its bubble, outlined in the bubble's color, with a tail pointing at it. It stays
+    /// inside the price plot; near an edge the card shifts and the tail stays on the bubble.
+    @ViewBuilder private func eventCard(_ p: EventPop, plot: CGRect) -> some View {
+        let w = cardSize.width, h = cardSize.height, tail: CGFloat = 7
+        let x = min(max(p.anchor.x - w / 2, plot.minX + 4), max(plot.maxX - w - 4, plot.minX + 4))
+        let y = max(p.anchor.y - Self.markerR - 4 - tail - h, plot.minY + 4)
+        let tailX = min(max(p.anchor.x - x, 14), w - 14)
+        EventDetailView(kind: p.kind, date: p.date, symbol: symbol, amount: p.amount, accent: p.color)
+            .fixedSize()
+            .background(EventCardShape(tailX: tailX, tail: tail).fill(paper).shadow(color: .black.opacity(0.18), radius: 6, y: 2))
+            .overlay(EventCardShape(tailX: tailX, tail: tail).stroke(p.color, lineWidth: 1.5))
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { cardSize = $0 }
+            .contentShape(Rectangle())
+            .onTapGesture {}                    // clicks inside the card don't reach the chart
+            .offset(x: x, y: y)
+            .transition(.opacity)
     }
 
     private func marker(at p: CGPoint, _ f: Frame, _ plot: CGRect) -> EventPop? {
@@ -1019,14 +1064,7 @@ struct ChartView: View {
             for e in evs {
                 let center = CGPoint(x: f.x(i), y: y)
                 let box = CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r)
-                let color: Color = switch e.kind {
-                    case .dividend: toolBlue
-                    case .earnings:
-                        if let a = e.value ?? fin?.quarter(reportedOn: e.time)?.eps,
-                           let est = e.estimate ?? fin?.quarter(reportedOn: e.time)?.epsEst?.avg {
-                            a >= est ? Color(hex: "#089981") : Color(hex: "#F23645")
-                        } else { Color(hex: "#787B86") }
-                }
+                let color = eventColor(e)
                 ctx.fill(Path(ellipseIn: box), with: .color(paper))
                 ctx.stroke(Path(ellipseIn: box), with: .color(color), lineWidth: 1.5)
                 ctx.draw(Text(e.kind == .dividend ? "D" : "E").font(.system(size: 9, weight: .bold)).foregroundColor(color), at: center)
@@ -1342,4 +1380,20 @@ typealias StateVar<Value> = SwiftUI.State<Value>
 @inline(__always) func safeInt<T: BinaryFloatingPoint>(_ d: T) -> Int {
     guard d.isFinite else { return 0 }
     return Int(Swift.max(Swift.min(Double(d), 1e12), -1e12))
+}
+
+/// Card with a tail at the bottom (`tailX` from the left) pointing down at an event bubble.
+struct EventCardShape: Shape {
+    var tailX: CGFloat
+    var tail: CGFloat
+    func path(in r: CGRect) -> Path {
+        let body = CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height)
+        var p = Path(roundedRect: body, cornerRadius: 8)
+        var t = Path()
+        t.move(to: CGPoint(x: r.minX + tailX - tail, y: body.maxY - 0.5))
+        t.addLine(to: CGPoint(x: r.minX + tailX, y: body.maxY + tail))
+        t.addLine(to: CGPoint(x: r.minX + tailX + tail, y: body.maxY - 0.5))
+        p.addPath(t)
+        return p.normalized()
+    }
 }

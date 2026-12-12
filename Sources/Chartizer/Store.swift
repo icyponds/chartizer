@@ -46,6 +46,8 @@ final class Store {
     @ObservationIgnored var gridSaveTask: Task<Void, Never>?
     @ObservationIgnored var terminating = false
     @ObservationIgnored var openWindowAction: ((UUID) -> Void)?
+    var eventCardRequest: EventCardRequest?
+    @ObservationIgnored var eventCardShown: String?
     var movingAverages: [MovingAverage] = [] { didSet { save() } }
     var provider: ProviderKind = .yahoo { didSet { if loaded { save(); Task { await reloadAll() } } } }
 

@@ -293,11 +293,12 @@ func quarterLabel(_ end: Date) -> String {
 }
 
 struct EventDetailView: View {
-    enum Kind { case earnings, upcoming, dividend }
+    enum Kind: Equatable { case earnings, upcoming, dividend }
     let kind: Kind
     let date: Date
     let symbol: String
     var amount: Double?            // dividend per share
+    var accent: Color = .primary   // the title, in the color of the chart's bubble
     @StateVar private var fin: Financials?
     @StateVar private var loading = true
 
@@ -341,7 +342,7 @@ struct EventDetailView: View {
     @ViewBuilder private var earnings: some View {
         let p = fin?.quarter(reportedOn: date)
         HStack(alignment: .firstTextBaseline) {
-            Text("Earnings").font(.headline)
+            Text("Earnings").font(.headline).foregroundStyle(accent)
             if let p { Text(quarterLabel(p.end)).font(.headline).foregroundStyle(.secondary) }
         }
         Text("Reported \(day(date))" + (p.map { " · period ending \(utcDay($0.end))" } ?? "")).font(.caption).foregroundStyle(.secondary)
@@ -366,7 +367,7 @@ struct EventDetailView: View {
     }
 
     @ViewBuilder private var upcoming: some View {
-        Text("Next earnings").font(.headline)
+        Text("Next earnings").font(.headline).foregroundStyle(accent)
         Text(day(fin?.nextEarnings ?? date) + ((fin?.nextEarningsIsEstimate ?? false) ? " (estimated date)" : ""))
             .foregroundStyle(.secondary)
         if loading { ProgressView().controlSize(.small) }
@@ -388,7 +389,7 @@ struct EventDetailView: View {
     }
 
     @ViewBuilder private var dividend: some View {
-        Text("Dividend").font(.headline)
+        Text("Dividend").font(.headline).foregroundStyle(accent)
         Divider()
         row("Ex-dividend date", day(date))
         row("Amount per share", amount.map { String(format: "%.4g", $0) } ?? "n/a")

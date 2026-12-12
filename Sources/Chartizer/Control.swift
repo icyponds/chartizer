@@ -152,6 +152,7 @@ enum AppCommands {
             "watchlist": s.currentList?.name ?? NSNull(), "watchlists": s.watchlists.map(\.name),
             "drawings": (s.drawings[s.selectedSymbol ?? ""] ?? []).count,
             "grid": gridInfo(s, s.liveWindow),
+            "event_card": s.eventCardShown ?? NSNull(),
             "windows": s.chartWindows.count,
             "last_bar": s.bars.last.map { ["time": iso($0.time), "open": $0.open, "high": $0.high, "low": $0.low, "close": $0.close, "volume": $0.volume] } ?? NSNull(),
         ]
@@ -574,6 +575,23 @@ enum AppCommands {
             s.panelRequest = PanelRequest(name: p)
             return p
         })
+        c.append(AppCommand(name: "show_event_card", summary: "Open the card of an earnings or dividend bubble on the active chart (it must be in view), or close it with hide.",
+                   params: [.opt("date", .string, "Event date, YYYY-MM-DD (nearest bubble within a few days)"),
+                            .opt("type", .string, "Event type", choices: ["earnings", "dividend", "next_earnings"]),
+                            .opt("hide", .boolean, "Close the card")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            if a.bool("hide") == true { s.eventCardRequest = EventCardRequest(date: Date(), kind: nil, hide: true); return "closed" }
+            let kind: EventDetailView.Kind? = switch a.optString("type") { case "earnings": .earnings; case "dividend": .dividend; case "next_earnings": .upcoming; default: nil }
+            var date = Date()
+            if let d = a.optString("date") {
+                let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.timeZone = TimeZone(identifier: "UTC")
+                guard let p = f.date(from: d) else { throw ControlError("Date as YYYY-MM-DD") }
+                date = p
+            } else if kind != .upcoming { throw ControlError("Give a date (or type next_earnings)") }
+            s.eventCardShown = nil
+            s.eventCardRequest = EventCardRequest(date: date, kind: kind)
+            try await Task.sleep(for: .milliseconds(300))
+            return s.eventCardShown ?? "not found on screen"
+        })
         c.append(AppCommand(name: "set_preferences", summary: "App preferences: flash prices on ticks, starred timeframes.",
                    params: [.opt("flash_ticks", .boolean, "Flash watchlist/top-bar prices green or red on each tick"),
                             .opt("favorite_timeframes", .array, "Timeframes shown in the top bar", items: .string)]) { (s: Store, a: CommandArgs) async throws -> Any in
@@ -613,6 +631,8 @@ enum AppCommands {
 }
 
 struct PanelRequest: Equatable { let name: String; let id = UUID() }
+/// An agent's request to open (or close) the card of an event bubble on the live chart.
+struct EventCardRequest: Equatable { var date: Date; var kind: EventDetailView.Kind?; var hide = false; let id = UUID() }
 struct AgentToast: Equatable { let text: String; let id = UUID() }
 
 /// Chart state saved before each agent change, so the toast's Undo (and the `undo` tool) can put it back.
