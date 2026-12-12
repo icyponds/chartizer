@@ -207,7 +207,7 @@ struct TickerLogo: View {
     var size: CGFloat = 18
 
     var body: some View {
-        LogoView(kind: LogoResolver.kind(symbol), size: size)
+        LogoView(kind: LogoResolver.kind(symbol), size: size).id(symbol)
     }
 }
 
@@ -269,12 +269,12 @@ private struct RemoteLogo: View {
     let key: String
     let urls: [URL]
     let size: CGFloat
-    @StateVar private var image: NSImage?
-    @StateVar private var failed = false
+    /// The image together with the key it was loaded for, so a view reused for another symbol never shows the old logo.
+    @StateVar private var loaded: (key: String, image: NSImage)?
 
     var body: some View {
         Group {
-            if let img = image ?? LogoMemory.shared.object(forKey: key as NSString) {
+            if let img = LogoMemory.shared.object(forKey: key as NSString) ?? (loaded?.key == key ? loaded?.image : nil) {
                 ZStack {
                     Circle().fill(.white)
                     Image(nsImage: img).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
@@ -285,7 +285,8 @@ private struct RemoteLogo: View {
         }
         .task(id: key) {
             guard LogoMemory.shared.object(forKey: key as NSString) == nil else { return }
-            image = await LogoStore.shared.image(key: key, urls: urls)
+            let k = key
+            if let img = await LogoStore.shared.image(key: k, urls: urls), !Task.isCancelled, k == key { loaded = (k, img) }
         }
     }
 }

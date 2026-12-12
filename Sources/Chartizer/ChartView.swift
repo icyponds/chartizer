@@ -71,10 +71,6 @@ struct ChartView: View {
     var onRemoveAllCompares: () -> Void = {}
 
     @StateVar private var visibleCount: Double = 150
-    @StateVar private var axisFlash = TickFlash()
-    @StateVar private var axisFlashLevel = 0.0
-    @StateVar private var lastAxisFlash = Date.distantPast
-    @StateVar private var lastFlashKey = ""
     @StateVar private var rightOffset: Double = 0          // bars hidden past the right edge
     @StateVar private var manualRange: (lo: Double, hi: Double)?   // fixed price range when auto is off
     @StateVar private var hover: CGPoint?
@@ -123,16 +119,6 @@ struct ChartView: View {
             ZStack(alignment: .topLeading) {
                 Canvas(rendersAsynchronously: false) { ctx, _ in draw(ctx, plot: plot) }
                 legend(plot: plot).padding(8)
-                if let t = ref.lastTag, axisFlash.seq > 0 {
-                    // Tick flash on the last-price label: a green/red copy of the tag fading out.
-                    Text(t.text).font(.system(size: 11, weight: .semibold).monospacedDigit()).foregroundStyle(.white)
-                        .padding(.leading, 6)
-                        .frame(width: t.rect.width, height: t.rect.height, alignment: .leading)
-                        .background(axisFlash.color)
-                        .opacity(axisFlashLevel)
-                        .offset(x: t.rect.minX, y: t.rect.minY)
-                        .allowsHitTesting(false)
-                }
                 if let p = eventPopover {
                     Color.clear.frame(width: 16, height: 16)
                         .position(p.anchor)
@@ -185,18 +171,7 @@ struct ChartView: View {
         .task(id: symbol) { await loadFinancials() }
         .onChange(of: events.count) { _, _ in Task { await loadFinancials() } }
         .onChange(of: bars.count) { _, _ in recompute() }
-        .onChange(of: bars.last?.close) { old, new in
-            recompute()
-            // Same symbol, same bar count: a live tick, not a reload or symbol switch.
-            let key = "\(symbol)|\(bars.count)"
-            if let old, let new, old != new, key == lastFlashKey, TickFlash.enabled,
-               Date().timeIntervalSince(lastAxisFlash) >= 0.25 {
-                lastAxisFlash = Date()
-                axisFlash = TickFlash(seq: axisFlash.seq &+ 1, up: new > old)
-
-            }
-            lastFlashKey = key
-        }
+        .onChange(of: bars.last?.close) { _, _ in recompute() }
         .onChange(of: averages) { _, _ in recompute() }
         .onChange(of: events.count) { _, _ in recompute() }
         .onChange(of: compares) { _, _ in recompute() }
@@ -206,14 +181,6 @@ struct ChartView: View {
             if auto { manualRange = nil } else if manualRange == nil { manualRange = ref.lastRange }
         }
         .onChange(of: activeTool) { _, _ in pending = [] }
-        .task(id: axisFlash.seq) {
-            guard axisFlash.seq > 0 else { return }
-            axisFlashLevel = 1
-            try? await Task.sleep(for: .milliseconds(180)); if Task.isCancelled { return }
-            axisFlashLevel = 0.5
-            try? await Task.sleep(for: .milliseconds(180)); if Task.isCancelled { return }
-            axisFlashLevel = 0
-        }
     }
 
     // MARK: Interaction
