@@ -255,21 +255,46 @@ struct CoinbaseProvider: DataProvider {
         let iso = ISO8601DateFormatter()
         var end = Date()
         var rows: [[Double]] = []
-        try await withThrowingTaskGroup(of: [[Double]].self) { group in
-            for _ in 0..<pages {
-                let start = end.addingTimeInterval(-Double(gran * 300))
-                var c = URLComponents(string: "\(base)/products/\(product)/candles")!
-                c.queryItems = [.init(name: "granularity", value: String(gran)),
-                                .init(name: "start", value: iso.string(from: start)),
-                                .init(name: "end", value: iso.string(from: end))]
-                let url = c.url!
-                group.addTask {
-                    let arr = (try? await getArray(url)) ?? []
-                    return arr.compactMap { ($0 as? [Any])?.compactMap(num) }.filter { $0.count >= 6 }
+        var urls: [URL] = []
+        for _ in 0..<pages {
+            let start = end.addingTimeInterval(-Double(gran * 300))
+            var c = URLComponents(string: "\(base)/products/\(product)/candles")!
+            c.queryItems = [.init(name: "granularity", value: String(gran)),
+                            .init(name: "start", value: iso.string(from: start)),
+                            .init(name: "end", value: iso.string(from: end))]
+            urls.append(c.url!)
+            end = start
+        }
+        // Three pages at a time (Coinbase rate-limits bursts), each retried; newest first, and history stops at the
+        // first page that can't be loaded so there's never a hole in the middle.
+        var k = 0
+        fetch: while k < urls.count {
+            let batch = Array(urls[k..<min(k + 3, urls.count)])
+            let pagesData: [[[Double]]?] = await withTaskGroup(of: (Int, [[Double]]?).self) { group in
+                for (j, url) in batch.enumerated() {
+                    group.addTask {
+                        for attempt in 0..<3 {
+                            if let arr = try? await getArray(url) {
+                                return (j, arr.compactMap { ($0 as? [Any])?.compactMap(num) }.filter { $0.count >= 6 })
+                            }
+                            try? await Task.sleep(for: .milliseconds(400 * (attempt + 1)))
+                        }
+                        return (j, nil)
+                    }
                 }
-                end = start
+                var out = [[[Double]]?](repeating: nil, count: batch.count)
+                for await (j, r) in group { out[j] = r }
+                return out
             }
-            for try await page in group { rows += page }
+            for (j, page) in pagesData.enumerated() {
+                guard let page else {
+                    if k + j == 0 { throw DataError.badResponse("Coinbase didn't answer") }
+                    break fetch
+                }
+                if page.isEmpty && k + j > 0 { break fetch }   // before the market existed
+                rows += page
+            }
+            k += batch.count
         }
         // rows: [time, low, high, open, close, volume]
         var seen = Set<Double>()
@@ -359,28 +384,35 @@ actor FREDProvider: DataProvider {
 struct DeribitDVOLProvider: DataProvider {
     private func candles(_ cur: String, resolution: String, seconds: Double) async throws -> [Bar] {
         let now = Date()
-        var c = URLComponents(string: "https://www.deribit.com/api/v2/public/get_volatility_index_data")!
-        c.queryItems = [.init(name: "currency", value: cur),
-                        .init(name: "start_timestamp", value: String(Int(now.addingTimeInterval(-seconds).timeIntervalSince1970 * 1000))),
-                        .init(name: "end_timestamp", value: String(Int(now.timeIntervalSince1970 * 1000))),
-                        .init(name: "resolution", value: resolution)]
-        let obj = try await getJSON(c.url!, headers: ["User-Agent": "Chartizer/0.1"])
-        let rows = ((obj["result"] as? [String: Any])?["data"] as? [[Any]]) ?? []
-        return rows.compactMap { r in
-            let v = r.compactMap(num)
-            guard v.count >= 5 else { return nil }
-            return Bar(time: Date(timeIntervalSince1970: v[0] / 1000), open: v[1], high: v[2], low: v[3], close: v[4], volume: 0)
+        let startMs = Int(now.addingTimeInterval(-seconds).timeIntervalSince1970 * 1000)
+        var endMs = Int(now.timeIntervalSince1970 * 1000)
+        var out: [Bar] = []
+        for _ in 0..<8 {
+            var c = URLComponents(string: "https://www.deribit.com/api/v2/public/get_volatility_index_data")!
+            c.queryItems = [.init(name: "currency", value: cur), .init(name: "start_timestamp", value: String(startMs)),
+                            .init(name: "end_timestamp", value: String(endMs)), .init(name: "resolution", value: resolution)]
+            let obj = try await getJSON(c.url!, headers: ["User-Agent": "Chartizer/0.1"])
+            let res = obj["result"] as? [String: Any]
+            let rows = (res?["data"] as? [[Any]]) ?? []
+            out += rows.compactMap { r in
+                let v = r.compactMap(num)
+                guard v.count >= 5 else { return nil }
+                return Bar(time: Date(timeIntervalSince1970: v[0] / 1000), open: v[1], high: v[2], low: v[3], close: v[4], volume: 0)
+            }
+            guard let cont = num(res?["continuation"]), Int(cont) > startMs, Int(cont) < endMs else { break }
+            endMs = Int(cont)
         }
+        return out.sorted { $0.time < $1.time }
     }
 
     func bars(symbol: String, interval: Interval) async throws -> [Bar] {
         guard let cur = SymbolMap.dvolCurrency(symbol) else { return [] }
         // Deribit returns at most ~1,000 points per call; pick a resolution that covers a useful window.
+        // Deribit resolutions are 1 minute, 1 hour, 12 hours and 1 day (in seconds, or "1D").
         let (res, span): (String, Double) = switch interval.minutes ?? 1440 {
-            case ..<5: ("60", 86400 * 0.7)
-            case ..<60: ("300", 86400 * 3.4)
-            case ..<1440: ("3600", 86400 * 41)
-            default: ("1D", 86400 * 1000)
+            case ..<60: ("60", 86400 * (interval.minutes! < 5 ? 1.5 : 5))
+            case ..<1440: ("3600", 86400 * 180)
+            default: ("1D", 86400 * 2000)
         }
         return resample(try await candles(cur, resolution: res, seconds: span), to: interval)
     }
@@ -461,6 +493,50 @@ actor SECEarnings {
 
 // MARK: - Router: crypto -> Coinbase/Kraken/Binance/OKX, everything else -> Yahoo (or Tradier when chosen).
 
+enum BarCleaner {
+    static func clean(_ input: [Bar], despike: Bool, snapshots: Bool = false) -> [Bar] {
+        var b = input.filter { $0.open.isFinite && $0.high.isFinite && $0.low.isFinite && $0.close.isFinite }
+        if zip(b, b.dropFirst()).contains(where: { $0.time >= $1.time }) {
+            var seen = Set<Date>()
+            b = b.sorted { $0.time < $1.time }.reversed().filter { seen.insert($0.time).inserted }.reversed()  // keep the latest copy
+        }
+        // Snapshot feeds (Yahoo's 1-minute FX: every bar open = high = low = close): candles from consecutive values.
+        if snapshots, b.count > 20, Double(b.filter { $0.open == $0.high && $0.high == $0.low && $0.low == $0.close }.count) / Double(b.count) > 0.8 {
+            b = candlesFromSamples(b.map { ($0.time, $0.close) })
+        }
+        if despike, b.count > 20 {
+            // Typical bar-to-bar move; a zero-volume bar that strays 20x past it and snaps back is a bad print.
+            let moves = zip(b, b.dropFirst()).map { abs($1.close - $0.close) }.filter { $0 > 0 }.sorted()
+            let s = moves.isEmpty ? 0 : moves[moves.count / 2]
+            if s > 0 {
+                for i in 1..<(b.count - 1) where b[i].volume == 0 {
+                    let x = b[i], prev = b[i - 1].close, next = b[i + 1].open
+                    var c = x.close, o = x.open
+                    let nextClose = b[i + 1].close
+                    // "Snaps back": the bars on both sides agree within a quarter of the jump.
+                    let jumpC = abs(c - prev)
+                    if jumpC > 20 * s {
+                        if abs(next - prev) < max(5 * s, jumpC / 4) { c = next }
+                        else if abs(nextClose - prev) < max(5 * s, jumpC / 4) { c = prev }
+                    }
+                    let jumpO = abs(o - prev)
+                    if jumpO > 20 * s, abs(c - prev) < max(5 * s, jumpO / 4) || abs(nextClose - prev) < max(5 * s, jumpO / 4) { o = prev }
+                    let top = max(o, c), bottom = min(o, c)
+                    let h = x.high - top > 20 * s ? top : x.high
+                    let l = bottom - x.low > 20 * s ? bottom : x.low
+                    if o != x.open || c != x.close || h != x.high || l != x.low {
+                        b[i] = Bar(time: x.time, open: o, high: h, low: l, close: c, volume: x.volume)
+                    }
+                }
+            }
+        }
+        return b.map { x in
+            let h = max(x.high, x.open, x.close), l = min(x.low, x.open, x.close)
+            return h == x.high && l == x.low ? x : Bar(time: x.time, open: x.open, high: h, low: l, close: x.close, volume: x.volume)
+        }
+    }
+}
+
 struct RoutedProvider: DataProvider {
     let stocks: DataProvider
     let crypto = MultiCryptoProvider()
@@ -476,7 +552,18 @@ struct RoutedProvider: DataProvider {
         return .yahoo
     }
 
+    /// Every leaf series passes through here: times in order without duplicates, candles whose high and low contain
+    /// open and close, and, for Yahoo intraday, stray zero-volume extended-hours prints pulled back into line.
     private func leafBars(_ symbol: String, _ interval: Interval) async throws -> [Bar] {
+        let raw = try await rawLeafBars(symbol, interval)
+        // Spike repair for market feeds; not for FRED rates, stablecoin supply or DVOL, where one-day jumps are real.
+        let src = source(symbol)
+        let stable = [CapSeries.usdt, .usdc].contains(CapSeries.of(symbol))
+        return BarCleaner.clean(raw, despike: src == .yahoo || src == .cnbc || (src == .cap && !stable),
+                                snapshots: src == .yahoo && interval.isIntraday)
+    }
+
+    private func rawLeafBars(_ symbol: String, _ interval: Interval) async throws -> [Bar] {
         switch source(symbol) {
         case .crypto: return try await crypto.bars(symbol: symbol, interval: interval)
         case .cnbc:

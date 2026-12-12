@@ -115,6 +115,20 @@ enum Interval: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+/// Bars from a series of snapshots (a value at each time, no ranges): each sample becomes a bar that opens at the
+/// previous sample and closes at its own, so resampled candles show the real move instead of flat dots.
+func candlesFromSamples(_ pts: [(Date, Double)]) -> [Bar] {
+    var out: [Bar] = []
+    out.reserveCapacity(pts.count)
+    var prev: Double?
+    for (t, v) in pts where v.isFinite {
+        let o = prev ?? v
+        out.append(Bar(time: t, open: o, high: max(o, v), low: min(o, v), close: v, volume: 0))
+        prev = v
+    }
+    return out
+}
+
 /// Groups bars into this timeframe's buckets. Intraday buckets start at each day's first bar
 /// (09:30 for US stocks, 00:00 UTC for crypto). Safe to apply to bars already at the target size.
 func resample(_ bars: [Bar], to interval: Interval, timeZone: TimeZone = TimeZone(identifier: "America/New_York")!) -> [Bar] {
@@ -333,8 +347,14 @@ enum SymbolMap {
         default: break
         }
         if sym.hasSuffix("1!") { return String(sym.dropLast(2)) + "=F" }   // continuous futures: CL1! -> CL=F
+        // Currency pairs: EURUSD, FX:GBPJPY -> EURUSD=X.
+        let ccy: Set<String> = ["USD", "EUR", "JPY", "GBP", "CHF", "CAD", "AUD", "NZD", "CNY", "CNH", "HKD", "SGD", "SEK", "NOK",
+                                "DKK", "MXN", "ZAR", "TRY", "INR", "KRW", "BRL", "PLN", "ILS", "TWD", "THB"]
+        if sym.count == 6, ccy.contains(String(sym.prefix(3))), ccy.contains(String(sym.suffix(3))) { return sym + "=X" }
         // BRK.B -> BRK-B, but keep Yahoo exchange suffixes from search results (0700.HK, 005930.KS, MC.PA).
-        if let dot = sym.lastIndex(of: "."), sym[sym.index(after: dot)...].count == 1 {
+        // One-letter Yahoo exchange suffixes stay (7203.T Tokyo, VOD.L London, SAP.F Frankfurt, ABC.V TSX Venture).
+        if let dot = sym.lastIndex(of: "."), sym[sym.index(after: dot)...].count == 1,
+           !["T", "L", "F", "V"].contains(String(sym[sym.index(after: dot)...])) {
             sym = sym.replacingOccurrences(of: ".", with: "-")
         }
         return sym

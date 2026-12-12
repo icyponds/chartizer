@@ -11,3 +11,6 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
 - Use `@StateVar` (alias of SwiftUI `State`) for view state.
 - Debug hooks for window captures: `CHARTIZER_SYMBOL`, `CHARTIZER_INTERVAL`, `CHARTIZER_LIST`, `CHARTIZER_SYMBOL_SEQ`,
   `CHARTIZER_CURVE`. Test in a copy of the app with a different bundle id so the real settings aren't touched.
+- Data check: `CHARTIZER_VALIDATE=1 <copy of the app>/Contents/MacOS/Chartizer` prints bar counts, spacing, flat bars,
+  bad candles, out-of-order times and spikes for every feed and timeframe (Validate.swift);
+  `CHARTIZER_VALIDATE="SYMBOL|tf|time"` prints the bars around a time. Every series goes through `BarCleaner`.

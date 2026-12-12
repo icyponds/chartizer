@@ -93,8 +93,9 @@ actor CryptoCapProvider {
         let quotes = ((json(d) as? [String: Any])?["data"] as? [String: Any])?["quotes"] as? [[String: Any]] ?? []
         return quotes.compactMap { q in
             guard let ts = q["timestamp"] as? String, let date = Self.iso.date(from: ts),
-                  let usd = (q["quote"] as? [[String: Any]])?.first, let total = n(usd["totalMarketCap"]), total > 0 else { return nil }
-            return G(t: date.timeIntervalSince1970, total: total, btcD: n(q["btcDominance"]) ?? 0, ethD: n(q["ethDominance"]) ?? 0)
+                  let usd = (q["quote"] as? [[String: Any]])?.first, let total = n(usd["totalMarketCap"]), total > 0,
+                  let btcD = n(q["btcDominance"]), btcD > 0 else { return nil }    // a few samples lack the dominance
+            return G(t: date.timeIntervalSince1970, total: total, btcD: btcD, ethD: n(q["ethDominance"]) ?? 0)
         }
     }
 
@@ -114,14 +115,21 @@ actor CryptoCapProvider {
         return out.filter { seen.insert($0.t).inserted }.sorted { $0.t < $1.t }
     }
 
-    private func hourly() async throws -> [G] {
-        let now = Date().timeIntervalSince1970
-        return try await cmc("1h", from: now - 89 * 86400, to: now, key: "cmc-1h", ttl: 600)
-    }
-
-    private func fiveMin() async throws -> [G] {
-        let now = Date().timeIntervalSince1970
-        return try await cmc("5m", from: now - 7.5 * 86400, to: now, key: "cmc-5m", ttl: 60)
+    /// Intraday samples at one resolution, over `days` back, in fixed chunks of at most 2,000 points (so cache keys
+    /// stay stable: finished chunks are kept for a day, the current one for a minute).
+    private func intraday(_ res: String, minutes: Double, days: Double) async throws -> [G] {
+        let now = Date().timeIntervalSince1970, chunk = 2000 * minutes * 60
+        var out: [G] = []
+        var k = Int(((now - days * 86400) / chunk).rounded(.down))
+        while Double(k) * chunk < now {
+            let a = Double(k) * chunk, b = a + chunk, live = b >= now
+            let part = try await cmc(res, from: a, to: live ? now : b, key: "cmc-\(res)-\(k)\(live ? "-live" : "")",
+                                     ttl: live ? 60 : 86400)
+            out += part
+            k += 1
+        }
+        var seen = Set<Double>()
+        return out.filter { seen.insert($0.t).inserted }.sorted { $0.t < $1.t }
     }
 
     private func latest() async throws -> (G, prevTotal: Double?, prevBtcD: Double?, prevEthD: Double?) {
@@ -141,10 +149,13 @@ actor CryptoCapProvider {
         let id = s == .usdt ? 1 : 2
         let d = try await get("llama-\(id)", URL(string: "https://stablecoins.llama.fi/stablecoin/\(id)")!, ttl: 3600)
         let toks = (json(d) as? [String: Any])?["tokens"] as? [[String: Any]] ?? []
-        return toks.compactMap { t in
+        let pts = toks.compactMap { t -> P? in
             guard let ts = n(t["date"]), let v = n((t["circulating"] as? [String: Any])?["peggedUSD"]), v > 0 else { return nil }
             return P(t: ts, v: v)
         }
+        // DefiLlama's first weeks are placeholders (USDT shows ~$110K in early 2018): start where the supply is real.
+        let peak = pts.map(\.v).max() ?? 0
+        return Array(pts.drop { $0.v < peak * 0.001 })
     }
 
     /// Top coins by market cap from CoinGecko: [(symbol, market cap)], and CoinGecko's total.
@@ -203,16 +214,14 @@ actor CryptoCapProvider {
         let m = interval.minutes
         switch s {
         case .total, .total2, .total3, .btcD, .ethD, .btc, .eth:
-            // Merge resolutions so recent bars are real candles: daily closes for the long history, hourly samples
-            // for the last 90 days, 5-minute samples for the last week (finer data replaces coarser where both exist).
-            var layers: [[G]] = []
-            if m == nil { layers.append(try await daily()) }
-            if m == nil || m! >= 60 { if let h = try? await hourly() { layers.append(h) } }
-            if let f = try? await fiveMin() { layers.append(f) } else if m != nil && m! < 60 { throw DataError.badResponse("No 5-minute data") }
-            var g: [G] = []
-            for layer in layers {
-                guard let start = layer.first?.t else { continue }
-                g = g.filter { $0.t < start } + layer
+            // One resolution per timeframe, so there is no seam between sources: 5-minute samples (30 days) for
+            // charts under 15 minutes, 15-minute (60 days) up to 45 minutes, hourly (1 year) for hours, daily since 2013.
+            let g: [G]
+            switch m {
+            case nil: g = try await daily()
+            case let m? where m < 15: g = try await intraday("5m", minutes: 5, days: 30)
+            case let m? where m < 60: g = try await intraday("15m", minutes: 15, days: 60)
+            default: g = try await intraday("1h", minutes: 60, days: 365)
             }
             var pts = g.compactMap { x in value(s, x).map { P(t: x.t, v: $0) } }
             if let l = try? await latest(), let v = value(s, l.0), l.0.t > (pts.last?.t ?? 0) { pts.append(P(t: l.0.t, v: v)) }
@@ -247,9 +256,8 @@ actor CryptoCapProvider {
     func bars(_ s: CapSeries, interval: Interval) async throws -> [Bar] {
         let pts = try await points(s, interval)
         guard !pts.isEmpty else { throw DataError.badResponse("No data yet for \(s.rawValue)") }
-        // Daily points are closes; intraday points are 5-minute or hourly samples that resample into candles.
-        let raw = pts.map { Bar(time: Date(timeIntervalSince1970: $0.t), open: $0.v, high: $0.v, low: $0.v, close: $0.v, volume: 0) }
-        return resample(raw, to: interval, timeZone: TimeZone(identifier: "UTC")!)
+        return resample(candlesFromSamples(pts.map { (Date(timeIntervalSince1970: $0.t), $0.v) }), to: interval,
+                        timeZone: TimeZone(identifier: "UTC")!)
     }
 
     /// Latest value with the change over 24 hours.

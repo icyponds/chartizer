@@ -8,6 +8,11 @@ struct ChartizerApp: App {
     init() {
         // Running as a bare SwiftPM binary: make sure we show up as a normal app with a Dock icon.
         NSApplication.shared.setActivationPolicy(.regular)
+        // CHARTIZER_VALIDATE=1: print the bar-data check (Validate.swift) and quit.
+        if ProcessInfo.processInfo.environment["CHARTIZER_VALIDATE"] != nil {
+            NSApplication.shared.setActivationPolicy(.prohibited)
+            Task { @MainActor in await DataValidation.run(); exit(0) }
+        }
     }
 
     var body: some Scene {
