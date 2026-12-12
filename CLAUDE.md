@@ -41,3 +41,17 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
   `AgentSnapshot` when a feature adds state it doesn't cover yet.
 - Document new tools in the README's "AI control (MCP)" section.
 
+## Definition of done
+
+A feature or fix counts as done only when all four hold:
+
+1. **MCP:** matching `chartizer-mcp` tools exist (`AppCommands.all`), state changes go through undo, and the README's
+   "AI control (MCP)" section lists them.
+2. **iOS parity:** it works in `ChartizerMobile` with a touch-adapted UI, the logic lives in `ChartizerCore` (shared), and
+   `docs/parity.md` is updated, or says why it is Mac-only (e.g. window tabs, the MCP server).
+3. **Settings:** any new setting has its shipped default in `Defaults.swift`, the user's change is saved locally, and
+   "Reset to defaults" covers it.
+4. **Commit:** one logical commit, pushed.
+
+`scripts/check-dod.sh` flags parity rows still marked missing and MCP tools missing from the README.
+

@@ -1,0 +1,45 @@
+# Mac / iOS feature parity
+
+Every Mac feature and where it stands on iOS. `✓` done, `◐` partly, `✗` missing, `Mac-only` with the reason.
+Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is updated. `scripts/check-dod.sh` lists the `✗` rows.
+
+| Feature | iOS | Notes |
+|---|---|---|
+| Watchlists: lists, sections, collapse, reorder, remove | ✓ | Swipe to remove, drag to reorder |
+| Watchlists: rename list or section, move a symbol between sections | ✗ | |
+| Watchlists: same lists as the Mac | ✗ | Simulator reads the Mac's files; phone needs LAN sync or import (planned) |
+| Watchlist rows: logo, flag, last, change, extended hours | ✓ | |
+| Watchlist rows: names under symbols (futures, econ, bonds, crypto) | ◐ | Futures only so far |
+| Watchlist tick flash | ✓ | Shared row code |
+| Watchlist tab strip (several lists side by side) | ◐ | List picker instead of tabs |
+| Chart: candles, bars, line, area, baseline, Heikin-Ashi | ✓ | |
+| Chart style: colors, sizes | ✓ | |
+| Timeframes: all, starred ones as chips | ✓ | |
+| Saved zoom per chart and timeframe | ✓ | Pinch |
+| Zoom past the history (short histories) | ✓ | |
+| Log, %, invert, auto scale, ETH | ✓ | Chart menu |
+| Indicators: add, settings, panes | ◐ | Add and remove; settings editor missing |
+| Moving averages set | ✓ | |
+| Compare symbols | ✗ | |
+| Drawing tools | ✗ | Touch drawing UI needed |
+| E / D event bubbles and cards | ✓ | Shared; larger touch target |
+| D badge (delayed data), EOD badge | ✓ | Shared row code |
+| Multi-chart grid and per-chart timeframes | ✗ | Phone: 1, 2 or 4 stacked planned |
+| Layouts: save, load, rename | ✗ | |
+| Financials: all tabs | ✓ | |
+| Forward earnings estimates | ✗ | Mac missing too (queued) |
+| Futures curve and structure label | ✓ | |
+| Options: chain, greeks, Columns | ✓ | Greeks toggle on phone |
+| Options: presets, legs, payoff, saved strategies | ✓ | |
+| Options: payoff zoom | ✓ | Pinch, drag, double-tap |
+| Options: all strikes | ✗ | Queued on both |
+| Search: results, add to watchlist | ✓ | |
+| Search: exchange column, flags, spot/perp tags | ◐ | Exchange shown; tags queued |
+| Crypto feed picker (venue, spot, perp) | ✗ | Queued on both |
+| Settings: reset to defaults | ✓ | |
+| Settings: preferences (flash, names, futures names…) | ◐ | Reset only |
+| Undo / redo of changes | ✗ | Mac has ⌘Z and agent undo |
+| Config sync with the Mac (LAN), export / import | ✗ | Planned |
+| AI control (MCP server) | Mac-only | An iPhone app can't host a local server for other apps |
+| Window tabs (⌘T), several windows | Mac-only | iPad multi-window later |
+| Menu bar commands, keyboard shortcuts | Mac-only | Touch equivalents in menus |
