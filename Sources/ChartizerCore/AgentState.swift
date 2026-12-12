@@ -22,6 +22,8 @@ struct AgentSnapshot {
     let zoomBars: [String: Double]
     /// Options chain view: columns, strikes each side, all strikes.
     var chainView: ([OptionColumn], Int, Bool)? = nil
+    /// Crypto data source picked per symbol (Feed menu).
+    var cryptoFeeds: [String: String]? = nil
 }
 
 extension Store {
@@ -30,7 +32,8 @@ extension Store {
                                        drawings: drawings, watchlists: watchlists, selectedList: selectedListID,
                                        windows: { captureLiveCell(); return chartWindows }(),
                                        strategy: options.strategy, savedStrategies: options.saved, zoomBars: zoomBars,
-                                       chainView: (options.columns, options.strikeCount, options.allStrikes)))
+                                       chainView: (options.columns, options.strikeCount, options.allStrikes),
+                                       cryptoFeeds: (LocalPrefs.shared.object(forKey: "crypto.feeds") as? [String: String]) ?? [:]))
         if agentUndo.count > 30 { agentUndo.removeFirst() }
     }
 
@@ -54,6 +57,15 @@ extension Store {
         selectedListID = s.selectedList
         options.strategy = s.strategy
         if zoomBars != s.zoomBars { zoomBars = s.zoomBars }
+        if let f = s.cryptoFeeds, f != ((LocalPrefs.shared.object(forKey: "crypto.feeds") as? [String: String]) ?? [:]) {
+            LocalPrefs.shared.set(f.isEmpty ? nil : f, forKey: "crypto.feeds")
+            for sym in Set(f.keys).union(Set(watchlists.flatMap(\.symbols).map { $0.uppercased() })) where SymbolMap.cryptoProduct(sym) != nil {
+                BarCache.shared.remove(symbol: sym)
+            }
+            cryptoFeedVersion += 1
+            updateCryptoSubscriptions()
+            Task { await reloadAll() }
+        }
         if let (c, n, all) = s.chainView {
             if options.columns != c { options.columns = c }
             if options.strikeCount != n { options.strikeCount = n }

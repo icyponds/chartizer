@@ -48,6 +48,8 @@ final class Store {
     /// Windows being opened as a tab of another (new id → the window it joins). macOS only.
     @ObservationIgnored var pendingTabParent: [UUID: UUID] = [:]
     var eventCardRequest: EventCardRequest?
+    /// Bumped when a crypto symbol's data source changes (the Feed menu redraws).
+    var cryptoFeedVersion = 0
     /// Options chain and strategy builder (Options.swift).
     @ObservationIgnored let options = OptionsState()
     var showFuturesNames = LocalPrefs.shared.bool("watchlist.futuresNames", default: Defaults.showFuturesNames) {
@@ -344,7 +346,7 @@ final class Store {
     }
 
     /// Every crypto pair in any watchlist, plus the chart and its compares.
-    private func updateCryptoSubscriptions() {
+    func updateCryptoSubscriptions() {
         var all = Set(watchlists.flatMap(\.symbols)).union(gridSymbols)
         if let s = selectedSymbol { all.insert(s) }
         all.formUnion(compareSymbols)
@@ -811,8 +813,8 @@ func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [Searc
     }
     // 3b. Crypto: every exchange that lists the coin, best first (Coinbase, Kraken, Binance, OKX).
     for p in CryptoDirectory.shared.search(raw) {
-        add(SearchHit(symbol: "\(p.venue.rawValue):\(p.base)\(p.quote)", name: "\(p.base) / \(p.quote == "USD" ? "US Dollar" : p.quote)",
-                      exchange: "🌐 " + p.venue.title, kind: "crypto"))
+        add(SearchHit(symbol: p.symbol, name: "\(p.base) / \(p.quote == "USD" ? "US Dollar" : p.quote)\(p.perp ? " perpetual" : "")",
+                      exchange: "🌐 " + p.venue.title, kind: p.perp ? "perp" : "crypto"))
     }
     // 4. Yahoo search: every instrument type.
     guard Expr.parse(raw) == nil, var c = URLComponents(string: "https://query2.finance.yahoo.com/v1/finance/search") else { return out }

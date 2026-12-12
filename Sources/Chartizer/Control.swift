@@ -139,6 +139,12 @@ enum AppCommands {
         if let d = SymbolNames.shared.describe(sym) {
             out["name"] = d.name; out["exchange"] = d.exchange ?? NSNull(); out["contract_month"] = d.month ?? NSNull()
         }
+        if SymbolMap.cryptoProduct(sym) != nil {
+            let p = CryptoDirectory.shared.resolve(sym)
+            out["crypto_market"] = p.map { ["symbol": $0.symbol, "exchange": $0.venue.title, "perpetual": $0.perp] as [String: Any] } ?? NSNull()
+            out["crypto_feed_choice"] = CryptoDirectory.shared.feed(for: sym) ?? "default"
+            if let i = CryptoSources.shared.info(sym) { out["bar_sources"] = i }
+        }
         if let f = FuturesInfo.of(sym) {
             out["futures_root"] = f.root; out["contract_month"] = f.month ?? "front month"
             out["data_symbol"] = SymbolMap.yahoo(sym)      // the Yahoo contract its prices come from
@@ -745,6 +751,38 @@ enum AppCommands {
             return "undone"
         })
         OptionsCommands.add(&c)
+        c.append(AppCommand(name: "list_crypto_feeds", summary: "Every market a crypto symbol trades on (spot USD/USDC/USDT and perpetuals on Coinbase, Kraken, Binance, OKX, Hyperliquid), and which one the chart uses.",
+                            params: [.opt("symbol", .string, "Symbol (default: the chart's)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+            let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
+            guard SymbolMap.cryptoProduct(sym) != nil else { throw ControlError("\(sym) isn't a crypto symbol") }
+            await CryptoDirectory.shared.ensureLoaded()
+            let cur = CryptoDirectory.shared.resolve(sym)
+            return ["symbol": sym, "choice": CryptoDirectory.shared.feed(for: sym) ?? "default",
+                    "in_use": cur?.symbol ?? NSNull(),
+                    "default": CryptoDirectory.shared.resolve(sym, override: false)?.symbol ?? NSNull(),
+                    "feeds": CryptoDirectory.shared.feeds(for: sym).map { ["feed": $0.symbol, "exchange": $0.venue.title, "pair": "\($0.base)/\($0.quote)", "perpetual": $0.perp] }]
+        })
+        c.append(AppCommand(name: "set_crypto_feed", summary: "Choose where a crypto symbol's prices come from: a feed from list_crypto_feeds (e.g. HYPERLIQUID:HYPEUSD.P, KRAKEN:BTCUSD), or 'default' (its own exchange, with older daily history joined from the exchange that goes back furthest).",
+                            params: [.req("feed", .string, "Feed symbol or 'default'"), .opt("symbol", .string, "Symbol (default: the chart's)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
+            guard SymbolMap.cryptoProduct(sym) != nil else { throw ControlError("\(sym) isn't a crypto symbol") }
+            let f = try a.string("feed")
+            if f.lowercased() == "default" { s.setCryptoFeed(nil, for: sym); return ["symbol": sym, "feed": "default"] }
+            await CryptoDirectory.shared.ensureLoaded()
+            guard CryptoDirectory.shared.feeds(for: sym).contains(where: { $0.symbol == f.uppercased() }) else {
+                throw ControlError("\(f) isn't one of \(sym)'s feeds; see list_crypto_feeds")
+            }
+            s.setCryptoFeed(f.uppercased(), for: sym)
+            return ["symbol": sym, "feed": f.uppercased()]
+        })
+        c.append(AppCommand(name: "get_perp_stats", summary: "Funding rate (and its period), open interest in USD and mark price of a perpetual (Hyperliquid, OKX), e.g. HYPERLIQUID:BTCUSD.P.",
+                            params: [.opt("symbol", .string, "Perpetual symbol (default: the chart's)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+            let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
+            await CryptoDirectory.shared.ensureLoaded()
+            guard let p = CryptoDirectory.shared.resolve(sym), p.perp else { throw ControlError("\(sym) isn't a perpetual (add .P, e.g. HYPERLIQUID:BTCUSD.P)") }
+            guard let st = await MultiCryptoProvider().perpStats(p) else { throw ControlError("No data from \(p.venue.title)") }
+            var out = st; out["symbol"] = p.symbol; return out
+        })
         return c
     }()
 

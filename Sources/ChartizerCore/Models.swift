@@ -297,11 +297,15 @@ enum SymbolMap {
     static let cryptoQuotes = ["USD", "USDT", "USDC", "EUR", "BTC"]
 
     static let cryptoExchanges: Set<String> = ["COINBASE", "BINANCE", "BINANCEUS", "KRAKEN", "BITSTAMP", "GEMINI", "CRYPTO", "BITFINEX",
-                                               "OKX", "BYBIT", "KUCOIN", "MEXC", "GATEIO", "BITGET", "HTX", "CRYPTOCOM"]
+                                               "OKX", "BYBIT", "KUCOIN", "MEXC", "GATEIO", "BITGET", "HTX", "CRYPTOCOM", "HYPERLIQUID"]
 
     /// Exchange prefix, base and quote of a crypto symbol ("KRAKEN:KASUSD" -> KRAKEN, KAS, USD; "BTC-USD" -> "", BTC, USD).
+    /// A perpetual futures market: a ".P" suffix (HYPERLIQUID:HYPEUSD.P, OKX:BTCUSDT.P).
+    static func isPerp(_ raw: String) -> Bool { raw.uppercased().hasSuffix(".P") }
+
     static func cryptoParts(_ raw: String) -> (String, String, String)? {
-        let parts = raw.uppercased().split(separator: ":")
+        let r = raw.uppercased()
+        let parts = (r.hasSuffix(".P") ? String(r.dropLast(2)) : r).split(separator: ":")
         let exch = parts.count > 1 ? String(parts[0]) : ""
         let sym = String(parts.last ?? "")
         if sym.contains("-") {

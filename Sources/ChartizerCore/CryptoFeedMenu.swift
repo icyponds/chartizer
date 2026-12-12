@@ -1,0 +1,85 @@
+import SwiftUI
+
+extension Store {
+    /// Picks where a crypto symbol's prices come from: a market symbol (KRAKEN:BTCUSD, HYPERLIQUID:BTCUSD.P), or nil
+    /// for the default (the symbol's own exchange, with older daily history from the exchange that goes back furthest).
+    /// Saved in prefs.json ("crypto.feeds"), so it syncs.
+    func setCryptoFeed(_ feed: String?, for symbol: String) {
+        CryptoDirectory.shared.setFeed(feed, for: symbol)
+        BarCache.shared.remove(symbol: symbol)
+        BarCache.shared.remove(symbol: symbol.uppercased())
+        cryptoFeedVersion += 1
+        updateCryptoSubscriptions()
+        Task { await reloadAll() }
+    }
+}
+
+/// The Feed menu's items for a crypto symbol: the default, then every exchange's spot market and perpetual.
+struct CryptoFeedItems: View {
+    @Environment(Store.self) private var store
+    let symbol: String
+
+    var body: some View {
+        let _ = store.cryptoFeedVersion
+        let current = CryptoDirectory.shared.feed(for: symbol)
+        let def = CryptoDirectory.shared.resolve(symbol, override: false)
+        Button { store.setCryptoFeed(nil, for: symbol) } label: {
+            let t = "Default: \(def?.label ?? "first exchange that lists it"), longest history"
+            if current == nil { Label(t, systemImage: "checkmark") } else { Text(t) }
+        }
+        let feeds = CryptoDirectory.shared.feeds(for: symbol)
+        let spot = feeds.filter { !$0.perp }, perp = feeds.filter(\.perp)
+        if !spot.isEmpty {
+            Section("Spot") { ForEach(spot, id: \.self) { item($0, current) } }
+        }
+        if !perp.isEmpty {
+            Section("Perpetual futures") { ForEach(perp, id: \.self) { item($0, current) } }
+        }
+    }
+
+    private func item(_ p: CryptoPair, _ current: String?) -> some View {
+        Button { store.setCryptoFeed(p.symbol, for: symbol) } label: {
+            let t = "\(p.venue.title)  \(p.base)/\(p.quote)\(p.perp ? " perp" : "")"
+            if current == p.symbol { Label(t, systemImage: "checkmark") } else { Text(t) }
+        }
+    }
+}
+
+/// "Coinbase BTC/USD · live", or the perpetual's funding and open interest; a menu to pick the source.
+struct CryptoFeedLabel: View {
+    @Environment(Store.self) private var store
+    let symbol: String
+    @StateVar private var perpLine: String?
+
+    var body: some View {
+        let _ = store.cryptoFeedVersion
+        let p = CryptoDirectory.shared.resolve(symbol)
+        Menu {
+            CryptoFeedItems(symbol: symbol)
+        } label: {
+            HStack(spacing: 4) {
+                Text(p.map { "\($0.label) · live" } ?? "No exchange lists \(SymbolMap.display(symbol))")
+                if let perpLine { Text("· " + perpLine) }
+            }
+        }
+        .borderlessMenu()
+        .fixedSize()
+        .help("Where the prices come from. Pick an exchange, spot or perpetual; Default joins older daily history from the exchange that goes back furthest.")
+        .task(id: "\(p?.key ?? "")|\(store.cryptoFeedVersion)") {
+            perpLine = nil
+            guard let p, p.perp else { return }
+            while !Task.isCancelled {
+                if let st = await MultiCryptoProvider().perpStats(p) {
+                    let f = (st["funding_rate"] as? Double ?? 0) * 100
+                    let oi = st["open_interest_usd"] as? Double ?? 0
+                    perpLine = String(format: "funding %.4f%%/%@ · OI $%@", f, st["funding_period"] as? String ?? "", Self.compact(oi))
+                }
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+    }
+
+    static func compact(_ v: Double) -> String {
+        v >= 1e9 ? String(format: "%.2fB", v / 1e9) : v >= 1e6 ? String(format: "%.1fM", v / 1e6) : String(format: "%.0f", v)
+    }
+}

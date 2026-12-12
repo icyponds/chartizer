@@ -35,7 +35,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Options: all strikes | ✓ | "All" toggle |
 | Search: results, add to watchlist, instant local results | ✓ | Type-anywhere is Mac-only (no hardware keyboard needed on iOS) |
 | Search: exchange column, flags, spot/perp tags | ◐ | Exchange shown; tags queued |
-| Crypto feed picker (venue, spot, perp) | ✗ | Queued on both |
+| Crypto feed picker (venue, spot, perp), Hyperliquid, perp funding and OI | ✓ | ⋯ → Data source; source and funding under the quote |
 | Settings: reset to defaults | ✓ | |
 | Settings: preferences (flash, names, futures names…) | ◐ | Reset only |
 | Undo / redo of changes | ✗ | Mac has ⌘Z and agent undo |

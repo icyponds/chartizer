@@ -93,6 +93,7 @@ private final class VenueSocket {
                 guard let self, let task = self.task, !self.markets.isEmpty else { continue }
                 // Thin markets can go quiet for minutes, so liveness comes from a ping, not from trades.
                 if self.venue == .okx { task.send(.string("ping")) { _ in } }
+                else if self.venue == .hyperliquid { self.send(["method": "ping"]) }
                 else if self.venue != .coinbase {
                     task.sendPing { [weak self] err in
                         if err == nil { Task { @MainActor in self?.lastMessage = Date() } }
@@ -109,6 +110,7 @@ private final class VenueSocket {
         case .kraken: URL(string: "wss://ws.kraken.com/v2")!
         case .binance: URL(string: "wss://data-stream.binance.vision/ws")!
         case .okx: URL(string: "wss://ws.okx.com:443/ws/v5/public")!
+        case .hyperliquid: URL(string: "wss://api.hyperliquid.xyz/ws")!
         }
     }
 
@@ -135,6 +137,9 @@ private final class VenueSocket {
                 send(["method": on ? "SUBSCRIBE" : "UNSUBSCRIBE", "params": chunk.map { "\($0)@trade" }, "id": nextID])
             case .okx:
                 send(["op": on ? "subscribe" : "unsubscribe", "args": chunk.map { ["channel": "trades", "instId": $0] }])
+            case .hyperliquid:
+                // One subscription per market ("HYPE" perp, "@107" spot).
+                for id in chunk { send(["method": on ? "subscribe" : "unsubscribe", "subscription": ["type": "trades", "coin": id]]) }
             }
         }
     }
@@ -222,6 +227,12 @@ private final class VenueSocket {
             for r in rows {
                 guard let id = r["instId"] as? String else { continue }
                 emit(id, num(r["px"]), num(r["sz"]), num(r["ts"]).map { Date(timeIntervalSince1970: $0 / 1000) })
+            }
+        case .hyperliquid:
+            guard o["channel"] as? String == "trades", let rows = o["data"] as? [[String: Any]] else { return }
+            for r in rows {
+                guard let id = r["coin"] as? String else { continue }
+                emit(id, num(r["px"]), num(r["sz"]), num(r["time"]).map { Date(timeIntervalSince1970: $0 / 1000) })
             }
         }
     }

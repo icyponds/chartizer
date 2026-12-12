@@ -251,6 +251,7 @@ struct ChartTab: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(SymbolMap.display(sym)).font(.headline).lineLimit(1)
                 TopQuote(cell: store.cell(sym)).font(.caption)
+                if SymbolMap.cryptoProduct(sym) != nil { CryptoFeedLabel(symbol: sym).font(.caption2).foregroundStyle(.secondary) }
             }
             Spacer()
             // The panels and the chart menu share one glass capsule, like a toolbar group.
@@ -268,6 +269,9 @@ struct ChartTab: View {
                 Button { sheet = .indicators } label: { Label("Indicators", systemImage: "function") }
                 ChartTypeMenu()
                 Button { sheet = .style } label: { Label("Chart style", systemImage: "paintpalette") }
+                if SymbolMap.cryptoProduct(sym) != nil {
+                    Menu { CryptoFeedItems(symbol: sym) } label: { Label("Data source", systemImage: "antenna.radiowaves.left.and.right") }
+                }
                 Divider()
                 Toggle("Invert", isOn: Binding(get: { store.inverted }, set: { store.inverted = $0 }))
                 if !store.compareSymbols.isEmpty {

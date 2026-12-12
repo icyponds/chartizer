@@ -124,6 +124,9 @@ enum WindowsFile {
 
     func peek(_ s: String, _ iv: Interval) -> [Bar]? { entries[key(s, iv)]?.bars }
 
+    /// Forget every timeframe of a symbol (its data source changed).
+    func remove(symbol s: String) { entries = entries.filter { !$0.key.hasPrefix("\(s)|") } }
+
     func put(_ s: String, _ iv: Interval, _ bars: [Bar]) {
         entries[key(s, iv)] = Entry(bars: bars, at: Date(), used: Date())
         trim()

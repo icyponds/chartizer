@@ -945,13 +945,10 @@ struct DetailView: View {
     /// (% log invert ETH auto) on the right as glass capsules that blend into each other.
     private var floatingControls: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            let crypto = store.selectedSymbol.flatMap { CryptoDirectory.shared.resolve($0) }
+            let crypto = store.selectedSymbol.flatMap { SymbolMap.cryptoProduct($0) }
             if crypto != nil || (store.error != nil && !store.bars.isEmpty) {
                 HStack(spacing: 6) {
-                    if let p = crypto {
-                        Text("\(p.label), live").foregroundStyle(.secondary)
-                            .help("Crypto prices come from the first exchange that lists the pair: Coinbase, Kraken, Binance, then OKX (USD markets before USDT). Prefix a symbol, e.g. KRAKEN:BTCUSD, to choose.")
-                    }
+                    if crypto != nil, let sym = store.selectedSymbol { CryptoFeedLabel(symbol: sym).foregroundStyle(.secondary) }
                     if let e = store.error, !store.bars.isEmpty { Text(e).foregroundStyle(.red).lineLimit(1) }
                 }
                 .font(.caption).padding(.horizontal, 10).padding(.vertical, 4).glassCapsule()
