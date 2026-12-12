@@ -376,6 +376,8 @@ struct ChartView: View {
         .onChange(of: bars.last?.close) { _, _ in recompute() }
         .onChange(of: averages) { _, _ in recompute() }
         .onChange(of: studies) { _, _ in recompute() }
+        // Outputs carry theme colors (volume profile value-area lines).
+        .onChange(of: ThemeState.shared.id) { _, _ in recompute() }
         .onChange(of: events.count) { _, _ in recompute() }
         .onChange(of: compares) { _, _ in recompute() }
         .onChange(of: options.log) { _, _ in manualRange = nil; onSetAutoScale(true) }

@@ -58,7 +58,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Brokerage data sources (E*TRADE, tastytrade, Schwab, Tradier, Alpaca), order, fallback to Yahoo | ✓ | Same Data sources section in Settings; sign-ins are per device (Keychain, not synced) |
 | Rounded tick flash (toolbar price, watchlist prices) | ✓ | Same |
 | Panels close with × at top left (and Esc / click outside on Mac, swipe on iOS) | ✓ | Same header on both |
-| Chart themes (8), whole-chart palette | ✓ | Chart style sheet; dark themes make the app dark |
+| Chart themes (8 families, each light and dark), whole-chart palette | ✓ | Chart style sheet; Settings → Display for mixing |
 | Appearance: match system / always light / always dark, a light and a dark theme, live switch | ✓ | Settings → Display, and the chart style sheet |
 | Visual order of price, volume, averages, overlays, compares, drawings | ✓ | Long-press a legend line or the chart → Visual order |
 | Scale switches (% log ETH auto) as floating glass capsules | ✓ | Same shared control (ScaleControls); invert stays in the ⋯ menu |

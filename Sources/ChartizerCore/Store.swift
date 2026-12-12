@@ -286,6 +286,11 @@ final class Store {
         let id = showsDark ? darkTheme : lightTheme
         if chartTheme != id { chartTheme = id }
     }
+    /// A theme family: its light and its dark variant.
+    func pickFamily(_ id: String) {
+        guard let f = ChartTheme.family(id) else { return }
+        lightTheme = f.light.id; darkTheme = f.dark.id
+    }
     /// A theme picked from the list becomes the light or the dark theme, by its kind. Under Always light / dark, a
     /// theme of the other kind switches to that mode, so the pick shows.
     func pickTheme(_ id: String) {
@@ -302,9 +307,13 @@ final class Store {
     }
     /// Light and dark themes from settings.json, or from the single theme saved before there were two.
     private func applyAppearance(_ u: UIState) {
-        let old = u.theme.flatMap(ChartTheme.named)
-        let l = u.lightTheme ?? (old.map { $0.dark ? nil : $0.id } ?? nil) ?? Defaults.lightTheme
-        let d = u.darkTheme ?? (old.map { $0.dark ? $0.id : nil } ?? nil) ?? Defaults.darkTheme
+        // Before light and dark themes there was one: both variants of its family.
+        let old = u.theme.flatMap(ChartTheme.family)
+        let l = u.lightTheme ?? old?.light.id ?? Defaults.lightTheme
+        var d = u.darkTheme ?? old?.dark.id ?? Defaults.darkTheme
+        // Paper with Midnight was the first default pair, before Paper had a dark variant: Paper Dark carries the look over.
+        if l == "paper", d == "midnight", LocalPrefs.shared.object(forKey: "themes.families") == nil { d = "paper-dark" }
+        if LocalPrefs.shared.object(forKey: "themes.families") == nil { LocalPrefs.shared.set(true, forKey: "themes.families") }
         if lightTheme != l { lightTheme = l }
         if darkTheme != d { darkTheme = d }
         let m = u.appearance ?? Defaults.appearance

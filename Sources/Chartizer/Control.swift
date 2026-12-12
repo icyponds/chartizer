@@ -857,8 +857,11 @@ enum AppCommands {
             return paneList(s)
         })
         c.append(AppCommand(name: "list_themes", summary: "Chart themes: one palette for the chart, volume, moving averages, every indicator, drawings and volume profiles.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
-            ChartTheme.all.map { ["id": $0.id, "name": $0.name, "dark": $0.dark, "current": $0.id == s.chartTheme,
-                                  "picked": $0.id == ($0.dark ? s.darkTheme : s.lightTheme)] as [String: Any] }
+            ChartTheme.families.map { f in
+                ["family": f.id, "name": f.name, "light": f.light.id, "dark": f.dark.id,
+                 "picked_light": s.lightTheme == f.light.id, "picked_dark": s.darkTheme == f.dark.id,
+                 "showing": s.chartTheme == f.light.id || s.chartTheme == f.dark.id] as [String: Any]
+            }
         })
         c.append(AppCommand(name: "get_visual_order", summary: "What's drawn on the price chart, back to front: price, volume, moving averages, overlay indicators, compares, drawings.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
             layerList(s)
@@ -901,12 +904,19 @@ enum AppCommands {
             }
             return appearanceInfo(s)
         })
-        c.append(AppCommand(name: "set_theme", summary: "Pick a chart theme: it becomes the light or the dark theme, by its kind (see set_appearance). Under always light / dark, a theme of the other kind switches the mode. Colors picked by hand stay; reset_colors puts every color back to the theme's.",
-                   params: [.opt("theme", .string, "Theme id or name", choices: ChartTheme.all.map(\.id)),
+        c.append(AppCommand(name: "set_theme", summary: "Pick a chart theme family (8: each has a light and a dark variant, used by light / dark mode), or with variant only its light or dark one (a variant id such as paper-dark also works) to mix families (see set_appearance). Under always light / dark, a theme of the other kind switches the mode. Colors picked by hand stay; reset_colors puts every color back to the theme's.",
+                   params: [.opt("theme", .string, "A family (both its light and dark variants), or one variant's id", choices: ChartTheme.families.map(\.id) + ChartTheme.all.map(\.id).filter { id in !ChartTheme.families.contains { $0.id == id } }),
+                            .opt("variant", .string, "Only this variant of the family (light or dark)", choices: ["light", "dark"]),
                             .opt("reset_colors", .boolean, "Drop hand-picked candle, moving average and indicator colors")]) { (s: Store, a: CommandArgs) async throws -> Any in
             if let t = a.optString("theme") {
-                guard let th = ChartTheme.named(t) else { throw ControlError("Unknown theme \(t)") }
-                s.pickTheme(th.id)
+                if let v = a.optString("variant") {
+                    guard let f = ChartTheme.family(t) else { throw ControlError("Unknown theme \(t)") }
+                    s.pickTheme(v == "dark" ? f.dark.id : f.light.id)
+                } else if let f = ChartTheme.families.first(where: { $0.id == t.lowercased() || $0.name.lowercased() == t.lowercased() }) {
+                    s.pickFamily(f.id)
+                } else if let th = ChartTheme.named(t) {
+                    s.pickTheme(th.id)
+                } else { throw ControlError("Unknown theme \(t)") }
             }
             if a.bool("reset_colors") == true { s.resetColorsToTheme() }
             return appearanceInfo(s)

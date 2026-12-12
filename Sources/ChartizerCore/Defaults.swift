@@ -58,7 +58,7 @@ enum Defaults {
     /// Appearance: follow the system's light / dark mode, with a chart theme for each.
     static let appearance = AppearanceMode.system
     static let lightTheme = "paper"
-    static let darkTheme = "midnight"
+    static let darkTheme = "paper-dark"
     /// The drawing-tools strip shown in full (not folded to one button).
     static let toolRailCollapsed = false
     /// Pre/post-market and overnight shading: "" = the theme's warm gray, else a hex color; opacity in percent

@@ -14,13 +14,13 @@ extended-hours stock data, financials and futures curves, all from free data sou
 - Candles, bars, line, area, baseline and more, black and white by default (`set_chart_style` `monoBars`), 1m to 12M timeframes (starred favorites), log / % / inverted / auto scale
 - Zoom is remembered per chart as candle width, so switching D / W / M keeps the candles the same size; double-click
   a chart to go back to the default zoom. Zoom stays per device (not synced)
-- Chart themes: Paper (black and white, the default), Classic, Midnight, Terminal, Solar, Ocean and High contrast
-  (both colorblind-friendly) and Synthwave. A theme colors the whole chart: background, axes, candles, volume, moving
-  averages, every indicator, drawings. Colors you pick yourself stay; "Reset colors to theme" drops them. Dark themes
-  make the window dark too. Pick one in the chart style menu (`list_themes`, `set_theme`)
-- Light and dark mode: by default the app matches the system's light / dark mode (including Auto at sunset), with a
-  theme for each (Paper and Midnight to start); or keep it always light or always dark. Picking a theme makes it the
-  light or the dark one, by its kind. Settings → Appearance, or the chart style menu (`get_appearance`, `set_appearance`)
+- Chart themes, each in a light and a dark version: Paper (black and white, the default), Classic, Midnight, Terminal,
+  Solar, Ocean and High contrast (both colorblind-friendly) and Synthwave. A theme colors the whole chart: background,
+  axes, candles, volume, moving averages, every indicator, drawings, volume profiles. Colors you pick yourself stay;
+  "Reset colors to theme" drops them. Pick one in the chart style menu (`list_themes`, `set_theme`)
+- Light and dark mode: by default the app matches the system's light / dark mode (including Auto at sunset), showing
+  the theme's light or dark version, window included; or keep it always light or always dark. Settings → Appearance
+  can also mix themes (one's light version with another's dark) (`get_appearance`, `set_appearance`)
 - Volume profiles, two indicators: Visible Range (one profile for the bars in view) and Fixed Period (one per
   15m / 1h / 4h / day / week / month / quarter / half / year on any timeframe; by default the next timeframe up, so a
   daily profile spans that day's hourly candles). Up / down split, value area (70 %), POC and VAH / VAL lines, POCs

@@ -1228,12 +1228,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // timer catches anything else.
             let push: @Sendable (Any) -> Void = { _ in
                 MainActor.assumeIsolated {
-                    for w in NSApp.windows where w.level != below {
-                        w.level = below
-                        w.ignoresMouseEvents = true
-                        if let vis = NSScreen.main?.visibleFrame, !vis.intersects(w.frame) {
+                    for w in NSApp.windows {
+                        // Back on the screen if it's off every screen (a display was unplugged): captures need it there.
+                        if let vis = NSScreen.main?.visibleFrame, !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(w.frame) }) {
                             w.setFrameOrigin(NSPoint(x: vis.minX + 40, y: vis.maxY - w.frame.height - 40))
                         }
+                        guard w.level != below else { continue }
+                        w.level = below
+                        w.ignoresMouseEvents = true
                         w.orderBack(nil)
                     }
                     if NSApp.isActive { NSApp.deactivate() }
