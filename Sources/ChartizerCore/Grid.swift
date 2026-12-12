@@ -734,7 +734,10 @@ struct GridCellView: View {
             onViewChange: sync && syncFlags.time ? { s, e in live.view = ChartViewSync(start: s, end: e, source: index) } : nil,
             savedZoom: store.zoomWidth(cellID),
             legacyBars: store.zoom(cellID, iv),
-            onZoomChange: { w in store.setZoomWidth(w, cell: cellID) })
+            onZoomChange: { w in store.setZoomWidth(w, cell: cellID) },
+            savedPriceScale: store.priceScale(cellID),
+            onPriceScaleChange: { p in store.setPriceScale(p, cell: cellID) },
+            onPaneScale: { id, k in if isLive, let i = store.studies.firstIndex(where: { $0.id == id }) { store.studies[i].paneScale = k } })
     }
 }
 

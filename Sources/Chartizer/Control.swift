@@ -581,6 +581,34 @@ enum AppCommands {
             try? await Task.sleep(for: .milliseconds(150))
             return ["bars_hidden_right": s.panOffset, "bars": s.bars.count]
         })
+        c.append(AppCommand(name: "get_price_scale", summary: "The price axis: auto-fit on or off, and with it off the saved stretch (range height relative to the auto-fitted range: 2 = twice the span, flatter candles; 0.5 = taller) and shift (middle moved by that fraction of the fitted span). Also each indicator pane's stretch.",
+                   params: [.opt("chart", .integer, "Chart number in the window's grid (default: the active one)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+            let (cell, _) = try zoomTarget(s, a)
+            let ps = s.priceScale(cell)
+            return ["auto": s.autoScale, "stretch": ps?.stretch as Any? ?? NSNull(), "shift": ps?.shift as Any? ?? NSNull(),
+                    "panes": s.studies.filter { !$0.kind.overlay }.map { ["id": $0.id.uuidString, "name": $0.title, "stretch": $0.paneScale ?? 1] }]
+        })
+        c.append(AppCommand(name: "set_price_scale", summary: "Stretch or squeeze the price axis, as dragging it does. auto: true fits prices again (like double-clicking the axis). stretch (0.05-20; >1 squeezes candles, <1 stretches them) and shift turn auto off. With indicator (an id from list_panes) it sets that pane's stretch instead (1 = fitted).",
+                   params: [.opt("auto", .boolean, "Fit prices automatically"), .opt("stretch", .number, "Range height / fitted height"),
+                            .opt("shift", .number, "Middle shift, fraction of the fitted height (up is positive)"),
+                            .opt("indicator", .string, "Indicator pane id"),
+                            .opt("chart", .integer, "Chart number (default: the active one)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            if let idS = a.optString("indicator") {
+                guard let id = UUID(uuidString: idS), let i = s.studies.firstIndex(where: { $0.id == id && !$0.kind.overlay }) else { throw ControlError("No indicator pane \(idS)") }
+                let k = a.bool("auto") == true ? nil : a.double("stretch").map { min(max($0, 0.05), 20) }
+                s.studies[i].paneScale = k.flatMap { abs($0 - 1) < 0.001 ? nil : $0 }
+                return ["id": idS, "stretch": s.studies[i].paneScale ?? 1]
+            }
+            let (cell, _) = try zoomTarget(s, a)
+            if a.bool("auto") == true {
+                s.setPriceScale(nil, cell: cell); s.autoScale = true
+            } else if let k = a.double("stretch") {
+                s.setPriceScale(PriceScale(stretch: k, shift: a.double("shift") ?? 0), cell: cell); s.autoScale = false
+            } else { throw ControlError("Give auto: true, or a stretch") }
+            s.priceScaleVersion += 1
+            let ps = s.priceScale(cell)
+            return ["auto": s.autoScale, "stretch": ps?.stretch as Any? ?? NSNull(), "shift": ps?.shift as Any? ?? NSNull()]
+        })
         c.append(AppCommand(name: "get_zoom", summary: "Chart zoom as candle width (points per bar, anchored to the latest bar), saved per chart and the same on every timeframe. Null means the default (150 bars across on a Mac).",
                    params: [.opt("chart", .integer, "Chart number in the window's grid (default: the active one)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
             let (cell, _) = try zoomTarget(s, a)
@@ -591,7 +619,7 @@ enum AppCommands {
                             .opt("chart", .integer, "Chart number (default: the active one)")]) { (s: Store, a: CommandArgs) async throws -> Any in
             let (cell, _) = try zoomTarget(s, a)
             if a.bool("reset") == true {
-                s.zoomBars = s.zoomBars.filter { !$0.key.hasPrefix("\(cell)|") && !$0.key.hasPrefix("*|") }
+                s.zoomBars = s.zoomBars.filter { ($0.key.hasSuffix("|ps") || $0.key.hasSuffix("|pc")) || (!$0.key.hasPrefix("\(cell)|") && !$0.key.hasPrefix("*|")) }
                 return ["candle_width": NSNull()]
             }
             guard let w = a.double("width"), w > 0 else { throw ControlError("width: points per bar, e.g. 6") }

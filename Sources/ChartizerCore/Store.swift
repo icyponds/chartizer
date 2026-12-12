@@ -206,7 +206,7 @@ final class Store {
     /// True while % scale is on only because a compare turned it on.
     @ObservationIgnored private var percentFromCompare = false
     var inverted = false { didSet { scheduleUISave() } }
-    var autoScale = true { didSet { scheduleUISave() } }
+    var autoScale = true { willSet { if newValue != autoScale { noteUserChange() } } didSet { scheduleUISave() } }
     /// Extended trading hours (pre/post-market) on intraday stock charts.
     var extendedHours: Bool = LocalPrefs.shared.object(forKey: "chart.eth") as? Bool ?? Defaults.extendedHours {
         didSet {
@@ -255,10 +255,24 @@ final class Store {
     /// ("<chart id>|<timeframe>"), plus the last zoom used on each timeframe ("*|<timeframe>") for charts that
     /// have none of their own yet. Saved in settings.json; none means the shipped default.
     var zoomBars: [String: Double] = [:] { didSet { scheduleUISave() } }
+    /// Bumped when the price scale is set from outside (agent, undo), so the live chart drops its dragged range.
+    var priceScaleVersion = 0
     func zoom(_ cell: UUID, _ iv: Interval) -> Double? { zoomBars["\(cell)|\(iv.rawValue)"] ?? zoomBars["*|\(iv.rawValue)"] }
     /// Zoom as candle width in points per bar ("<chart id>|w"), the same on every timeframe, plus the last width
     /// used ("*|w") for charts that have none of their own yet. The per-timeframe bar counts above are older saves,
     /// used once and then replaced by a width.
+    /// Fixed price scale (auto off) as stretch and shift, per chart ("<chart id>|ps", "|pc").
+    func priceScale(_ cell: UUID) -> PriceScale? {
+        zoomBars["\(cell)|ps"].map { PriceScale(stretch: $0, shift: zoomBars["\(cell)|pc"] ?? 0) }
+    }
+    func setPriceScale(_ p: PriceScale?, cell: UUID) {
+        let s = p.map { (min(max($0.stretch, 0.05), 20) * 1000).rounded() / 1000 }
+        let c = p.map { (min(max($0.shift, -20), 20) * 1000).rounded() / 1000 }
+        guard zoomBars["\(cell)|ps"] != s || zoomBars["\(cell)|pc"] != c else { return }
+        noteUserChange()
+        zoomBars["\(cell)|ps"] = s
+        zoomBars["\(cell)|pc"] = c == 0 ? nil : c
+    }
     func zoomWidth(_ cell: UUID) -> Double? { zoomBars["\(cell)|w"] ?? zoomBars["*|w"] }
     func setZoomWidth(_ w: Double, cell: UUID) {
         let v = (min(max(w, 0.2), 80) * 100).rounded() / 100

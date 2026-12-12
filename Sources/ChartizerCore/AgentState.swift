@@ -111,7 +111,7 @@ extension Store {
         if watchlists != s.watchlists { watchlists = s.watchlists }
         selectedListID = s.selectedList
         options.strategy = s.strategy
-        if zoomBars != s.zoomBars { zoomBars = s.zoomBars }
+        if zoomBars != s.zoomBars { zoomBars = s.zoomBars; priceScaleVersion += 1 }
         if let f = s.cryptoFeeds, f != ((LocalPrefs.shared.object(forKey: "crypto.feeds") as? [String: String]) ?? [:]) {
             LocalPrefs.shared.set(f.isEmpty ? nil : f, forKey: "crypto.feeds")
             for sym in Set(f.keys).union(Set(watchlists.flatMap(\.symbols).map { $0.uppercased() })) where SymbolMap.cryptoProduct(sym) != nil {

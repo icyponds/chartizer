@@ -39,11 +39,31 @@ struct ChartOptions: Equatable {
 }
 
 /// Values the AppKit scroll monitor reads; it outlives any single view value.
+/// Another symbol or timeframe (or a scale set by an agent / undo): the fixed range is rebuilt from the saved
+/// stretch, not kept in old prices.
+private struct DropRange: ViewModifier {
+    let keys: [String]
+    @Binding var range: (lo: Double, hi: Double)?
+    func body(content: Content) -> some View { content.onChange(of: keys) { _, _ in range = nil } }
+}
+
+/// A fixed price range as a stretch and shift of the auto-fitted one (see ChartView.savedPriceScale).
+struct PriceScale: Codable, Equatable {
+    var stretch: Double
+    var shift: Double = 0
+    func apply(_ a: (lo: Double, hi: Double)) -> (lo: Double, hi: Double) {
+        let h = a.hi - a.lo, mid = (a.hi + a.lo) / 2 + shift * h, half = h * stretch / 2
+        return (mid - half, mid + half)
+    }
+}
+
 private final class ChartRef {
     var plotWidth: CGFloat = 1
     var plot: CGRect = .zero
     var locked = false
     var lastRange: (lo: Double, hi: Double)?   // most recent auto-fitted price range
+    var autoRange: (lo: Double, hi: Double)?   // the auto-fitted range, whether or not auto is on
+    var paneHs: [CGFloat] = []
     var lastTag: (rect: CGRect, text: String)?  // where the last-price label was drawn, for the tick flash
     /// Visible-range volume profiles, rebuilt only when the bars in view or the settings change.
     var visibleProfiles: [UUID: (key: String, profile: VPProfile?)] = [:]
@@ -93,6 +113,16 @@ struct ChartView: View {
     var savedZoom: Double? = nil
     var legacyBars: Double? = nil
     var onZoomChange: ((Double) -> Void)? = nil
+    /// Price scale with auto off, saved per chart: the range's height and middle relative to the auto-fitted range
+    /// (stretch 2 = twice the price span, shift 0.1 = middle raised by a tenth of it). Rebuilt from these after a
+    /// change of symbol or timeframe; reported when a drag or pinch on the price axis ends.
+    var savedPriceScale: PriceScale? = nil
+    var onPriceScaleChange: (PriceScale?) -> Void = { _ in }
+    /// Indicator panes stretched on their axis (Study.paneScale); `onPaneScale` saves a pane's.
+    var onPaneScale: (UUID, Double?) -> Void = { _, _ in }
+    @StateVar private var paneStretch: (id: UUID, k: Double)?
+    @StateVar private var paneDragStart: (id: UUID, k: Double)?
+    @StateVar private var pricePinchStart: (lo: Double, hi: Double)?
     @StateVar private var studyOut: [UUID: StudyOutput] = [:]
     /// Volume profiles: finer bars than the chart's (by timeframe), and each fixed-period study's profiles.
     @StateVar private var fineBars: [Interval: [Bar]] = [:]
@@ -184,7 +214,7 @@ struct ChartView: View {
             let paneHs = paneHeights(geo.size.height - timeAxisHeight)
             let plot = CGRect(x: 0, y: paneHs.prefix(panesAbove).reduce(0, +), width: max(geo.size.width - axisWidth, 10),
                               height: max(geo.size.height - timeAxisHeight - paneHs.reduce(0, +), 10))
-            let _ = { ref.plotWidth = plot.width; ref.plot = plot; ref.locked = options.locked }()
+            let _ = { ref.plotWidth = plot.width; ref.plot = plot; ref.locked = options.locked; ref.paneHs = paneHs }()
             ZStack(alignment: .topLeading) {
                 Canvas(rendersAsynchronously: false) { ctx, _ in draw(ctx, plot: plot, panes: paneHs) }
                 legend(plot: plot)
@@ -214,16 +244,23 @@ struct ChartView: View {
             }
             .gesture(DragGesture(minimumDistance: 3)
                 .onChanged { g in eventPopover = nil; drag(g, plot: plot) }
-                .onEnded { _ in dragStart = nil; dragHandle = nil })
+                .onEnded { _ in
+                    let moved = dragStart != nil && !options.autoScale
+                    dragStart = nil; dragHandle = nil
+                    if moved { reportPriceScale() }
+                    endPaneStretch()
+                })
             .simultaneousGesture(MagnifyGesture()
-                .onChanged { g in
-                    guard !options.locked else { return }
-                    if zoomStart == nil { zoomStart = visibleCount }
-                    visibleCount = clampCount(zoomStart! / g.magnification)
-                }
-                .onEnded { _ in zoomStart = nil })
+                .onChanged { g in pinch(g, plot: plot) }
+                .onEnded { _ in
+                    if pricePinchStart != nil { pricePinchStart = nil; reportPriceScale() }
+                    zoomStart = nil; endPaneStretch()
+                })
             // While a drawing tool is picked, two quick taps are two points, not "reset view".
-            .gesture(TapGesture(count: 2).onEnded { resetView() }, including: activeTool == nil ? .all : .subviews)
+            // On the price axis (the chart's or a pane's) it puts that scale back on auto.
+            .gesture(SpatialTapGesture(count: 2).onEnded { v in
+                if v.location.x > plot.maxX { resetPriceScale(at: v.location.y, plot) } else { resetView() }
+            }, including: activeTool == nil ? .all : .subviews)
             .onTapGesture { loc in tap(at: loc, plot: plot) }
             .focusable()
             .focusEffectDisabled()
@@ -317,9 +354,68 @@ struct ChartView: View {
         .onChange(of: options.log) { _, _ in manualRange = nil; onSetAutoScale(true) }
         .onChange(of: options.percent) { _, _ in manualRange = nil; onSetAutoScale(true) }
         .onChange(of: options.autoScale) { _, auto in
-            if auto { manualRange = nil } else if manualRange == nil { manualRange = ref.lastRange }
+            if auto { manualRange = nil; if savedPriceScale != nil { onPriceScaleChange(nil) } }
+            else if manualRange == nil, savedPriceScale == nil { manualRange = ref.lastRange }
         }
         .onChange(of: activeTool) { _, _ in pending = [] }
+        .modifier(DropRange(keys: [symbol, interval.rawValue, paneEditable ? String(store.priceScaleVersion) : ""], range: $manualRange))
+    }
+
+    /// Pinch: time zoom, or over the price axis a stretch of prices (that pane's, or the chart's).
+    private func pinch(_ g: MagnifyGesture.Value, plot: CGRect) {
+                    guard !options.locked else { return }
+                    // A pinch that starts over the price axis stretches prices (that pane's, or the chart's), not time.
+                    if zoomStart == nil, g.startLocation.x > plot.maxX {
+                        if let id = paneAt(g.startLocation.y, plot) {
+                            if paneDragStart == nil { paneDragStart = (id, paneScale(id)) }
+                            paneStretch = (id, clampStretch(paneDragStart!.k / g.magnification))
+                            return
+                        }
+                        guard let f = frame(plot) else { return }
+                        if pricePinchStart == nil { pricePinchStart = (f.lo, f.hi) }
+                        let s = pricePinchStart!, mid = (s.lo + s.hi) / 2, half = (s.hi - s.lo) / 2 / max(g.magnification, 0.05)
+                        manualRange = (mid - half, mid + half)
+                        if options.autoScale { onSetAutoScale(false) }
+                        return
+                    }
+                    if zoomStart == nil { zoomStart = visibleCount }
+                    visibleCount = clampCount(zoomStart! / g.magnification)
+    }
+
+    // MARK: Price axis stretch
+
+    private func clampStretch(_ k: Double) -> Double { min(max(k, 0.05), 20) }
+    private func paneScale(_ id: UUID) -> Double { studies.first { $0.id == id }?.paneScale ?? 1 }
+
+    /// The indicator pane at a y, if any.
+    private func paneAt(_ y: CGFloat, _ plot: CGRect) -> UUID? {
+        guard y < plot.minY || y > plot.maxY else { return nil }
+        let ps = paneStudies
+        for k in ps.indices where k < ref.paneHs.count {
+            let top = paneTop(plot, ref.paneHs, k)
+            if y >= top && y < top + ref.paneHs[k] { return ps[k].id }
+        }
+        return nil
+    }
+
+    private func endPaneStretch() {
+        guard let p = paneStretch else { paneDragStart = nil; return }
+        onPaneScale(p.id, abs(p.k - 1) < 0.02 ? nil : p.k)
+        paneStretch = nil; paneDragStart = nil
+    }
+
+    private func resetPriceScale(at y: CGFloat, _ plot: CGRect) {
+        if let id = paneAt(y, plot) { onPaneScale(id, nil); return }
+        manualRange = nil
+        onSetAutoScale(true)
+        onPriceScaleChange(nil)
+    }
+
+    /// Saves the fixed range as a stretch and shift of the auto-fitted one.
+    private func reportPriceScale() {
+        guard let m = manualRange, let a = ref.autoRange, a.hi > a.lo else { return }
+        let h = a.hi - a.lo
+        onPriceScaleChange(PriceScale(stretch: (m.hi - m.lo) / h, shift: ((m.hi + m.lo) / 2 - (a.hi + a.lo) / 2) / h))
     }
 
     // MARK: Interaction
@@ -437,6 +533,12 @@ struct ChartView: View {
                 d.a = shift(d.a); d.b = shift(d.b); d.c = d.c.map(shift)
             }
             onUpdateDrawing(d)
+            return
+        }
+        // Dragging an indicator pane's axis stretches that pane only.
+        if dragStart == nil, g.startLocation.x > plot.maxX, let id = paneDragStart?.id ?? paneAt(g.startLocation.y, plot) {
+            if paneDragStart == nil { paneDragStart = (id, paneScale(id)) }
+            paneStretch = (id, clampStretch(paneDragStart!.k * exp(Double(g.translation.height) / 150)))
             return
         }
         if dragStart == nil { dragStart = (rightOffset, (f.lo, f.hi), g.startLocation.x > plot.maxX) }
@@ -617,7 +719,10 @@ struct ChartView: View {
         // Leave the bottom ~20% for volume so candles don't sit on the bars.
         let hasVolume = showVolume && bars[start..<end].contains { $0.volume > 0 }
         var r = (lo: lo - pad - range * (hasVolume ? 0.2 : 0), hi: hi + pad)
-        if options.autoScale { ref.lastRange = r } else if let m = manualRange { r = m }
+        ref.autoRange = r
+        if options.autoScale { ref.lastRange = r }
+        else if let m = manualRange { r = m }
+        else if let ps = savedPriceScale { r = ps.apply(r) }
         return Frame(start: start, end: end, lastIndexF: lastF, perBar: perBar,
                      lo: r.lo, hi: r.hi, plot: plot, opts: options, base: base)
     }
@@ -849,6 +954,9 @@ struct ChartView: View {
                 if hi <= lo { hi = lo + 1 }
                 let pad = (hi - lo) * 0.08; lo -= pad; hi += pad
             }
+            // Stretched on its axis (drag or pinch there; double-click / double-tap resets).
+            let k = paneStretch?.id == st.id ? paneStretch!.k : (st.paneScale ?? 1)
+            if k != 1 { let mid = (lo + hi) / 2, half = (hi - lo) / 2 * k; lo = mid - half; hi = mid + half }
             let top = r.minY + 6, bot = r.maxY - 4
             let yv: (Double) -> CGFloat = { v in bot - CGFloat((v - lo) / (hi - lo)) * (bot - top) }
             for lv in out.levels {

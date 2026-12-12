@@ -116,6 +116,8 @@ struct Study: Codable, Identifiable, Hashable {
     var paneHeight: Double? = nil
     /// Its pane sits above the price chart (the price chart is a pane like the others and can move).
     var abovePrice: Bool? = nil
+    /// Its pane's price scale stretched on the axis (1 = fitted; 2 = twice the span, so flatter).
+    var paneScale: Double? = nil
     /// Volume profiles: the period of a fixed profile (an Interval; nil = the next timeframe up from the chart's),
     /// and the drawing options.
     var period: String? = nil

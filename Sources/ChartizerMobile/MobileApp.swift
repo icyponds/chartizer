@@ -269,6 +269,20 @@ struct ChartTab: View {
                 header
                 HStack(spacing: 0) {
                     timeframes
+                    // Undo / redo, shown only while there is something to undo or redo.
+                    if store.canUndo || store.canRedo {
+                        HStack(spacing: 0) {
+                            Button { store.undoUserChange() } label: { Image(systemName: "arrow.uturn.backward").frame(width: 34, height: 34) }
+                                .disabled(!store.canUndo).accessibilityLabel("Undo")
+                            Button { store.redoUserChange() } label: { Image(systemName: "arrow.uturn.forward").frame(width: 34, height: 34) }
+                                .disabled(!store.canRedo).accessibilityLabel("Redo")
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .buttonStyle(.plain)
+                        .glassCapsule(interactive: true)
+                        .padding(.trailing, 6).padding(.bottom, 6)
+                        .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                    }
                     // Drawing tools: a glass button beside the timeframes.
                     Button { withAnimation(.snappy(duration: 0.2)) { drawing.toggle(); if !drawing { store.activeTool = nil } } } label: {
                         Image(systemName: "pencil.tip.crop.circle").font(.title3)
