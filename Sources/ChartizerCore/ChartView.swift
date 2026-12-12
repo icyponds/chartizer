@@ -75,11 +75,7 @@ private final class ChartRef {
     var menuObservers: [NSObjectProtocol] = []
 }
 
-/// What the chart's context menu is about, taken where the pointer was before the menu opened.
-private struct MenuSnap: Equatable {
-    var inPlot = true
-    var anchor: Date?
-}
+
 
 private let fibLevels: [(Double, String)] = [
     (0, "#787B86"), (0.236, "#F23645"), (0.382, "#FF9800"), (0.5, "#4CAF50"),
@@ -173,7 +169,6 @@ struct ChartView: View {
     @StateVar private var zoomSave: Task<Void, Never>?
     @StateVar private var restoringZoom = false
     // Bars hidden past the right edge; negative leaves empty room after the last candle. Starts at the right margin.
-    @StateVar private var menuSnap = MenuSnap()
     @StateVar private var rightOffset: Double = -Double((LocalPrefs.shared.object(forKey: "chart.rightMargin") as? Int) ?? Defaults.rightMargin)
     @StateVar private var manualRange: (lo: Double, hi: Double)?   // fixed price range when auto is off
     @StateVar private var hover: CGPoint?
@@ -279,8 +274,6 @@ struct ChartView: View {
             .onContinuousHover { phase in
                 guard !ref.menuOpen else { return }
                 if case .active(let p) = phase { hover = p } else { hover = nil }
-                let snap = menuSnapshot(plot)
-                if snap != menuSnap { menuSnap = snap }
                 if let report = onHoverTime {
                     report(hover.flatMap { h in frame(plot).map { f in bars[min(max(f.index(atX: h.x), 0), bars.count - 1)].time } })
                 }
@@ -320,26 +313,7 @@ struct ChartView: View {
             .onDeleteCommand { deleteSelection() }
             #endif
             .onKeyPress(.escape) { eventPopover = nil; pending = []; selected = nil; selectedSeries = nil; onToolFinished(); return .handled }
-            .contextMenu {
-                if let s = selected { Button("Delete drawing") { onDeleteDrawing(s); selected = nil } }
-                if paneEditable {
-                    if selected != nil { visualOrderMenu("drawings") }
-                    else if menuSnap.inPlot { visualOrderMenu("price") }
-                }
-                Button("Reset chart view") { resetView() }
-                if paneEditable, let t = menuSnap.anchor {
-                    Button("Anchor VWAP here (\(t.formatted(date: .abbreviated, time: interval.isIntraday ? .shortened : .omitted)))") {
-                        store.addAnchoredVWAP(at: t)
-                    }
-                }
-                if paneEditable, !paneStudies.isEmpty {
-                    Button("Move price chart up") { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(nil, by: -1) } }
-                        .disabled(panesAbove == 0)
-                    Button("Move price chart down") { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(nil, by: 1) } }
-                        .disabled(panesAbove == paneStudies.count)
-                }
-                if !compares.isEmpty { Button("Remove all compares") { onRemoveAllCompares() } }
-            }
+            .stableContextMenu { chartMenu() }
         }
         .onAppear {
             // Debug hook for window captures: CHARTIZER_POPOVER=ma opens the moving-average settings, or an indicator's
@@ -1204,16 +1178,6 @@ struct ChartView: View {
                 }
             }
         }
-        .contextMenu {
-            if !st.kind.overlay {
-                Button("Move pane up") { onUp?() }.disabled(onUp == nil)
-                Button("Move pane down") { onDown?() }.disabled(onDown == nil)
-                Divider()
-            }
-            Button("Settings…") { studySettings = st.id }
-            Button(studyVisible(st) ? "Hide" : "Show") { onToggleHidden("st:\(st.id)") }
-            Button("Remove \(st.kind.short)") { removeStudySafely(st.id) }
-        }
         .popover(isPresented: Binding(get: { studySettings == st.id }, set: { if !$0 { studySettings = nil } }), arrowEdge: .bottom) {
             #if os(iOS)
             NavigationStack {
@@ -1875,13 +1839,7 @@ struct ChartView: View {
         .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor.opacity(legendSelected(key) ? 0.8 : 0), lineWidth: 1.5))
         .contentShape(Rectangle())
         .onHover { legendHover = $0 ? key : (legendHover == key ? nil : legendHover) }
-        .contextMenu {
-            // Right-click (long-press on the phone): visual order, for what's drawn on the price chart.
-            if paneEditable, layerKeys.contains(key) { visualOrderMenu(key) }
-            if paneEditable, key.hasPrefix("st:") || key.hasPrefix("cmp:") || key == "volume" {
-                Button(key == "volume" ? "Hide" : "Remove", systemImage: key == "volume" ? "eye.slash" : "trash", role: .destructive) { removeSeries(key) }
-            }
-        }
+        .stableContextMenu { legendMenu(key) }
         #if os(macOS)
         // A click selects the line (Delete removes it); the buttons on the row still work.
         .simultaneousGesture(TapGesture().onEnded {
@@ -1902,11 +1860,65 @@ struct ChartView: View {
     }
 
     /// "Visual order" submenu: bring a price-chart layer forward or send it back.
-    /// The context menu's subject for where the pointer is now.
-    private func menuSnapshot(_ plot: CGRect) -> MenuSnap {
-        guard let h = hover else { return MenuSnap() }
-        guard plot.contains(h), let f = frame(plot), !bars.isEmpty else { return MenuSnap(inPlot: false, anchor: nil) }
-        return MenuSnap(inPlot: true, anchor: bars[min(max(f.index(atX: h.x), 0), bars.count - 1)].time)
+    /// A legend line's right-click (long-press) menu.
+    private func legendMenu(_ key: String) -> [MenuEntry] {
+        var m: [MenuEntry] = []
+        if key.hasPrefix("st:"), let st = studies.first(where: { "st:\($0.id)" == key }) {
+            if !st.kind.overlay, paneEditable, let k = paneStudies.firstIndex(where: { $0.id == st.id }) {
+                let pos = k < panesAbove ? k : k + 1, n = paneStudies.count + 1
+                m += [.action("Move pane up", enabled: pos > 0) { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(st.id, by: -1) } },
+                      .action("Move pane down", enabled: pos < n - 1) { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(st.id, by: 1) } },
+                      .divider]
+            }
+            m += [.action("Settings…") { studySettings = st.id },
+                  .action(studyVisible(st) ? "Hide" : "Show") { onToggleHidden(key) }]
+            if paneEditable, layerKeys.contains(key) { m.append(visualOrderEntry(key)) }
+            m.append(.action("Remove \(st.kind.short)", icon: "trash", destructive: true) { removeStudySafely(st.id) })
+            return m
+        }
+        // Right-click (long-press on the phone): visual order, for what's drawn on the price chart.
+        if paneEditable, layerKeys.contains(key) { m.append(visualOrderEntry(key)) }
+        if paneEditable, key.hasPrefix("cmp:") || key == "volume" {
+            m.append(.action(key == "volume" ? "Hide" : "Remove", icon: key == "volume" ? "eye.slash" : "trash", destructive: true) { removeSeries(key) })
+        }
+        return m
+    }
+
+    /// The chart's right-click menu, built when it opens (where the pointer is then). Over a legend line, that
+    /// line's menu (the chart's menu catcher sits above the legend on the Mac).
+    private func chartMenu() -> [MenuEntry] {
+        if let k = legendHover { let lm = legendMenu(k); if !lm.isEmpty { return lm } }
+        var m: [MenuEntry] = []
+        if let s = selected { m.append(.action("Delete drawing") { onDeleteDrawing(s); selected = nil }) }
+        let inPlot = hover.map { ref.plot.contains($0) } ?? true
+        if paneEditable {
+            if selected != nil { m.append(visualOrderEntry("drawings")) }
+            else if inPlot { m.append(visualOrderEntry("price")) }
+        }
+        m.append(.action("Reset chart view") { resetView() })
+        if paneEditable, let h = hover, let f = frame(ref.plot), ref.plot.contains(h), !bars.isEmpty {
+            let t = bars[min(max(f.index(atX: h.x), 0), bars.count - 1)].time
+            m.append(.action("Anchor VWAP here (\(t.formatted(date: .abbreviated, time: interval.isIntraday ? .shortened : .omitted)))") {
+                store.addAnchoredVWAP(at: t)
+            })
+        }
+        if paneEditable, !paneStudies.isEmpty {
+            m.append(.action("Move price chart up", enabled: panesAbove > 0) { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(nil, by: -1) } })
+            m.append(.action("Move price chart down", enabled: panesAbove < paneStudies.count) { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(nil, by: 1) } })
+        }
+        if !compares.isEmpty { m.append(.action("Remove all compares") { onRemoveAllCompares() }) }
+        return m
+    }
+
+    /// "Visual order: <item>" with the four moves (and Reset order).
+    private func visualOrderEntry(_ key: String) -> MenuEntry {
+        var items: [MenuEntry] = LayerMove.allCases.map { mv in
+            .action(mv.title, icon: mv.icon, enabled: Layers.canMove(store.layerOrder, key: key, mv, present: store.presentLayers, studies: store.studies)) {
+                store.moveLayer(key, mv)
+            }
+        }
+        if !store.layerOrder.isEmpty { items += [.divider, .action("Reset order") { store.layerOrder = [] }] }
+        return .submenu(Platform.isMac ? "Visual order: \(Layers.title(key, studies: store.studies))" : "Visual order", items)
     }
 
     /// Mac: notes when a menu opens and closes (see ChartRef.menuOpen).
@@ -1919,26 +1931,6 @@ struct ChartView: View {
             NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { _ in r.menuOpen = false },
         ]
         #endif
-    }
-
-    @ViewBuilder private func visualOrderMenu(_ key: String) -> some View {
-        #if os(iOS)
-        // The long-press menu: the moves themselves, under a heading.
-        Section("Visual order") { visualOrderItems(key) }
-        #else
-        Menu("Visual order: \(Layers.title(key, studies: store.studies))") { visualOrderItems(key) }
-        #endif
-    }
-
-    @ViewBuilder private func visualOrderItems(_ key: String) -> some View {
-            ForEach(LayerMove.allCases) { m in
-                Button { store.moveLayer(key, m) } label: { Label(m.title, systemImage: m.icon) }
-                    .disabled(!Layers.canMove(store.layerOrder, key: key, m, present: store.presentLayers, studies: store.studies))
-            }
-            if !store.layerOrder.isEmpty {
-                Divider()
-                Button("Reset order") { store.layerOrder = [] }
-            }
     }
 
     /// A bar's time in another zone: "11:30 PT", or "Sat 13 01:30 JST" when it falls on another day there.
