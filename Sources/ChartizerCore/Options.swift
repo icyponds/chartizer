@@ -559,7 +559,7 @@ extension Store {
             let rate = await riskFreeRate()
             var want = expiry ?? o.expiry.flatMap { e in o.chain?.symbol == sym ? e : nil }
             var c = try await OptionsProvider.shared.chain(sym, expiry: want, rate: rate, maxAge: force ? 0 : 60)
-            if want == nil, let target = c.expiries.min(by: { abs(OptionsCommands.dteValue($0) - Defaults.optionDays) < abs(OptionsCommands.dteValue($1) - Defaults.optionDays) }),
+            if want == nil, let target = c.expiries.min(by: { abs(OptionDays.dteValue($0) - Defaults.optionDays) < abs(OptionDays.dteValue($1) - Defaults.optionDays) }),
                target != c.expiry {
                 // First look at a symbol: the expiry nearest a month out, not this week's.
                 want = target
@@ -675,4 +675,16 @@ extension Store {
         await loadOptionChain(symbol: s.symbol, expiry: exp)
         options.strategy = s
     }
+}
+
+/// Expiry dates as shown and passed around: YYYY-MM-DD in New York time, and days left.
+enum OptionDays {
+    static let nyDay: DateFormatter = {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "America/New_York"); return f
+    }()
+
+    static func day(_ d: Date) -> String { nyDay.string(from: d) }
+    static func dteValue(_ d: Date) -> Double { d.timeIntervalSinceNow / 86400 }
+    static func dte(_ d: Date) -> Int { max(Int((d.timeIntervalSinceNow / 86400).rounded(.up)), 0) }
 }

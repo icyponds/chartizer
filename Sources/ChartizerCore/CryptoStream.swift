@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import Foundation
 
 /// Live crypto trades over each exchange's free public websocket: one connection per venue (Coinbase, Kraken,
@@ -24,7 +24,7 @@ final class CryptoStream {
             s.onTick = { [weak self] key, tick in self?.record(key, tick) }
             sockets[v] = s
         }
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+        Platform.wakeCenter.addObserver(forName: Platform.didWake, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.sockets.values.forEach { $0.reconnect(now: true) } }
         }
         flushTask = Task { [weak self] in

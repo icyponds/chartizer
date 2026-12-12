@@ -794,13 +794,6 @@ struct IndicatorEditor: View {
     }
 }
 
-extension Color {
-    var hexString: String {
-        let c = NSColor(self).usingColorSpace(.sRGB) ?? .gray
-        return String(format: "#%02X%02X%02X", Int(c.redComponent * 255), Int(c.greenComponent * 255), Int(c.blueComponent * 255))
-    }
-}
-
 struct SettingsView: View {
     @Environment(Store.self) private var store
     @StateVar private var token = ""
@@ -929,7 +922,6 @@ struct WatchColumns<A: View, B: View, C: View>: View {
 }
 
 /// Horizontal inset shared by the watchlist header and rows.
-let watchInset: CGFloat = 10
 
 /// Last price and change in the top bar; observes only the selected symbol's quote.
 struct TopQuote: View {

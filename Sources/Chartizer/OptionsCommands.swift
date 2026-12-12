@@ -4,14 +4,9 @@ import Foundation
 
 @MainActor
 enum OptionsCommands {
-    static let nyDay: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "America/New_York"); return f
-    }()
-
-    static func day(_ d: Date) -> String { nyDay.string(from: d) }
-    nonisolated static func dteValue(_ d: Date) -> Double { d.timeIntervalSinceNow / 86400 }
-    static func dte(_ d: Date) -> Int { max(Int((d.timeIntervalSinceNow / 86400).rounded(.up)), 0) }
+    static func day(_ d: Date) -> String { OptionDays.day(d) }
+    static func dte(_ d: Date) -> Int { OptionDays.dte(d) }
+    static var nyDay: DateFormatter { OptionDays.nyDay }
     static func r(_ v: Double?, _ places: Int = 4) -> Any {
         guard let v, v.isFinite else { return NSNull() }
         let p = pow(10, Double(places)); return (v * p).rounded() / p

@@ -1,0 +1,80 @@
+import SwiftUI
+
+// Agent-facing state shared by every platform: panel/card requests, the change toast and the undo snapshots.
+// The commands and the socket server that use them are macOS-only (Sources/Chartizer/Control.swift).
+
+struct PanelRequest: Equatable { let name: String; let id = UUID() }
+/// An agent's request to open (or close) the card of an event bubble on the live chart.
+struct EventCardRequest: Equatable { var date: Date; var kind: EventDetailView.Kind?; var hide = false; let id = UUID() }
+struct AgentToast: Equatable { let text: String; let id = UUID() }
+
+/// Chart state saved before each agent change, so the toast's Undo (and the `undo` tool) can put it back.
+struct AgentSnapshot {
+    let layout: ChartLayout
+    let symbol: String?
+    let compares: [String]
+    let drawings: [String: [Drawing]]
+    let watchlists: [Watchlist]
+    let selectedList: UUID?
+    let windows: [ChartWindowState]
+    let strategy: OptionStrategy
+    let savedStrategies: [OptionStrategy]
+}
+
+extension Store {
+    func snapshotForAgent() {
+        agentUndo.append(AgentSnapshot(layout: captureLayout(name: "", includeSymbol: false), symbol: selectedSymbol, compares: compareSymbols,
+                                       drawings: drawings, watchlists: watchlists, selectedList: selectedListID,
+                                       windows: { captureLiveCell(); return chartWindows }(),
+                                       strategy: options.strategy, savedStrategies: options.saved))
+        if agentUndo.count > 30 { agentUndo.removeFirst() }
+    }
+
+    @discardableResult func undoAgentChange() -> Bool {
+        guard let s = agentUndo.popLast() else { return false }
+        // Grids first (window frames stay where they are now), then the live chart's own setup.
+        for w in s.windows {
+            guard let i = windowIndex(w.id) else { continue }
+            var restored = w; restored.frame = chartWindows[i].frame
+            chartWindows[i] = restored
+        }
+        if let w = windowIndex(liveWindow), !chartWindows[w].cells.indices.contains(chartWindows[w].active) { chartWindows[w].active = 0 }
+        var layout = s.layout; layout.symbol = s.symbol; layout.compares = s.compares
+        applyCell(layout)
+        extendedHours = s.layout.extendedHours
+        scheduleGridSave()
+        if selectedSymbol != s.symbol { selectedSymbol = s.symbol }
+        if compareSymbols != s.compares { compareSymbols = s.compares }
+        drawings = s.drawings
+        if watchlists != s.watchlists { watchlists = s.watchlists }
+        selectedListID = s.selectedList
+        options.strategy = s.strategy
+        if options.saved != s.savedStrategies { options.saved = s.savedStrategies; options.persist() }
+        agentToast = nil
+        return true
+    }
+}
+
+/// Toast at the bottom of the window after an agent's change, with Undo.
+struct AgentToastView: View {
+    @Environment(Store.self) private var store
+    var body: some View {
+        if let t = store.agentToast {
+            HStack(spacing: 10) {
+                Image(systemName: "sparkles")
+                Text(t.text).lineLimit(1)
+                Button("Undo") { store.undoAgentChange() }.buttonStyle(.borderless)
+            }
+            .font(.callout)
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .background(Capsule().fill(.regularMaterial))
+            .overlay(Capsule().stroke(Color.secondary.opacity(0.25)))
+            .padding(.bottom, 34)
+            .transition(.opacity)
+            .task(id: t.id) {
+                try? await Task.sleep(for: .seconds(4))
+                if store.agentToast?.id == t.id { withAnimation { store.agentToast = nil } }
+            }
+        }
+    }
+}

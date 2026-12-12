@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import ImageIO
 
 // ticker logos: company logos for stocks/ETFs, coin icons for crypto, flags for bonds and
@@ -128,9 +127,9 @@ actor LogoStore {
         return d
     }()
     private let maxAge: TimeInterval = 30 * 86400
-    private let memory = NSCache<NSString, NSImage>()
+    private let memory = NSCache<NSString, PlatformImage>()
     private var misses: Set<String> = []
-    private var inFlight: [String: Task<NSImage?, Never>] = [:]
+    private var inFlight: [String: Task<PlatformImage?, Never>] = [:]
     private var running = 0
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
@@ -138,9 +137,9 @@ actor LogoStore {
         key.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
     }
 
-    nonisolated func cached(_ key: String) -> NSImage? { LogoMemory.shared.object(forKey: key as NSString) }
+    nonisolated func cached(_ key: String) -> PlatformImage? { LogoMemory.shared.object(forKey: key as NSString) }
 
-    func image(key: String, urls: [URL]) async -> NSImage? {
+    func image(key: String, urls: [URL]) async -> PlatformImage? {
         if let m = memory.object(forKey: key as NSString) { return m }
         if misses.contains(key) { return nil }
         if let t = inFlight[key] { return await t.value }
@@ -158,10 +157,10 @@ actor LogoStore {
         return Date().timeIntervalSince(d) < maxAge
     }
 
-    private func loadUncached(key: String, urls: [URL]) async -> NSImage? {
+    private func loadUncached(key: String, urls: [URL]) async -> PlatformImage? {
         let png = dir.appendingPathComponent(fileName(key) + ".png")
         let miss = dir.appendingPathComponent(fileName(key) + ".miss")
-        if fresh(png), let d = try? Data(contentsOf: png), let img = NSImage(data: d) { return img }
+        if fresh(png), let d = try? Data(contentsOf: png), let img = PlatformImage(data: d) { return img }
         if fresh(miss) { return nil }
         await acquire()
         defer { release() }
@@ -173,7 +172,7 @@ actor LogoStore {
                   let small = Self.downsample(d, px: 36) else { continue }
             try? small.write(to: png)
             try? FileManager.default.removeItem(at: miss)
-            return NSImage(data: small)
+            return PlatformImage(data: small)
         }
         FileManager.default.createFile(atPath: miss.path, contents: Data())
         return nil
@@ -194,14 +193,16 @@ actor LogoStore {
                                      kCGImageSourceThumbnailMaxPixelSize: px,
                                      kCGImageSourceCreateThumbnailWithTransform: true]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
-        let rep = NSBitmapImageRep(cgImage: cg)
-        return rep.representation(using: .png, properties: [:])
+        let out = NSMutableData()
+        guard let dst = CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dst, cg, nil)
+        return CGImageDestinationFinalize(dst) ? out as Data : nil
     }
 }
 
 /// Main-thread-readable copy of the in-memory cache, so rows that scroll back into view draw immediately.
 enum LogoMemory {
-    static let shared: NSCache<NSString, NSImage> = { let c = NSCache<NSString, NSImage>(); c.countLimit = 600; return c }()
+    static let shared: NSCache<NSString, PlatformImage> = { let c = NSCache<NSString, PlatformImage>(); c.countLimit = 600; return c }()
 }
 
 struct TickerLogo: View {
@@ -223,7 +224,7 @@ private struct LogoView: View {
             ZStack(alignment: .topLeading) {
                 LogoView(kind: a, size: size)
                 LogoView(kind: b, size: size)
-                    .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
+                    .overlay(Circle().stroke(Color.windowBackground, lineWidth: 1.5))
                     .offset(x: size * 0.55)
             }
             .frame(width: size * 1.55, height: size, alignment: .leading)
@@ -272,14 +273,14 @@ private struct RemoteLogo: View {
     let urls: [URL]
     let size: CGFloat
     /// The image together with the key it was loaded for, so a view reused for another symbol never shows the old logo.
-    @StateVar private var loaded: (key: String, image: NSImage)?
+    @StateVar private var loaded: (key: String, image: PlatformImage)?
 
     var body: some View {
         Group {
             if let img = LogoMemory.shared.object(forKey: key as NSString) ?? (loaded?.key == key ? loaded?.image : nil) {
                 ZStack {
                     Circle().fill(.white)
-                    Image(nsImage: img).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                    Image(platformImage: img).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                 }
             } else {
                 LetterLogo(letter: String(key.replacingOccurrences(of: "coin-", with: "").prefix(1)), size: size)

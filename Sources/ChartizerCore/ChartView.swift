@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 extension Color {
     init(hex: String) {
@@ -164,7 +163,9 @@ struct ChartView: View {
                 let over = hover.flatMap { h in frame(plot).flatMap { marker(at: h, $0, plot) } } != nil
                 if over != pointer {
                     pointer = over
+                    #if os(macOS)
                     if over { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                    #endif
                 }
             }
             .gesture(DragGesture(minimumDistance: 3)
@@ -181,7 +182,9 @@ struct ChartView: View {
             .onTapGesture { loc in tap(at: loc, plot: plot) }
             .focusable()
             .focusEffectDisabled()
+            #if os(macOS)
             .onDeleteCommand { if let s = selected { onDeleteDrawing(s); selected = nil } }
+            #endif
             .onKeyPress(.escape) { eventPopover = nil; pending = []; selected = nil; onToolFinished(); return .handled }
             .contextMenu {
                 if let s = selected { Button("Delete drawing") { onDeleteDrawing(s); selected = nil } }
@@ -209,8 +212,10 @@ struct ChartView: View {
             store.eventCardShown = p.map { "\($0.kind == .dividend ? "dividend" : $0.kind == .upcoming ? "next earnings" : "earnings") \($0.date.formatted(.iso8601.year().month().day()))" }
         }
         .onDisappear {
+            #if os(macOS)
             if let m = scrollMonitor { NSEvent.removeMonitor(m); scrollMonitor = nil }
             if pointer { NSCursor.pop(); pointer = false }
+            #endif
         }
         .task(id: symbol) { await loadFinancials() }
         .onChange(of: events.count) { _, _ in Task { await loadFinancials() } }
@@ -254,7 +259,17 @@ struct ChartView: View {
     private func clampOffset(_ o: Double) -> Double { min(max(o, -visibleCount * 0.8), max(Double(bars.count) - 5, 0)) }
 
     /// Trackpad / mouse wheel: scroll down zooms in, scroll up zooms out; sideways scroll pans.
+    /// ⌘ held: drawing points snap to the bar's high, low, open or close (macOS).
+    static var magnetHeld: Bool {
+        #if os(macOS)
+        NSEvent.modifierFlags.contains(.command)
+        #else
+        false
+        #endif
+    }
+
     private func installScrollMonitor() {
+        #if os(macOS)
         if scrollMonitor != nil { return }
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { e in
             guard hover != nil, !ref.locked else { return e }
@@ -269,12 +284,13 @@ struct ChartView: View {
             }
             return nil
         }
+        #endif
     }
 
     private func chartPoint(_ loc: CGPoint, _ f: Frame) -> ChartPoint {
         // Holding ⌘ snaps to the nearest wick end or body end (high, low, open, close) of the bar under the cursor,
         // as a magnet, so measured percentages are exact.
-        if NSEvent.modifierFlags.contains(.command) {
+        if Self.magnetHeld {
             let i = max(0, min(bars.count - 1, f.index(atX: loc.x)))
             if bars.indices.contains(i) {
                 let b = bars[i]
@@ -782,7 +798,7 @@ struct ChartView: View {
                 Color.clear
                     .frame(width: width, height: 7)
                     .contentShape(Rectangle())
-                    .onHover { inside in if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() } }
+                    .hoverCursor(true)
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .local)
                         .onChanged { v in
                             let start = paneDrag?.id == st.id ? paneDrag!.start : panes[k]
@@ -1268,7 +1284,7 @@ struct ChartView: View {
                                         Text("\(ma.kind.rawValue) \(ma.length)")
                                     }
                                 }
-                                .toggleStyle(.checkbox)
+                                .checkboxStyle()
                             }
                         }
                         .padding(12)

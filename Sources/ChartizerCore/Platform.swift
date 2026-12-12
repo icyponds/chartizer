@@ -1,0 +1,117 @@
+import SwiftUI
+#if os(macOS)
+import AppKit
+typealias PlatformImage = NSImage
+#else
+import UIKit
+typealias PlatformImage = UIImage
+#endif
+
+// The few places where macOS and iOS differ, kept in one file.
+
+extension Color {
+    var hexString: String {
+        var r: CGFloat = 0.5, g: CGFloat = 0.5, b: CGFloat = 0.5
+        #if os(macOS)
+        if let c = NSColor(self).usingColorSpace(.sRGB) { r = c.redComponent; g = c.greenComponent; b = c.blueComponent }
+        #else
+        var a: CGFloat = 1
+        UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
+        #endif
+        func byte(_ v: CGFloat) -> Int { Int((min(max(v, 0), 1) * 255).rounded()) }
+        return String(format: "#%02X%02X%02X", byte(r), byte(g), byte(b))
+    }
+}
+
+extension Color {
+    /// The window's background color.
+    static var windowBackground: Color {
+        #if os(macOS)
+        Color(nsColor: .windowBackgroundColor)
+        #else
+        Color(uiColor: .systemBackground)
+        #endif
+    }
+}
+
+extension Image {
+    init(platformImage: PlatformImage) {
+        #if os(macOS)
+        self.init(nsImage: platformImage)
+        #else
+        self.init(uiImage: platformImage)
+        #endif
+    }
+}
+
+enum Platform {
+    #if os(macOS)
+    static let isMac = true
+    #else
+    static let isMac = false
+    #endif
+
+    /// Whether the app is in front (live feeds slow down otherwise).
+    @MainActor static var appActive: Bool {
+        #if os(macOS)
+        NSApp?.isActive ?? true
+        #else
+        UIApplication.shared.applicationState == .active
+        #endif
+    }
+
+    static var willTerminate: Notification.Name {
+        #if os(macOS)
+        NSApplication.willTerminateNotification
+        #else
+        UIApplication.willTerminateNotification
+        #endif
+    }
+
+    /// Posted when the machine wakes from sleep (macOS) or the app comes back to the foreground (iOS).
+    static var wakeCenter: NotificationCenter {
+        #if os(macOS)
+        NSWorkspace.shared.notificationCenter
+        #else
+        NotificationCenter.default
+        #endif
+    }
+    static var didWake: Notification.Name {
+        #if os(macOS)
+        NSWorkspace.didWakeNotification
+        #else
+        UIApplication.willEnterForegroundNotification
+        #endif
+    }
+}
+
+extension View {
+    /// Pointer cursor change on hover (macOS only).
+    func hoverCursor(_ resize: Bool = false, vertical: Bool = false) -> some View {
+        #if os(macOS)
+        return onHover { inside in
+            if inside { (resize ? (vertical ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown) : NSCursor.pointingHand).push() } else { NSCursor.pop() }
+        }
+        #else
+        return self
+        #endif
+    }
+
+    /// A checkbox on macOS, a switch on iOS.
+    @ViewBuilder func checkboxStyle() -> some View {
+        #if os(macOS)
+        toggleStyle(.checkbox)
+        #else
+        toggleStyle(.switch)
+        #endif
+    }
+
+    /// Borderless menu button on macOS, the default menu on iOS.
+    @ViewBuilder func borderlessMenu() -> some View {
+        #if os(macOS)
+        menuStyle(.borderlessButton)
+        #else
+        self
+        #endif
+    }
+}

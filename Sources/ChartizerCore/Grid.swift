@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 // Several charts per window, and several windows. Each window has a grid of cells; each cell is a full chart setup
 // (symbol, timeframe, chart type, indicators, averages, compares, scale toggles), stored as a ChartLayout.
@@ -578,10 +577,10 @@ private struct GridDivider: View {
     let onDrag: (CGFloat) -> Void
     @StateVar private var last: CGFloat = 0
     var body: some View {
-        Rectangle().fill(Color(nsColor: .separatorColor))
+        Rectangle().fill(Color.secondary.opacity(0.3))
             .frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
             .padding(vertical ? .horizontal : .vertical, 3).contentShape(Rectangle())
-            .onHover { if $0 { (vertical ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).push() } else { NSCursor.pop() } }
+            .hoverCursor(true, vertical: vertical)
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { g in
                     let t = vertical ? g.translation.width : g.translation.height
@@ -767,7 +766,7 @@ struct GridMenuButton: View {
                 Toggle("Crosshair", isOn: Binding(get: { s.crosshair }, set: { var n = s; n.crosshair = $0; store.setSync(n, window: windowID) }))
                 Toggle("Time range", isOn: Binding(get: { s.time }, set: { var n = s; n.time = $0; store.setSync(n, window: windowID) }))
             }
-            .toggleStyle(.checkbox)
+            .checkboxStyle()
             if let st, st.cells.count > 1 {
                 HStack(spacing: 8) {
                     Text("Shared timeframe").foregroundStyle(.secondary)
@@ -830,6 +829,7 @@ struct GridIcon: View {
 }
 
 // MARK: - Window tracking
+#if os(macOS)
 
 /// Ties a SwiftUI window to its saved state: restores and saves its frame, makes its active chart live when it
 /// becomes the key window, pauses its background charts while it's hidden, and forgets it when it's closed.
@@ -889,6 +889,8 @@ struct WindowTracker: NSViewRepresentable {
         }
     }
 }
+
+#endif
 
 struct NewWindowButton: View {
     let store: Store

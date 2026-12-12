@@ -90,3 +90,6 @@ final class LocalPrefs: @unchecked Sendable {
         try? d.write(to: Self.url, options: .atomic)
     }
 }
+
+/// Horizontal inset of watchlist rows.
+let watchInset: CGFloat = 10

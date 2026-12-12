@@ -218,7 +218,7 @@ struct FuturesCurveView: View {
                             })) {
                                 HStack(spacing: 4) { Circle().fill(o.color).frame(width: 8, height: 8); Text(o.title) }
                             }
-                            .toggleStyle(.checkbox)
+                            .checkboxStyle()
                         }
                         Spacer()
                     }

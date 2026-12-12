@@ -157,7 +157,7 @@ struct LayoutMenu: View {
                 if store.layoutModified { Circle().fill(Color.secondary).frame(width: 5, height: 5).help("Changed since saved") }
             }
         }
-        .menuStyle(.borderlessButton).fixedSize()
+        .borderlessMenu().fixedSize()
         .help("Chart layouts: indicators, chart type, timeframe and options")
         .sheet(item: $nameEdit) { e in
             SectionNameSheet(title: e.rename == nil ? "Save layout as" : "Rename layout", name: e.name, placeholder: "Layout name") { n in

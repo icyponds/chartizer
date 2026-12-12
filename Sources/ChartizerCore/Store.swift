@@ -2,7 +2,6 @@ import SwiftUI
 import Foundation
 import Observation
 import Security
-import AppKit
 
 enum ProviderKind: String, Codable, CaseIterable, Identifiable {
     case yahoo = "Yahoo Finance (free, unofficial)"
@@ -113,7 +112,7 @@ final class Store {
         loadUIState()
         loadLayouts()
         loadGrid()
-        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+        NotificationCenter.default.addObserver(forName: Platform.willTerminate, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.terminating = true; self?.saveGridNow(); self?.saveUIStateNow() }
         }
         // Debug hooks for window captures of a separate test copy: pick symbol / list / timeframe.
@@ -370,7 +369,7 @@ final class Store {
     private func startTimer() {
         timer = Task { [weak self] in
             while !Task.isCancelled {
-                let active = NSApp?.isActive ?? true
+                let active = Platform.appActive
                 try? await Task.sleep(for: .seconds(active ? 5 : 30))
                 guard let self else { return }
                 await self.refreshQuotes()

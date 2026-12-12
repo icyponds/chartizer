@@ -101,7 +101,7 @@ struct ChartTypeMenu: View {
             } label: {
                 Image(systemName: store.chartStyle.type.icon)
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .borderlessMenu().menuIndicator(.hidden).fixedSize()
             .opacity(forcedLine ? 0.45 : 1)
             .help("Chart type: \(store.chartStyle.type.rawValue)")
             if forcedLine {

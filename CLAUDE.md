@@ -2,6 +2,15 @@
 
 Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chartizer.app`).
 
+## Layout
+
+- `Sources/ChartizerCore`: code shared by the Mac and iOS apps (data feeds, models, Store, charts, financials,
+  options, curves, agent undo state). Must compile for both: platform differences go through `Platform.swift`
+  or `#if os(macOS)`.
+- `Sources/Chartizer`: the Mac app's shell (windows, menus, settings) and the MCP server (Control.swift,
+  OptionsCommands.swift). SwiftPM builds it as one module together with ChartizerCore, so nothing needs `public`.
+- `Sources/ChartizerMCP`: the stdio bridge for MCP clients.
+
 ## Rules
 
 - Every setting gets one shipped default in `Sources/Chartizer/Defaults.swift`. What the user changes is saved locally in

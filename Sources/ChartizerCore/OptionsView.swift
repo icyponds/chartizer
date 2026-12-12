@@ -77,7 +77,7 @@ struct OptionChainView: View {
                         } label: {
                             VStack(spacing: 0) {
                                 Text(e.formatted(.dateTime.month(.abbreviated).day())).font(.system(size: 11, weight: sel ? .semibold : .regular))
-                                Text("\(OptionsCommands.dte(e))d").font(.system(size: 9)).foregroundStyle(.secondary)
+                                Text("\(OptionDays.dte(e))d").font(.system(size: 9)).foregroundStyle(.secondary)
                             }
                             .padding(.horizontal, 7).padding(.vertical, 3)
                             .background(RoundedRectangle(cornerRadius: 5).fill(sel ? Color.accentColor.opacity(0.15) : .clear))
@@ -107,7 +107,7 @@ struct OptionChainView: View {
                     if on { c.append(col); c = OptionColumn.allCases.filter { c.contains($0) } } else { c.removeAll { $0 == col } }
                     o.columns = c
                 }))
-                .toggleStyle(.checkbox)
+                .checkboxStyle()
             }
             Divider()
             Button("Reset to defaults") { o.columns = Defaults.optionColumns; o.strikeCount = Defaults.optionStrikes }
@@ -348,7 +348,7 @@ struct StrategyBuilderView: View {
                 Button(fmt(k)) { setStrike(i, k) }
             }
         }
-        .menuStyle(.borderlessButton).fixedSize()
+        .borderlessMenu().fixedSize()
     }
 
     static func roundStrikes(around k: Double, spot: Double) -> [Double] {
@@ -384,7 +384,7 @@ struct StrategyBuilderView: View {
     }
 
     private func controls(_ o: OptionsState, _ a: StrategyAnalysis) -> some View {
-        let maxDays = max(Double(OptionsCommands.dte(a.expiry ?? Date())), 0)
+        let maxDays = max(Double(OptionDays.dte(a.expiry ?? Date())), 0)
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("Date").foregroundStyle(.secondary).frame(width: 64, alignment: .leading)
