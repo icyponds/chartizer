@@ -424,3 +424,15 @@ enum SymbolMap {
         return raw.replacingOccurrences(of: #"[A-Za-z_]+:"#, with: "", options: .regularExpression)
     }
 }
+
+/// Elapsed calendar time between two bars, for the range tool: days only on daily and longer timeframes ("92d"),
+/// the two largest units on intraday ones ("3d 4h", "4h 15m", "45m").
+enum Elapsed {
+    static func format(_ seconds: TimeInterval, intraday: Bool) -> String {
+        let s = Int(abs(seconds).rounded())
+        if !intraday { return "\(Int((Double(s) / 86400).rounded()))d" }
+        let units = [(s / 86400, "d"), (s % 86400 / 3600, "h"), (s % 3600 / 60, "m")]
+        let parts = units.drop { $0.0 == 0 }.prefix(2).filter { $0.0 > 0 }.map { "\($0.0)\($0.1)" }
+        return parts.isEmpty ? "0m" : parts.joined(separator: " ")
+    }
+}

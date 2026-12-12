@@ -793,9 +793,21 @@ enum AppCommands {
 
         // Drawings
         c.append(AppCommand(name: "list_drawings", summary: "Drawings on a symbol's chart.", params: [.opt("symbol", .string, "Defaults to the chart's symbol")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
-            (s.drawings[a.optString("symbol") ?? s.selectedSymbol ?? ""] ?? []).map {
-                ["id": $0.id.uuidString, "tool": $0.tool.rawValue, "color": $0.colorHex,
-                 "points": ([$0.a, $0.b] + ($0.c.map { [$0] } ?? [])).map { ["time": iso($0.time), "price": $0.price] }]
+            (s.drawings[a.optString("symbol") ?? s.selectedSymbol ?? ""] ?? []).map { (d: Drawing) -> [String: Any] in
+                let lo = min(d.a.time, d.b.time), hi = max(d.a.time, d.b.time)
+                let pts: [ChartPoint] = [d.a, d.b] + (d.c.map { [$0] } ?? [])
+                var out: [String: Any] = ["id": d.id.uuidString, "tool": d.tool.rawValue, "color": d.colorHex]
+                out["points"] = pts.map { ["time": iso($0.time), "price": $0.price] as [String: Any] }
+                if d.tool == .priceRange {
+                    // Date & price range: what its label shows.
+                    let secs = d.b.time.timeIntervalSince(d.a.time)
+                    var m: [String: Any] = ["change": d.b.price - d.a.price, "change_pct": (d.b.price / d.a.price - 1) * 100]
+                    m["bars"] = s.bars.filter { $0.time > lo && $0.time <= hi }.count
+                    m["elapsed"] = Elapsed.format(secs, intraday: s.interval.isIntraday)
+                    m["elapsed_seconds"] = abs(secs)
+                    out["measure"] = m
+                }
+                return out
             }
         })
         c.append(AppCommand(name: "add_drawing", summary: "Draw on the chart. Points are {time (ISO 8601 or unix seconds), price}: 1 point for horizontal/vertical lines and horizontal rays, 3 for a parallel channel (third sets the width) or position (third is the stop), 2 otherwise.",

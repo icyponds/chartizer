@@ -40,6 +40,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Settings: preferences (flash, names, futures names…) | ✓ | Flash, futures names, SEC email, data sources, sync, reset (AI control is Mac-only) |
 | Undo / redo of changes | ✓ | Undo / redo glass buttons beside the timeframes while there is something to undo, and at the top of the chart and watchlist menus (Mac: ⌘Z, ⇧⌘Z) |
 | Price axis stretch: drag the axis (chart or indicator pane), double-click to fit; saved per chart | ✓ | Drag or pinch vertically on the axis; double-tap it to fit |
+| Date & price range label: change, bars and elapsed time (days on daily charts; d/h/m intraday) | ✓ | Same label |
 | Config sync with the Mac (iCloud Drive), export / import | ✓ | Pick iCloud Drive/Chartizer once in Files |
 | AI control (MCP server) | Mac-only | An iPhone app can't host a local server for other apps |
 | Window tabs (⌘T), several windows | Mac-only | iPad multi-window later |

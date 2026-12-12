@@ -1475,7 +1475,7 @@ struct ChartView: View {
             ctx.stroke(line(CGPoint(x: a.x, y: r.midY), CGPoint(x: b.x, y: r.midY)), with: .color(col), style: style)
             let dp = d.b.price - d.a.price
             let nb = safeInt((index(of: d.b.time) - index(of: d.a.time)).rounded())
-            let text = "\(fmt(dp)) (\(pct(dp / d.a.price * 100)))  \(nb) bars"
+            let text = "\(fmt(dp)) (\(pct(dp / d.a.price * 100)))  \(nb) bars · \(Elapsed.format(d.b.time.timeIntervalSince(d.a.time), intraday: interval.isIntraday))"
             let ly = up ? r.minY - 12 : r.maxY + 12
             let w = CGFloat(text.count) * 6.8 + 12
             ctx.fill(Path(roundedRect: CGRect(x: r.midX - w / 2, y: ly - 10, width: w, height: 20), cornerRadius: 4), with: .color(col))
