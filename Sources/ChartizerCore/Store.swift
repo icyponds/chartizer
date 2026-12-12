@@ -738,6 +738,27 @@ func instrumentKind(_ s: String) -> String {
     return ""
 }
 
+/// The instant part of a search: built-in instruments, the watchlists and the crypto directory, with no network.
+/// Shown as soon as a key is typed; `searchSymbols` adds the online results after.
+func searchSymbolsLocal(_ q: String, watchlistSymbols: [String] = []) -> [SearchHit] {
+    let raw = q.trimmingCharacters(in: .whitespaces)
+    guard !raw.isEmpty else { return [] }
+    let lq = raw.lowercased()
+    var out: [SearchHit] = []
+    var seen = Set<String>()
+    func add(_ h: SearchHit) { if seen.insert(h.symbol).inserted { out.append(h) } }
+    for (sym, name, kind, words) in builtIn {
+        let disp = SymbolMap.display(sym).lowercased()
+        if disp.hasPrefix(lq) || sym.lowercased().hasPrefix(lq) || (lq.count >= 2 && (name.lowercased().contains(lq) || words.contains(lq))) {
+            add(SearchHit(symbol: sym, name: name, exchange: ExchangeName.of(sym), kind: kind))
+        }
+    }
+    for s in watchlistSymbols where !s.hasPrefix("###") && SymbolMap.display(s).lowercased().hasPrefix(lq) {
+        add(SearchHit(symbol: s, name: CapSeries.of(s)?.name ?? "In your watchlists", exchange: ExchangeName.of(s), kind: instrumentKind(s)))
+    }
+    return out
+}
+
 func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [SearchHit] {
     let raw = q.trimmingCharacters(in: .whitespaces)
     guard !raw.isEmpty else { return [] }

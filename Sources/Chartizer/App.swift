@@ -91,7 +91,16 @@ struct ContentView: View {
     private func installTypeToSearch() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
-            if store.showSearch { return e }
+            if store.showSearch {
+                // Keys typed while the search sheet is still opening (its field not focused yet) go into the query,
+                // so fast typing never drops a letter.
+                guard !(NSApp.keyWindow?.firstResponder is NSTextView),
+                      e.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+                      let ch = e.characters, ch.count == 1, let sc = ch.unicodeScalars.first,
+                      CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "!.:/-+*()^= ")).contains(sc) else { return e }
+                store.searchText += ch.uppercased()
+                return nil
+            }
             if NSApp.keyWindow?.firstResponder is NSTextView { return e }
             let mods = e.modifierFlags.intersection([.command, .control, .option])
             guard mods.isEmpty, let ch = e.charactersIgnoringModifiers, ch.count == 1,
@@ -563,12 +572,33 @@ struct SearchPanel: View {
         }
         .padding(16)
         .frame(width: 620)
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            // Typed-to-open: the first letter is already in the field. Put the caret after it instead of selecting
+            // it, so the next key adds to it (NVDA, not VDA).
+            for delay in [0.0, 0.05, 0.15] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    if let tv = NSApp.keyWindow?.firstResponder as? NSTextView, tv.selectedRange().length > 0 {
+                        tv.setSelectedRange(NSRange(location: (tv.string as NSString).length, length: 0))
+                    }
+                }
+            }
+        }
         .task(id: store.searchText) {
-            try? await Task.sleep(for: .milliseconds(150))
+            // Local matches at once; the online ones after a short pause in typing (stale requests are cancelled
+            // with the task).
             let q = store.searchText
-            let r = await searchSymbols(q, watchlistSymbols: store.watchlists.flatMap(\.symbols))
-            if q == store.searchText { hits = r; pick = 0 }
+            let wl = store.watchlists.flatMap(\.symbols)
+            let local = searchSymbolsLocal(q, watchlistSymbols: wl)
+            if !local.isEmpty || q.isEmpty { hits = local; pick = 0 }
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            let r = await searchSymbols(q, watchlistSymbols: wl)
+            if !Task.isCancelled, q == store.searchText {
+                let p = hits.indices.contains(pick) ? hits[pick].symbol : nil
+                hits = r
+                pick = p.flatMap { s in r.firstIndex { $0.symbol == s } } ?? 0
+            }
         }
     }
 

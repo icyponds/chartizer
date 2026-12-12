@@ -33,7 +33,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Options: presets, legs, payoff, saved strategies | ✓ | |
 | Options: payoff zoom | ✓ | Pinch, drag, double-tap |
 | Options: all strikes | ✗ | Queued on both |
-| Search: results, add to watchlist | ✓ | |
+| Search: results, add to watchlist, instant local results | ✓ | Type-anywhere is Mac-only (no hardware keyboard needed on iOS) |
 | Search: exchange column, flags, spot/perp tags | ◐ | Exchange shown; tags queued |
 | Crypto feed picker (venue, spot, perp) | ✗ | Queued on both |
 | Settings: reset to defaults | ✓ | |

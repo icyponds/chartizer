@@ -362,10 +362,15 @@ struct SearchTab: View {
             .autocorrectionDisabled()
             .onSubmit(of: .search) { if Expr.parse(text) != nil { open(text) } else if let h = hits.first { open(h.symbol) } }
             .task(id: text) {
-                try? await Task.sleep(for: .milliseconds(150))
+                // Local matches at once, online ones after a short pause in typing.
                 let q = text
-                let r = await searchSymbols(q, watchlistSymbols: store.watchlists.flatMap(\.symbols))
-                if q == text { hits = r }
+                let wl = store.watchlists.flatMap(\.symbols)
+                let local = searchSymbolsLocal(q, watchlistSymbols: wl)
+                if !local.isEmpty || q.isEmpty { hits = local }
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled else { return }
+                let r = await searchSymbols(q, watchlistSymbols: wl)
+                if !Task.isCancelled, q == text { hits = r }
             }
         }
     }
