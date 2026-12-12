@@ -336,7 +336,11 @@ enum AppCommands {
             let cs = await CurveProvider.shared.load(spec)
             let now = Date()
             let ago: [(String, Double)] = [("1W", 7), ("1M", 30), ("3M", 91), ("1Y", 365)]
-            return ["name": spec.name, "root": spec.root, "contracts": cs.map { c in
+            let shape = CurveStructure(cs.map(\.last))
+            return ["name": spec.name, "root": spec.root,
+                    "structure": ["label": shape.label, "steps_up": shape.up, "steps_down": shape.down, "steps_flat": shape.flat,
+                                  "method": "Adjacent spreads over the first 12 contracts; flat within ±0.1% of price; contango/backwardation when ≥75% of non-flat steps agree, flat when ≥75% of steps are flat, else mixed"],
+                    "contracts": cs.map { c in
                 var r: [String: Any] = ["symbol": c.symbol, "month": c.label, "last": c.last]
                 for (k, d) in ago { r["close_" + k] = num(c.close(onOrBefore: now.addingTimeInterval(-d * 86400))) }
                 return r

@@ -85,6 +85,31 @@ struct CurveSpec: Sendable {
     }
 }
 
+/// The curve's shape over its first 12 contracts, step by step: each adjacent spread (M1→M2, M2→M3, …) is up, down
+/// or flat (within ±0.1% of price). Contango or backwardation when at least 75% of the non-flat steps agree, flat when
+/// at least 75% of all steps are flat, otherwise mixed (humps, seasonal zig-zags).
+struct CurveStructure {
+    static let flatBand = 0.001
+    static let agree = 0.75
+    let label: String
+    let up: Int, down: Int, flat: Int
+
+    init(_ prices: [Double]) {
+        let p = Array(prices.prefix(12))
+        var up = 0, down = 0, flat = 0
+        for (a, b) in zip(p, p.dropFirst()) {
+            if abs(b - a) <= Self.flatBand * max(abs(a), 1e-9) { flat += 1 } else if b > a { up += 1 } else { down += 1 }
+        }
+        self.up = up; self.down = down; self.flat = flat
+        let steps = up + down + flat, moving = up + down
+        if steps == 0 { label = "–" }
+        else if Double(flat) >= Self.agree * Double(steps) || moving == 0 { label = "Flat" }
+        else if Double(up) >= Self.agree * Double(moving) { label = "Contango" }
+        else if Double(down) >= Self.agree * Double(moving) { label = "Backwardation" }
+        else { label = "Mixed" }
+    }
+}
+
 struct CurveContract: Identifiable, Sendable {
     var id: String { symbol }
     let symbol: String
@@ -223,13 +248,13 @@ struct FuturesCurveView: View {
         let m1 = cs[0].last, m2 = cs[1].last
         let far = cs.count >= 12 ? cs[11] : cs[cs.count - 1]
         let near = m2 - m1, whole = far.last - m1
-        func structure(_ d: Double) -> String { abs(d) < 1e-9 ? "Flat" : (d > 0 ? "Contango" : "Backwardation") }
+        let shape = CurveStructure(cs.map(\.last))
         let items: [(String, String, Color?)] = [
             ("Front month (\(cs[0].label))", fmt(m1), nil),
             ("M1–M2 spread", String(format: "%+.2f", near), near >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645")),
             ("M1–\(cs.count >= 12 ? "M12" : "M\(cs.count)") spread (\(far.label))", String(format: "%+.2f (%+.1f%%)", whole, whole / m1 * 100),
              whole >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645")),
-            ("Structure", structure(near) == structure(whole) ? structure(whole) : "\(structure(near)) near, \(structure(whole).lowercased()) further out", nil),
+            ("Structure", shape.label, nil),
         ]
         return HStack(alignment: .top, spacing: 28) {
             ForEach(items, id: \.0) { i in
@@ -237,6 +262,7 @@ struct FuturesCurveView: View {
                     Text(i.0).font(.caption).foregroundStyle(.secondary)
                     Text(i.1).font(.system(size: 15, weight: .semibold)).monospacedDigit().foregroundStyle(i.2 ?? .primary)
                 }
+                .help(i.0 == "Structure" ? "Of the \(shape.up + shape.down + shape.flat) month-to-month steps (first 12 contracts): \(shape.up) up, \(shape.down) down, \(shape.flat) flat (within ±0.1%). Contango or backwardation when 75% of the moves agree." : "")
             }
         }
     }
