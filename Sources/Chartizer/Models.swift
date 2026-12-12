@@ -258,7 +258,10 @@ enum SymbolMap {
         default: break
         }
         if sym.hasSuffix("1!") { return String(sym.dropLast(2)) + "=F" }   // continuous futures: CL1! -> CL=F
-        sym = sym.replacingOccurrences(of: ".", with: "-")   // BRK.B -> BRK-B
+        // BRK.B -> BRK-B, but keep Yahoo exchange suffixes from search results (0700.HK, 005930.KS, MC.PA).
+        if let dot = sym.lastIndex(of: "."), sym[sym.index(after: dot)...].count == 1 {
+            sym = sym.replacingOccurrences(of: ".", with: "-")
+        }
         return sym
     }
 

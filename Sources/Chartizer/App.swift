@@ -299,6 +299,7 @@ struct SearchPanel: View {
             }
             List(Array(hits.enumerated()), id: \.element.id) { k, h in
                 HStack {
+                    TickerLogo(symbol: h.symbol)
                     Text(SymbolMap.display(h.symbol)).fontWeight(.semibold).frame(width: 110, alignment: .leading)
                     Text(h.name).lineLimit(1)
                     Spacer()
@@ -391,7 +392,8 @@ struct DetailView: View {
                     if let sel = store.selectedSymbol { TickerLogo(symbol: sel) }
                     Text(SymbolMap.display(store.selectedSymbol ?? "Search")).fontWeight(.semibold)
                 }
-            }.buttonStyle(.bordered).help("Symbol search (or just start typing)")
+                .padding(.vertical, 2)
+            }.buttonStyle(.bordered).controlSize(.large).help("Symbol search (or just start typing)")
             Button { store.searchForCompare = true; store.searchText = ""; store.showSearch = true } label: {
                 Image(systemName: "plus.circle")
             }.buttonStyle(.borderless).help("Compare or add symbol")
@@ -440,7 +442,7 @@ struct DetailView: View {
             Button { Task { await store.reloadAll() } } label: { Image(systemName: "arrow.clockwise") }
                 .buttonStyle(.borderless).help("Reload")
         }
-        .padding(.horizontal, 10).padding(.vertical, 6)
+        .padding(.horizontal, 10).padding(.vertical, 8)
     }
 
     /// Bottom-right scale buttons, "%  log  auto".
