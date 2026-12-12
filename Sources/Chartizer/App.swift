@@ -543,6 +543,7 @@ struct SearchPanel: View {
 struct DetailView: View {
     @Environment(Store.self) private var store
     @StateVar private var showIndicators = false
+    @StateVar private var showMAEditor = false
     @StateVar private var showFinancials = false
     @StateVar private var showCurve = false
     @StateVar private var showTimeframes = false
@@ -576,7 +577,9 @@ struct DetailView: View {
                         hidden: store.hiddenSeries,
                         onToggleHidden: { store.toggleHidden($0) },
                         onRemoveCompare: { s in store.compareSymbols.removeAll { $0 == s }; store.compareBars[s] = nil },
-                        onRemoveAllCompares: { store.compareSymbols = []; store.compareBars = [:] })
+                        onRemoveAllCompares: { store.compareSymbols = []; store.compareBars = [:] },
+                        studies: store.studies,
+                        onRemoveStudy: { store.removeStudy($0) })
                     .id("\(store.barsSymbol ?? "")-\(store.interval.rawValue)")
                 }
             }
@@ -619,7 +622,13 @@ struct DetailView: View {
             Divider().frame(height: 18)
             Button { showIndicators.toggle() } label: { Label("Indicators", systemImage: "function") }
                 .buttonStyle(.borderless).fixedSize()
-                .popover(isPresented: $showIndicators) { IndicatorEditor().environment(store).padding() }
+                .keyboardShortcut("/", modifiers: [.command])
+                .help("Indicator library (⌘/)")
+                .popover(isPresented: $showIndicators) {
+                    IndicatorPicker(onEditMAs: { showIndicators = false; DispatchQueue.main.async { showMAEditor = true } })
+                        .environment(store).padding()
+                }
+                .popover(isPresented: $showMAEditor) { IndicatorEditor().environment(store).padding() }
             Button { showFinancials = true } label: { Label("Financials", systemImage: "chart.bar.doc.horizontal") }
                 .buttonStyle(.borderless).fixedSize()
                 .keyboardShortcut("e", modifiers: [.command])

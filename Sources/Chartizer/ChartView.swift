@@ -69,6 +69,20 @@ struct ChartView: View {
     var onToggleHidden: (String) -> Void = { _ in }
     var onRemoveCompare: (String) -> Void = { _ in }
     var onRemoveAllCompares: () -> Void = {}
+    var studies: [Study] = []
+    var onRemoveStudy: (UUID) -> Void = { _ in }
+    @StateVar private var studyOut: [UUID: StudyOutput] = [:]
+    @StateVar private var studySettings: UUID?
+    @Environment(Store.self) private var store
+
+    private var paneStudies: [Study] { studies.filter { !$0.kind.overlay } }
+    private func studyVisible(_ s: Study) -> Bool { !hidden.contains("st:\(s.id)") }
+    /// Height of each oscillator pane for a chart area of height `h`.
+    private func paneHeight(_ h: CGFloat) -> CGFloat {
+        let n = CGFloat(paneStudies.count)
+        guard n > 0 else { return 0 }
+        return min(min(140, max(70, h * 0.2)), h * 0.6 / n)
+    }
 
     @StateVar private var visibleCount: Double = 150
     @StateVar private var rightOffset: Double = 0          // bars hidden past the right edge
@@ -113,12 +127,14 @@ struct ChartView: View {
 
     var body: some View {
         GeometryReader { geo in
+            let paneH = paneHeight(geo.size.height - timeAxisHeight)
             let plot = CGRect(x: 0, y: 0, width: max(geo.size.width - axisWidth, 10),
-                              height: max(geo.size.height - timeAxisHeight, 10))
+                              height: max(geo.size.height - timeAxisHeight - paneH * CGFloat(paneStudies.count), 10))
             let _ = { ref.plotWidth = plot.width; ref.locked = options.locked }()
             ZStack(alignment: .topLeading) {
-                Canvas(rendersAsynchronously: false) { ctx, _ in draw(ctx, plot: plot) }
+                Canvas(rendersAsynchronously: false) { ctx, _ in draw(ctx, plot: plot, paneH: paneH) }
                 legend(plot: plot).padding(8)
+                paneLegends(plot: plot, paneH: paneH)
                 if let p = eventPopover {
                     Color.clear.frame(width: 16, height: 16)
                         .position(p.anchor)
@@ -173,6 +189,7 @@ struct ChartView: View {
         .onChange(of: bars.count) { _, _ in recompute() }
         .onChange(of: bars.last?.close) { _, _ in recompute() }
         .onChange(of: averages) { _, _ in recompute() }
+        .onChange(of: studies) { _, _ in recompute() }
         .onChange(of: events.count) { _, _ in recompute() }
         .onChange(of: compares) { _, _ in recompute() }
         .onChange(of: options.log) { _, _ in manualRange = nil; onSetAutoScale(true) }
@@ -300,6 +317,9 @@ struct ChartView: View {
     private func recompute() {
         let closes = bars.map(\.close)
         maLines = averages.map { $0.kind == .sma ? sma(closes, $0.length) : ema(closes, $0.length) }
+        var so: [UUID: StudyOutput] = [:]
+        for s in studies { so[s.id] = s.compute(bars, intraday: interval.isIntraday) }
+        studyOut = so
         // Line each compare series up with the main bars (last value at or before each bar).
         let slack: TimeInterval = interval.isIntraday ? 1 : 12 * 3600
         compareLines = compares.map { c in
@@ -432,7 +452,8 @@ struct ChartView: View {
                  at: CGPoint(x: x + 6, y: y), anchor: .leading)
     }
 
-    private func draw(_ ctx: GraphicsContext, plot: CGRect) {
+    private func draw(_ ctx: GraphicsContext, plot: CGRect, paneH: CGFloat = 0) {
+        let full = CGRect(x: plot.minX, y: plot.minY, width: plot.width, height: plot.height + paneH * CGFloat(paneStudies.count))
         guard let f = frame(plot) else { return }
         let textColor = Color(white: 0.2)
         let font = Font.system(size: 11).monospacedDigit()
@@ -461,7 +482,8 @@ struct ChartView: View {
             p += step
         }
 
-        drawTimeAxis(ctx, f, plot, textColor)
+        drawTimeAxis(ctx, f, full, textColor)
+        drawPanes(ctx, f, plot, paneH)
 
         var clip = ctx
         clip.clip(to: Path(plot))
@@ -521,6 +543,9 @@ struct ChartView: View {
         for (k, ma) in averages.enumerated() where k < maLines.count && maLines[k].count == bars.count && maVisible(ma) {
             strokeLine(clip, maLines[k], f, color: Color(hex: ma.colorHex), width: 1.2, base: nil)
         }
+        for st in studies where st.kind.overlay && studyVisible(st) {
+            if let out = studyOut[st.id], out.lines.first?.values.count == bars.count { drawStudy(clip, out, f, y: { f.y($0) }) }
+        }
         for (k, c) in compares.enumerated() where k < compareLines.count && compareLines[k].count == bars.count && compareVisible(c.symbol) {
             let line = compareLines[k]
             let cb = (f.start..<f.end).first { !line[$0].isNaN }.map { line[$0] }
@@ -551,20 +576,159 @@ struct ChartView: View {
                 color: Color(hex: c.colorHex))
         }
 
-        // Crosshair with price and date tags
-        if let h = hover, plot.contains(h) {
+        // Crosshair with price and date tags (the vertical line runs through the indicator panes)
+        if let h = hover, full.contains(h) {
             var cross = Path()
-            cross.move(to: CGPoint(x: plot.minX, y: h.y)); cross.addLine(to: CGPoint(x: plot.maxX, y: h.y))
+            if plot.contains(h) { cross.move(to: CGPoint(x: plot.minX, y: h.y)); cross.addLine(to: CGPoint(x: plot.maxX, y: h.y)) }
             let i = min(max(f.index(atX: h.x), 0), bars.count - 1)
             let x = f.x(i)
-            cross.move(to: CGPoint(x: x, y: plot.minY)); cross.addLine(to: CGPoint(x: x, y: plot.maxY))
+            cross.move(to: CGPoint(x: x, y: full.minY)); cross.addLine(to: CGPoint(x: x, y: full.maxY))
             ctx.stroke(cross, with: .color(textColor.opacity(0.5)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-            let pv = f.price(atY: h.y)
-            tag(ctx, options.percent ? pct(f.label(fromV: f.v(pv))) : fmt(pv), y: h.y, x: plot.maxX, color: Color(white: 0.3))
+            if plot.contains(h) {
+                let pv = f.price(atY: h.y)
+                tag(ctx, options.percent ? pct(f.label(fromV: f.v(pv))) : fmt(pv), y: h.y, x: plot.maxX, color: Color(white: 0.3))
+            }
             let dl = dateLabel(bars[i].time)
             let w = CGFloat(dl.count) * 7 + 14
-            ctx.fill(Path(CGRect(x: x - w / 2, y: plot.maxY + 2, width: w, height: 20)), with: .color(Color(white: 0.3)))
-            ctx.draw(Text(dl).font(font).foregroundColor(.white), at: CGPoint(x: x, y: plot.maxY + 12))
+            ctx.fill(Path(CGRect(x: x - w / 2, y: full.maxY + 2, width: w, height: 20)), with: .color(Color(white: 0.3)))
+            ctx.draw(Text(dl).font(font).foregroundColor(.white), at: CGPoint(x: x, y: full.maxY + 12))
+        }
+    }
+
+    /// Lines, histograms, dots and band fills of one indicator, with `y` mapping values to the drawing area.
+    private func drawStudy(_ ctx: GraphicsContext, _ out: StudyOutput, _ f: Frame, y: (Double) -> CGFloat, zeroY: CGFloat? = nil) {
+        let lo = max(f.start - 1, 0)
+        for (a, b, hex) in out.fills where a < out.lines.count && b < out.lines.count {
+            let la = out.lines[a].values, lb = out.lines[b].values
+            var i = lo
+            while i < min(f.end + 1, la.count) {
+                // One polygon per run of bars where both lines have values.
+                guard !la[i].isNaN, !lb[i].isNaN else { i += 1; continue }
+                var top: [CGPoint] = [], bottom: [CGPoint] = []
+                while i < min(f.end + 1, la.count), !la[i].isNaN, !lb[i].isNaN {
+                    top.append(CGPoint(x: f.x(i), y: y(la[i]))); bottom.append(CGPoint(x: f.x(i), y: y(lb[i]))); i += 1
+                }
+                var p = Path(); p.addLines(top + bottom.reversed()); p.closeSubpath()
+                ctx.fill(p, with: .color(Color(hex: hex).opacity(0.08)))
+            }
+        }
+        for line in out.lines {
+            let v = line.values, color = Color(hex: line.colorHex)
+            let range = lo..<min(f.end + 1, v.count)
+            switch line.style {
+            case .histogram:
+                let base = zeroY ?? y(0)
+                let w = max(1, f.perBar * 0.6)
+                for i in range where !v[i].isNaN {
+                    let yy = y(v[i])
+                    let c = line.colors.map { Color(hex: $0[i]) } ?? color
+                    ctx.fill(Path(CGRect(x: f.x(i) - w / 2, y: min(yy, base), width: w, height: max(1, abs(base - yy)))), with: .color(c))
+                }
+            case .dots:
+                let r = max(1.2, min(2.5, f.perBar * 0.2))
+                for i in range where !v[i].isNaN {
+                    ctx.fill(Path(ellipseIn: CGRect(x: f.x(i) - r, y: y(v[i]) - r, width: 2 * r, height: 2 * r)), with: .color(color))
+                }
+            case .line, .dashed, .stepped:
+                var path = Path(); var started = false; var last = CGPoint.zero
+                for i in range {
+                    guard !v[i].isNaN else { started = false; continue }
+                    let pt = CGPoint(x: f.x(i), y: y(v[i]))
+                    if started {
+                        if line.style == .stepped { path.addLine(to: CGPoint(x: pt.x, y: last.y)) }
+                        path.addLine(to: pt)
+                    } else { path.move(to: pt); started = true }
+                    last = pt
+                }
+                ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: line.width, dash: line.style == .dashed ? [4, 3] : []))
+            }
+        }
+    }
+
+    /// Oscillator panes under the price chart, each with its own scale, guide levels and last-value tag.
+    private func drawPanes(_ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect, _ paneH: CGFloat) {
+        guard paneH > 0 else { return }
+        let font = Font.system(size: 10).monospacedDigit()
+        for (k, st) in paneStudies.enumerated() {
+            let r = CGRect(x: plot.minX, y: plot.maxY + CGFloat(k) * paneH, width: plot.width, height: paneH)
+            var sep = Path(); sep.move(to: CGPoint(x: 0, y: r.minY)); sep.addLine(to: CGPoint(x: r.maxX + axisWidth, y: r.minY))
+            ctx.stroke(sep, with: .color(Color(white: 0.82)), lineWidth: 1)
+            var axis = Path(); axis.move(to: CGPoint(x: r.maxX, y: r.minY)); axis.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+            ctx.stroke(axis, with: .color(Color(white: 0.85)), lineWidth: 1)
+            guard studyVisible(st), let out = studyOut[st.id], let first = out.lines.first, first.values.count == bars.count else { continue }
+            // Scale: fixed (RSI 0–100) or fitted to the visible values.
+            var lo = Double.infinity, hi = -Double.infinity
+            if let fr = out.range { lo = fr.0; hi = fr.1 } else {
+                for l in out.lines { for i in f.start..<min(f.end, l.values.count) where !l.values[i].isNaN { lo = min(lo, l.values[i]); hi = max(hi, l.values[i]) } }
+                if out.lines.contains(where: { $0.style == .histogram }) { lo = min(lo, 0); hi = max(hi, 0) }
+                for lv in out.levels where lv > lo - (hi - lo) && lv < hi + (hi - lo) { lo = min(lo, lv); hi = max(hi, lv) }
+                if !lo.isFinite || !hi.isFinite { continue }
+                if hi <= lo { hi = lo + 1 }
+                let pad = (hi - lo) * 0.08; lo -= pad; hi += pad
+            }
+            let top = r.minY + 6, bot = r.maxY - 4
+            let yv: (Double) -> CGFloat = { v in bot - CGFloat((v - lo) / (hi - lo)) * (bot - top) }
+            for lv in out.levels {
+                var p = Path(); p.move(to: CGPoint(x: r.minX, y: yv(lv))); p.addLine(to: CGPoint(x: r.maxX, y: yv(lv)))
+                ctx.stroke(p, with: .color(Color(white: 0.6)), style: StrokeStyle(lineWidth: 0.8, dash: [3, 3]))
+            }
+            if out.range != nil, out.levels.count >= 2 {
+                var band = Path(); band.addRect(CGRect(x: r.minX, y: yv(out.levels.last!), width: r.width, height: yv(out.levels.first!) - yv(out.levels.last!)))
+                ctx.fill(band, with: .color(Color(hex: st.colorHex).opacity(0.05)))
+            }
+            var clip = ctx; clip.clip(to: Path(r))
+            drawStudy(clip, out, f, y: yv, zeroY: yv(0))
+            // Axis labels: guide levels, or the scale's ends.
+            let marks = out.levels.isEmpty ? [lo + (hi - lo) * 0.15, hi - (hi - lo) * 0.15] : out.levels
+            for m in marks where yv(m) > r.minY + 8 && yv(m) < r.maxY - 6 {
+                ctx.draw(Text(paneLabel(m)).font(font).foregroundColor(Color(white: 0.35)), at: CGPoint(x: r.maxX + 6, y: yv(m)), anchor: .leading)
+            }
+            if let lastLine = out.lines.first(where: { $0.style != .histogram }) ?? out.lines.first,
+               let lv = lastLine.values.last(where: { !$0.isNaN }) {
+                let yy = min(max(yv(lv), r.minY + 8), r.maxY - 8)
+                ctx.fill(Path(CGRect(x: r.maxX, y: yy - 8, width: axisWidth, height: 16)), with: .color(Color(hex: lastLine.colorHex)))
+                ctx.draw(Text(paneLabel(lv)).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundColor(.white),
+                         at: CGPoint(x: r.maxX + 6, y: yy), anchor: .leading)
+            }
+        }
+    }
+
+    private func paneLabel(_ v: Double) -> String {
+        let a = abs(v)
+        if a >= 1e5 { return (v < 0 ? "-" : "") + compact(a) }
+        if a >= 100 { return String(format: "%.0f", v) }
+        if a >= 1 { return String(format: "%.2f", v) }
+        return String(format: "%.4f", v)
+    }
+
+    /// Legend rows for overlays (inside the main legend) and one per pane.
+    private func studyLegendRow(_ st: Study, index i: Int) -> some View {
+        legendRow("st:\(st.id)", hidden: !studyVisible(st), onGear: { studySettings = st.id }, onRemove: { onRemoveStudy(st.id) }) {
+            Text(st.title).foregroundStyle(.secondary)
+            if let out = studyOut[st.id] {
+                ForEach(Array(out.lines.enumerated()), id: \.offset) { _, l in
+                    let v = i < l.values.count ? l.values[i] : .nan
+                    Text(v.isNaN ? "–" : (st.kind.overlay ? fmt(v) : paneLabel(v))).foregroundColor(Color(hex: l.colorHex))
+                }
+            }
+        }
+        .popover(isPresented: Binding(get: { studySettings == st.id }, set: { if !$0 { studySettings = nil } }), arrowEdge: .bottom) {
+            StudySettings(id: st.id).environment(store)
+        }
+    }
+
+    @ViewBuilder private func paneLegends(plot: CGRect, paneH: CGFloat) -> some View {
+        if paneH > 0, let f = frame(plot), !bars.isEmpty {
+            let i: Int = {
+                if let h = hover, h.x < plot.maxX { return min(max(f.index(atX: h.x), 0), bars.count - 1) }
+                return bars.count - 1
+            }()
+            ForEach(Array(paneStudies.enumerated()), id: \.element.id) { k, st in
+                studyLegendRow(st, index: i)
+                    .font(.system(size: 11).monospacedDigit())
+                    .padding(.leading, 8)
+                    .offset(y: plot.maxY + CGFloat(k) * paneH + 3)
+            }
         }
     }
 
@@ -843,7 +1007,7 @@ struct ChartView: View {
     @ViewBuilder private func legend(plot: CGRect) -> some View {
         if let f = frame(plot), !bars.isEmpty {
             let i: Int = {
-                if let h = hover, plot.contains(h) { return min(max(f.index(atX: h.x), 0), bars.count - 1) }
+                if let h = hover, h.x < plot.maxX, h.y >= 0 { return min(max(f.index(atX: h.x), 0), bars.count - 1) }
                 return bars.count - 1
             }()
             let b = bars[i]
@@ -886,6 +1050,7 @@ struct ChartView: View {
                         .padding(12)
                     }
                 }
+                ForEach(studies.filter(\.kind.overlay)) { st in studyLegendRow(st, index: i) }
                 if bars.contains(where: { $0.volume > 0 }) {
                     legendRow("volume", hidden: hidden.contains("volume")) {
                         Text(SymbolMap.yahoo(symbol).hasSuffix("=F") || symbol.hasSuffix("!") ? "Vol (front-month futures) " : "Vol ").foregroundStyle(.secondary) + Text(compact(b.volume)).foregroundColor(vc)

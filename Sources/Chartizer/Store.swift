@@ -178,6 +178,10 @@ final class Store {
         UserDefaults.standard.set(favoriteIntervals.map(\.rawValue), forKey: "tf.favorites")
     }
     var drawings: [String: [Drawing]] = [:] { didSet { scheduleUISave() } }   // by symbol
+    /// Indicators from the library (Bollinger Bands, RSI, MACD…), in the order added.
+    var studies: [Study] = [] { didSet { scheduleUISave() } }
+    func addStudy(_ k: StudyKind) { studies.append(Study(k)) }
+    func removeStudy(_ id: UUID) { studies.removeAll { $0.id == id }; hiddenSeries.remove("st:\(id)") }
     var compareSymbols: [String] = [] {
         didSet {
             guard oldValue != compareSymbols else { return }
@@ -353,6 +357,7 @@ final class Store {
         var compareSymbols: [String] = []
         var drawings: [String: [Drawing]] = [:]
         var watchlistWidth: Double?
+        var studies: [Study]?
     }
     @ObservationIgnored private var uiLoaded = false
     @ObservationIgnored private var uiSaveTask: Task<Void, Never>?
@@ -366,6 +371,7 @@ final class Store {
             drawings = u.drawings
             compareSymbols = u.compareSymbols
             percentScale = u.percentScale
+            studies = u.studies ?? []
             if let w = u.watchlistWidth, w.isFinite, w >= 150 { savedWatchlistWidth = CGFloat(w); watchlistWidth = CGFloat(w) }
             if !compareSymbols.isEmpty { Task { await loadCompares() } }
         }
@@ -385,7 +391,8 @@ final class Store {
     func saveUIStateNow() {
         guard uiLoaded else { return }
         let u = UIState(locked: locked, logScale: logScale, percentScale: percentScale, inverted: inverted, autoScale: autoScale,
-                        compareSymbols: compareSymbols, drawings: drawings, watchlistWidth: savedWatchlistWidth.map(Double.init))
+                        compareSymbols: compareSymbols, drawings: drawings, watchlistWidth: savedWatchlistWidth.map(Double.init),
+                        studies: studies)
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let d = try? enc.encode(u) else { return }
         try? FileManager.default.createDirectory(at: Self.settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
