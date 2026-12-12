@@ -304,6 +304,11 @@ struct SearchPanel: View {
                     Text(h.name).lineLimit(1)
                     Spacer()
                     Text(h.exchange).foregroundStyle(.secondary).font(.caption)
+                    if !h.kind.isEmpty {
+                        Text(h.kind).font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Capsule().fill(Color.secondary.opacity(0.15)))
+                    }
                 }
                 .contentShape(Rectangle())
                 .listRowBackground(k == pick ? Color.accentColor.opacity(0.15) : Color.clear)
@@ -324,7 +329,7 @@ struct SearchPanel: View {
         .task(id: store.searchText) {
             try? await Task.sleep(for: .milliseconds(150))
             let q = store.searchText
-            let r = await searchSymbols(q)
+            let r = await searchSymbols(q, watchlistSymbols: store.watchlists.flatMap(\.symbols))
             if q == store.searchText { hits = r; pick = 0 }
         }
     }

@@ -281,23 +281,127 @@ enum Keychain {
     }
 }
 
-/// Ticker search via Yahoo's public search endpoint (names, exchanges) for the type-anywhere box.
-struct SearchHit: Identifiable, Hashable { let symbol: String; let name: String; let exchange: String; var id: String { symbol } }
+/// Ticker search for the type-anywhere box: built-in instruments and the person's watchlists first, then
+/// continuous futures (CL1!), then Yahoo search (stocks, ETFs, futures, indices, FX, crypto).
+struct SearchHit: Identifiable, Hashable {
+    let symbol: String; let name: String; let exchange: String; var kind: String = ""
+    var id: String { symbol }
+}
 
-func searchSymbols(_ q: String) async -> [SearchHit] {
-    guard q.count >= 1, Expr.parse(q) == nil,
-          var c = URLComponents(string: "https://query2.finance.yahoo.com/v1/finance/search") else { return [] }
-    c.queryItems = [.init(name: "q", value: q), .init(name: "quotesCount", value: "12"), .init(name: "newsCount", value: "0")]
+/// Common instruments, matched by symbol, name or keywords ("crude", "2 year", "euro").
+private let builtIn: [(String, String, String, String)] = [   // symbol, name, kind, extra keywords
+    ("CL1!", "Crude Oil WTI Futures", "futures", "crude oil wti usoil"),
+    ("UKOIL", "Brent Crude Oil", "futures", "brent crude oil"),
+    ("NG1!", "Natural Gas Futures", "futures", "natural gas natgas"),
+    ("RB1!", "RBOB Gasoline Futures", "futures", "gasoline rbob"),
+    ("GC1!", "Gold Futures", "futures", "gold xau"),
+    ("SI1!", "Silver Futures", "futures", "silver xag"),
+    ("HG1!", "Copper Futures", "futures", "copper"),
+    ("PL1!", "Platinum Futures", "futures", "platinum"),
+    ("ZC1!", "Corn Futures", "futures", "corn"),
+    ("ZW1!", "Wheat Futures", "futures", "wheat"),
+    ("ZS1!", "Soybean Futures", "futures", "soybeans soy"),
+    ("KC1!", "Coffee Futures", "futures", "coffee"),
+    ("LE1!", "Live Cattle Futures", "futures", "cattle"),
+    ("ES1!", "E-mini S&P 500 Futures", "futures", "s&p sp500 spx es"),
+    ("NQ1!", "E-mini Nasdaq-100 Futures", "futures", "nasdaq ndx nq"),
+    ("YM1!", "E-mini Dow Futures", "futures", "dow"),
+    ("RTY1!", "E-mini Russell 2000 Futures", "futures", "russell"),
+    ("ZT1!", "2-Year T-Note Futures", "futures", "2 year treasury note"),
+    ("ZN1!", "10-Year T-Note Futures", "futures", "10 year treasury note"),
+    ("ZB1!", "30-Year T-Bond Futures", "futures", "30 year treasury bond"),
+    ("VX1!", "VIX Futures", "futures", "vix volatility"),
+    ("SPX", "S&P 500 Index", "index", "s&p sp500"),
+    ("NDX", "Nasdaq-100 Index", "index", "nasdaq"),
+    ("DJI", "Dow Jones Industrial Average", "index", "dow"),
+    ("VIX", "CBOE Volatility Index", "index", "volatility"),
+    ("DXY", "US Dollar Index", "index", "dollar"),
+    ("US03MY", "US 3-Month Yield", "bond", "3 month 3m treasury bill"),
+    ("US01Y", "US 1-Year Yield", "bond", "1 year 1y treasury"),
+    ("US02Y", "US 2-Year Yield", "bond", "2 year 2y treasury"),
+    ("US05Y", "US 5-Year Yield", "bond", "5 year 5y treasury"),
+    ("US10Y", "US 10-Year Yield", "bond", "10 year 10y treasury"),
+    ("US20Y", "US 20-Year Yield", "bond", "20 year 20y treasury"),
+    ("US30Y", "US 30-Year Yield", "bond", "30 year 30y treasury"),
+    ("DE10Y", "Germany 10-Year Yield", "bond", "bund germany"),
+    ("JP10Y", "Japan 10-Year Yield", "bond", "jgb japan"),
+    ("GB10Y", "UK 10-Year Gilt Yield", "bond", "gilt uk"),
+    ("CN10Y", "China 10-Year Yield", "bond", "china"),
+    ("EURUSD=X", "Euro / US Dollar", "FX", "euro eur eurusd"),
+    ("USDJPY=X", "US Dollar / Japanese Yen", "FX", "yen jpy usdjpy"),
+    ("GBPUSD=X", "British Pound / US Dollar", "FX", "pound sterling gbp gbpusd cable"),
+    ("COINBASE:BTCUSD", "Bitcoin / US Dollar", "crypto", "bitcoin btc"),
+    ("COINBASE:ETHUSD", "Ethereum / US Dollar", "crypto", "ethereum eth"),
+    ("COINBASE:SOLUSD", "Solana / US Dollar", "crypto", "solana sol"),
+]
+
+func instrumentKind(_ s: String) -> String {
+    if SymbolMap.cryptoProduct(s) != nil { return "crypto" }
+    if SymbolMap.cnbcSymbol(s) != nil { return "bond" }
+    if s.hasSuffix("1!") || s.hasSuffix("2!") || s.hasSuffix("=F") { return "futures" }
+    if s.hasSuffix("=X") { return "FX" }
+    if SymbolMap.yahoo(s).hasPrefix("^") { return "index" }
+    if SymbolMap.fredSeries(s) != nil { return "econ" }
+    return ""
+}
+
+func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [SearchHit] {
+    let raw = q.trimmingCharacters(in: .whitespaces)
+    guard !raw.isEmpty else { return [] }
+    let lq = raw.lowercased(), uq = raw.uppercased()
+    var out: [SearchHit] = []
+    func add(_ h: SearchHit) { if !out.contains(where: { $0.symbol == h.symbol }) { out.append(h) } }
+
+    // 1. Built-in instruments.
+    for (sym, name, kind, words) in builtIn {
+        let disp = SymbolMap.display(sym).lowercased()
+        if disp.hasPrefix(lq) || sym.lowercased().hasPrefix(lq) || (lq.count >= 2 && (name.lowercased().contains(lq) || words.contains(lq))) {
+            add(SearchHit(symbol: sym, name: name, exchange: "", kind: kind))
+        }
+    }
+    // 2. Continuous futures typed as root + 1!/2! (CL1!, 6E1!, BTC1!).
+    if uq.range(of: "^[A-Z0-9]{1,4}[12]!$", options: .regularExpression) != nil, !out.contains(where: { $0.symbol == uq }) {
+        let y = SymbolMap.yahoo(uq)
+        if let u = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(y.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? y)?range=5d&interval=1d") {
+            var req = URLRequest(url: u, timeoutInterval: 6); req.setValue("Mozilla/5.0 (Macintosh)", forHTTPHeaderField: "User-Agent")
+            if let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
+               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+               let res = ((o["chart"] as? [String: Any])?["result"] as? [[String: Any]])?.first {
+                let meta = res["meta"] as? [String: Any]
+                out.insert(SearchHit(symbol: uq, name: (meta?["shortName"] as? String) ?? "\(uq.dropLast(2)) continuous futures",
+                                     exchange: (meta?["exchangeName"] as? String) ?? "", kind: "futures"), at: 0)
+            }
+        }
+    }
+    // 3. Symbols already in the watchlists.
+    for s in watchlistSymbols where !s.hasPrefix("###") && SymbolMap.display(s).lowercased().hasPrefix(lq) {
+        add(SearchHit(symbol: s, name: "In your watchlists", exchange: "", kind: instrumentKind(s)))
+    }
+    // 4. Yahoo search: every instrument type.
+    guard Expr.parse(raw) == nil, var c = URLComponents(string: "https://query2.finance.yahoo.com/v1/finance/search") else { return out }
+    c.queryItems = [.init(name: "q", value: raw.replacingOccurrences(of: "!", with: "")),
+                    .init(name: "quotesCount", value: "20"), .init(name: "newsCount", value: "0")]
     var req = URLRequest(url: c.url!)
     req.setValue("Mozilla/5.0 (Macintosh)", forHTTPHeaderField: "User-Agent")
     guard let res = try? await URLSession.shared.data(for: req),
           let obj = try? JSONSerialization.jsonObject(with: res.0) as? [String: Any],
-          let quotes = obj["quotes"] as? [[String: Any]] else { return [] }
-    return quotes.compactMap { q in
-        guard let s = q["symbol"] as? String else { return nil }
-        // Show crypto as exchange-prefixed symbols and send it to Coinbase.
-        let sym = (q["quoteType"] as? String) == "CRYPTOCURRENCY" ? "COINBASE:" + s.replacingOccurrences(of: "-", with: "") : s
-        return SearchHit(symbol: sym, name: (q["shortname"] as? String) ?? (q["longname"] as? String) ?? "",
-                         exchange: (q["exchDisp"] as? String) ?? "")
+          let quotes = obj["quotes"] as? [[String: Any]] else { return out }
+    for q in quotes {
+        guard let s = q["symbol"] as? String else { continue }
+        let type = (q["quoteType"] as? String) ?? ""
+        var sym = s, kind = ""
+        switch type {
+        case "CRYPTOCURRENCY": sym = "COINBASE:" + s.replacingOccurrences(of: "-", with: ""); kind = "crypto"
+        case "FUTURE": kind = "futures"; if s.hasSuffix("=F") { sym = String(s.dropLast(2)) + "1!" }
+        case "INDEX": kind = "index"
+        case "CURRENCY": kind = "FX"
+        case "ETF": kind = "ETF"
+        case "MUTUALFUND": kind = "fund"
+        case "EQUITY": kind = "stock"
+        default: kind = type.lowercased()
+        }
+        add(SearchHit(symbol: sym, name: (q["shortname"] as? String) ?? (q["longname"] as? String) ?? "",
+                      exchange: (q["exchDisp"] as? String) ?? "", kind: kind))
     }
+    return out
 }
