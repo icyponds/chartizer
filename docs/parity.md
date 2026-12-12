@@ -25,7 +25,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | E / D event bubbles and cards | ✓ | Shared; larger touch target |
 | D badge (delayed data), EOD badge | ✓ | Shared row code |
 | Multi-chart grid and per-chart timeframes | ✗ | Phone: 1, 2 or 4 stacked planned |
-| Layouts: save, load, rename | ✗ | |
+| Layouts: save, load, rename | ✓ | Chart menu → Layout; layouts sync with the Mac |
 | Financials: all tabs | ✓ | |
 | Forward earnings estimates (multi-year) | ✓ | Same financials sheet |
 | Futures curve and structure label | ✓ | |

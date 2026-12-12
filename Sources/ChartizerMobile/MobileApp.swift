@@ -232,6 +232,8 @@ struct ChartTab: View {
     @Environment(Store.self) private var store
     var openSearch: () -> Void = {}
     @StateVar private var sheet: MobileSheet?
+    @StateVar private var layoutName: LayoutMenu.NameEdit?
+    @StateVar private var nameText = ""
 
     enum MobileSheet: String, Identifiable { case financials, curve, options, indicators, style; var id: String { rawValue } }
 
@@ -264,6 +266,15 @@ struct ChartTab: View {
                     .environment(store)
                 }
                 .presentationDragIndicator(.visible)
+            }
+            .alert(layoutName?.rename == nil ? "Save layout as" : "Rename layout",
+                   isPresented: Binding(get: { layoutName != nil }, set: { if !$0 { layoutName = nil } })) {
+                TextField("Layout name", text: $nameText)
+                Button("Save") {
+                    let n = nameText.trimmingCharacters(in: .whitespaces)
+                    if !n.isEmpty { if let id = layoutName?.rename { store.renameLayout(id, to: n) } else { store.saveLayoutAs(n) } }
+                }
+                Button("Cancel", role: .cancel) {}
             }
             .onChange(of: store.panelRequest) { _, r in
                 if let r { sheet = MobileSheet(rawValue: r.name) }
@@ -312,6 +323,7 @@ struct ChartTab: View {
                 UndoRedoItems()
                 Button { sheet = .indicators } label: { Label("Indicators", systemImage: "function") }
                 ChartTypeMenu()
+                layoutMenu
                 Button { sheet = .style } label: { Label("Chart style", systemImage: "paintpalette") }
                 if SymbolMap.cryptoProduct(sym) != nil {
                     Menu { CryptoFeedItems(symbol: sym) } label: { Label("Data source", systemImage: "antenna.radiowaves.left.and.right") }
@@ -329,6 +341,34 @@ struct ChartTab: View {
         }
         .font(.title3)
         .padding(.horizontal, 14).padding(.vertical, 8)
+    }
+
+    /// Layouts, as on the Mac's top bar: switch, save, save as, rename, revert, delete.
+    private var layoutMenu: some View {
+        let cur = store.currentLayout
+        let builtIn = cur.id == ChartLayout.defaultID
+        return Menu {
+            ForEach(store.allLayouts) { l in
+                Button { store.applyLayout(l) } label: {
+                    if l.id == cur.id { Label(l.name, systemImage: "checkmark") } else { Text(l.name) }
+                }
+            }
+            Divider()
+            Button { if builtIn { askName(nil, "") } else { store.saveCurrentLayout() } } label: { Label("Save layout", systemImage: "square.and.arrow.down") }
+            Button { askName(nil, builtIn ? "" : cur.name + " copy") } label: { Label("Save as…", systemImage: "plus.square.on.square") }
+            if !builtIn { Button { askName(cur.id, cur.name) } label: { Label("Rename…", systemImage: "pencil") } }
+            if store.layoutModified { Button { store.applyLayout(cur) } label: { Label("Revert changes", systemImage: "arrow.uturn.backward") } }
+            if !builtIn { Button(role: .destructive) { store.deleteLayout(cur.id) } label: { Label("Delete \"\(cur.name)\"", systemImage: "trash") } }
+            Toggle("Include symbol and compares", isOn: Binding(get: { store.layoutIncludesSymbol },
+                                                                 set: { store.layoutIncludesSymbol = $0; store.saveLayouts() }))
+        } label: {
+            Label("Layout: \(cur.name)\(store.layoutModified ? " (changed)" : "")", systemImage: "rectangle.3.group")
+        }
+    }
+
+    private func askName(_ rename: UUID?, _ name: String) {
+        nameText = name
+        layoutName = LayoutMenu.NameEdit(rename: rename, name: name)
     }
 
     private var timeframes: some View {
