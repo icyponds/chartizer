@@ -631,8 +631,9 @@ struct DetailView: View {
             }.buttonStyle(.borderless).help("Compare or add symbol")
 
             Divider().frame(height: 18)
-            // Starred timeframes, plus the active one when it isn't starred.
-            ForEach(Interval.allCases.filter { store.favoriteIntervals.contains($0) || $0 == store.interval }) { iv in
+            // Starred timeframes, plus the active one when it isn't starred. A narrow bar keeps only the active one
+            // (the chevron lists them all), so the buttons on the right never get cut off.
+            ForEach(Interval.allCases.filter { (barWidth >= 820 && store.favoriteIntervals.contains($0)) || $0 == store.interval }) { iv in
                 Button(iv.rawValue) { store.interval = iv }
                     .buttonStyle(.borderless).fixedSize()
                     .fontWeight(store.interval == iv ? .bold : .regular)
