@@ -24,7 +24,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Drawing tools, magnet mode (snap to OHLC) | ✗ | Touch drawing UI needed; the magnet toggle comes with it |
 | E / D event bubbles and cards | ✓ | Shared; larger touch target |
 | D badge (delayed data), EOD badge | ✓ | Shared row code |
-| Multi-chart grid and per-chart timeframes | ✗ | Phone: 1, 2 or 4 stacked planned |
+| Multi-chart grid and per-chart timeframes | ✓ | Chart menu → Charts: 1–3 stacked or 2 × 2 (iPad: side by side, 3 × 2 too); tap a chart to make it active; sync toggles |
 | Layouts: save, load, rename | ✓ | Chart menu → Layout; layouts sync with the Mac |
 | Financials: all tabs | ✓ | |
 | Forward earnings estimates (multi-year) | ✓ | Same financials sheet |

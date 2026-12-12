@@ -323,6 +323,7 @@ struct ChartTab: View {
                 UndoRedoItems()
                 Button { sheet = .indicators } label: { Label("Indicators", systemImage: "function") }
                 ChartTypeMenu()
+                gridMenu
                 layoutMenu
                 Button { sheet = .style } label: { Label("Chart style", systemImage: "paintpalette") }
                 if SymbolMap.cryptoProduct(sym) != nil {
@@ -341,6 +342,30 @@ struct ChartTab: View {
         }
         .font(.title3)
         .padding(.horizontal, 14).padding(.vertical, 8)
+    }
+
+    /// Several charts stacked on the phone (side by side too on an iPad); tap a chart to make it the one the controls change.
+    private var gridMenu: some View {
+        let st = store.chartWindows.first { $0.id == Store.mainWindowID }
+        let n = st?.cells.count ?? 1
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let options: [(String, GridPreset)] = [("1 chart", .single), ("2 stacked", .init(groups: [1, 1])), ("3 stacked", .init(groups: [1, 1, 1])),
+                                               ("4 (2 × 2)", .init(groups: [2, 2]))] + (pad ? [("2 side by side", .init(groups: [2])), ("6 (3 × 2)", .init(groups: [2, 2, 2]))] : [])
+        return Menu {
+            ForEach(options, id: \.0) { name, p in
+                Button { store.setPreset(p, window: Store.mainWindowID) } label: {
+                    if st?.preset == p { Label(name, systemImage: "checkmark") } else { Text(name) }
+                }
+            }
+            if n > 1, let st {
+                Divider()
+                let s = st.sync
+                Toggle("Same symbol", isOn: Binding(get: { s.symbol }, set: { var x = s; x.symbol = $0; store.setSync(x, window: Store.mainWindowID) }))
+                Toggle("Same timeframe", isOn: Binding(get: { s.interval }, set: { var x = s; x.interval = $0; store.setSync(x, window: Store.mainWindowID) }))
+                Toggle("Crosshair", isOn: Binding(get: { s.crosshair }, set: { var x = s; x.crosshair = $0; store.setSync(x, window: Store.mainWindowID) }))
+                Toggle("Time range", isOn: Binding(get: { s.time }, set: { var x = s; x.time = $0; store.setSync(x, window: Store.mainWindowID) }))
+            }
+        } label: { Label(n > 1 ? "Charts: \(n)" : "Charts", systemImage: n > 1 ? "square.grid.2x2.fill" : "square.grid.2x2") }
     }
 
     /// Layouts, as on the Mac's top bar: switch, save, save as, rename, revert, delete.
