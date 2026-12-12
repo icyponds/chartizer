@@ -12,7 +12,7 @@ struct ChartizerMobileApp: App {
         WindowGroup {
             MobileRoot()
                 .environment(store)
-                .preferredColorScheme(ThemeState.shared.current.dark ? .dark : nil)
+                .preferredColorScheme(ThemeState.shared.current.dark ? .dark : .light)
                 .onAppear { store.ensureWindow(Store.mainWindowID); CloudSync.shared.start(store: store) }
                 .onChange(of: phase) { _, p in if p == .active, CloudSync.shared.enabled { CloudSync.shared.syncNow() } }
         }

@@ -20,8 +20,11 @@ struct ChartizerApp: App {
         // One window group; each window has an id that keys its chart grid in windows.json.
         WindowGroup("Chartizer", for: UUID.self) { $windowID in
             ContentView(windowID: windowID ?? Store.mainWindowID)
-                // Dark chart themes make the whole window dark, so the watchlist and toolbar match.
-                .preferredColorScheme(ThemeState.shared.current.dark ? .dark : nil)
+                // The chart theme sets the whole app's appearance (dark themes dark, light themes light), so the watchlist,
+                // toolbar and drawing tools match. Set on NSApp as well: a nil preferredColorScheme (back to a light theme)
+                // left the glass sidebar and tool rail dark until the window lost focus.
+                .preferredColorScheme(ThemeState.shared.current.dark ? .dark : .light)
+                .onChange(of: ThemeState.shared.id, initial: true) { _, _ in ThemeAppearance.apply() }
                 .environment(store)
                 .frame(minWidth: 900, minHeight: 560)
                 .overlay(alignment: .bottom) { AgentToastView().environment(store) }
@@ -1325,5 +1328,20 @@ struct SplitHandle: View {
                 .onChanged { g in onDrag(g.translation.width - last); last = g.translation.width }
                 .onEnded { _ in last = 0 })
             .padding(.horizontal, -3)
+    }
+}
+
+/// Puts every window, panel, sheet and popover in the theme's appearance at once.
+enum ThemeAppearance {
+    @MainActor static func apply() {
+        let a = NSAppearance(named: ThemeState.shared.current.dark ? .darkAqua : .aqua)
+        NSApp.appearance = a
+        for w in NSApp.windows {
+            w.appearance = a
+            // Glass and vibrancy views redraw for the new appearance now, not on the next focus change.
+            w.contentView?.needsDisplay = true
+            w.contentView?.needsLayout = true
+            w.invalidateShadow()
+        }
     }
 }
