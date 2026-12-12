@@ -749,3 +749,23 @@ struct StrategyDivider: View {
             .help("Drag to resize the chain and the strategy")
     }
 }
+
+/// The options chain's icon: a small table with calls | strike | puts, the strike column highlighted. Drawn in the
+/// current foreground style, so it tints like an SF Symbol.
+struct OptionsChainIcon: View {
+    var size: CGFloat = 16
+    var body: some View {
+        let w = size * 1.15, h = size * 0.9, cw = w / 3
+        ZStack {
+            Rectangle().fill(.foreground.opacity(0.5)).frame(width: cw, height: h)
+            Canvas { ctx, sz in
+                var p = Path(roundedRect: CGRect(x: 0.6, y: 0.6, width: sz.width - 1.2, height: sz.height - 1.2), cornerRadius: 2)
+                for k in 1...2 { let x = sz.width * CGFloat(k) / 3; p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: sz.height)) }
+                for k in 1...2 { let y = sz.height * CGFloat(k) / 3; p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: sz.width, y: y)) }
+                ctx.stroke(p, with: .foreground, lineWidth: 1.2)
+            }
+        }
+        .frame(width: w, height: h)
+        .accessibilityLabel("Options chain")
+    }
+}

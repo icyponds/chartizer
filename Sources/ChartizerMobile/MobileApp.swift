@@ -366,7 +366,7 @@ struct ChartTab: View {
                 Button { sheet = .curve } label: { Image(systemName: "chart.line.uptrend.xyaxis") }
             }
             if OptionVenue.of(sym) != .none {
-                Button { sheet = .options } label: { Image(systemName: "list.number") }
+                Button { sheet = .options } label: { OptionsChainIcon(size: 20) }.accessibilityLabel("Options chain")
             }
             if SymbolMap.hasFinancials(sym) {
                 Button { sheet = .financials } label: { Image(systemName: "doc.text.magnifyingglass") }

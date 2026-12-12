@@ -924,7 +924,9 @@ struct DetailView: View {
                     .keyboardShortcut(live ? KeyboardShortcut("e", modifiers: [.command]) : nil)
                     .tip("Earnings, revenue, P/E (⌘E)")
                     .disabled(!(store.selectedSymbol.map(SymbolMap.hasFinancials) ?? false))
-                Button { showOptions = true } label: { barLabel("Options", "list.number", level) }
+                Button { showOptions = true } label: {
+                    if level >= 2 { OptionsChainIcon() } else { Label { Text("Options") } icon: { OptionsChainIcon() } }
+                }
                     .buttonStyle(.borderless).fixedSize()
                     .keyboardShortcut(live ? KeyboardShortcut("o", modifiers: [.command]) : nil)
                     .tip("Options chain and strategy builder (⌘O)")

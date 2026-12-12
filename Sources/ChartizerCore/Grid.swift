@@ -748,8 +748,6 @@ struct GridMenuButton: View {
     @Environment(Store.self) private var store
     let windowID: UUID
     @StateVar private var show = false
-    @StateVar private var rows = 2
-    @StateVar private var cols = 2
 
     var body: some View {
         let st = store.chartWindows.first { $0.id == windowID }
@@ -761,10 +759,20 @@ struct GridMenuButton: View {
         }
         .buttonStyle(.borderless).fixedSize()
         .help("Chart grid: several charts in this window")
-        .popover(isPresented: $show, arrowEdge: .bottom) { panel(st) }
+        .popover(isPresented: $show, arrowEdge: .bottom) { GridPanel(windowID: windowID).environment(store) }
     }
+}
 
-    private func panel(_ st: ChartWindowState?) -> some View {
+/// The grid popover: layouts, custom rows and columns, sync. Reads the window's state itself, so it always shows
+/// (and changes) what the window has now.
+struct GridPanel: View {
+    @Environment(Store.self) private var store
+    let windowID: UUID
+    @StateVar private var rows = 2
+    @StateVar private var cols = 2
+
+    var body: some View {
+        let st = store.chartWindows.first { $0.id == windowID }
         VStack(alignment: .leading, spacing: 10) {
             Text("Charts in this window").font(.headline)
             ForEach(GridPreset.presets, id: \.0) { n, ps in
@@ -856,6 +864,9 @@ struct GridIcon: View {
         }
         .padding(.horizontal, 6).padding(.vertical, 3)
         .selectedHighlight(selected)
+        // The whole tile takes the click. Without it only the drawn lines did (a clear background isn't hit), so
+        // a layout with few lines, like one chart, was nearly impossible to click while a 12-chart one was easy.
+        .contentShape(Rectangle())
     }
 }
 
