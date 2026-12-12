@@ -6,7 +6,7 @@ extended-hours stock data, financials and futures curves, all from free data sou
 
 ## Features
 
-- Candles / line charts, 1m to 12M timeframes (starred favorites), log / % / inverted / auto scale
+- Candles, bars, line, area, baseline and more, black and white by default (`set_chart_style` `monoBars`), 1m to 12M timeframes (starred favorites), log / % / inverted / auto scale
 - Zoom is remembered per chart and timeframe (D and W keep their own), along with the scale mode; double-click
   a chart to go back to the default zoom
 - Drawing tools, compare symbols, formula symbols (e.g. `AAPL/COST`)

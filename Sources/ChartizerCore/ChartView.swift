@@ -948,7 +948,9 @@ struct ChartView: View {
                 if b.close >= b.open { upP.addPath(p) } else { dnP.addPath(p) }
             }
             let bw: CGFloat = type == .highLow ? max(min(w, 4), 1.5) : (f.perBar > 6 ? 1.5 : 1)
-            ctx.stroke(upP, with: .color(up), lineWidth: bw); ctx.stroke(dnP, with: .color(dn), lineWidth: bw)
+            // Black and white: both in the line color; the open/close ticks show the direction, as on paper charts.
+            ctx.stroke(upP, with: .color(st.monoBars ? lineC : up), lineWidth: bw)
+            ctx.stroke(dnP, with: .color(st.monoBars ? lineC : dn), lineWidth: bw)
         case .columns:
             var upP = Path(), dnP = Path()
             for i in range {
@@ -979,12 +981,16 @@ struct ChartView: View {
             // Green above the base level, red below; the level is a share of the visible range.
             let baseY = plot.minY + plot.height * CGFloat(1 - st.baselineLevel)
             let p = linePath { bars[$0].close }
-            for (color, rect) in [(up, CGRect(x: plot.minX, y: plot.minY, width: plot.width, height: baseY - plot.minY)),
-                                  (dn, CGRect(x: plot.minX, y: baseY, width: plot.width, height: plot.maxY - baseY))] {
+            // Black and white: one line in the line color, a gray fill above the level and a lighter one below.
+            let above: (Color, Double) = st.monoBars ? (Color(white: 0.35), st.areaOpacity) : (up, st.areaOpacity)
+            let below: (Color, Double) = st.monoBars ? (Color(white: 0.35), st.areaOpacity * 0.4) : (dn, st.areaOpacity)
+            for (fill, rect) in [(above, CGRect(x: plot.minX, y: plot.minY, width: plot.width, height: baseY - plot.minY)),
+                                 (below, CGRect(x: plot.minX, y: baseY, width: plot.width, height: plot.maxY - baseY))] {
                 var c = ctx; c.clip(to: Path(rect))
-                c.fill(closed(p, to: baseY), with: .color(color.opacity(st.areaOpacity)))
-                c.stroke(p, with: .color(color), lineWidth: lw)
+                c.fill(closed(p, to: baseY), with: .color(fill.0.opacity(fill.1)))
+                if !st.monoBars { c.stroke(p, with: .color(fill.0), lineWidth: lw) }
             }
+            if st.monoBars { ctx.stroke(p, with: .color(lineC), lineWidth: lw) }
             var b = Path(); b.move(to: CGPoint(x: plot.minX, y: baseY)); b.addLine(to: CGPoint(x: plot.maxX, y: baseY))
             ctx.stroke(b, with: .color(Color(white: 0.5)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
         }

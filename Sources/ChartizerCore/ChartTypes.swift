@@ -31,6 +31,8 @@ struct ChartStyle: Codable, Equatable {
     var showBody = true, showBorder = true, showWick = true
     /// Bars, columns, hollow candles, high-low and baseline use these.
     var upColor = "#089981", downColor = "#F23645"
+    /// Bars, high-low and baseline in black and white like the candles (line color, gray fills) instead of up/down colors.
+    var monoBars = true
     /// Width of candle bodies and bars as a share of the space per bar.
     var thickness = 0.7
     var lineColor = "#000000", lineWidth = 1.5
@@ -52,6 +54,7 @@ struct ChartStyle: Codable, Equatable {
         upColor = v(.upColor, x.upColor); downColor = v(.downColor, x.downColor); thickness = v(.thickness, x.thickness)
         lineColor = v(.lineColor, x.lineColor); lineWidth = v(.lineWidth, x.lineWidth)
         areaOpacity = v(.areaOpacity, x.areaOpacity); baselineLevel = v(.baselineLevel, x.baselineLevel)
+        monoBars = v(.monoBars, x.monoBars)
     }
 }
 
@@ -143,7 +146,8 @@ struct ChartStyleSettings: View {
                 GridRow { Toggle("Body", isOn: flag(\.showBody)); picker(\.upBody); picker(\.downBody) }
                 GridRow { Toggle("Border", isOn: flag(\.showBorder)); picker(\.upBorder); picker(\.downBorder) }
                 GridRow { Toggle("Wick", isOn: flag(\.showWick)); picker(\.upWick); picker(\.downWick) }
-                GridRow { Text("Bars, baseline"); picker(\.upColor); picker(\.downColor) }
+                GridRow { Text("Bars, baseline"); picker(\.upColor).disabled(store.chartStyle.monoBars); picker(\.downColor).disabled(store.chartStyle.monoBars) }
+                GridRow { Text(""); Toggle("Black and white", isOn: flag(\.monoBars)).gridCellColumns(2) }
                 GridRow {
                     Text("Line")
                     picker(\.lineColor)
