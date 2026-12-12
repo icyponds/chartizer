@@ -754,8 +754,10 @@ enum AppCommands {
         c.append(AppCommand(name: "set_preferences", summary: "App preferences: flash prices on ticks, starred timeframes, futures names in the watchlist.",
                    params: [.opt("flash_ticks", .boolean, "Flash watchlist/top-bar prices green or red on each tick"),
                             .opt("favorite_timeframes", .array, "Timeframes shown in the top bar", items: .string),
-                            .opt("show_futures_names", .boolean, "Name line under futures symbols in the watchlist")]) { (s: Store, a: CommandArgs) async throws -> Any in
+                            .opt("show_futures_names", .boolean, "Name line under futures symbols in the watchlist"),
+                            .opt("drawing_tools_folded", .boolean, "Fold the drawing-tools strip to one button")]) { (s: Store, a: CommandArgs) async throws -> Any in
             if let v = a.bool("show_futures_names") { s.showFuturesNames = v }
+            if let v = a.bool("drawing_tools_folded") { s.toolRailCollapsed = v }
             if let v = a.bool("flash_ticks") { LocalPrefs.shared.set(v, forKey: "flashTicks") }
             if let f = a.array("favorite_timeframes") as? [String] {
                 s.favoriteIntervals = f.compactMap(parseInterval)

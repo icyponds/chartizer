@@ -376,7 +376,8 @@ struct SearchTab: View {
             }
             .listStyle(.plain)
             .navigationTitle("Search")
-            .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Ticker, name, or AAPL/COST")
+            .searchable(text: Binding(get: { text }, set: { text = $0.uppercased() }),
+                        placement: .navigationBarDrawer(displayMode: .always), prompt: "Ticker, name, or AAPL/COST")
             .textInputAutocapitalization(.characters)
             .autocorrectionDisabled()
             .onSubmit(of: .search) { if Expr.parse(text) != nil { open(text) } else if let h = hits.first { open(h.symbol) } }

@@ -604,7 +604,10 @@ struct SearchPanel: View {
                 Spacer()
                 Toggle("Compare", isOn: $store.searchForCompare).toggleStyle(.checkbox)
             }
-            TextField("Ticker, name, or a formula like AAPL/COST or (NVDA+AMD)/2", text: $store.searchText)
+            // Tickers read best in capitals: what's typed shows in uppercase (name searches don't care about case).
+            TextField("Ticker, name, or a formula like AAPL/COST or (NVDA+AMD)/2",
+                      text: Binding(get: { store.searchText }, set: { store.searchText = $0.uppercased() }))
+                .autocorrectionDisabled()
                 .textFieldStyle(.roundedBorder).font(.title3)
                 .focused($focused)
                 .onSubmit { choose(hits.indices.contains(pick) && Expr.parse(store.searchText) == nil ? hits[pick].symbol : store.searchText) }
