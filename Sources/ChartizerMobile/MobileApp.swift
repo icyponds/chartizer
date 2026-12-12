@@ -233,6 +233,7 @@ struct ChartTab: View {
     var openSearch: () -> Void = {}
     @StateVar private var sheet: MobileSheet?
     @StateVar private var layoutName: LayoutMenu.NameEdit?
+    @StateVar private var drawing = false
     @StateVar private var nameText = ""
 
     enum MobileSheet: String, Identifiable { case financials, curve, options, indicators, style; var id: String { rawValue } }
@@ -242,11 +243,24 @@ struct ChartTab: View {
         NavigationStack {
             VStack(spacing: 0) {
                 header
-                timeframes
+                HStack(spacing: 0) {
+                    timeframes
+                    // Drawing tools: a glass button beside the timeframes.
+                    Button { withAnimation(.snappy(duration: 0.2)) { drawing.toggle(); if !drawing { store.activeTool = nil } } } label: {
+                        Image(systemName: "pencil.tip.crop.circle").font(.title3)
+                            .foregroundStyle(drawing ? Color.accentColor : .primary)
+                            .frame(width: 40, height: 34)
+                    }
+                    .buttonStyle(.plain)
+                    .glassCapsule(interactive: true)
+                    .padding(.trailing, 10).padding(.bottom, 6)
+                    .accessibilityLabel(drawing ? "Hide drawing tools" : "Drawing tools")
+                }
                 Divider()
                 ChartGridView(windowID: Store.mainWindowID)
                     // The scale switches float over the chart's bottom-right corner on glass.
                     .overlay(alignment: .bottomTrailing) { ScaleControls(compact: true).padding(10) }
+                    .overlay(alignment: .top) { if drawing { MobileDrawingBar(close: { drawing = false }).padding(.top, 6) } }
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
@@ -597,6 +611,59 @@ struct UndoRedoItems: View {
             ControlGroup {
                 Button { store.undoUserChange() } label: { Label("Undo", systemImage: "arrow.uturn.backward") }.disabled(!store.canUndo)
                 Button { store.redoUserChange() } label: { Label("Redo", systemImage: "arrow.uturn.forward") }.disabled(!store.canRedo)
+            }
+        }
+    }
+}
+
+/// Drawing tools over the top of the chart: pick a tool, then tap its points on the chart (a trend line takes two taps).
+/// Tap a drawing to select it, drag its handles or its body, long-press it to delete.
+struct MobileDrawingBar: View {
+    @Environment(Store.self) private var store
+    let close: () -> Void
+
+    var body: some View {
+        @Bindable var store = store
+        let magnet = MagnetState.shared
+        VStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    ForEach(DrawingTool.allCases) { t in
+                        Button { store.activeTool = store.activeTool == t ? nil : t } label: {
+                            Image(systemName: t.icon).frame(width: 36, height: 34).selectedHighlight(store.activeTool == t)
+                        }
+                        .accessibilityLabel(t.rawValue)
+                        .accessibilityAddTraits(store.activeTool == t ? .isSelected : [])
+                    }
+                    Divider().frame(height: 22).padding(.horizontal, 4)
+                    Button { magnet.mode.toggle() } label: {
+                        MagnetGlyph().foregroundStyle(magnet.active ? Color.accentColor : Color.primary)
+                            .frame(width: 36, height: 34).selectedHighlight(magnet.active)
+                    }
+                    .accessibilityLabel("Magnet mode: snap to high, low, open or close")
+                    Button { store.locked.toggle() } label: {
+                        Image(systemName: store.locked ? "lock.fill" : "lock.open").frame(width: 36, height: 34)
+                            .foregroundStyle(store.locked ? Color.accentColor : .primary)
+                    }
+                    .accessibilityLabel(store.locked ? "Unlock chart" : "Lock chart in place")
+                    Button(role: .destructive) { if let s = store.selectedSymbol { store.drawings[s] = [] } } label: {
+                        Image(systemName: "trash").frame(width: 36, height: 34)
+                    }
+                    .disabled((store.selectedSymbol.flatMap { store.drawings[$0] } ?? []).isEmpty)
+                    .accessibilityLabel("Remove all drawings on this symbol")
+                    Button { store.activeTool = nil; close() } label: {
+                        Image(systemName: "xmark").font(.subheadline.weight(.semibold)).frame(width: 36, height: 34)
+                    }
+                    .accessibilityLabel("Close drawing tools")
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+            }
+            .glassCapsule(interactive: true)
+            .padding(.horizontal, 10)
+            if let t = store.activeTool {
+                Text(t.clicks == 1 ? "\(t.rawValue): tap the chart" : "\(t.rawValue): tap \(t.clicks) points on the chart")
+                    .font(.caption).padding(.horizontal, 10).padding(.vertical, 4).glassCapsule()
             }
         }
     }

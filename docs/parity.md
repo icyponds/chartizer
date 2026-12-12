@@ -21,7 +21,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Indicators: add, settings, panes | ✓ | Add and remove; edit each from the Indicators sheet ("On the chart" → Edit); move panes (price chart too) with a long press on a legend |
 | Moving averages set | ✓ | |
 | Compare symbols | ✓ | Chart menu → Compare with…, or long-press / swipe a search result or watchlist row; remove from the legend |
-| Drawing tools, magnet mode (snap to OHLC) | ✗ | Touch drawing UI needed; the magnet toggle comes with it |
+| Drawing tools, magnet mode (snap to OHLC) | ✓ | Pencil beside the timeframes: pick a tool, tap its points; tap a drawing to select it and drag its handles, long-press for Delete; magnet, lock and clear in the same bar |
 | E / D event bubbles and cards | ✓ | Shared; larger touch target |
 | D badge (delayed data), EOD badge | ✓ | Shared row code |
 | Multi-chart grid and per-chart timeframes | ✓ | Chart menu → Charts: 1–3 stacked or 2 × 2 (iPad: side by side, 3 × 2 too); tap a chart to make it active; sync toggles |

@@ -222,7 +222,8 @@ struct ChartView: View {
                     visibleCount = clampCount(zoomStart! / g.magnification)
                 }
                 .onEnded { _ in zoomStart = nil })
-            .onTapGesture(count: 2) { resetView() }
+            // While a drawing tool is picked, two quick taps are two points, not "reset view".
+            .gesture(TapGesture(count: 2).onEnded { resetView() }, including: activeTool == nil ? .all : .subviews)
             .onTapGesture { loc in tap(at: loc, plot: plot) }
             .focusable()
             .focusEffectDisabled()
@@ -413,7 +414,7 @@ struct ChartView: View {
         // Dragging a handle of the selected drawing moves that point (or the whole drawing from its body).
         if dragHandle == nil, dragStart == nil, let id = selected, let d = drawings.first(where: { $0.id == id }) {
             let pts = handles(d, f)
-            if let k = pts.firstIndex(where: { hypot($0.x - g.startLocation.x, $0.y - g.startLocation.y) < 9 }) {
+            if let k = pts.firstIndex(where: { hypot($0.x - g.startLocation.x, $0.y - g.startLocation.y) < (Platform.isMac ? 9 : 24) }) {
                 dragHandle = (id, k, d, chartPoint(g.startLocation, f))
             } else if hitTest(d, g.startLocation, f) {
                 dragHandle = (id, -1, d, chartPoint(g.startLocation, f))
@@ -1321,6 +1322,12 @@ struct ChartView: View {
                 d.c = ChartPoint(time: d.b.time, price: d.a.price - (d.b.price - d.a.price) / 2)
             }
             render(d, ctx, f, plot, preview: true)
+        } else if activeTool != nil {
+            // Touch (no pointer to preview with): mark the points placed so far.
+            for p in pending {
+                let q = point(p, f)
+                ctx.fill(Path(ellipseIn: CGRect(x: q.x - 5, y: q.y - 5, width: 10, height: 10)), with: .color(.accentColor))
+            }
         }
     }
 
@@ -1416,7 +1423,7 @@ struct ChartView: View {
     private func hitTest(_ d: Drawing, _ pt: CGPoint, _ f: Frame) -> Bool {
         let p = outline(d, f, f.plot)
         let filled: Set<DrawingTool> = [.rectangle, .priceRange, .longPosition, .shortPosition, .fibRetracement]
-        return p.strokedPath(StrokeStyle(lineWidth: 10)).contains(pt) || (filled.contains(d.tool) && p.contains(pt))
+        return p.strokedPath(StrokeStyle(lineWidth: Platform.isMac ? 10 : 28)).contains(pt) || (filled.contains(d.tool) && p.contains(pt))
     }
 
     // MARK: Legend
