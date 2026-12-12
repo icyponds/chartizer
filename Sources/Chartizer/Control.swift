@@ -73,6 +73,14 @@ private func num(_ v: Double?) -> Any { v.map { $0.isFinite ? $0 as Any : NSNull
 
 /// Timeframe from what an agent is likely to write: "5m", "1h", "D", "1D", "daily", "W", "1W", "M" (month).
 /// The chart (cell id) and timeframe a zoom command is about.
+/// Panes top to bottom: {id, name}; the price chart is id "price".
+@MainActor func paneList(_ s: Store) -> [[String: Any]] {
+    Store.paneStack(s.studies).map { id in
+        guard let id, let st = s.studies.first(where: { $0.id == id }) else { return ["id": "price", "name": "Price chart"] }
+        return ["id": id.uuidString, "name": st.title, "height": st.paneHeight ?? NSNull()]
+    }
+}
+
 @MainActor func zoomTarget(_ s: Store, _ a: CommandArgs) throws -> (UUID, Interval) {
     guard let w = s.windowIndex(s.liveWindow) else { throw ControlError("No chart window") }
     let st = s.chartWindows[w]
@@ -574,7 +582,24 @@ enum AppCommands {
             let i = try study(s, a), id = s.studies[i].id
             if let d = a.optString("direction") { s.movePane(id, by: d == "up" ? -1 : 1) }
             if let h = a.double("height") { s.setPaneHeight(id, min(max(h, 40), 600)) }
-            return s.studies.filter { !$0.kind.overlay }.map(\.kind.short)
+            return paneList(s)
+        })
+        c.append(AppCommand(name: "list_panes", summary: "The chart's panes top to bottom, the price chart included (id \"price\").", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+            paneList(s)
+        })
+        c.append(AppCommand(name: "move_pane", summary: "Move a pane (an indicator id or name, or \"price\" for the price chart) to a position in the stack, 0 = top, or one step up/down.",
+                   params: [.req("id", .string, "Indicator id or name, or price"), .opt("index", .integer, "New position, 0 = top"),
+                            .opt("direction", .string, "up or down", choices: ["up", "down"])]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let key = try a.string("id")
+            let id: UUID? = key.lowercased() == "price" ? nil : s.studies[try study(s, a)].id
+            if let d = a.optString("direction") { s.movePane(id, by: d == "up" ? -1 : 1) }
+            if let to = a.int("index") {
+                var stack = Store.paneStack(s.studies)
+                if let from = stack.firstIndex(of: id) {
+                    stack.remove(at: from); stack.insert(id, at: min(max(to, 0), stack.count)); s.setPaneStack(stack)
+                }
+            }
+            return paneList(s)
         })
         c.append(AppCommand(name: "set_moving_averages", summary: "Replace the moving averages: list of {kind: SMA|EMA, length, color}. Empty list removes all; 'reset': true restores the defaults.",
                    params: [.opt("averages", .array, "Moving averages", items: .object), .opt("reset", .boolean, "Default set")]) { (s: Store, a: CommandArgs) async throws -> Any in

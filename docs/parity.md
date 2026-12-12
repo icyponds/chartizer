@@ -18,7 +18,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Saved zoom per chart as candle width (holds across timeframes) | ✓ | Pinch |
 | Zoom past the history (short histories) | ✓ | |
 | Log, %, invert, auto scale, ETH | ✓ | Chart menu |
-| Indicators: add, settings, panes | ◐ | Add and remove; settings editor missing |
+| Indicators: add, settings, panes | ◐ | Add and remove; move panes (price chart too) with a long press on a legend; settings editor missing |
 | Moving averages set | ✓ | |
 | Compare symbols | ✗ | |
 | Drawing tools, magnet mode (snap to OHLC) | ✗ | Touch drawing UI needed; the magnet toggle comes with it |

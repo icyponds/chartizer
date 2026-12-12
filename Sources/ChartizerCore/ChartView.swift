@@ -89,7 +89,12 @@ struct ChartView: View {
     @StateVar private var studySettings: UUID?
     @Environment(Store.self) private var store
 
-    private var paneStudies: [Study] { studies.filter { !$0.kind.overlay } }
+    /// Indicator panes top to bottom: those above the price chart, then those below it.
+    private var paneStudies: [Study] {
+        let p = studies.filter { !$0.kind.overlay }
+        return p.filter { $0.abovePrice == true } + p.filter { $0.abovePrice != true }
+    }
+    private var panesAbove: Int { studies.filter { !$0.kind.overlay && $0.abovePrice == true }.count }
     private func studyVisible(_ s: Study) -> Bool { !hidden.contains("st:\(s.id)") }
     @StateVar private var paneDrag: (id: UUID, start: CGFloat, height: CGFloat)?
     /// Heights of the oscillator panes for a chart area of height `h` (resized ones keep their height;
@@ -151,12 +156,12 @@ struct ChartView: View {
         let _ = activeTool != nil ? MagnetState.shared.active : false
         GeometryReader { geo in
             let paneHs = paneHeights(geo.size.height - timeAxisHeight)
-            let plot = CGRect(x: 0, y: 0, width: max(geo.size.width - axisWidth, 10),
+            let plot = CGRect(x: 0, y: paneHs.prefix(panesAbove).reduce(0, +), width: max(geo.size.width - axisWidth, 10),
                               height: max(geo.size.height - timeAxisHeight - paneHs.reduce(0, +), 10))
             let _ = { ref.plotWidth = plot.width; ref.plot = plot; ref.locked = options.locked }()
             ZStack(alignment: .topLeading) {
                 Canvas(rendersAsynchronously: false) { ctx, _ in draw(ctx, plot: plot, panes: paneHs) }
-                legend(plot: plot).padding(8)
+                legend(plot: plot).padding(8).offset(y: plot.minY)
                 paneLegends(plot: plot, panes: paneHs)
                 paneDividers(plot: plot, panes: paneHs, width: geo.size.width)
                 if let p = eventPopover { eventCard(p, plot: plot) }
@@ -199,6 +204,12 @@ struct ChartView: View {
             .contextMenu {
                 if let s = selected { Button("Delete drawing") { onDeleteDrawing(s); selected = nil } }
                 Button("Reset chart view") { resetView() }
+                if paneEditable, !paneStudies.isEmpty {
+                    Button("Move price chart up") { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(nil, by: -1) } }
+                        .disabled(panesAbove == 0)
+                    Button("Move price chart down") { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(nil, by: 1) } }
+                        .disabled(panesAbove == paneStudies.count)
+                }
                 if !compares.isEmpty { Button("Remove all compares") { onRemoveAllCompares() } }
             }
         }
@@ -575,7 +586,7 @@ struct ChartView: View {
     }
 
     private func draw(_ ctx: GraphicsContext, plot: CGRect, panes: [CGFloat] = []) {
-        let full = CGRect(x: plot.minX, y: plot.minY, width: plot.width, height: plot.height + panes.reduce(0, +))
+        let full = CGRect(x: plot.minX, y: 0, width: plot.width, height: plot.height + panes.reduce(0, +))
         guard let f = frame(plot) else { return }
         let textColor = Color(white: 0.2)
         let font = Font.system(size: 11).monospacedDigit()
@@ -761,14 +772,19 @@ struct ChartView: View {
     }
 
     /// Oscillator panes under the price chart, each with its own scale, guide levels and last-value tag.
-    private func paneTop(_ plot: CGRect, _ panes: [CGFloat], _ k: Int) -> CGFloat { plot.maxY + panes.prefix(k).reduce(0, +) }
+    private func paneTop(_ plot: CGRect, _ panes: [CGFloat], _ k: Int) -> CGFloat {
+        let above = min(panesAbove, panes.count)
+        return k < above ? panes.prefix(k).reduce(0, +) : plot.maxY + panes[above..<min(k, panes.count)].reduce(0, +)
+    }
 
     private func drawPanes(_ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect, _ panes: [CGFloat]) {
         guard !panes.isEmpty else { return }
         let font = Font.system(size: 10).monospacedDigit()
         for (k, st) in paneStudies.enumerated() where k < panes.count {
             let r = CGRect(x: plot.minX, y: paneTop(plot, panes, k), width: plot.width, height: panes[k])
-            var sep = Path(); sep.move(to: CGPoint(x: 0, y: r.minY)); sep.addLine(to: CGPoint(x: r.maxX + axisWidth, y: r.minY))
+            // The separator on the side facing the price chart.
+            let sepY = k < panesAbove ? r.maxY : r.minY
+            var sep = Path(); sep.move(to: CGPoint(x: 0, y: sepY)); sep.addLine(to: CGPoint(x: r.maxX + axisWidth, y: sepY))
             ctx.stroke(sep, with: .color(Color(white: 0.82)), lineWidth: 1)
             var axis = Path(); axis.move(to: CGPoint(x: r.maxX, y: r.minY)); axis.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
             ctx.stroke(axis, with: .color(Color(white: 0.85)), lineWidth: 1)
@@ -856,13 +872,15 @@ struct ChartView: View {
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .local)
                         .onChanged { v in
                             let start = paneDrag?.id == st.id ? paneDrag!.start : panes[k]
-                            paneDrag = (st.id, start, min(max(start - v.translation.height, 40), 600))
+                            // Above the price chart the handle is the pane's bottom edge, below it its top edge.
+                            let dh = k < panesAbove ? v.translation.height : -v.translation.height
+                            paneDrag = (st.id, start, min(max(start + dh, 40), 600))
                         }
                         .onEnded { _ in
                             if let p = paneDrag, paneEditable { store.setPaneHeight(p.id, Double(p.height)) }
                             paneDrag = nil
                         })
-                    .offset(y: paneTop(plot, panes, k) - 3)
+                    .offset(y: paneTop(plot, panes, k) + (k < panesAbove ? panes[k] : 0) - 3)
                     .help("Drag to resize")
             }
         }
@@ -874,11 +892,13 @@ struct ChartView: View {
                 if let h = hover, h.x < plot.maxX { return min(max(f.index(atX: h.x), 0), bars.count - 1) }
                 return bars.count - 1
             }()
-            let n = paneStudies.count
+            // Positions in the whole stack, the price chart included: any pane can move past it.
+            let n = paneStudies.count + 1
             ForEach(Array(paneStudies.enumerated()), id: \.element.id) { k, st in
+                let pos = k < panesAbove ? k : k + 1
                 studyLegendRow(st, index: i,
-                               onUp: k > 0 && paneEditable ? { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(st.id, by: -1) } } : nil,
-                               onDown: k < n - 1 && paneEditable ? { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(st.id, by: 1) } } : nil)
+                               onUp: pos > 0 && paneEditable ? { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(st.id, by: -1) } } : nil,
+                               onDown: pos < n - 1 && paneEditable ? { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(st.id, by: 1) } } : nil)
                     .font(.system(size: 11).monospacedDigit())
                     .padding(.leading, 8)
                     .offset(y: paneTop(plot, panes, k) + 3)

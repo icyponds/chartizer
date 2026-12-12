@@ -251,10 +251,27 @@ final class Store {
     }
     func addStudy(_ k: StudyKind) { studies.append(Study(k)) }
     /// Moves a pane indicator above (-1) or below (+1) the neighbouring pane.
-    func movePane(_ id: UUID, by d: Int) {
-        let panes = studies.indices.filter { !studies[$0].kind.overlay }
-        guard let k = panes.firstIndex(where: { studies[$0].id == id }), panes.indices.contains(k + d) else { return }
-        studies.swapAt(panes[k], panes[k + d])
+    /// The pane stack top to bottom: indicator ids, with nil for the price chart.
+    static func paneStack(_ studies: [Study]) -> [UUID?] {
+        let panes = studies.filter { !$0.kind.overlay }
+        return panes.filter { $0.abovePrice == true }.map(\.id) + [nil] + panes.filter { $0.abovePrice != true }.map(\.id)
+    }
+    /// Move a pane (an indicator id, or nil for the price chart) up (-1) or down (+1) in the stack.
+    func movePane(_ id: UUID?, by d: Int) {
+        var stack = Self.paneStack(studies)
+        guard let k = stack.firstIndex(of: id), stack.indices.contains(k + d) else { return }
+        stack.swapAt(k, k + d)
+        setPaneStack(stack)
+    }
+    /// Put the panes in this order (nil = the price chart); overlays keep their places.
+    func setPaneStack(_ stack: [UUID?]) {
+        let price = stack.firstIndex(of: nil) ?? 0
+        var byID = Dictionary(uniqueKeysWithValues: studies.map { ($0.id, $0) })
+        for (k, id) in stack.enumerated() { if let id { byID[id]?.abovePrice = k < price ? true : nil } }
+        let ordered = stack.compactMap { $0 }.compactMap { byID[$0] }
+        var it = ordered.makeIterator()
+        let new = studies.map { $0.kind.overlay ? $0 : (it.next() ?? $0) }
+        if new != studies { studies = new }
     }
     func setPaneHeight(_ id: UUID, _ h: Double) {
         if let i = studies.firstIndex(where: { $0.id == id }) { studies[i].paneHeight = h }

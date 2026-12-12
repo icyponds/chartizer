@@ -106,6 +106,8 @@ struct Study: Codable, Identifiable, Hashable {
     var colorHex: String
     /// Height of its pane below the chart, once the user has resized it.
     var paneHeight: Double? = nil
+    /// Its pane sits above the price chart (the price chart is a pane like the others and can move).
+    var abovePrice: Bool? = nil
 
     init(_ kind: StudyKind) {
         self.kind = kind; params = kind.params.map(\.1); colorHex = kind.defaultColor
