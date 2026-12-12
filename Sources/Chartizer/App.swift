@@ -143,13 +143,13 @@ struct WatchlistView: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Menu {
+                        Button("Add section…") { sectionEdit = SectionEdit(old: nil) }
+                    Divider()
                     ForEach(store.watchlists) { w in
                         Button { store.selectedListID = w.id } label: {
                             if w.id == store.currentList?.id { Label(w.name, systemImage: "checkmark") } else { Text(w.name) }
                         }
                     }
-                    Divider()
-                    Button("New section…") { sectionEdit = SectionEdit(old: nil) }
                     Divider()
                     Button("New watchlist…") { showNewList = true }
                     Button("Delete this watchlist", role: .destructive) { store.deleteCurrentList() }
@@ -187,32 +187,28 @@ struct WatchlistView: View {
                 }
             }
             .padding(.bottom, 8)
-            HStack {
-                Text("Symbol"); Spacer(); Text("Last").frame(width: 80, alignment: .trailing)
-                Text("Chg%").frame(width: 62, alignment: .trailing)
-            }
-            .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.bottom, 4)
+            ColumnHeader()
             Divider()
+            let all = store.currentList?.symbols ?? []
+            // Rows that are shown: every section header, and tickers whose section isn't collapsed.
+            let visible: [(Int, String)] = {
+                var out: [(Int, String)] = []
+                var hidden = false
+                for (i, s) in all.enumerated() {
+                    if s.hasPrefix("###") { hidden = store.isCollapsed(String(s.dropFirst(3))); out.append((i, s)) }
+                    else if !hidden { out.append((i, s)) }
+                }
+                return out
+            }()
             List(selection: Binding(get: { store.selectedSymbol }, set: { s in
                 if let s, !s.hasPrefix("###") { store.selectedSymbol = s }
             })) {
-                ForEach(store.currentList?.symbols ?? [], id: \.self) { sym in
+                ForEach(visible, id: \.1) { _, sym in
                     if sym.hasPrefix("###") {
-                        Text(sym.dropFirst(3).uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                            .padding(.top, 6)
+                        SectionHeader(name: String(sym.dropFirst(3)), onEdit: { sectionEdit = $0 })
                             .selectionDisabled()
-                            .contextMenu {
-                                let name = String(sym.dropFirst(3))
-                                Button("Rename section…") { sectionEdit = SectionEdit(old: name) }
-                                Button("New section…") { sectionEdit = SectionEdit(old: nil) }
-                                Divider()
-                                Button("Remove section header (keep tickers)") { store.editCurrentList { $0.removeSection(name) } }
-                                Button("Delete section and its tickers", role: .destructive) {
-                                    store.editCurrentList { $0.deleteSectionAndTickers(name) }
-                                }
-                            }
                     } else {
-                        WatchRow(symbol: sym, quote: store.quotes[sym]).tag(sym)
+                        WatchRow(symbol: sym, quote: store.quotes[sym], widths: store.colWidths).tag(sym)
                             .contextMenu {
                                 Button("Compare with current chart") { store.addCompare(sym) }
                                 let sections = store.currentList?.sections ?? []
@@ -226,11 +222,18 @@ struct WatchlistView: View {
                                         Button("End of list") { store.editCurrentList { $0.move(sym, toSection: nil) } }
                                     }
                                 }
+                                Button("New section…") { sectionEdit = SectionEdit(old: nil) }
+                                Divider()
                                 Button("Remove \(SymbolMap.display(sym))") { store.removeSymbol(sym) }
                             }
                     }
                 }
-                .onMove { store.moveSymbols(from: $0, to: $1) }
+                // Drag and drop within and between sections; map visible positions back to the full list.
+                .onMove { from, to in
+                    let src = IndexSet(from.map { visible[$0].0 })
+                    let dst = to < visible.count ? visible[to].0 : all.count
+                    store.moveSymbols(from: src, to: dst)
+                }
             }
             .listStyle(.plain)
             .onDeleteCommand { if let s = store.selectedSymbol { store.removeSymbol(s) } }
@@ -252,21 +255,116 @@ struct WatchlistView: View {
 struct WatchRow: View {
     let symbol: String
     let quote: Quote?
+    var widths: [CGFloat] = Store.defaultColWidths
 
     var body: some View {
-        HStack {
-            TickerLogo(symbol: symbol)
-            Text(SymbolMap.display(symbol)).fontWeight(.medium).lineLimit(1)
-            Spacer()
-            if let q = quote {
-                Text(fmt(q.price)).monospacedDigit().frame(width: 80, alignment: .trailing)
-                Text(String(format: "%+.2f%%", q.changePercent)).monospacedDigit().frame(width: 62, alignment: .trailing)
-                    .foregroundStyle(q.change >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
-            } else {
-                Text("–").foregroundStyle(.secondary)
+        HStack(spacing: 0) {
+            HStack(spacing: 6) {
+                TickerLogo(symbol: symbol)
+                Text(SymbolMap.display(symbol)).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
             }
+            .frame(width: widths[0], alignment: .leading)
+            Group {
+                Text(quote.map { fmt($0.price) } ?? "–").frame(width: widths[1], alignment: .trailing)
+                Text(quote.map { String(format: "%+.2f%%", $0.changePercent) } ?? "").frame(width: widths[2], alignment: .trailing)
+                    .foregroundStyle((quote?.change ?? 0) >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
+            }
+            .monospacedDigit().lineLimit(1)
+            Spacer(minLength: 0)
         }
         .font(.system(size: 12))
+    }
+}
+
+/// Symbol | Last | Chg% header with drag handles. Dragging a handle resizes the column to its
+/// left; double-clicking it resets that column.
+struct ColumnHeader: View {
+    @Environment(Store.self) private var store
+    @StateVar private var dragStart: CGFloat?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(0..<3, id: \.self) { i in
+                Text(["Symbol", "Last", "Chg%"][i])
+                    .frame(width: store.colWidths[i] - (i == 0 ? 0 : 0), alignment: i == 0 ? .leading : .trailing)
+                handle(i)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.caption).foregroundStyle(.secondary)
+        .padding(.leading, 18).padding(.trailing, 10).padding(.bottom, 4)
+    }
+
+    private func handle(_ i: Int) -> some View {
+        Rectangle().fill(Color.secondary.opacity(0.35)).frame(width: 1, height: 12)
+            .padding(.horizontal, 3)
+            .contentShape(Rectangle())
+            .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .gesture(DragGesture(minimumDistance: 1)
+                .onChanged { g in
+                    if dragStart == nil { dragStart = store.colWidths[i] }
+                    store.setColWidth(i, dragStart! + g.translation.width)
+                }
+                .onEnded { _ in dragStart = nil })
+            .onTapGesture(count: 2) { store.setColWidth(i, nil) }
+            .help("Drag to resize · double-click to reset")
+    }
+}
+
+/// Section header: chevron to collapse, ••• menu on hover, double-click to rename inline.
+struct SectionHeader: View {
+    @Environment(Store.self) private var store
+    let name: String
+    let onEdit: (WatchlistView.SectionEdit) -> Void
+    @StateVar private var hovering = false
+    @StateVar private var renaming = false
+    @StateVar private var draft = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let collapsed = store.isCollapsed(name)
+        HStack(spacing: 4) {
+            Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                .font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary).frame(width: 12)
+            if renaming {
+                TextField("Section name", text: $draft).textFieldStyle(.plain).font(.caption.weight(.bold))
+                    .focused($focused)
+                    .onSubmit { commit() }
+                    .onExitCommand { renaming = false }
+                    .onChange(of: focused) { _, f in if !f { commit() } }
+            } else {
+                Text(name.uppercased()).font(.caption.weight(.bold)).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Menu {
+                menuItems
+            } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .opacity(hovering ? 1 : 0)
+                .help("Section options")
+        }
+        .padding(.top, 6)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture(count: 2) { draft = name.capitalized; renaming = true; focused = true }
+        .onTapGesture { store.toggleCollapsed(name) }
+        .contextMenu { menuItems }
+    }
+
+    @ViewBuilder private var menuItems: some View {
+        Button(store.isCollapsed(name) ? "Expand" : "Collapse") { store.toggleCollapsed(name) }
+        Button("Rename…") { draft = name.capitalized; renaming = true; focused = true }
+        Button("Add section…") { onEdit(.init(old: nil)) }
+        Divider()
+        Button("Remove section (keep tickers)") { store.editCurrentList { $0.removeSection(name) } }
+        Button("Delete section and its tickers", role: .destructive) { store.editCurrentList { $0.deleteSectionAndTickers(name) } }
+    }
+
+    private func commit() {
+        guard renaming else { return }
+        renaming = false
+        let n = draft.trimmingCharacters(in: .whitespaces)
+        if !n.isEmpty, n.uppercased() != name { store.editCurrentList { $0.renameSection(name, to: n) } }
     }
 }
 

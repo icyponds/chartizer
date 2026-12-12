@@ -243,6 +243,28 @@ final class Store {
         watchlists[i].symbols.removeAll { $0 == s }
     }
 
+    // MARK: Watchlist UI state (saved in UserDefaults)
+
+    /// Collapsed sections, keyed "<list id>|<section name>".
+    var collapsedSections: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "watchlist.collapsed") ?? [])
+    func isCollapsed(_ section: String) -> Bool { collapsedSections.contains("\(currentList?.id.uuidString ?? "")|\(section)") }
+    func toggleCollapsed(_ section: String) {
+        let k = "\(currentList?.id.uuidString ?? "")|\(section)"
+        if collapsedSections.contains(k) { collapsedSections.remove(k) } else { collapsedSections.insert(k) }
+        UserDefaults.standard.set(Array(collapsedSections), forKey: "watchlist.collapsed")
+    }
+
+    /// Symbol / Last / Chg% column widths.
+    static let defaultColWidths: [CGFloat] = [130, 84, 66]
+    var colWidths: [CGFloat] = {
+        let a = (UserDefaults.standard.array(forKey: "watchlist.colWidths") as? [Double])?.map { CGFloat($0) }
+        return a?.count == 3 ? a! : Store.defaultColWidths
+    }()
+    func setColWidth(_ i: Int, _ w: CGFloat?) {
+        colWidths[i] = max(36, w ?? Store.defaultColWidths[i])
+        UserDefaults.standard.set(colWidths.map(Double.init), forKey: "watchlist.colWidths")
+    }
+
     func moveSymbols(from: IndexSet, to: Int) {
         guard let i = watchlists.firstIndex(where: { $0.id == currentList?.id }) else { return }
         watchlists[i].symbols.move(fromOffsets: from, toOffset: to)
