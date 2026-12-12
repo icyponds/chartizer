@@ -186,7 +186,8 @@ enum AppCommands {
             "windows": s.chartWindows.count,
             "zoom_bars": s.activeCellID.flatMap { s.zoom($0, s.interval) } as Any? ?? NSNull(),
             "options": ["symbol": s.options.strategy.symbol, "expiry": s.options.chain.map { OptionDays.day($0.expiry) } ?? NSNull(),
-                        "strategy_legs": s.options.strategy.legs.count, "saved_strategies": s.options.saved.count],
+                        "strategy_legs": s.options.strategy.legs.count, "saved_strategies": s.options.saved.count,
+                        "payoff_range": OptionsCommands.payoffRange(s)],
             "last_bar": s.bars.last.map { ["time": iso($0.time), "open": $0.open, "high": $0.high, "low": $0.low, "close": $0.close, "volume": $0.volume] } ?? NSNull(),
         ]
     }

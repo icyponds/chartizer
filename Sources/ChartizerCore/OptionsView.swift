@@ -70,7 +70,11 @@ struct OptionsView: View {
 struct OptionChainView: View {
     @Environment(Store.self) private var store
     @StateVar private var showColumns = false
-    private let colW: CGFloat = Platform.isPhone ? 52 : 54, strikeW: CGFloat = Platform.isPhone ? 64 : 70
+    private let colW: CGFloat = Platform.isPhone ? 52 : 54
+    /// Greeks are short numbers: narrower columns, so all four fit beside the prices.
+    private func w(_ c: OptionColumn) -> CGFloat { [.gamma, .theta, .vega, .rho].contains(c) ? colW - 8 : colW }
+    private func sideW(_ cols: [OptionColumn]) -> CGFloat { cols.map { w($0) + 4 }.reduce(0, +) }
+    private let strikeW: CGFloat = Platform.isPhone ? 64 : 70
 
     var body: some View {
         let o = store.options
@@ -123,8 +127,15 @@ struct OptionChainView: View {
             Divider().frame(height: 22)
             Stepper("±\(o.strikeCount) strikes", value: Binding(get: { o.strikeCount }, set: { o.strikeCount = min(max($0, 3), 60) }), in: 3...60)
                 .font(.caption).fixedSize()
-            Button { showColumns.toggle() } label: { Image(systemName: "tablecells") }
-                .buttonStyle(.borderless).help("Columns")
+            if Platform.isPhone {
+                Toggle("Greeks", isOn: Binding(get: { o.phoneGreeks }, set: { o.phoneGreeks = $0 }))
+                    .toggleStyle(.button).font(.caption).fixedSize()
+            }
+            Button { showColumns.toggle() } label: {
+                if Platform.isPhone { Image(systemName: "tablecells") }
+                else { Label("Columns", systemImage: "tablecells").labelStyle(.titleAndIcon).font(.caption) }
+            }
+                .buttonStyle(.borderless).help("Choose the columns, greeks included")
                 .popover(isPresented: $showColumns, arrowEdge: .bottom) { columnsPicker(o) }
         }
         .padding(.horizontal, 10)
@@ -157,9 +168,9 @@ struct OptionChainView: View {
         return ScrollView(.horizontal) { VStack(spacing: 0) {
             // Header: CALLS | strike | PUTS
             HStack(spacing: 0) {
-                Text("CALLS").font(.caption.weight(.semibold)).frame(width: CGFloat(cols.count) * colW)
+                Text("CALLS").font(.caption.weight(.semibold)).frame(width: sideW(cols))
                 Text(OptionDays.label(c.expiry)).font(.caption2).foregroundStyle(.secondary).frame(width: strikeW)
-                Text("PUTS").font(.caption.weight(.semibold)).frame(width: CGFloat(cols.count) * colW)
+                Text("PUTS").font(.caption.weight(.semibold)).frame(width: sideW(cols))
             }
             .padding(.top, 6)
             HStack(spacing: 0) {
@@ -183,12 +194,12 @@ struct OptionChainView: View {
                 .onChange(of: c.expiry) { _, _ in proxy.scrollTo(atm, anchor: .center) }
             }
         }
-        .frame(minWidth: CGFloat(cols.count * 2) * colW + strikeW) }
+        .frame(minWidth: sideW(cols) * 2 + strikeW) }
         .font(.system(size: 11).monospacedDigit())
     }
 
     private func headerCell(_ col: OptionColumn) -> some View {
-        Text(col.title).frame(width: colW, alignment: .trailing).padding(.trailing, 4)
+        Text(col.title).frame(width: w(col), alignment: .trailing).padding(.trailing, 4)
     }
 
     private func spotRow(_ c: OptionChain) -> some View {
@@ -234,9 +245,10 @@ struct OptionChainView: View {
             case .openInterest: return q.openInterest.map { compact(Double($0)) } ?? "–"
             case .iv: return q.iv.map { String(format: "%.1f%%", $0 * 100) } ?? "–"
             case .delta: return q.greeks.map { String(format: "%.2f", $0.delta) } ?? "–"
-            case .gamma: return q.greeks.map { String(format: "%.3f", $0.gamma) } ?? "–"
+            case .gamma: return q.greeks.map { String(format: "%.4f", $0.gamma) } ?? "–"
             case .theta: return q.greeks.map { String(format: "%.2f", $0.theta) } ?? "–"
             case .vega: return q.greeks.map { String(format: "%.2f", $0.vega) } ?? "–"
+            case .rho: return q.greeks.map { String(format: "%.2f", $0.rho) } ?? "–"
             case .theo: return p(q.theo)
             }
         }()
@@ -244,15 +256,15 @@ struct OptionChainView: View {
         if let q, col == .bid || col == .ask {
             // Sell at the bid, buy at the ask.
             Button { store.addOptionLeg(q, quantity: col == .ask ? 1 : -1) } label: {
-                Text(text).frame(width: colW - 6, alignment: .trailing).padding(.horizontal, 3).padding(.vertical, 2)
+                Text(text).frame(width: w(col) - 6, alignment: .trailing).padding(.horizontal, 3).padding(.vertical, 2)
                     .background(RoundedRectangle(cornerRadius: 3).fill((col == .ask ? Color(hex: "#089981") : Color(hex: "#F23645")).opacity(0.08)))
             }
             .buttonStyle(.plain)
             .foregroundStyle(col == .ask ? Color(hex: "#089981") : Color(hex: "#F23645"))
             .help(col == .ask ? "Buy 1 \(q.right.name.lowercased()) at \(text)" : "Sell 1 \(q.right.name.lowercased()) at \(text)")
-            .frame(width: colW)
+            .frame(width: w(col))
         } else {
-            Text(text).foregroundStyle(color).frame(width: colW, alignment: .trailing).padding(.trailing, 4).lineLimit(1)
+            Text(text).foregroundStyle(color).frame(width: w(col), alignment: .trailing).padding(.trailing, 4).lineLimit(1)
         }
     }
 }
@@ -307,7 +319,7 @@ struct StrategyBuilderView: View {
                     Text("Click a bid (sell) or an ask (buy) in the chain, or pick a preset.")
                         .font(.callout).foregroundStyle(.secondary).padding(.vertical, 30).frame(maxWidth: .infinity)
                 } else if let a {
-                    PayoffChart(analysis: a, spot: o.spot).frame(height: 250)
+                    PayoffChart(analysis: a, spot: o.spot, view: o.strategy.view, onView: { o.setPayoffView($0) }).frame(height: 250)
                     controls(o, a)
                     stats(a, o)
                 }
@@ -456,6 +468,10 @@ struct StrategyBuilderView: View {
                 stat("Theta / day", money(a.greeks.theta))
                 stat("Vega / vol pt", money(a.greeks.vega))
             }
+            GridRow {
+                stat("Rho / rate pt", money(a.greeks.rho))
+                Color.clear.frame(height: 1)
+            }
             Text("Position greeks in dollars per contract set (× \(Int(o.strategy.multiplier))). \(o.strategy.model == .black76 ? "Black-76" : "Black-Scholes") at \(String(format: "%.2f%%", o.strategy.rate * 100)) risk-free; probability log-normal at the legs' average IV.")
                 .font(.caption2).foregroundStyle(.secondary).gridCellColumns(2)
         }
@@ -474,20 +490,46 @@ func compactMoney(_ v: Double) -> String {
 
 // MARK: - Payoff diagram
 
+/// Payoff diagram. Zoom like the main chart: scroll or pinch zooms the price range around the cursor, horizontal
+/// scroll or a drag pans, a drag on the price axis zooms it, a drag on the P&L axis scales P&L (else it fits the
+/// visible curves), double-click resets. The zoom is kept on the strategy (`PayoffView`).
 struct PayoffChart: View {
     let analysis: StrategyAnalysis
     let spot: Double
+    var view: PayoffView? = nil
+    var onView: (PayoffView?) -> Void = { _ in }
     @StateVar private var hover: CGPoint?
+    @StateVar private var drag: (start: PayoffView, mode: DragMode)?
+    @StateVar private var pinch: PayoffView?
+    @StateVar private var box = Box()
+    enum DragMode { case pan, priceAxis, pnlAxis }
+    /// What the scroll monitor needs from the last layout.
+    final class Box { var rect = CGRect.zero; var x0 = 0.0, x1 = 1.0, lo = 0.0, hi = 1.0; var hover: CGPoint?; var monitor: Any?; var zoom: ((Double, Double) -> Void)?; var pan: ((Double) -> Void)? }
+
+    /// Visible P&L range: the user's, or fitted to the curves (always including zero).
+    private func pnlRange(_ a: StrategyAnalysis) -> (Double, Double) {
+        if let l = view?.pnlLo, let h = view?.pnlHi { return (l, h) }
+        let ys = a.atExpiry + a.atDate
+        let lo0 = min(ys.min() ?? -1, 0), hi0 = max(ys.max() ?? 1, 0)
+        let pad = max((hi0 - lo0) * 0.08, 1)
+        return (lo0 - pad, hi0 + pad)
+    }
+
+    /// Zoom the price range by `factor` (<1 zooms in) around `price`.
+    private func zoom(_ factor: Double, at price: Double, from v: PayoffView) {
+        onView(PayoffView.clamped(price - (price - v.lo) * factor, price + (v.hi - price) * factor, spot: spot, pnlLo: v.pnlLo, pnlHi: v.pnlHi))
+    }
 
     var body: some View {
         GeometryReader { geo in
             let a = analysis
             let rect = CGRect(x: 52, y: 8, width: geo.size.width - 60, height: geo.size.height - 30)
-            let ys = a.atExpiry + a.atDate
-            let lo0 = min(ys.min() ?? -1, 0), hi0 = max(ys.max() ?? 1, 0)
-            let pad = max((hi0 - lo0) * 0.08, 1)
-            let lo = lo0 - pad, hi = hi0 + pad
+            let (lo, hi) = pnlRange(a)
             let x0 = a.prices.first ?? 0, x1 = a.prices.last ?? 1
+            let current = PayoffView(lo: x0, hi: x1, pnlLo: view?.pnlLo, pnlHi: view?.pnlHi)
+            let _ = { box.rect = rect; box.x0 = x0; box.x1 = x1; box.lo = lo; box.hi = hi
+                      box.zoom = { f, px in zoom(f, at: px, from: current) }
+                      box.pan = { dp in onView(PayoffView.clamped(x0 + dp, x1 + dp, spot: spot, pnlLo: view?.pnlLo, pnlHi: view?.pnlHi)) } }()
             let fx: (Double) -> CGFloat = { rect.minX + CGFloat(($0 - x0) / max(x1 - x0, 1e-9)) * rect.width }
             let fy: (Double) -> CGFloat = { rect.maxY - CGFloat(($0 - lo) / max(hi - lo, 1e-9)) * rect.height }
             Canvas { ctx, _ in
@@ -547,8 +589,50 @@ struct PayoffChart: View {
                     ctx.draw(txt, at: CGPoint(x: rect.minX + 6, y: rect.minY + 2), anchor: .topLeading)
                 }
             }
-            .onContinuousHover { phase in if case .active(let p) = phase { hover = p } else { hover = nil } }
+            .onContinuousHover { phase in
+                if case .active(let p) = phase { hover = p } else { hover = nil }
+                box.hover = hover
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 2)
+                .onChanged { g in
+                    if drag == nil {
+                        let p = g.startLocation
+                        let mode: DragMode = p.x < rect.minX ? .pnlAxis : p.y > rect.maxY ? .priceAxis : .pan
+                        drag = (current, mode)
+                    }
+                    guard let (v, mode) = drag else { return }
+                    let w = max(rect.width, 1), h = max(rect.height, 1)
+                    switch mode {
+                    case .pan:
+                        let dp = -Double(g.translation.width / w) * (v.hi - v.lo)
+                        var pl = v.pnlLo, ph = v.pnlHi
+                        if let l = pl, let u = ph { let dy = Double(g.translation.height / h) * (u - l); pl = l + dy; ph = u + dy }
+                        onView(PayoffView.clamped(v.lo + dp, v.hi + dp, spot: spot, pnlLo: pl, pnlHi: ph))
+                    case .priceAxis:
+                        // Drag right to zoom in, left to zoom out, around the middle.
+                        zoom(exp(-Double(g.translation.width) / 200), at: (v.lo + v.hi) / 2, from: v)
+                    case .pnlAxis:
+                        // Drag down to squeeze (show more P&L), up to stretch.
+                        let f = exp(Double(g.translation.height) / 200)
+                        let (l, u) = (v.pnlLo ?? lo, v.pnlHi ?? hi)
+                        let c = (l + u) / 2, half = (u - l) / 2 * f
+                        onView(PayoffView.clamped(v.lo, v.hi, spot: spot, pnlLo: c - half, pnlHi: c + half))
+                    }
+                }
+                .onEnded { _ in drag = nil })
+            .simultaneousGesture(MagnifyGesture()
+                .onChanged { g in
+                    if pinch == nil { pinch = current }
+                    guard let v = pinch else { return }
+                    let px = v.lo + Double((g.startLocation.x - rect.minX) / max(rect.width, 1)) * (v.hi - v.lo)
+                    zoom(1 / max(g.magnification, 0.05), at: min(max(px, v.lo), v.hi), from: v)
+                }
+                .onEnded { _ in pinch = nil })
+            .onTapGesture(count: 2) { onView(nil) }
         }
+        .onAppear(perform: installScroll)
+        .onDisappear(perform: removeScroll)
         .overlay(alignment: .bottomTrailing) {
             HStack(spacing: 10) {
                 HStack(spacing: 3) { Rectangle().fill(.primary).frame(width: 14, height: 2); Text("At expiry") }
@@ -559,4 +643,30 @@ struct PayoffChart: View {
     }
 
     private func compactSigned(_ v: Double) -> String { (v < 0 ? "−" : "") + compactMoney(abs(v)) }
+
+    /// Scroll wheel / trackpad over the chart, the same directions as the main chart: vertical zooms around the
+    /// cursor (up zooms in), horizontal pans.
+    private func installScroll() {
+        #if os(macOS)
+        guard box.monitor == nil else { return }
+        let b = box
+        b.monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { e in
+            guard let h = b.hover, b.rect.contains(h) else { return e }
+            let dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
+            if abs(dx) > abs(dy) {
+                b.pan?(-Double(dx / max(b.rect.width, 1)) * (b.x1 - b.x0))
+            } else if dy != 0 {
+                let step = e.hasPreciseScrollingDeltas ? 0.01 : 0.1
+                let px = b.x0 + Double((h.x - b.rect.minX) / max(b.rect.width, 1)) * (b.x1 - b.x0)
+                b.zoom?(min(max(1 - Double(dy) * step, 0.5), 2), px)
+            }
+            return nil
+        }
+        #endif
+    }
+    private func removeScroll() {
+        #if os(macOS)
+        if let m = box.monitor { NSEvent.removeMonitor(m); box.monitor = nil }
+        #endif
+    }
 }

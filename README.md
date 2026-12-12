@@ -19,7 +19,8 @@ extended-hours stock data, financials and futures curves, all from free data sou
 - Options (⌘O): chain with bid/ask/last/volume/open interest, IV and greeks (pick the columns), and a strategy
   builder: click an ask to buy or a bid to sell, or start from a preset (spreads, straddles, condors, butterflies,
   calendars…). Payoff at expiry and on any date with an IV change, max profit/loss, breakevens, probability of
-  profit, position greeks. Strategies are saved in strategies.json. Stocks, ETFs and indices from Yahoo, BTC and
+  profit, position greeks (delta, gamma, theta, vega, rho). Zoom the payoff chart with scroll or pinch, drag to pan,
+  drag an axis to scale it, double-click to reset; the zoom is saved with the strategy. Strategies are saved in strategies.json. Stocks, ETFs and indices from Yahoo, BTC and
   ETH from Deribit; futures have no free chain, so their legs are priced with Black-76 from a volatility you set.
 - Several charts per window (2 to 32, preset or custom tiles, draggable dividers) and several windows (⌘N).
   Charts share one timeframe by default; changing the timeframe of the active chart changes only that chart
@@ -97,7 +98,8 @@ The agent gets one tool for each feature:
   compares, drawings, layouts, watchlists and sections, panels, preferences, reset to defaults.
 - **Options:** `get_option_expiries`, `get_option_chain`, `get_greeks` (price/IV/greeks from inputs),
   `build_strategy` (preset or legs), `add_option_leg`, `remove_option_leg`, `get_payoff`, `save_strategy`,
-  `list_strategies`, `load_strategy`, `delete_strategy`; `open_panel` with `options`.
+  `list_strategies`, `load_strategy`, `delete_strategy`, `set_payoff_range` (payoff chart zoom), `set_option_columns`;
+  `open_panel` with `options`.
 - **Zoom:** `get_zoom`, `set_zoom` (bars across a chart, saved per chart and timeframe).
 - **Charts and windows:** grid layout, active chart, per-chart symbol and timeframe, shared timeframe, sync options,
   windows (open, close, list), watchlist panel.

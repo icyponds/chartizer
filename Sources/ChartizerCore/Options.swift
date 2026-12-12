@@ -323,8 +323,29 @@ struct OptionLeg: Codable, Hashable, Identifiable, Sendable {
     var iv: Double
 }
 
+/// The payoff chart's zoom: the price range shown, and the P&L range when the user scaled that axis (else it fits).
+struct PayoffView: Codable, Hashable, Sendable {
+    var lo: Double
+    var hi: Double
+    var pnlLo: Double?
+    var pnlHi: Double?
+
+    /// At least 0.5% of spot wide, at most 20× spot, never below zero.
+    static func clamped(_ lo: Double, _ hi: Double, spot: Double, pnlLo: Double? = nil, pnlHi: Double? = nil) -> PayoffView {
+        let s = max(spot, 0.01)
+        let w = min(max(hi - lo, s * 0.005), s * 20)
+        var l = (lo + hi) / 2 - w / 2, h = l + w
+        if l < 0 { h -= l; l = 0 }
+        var pl = pnlLo, ph = pnlHi
+        if let a = pl, let b = ph, b - a < 1 { let c = (a + b) / 2; pl = c - 0.5; ph = c + 0.5 }
+        return PayoffView(lo: l, hi: h, pnlLo: pl, pnlHi: ph)
+    }
+}
+
 struct OptionStrategy: Codable, Hashable, Identifiable, Sendable {
     var id = UUID()
+    /// Payoff chart zoom (nil: fit the strikes and spot). Saved with the strategy.
+    var view: PayoffView?
     var name = "Strategy"
     var symbol: String
     var legs: [OptionLeg] = []
@@ -485,13 +506,13 @@ enum StrategiesFile {
 
 /// Option columns of the chain, in the user's order (prefs.json "options.columns").
 enum OptionColumn: String, CaseIterable, Identifiable, Codable {
-    case bid, ask, mid, last, change, volume, openInterest = "oi", iv, delta, gamma, theta, vega, theo
+    case bid, ask, mid, last, change, volume, openInterest = "oi", iv, delta, gamma, theta, vega, rho, theo
     var id: String { rawValue }
     var title: String {
         switch self {
         case .bid: "Bid"; case .ask: "Ask"; case .mid: "Mid"; case .last: "Last"; case .change: "Chg"; case .volume: "Vol"
         case .openInterest: "Open int"; case .iv: "IV"; case .delta: "Delta"; case .gamma: "Gamma"; case .theta: "Theta"
-        case .vega: "Vega"; case .theo: "Theo"
+        case .vega: "Vega"; case .rho: "Rho"; case .theo: "Theo"
         }
     }
 }
@@ -508,13 +529,18 @@ final class OptionsState {
     var ivShift = 0.0                // −0.5…+0.5
     var spotOverride: Double?        // futures: no chain, the chart's last price
     var defaultIV = 0.3
+    /// Phone: the chain shows the greeks instead of the prices.
+    var phoneGreeks = false
 
     var spot: Double { chain?.underlying ?? spotOverride ?? 0 }
     /// Phones get their own, shorter column set (three a side fit the screen).
     static let columnsKey = Platform.isPhone ? "options.columns.phone" : "options.columns"
     static let defaultColumns = Platform.isPhone ? Defaults.optionColumnsPhone : Defaults.optionColumns
     var columns: [OptionColumn] {
-        get { (LocalPrefs.shared.object(forKey: Self.columnsKey) as? [String])?.compactMap(OptionColumn.init(rawValue:)) ?? Self.defaultColumns }
+        get {
+            if Platform.isPhone, phoneGreeks { return Defaults.optionColumnsPhoneGreeks }
+            return (LocalPrefs.shared.object(forKey: Self.columnsKey) as? [String])?.compactMap(OptionColumn.init(rawValue:)) ?? Self.defaultColumns
+        }
         set { LocalPrefs.shared.set(newValue.map(\.rawValue), forKey: Self.columnsKey); colsVersion += 1 }
     }
     var strikeCount: Int {
@@ -526,7 +552,19 @@ final class OptionsState {
 
     func analysis() -> StrategyAnalysis? {
         guard !strategy.legs.isEmpty, spot > 0 else { return nil }
-        return strategy.analyze(spot: spot, date: evaluationDate, ivShift: ivShift)
+        return strategy.analyze(spot: spot, date: evaluationDate, ivShift: ivShift, range: strategy.view.map { $0.lo...$0.hi })
+    }
+
+    /// Sets the payoff zoom on the strategy, and on its saved copy (strategies.json) when it is a saved one.
+    func setPayoffView(_ v: PayoffView?) {
+        guard strategy.view != v else { return }
+        strategy.view = v
+        if let i = saved.firstIndex(where: { $0.id == strategy.id }) { saved[i].view = v; persistSoon() }
+    }
+    private var persistTask: Task<Void, Never>?
+    private func persistSoon() {
+        persistTask?.cancel()
+        persistTask = Task { try? await Task.sleep(for: .milliseconds(500)); if !Task.isCancelled { persist() } }
     }
 
     func persist() { StrategiesFile.save(saved) }

@@ -39,7 +39,13 @@ enum OptionsCommands {
         guard let c else { return NSNull() }
         return ["contract": c.id, "bid": r(c.bid, 2), "ask": r(c.ask, 2), "mid": r(c.mid, 3), "last": r(c.last, 2), "change": r(c.change, 2),
                 "volume": c.volume ?? NSNull(), "open_interest": c.openInterest ?? NSNull(), "iv": r(c.iv), "delta": r(c.greeks?.delta),
-                "gamma": r(c.greeks?.gamma, 5), "theta": r(c.greeks?.theta), "vega": r(c.greeks?.vega), "theoretical": r(c.theo, 3)] as [String: Any]
+                "gamma": r(c.greeks?.gamma, 5), "theta": r(c.greeks?.theta), "vega": r(c.greeks?.vega), "rho": r(c.greeks?.rho), "theoretical": r(c.theo, 3)] as [String: Any]
+    }
+
+    /// The payoff chart's zoom: null when it fits the strategy by default.
+    static func payoffRange(_ s: Store) -> Any {
+        guard let v = s.options.strategy.view else { return NSNull() }
+        return ["min": r(v.lo, 2), "max": r(v.hi, 2), "pnl_min": r(v.pnlLo, 2), "pnl_max": r(v.pnlHi, 2)] as [String: Any]
     }
 
     static func legInfo(_ l: OptionLeg, _ k: Int) -> [String: Any] {
@@ -53,7 +59,7 @@ enum OptionsCommands {
         var out: [String: Any] = ["symbol": o.strategy.symbol, "name": o.strategy.name, "spot": r(o.spot, 2),
                                   "multiplier": o.strategy.multiplier, "model": o.strategy.model == .black76 ? "Black-76" : "Black-Scholes",
                                   "rate": r(o.strategy.rate), "legs": o.strategy.legs.enumerated().map { legInfo($1, $0) },
-                                  "days_forward": o.daysForward, "iv_change": o.ivShift]
+                                  "days_forward": o.daysForward, "iv_change": o.ivShift, "payoff_range": payoffRange(s)]
         guard let a = o.analysis() else { return out }
         out["net"] = a.cost >= 0 ? "debit \(String(format: "%.2f", a.cost))" : "credit \(String(format: "%.2f", -a.cost))"
         out["max_profit"] = a.maxProfit.map { r($0, 2) } ?? "unlimited"
@@ -61,7 +67,7 @@ enum OptionsCommands {
         out["breakevens"] = a.breakevens.map { r($0, 2) }
         out["probability_of_profit"] = r(a.probProfit, 3)
         out["greeks"] = ["delta": r(a.greeks.delta, 2), "gamma": r(a.greeks.gamma, 4), "theta_per_day": r(a.greeks.theta, 2),
-                         "vega_per_vol_point": r(a.greeks.vega, 2)]
+                         "vega_per_vol_point": r(a.greeks.vega, 2), "rho_per_rate_point": r(a.greeks.rho, 2)]
         out["valued_at_expiry"] = a.expiry.map(day) ?? NSNull()
         let step = max(1, a.prices.count / max(points, 2))
         out["payoff"] = stride(from: 0, to: a.prices.count, by: step).map { i in
@@ -167,6 +173,39 @@ enum OptionsCommands {
             if let d = a.double("days_forward") { s.options.daysForward = max(d, 0) }
             if let v = a.double("iv_change") { s.options.ivShift = min(max(v, -0.9), 2) }
             return analysisInfo(s, points: a.int("points") ?? 25)
+        })
+        c.append(AppCommand(name: "set_option_columns", summary: "Columns of the options chain, each side (puts mirror calls), saved on this Mac. reset: back to the default (volume, open interest, IV, delta, gamma, theta, vega, bid, ask).",
+                            params: [.opt("columns", .array, "Column ids in order: \(OptionColumn.allCases.map(\.rawValue).joined(separator: ", "))"),
+                                     .opt("reset", .boolean, "Back to the default columns")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            if a.bool("reset") == true {
+                s.options.columns = OptionsState.defaultColumns; LocalPrefs.shared.set(nil, forKey: OptionsState.columnsKey)
+            } else if let list = a.array("columns") as? [String] {
+                let cols = try list.map { id in
+                    guard let c = OptionColumn(rawValue: id) else { throw ControlError("Unknown column \(id)") }
+                    return c
+                }
+                guard !cols.isEmpty else { throw ControlError("At least one column") }
+                s.options.columns = cols
+            }
+            return s.options.columns.map(\.rawValue)
+        })
+        c.append(AppCommand(name: "set_payoff_range", summary: "Zoom the payoff chart: the price range shown (min/max) and optionally the P&L range (pnl_min/pnl_max; left out, it fits the curves). Saved with the strategy. reset: back to the default fit.",
+                            params: [.opt("min", .number, "Lowest price shown"), .opt("max", .number, "Highest price shown"),
+                                     .opt("pnl_min", .number, "Lowest P&L shown (dollars)"), .opt("pnl_max", .number, "Highest P&L shown (dollars)"),
+                                     .opt("reset", .boolean, "Back to the default range")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let o = s.options
+            if a.bool("reset") == true { o.setPayoffView(nil); return payoffRange(s) }
+            guard let an = o.analysis() else { throw ControlError("No strategy: add legs first") }
+            let lo = a.double("min") ?? an.prices.first ?? 0, hi = a.double("max") ?? an.prices.last ?? 1
+            guard hi > lo else { throw ControlError("max must be above min") }
+            var pl = a.double("pnl_min") ?? o.strategy.view?.pnlLo, ph = a.double("pnl_max") ?? o.strategy.view?.pnlHi
+            if (pl == nil) != (ph == nil) {      // one end given: take the other from the fitted range
+                let ys = an.atExpiry + an.atDate
+                pl = pl ?? min(ys.min() ?? 0, 0); ph = ph ?? max(ys.max() ?? 0, 0)
+            }
+            if let l = pl, let h = ph, h <= l { throw ControlError("pnl_max must be above pnl_min") }
+            o.setPayoffView(PayoffView.clamped(lo, hi, spot: o.spot, pnlLo: pl, pnlHi: ph))
+            return payoffRange(s)
         })
         c.append(AppCommand(name: "save_strategy", summary: "Save the current strategy under a name (strategies.json, on this Mac).",
                             params: [.req("name", .string, "Name")]) { (s: Store, a: CommandArgs) async throws -> Any in

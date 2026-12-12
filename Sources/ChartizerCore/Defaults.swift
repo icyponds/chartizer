@@ -34,9 +34,11 @@ enum Defaults {
     static let optionStrikes = 15
     /// Chain columns on a phone, each side.
     static let optionColumnsPhone: [OptionColumn] = [.delta, .bid, .ask]
+    /// The phone's "Greeks" view of the chain, each side.
+    static let optionColumnsPhoneGreeks: [OptionColumn] = [.gamma, .theta, .vega, .delta]
     /// The chain opens on the expiry nearest this many days out.
     static let optionDays = 30.0
-    static let optionColumns: [OptionColumn] = [.last, .change, .volume, .openInterest, .iv, .delta, .bid, .ask]
+    static let optionColumns: [OptionColumn] = [.volume, .openInterest, .iv, .delta, .gamma, .theta, .vega, .bid, .ask]
     /// Local AI control server for the chartizer-mcp bridge (Control.swift). Off until the user turns it on.
     static let aiControl = false
     /// Watchlist share of the window width until the user drags the divider.
