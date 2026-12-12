@@ -23,10 +23,10 @@ private struct Settings: Codable {
 final class Store {
     var watchlists: [Watchlist] = [] { didSet { save() } }
     var selectedListID: UUID? { didSet { save(); Task { await refreshQuotes() } } }
-    var selectedSymbol: String? { didSet { if oldValue != selectedSymbol { save(); Task { await loadBars() } } } }
-    var interval: Interval = .w1 { didSet { if oldValue != interval { save(); Task { await loadBars() } } } }
+    var selectedSymbol: String? { didSet { if oldValue != selectedSymbol, loaded { save(); Task { await loadBars() } } } }
+    var interval: Interval = Defaults.interval { didSet { if oldValue != interval, loaded { save(); Task { await loadBars() } } } }
     var movingAverages: [MovingAverage] = [] { didSet { save() } }
-    var provider: ProviderKind = .yahoo { didSet { save(); Task { await reloadAll() } } }
+    var provider: ProviderKind = .yahoo { didSet { if loaded { save(); Task { await reloadAll() } } } }
 
     /// Latest quotes. Not observed as a whole: each symbol's row observes only its own `QuoteCell`, so a tick on
     /// BTC redraws one row instead of re-laying out the whole watchlist (that cost 10–17% CPU while streaming).
@@ -62,6 +62,12 @@ final class Store {
     var currentList: Watchlist? { watchlists.first { $0.id == selectedListID } ?? watchlists.first }
 
     init() {
+        watchlists = LocalWatchlists.defaults
+        selectedListID = watchlists[0].id
+        selectedSymbol = Defaults.symbol
+        interval = Defaults.interval
+        movingAverages = Defaults.movingAverages
+        // Earlier versions kept these in the app's preferences; settings.json (read below) wins when present.
         if let data = UserDefaults.standard.data(forKey: "settings.v3"),
            let s = try? JSONDecoder().decode(Settings.self, from: data) {
             watchlists = s.watchlists
@@ -70,22 +76,6 @@ final class Store {
             interval = s.interval
             movingAverages = s.movingAverages
             provider = s.provider
-        } else {
-            watchlists = LocalWatchlists.defaults
-            selectedListID = watchlists[0].id
-            selectedSymbol = "SPY"
-            interval = .w1
-            // Default EMA/SMA 20/50/100/200 set.
-            movingAverages = [
-                MovingAverage(kind: .ema, length: 20, colorHex: "#7FE85A"),
-                MovingAverage(kind: .ema, length: 50, colorHex: "#EE8E3C"),
-                MovingAverage(kind: .ema, length: 100, colorHex: "#80EFF2"),
-                MovingAverage(kind: .ema, length: 200, colorHex: "#8E8E8E"),
-                MovingAverage(kind: .sma, length: 20, colorHex: "#3A8A26"),
-                MovingAverage(kind: .sma, length: 50, colorHex: "#DD3333"),
-                MovingAverage(kind: .sma, length: 100, colorHex: "#14147F"),
-                MovingAverage(kind: .sma, length: 200, colorHex: "#111111"),
-            ]
         }
         // Watchlists come from the local config file when present (they never live in the source tree).
         if let local = LocalWatchlists.load() {
@@ -125,10 +115,8 @@ final class Store {
 
     private func save() {
         guard loaded else { return }
-        let s = Settings(watchlists: watchlists, selectedListID: selectedListID, selectedSymbol: selectedSymbol,
-                         interval: interval, movingAverages: movingAverages, provider: provider)
-        if let data = try? JSONEncoder().encode(s) { UserDefaults.standard.set(data, forKey: "settings.v3") }
         LocalWatchlists.save(watchlists, selected: selectedListID)
+        scheduleUISave()
     }
 
     // MARK: Data
@@ -159,23 +147,23 @@ final class Store {
     var inverted = false { didSet { scheduleUISave() } }
     var autoScale = true { didSet { scheduleUISave() } }
     /// Extended trading hours (pre/post-market) on intraday stock charts.
-    var extendedHours: Bool = UserDefaults.standard.object(forKey: "chart.eth") as? Bool ?? true {
+    var extendedHours: Bool = LocalPrefs.shared.object(forKey: "chart.eth") as? Bool ?? Defaults.extendedHours {
         didSet {
             guard oldValue != extendedHours else { return }
-            UserDefaults.standard.set(extendedHours, forKey: "chart.eth")
+            LocalPrefs.shared.set(extendedHours, forKey: "chart.eth")
             if interval.isIntraday { Task { await loadBars() } }
         }
     }
     /// Starred timeframes shown in the top bar, saved in UserDefaults "tf.favorites".
     var favoriteIntervals: [Interval] = {
-        let raw = UserDefaults.standard.stringArray(forKey: "tf.favorites")
-        return raw.map { r in Interval.allCases.filter { r.contains($0.rawValue) } } ?? Interval.defaultFavorites
+        let raw = LocalPrefs.shared.stringArray(forKey: "tf.favorites")
+        return raw.map { r in Interval.allCases.filter { r.contains($0.rawValue) } } ?? Defaults.favoriteIntervals
     }()
     func toggleFavorite(_ iv: Interval) {
         var set = Set(favoriteIntervals)
         if set.contains(iv) { set.remove(iv) } else { set.insert(iv) }
         favoriteIntervals = Interval.allCases.filter(set.contains)
-        UserDefaults.standard.set(favoriteIntervals.map(\.rawValue), forKey: "tf.favorites")
+        LocalPrefs.shared.set(favoriteIntervals.map(\.rawValue), forKey: "tf.favorites")
     }
     var drawings: [String: [Drawing]] = [:] { didSet { scheduleUISave() } }   // by symbol
     /// Indicators from the library (Bollinger Bands, RSI, MACD…), in the order added.
@@ -367,6 +355,10 @@ final class Store {
         var drawings: [String: [Drawing]] = [:]
         var watchlistWidth: Double?
         var studies: [Study]?
+        var symbol: String?
+        var interval: Interval?
+        var movingAverages: [MovingAverage]?
+        var provider: ProviderKind?
     }
     @ObservationIgnored private var uiLoaded = false
     @ObservationIgnored private var uiSaveTask: Task<Void, Never>?
@@ -380,7 +372,11 @@ final class Store {
             drawings = u.drawings
             compareSymbols = u.compareSymbols
             percentScale = u.percentScale
-            studies = u.studies ?? []
+            studies = u.studies ?? Defaults.studies
+            if let v = u.symbol { selectedSymbol = v }
+            if let v = u.interval { interval = v }
+            if let v = u.movingAverages { movingAverages = v }
+            if let v = u.provider { provider = v }
             if let w = u.watchlistWidth, w.isFinite, w >= 150 { savedWatchlistWidth = CGFloat(w); watchlistWidth = CGFloat(w) }
             if !compareSymbols.isEmpty { Task { await loadCompares() } }
         }
@@ -397,11 +393,27 @@ final class Store {
         }
     }
 
+    /// Everything back to the shipped defaults (Defaults.swift). Watchlists, drawings and layouts are kept.
+    func resetToDefaults() {
+        locked = Defaults.locked; logScale = Defaults.logScale; percentScale = Defaults.percentScale
+        inverted = Defaults.inverted; autoScale = Defaults.autoScale
+        movingAverages = Defaults.movingAverages; studies = Defaults.studies; interval = Defaults.interval
+        compareSymbols = []; compareBars = [:]
+        LocalPrefs.shared.reset()
+        hiddenSeries = []; collapsedSections = []
+        extendedHours = Defaults.extendedHours
+        favoriteIntervals = Defaults.favoriteIntervals
+        savedWatchlistWidth = nil
+        colWidths = Store.defaultColWidths
+        saveUIStateNow()
+    }
+
     func saveUIStateNow() {
         guard uiLoaded else { return }
         let u = UIState(locked: locked, logScale: logScale, percentScale: percentScale, inverted: inverted, autoScale: autoScale,
                         compareSymbols: compareSymbols, drawings: drawings, watchlistWidth: savedWatchlistWidth.map(Double.init),
-                        studies: studies)
+                        studies: studies, symbol: selectedSymbol, interval: interval, movingAverages: movingAverages,
+                        provider: provider)
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let d = try? enc.encode(u) else { return }
         try? FileManager.default.createDirectory(at: Self.settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -412,25 +424,25 @@ final class Store {
     // MARK: Watchlist UI state (saved in UserDefaults)
 
     /// Hidden chart legend items (averages, volume, compares), saved in UserDefaults "chart.hidden".
-    var hiddenSeries: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "chart.hidden") ?? [])
+    var hiddenSeries: Set<String> = Set(LocalPrefs.shared.stringArray(forKey: "chart.hidden") ?? [])
     func toggleHidden(_ key: String) {
         if hiddenSeries.contains(key) { hiddenSeries.remove(key) } else { hiddenSeries.insert(key) }
-        UserDefaults.standard.set(Array(hiddenSeries), forKey: "chart.hidden")
+        LocalPrefs.shared.set(Array(hiddenSeries), forKey: "chart.hidden")
     }
 
     /// Collapsed sections, keyed "<list id>|<section name>".
-    var collapsedSections: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "watchlist.collapsed") ?? [])
+    var collapsedSections: Set<String> = Set(LocalPrefs.shared.stringArray(forKey: "watchlist.collapsed") ?? [])
     func isCollapsed(_ section: String) -> Bool { collapsedSections.contains("\(currentList?.id.uuidString ?? "")|\(section)") }
     func toggleCollapsed(_ section: String) {
         let k = "\(currentList?.id.uuidString ?? "")|\(section)"
         if collapsedSections.contains(k) { collapsedSections.remove(k) } else { collapsedSections.insert(k) }
-        UserDefaults.standard.set(Array(collapsedSections), forKey: "watchlist.collapsed")
+        LocalPrefs.shared.set(Array(collapsedSections), forKey: "watchlist.collapsed")
     }
 
     /// Symbol / Last / Chg% column widths.
     static let defaultColWidths: [CGFloat] = [130, 84, 66]
     var colWidths: [CGFloat] = {
-        let a = (UserDefaults.standard.array(forKey: "watchlist.colWidths") as? [Double])?.map { CGFloat($0) }
+        let a = (LocalPrefs.shared.array(forKey: "watchlist.colWidths") as? [Double])?.map { CGFloat($0) }
         return a?.count == 3 ? a! : Store.defaultColWidths
     }()
     /// Watchlist panel width (measured by the view); the columns are fitted to it.
@@ -452,7 +464,7 @@ final class Store {
     }
     func setColWidth(_ i: Int, _ w: CGFloat?) {
         colWidths[i] = max(36, w ?? Store.defaultColWidths[i])
-        UserDefaults.standard.set(colWidths.map(Double.init), forKey: "watchlist.colWidths")
+        LocalPrefs.shared.set(colWidths.map(Double.init), forKey: "watchlist.colWidths")
     }
 
     func moveSymbols(from: IndexSet, to: Int) {
@@ -661,7 +673,7 @@ final class QuoteCell {
 struct TickFlash: Equatable {
     var seq = 0
     var up = true
-    static var enabled: Bool { UserDefaults.standard.object(forKey: "flashTicks") as? Bool ?? true }
+    static var enabled: Bool { LocalPrefs.shared.object(forKey: "flashTicks") as? Bool ?? Defaults.flashTicks }
     var color: Color { up ? Color(hex: "#089981") : Color(hex: "#F23645") }
 }
 

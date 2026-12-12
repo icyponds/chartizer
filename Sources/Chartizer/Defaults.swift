@@ -1,0 +1,75 @@
+import Foundation
+
+/// Every setting's shipped default, in one place. What the user changes is saved locally in
+/// ~/Library/Application Support/Chartizer/ (settings.json, prefs.json, layouts.json, watchlists.json),
+/// never in the repository. "Reset to defaults" goes back to these values.
+enum Defaults {
+    static let symbol = "SPY"
+    static let interval: Interval = .w1
+    static var movingAverages: [MovingAverage] {
+        [MovingAverage(kind: .ema, length: 20, colorHex: "#7FE85A"),
+         MovingAverage(kind: .ema, length: 50, colorHex: "#EE8E3C"),
+         MovingAverage(kind: .ema, length: 100, colorHex: "#80EFF2"),
+         MovingAverage(kind: .ema, length: 200, colorHex: "#8E8E8E"),
+         MovingAverage(kind: .sma, length: 20, colorHex: "#3A8A26"),
+         MovingAverage(kind: .sma, length: 50, colorHex: "#DD3333"),
+         MovingAverage(kind: .sma, length: 100, colorHex: "#14147F"),
+         MovingAverage(kind: .sma, length: 200, colorHex: "#111111")]
+    }
+    static let studies: [Study] = []
+    static let locked = false, logScale = false, percentScale = false, inverted = false, autoScale = true
+    static let extendedHours = true
+    static let flashTicks = true
+    /// Watchlist share of the window width until the user drags the divider.
+    static let watchlistFraction = 0.24
+    static var favoriteIntervals: [Interval] { Interval.defaultFavorites }
+    static let financialsTab = "Earnings"
+    static let curveOverlays = "1M"
+}
+
+/// Small app preferences (flash, favourites, column widths, popover tabs…) in prefs.json.
+/// Same calls as UserDefaults, so it can stand in for it.
+final class LocalPrefs: @unchecked Sendable {
+    static let shared = LocalPrefs()
+    static var url: URL { LocalWatchlists.url.deletingLastPathComponent().appendingPathComponent("prefs.json") }
+    private let lock = NSLock()
+    private var dict: [String: Any] = [:]
+
+    private init() {
+        if let d = try? Data(contentsOf: Self.url), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+            dict = o
+        } else {
+            // First run with this file: bring over what earlier versions kept in the app's preferences.
+            for k in ["chart.eth", "tf.favorites", "chart.hidden", "watchlist.collapsed", "watchlist.colWidths",
+                      "flashTicks", "secContact", "fin.tab", "curve.overlays"] {
+                if let v = UserDefaults.standard.object(forKey: k) { dict[k] = v }
+            }
+            if !dict.isEmpty { write() }
+        }
+    }
+
+    func object(forKey k: String) -> Any? { lock.lock(); defer { lock.unlock() }; return dict[k] }
+    func string(forKey k: String) -> String? { object(forKey: k) as? String }
+    func stringArray(forKey k: String) -> [String]? { object(forKey: k) as? [String] }
+    func array(forKey k: String) -> [Any]? { object(forKey: k) as? [Any] }
+    func bool(_ k: String, default d: Bool) -> Bool { object(forKey: k) as? Bool ?? d }
+
+    func set(_ v: Any?, forKey k: String) {
+        lock.lock(); dict[k] = v; lock.unlock()
+        write()
+    }
+
+    /// Forget every preference (back to Defaults).
+    func reset() {
+        lock.lock(); dict = [:]; lock.unlock()
+        try? FileManager.default.removeItem(at: Self.url)
+    }
+
+    private func write() {
+        lock.lock(); let snapshot = dict; lock.unlock()
+        guard JSONSerialization.isValidJSONObject(snapshot),
+              let d = try? JSONSerialization.data(withJSONObject: snapshot, options: [.prettyPrinted, .sortedKeys]) else { return }
+        try? FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? d.write(to: Self.url, options: .atomic)
+    }
+}

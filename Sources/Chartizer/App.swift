@@ -46,7 +46,7 @@ struct ContentView: View {
                 let total = geo.size.width
                 let maxW = max(210, min(700, total - 500))
                 let w = min(maxW, max(210, CGFloat(ProcessInfo.processInfo.environment["CHARTIZER_WL_WIDTH"].flatMap(Double.init)
-                                                   ?? Double(store.savedWatchlistWidth ?? total * 0.24))))
+                                                   ?? Double(store.savedWatchlistWidth ?? total * Defaults.watchlistFraction))))
                 HStack(spacing: 0) {
                     DetailView().frame(maxWidth: .infinity)
                     SplitHandle { dx in store.setWatchlistWidth(min(maxW, max(210, w - dx))) }
@@ -754,8 +754,9 @@ extension Color {
 struct SettingsView: View {
     @Environment(Store.self) private var store
     @StateVar private var token = ""
-    @AppStorage("secContact") private var secContact = ""
-    @AppStorage("flashTicks") private var flashTicks = true
+    @StateVar private var secContact = LocalPrefs.shared.string(forKey: "secContact") ?? ""
+    @StateVar private var flashTicks = LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks)
+    @StateVar private var confirmReset = false
 
     var body: some View {
         @Bindable var store = store
@@ -768,13 +769,31 @@ struct SettingsView: View {
             Button("Save token") { store.tradierToken = token }
             Toggle("Flash price changes", isOn: $flashTicks)
                 .help("Briefly flash prices green or red when they tick up or down")
+                .onChange(of: flashTicks) { _, v in LocalPrefs.shared.set(v, forKey: "flashTicks") }
             TextField("Email for SEC (earnings dates)", text: $secContact)
+                .onChange(of: secContact) { _, v in LocalPrefs.shared.set(v, forKey: "secContact") }
             Text("Stocks: Yahoo is free and usually within a few seconds of live. Crypto streams live from the first exchange that lists the pair: Coinbase, Kraken, Binance (public data), then OKX; USD markets before USDT. An exchange prefix such as KRAKEN:BTCUSD picks one. Earnings dates come from SEC filings; SEC requires a contact email, which is sent only to SEC. Economic series come from FRED, DVOL from Deribit. The token is stored in your Mac's Keychain.")
                 .font(.caption).foregroundStyle(.secondary).frame(width: 380, alignment: .leading)
         }
         .padding()
         .frame(width: 440)
         .onAppear { token = store.tradierToken }
+        .safeAreaInset(edge: .bottom) {
+            HStack {
+                Text("Settings are saved on this Mac in Application Support/Chartizer.").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Reset to defaults…") { confirmReset = true }
+            }
+            .padding([.horizontal, .bottom])
+        }
+        .confirmationDialog("Reset all settings to defaults?", isPresented: $confirmReset) {
+            Button("Reset", role: .destructive) {
+                store.resetToDefaults()
+                flashTicks = Defaults.flashTicks; secContact = ""
+            }
+        } message: {
+            Text("Chart options, indicators, moving averages, timeframe and app preferences go back to their defaults. Watchlists, drawings and saved layouts are kept.")
+        }
     }
 }
 

@@ -97,7 +97,7 @@ struct YahooProvider: DataProvider {
             }
         }
         // Extended hours (pre/post-market) on intraday charts unless the "ETH" toggle is off.
-        let eth = interval.isIntraday && (UserDefaults.standard.object(forKey: "chart.eth") as? Bool ?? true)
+        let eth = interval.isIntraday && (LocalPrefs.shared.object(forKey: "chart.eth") as? Bool ?? true)
         let r = try await chart(symbol, range: range, interval: iv, prePost: eth)
         let ts = r["timestamp"] as? [Any] ?? []
         guard let q = ((r["indicators"] as? [String: Any])?["quote"] as? [[String: Any]])?.first else { return [] }
@@ -406,7 +406,7 @@ actor SECEarnings {
     // SEC only serves clients that identify themselves with a contact email. The person enters theirs in
     // Settings; it is sent to SEC only.
     private var headers: [String: String] {
-        let contact = UserDefaults.standard.string(forKey: "secContact")?.trimmingCharacters(in: .whitespaces) ?? ""
+        let contact = LocalPrefs.shared.string(forKey: "secContact")?.trimmingCharacters(in: .whitespaces) ?? ""
         return ["User-Agent": contact.isEmpty ? "Chartizer personal charting app" : "Chartizer \(contact)",
                 "Accept": "application/json"]
     }

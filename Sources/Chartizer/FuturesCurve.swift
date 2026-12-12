@@ -153,7 +153,7 @@ struct FuturesCurveView: View {
     let symbol: String
     @Environment(\.dismiss) private var dismiss
     @StateVar private var contracts: [CurveContract]?
-    @StateVar private var overlays: Set<Overlay> = Set((ProcessInfo.processInfo.environment["CHARTIZER_CURVE_OVERLAYS"] ?? UserDefaults.standard.string(forKey: "curve.overlays") ?? "1M")
+    @StateVar private var overlays: Set<Overlay> = Set((ProcessInfo.processInfo.environment["CHARTIZER_CURVE_OVERLAYS"] ?? LocalPrefs.shared.string(forKey: "curve.overlays") ?? "1M")
         .split(separator: ",").compactMap { Overlay(rawValue: String($0)) })
     @StateVar private var hover: Int?
 
@@ -189,7 +189,7 @@ struct FuturesCurveView: View {
                         ForEach(Overlay.allCases, id: \.self) { o in
                             Toggle(isOn: Binding(get: { overlays.contains(o) }, set: {
                                 if $0 { overlays.insert(o) } else { overlays.remove(o) }
-                                UserDefaults.standard.set(Overlay.allCases.filter(overlays.contains).map(\.rawValue).joined(separator: ","), forKey: "curve.overlays")
+                                LocalPrefs.shared.set(Overlay.allCases.filter(overlays.contains).map(\.rawValue).joined(separator: ","), forKey: "curve.overlays")
                             })) {
                                 HStack(spacing: 4) { Circle().fill(o.color).frame(width: 8, height: 8); Text(o.title) }
                             }

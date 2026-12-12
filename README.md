@@ -37,6 +37,20 @@ All free and keyless; quotes may be delayed depending on the exchange.
 
 Chartizer is a personal tool, not financial advice. Respect each source's terms of use.
 
+## Settings and development notes
+
+Every setting has one shipped default, defined in `Sources/Chartizer/Defaults.swift`. Whatever you change is saved on
+your Mac in `~/Library/Application Support/Chartizer/`:
+
+- `settings.json`: chart state (timeframe, symbol, indicators, moving averages, chart options, divider position)
+- `prefs.json`: app preferences (price flash, starred timeframes, column widths, hidden series)
+- `layouts.json`: saved chart layouts
+- `watchlists.json`: your watchlists
+
+None of this is in the repository. **Settings → Reset to defaults** goes back to the shipped values (watchlists,
+drawings and layouts are kept). New features follow the same rule: add the default to `Defaults.swift`, save the user's
+choice to the local config, never to the repo.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

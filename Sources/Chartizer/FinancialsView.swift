@@ -11,7 +11,7 @@ struct FinancialsView: View {
     @Environment(\.dismiss) private var dismiss
     @StateVar private var data: Financials?
     @StateVar private var error: String?
-    @StateVar private var tab: Tab = (ProcessInfo.processInfo.environment["CHARTIZER_FIN_TAB"] ?? UserDefaults.standard.string(forKey: "fin.tab")).flatMap(Tab.init(rawValue:)) ?? .earnings
+    @StateVar private var tab: Tab = (ProcessInfo.processInfo.environment["CHARTIZER_FIN_TAB"] ?? LocalPrefs.shared.string(forKey: "fin.tab")).flatMap(Tab.init(rawValue:)) ?? .earnings
     @StateVar private var dividends: [ChartEvent] = []
 
     enum Tab: String, CaseIterable { case overview = "Overview", earnings = "Earnings", estimates = "Estimates",
@@ -29,7 +29,7 @@ struct FinancialsView: View {
             }
             if let data {
                 Picker("", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                    .onChange(of: tab) { _, t in UserDefaults.standard.set(t.rawValue, forKey: "fin.tab") }
+                    .onChange(of: tab) { _, t in LocalPrefs.shared.set(t.rawValue, forKey: "fin.tab") }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                 ScrollView {
                     Group {
