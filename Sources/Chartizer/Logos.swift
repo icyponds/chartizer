@@ -1,0 +1,291 @@
+import SwiftUI
+import AppKit
+import ImageIO
+
+// ticker logos: company logos for stocks/ETFs, coin icons for crypto, flags for bonds and
+// country indices, and SF Symbols for commodities. Images are downsampled to 36px and cached on disk for 30 days.
+
+enum LogoKind: Equatable {
+    case remote(key: String, urls: [URL])
+    case flag(String)                         // emoji
+    case symbol(String, Color)                // SF Symbol on a tinted circle
+    case metal(String, Color)                 // "Au" on a metal-colored circle
+    case letter(String)
+    indirect case pair(LogoKind, LogoKind)    // formulas: first leg, half-overlapped by the second
+}
+
+enum LogoResolver {
+    private static func flag(_ cc: String) -> String {
+        String(String.UnicodeScalarView(cc.uppercased().unicodeScalars.compactMap { UnicodeScalar(127397 + $0.value) }))
+    }
+
+    private static let usIndices: Set<String> = ["SPX", "NDX", "DJI", "RUT", "IXIC", "SPX500", "NAS100", "US30", "ES1!", "NQ1!",
+                                                  "YM1!", "RTY1!", "DXY", "ZT1!", "ZF1!", "ZN1!", "ZB1!", "UB1!", "TNX"]
+    private static let countryIndices: [String: String] = ["NIKKEI": "JP", "NI225": "JP", "KOSPI": "KR", "DAX": "DE", "UKX": "GB",
+                                                            "CAC40": "FR", "HSI": "HK", "SX5E": "EU", "STOXX50E": "EU"]
+    private static let bondPrefix: [String: String] = ["US": "US", "DE": "DE", "JP": "JP", "GB": "GB", "IT": "IT", "FR": "FR",
+                                                       "CN": "CN", "ES": "ES", "CA": "CA", "AU": "AU", "KR": "KR", "IN": "IN", "BR": "BR", "CH": "CH"]
+
+    static func kind(_ raw: String) -> LogoKind {
+        let u = raw.uppercased().trimmingCharacters(in: .whitespaces)
+        if let e = Expr.parse(u) {
+            let legs = e.orderedSymbols
+            let a = legs.first.map(kind) ?? .letter("?")
+            return legs.count > 1 ? .pair(a, kind(legs[1])) : a
+        }
+        let parts = u.split(separator: ":").map(String.init)
+        let exch = parts.count > 1 ? parts[0] : ""
+        let sym = parts.last ?? u
+
+        // Volatility indices
+        if ["VIX", "VX1!", "MOVE"].contains(sym) || SymbolMap.dvolCurrency(u) != nil {
+            return .symbol("waveform.path.ecg", Color(hex: "#7E57C2"))
+        }
+        // Crypto
+        if exch == "CRYPTOCAP" {
+            let base = sym.split(separator: ".").first.map(String.init) ?? sym
+            if base == "TOTAL" { return .symbol("bitcoinsign.circle.fill", Color(hex: "#F7931A")) }
+            return coin(base)
+        }
+        if let p = SymbolMap.cryptoProduct(u), let base = p.split(separator: "-").first { return coin(String(base)) }
+
+        // Bonds, yields, rates, US economic series
+        if let series = SymbolMap.fredSeries(u) {
+            if series.hasPrefix("IRLTLT01"), series.count >= 10 {
+                let cc = String(series.dropFirst(8).prefix(2))
+                return .flag(flag(cc == "EA" ? "EU" : cc))
+            }
+            return .flag(flag("US"))
+        }
+        if sym.range(of: "^[A-Z]{2}[0-9]{2}M?Y$", options: .regularExpression) != nil, let cc = bondPrefix[String(sym.prefix(2))] {
+            return .flag(flag(cc))
+        }
+        if usIndices.contains(sym) { return .flag(flag("US")) }
+        if let cc = countryIndices[sym] { return .flag(flag(cc)) }
+        if (exch == "SSE" || exch == "SZSE") && sym.hasPrefix("000") && exch == "SSE" { return .flag(flag("CN")) }
+        if exch == "SZSE" && sym.hasPrefix("399") { return .flag(flag("CN")) }
+
+        // Commodities (by Yahoo futures root)
+        let y = SymbolMap.yahoo(u)
+        if y.hasSuffix("=F") {
+            let root = String(y.dropLast(2))
+            switch root {
+            case "CL", "BZ", "RB", "HO": return .symbol("drop.fill", Color(hex: "#3E2723"))
+            case "NG": return .symbol("flame.fill", Color(hex: "#FF6D00"))
+            case "GC", "MGC": return .metal("Au", Color(hex: "#D4AF37"))
+            case "SI", "SIL": return .metal("Ag", Color(hex: "#A8A9AD"))
+            case "HG": return .metal("Cu", Color(hex: "#B87333"))
+            case "PL": return .metal("Pt", Color(hex: "#8E9AA6"))
+            case "PA": return .metal("Pd", Color(hex: "#9FA8B3"))
+            case "ZC", "ZW", "ZS", "ZM", "ZL", "ZO", "KE": return .symbol("leaf.fill", Color(hex: "#7CB342"))
+            case "KC": return .symbol("cup.and.saucer.fill", Color(hex: "#6D4C41"))
+            case "CC": return .symbol("takeoutbag.and.cup.and.straw.fill", Color(hex: "#5D4037"))
+            case "SB": return .symbol("cube.fill", Color(hex: "#90A4AE"))
+            case "CT": return .symbol("cloud.fill", Color(hex: "#B0BEC5"))
+            case "LE", "GF", "HE": return .symbol("pawprint.fill", Color(hex: "#8D6E63"))
+            default: return .symbol("shippingbox.fill", Color(hex: "#78909C"))
+            }
+        }
+        if y.hasPrefix("^") { return .letter(String(sym.prefix(1))) }
+        if SymbolMap.unsupported(u) { return .letter(String(sym.prefix(1))) }
+
+        // Stocks / ETFs
+        let enc = y.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? y
+        var urls = [URL(string: "https://financialmodelingprep.com/image-stock/\(enc).png")!]
+        if !y.contains(".") { urls.append(URL(string: "https://assets.parqet.com/logos/symbol/\(enc)?format=png")!) }
+        return .remote(key: y, urls: urls)
+    }
+
+    private static func coin(_ base: String) -> LogoKind {
+        let b = base.lowercased()
+        return .remote(key: "coin-" + b, urls: [URL(string: "https://assets.coincap.io/assets/icons/\(b)@2x.png")!])
+    }
+}
+
+extension Expr {
+    /// Symbols in the order they appear (first leg first).
+    var orderedSymbols: [String] {
+        switch self {
+        case .num: return []
+        case .sym(let s): return [s]
+        case .unary(_, let e): return e.orderedSymbols
+        case .bin(_, let a, let b):
+            var out = a.orderedSymbols
+            for s in b.orderedSymbols where !out.contains(s) { out.append(s) }
+            return out
+        }
+    }
+}
+
+/// Fetches, downsamples and caches logos. At most 4 downloads run at a time.
+actor LogoStore {
+    static let shared = LogoStore()
+    private let dir: URL = {
+        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Chartizer/logos", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+    private let maxAge: TimeInterval = 30 * 86400
+    private let memory = NSCache<NSString, NSImage>()
+    private var misses: Set<String> = []
+    private var inFlight: [String: Task<NSImage?, Never>] = [:]
+    private var running = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    private func fileName(_ key: String) -> String {
+        key.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+    }
+
+    nonisolated func cached(_ key: String) -> NSImage? { LogoMemory.shared.object(forKey: key as NSString) }
+
+    func image(key: String, urls: [URL]) async -> NSImage? {
+        if let m = memory.object(forKey: key as NSString) { return m }
+        if misses.contains(key) { return nil }
+        if let t = inFlight[key] { return await t.value }
+        let t = Task { await self.loadUncached(key: key, urls: urls) }
+        inFlight[key] = t
+        let img = await t.value
+        inFlight[key] = nil
+        if let img { memory.setObject(img, forKey: key as NSString); LogoMemory.shared.setObject(img, forKey: key as NSString) }
+        else { misses.insert(key) }
+        return img
+    }
+
+    private func fresh(_ url: URL) -> Bool {
+        guard let a = try? FileManager.default.attributesOfItem(atPath: url.path), let d = a[.modificationDate] as? Date else { return false }
+        return Date().timeIntervalSince(d) < maxAge
+    }
+
+    private func loadUncached(key: String, urls: [URL]) async -> NSImage? {
+        let png = dir.appendingPathComponent(fileName(key) + ".png")
+        let miss = dir.appendingPathComponent(fileName(key) + ".miss")
+        if fresh(png), let d = try? Data(contentsOf: png), let img = NSImage(data: d) { return img }
+        if fresh(miss) { return nil }
+        await acquire()
+        defer { release() }
+        for url in urls {
+            var r = URLRequest(url: url, timeoutInterval: 12)
+            r.setValue("Mozilla/5.0 (Macintosh) Chartizer", forHTTPHeaderField: "User-Agent")
+            guard let (d, resp) = try? await URLSession.shared.data(for: r),
+                  (resp as? HTTPURLResponse)?.statusCode == 200, d.count > 100,
+                  let small = Self.downsample(d, px: 36) else { continue }
+            try? small.write(to: png)
+            try? FileManager.default.removeItem(at: miss)
+            return NSImage(data: small)
+        }
+        FileManager.default.createFile(atPath: miss.path, contents: Data())
+        return nil
+    }
+
+    private func acquire() async {
+        if running < 4 { running += 1; return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+    private func release() {
+        if waiters.isEmpty { running -= 1 } else { waiters.removeFirst().resume() }
+    }
+
+    /// Downsamples to `px` on the long side and re-encodes as PNG.
+    static func downsample(_ data: Data, px: Int) -> Data? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                     kCGImageSourceThumbnailMaxPixelSize: px,
+                                     kCGImageSourceCreateThumbnailWithTransform: true]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        let rep = NSBitmapImageRep(cgImage: cg)
+        return rep.representation(using: .png, properties: [:])
+    }
+}
+
+/// Main-thread-readable copy of the in-memory cache, so rows that scroll back into view draw immediately.
+enum LogoMemory {
+    static let shared: NSCache<NSString, NSImage> = { let c = NSCache<NSString, NSImage>(); c.countLimit = 600; return c }()
+}
+
+struct TickerLogo: View {
+    let symbol: String
+    var size: CGFloat = 18
+
+    var body: some View {
+        LogoView(kind: LogoResolver.kind(symbol), size: size)
+    }
+}
+
+private struct LogoView: View {
+    let kind: LogoKind
+    let size: CGFloat
+
+    var body: some View {
+        switch kind {
+        case .pair(let a, let b):
+            ZStack(alignment: .topLeading) {
+                LogoView(kind: a, size: size)
+                LogoView(kind: b, size: size)
+                    .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
+                    .offset(x: size * 0.55)
+            }
+            .frame(width: size * 1.55, height: size, alignment: .leading)
+        default:
+            single.frame(width: size, height: size).clipShape(Circle())
+        }
+    }
+
+    @ViewBuilder private var single: some View {
+        switch kind {
+        case .remote(let key, let urls): RemoteLogo(key: key, urls: urls, size: size)
+        case .flag(let e):
+            ZStack {
+                Circle().fill(Color.secondary.opacity(0.12))
+                Text(e).font(.system(size: size * 0.95)).fixedSize().scaleEffect(1.25)
+            }
+        case .symbol(let name, let tint):
+            ZStack {
+                Circle().fill(tint)
+                Image(systemName: name).font(.system(size: size * 0.5, weight: .semibold)).foregroundStyle(.white)
+            }
+        case .metal(let text, let tint):
+            ZStack {
+                Circle().fill(LinearGradient(colors: [tint.opacity(0.75), tint], startPoint: .topLeading, endPoint: .bottomTrailing))
+                Text(text).font(.system(size: size * 0.42, weight: .bold)).foregroundStyle(.white)
+            }
+        case .letter(let l): LetterLogo(letter: l, size: size)
+        case .pair: EmptyView()
+        }
+    }
+}
+
+private struct LetterLogo: View {
+    let letter: String
+    let size: CGFloat
+    var body: some View {
+        ZStack {
+            Circle().fill(Color.secondary.opacity(0.3))
+            Text(letter.uppercased()).font(.system(size: size * 0.5, weight: .semibold)).foregroundStyle(.white)
+        }
+    }
+}
+
+private struct RemoteLogo: View {
+    let key: String
+    let urls: [URL]
+    let size: CGFloat
+    @StateVar private var image: NSImage?
+    @StateVar private var failed = false
+
+    var body: some View {
+        Group {
+            if let img = image ?? LogoMemory.shared.object(forKey: key as NSString) {
+                ZStack {
+                    Circle().fill(.white)
+                    Image(nsImage: img).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                }
+            } else {
+                LetterLogo(letter: String(key.replacingOccurrences(of: "coin-", with: "").prefix(1)), size: size)
+            }
+        }
+        .task(id: key) {
+            guard LogoMemory.shared.object(forKey: key as NSString) == nil else { return }
+            image = await LogoStore.shared.image(key: key, urls: urls)
+        }
+    }
+}

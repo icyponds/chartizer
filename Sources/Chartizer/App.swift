@@ -255,6 +255,7 @@ struct WatchRow: View {
 
     var body: some View {
         HStack {
+            TickerLogo(symbol: symbol)
             Text(SymbolMap.display(symbol)).fontWeight(.medium).lineLimit(1)
             Spacer()
             if let q = quote {
@@ -387,6 +388,7 @@ struct DetailView: View {
             Button { store.searchForCompare = false; store.showSearch = true } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "magnifyingglass")
+                    if let sel = store.selectedSymbol { TickerLogo(symbol: sel) }
                     Text(SymbolMap.display(store.selectedSymbol ?? "Search")).fontWeight(.semibold)
                 }
             }.buttonStyle(.bordered).help("Symbol search (or just start typing)")
