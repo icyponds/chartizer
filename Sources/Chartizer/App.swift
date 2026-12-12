@@ -24,7 +24,8 @@ struct ChartizerApp: App {
                 .frame(minWidth: 900, minHeight: 560)
                 .overlay(alignment: .bottom) { AgentToastView().environment(store) }
                 .onAppear {
-                    NSApp.activate(ignoringOtherApps: true)
+                    // Test copies (another bundle id) open in the background and never take the keyboard from you.
+                    if Bundle.main.bundleIdentifier == "local.chartizer" { NSApp.activate(ignoringOtherApps: true) }
                     ControlServer.shared.store = store
                     ControlServer.shared.setEnabled(LocalPrefs.shared.bool("aiControl", default: Defaults.aiControl))
                 }
@@ -55,8 +56,18 @@ struct ContentView: View {
     var body: some View {
         @Bindable var store = store
         HStack(spacing: 0) {
-            ToolRail().zIndex(2)
-            Divider()
+            // The tool rail starts below the top bar, so no line runs through the window buttons.
+            VStack(spacing: 0) {
+                Color.clear.frame(height: DetailView.barHeight)
+                Divider()
+                ToolRail()
+            }
+            .frame(width: 44).zIndex(2)
+            VStack(spacing: 0) {
+                Color.clear.frame(height: DetailView.barHeight)
+                Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1)
+            }
+            .frame(width: 1)
             GeometryReader { geo in
                 // First run: the watchlist gets ~24% of the window; after that, wherever the divider was left.
                 let total = geo.size.width
@@ -145,7 +156,7 @@ struct ToolRail: View {
                 .buttonStyle(.borderless).help("Remove all drawings on this symbol")
             Spacer()
         }
-        .padding(.top, 34).padding(.bottom, 8)   // below the window buttons
+        .padding(.top, 8).padding(.bottom, 8)
         .frame(width: 44)
     }
 
@@ -627,6 +638,10 @@ struct DetailView: View {
     @StateVar private var showOptions = false
     @StateVar private var showTimeframes = false
     @StateVar private var barWidth: CGFloat = 1400
+    @StateVar private var fit = 0
+    @StateVar private var levelWidths: [Int: CGFloat] = [:]
+    @StateVar private var quoteWidths: [Int: CGFloat] = [:]
+    @StateVar private var quoteDetail = 0
 
     var body: some View {
         @Bindable var store = store
@@ -643,152 +658,215 @@ struct DetailView: View {
         .navigationTitle(Bundle.main.bundleIdentifier == "local.chartizer" ? "Chartizer" : "Chartizer (test copy)")
     }
 
-    @ViewBuilder private func barLabel(_ title: String, _ icon: String) -> some View {
-        if barWidth < 1240 { Image(systemName: icon) } else { Label(title, systemImage: icon) }
+    // MARK: Top bar
+    //
+    // One row, level with the window buttons (the title bar is hidden), in glass groups like the system apps:
+    // symbol | timeframes | chart type, layout, grid, watchlist, indicators | panels; the quote and reload are pinned
+    // right. When it gets narrow it gives up room in this order (`fit` levels, picked by a hidden ViewThatFits):
+    // 1 tighter groups, 2 panel labels become icons, 3 the layout name becomes its icon, 4 grid and watchlist go in
+    // a » menu, 5 (last resort) the starred timeframes fold into the ▾ menu.
+
+    private var topBar: some View {
+        HStack(spacing: 6) {
+            ZStack(alignment: .leading) {
+                // Each level's natural width, and the quote's, measured off screen (nothing in these copies is live).
+                ForEach(0..<6, id: \.self) { l in
+                    barGroups(l, live: false).fixedSize()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { levelWidths[l] = $0 }
+                        .hidden().allowsHitTesting(false).accessibilityHidden(true)
+                }
+                if let s = store.selectedSymbol {
+                    ForEach(0..<3, id: \.self) { d in
+                        TopQuote(cell: store.cell(s), detail: d).fixedSize()
+                            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { quoteWidths[d] = $0 }
+                            .hidden().allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                barGroups(fit, live: true).fixedSize()
+            }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .clipped()
+            .onChange(of: barWidth) { refit() }
+            .onChange(of: levelWidths) { refit() }
+            .onChange(of: quoteWidths) { refit() }
+            HStack(spacing: 6) {
+                if let s = store.selectedSymbol { TopQuote(cell: store.cell(s), detail: quoteDetail) }
+                Button { Task { await store.reloadAll() } } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(.borderless).help("Reload")
+            }
+            .fixedSize()
+        }
+        // Room for the window buttons on the left (the bar starts after the tool rail, which is narrower).
+        .padding(.leading, 30).padding(.trailing, 10)
+        .frame(height: Self.barHeight)
+        .sheet(isPresented: $showFinancials) {
+            if let s = store.selectedSymbol { FinancialsView(symbol: s).dismissOnOutsideClick() }
+        }
+        .sheet(isPresented: $showOptions) {
+            if let s = store.selectedSymbol { OptionsView(symbol: s).environment(store) }
+        }
+        .background(Color.clear.sheet(isPresented: $showCurve) {
+            if let s = store.selectedSymbol { FuturesCurveView(symbol: s).dismissOnOutsideClick() }
+        })
+        .onChange(of: store.panelRequest) { _, r in
+            // Panels opened by an AI agent (open_panel).
+            guard let r else { return }
+            showFinancials = r.name == "financials" && (store.selectedSymbol.map(SymbolMap.hasFinancials) ?? false)
+            showCurve = r.name == "curve" && store.selectedSymbol.flatMap(CurveSpec.of) != nil
+            showOptions = r.name == "options" && store.selectedSymbol != nil
+            if r.name == "none" { store.showSearch = false }
+        }
+        .onAppear {
+            // Debug hooks (screenshots without clicking): CHARTIZER_FIN / _OPTIONS / _CURVE=SYMBOL open that panel.
+            let env = ProcessInfo.processInfo.environment
+            for (k, open) in [("CHARTIZER_FIN", { showFinancials = true }), ("CHARTIZER_OPTIONS", { showOptions = true }),
+                              ("CHARTIZER_CURVE", { showCurve = true })] as [(String, () -> Void)] {
+                if let s = env[k] { store.selectedSymbol = s; DispatchQueue.main.asyncAfter(deadline: .now() + 1) { open() } }
+            }
+        }
     }
 
-    /// One row, level with the window buttons (the title bar is hidden), in glass groups like the system apps:
-    /// symbol | timeframes | chart, layout, grid, indicators | panels. The quote and reload stay at the right edge;
-    /// when the window is narrow the groups are cut, never the quote.
-    private var topBar: some View {
-        @Bindable var store = store
-        return HStack(spacing: 8) {
-            HStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    Button { store.searchForCompare = false; store.showSearch = true } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "magnifyingglass")
-                            if let sel = store.selectedSymbol { TickerLogo(symbol: sel) }
-                            Text(SymbolMap.display(store.selectedSymbol ?? "Search")).fontWeight(.semibold)
-                            if let sel = store.selectedSymbol { DelayBadge(symbol: sel) }
-                        }
-                        .padding(.vertical, 2)
-                    }.buttonStyle(.borderless).help("Symbol search (or just start typing)").fixedSize()
-                    Button { store.searchForCompare = true; store.searchText = ""; store.showSearch = true } label: {
-                        Image(systemName: "plus.circle")
-                    }.buttonStyle(.borderless).help("Compare or add symbol")
-                }
-                .padding(.horizontal, 10).padding(.vertical, 5).glassCapsule()
-                HStack(spacing: 4) {
-                    // Starred timeframes, plus the active one when it isn't starred. A narrow bar keeps only the active one
-                    // (the chevron lists them all), so the buttons on the right never get cut off.
-                    ForEach(Interval.allCases.filter { (barWidth >= 1080 && store.favoriteIntervals.contains($0)) || $0 == store.interval }) { iv in
-                        Button { store.interval = iv } label: {
-                            Text(iv.rawValue)
-                                .fontWeight(store.interval == iv ? .semibold : .regular)
-                                .foregroundStyle(store.interval == iv ? Color.accentColor : .primary)
-                                .selectedOutline(store.interval == iv)
-                        }
-                        .buttonStyle(.borderless).fixedSize()
-                    }
-                    Button { showTimeframes.toggle() } label: { Image(systemName: "chevron.down") }
-                        .buttonStyle(.borderless).help("All timeframes (star one to pin it to the bar)")
-                        .popover(isPresented: $showTimeframes, arrowEdge: .bottom) {
-                            TimeframePicker(onPick: { showTimeframes = false }).environment(store)
-                        }
-                }
-                .padding(.horizontal, 8).padding(.vertical, 3).glassCapsule()
-                HStack(spacing: 10) {
-                    ChartTypeMenu()
-                    LayoutMenu()
-                    GridMenuButton(windowID: windowID)
-                    Button {
-                        if let i = store.windowIndex(windowID) { store.chartWindows[i].showWatchlist.toggle(); store.scheduleGridSave() }
-                    } label: { Image(systemName: "sidebar.right") }
-                        .buttonStyle(.borderless).fixedSize()
-                        .help("Show or hide the watchlist in this window")
-                    Button { showIndicators.toggle() } label: { barLabel("Indicators", "function") }
-                        .buttonStyle(.borderless).fixedSize()
-                        .keyboardShortcut("/", modifiers: [.command])
-                        .help("Indicator library (⌘/)")
-                        .popover(isPresented: $showIndicators) {
-                            IndicatorPicker(onEditMAs: { showIndicators = false; DispatchQueue.main.async { showMAEditor = true } })
-                                .environment(store).padding()
-                        }
-                        .popover(isPresented: $showMAEditor) { IndicatorEditor().environment(store).padding() }
+    /// Picks the roomiest arrangement that fits: the bar's levels first, then a shorter quote, and the starred
+    /// timeframes fold away only after that.
+    private func refit() {
+        let avail = barWidth - 30 - 10 - 6 - 6 - 22   // paddings, gaps and the reload button
+        let order = [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (4, 1), (4, 2), (5, 1), (5, 2)]
+        let pick = order.first { l, d in
+            (levelWidths[l] ?? .infinity) + (store.selectedSymbol == nil ? 0 : (quoteWidths[d] ?? 0)) <= avail
+        } ?? (5, 2)
+        if pick.0 != fit { fit = pick.0 }
+        if pick.1 != quoteDetail { quoteDetail = pick.1 }
+    }
 
+    /// Height of the top bar; the tool rail starts below it.
+    static let barHeight: CGFloat = 38
+
+    @ViewBuilder private func barLabel(_ title: String, _ icon: String, _ level: Int) -> some View {
+        if level >= 2 { Image(systemName: icon) } else { Label(title, systemImage: icon) }
+    }
+
+    @ViewBuilder private func barGroups(_ level: Int, live: Bool) -> some View {
+        let pad: CGFloat = level >= 1 ? 7 : 10, gap: CGFloat = level >= 1 ? 8 : 11
+        HStack(spacing: level >= 1 ? 5 : 7) {
+            symbolGroup(level).padding(.horizontal, pad).padding(.vertical, 4).glassCapsule()
+            timeframeGroup(level, live: live).padding(.horizontal, pad - 3).padding(.vertical, 2).glassCapsule()
+            HStack(spacing: gap) {
+                ChartTypeMenu()
+                LayoutMenu(compact: level >= 3)
+                if level < 4 {
+                    GridMenuButton(windowID: windowID)
+                    watchlistToggle
                 }
-                .padding(.horizontal, 10).padding(.vertical, 5).glassCapsule()
-                HStack(spacing: 10) {
-                    Button { showFinancials = true } label: { barLabel("Financials", "chart.bar.doc.horizontal") }
+                indicatorsButton(level, live: live)
+                if level >= 4 { overflowMenu }
+            }
+            .padding(.horizontal, pad).padding(.vertical, 4).glassCapsule()
+            HStack(spacing: gap) {
+                Button { showFinancials = true } label: { barLabel("Financials", "chart.bar.doc.horizontal", level) }
+                    .buttonStyle(.borderless).fixedSize()
+                    .keyboardShortcut(live ? KeyboardShortcut("e", modifiers: [.command]) : nil)
+                    .help("Earnings, revenue, P/E (⌘E)")
+                    .disabled(!(store.selectedSymbol.map(SymbolMap.hasFinancials) ?? false))
+                Button { showOptions = true } label: { barLabel("Options", "list.number", level) }
+                    .buttonStyle(.borderless).fixedSize()
+                    .keyboardShortcut(live ? KeyboardShortcut("o", modifiers: [.command]) : nil)
+                    .help("Options chain and strategy builder (⌘O)")
+                    .disabled(store.selectedSymbol.map { OptionVenue.of($0) == .none } ?? true)
+                if store.selectedSymbol.flatMap(CurveSpec.of) != nil {
+                    Button { showCurve = true } label: { barLabel("Curve", "chart.line.uptrend.xyaxis", level) }
                         .buttonStyle(.borderless).fixedSize()
-                        .keyboardShortcut("e", modifiers: [.command])
-                        .help("Earnings, revenue, P/E (⌘E)")
-                        .disabled(!(store.selectedSymbol.map(SymbolMap.hasFinancials) ?? false))
-                        .sheet(isPresented: $showFinancials) {
-                            if let s = store.selectedSymbol { FinancialsView(symbol: s).dismissOnOutsideClick() }
-                        }
-                        .onAppear {
-                            // Debug (screenshots without clicking): CHARTIZER_FIN=AMD opens Financials for that symbol.
-                            if let s = ProcessInfo.processInfo.environment["CHARTIZER_FIN"] {
-                                store.selectedSymbol = s
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { showFinancials = true }
-                            }
-                        }
-                    Button { showOptions = true } label: { barLabel("Options", "list.number") }
-                        .buttonStyle(.borderless).fixedSize()
-                        .keyboardShortcut("o", modifiers: [.command])
-                        .help("Options chain and strategy builder (⌘O)")
-                        .disabled(store.selectedSymbol.map { OptionVenue.of($0) == .none } ?? true)
-                        .sheet(isPresented: $showOptions) {
-                            if let s = store.selectedSymbol { OptionsView(symbol: s).environment(store) }
-                        }
-                        .onAppear {
-                            // Debug: CHARTIZER_OPTIONS=AAPL opens the options panel for that symbol.
-                            if let s = ProcessInfo.processInfo.environment["CHARTIZER_OPTIONS"] {
-                                store.selectedSymbol = s
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { showOptions = true }
-                            }
-                        }
-                    if store.selectedSymbol.flatMap(CurveSpec.of) != nil {
-                        Button { showCurve = true } label: { barLabel("Curve", "chart.line.uptrend.xyaxis") }
-                            .buttonStyle(.borderless).fixedSize()
-                            .help("Futures curve: every contract month, vs 1W / 1M / 3M / 1Y ago")
-                    }
-                    Color.clear.frame(width: 0, height: 0)
-                        .onChange(of: store.panelRequest) { _, r in
-                            // Panels opened by an AI agent (open_panel).
-                            guard let r else { return }
-                            showFinancials = r.name == "financials" && (store.selectedSymbol.map(SymbolMap.hasFinancials) ?? false)
-                            showCurve = r.name == "curve" && store.selectedSymbol.flatMap(CurveSpec.of) != nil
-                            showOptions = r.name == "options" && store.selectedSymbol != nil
-                            if r.name == "none" { store.showSearch = false }
-                        }
-                        .sheet(isPresented: $showCurve) {
-                            if let s = store.selectedSymbol { FuturesCurveView(symbol: s).dismissOnOutsideClick() }
-                        }
-                        .onAppear {
-                            // Debug: CHARTIZER_CURVE=CL1! opens the curve for that symbol.
-                            if let s = ProcessInfo.processInfo.environment["CHARTIZER_CURVE"] {
-                                store.selectedSymbol = s
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { showCurve = true }
-                            }
-                        }
+                        .help("Futures curve: every contract month, vs 1W / 1M / 3M / 1Y ago")
                 }
-                .padding(.horizontal, 10).padding(.vertical, 5).glassCapsule()
+            }
+            .padding(.horizontal, pad).padding(.vertical, 4).glassCapsule()
             if !store.compareSymbols.isEmpty {
-                Divider().frame(height: 18)
                 ForEach(store.compareSymbols, id: \.self) { s in
                     HStack(spacing: 3) {
                         Text(SymbolMap.display(s)).font(.caption)
                         Button { store.compareSymbols.removeAll { $0 == s } } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.borderless).font(.caption)
                     }
+                    .padding(.horizontal, 7).padding(.vertical, 3).glassCapsule()
                 }
             }
-
-            }
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            .clipped()
-            HStack(spacing: 8) {
-                if let s = store.selectedSymbol, barWidth >= 640 { TopQuote(cell: store.cell(s)) }
-                Button { Task { await store.reloadAll() } } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.borderless).help("Reload")
-            }
-            .fixedSize()
         }
-        // Room for the window buttons on the left (the tool rail is narrower than they are).
-        .padding(.leading, 34).padding(.trailing, 10).padding(.top, 3).padding(.bottom, 6)
+    }
+
+    private func symbolGroup(_ level: Int) -> some View {
+        HStack(spacing: 6) {
+            Button { store.searchForCompare = false; store.showSearch = true } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "magnifyingglass")
+                    if let sel = store.selectedSymbol { TickerLogo(symbol: sel) }
+                    Text(SymbolMap.display(store.selectedSymbol ?? "Search")).fontWeight(.semibold)
+                    if let sel = store.selectedSymbol { DelayBadge(symbol: sel) }
+                }
+            }.buttonStyle(.borderless).help("Symbol search (or just start typing)").fixedSize()
+            Button { store.searchForCompare = true; store.searchText = ""; store.showSearch = true } label: {
+                Image(systemName: "plus.circle")
+            }.buttonStyle(.borderless).help("Compare or add symbol")
+        }
+    }
+
+    /// Starred timeframes, always on the bar (plus the active one when it isn't starred); ▾ lists them all.
+    @ViewBuilder private func timeframeGroup(_ level: Int, live: Bool) -> some View {
+        @Bindable var store = store
+        HStack(spacing: level >= 1 ? 0 : 2) {
+            ForEach(Interval.allCases.filter { (level < 5 && store.favoriteIntervals.contains($0)) || $0 == store.interval }) { iv in
+                Button { store.interval = iv } label: {
+                    Text(iv.rawValue)
+                        .fontWeight(store.interval == iv ? .semibold : .regular)
+                        .foregroundStyle(store.interval == iv ? Color.accentColor : .primary)
+                        .selectedOutline(store.interval == iv)
+                }
+                .buttonStyle(.borderless).fixedSize()
+            }
+            let chevron = Button { showTimeframes.toggle() } label: { Image(systemName: "chevron.down").padding(.horizontal, 3) }
+                .buttonStyle(.borderless).help("All timeframes (star one to pin it to the bar)")
+            if live {
+                chevron.popover(isPresented: $showTimeframes, arrowEdge: .bottom) {
+                    TimeframePicker(onPick: { showTimeframes = false }).environment(store)
+                }
+            } else { chevron }
+        }
+    }
+
+    private var watchlistToggle: some View {
+        Button {
+            if let i = store.windowIndex(windowID) { store.chartWindows[i].showWatchlist.toggle(); store.scheduleGridSave() }
+        } label: { Image(systemName: "sidebar.right") }
+            .buttonStyle(.borderless).fixedSize()
+            .help("Show or hide the watchlist in this window")
+    }
+
+    @ViewBuilder private func indicatorsButton(_ level: Int, live: Bool) -> some View {
+        let b = Button { showIndicators.toggle() } label: { barLabel("Indicators", "function", level) }
+            .buttonStyle(.borderless).fixedSize()
+            .help("Indicator library (⌘/)")
+        if live {
+            b.keyboardShortcut("/", modifiers: [.command])
+                .popover(isPresented: $showIndicators) {
+                    IndicatorPicker(onEditMAs: { showIndicators = false; DispatchQueue.main.async { showMAEditor = true } })
+                        .environment(store).padding()
+                }
+                .popover(isPresented: $showMAEditor) { IndicatorEditor().environment(store).padding() }
+        } else { b }
+    }
+
+    /// Grid and watchlist, when the bar is too narrow for their buttons.
+    private var overflowMenu: some View {
+        Menu {
+            Menu("Charts in this window") {
+                ForEach(GridPreset.presets.flatMap(\.1).prefix(14), id: \.self) { p in
+                    Button(p.count == 1 ? "1 chart" : "\(p.name)  (\(p.count) charts)") { store.setPreset(p, window: windowID) }
+                }
+            }
+            Button(store.chartWindows.first { $0.id == windowID }?.showWatchlist ?? true ? "Hide watchlist" : "Show watchlist") {
+                if let i = store.windowIndex(windowID) { store.chartWindows[i].showWatchlist.toggle(); store.scheduleGridSave() }
+            }
+        } label: { Image(systemName: "chevron.right.2") }
+            .borderlessMenu().menuIndicator(.hidden).fixedSize()
+            .help("More: charts in this window, watchlist")
     }
 
     /// Bottom-right scale buttons, "%  log  auto".

@@ -128,6 +128,8 @@ extension Store {
 /// "Layout" menu in the top bar: switch, save, save as, rename, delete.
 struct LayoutMenu: View {
     @Environment(Store.self) private var store
+    /// Icon only (narrow top bar).
+    var compact = false
     @StateVar private var nameEdit: NameEdit?
     struct NameEdit: Identifiable { let id = UUID(); let rename: UUID?; let name: String }
 
@@ -153,7 +155,7 @@ struct LayoutMenu: View {
         } label: {
             HStack(spacing: 3) {
                 Image(systemName: "rectangle.3.group")
-                Text(cur.name).lineLimit(1)
+                if !compact { Text(cur.name).lineLimit(1) }
                 if store.layoutModified { Circle().fill(Color.secondary).frame(width: 5, height: 5).help("Changed since saved") }
             }
         }

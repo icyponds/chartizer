@@ -3,7 +3,13 @@ import SwiftUI
 /// Last price and change in the top bar; observes only the selected symbol's quote.
 struct TopQuote: View {
     let cell: QuoteCell
+    /// 0 everything, 1 without extended hours, 2 the price only; nil picks what fits.
+    var detail: Int? = nil
     var body: some View {
+        if let d = detail { content(showChange: d < 2, showExt: d < 1) } else { fitting }
+    }
+
+    private var fitting: some View {
         // Drop the extended-hours part, then the change, rather than squeezing the rest of the bar.
         ViewThatFits(in: .horizontal) {
             content(showChange: true, showExt: true)
