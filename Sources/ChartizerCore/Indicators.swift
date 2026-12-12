@@ -601,10 +601,10 @@ private struct HoverHighlight: ViewModifier {
 /// A VWAP's anchor (a period, the bars in view, or a date), its ±σ bands and their fill.
 struct VWAPSettings: View {
     @Environment(Store.self) private var store
-    let index: Int
+    let id: UUID
 
-    private var opts: VWAPOptions { store.studies[index].vwapOptions }
-    private func set(_ f: (inout VWAPOptions) -> Void) { var o = opts; f(&o); store.studies[index].vw = o }
+    private var opts: VWAPOptions { store.studies[id: id].vwapOptions }
+    private func set(_ f: (inout VWAPOptions) -> Void) { var o = opts; f(&o); store.studies[id: id].vw = o }
 
     var body: some View {
         let anchor = VWAPAnchor(opts.anchor, intraday: store.interval.isIntraday)
@@ -632,7 +632,7 @@ struct VWAPSettings: View {
                 }
             }
             let bands = ForEach(0..<3, id: \.self) { k in
-                Toggle("\(Platform.isMac ? "" : "Band ")±\(String(format: "%g", store.studies[index].p(k)))σ", isOn: Binding(
+                Toggle("\(Platform.isMac ? "" : "Band ")±\(String(format: "%g", store.studies[id: id].p(k)))σ", isOn: Binding(
                     get: { k < opts.bands.count && opts.bands[k] },
                     set: { v in set { o in while o.bands.count < 3 { o.bands.append(false) }; o.bands[k] = v } }))
             }
@@ -653,24 +653,24 @@ struct VWAPSettings: View {
 /// Period, placement and on / off options of a volume profile. Its colors come from the chart theme.
 struct ProfileSettings: View {
     @Environment(Store.self) private var store
-    let index: Int
+    let id: UUID
 
     private func opt(_ kp: WritableKeyPath<VPOptions, Bool>) -> Binding<Bool> {
-        Binding(get: { store.studies[index].vpOptions[keyPath: kp] },
-                set: { v in var o = store.studies[index].vpOptions; o[keyPath: kp] = v; store.studies[index].vp = o })
+        Binding(get: { store.studies[id: id].vpOptions[keyPath: kp] },
+                set: { v in var o = store.studies[id: id].vpOptions; o[keyPath: kp] = v; store.studies[id: id].vp = o })
     }
 
     private func flag(_ kp: WritableKeyPath<VPOptions, Bool?>) -> Binding<Bool> {
-        Binding(get: { store.studies[index].vpOptions[keyPath: kp] ?? false },
-                set: { v in var o = store.studies[index].vpOptions; o[keyPath: kp] = v; store.studies[index].vp = o })
+        Binding(get: { store.studies[id: id].vpOptions[keyPath: kp] ?? false },
+                set: { v in var o = store.studies[id: id].vpOptions; o[keyPath: kp] = v; store.studies[id: id].vp = o })
     }
 
     var body: some View {
-        let st = store.studies[index]
+        let st = store.studies[id: id]
         FormStack {
             if st.kind == .vpFixed {
                 SettingRow("Period") {
-                    Picker("", selection: Binding(get: { st.period ?? "" }, set: { store.studies[index].period = $0.isEmpty ? nil : $0 })) {
+                    Picker("", selection: Binding(get: { st.period ?? "" }, set: { store.studies[id: id].period = $0.isEmpty ? nil : $0 })) {
                         Text("Auto (\(VolumeProfile.defaultPeriod(for: store.interval).longName))").tag("")
                         ForEach(VolumeProfile.periods) { Text($0.longName).tag($0.rawValue) }
                     }
@@ -683,14 +683,14 @@ struct ProfileSettings: View {
             }
             SettingRow("Style") {
                 Picker("", selection: Binding(get: { st.vpOptions.drawStyle }, set: { v in
-                    var o = store.studies[index].vpOptions; o.style = v; o.outline = v != .filled; store.studies[index].vp = o
+                    var o = store.studies[id: id].vpOptions; o.style = v; o.outline = v != .filled; store.studies[id: id].vp = o
                 })) { ForEach(VPStyle.allCases) { Text($0.label).tag($0) } }
                     .labelsHidden()
             }
             if st.vpOptions.drawStyle != .filled {
                 SettingRow("Outline width") {
                     Stepper(String(format: "%g pt", st.vpOptions.lineWidth), value: Binding(get: { st.vpOptions.lineWidth }, set: { v in
-                        var o = store.studies[index].vpOptions; o.outlineWidth = v; store.studies[index].vp = o
+                        var o = store.studies[id: id].vpOptions; o.outlineWidth = v; store.studies[id: id].vp = o
                     }), in: 0.5...4, step: 0.5)
                 }
             }
@@ -750,5 +750,15 @@ extension View {
         #else
         self
         #endif
+    }
+}
+
+extension Array where Element == Study {
+    /// An indicator by id, safe when it has just been removed: reads give a stand-in, writes do nothing. Settings
+    /// panels bind through this, so a field that ends editing after Remove can't index past the end of the array
+    /// (or write into a different indicator that moved into its place).
+    subscript(id id: UUID) -> Study {
+        get { first { $0.id == id } ?? Study(.bb) }
+        set { if let i = firstIndex(where: { $0.id == id }) { self[i] = newValue } }
     }
 }

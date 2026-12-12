@@ -696,6 +696,12 @@ struct ChartView: View {
     }
 
     /// Delete / Backspace: the selected drawing, or the selected indicator, moving average or compare.
+    /// Closes the indicator's settings if they're open and ends any edit, then removes it.
+    private func removeStudySafely(_ id: UUID) {
+        if studySettings == id { studySettings = nil }
+        removeAfterEditing { onRemoveStudy(id) }
+    }
+
     private func deleteSelection() {
         if let s = selected { onDeleteDrawing(s); selected = nil; return }
         guard paneEditable, let k = selectedSeries else { return }
@@ -712,7 +718,7 @@ struct ChartView: View {
     }
 
     private func removeSeries(_ k: String) {
-        if k.hasPrefix("st:"), let id = UUID(uuidString: String(k.dropFirst(3))) { onRemoveStudy(id) }
+        if k.hasPrefix("st:"), let id = UUID(uuidString: String(k.dropFirst(3))) { removeStudySafely(id) }
         else if k.hasPrefix("ma:"), let id = UUID(uuidString: String(k.dropFirst(3))) { store.movingAverages.removeAll { $0.id == id } }
         else if k.hasPrefix("cmp:") { onRemoveCompare(String(k.dropFirst(4))) }
         else if k == "volume", !hidden.contains("volume") { onToggleHidden("volume") }    // volume isn't removed, it's hidden
@@ -1152,7 +1158,7 @@ struct ChartView: View {
 
     /// Legend rows for overlays (inside the main legend) and one per pane.
     private func studyLegendRow(_ st: Study, index i: Int, onUp: (() -> Void)? = nil, onDown: (() -> Void)? = nil) -> some View {
-        legendRow("st:\(st.id)", hidden: !studyVisible(st), onGear: { studySettings = st.id }, onRemove: { onRemoveStudy(st.id) },
+        legendRow("st:\(st.id)", hidden: !studyVisible(st), onGear: { studySettings = st.id }, onRemove: { removeStudySafely(st.id) },
                   onUp: onUp, onDown: onDown) {
             Text(st.title).foregroundStyle(.secondary)
             if let out = ref.visibleVWAP[st.id]?.out ?? studyOut[st.id] {
@@ -1171,7 +1177,7 @@ struct ChartView: View {
             }
             Button("Settings…") { studySettings = st.id }
             Button(studyVisible(st) ? "Hide" : "Show") { onToggleHidden("st:\(st.id)") }
-            Button("Remove \(st.kind.short)") { onRemoveStudy(st.id) }
+            Button("Remove \(st.kind.short)") { removeStudySafely(st.id) }
         }
         .popover(isPresented: Binding(get: { studySettings == st.id }, set: { if !$0 { studySettings = nil } }), arrowEdge: .bottom) {
             #if os(iOS)

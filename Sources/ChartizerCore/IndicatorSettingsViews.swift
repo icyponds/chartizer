@@ -36,7 +36,7 @@ struct MovingAverageEditor: View {
                     Stepper(String(format: "Width: %g pt", ma.width ?? 1.2), value: Binding(get: { ma.width ?? 1.2 }, set: { binding(ma.id, \.width).wrappedValue = $0 }),
                             in: 0.5...6, step: 0.5)
                     Toggle("Dashed", isOn: Binding(get: { ma.dashed == true }, set: { binding(ma.id, \.dashed).wrappedValue = $0 ? true : nil }))
-                    Button("Remove", role: .destructive) { store.movingAverages.removeAll { $0.id == ma.id } }
+                    Button("Remove", role: .destructive) { let mid = ma.id; removeAfterEditing { store.movingAverages.removeAll { $0.id == mid } } }
                 } header: {
                     Text("\(k + 1). \(ma.label)").foregroundStyle(Color(hex: ma.colorHex))
                 }
@@ -97,7 +97,7 @@ struct MovingAverageEditor: View {
                 ColorPicker("", selection: Binding(get: { Color(hex: ma.colorHex) }, set: { binding(ma.id, \.colorHex).wrappedValue = $0.hexString }))
                     .labelsHidden()
                 Spacer(minLength: 0)
-                Button(role: .destructive) { store.movingAverages.removeAll { $0.id == ma.id } } label: { Image(systemName: "minus.circle") }
+                Button(role: .destructive) { let mid = ma.id; removeAfterEditing { store.movingAverages.removeAll { $0.id == mid } } } label: { Image(systemName: "minus.circle") }
                     .buttonStyle(.borderless).help("Remove")
             }
             HStack(spacing: 10) {
@@ -123,6 +123,17 @@ struct MovingAverageEditor: View {
         let next = (store.movingAverages.map(\.length).max() ?? 10) * 2
         store.movingAverages.append(MovingAverage(kind: .ema, length: min(next, 500), colorHex: color))
     }
+}
+
+/// Ends any edit in a text field first (it writes back to what it edits), then runs `remove` on the next turn of
+/// the run loop, so a field can't end editing on something that is gone.
+@MainActor func removeAfterEditing(_ remove: @escaping @MainActor () -> Void) {
+    #if os(macOS)
+    NSApp.keyWindow?.makeFirstResponder(nil)
+    #else
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    #endif
+    DispatchQueue.main.async { remove() }
 }
 
 /// "Save as my default", "Reset to my default" and "Shipped defaults", the same in every indicator sheet.
@@ -165,24 +176,24 @@ struct StudySettings: View {
     /// The phone: a form with a section per group of settings.
     @ViewBuilder private var phoneBody: some View {
         if let i = store.studies.firstIndex(where: { $0.id == id }) {
-            let s = store.studies[i]
+            let s = store.studies[id: id]
             Form {
                 if !s.kind.params.isEmpty { Section("Inputs") { inputs(i, s) } }
                 if s.kind.defaultSource != nil || s.kind.defaultMA != nil || s.kind.takesOffset {
                     Section { calculation(i, s) }
                 }
-                if s.kind == .vpFixed || s.kind == .vpVisible { Section("Profile") { ProfileSettings(index: i) } }
-                if s.kind == .vwap { Section("Anchor and bands") { VWAPSettings(index: i) } }
+                if s.kind == .vpFixed || s.kind == .vpVisible { Section("Profile") { ProfileSettings(id: id) } }
+                if s.kind == .vwap { Section("Anchor and bands") { VWAPSettings(id: id) } }
                 if s.kind != .vpFixed && s.kind != .vpVisible {
                     Section("Lines") { lines(i, s) }
                     Section { levels(i, s); decimals(i, s) }
                 }
                 Section {
                     DefaultButtons(hasSaved: IndicatorDefaults.template(s.kind) != nil,
-                                   save: { IndicatorDefaults.save(store.studies[i]) },
+                                   save: { IndicatorDefaults.save(store.studies[id: id]) },
                                    reset: { replace(i, with: store.newStudy(s.kind)) },
                                    shipped: { IndicatorDefaults.clear(s.kind); replace(i, with: store.newStudy(s.kind)) })
-                    Button("Remove indicator", role: .destructive) { store.removeStudy(s.id) }.foregroundStyle(.red)
+                    Button("Remove indicator", role: .destructive) { removeSafely(s.id) }.foregroundStyle(.red)
                 } footer: { Text("Your default is used each time you add this indicator.") }
             }
         }
@@ -224,15 +235,15 @@ struct StudySettings: View {
 
     @ViewBuilder private var macBody: some View {
         if let i = store.studies.firstIndex(where: { $0.id == id }) {
-            let s = store.studies[i]
+            let s = store.studies[id: id]
             Group {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(s.kind.rawValue).font(.headline)
                     section("Inputs")
                     inputs(i, s)
                     calculation(i, s)
-                    if s.kind == .vpFixed || s.kind == .vpVisible { ProfileSettings(index: i) }
-                    if s.kind == .vwap { VWAPSettings(index: i) }
+                    if s.kind == .vpFixed || s.kind == .vpVisible { ProfileSettings(id: id) }
+                    if s.kind == .vwap { VWAPSettings(id: id) }
                     if s.kind != .vpFixed && s.kind != .vpVisible {
                         section("Style")
                         lines(i, s)
@@ -242,11 +253,11 @@ struct StudySettings: View {
                     Divider().padding(.vertical, 4)
                     HStack {
                         DefaultButtons(hasSaved: IndicatorDefaults.template(s.kind) != nil,
-                                       save: { IndicatorDefaults.save(store.studies[i]) },
+                                       save: { IndicatorDefaults.save(store.studies[id: id]) },
                                        reset: { replace(i, with: store.newStudy(s.kind)) },
                                        shipped: { IndicatorDefaults.clear(s.kind); replace(i, with: store.newStudy(s.kind)) })
                         Spacer()
-                        Button("Remove", role: .destructive) { store.removeStudy(s.id) }.font(.callout)
+                        Button("Remove", role: .destructive) { removeSafely(s.id) }.font(.callout)
                     }
                 }
                 .padding(16)
@@ -255,34 +266,38 @@ struct StudySettings: View {
         }
     }
 
+    /// Ends any edit in a field first (it writes back to the indicator), then removes it on the next turn of the
+    /// run loop, so nothing in this panel reads an indicator that is gone.
+    private func removeSafely(_ sid: UUID) { removeAfterEditing { store.removeStudy(sid) } }
+
     private func section(_ t: String) -> some View {
         Text(t.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 4)
     }
 
     /// Keeps the indicator's place, pane and size; takes everything else from `fresh`.
     private func replace(_ i: Int, with fresh: Study) {
-        var st = fresh; let old = store.studies[i]
+        var st = fresh; let old = store.studies[id: id]
         st.id = old.id; st.paneHeight = old.paneHeight; st.abovePrice = old.abovePrice; st.paneScale = old.paneScale
-        store.studies[i] = st
+        store.studies[id: id] = st
     }
 
     private func setStyle(_ i: Int, _ f: (inout StudyStyle) -> Void) {
-        var st = store.studies[i]; var s = st.style ?? StudyStyle(); f(&s)
+        var st = store.studies[id: id]; var s = st.style ?? StudyStyle(); f(&s)
         st.style = s.isEmpty ? nil : s
-        store.studies[i] = st.validated
+        store.studies[id: id] = st.validated
     }
 
     private func styleBinding<T: Equatable>(_ i: Int, _ kp: WritableKeyPath<StudyStyle, T?>, default d: T) -> Binding<T> {
-        Binding(get: { store.studies[i].style?[keyPath: kp] ?? d }, set: { v in setStyle(i) { $0[keyPath: kp] = v == d ? nil : v } })
+        Binding(get: { store.studies[id: id].style?[keyPath: kp] ?? d }, set: { v in setStyle(i) { $0[keyPath: kp] = v == d ? nil : v } })
     }
 
     @ViewBuilder private func inputs(_ i: Int, _ s: Study) -> some View {
         ForEach(Array(s.kind.params.enumerated()), id: \.offset) { k, p in
-            let value = Binding(get: { store.studies[i].p(k) }, set: { (v: Double) in
-                var st = store.studies[i]
+            let value = Binding(get: { store.studies[id: id].p(k) }, set: { (v: Double) in
+                var st = store.studies[id: id]
                 while st.params.count <= k { st.params.append(st.kind.params[st.params.count].1) }
                 st.params[k] = p.0.hasSuffix("%") ? min(max(v, 1), 100) : v
-                store.studies[i] = st.validated
+                store.studies[id: id] = st.validated
             })
             SettingRow(p.0) {
                 if p.0.hasSuffix("%") {
@@ -294,7 +309,7 @@ struct StudySettings: View {
                     #if os(iOS)
                         .keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
                     #endif
-                    if let sh = Study.shipped(s.kind).params[safe: k], sh != store.studies[i].p(k) {
+                    if let sh = Study.shipped(s.kind).params[safe: k], sh != store.studies[id: id].p(k) {
                         Text("default \(sh == sh.rounded() ? String(Int(sh)) : String(format: "%g", sh))")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -317,7 +332,7 @@ struct StudySettings: View {
                 HStack {
                     Toggle(name, isOn: Binding(get: { !l.hidden }, set: { v in setLine(i, name) { $0.hidden = v ? nil : true } }))
                     ColorPicker("", selection: Binding(get: { Color(hex: l.colorHex) }, set: { c in
-                        if k == 0 { store.studies[i].colorHex = c.hexString; setLine(i, name) { $0.color = nil } }
+                        if k == 0 { store.studies[id: id].colorHex = c.hexString; setLine(i, name) { $0.color = nil } }
                         else { setLine(i, name) { $0.color = c.hexString } }
                     })).labelsHidden().fixedSize()
                 }
@@ -337,7 +352,7 @@ struct StudySettings: View {
                 Text(name).frame(width: 78, alignment: .leading).lineLimit(1)
                 ColorPicker("", selection: Binding(get: { Color(hex: l.colorHex) }, set: { c in
                     // The first line's color is the indicator's own color (legend, tags).
-                    if k == 0 { store.studies[i].colorHex = c.hexString; setLine(i, name) { $0.color = nil } }
+                    if k == 0 { store.studies[id: id].colorHex = c.hexString; setLine(i, name) { $0.color = nil } }
                     else { setLine(i, name) { $0.color = c.hexString } }
                 })).labelsHidden()
                 if l.style != .histogram && l.style != .dots {
