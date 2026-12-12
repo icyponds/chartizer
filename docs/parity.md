@@ -9,9 +9,9 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Watchlists: rename list or section, move a symbol between sections | ✓ | Long-press a section header or a ticker; Rename in the ⋯ menu |
 | Watchlists: same lists as the Mac | ✓ | iCloud Drive sync (Settings), or export / import |
 | Watchlist rows: logo, flag, last, change, extended hours | ✓ | |
-| Watchlist rows: names under symbols (futures, econ, bonds, crypto) | ◐ | Futures only so far |
+| Watchlist rows: names under symbols (futures, econ, bonds, crypto) | ✓ | Same names, "Spread" for formulas |
 | Watchlist tick flash | ✓ | Shared row code |
-| Watchlist tab strip (several lists side by side) | ◐ | List picker instead of tabs |
+| Watchlist tab strip (several lists side by side) | ✓ | A row of list tabs above the list (and the picker in the title) |
 | Chart: candles, bars, line, area, baseline, Heikin-Ashi | ✓ | |
 | Chart style: colors, sizes | ✓ | |
 | Timeframes: all, starred ones as chips, outlined selection | ✓ | |
@@ -34,10 +34,10 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Options: payoff zoom | ✓ | Pinch, drag, double-tap |
 | Options: all strikes | ✓ | "All" toggle |
 | Search: results, add to watchlist, instant local results | ✓ | Type-anywhere is Mac-only (no hardware keyboard needed on iOS) |
-| Search: exchange column, flags, spot/perp tags | ◐ | Exchange shown; tags queued |
+| Search: exchange column, flags, spot/perp tags | ✓ | Exchange with flag and the type tag on the right of each result |
 | Crypto feed picker (venue, spot, perp), Hyperliquid, perp funding and OI | ✓ | ⋯ → Data source; source and funding under the quote |
 | Settings: reset to defaults | ✓ | |
-| Settings: preferences (flash, names, futures names…) | ◐ | Reset only |
+| Settings: preferences (flash, names, futures names…) | ✓ | Flash, futures names, SEC email, data sources, sync, reset (AI control is Mac-only) |
 | Undo / redo of changes | ✓ | Undo and Redo at the top of the chart and watchlist menus (Mac: ⌘Z, ⇧⌘Z) |
 | Config sync with the Mac (iCloud Drive), export / import | ✓ | Pick iCloud Drive/Chartizer once in Files |
 | AI control (MCP server) | Mac-only | An iPhone app can't host a local server for other apps |

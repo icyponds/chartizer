@@ -78,6 +78,7 @@ struct WatchlistsTab: View {
                 return out
             }()
             List {
+                if store.watchlists.count > 1 { listStrip.listRowInsets(EdgeInsets()).listRowSeparator(.hidden) }
                 ForEach(visible, id: \.1) { _, sym in
                     if Watchlist.isHeader(sym) {
                         let sec = String(sym.dropFirst(3))
@@ -169,6 +170,28 @@ struct WatchlistsTab: View {
         }
     }
 
+    /// Every watchlist as a tab, like the Mac's tab strip; tap one to show it.
+    private var listStrip: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(store.watchlists) { l in
+                        let on = l.id == store.currentList?.id
+                        Button { store.selectedListID = l.id } label: {
+                            Text(l.name).font(.subheadline.weight(on ? .semibold : .regular))
+                                .foregroundStyle(on ? Color.accentColor : .primary)
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .selectedHighlight(on)
+                        }
+                        .buttonStyle(.plain).id(l.id)
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 6)
+            }
+            .onAppear { if let id = store.currentList?.id { proxy.scrollTo(id, anchor: .center) } }
+        }
+    }
+
     private var listPicker: some View {
         Menu {
             ForEach(store.watchlists) { l in
@@ -222,6 +245,7 @@ struct MobileWatchRow: View {
 
     private var subtitle: String {
         if let f = FuturesInfo.of(symbol), store.showFuturesNames { return f.label }
+        if let e = Expr.parse(symbol), e.orderedSymbols.count > 1 { return "Spread" }
         return SymbolNames.shared.legendLabel(symbol) ?? ""
     }
 }
@@ -492,7 +516,11 @@ struct SearchTab: View {
                                 Spacer()
                                 VStack(alignment: .trailing, spacing: 1) {
                                     Text(h.exchange).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                                    if !h.kind.isEmpty { Text(h.kind).font(.caption2.weight(.semibold)).foregroundStyle(.secondary) }
+                                    if !h.kind.isEmpty {
+                                        Text(h.kind).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                                            .padding(.horizontal, 6).padding(.vertical, 1)
+                                            .background(Capsule().fill(Color.secondary.opacity(0.15)))
+                                    }
                                 }
                             }
                             .contentShape(Rectangle())
