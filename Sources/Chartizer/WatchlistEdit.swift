@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 // Section editing for watchlists. Sections are "###NAME" rows: a section holds every
 // ticker below its header until the next header. Tickers above the first header belong to no section.
@@ -32,10 +33,11 @@ extension Watchlist {
         add(symbol, toSection: name)
     }
 
-    mutating func addSection(_ name: String) {
+    /// New section at the end, or right above `before` (a ticker row).
+    mutating func addSection(_ name: String, before: String? = nil) {
         let h = Self.header(name)
         guard h.count > 3, !symbols.contains(h) else { return }
-        symbols.append(h)
+        if let b = before, let i = symbols.firstIndex(of: b) { symbols.insert(h, at: i) } else { symbols.append(h) }
     }
 
     mutating func renameSection(_ old: String, to new: String) {
@@ -99,13 +101,14 @@ struct AddToWatchlistMenu: View {
 struct SectionNameSheet: View {
     let title: String
     @StateVar var name: String
+    var placeholder = "Section name"
     let onSave: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title).font(.headline)
-            TextField("Section name", text: $name).textFieldStyle(.roundedBorder).frame(width: 260)
+            TextField(placeholder, text: $name).textFieldStyle(.roundedBorder).frame(width: 260)
                 .onSubmit { save() }
             HStack {
                 Spacer()
@@ -115,6 +118,7 @@ struct SectionNameSheet: View {
             }
         }
         .padding(16)
+        .dismissOnOutsideClick()
     }
 
     private func save() {
@@ -122,4 +126,49 @@ struct SectionNameSheet: View {
         guard !n.isEmpty else { return }
         onSave(n); dismiss()
     }
+}
+
+
+// MARK: - Click outside to close
+
+/// For sheets: a click anywhere outside the sheet (on the main window) closes it, as does Esc.
+struct DismissOnOutsideClick: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+    @StateVar private var monitor: Any?
+    @StateVar private var host = WindowBox()
+
+    final class WindowBox { weak var window: NSWindow? }
+
+    func body(content: Content) -> some View {
+        content
+            .background(WindowGrabber(box: host))
+            .background(Button("") { dismiss() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0))
+            .onAppear {
+                guard monitor == nil else { return }
+                let box = host
+                monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { e in
+                    // Clicks on other windows (the chart window behind the sheet) close it; menus and popovers don't count.
+                    if let mine = box.window, let w = e.window, w !== mine, w.attachedSheet === mine || mine.sheetParent === w {
+                        DispatchQueue.main.async { dismiss() }
+                        return nil
+                    }
+                    return e
+                }
+            }
+            .onDisappear { if let m = monitor { NSEvent.removeMonitor(m); monitor = nil } }
+    }
+
+    private struct WindowGrabber: NSViewRepresentable {
+        let box: WindowBox
+        func makeNSView(context: Context) -> NSView {
+            let v = NSView()
+            DispatchQueue.main.async { box.window = v.window }
+            return v
+        }
+        func updateNSView(_ v: NSView, context: Context) { if box.window == nil { box.window = v.window } }
+    }
+}
+
+extension View {
+    func dismissOnOutsideClick() -> some View { modifier(DismissOnOutsideClick()) }
 }

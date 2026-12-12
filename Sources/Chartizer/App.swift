@@ -54,7 +54,7 @@ struct ContentView: View {
                 }
             }
         }
-        .sheet(isPresented: $store.showSearch) { SearchPanel().environment(store) }
+        .sheet(isPresented: $store.showSearch) { SearchPanel().environment(store).dismissOnOutsideClick() }
         .onAppear(perform: installTypeToSearch)
         .background(WindowFrameSaver())
     }
@@ -136,16 +136,12 @@ struct ToolRail: View {
 
 struct WatchlistView: View {
     @Environment(Store.self) private var store
-    @StateVar private var newListName = ""
-    @StateVar private var showNewList = false
     @StateVar private var sectionEdit: SectionEdit?
     @StateVar private var dragList: UUID?
     @StateVar private var dragX: CGFloat = 0
     @StateVar private var dragOrigin: CGFloat = 0
     @StateVar private var dragShift: CGFloat = 0      // how far the dragged tab's slot has moved since the drag began
     @StateVar private var tabFrames: [UUID: CGRect] = [:]
-    @StateVar private var renameList: UUID?
-    @StateVar private var renameText = ""
     private let tabSpacing: CGFloat = 6
 
     /// Swap the dragged tab with a neighbour once its centre passes the neighbour's centre.
@@ -164,9 +160,16 @@ struct WatchlistView: View {
     }
 
     struct SectionEdit: Identifiable {
-        var id: String { (old ?? "") + "|new" }
+        var id: String { (old ?? "") + "|new|" + (before ?? "") }
         let old: String?   // nil = new section
+        var before: String? = nil   // new section goes right above this ticker
     }
+    struct ListNameEdit: Identifiable {
+        var id: String { (list?.uuidString ?? "new") }
+        let list: UUID?    // nil = new watchlist
+        let name: String
+    }
+    @StateVar private var listNameEdit: ListNameEdit?
 
     var body: some View {
         @Bindable var store = store
@@ -181,7 +184,7 @@ struct WatchlistView: View {
                         }
                     }
                     Divider()
-                    Button("New watchlist…") { showNewList = true }
+                    Button("New watchlist…") { listNameEdit = ListNameEdit(list: nil, name: "") }
                     Button("Delete this watchlist", role: .destructive) { store.deleteCurrentList() }
                         .disabled(store.watchlists.count < 2)
                 } label: {
@@ -233,7 +236,7 @@ struct WatchlistView: View {
                                     Button("Move right") { withAnimation { store.moveList(w.id, by: 1) } }
                                         .disabled(k == store.watchlists.count - 1)
                                     Divider()
-                                    Button("Rename…") { renameText = w.name; renameList = w.id }
+                                    Button("Rename…") { listNameEdit = ListNameEdit(list: w.id, name: w.name) }
                                     Button("Delete", role: .destructive) { store.deleteList(w.id) }
                                         .disabled(store.watchlists.count < 2)
                                 }
@@ -291,7 +294,7 @@ struct WatchlistView: View {
                                         Button("End of list") { store.editCurrentList { $0.move(sym, toSection: nil) } }
                                     }
                                 }
-                                Button("New section…") { sectionEdit = SectionEdit(old: nil) }
+                                Button("Add section above…") { sectionEdit = SectionEdit(old: nil, before: sym) }
                                 Divider()
                                 Button("Remove \(SymbolMap.display(sym))") { store.removeSymbol(sym) }
                             }
@@ -305,12 +308,20 @@ struct WatchlistView: View {
                 }
             }
             .listStyle(.plain)
+            .contextMenu {
+                // Right-click on empty space in the list (rows have their own menu).
+                Button("Add symbol…") { store.searchForCompare = false; store.searchText = ""; store.showSearch = true }
+                Button("Add section…") { sectionEdit = SectionEdit(old: nil) }
+                Divider()
+                Button("New watchlist…") { listNameEdit = ListNameEdit(list: nil, name: "") }
+                if let l = store.currentList { Button("Rename list…") { listNameEdit = ListNameEdit(list: l.id, name: l.name) } }
+            }
             .onDeleteCommand { if let s = store.selectedSymbol { store.removeSymbol(s) } }
         }
         .sheet(item: $sectionEdit) { e in
             SectionNameSheet(title: e.old == nil ? "New section" : "Rename section", name: e.old?.capitalized ?? "") { n in
                 if let old = e.old { store.editCurrentList { $0.renameSection(old, to: n) } }
-                else { store.editCurrentList { $0.addSection(n) } }
+                else { store.editCurrentList { $0.addSection(n, before: e.before) } }
             }
         }
         .background(GeometryReader { g in
@@ -318,15 +329,10 @@ struct WatchlistView: View {
                 .onAppear { store.watchlistWidth = g.size.width }
                 .onChange(of: g.size.width) { _, w in store.watchlistWidth = w }
         })
-        .alert("Rename watchlist", isPresented: Binding(get: { renameList != nil }, set: { if !$0 { renameList = nil } })) {
-            TextField("Name", text: $renameText)
-            Button("Rename") { if let id = renameList { store.renameList(id, to: renameText) }; renameList = nil }
-            Button("Cancel", role: .cancel) { renameList = nil }
-        }
-        .alert("New watchlist", isPresented: $showNewList) {
-            TextField("Name", text: $newListName)
-            Button("Create") { store.addList(newListName); newListName = "" }
-            Button("Cancel", role: .cancel) {}
+        .sheet(item: $listNameEdit) { e in
+            SectionNameSheet(title: e.list == nil ? "New watchlist" : "Rename watchlist", name: e.name, placeholder: "Watchlist name") { n in
+                if let id = e.list { store.renameList(id, to: n) } else { store.addList(n) }
+            }
         }
     }
 }
@@ -635,7 +641,7 @@ struct DetailView: View {
                 .help("Earnings, revenue, P/E (⌘E)")
                 .disabled(!(store.selectedSymbol.map(SymbolMap.hasFinancials) ?? false))
                 .sheet(isPresented: $showFinancials) {
-                    if let s = store.selectedSymbol { FinancialsView(symbol: s) }
+                    if let s = store.selectedSymbol { FinancialsView(symbol: s).dismissOnOutsideClick() }
                 }
                 .onAppear {
                     // Debug (screenshots without clicking): CHARTIZER_FIN=AMD opens Financials for that symbol.
@@ -651,7 +657,7 @@ struct DetailView: View {
             }
             Color.clear.frame(width: 0, height: 0)
                 .sheet(isPresented: $showCurve) {
-                    if let s = store.selectedSymbol { FuturesCurveView(symbol: s) }
+                    if let s = store.selectedSymbol { FuturesCurveView(symbol: s).dismissOnOutsideClick() }
                 }
                 .onAppear {
                     // Debug: CHARTIZER_CURVE=CL1! opens the curve for that symbol.
