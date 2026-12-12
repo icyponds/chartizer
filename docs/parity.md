@@ -18,7 +18,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Saved zoom per chart as candle width (holds across timeframes) | ✓ | Pinch |
 | Zoom past the history (short histories) | ✓ | |
 | Log, %, invert, auto scale, ETH | ✓ | Chart menu |
-| Indicators: add, settings, panes | ◐ | Add and remove; move panes (price chart too) with a long press on a legend; settings editor missing |
+| Indicators: add, settings, panes | ✓ | Add and remove; edit each from the Indicators sheet ("On the chart" → Edit); move panes (price chart too) with a long press on a legend |
 | Moving averages set | ✓ | |
 | Compare symbols | ✗ | |
 | Drawing tools, magnet mode (snap to OHLC) | ✗ | Touch drawing UI needed; the magnet toggle comes with it |
@@ -47,8 +47,8 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Watchlist as a floating glass panel over the mirrored chart | ✓ | Watchlists tab (full screen on a phone) |
 | Drawing tools in a glass strip over the chart, legends start past it (foldable) | – | Mac-only: no drawing on the phone yet |
 | One selected-item style (soft accent pill) everywhere | ✓ | Same shared modifier |
-| Volume profiles (visible range, fixed period) | ✓ | Default settings; changing period / options needs the settings editor (see Indicators) |
-| VWAP: anchors (period, bars in view, date), ±σ bands, several at once | ✓ | Same anchors and bands; picking them needs the settings editor (see Indicators). Right-click "Anchor VWAP here" is Mac-only (no hover on touch): pick a date in the editor |
+| Volume profiles (visible range, fixed period) | ✓ | Same settings, edited from the Indicators sheet |
+| VWAP: anchors (period, bars in view, date), ±σ bands, several at once | ✓ | Same anchors and bands, edited from the Indicators sheet. Right-click "Anchor VWAP here" is Mac-only (no hover on touch): pick a date in the editor |
 | Panels close with × at top left (and Esc / click outside on Mac, swipe on iOS) | ✓ | Same header on both |
 | Chart themes (8), whole-chart palette | ✓ | Chart style sheet; dark themes make the app dark |
 | Scale switches (% log ETH auto) as floating glass capsules | ✓ | Same shared control (ScaleControls); invert stays in the ⋯ menu |

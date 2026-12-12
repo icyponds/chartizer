@@ -237,6 +237,12 @@ struct ChartTab: View {
             }
             .task {
                 // Debug: CHARTIZER_SHEET=options|financials|curve opens that panel for screenshots.
+                // Debug: CHARTIZER_STUDIES=VWAP,RSI adds those indicators (by short name) first.
+                if let list = ProcessInfo.processInfo.environment["CHARTIZER_STUDIES"] {
+                    for n in list.split(separator: ",") {
+                        if let k = StudyKind.allCases.first(where: { $0.short.lowercased() == n.lowercased() || $0.rawValue.lowercased() == n.lowercased() }) { store.addStudy(k) }
+                    }
+                }
                 if let name = ProcessInfo.processInfo.environment["CHARTIZER_SHEET"] {
                     try? await Task.sleep(for: .seconds(2))
                     sheet = MobileSheet(rawValue: name)

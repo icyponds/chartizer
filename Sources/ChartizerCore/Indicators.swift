@@ -135,7 +135,7 @@ struct Study: Codable, Identifiable, Hashable {
     func n(_ i: Int) -> Int { max(1, Int(p(i).rounded())) }
     var title: String {
         if kind == .vpVisible { return "VPVR \(n(0))" }
-        if kind == .vwap { return "VWAP " + (vwapOptions.anchor.map { VWAPAnchor($0, intraday: false).label } ?? "") }
+        if kind == .vwap { return vwapOptions.anchor.map { "VWAP " + VWAPAnchor($0, intraday: false).label } ?? "VWAP" }
         if kind == .vpFixed { return "VP \(period ?? "auto") \(n(0))" }
         let ps = params.map { $0 == $0.rounded() ? String(Int($0)) : String(format: "%g", $0) }
         return ps.isEmpty ? kind.short : "\(kind.short) \(ps.joined(separator: " "))"
@@ -511,6 +511,19 @@ struct IndicatorPicker: View {
             TextField("Search indicators", text: $query).textFieldStyle(.roundedBorder)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
+                    #if os(iOS)
+                    // On the phone the legend has no gear: edit each indicator from here.
+                    if query.isEmpty, !store.studies.isEmpty {
+                        Text("On the chart").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 6)
+                        ForEach(store.studies) { st in
+                            NavigationLink {
+                                ScrollView { StudySettings(id: st.id).frame(maxWidth: .infinity) }
+                                    .navigationTitle(st.title).navigationBarTitleDisplayMode(.inline)
+                            } label: { row(st.title, detail: "Edit") }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    #endif
                     if query.isEmpty {
                         Button { onEditMAs() } label: {
                             row("Moving averages (SMA / EMA)…", detail: "\(store.movingAverages.count) on chart")
