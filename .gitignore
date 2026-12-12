@@ -1,0 +1,13 @@
+.build/
+dist/
+.backups/
+.DS_Store
+*.xcuserstate
+xcuserdata/
+.swiftpm/
+.env
+.env.*
+*.pem
+*.p12
+*.key
+secrets*

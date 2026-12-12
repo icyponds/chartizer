@@ -1,0 +1,795 @@
+import SwiftUI
+import AppKit
+
+extension Color {
+    init(hex: String) {
+        var s = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        if s.count == 3 { s = s.map { "\($0)\($0)" }.joined() }
+        let v = UInt64(s, radix: 16) ?? 0x888888
+        self.init(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
+    }
+}
+
+// Volume colours: teal up / salmon down; candles are black & white.
+private let upColor = Color(hex: "#26A69A")
+private let downColor = Color(hex: "#EF5350")
+private let ink = Color.black
+private let paper = Color.white
+private let toolBlue = Color(hex: "#2962FF")
+let compareColors = ["#FF6D00", "#7B1FA2", "#0091EA", "#C51162", "#00BFA5", "#6D4C41"]
+
+struct CompareSeries: Equatable {
+    let symbol: String
+    let bars: [Bar]
+    let colorHex: String
+    static func == (a: Self, b: Self) -> Bool {
+        a.symbol == b.symbol && a.bars.count == b.bars.count && a.bars.last?.close == b.bars.last?.close
+    }
+}
+
+struct ChartOptions: Equatable {
+    var log = false
+    var inverted = false
+    var percent = false
+    var locked = false
+    var autoScale = true
+}
+
+/// Values the AppKit scroll monitor reads; it outlives any single view value.
+private final class ChartRef {
+    var plotWidth: CGFloat = 1
+    var locked = false
+    var lastRange: (lo: Double, hi: Double)?   // most recent auto-fitted price range
+}
+
+private let fibLevels: [(Double, String)] = [
+    (0, "#787B86"), (0.236, "#F23645"), (0.382, "#FF9800"), (0.5, "#4CAF50"),
+    (0.618, "#089981"), (0.786, "#00BCD4"), (1, "#787B86"),
+]
+
+/// Candlestick chart with moving averages, volume, compare lines and drawings, all drawn in one Canvas.
+struct ChartView: View {
+    let bars: [Bar]
+    let interval: Interval
+    let averages: [MovingAverage]
+    var events: [ChartEvent] = []
+    var compares: [CompareSeries] = []
+    var options = ChartOptions()
+    var drawings: [Drawing] = []
+    var activeTool: DrawingTool?
+    var onAddDrawing: (Drawing) -> Void = { _ in }
+    var onUpdateDrawing: (Drawing) -> Void = { _ in }
+    var onDeleteDrawing: (UUID) -> Void = { _ in }
+    var onToolFinished: () -> Void = {}
+    var onSetAutoScale: (Bool) -> Void = { _ in }
+
+    @StateVar private var visibleCount: Double = 150
+    @StateVar private var rightOffset: Double = 0          // bars hidden past the right edge
+    @StateVar private var manualRange: (lo: Double, hi: Double)?   // fixed price range when auto is off
+    @StateVar private var hover: CGPoint?
+    @StateVar private var dragStart: (offset: Double, range: (lo: Double, hi: Double), axis: Bool)?
+    @StateVar private var dragHandle: (id: UUID, which: Int, original: Drawing, startPoint: ChartPoint)?
+    @StateVar private var zoomStart: Double?
+    @StateVar private var scrollMonitor: Any?
+    @StateVar private var maLines: [[Double]] = []
+    @StateVar private var compareLines: [[Double]] = []
+    @StateVar private var eventIdx: [Int: [ChartEvent]] = [:]
+    @StateVar private var pending: [ChartPoint] = []
+    @StateVar private var selected: UUID?
+    @StateVar private var ref = ChartRef()
+
+    private let axisWidth: CGFloat = 76
+    private let timeAxisHeight: CGFloat = 24
+
+    var body: some View {
+        GeometryReader { geo in
+            let plot = CGRect(x: 0, y: 0, width: max(geo.size.width - axisWidth, 10),
+                              height: max(geo.size.height - timeAxisHeight, 10))
+            let _ = { ref.plotWidth = plot.width; ref.locked = options.locked }()
+            ZStack(alignment: .topLeading) {
+                Canvas(rendersAsynchronously: false) { ctx, _ in draw(ctx, plot: plot) }
+                legend(plot: plot).padding(8)
+            }
+            .background(paper)
+            .environment(\.colorScheme, .light)
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                if case .active(let p) = phase { hover = p } else { hover = nil }
+            }
+            .gesture(DragGesture(minimumDistance: 3)
+                .onChanged { g in drag(g, plot: plot) }
+                .onEnded { _ in dragStart = nil; dragHandle = nil })
+            .simultaneousGesture(MagnifyGesture()
+                .onChanged { g in
+                    guard !options.locked else { return }
+                    if zoomStart == nil { zoomStart = visibleCount }
+                    visibleCount = clampCount(zoomStart! / g.magnification)
+                }
+                .onEnded { _ in zoomStart = nil })
+            .onTapGesture(count: 2) { resetView() }
+            .onTapGesture { loc in tap(at: loc, plot: plot) }
+            .focusable()
+            .focusEffectDisabled()
+            .onDeleteCommand { if let s = selected { onDeleteDrawing(s); selected = nil } }
+            .onKeyPress(.escape) { pending = []; selected = nil; onToolFinished(); return .handled }
+            .contextMenu {
+                if let s = selected { Button("Delete drawing") { onDeleteDrawing(s); selected = nil } }
+                Button("Reset chart view") { resetView() }
+            }
+        }
+        .onAppear { recompute(); installScrollMonitor() }
+        .onDisappear { if let m = scrollMonitor { NSEvent.removeMonitor(m); scrollMonitor = nil } }
+        .onChange(of: bars.count) { _, _ in recompute() }
+        .onChange(of: bars.last?.close) { _, _ in recompute() }
+        .onChange(of: averages) { _, _ in recompute() }
+        .onChange(of: events.count) { _, _ in recompute() }
+        .onChange(of: compares) { _, _ in recompute() }
+        .onChange(of: options.log) { _, _ in manualRange = nil; onSetAutoScale(true) }
+        .onChange(of: options.percent) { _, _ in manualRange = nil; onSetAutoScale(true) }
+        .onChange(of: options.autoScale) { _, auto in
+            if auto { manualRange = nil } else if manualRange == nil { manualRange = ref.lastRange }
+        }
+        .onChange(of: activeTool) { _, _ in pending = [] }
+    }
+
+    // MARK: Interaction
+
+    private func resetView() { visibleCount = 150; rightOffset = 0; manualRange = nil; onSetAutoScale(true) }
+    private func clampCount(_ c: Double) -> Double { min(max(c, 10), max(Double(bars.count) + 20, 30)) }
+    private func clampOffset(_ o: Double) -> Double { min(max(o, -visibleCount * 0.8), max(Double(bars.count) - 5, 0)) }
+
+    /// Trackpad / mouse wheel: scroll down zooms in, scroll up zooms out; sideways scroll pans.
+    private func installScrollMonitor() {
+        if scrollMonitor != nil { return }
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { e in
+            guard hover != nil, !ref.locked else { return e }
+            let dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
+            if abs(dx) > abs(dy) {
+                let perBar = max(ref.plotWidth / visibleCount, 0.5)
+                rightOffset = clampOffset(rightOffset + dx / perBar)
+            } else if dy != 0 {
+                // dy > 0 zooms in, dy < 0 zooms out.
+                let step = e.hasPreciseScrollingDeltas ? 0.01 : 0.1
+                visibleCount = clampCount(visibleCount * (1 - dy * step))
+            }
+            return nil
+        }
+    }
+
+    private func chartPoint(_ loc: CGPoint, _ f: Frame) -> ChartPoint {
+        // Holding ⌘ snaps to the nearest wick end or body end (high, low, open, close) of the bar under the cursor,
+        // as a magnet, so measured percentages are exact.
+        if NSEvent.modifierFlags.contains(.command) {
+            let i = max(0, min(bars.count - 1, f.index(atX: loc.x)))
+            if bars.indices.contains(i) {
+                let b = bars[i]
+                let best = [b.high, b.low, b.open, b.close].min { abs(f.y($0) - loc.y) < abs(f.y($1) - loc.y) }!
+                return ChartPoint(time: b.time, price: best)
+            }
+        }
+        return ChartPoint(time: time(atIndex: f.fIndex(atX: loc.x)), price: f.price(atY: loc.y))
+    }
+
+    private func drag(_ g: DragGesture.Value, plot: CGRect) {
+        guard !options.locked, activeTool == nil, let f = frame(plot) else { return }
+        // Dragging a handle of the selected drawing moves that point (or the whole drawing from its body).
+        if dragHandle == nil, dragStart == nil, let id = selected, let d = drawings.first(where: { $0.id == id }) {
+            let pts = handles(d, f)
+            if let k = pts.firstIndex(where: { hypot($0.x - g.startLocation.x, $0.y - g.startLocation.y) < 9 }) {
+                dragHandle = (id, k, d, chartPoint(g.startLocation, f))
+            } else if hitTest(d, g.startLocation, f) {
+                dragHandle = (id, -1, d, chartPoint(g.startLocation, f))
+            }
+        }
+        if let h = dragHandle {
+            var d = h.original
+            let now = chartPoint(g.location, f)
+            switch h.which {
+            case 0: d.a = now
+            case 1: d.b = now
+            case 2: d.c = now
+            default:
+                // Move the whole drawing by the drag delta (in bars and price).
+                let di = index(of: now.time) - index(of: h.startPoint.time)
+                let dp = now.price - h.startPoint.price
+                func shift(_ p: ChartPoint) -> ChartPoint {
+                    ChartPoint(time: time(atIndex: index(of: p.time) + di), price: p.price + dp)
+                }
+                d.a = shift(d.a); d.b = shift(d.b); d.c = d.c.map(shift)
+            }
+            onUpdateDrawing(d)
+            return
+        }
+        if dragStart == nil { dragStart = (rightOffset, (f.lo, f.hi), g.startLocation.x > plot.maxX) }
+        let s = dragStart!
+        // Fixes the price scale at `r` and turns "auto" off, on a vertical drag.
+        func setManual(_ r: (lo: Double, hi: Double)) {
+            manualRange = r
+            if options.autoScale { onSetAutoScale(false) }
+        }
+        if s.axis {
+            // Dragging the price axis stretches (up) or squeezes (down) the scale around its middle.
+            let mid = (s.range.lo + s.range.hi) / 2, half = (s.range.hi - s.range.lo) / 2
+            let k = exp(Double(g.translation.height) / 150)
+            setManual((mid - half * k, mid + half * k))
+            return
+        }
+        rightOffset = clampOffset(s.offset + g.translation.width / f.perBar)
+        // While auto is on, small vertical wobble during a sideways pan doesn't unfix the scale.
+        guard !options.autoScale || abs(g.translation.height) > 12 else { return }
+        let unitsPerPx = (s.range.hi - s.range.lo) / Double(plot.height)
+        let dy = Double(g.translation.height) * unitsPerPx * (options.inverted ? -1 : 1)
+        setManual((s.range.lo + dy, s.range.hi + dy))
+    }
+
+    private func tap(at loc: CGPoint, plot: CGRect) {
+        guard plot.contains(loc), let f = frame(plot) else { return }
+        if let tool = activeTool, !options.locked {
+            pending.append(chartPoint(loc, f))
+            guard pending.count >= tool.clicks else { return }
+            var d = Drawing(tool: tool, a: pending[0], b: pending.count > 1 ? pending[1] : pending[0])
+            if tool == .parallelChannel { d.c = pending[2] }
+            if tool == .longPosition || tool == .shortPosition {
+                // Second click sets the target; the stop starts at half the distance on the other side (2R).
+                d.c = ChartPoint(time: d.b.time, price: d.a.price - (d.b.price - d.a.price) / 2)
+            }
+            onAddDrawing(d)
+            selected = d.id
+            pending = []
+            onToolFinished()
+            return
+        }
+        selected = drawings.first { hitTest($0, loc, f) }?.id
+    }
+
+    private func recompute() {
+        let closes = bars.map(\.close)
+        maLines = averages.map { $0.kind == .sma ? sma(closes, $0.length) : ema(closes, $0.length) }
+        // Line each compare series up with the main bars (last value at or before each bar).
+        let slack: TimeInterval = interval.isIntraday ? 1 : 12 * 3600
+        compareLines = compares.map { c in
+            var out = [Double](repeating: .nan, count: bars.count)
+            var j = -1
+            for i in bars.indices {
+                while j + 1 < c.bars.count && c.bars[j + 1].time <= bars[i].time.addingTimeInterval(slack) { j += 1 }
+                if j >= 0 { out[i] = c.bars[j].close }
+            }
+            return out
+        }
+        var idx: [Int: [ChartEvent]] = [:]
+        if !bars.isEmpty {
+            var j = 0
+            for e in events where e.time >= bars[0].time && e.time <= Date() {
+                while j + 1 < bars.count && bars[j + 1].time <= e.time { j += 1 }
+                idx[j, default: []].append(e)
+            }
+        }
+        eventIdx = idx
+    }
+
+    // MARK: Time <-> index
+
+    private var barSpacing: TimeInterval {
+        guard bars.count > 1 else { return 86400 }
+        let n = min(bars.count - 1, 20)
+        return bars[bars.count - 1].time.timeIntervalSince(bars[bars.count - 1 - n].time) / Double(n)
+    }
+
+    private func time(atIndex x: Double) -> Date {
+        guard !bars.isEmpty else { return Date() }
+        let i = Int(x.rounded())
+        if i < 0 { return bars[0].time.addingTimeInterval(Double(i) * barSpacing) }
+        if i >= bars.count { return bars[bars.count - 1].time.addingTimeInterval(Double(i - bars.count + 1) * barSpacing) }
+        return bars[i].time
+    }
+
+    private func index(of t: Date) -> Double {
+        guard let first = bars.first, let last = bars.last else { return 0 }
+        if t >= last.time { return Double(bars.count - 1) + t.timeIntervalSince(last.time) / barSpacing }
+        if t <= first.time { return t.timeIntervalSince(first.time) / barSpacing }
+        var lo = 0, hi = bars.count - 1
+        while lo + 1 < hi { let m = (lo + hi) / 2; if bars[m].time <= t { lo = m } else { hi = m } }
+        return Double(lo)
+    }
+
+    // MARK: Geometry
+
+    private struct Frame {
+        let start: Int, end: Int          // visible bar indices [start, end)
+        let lastIndexF: Double            // fractional index at the right edge
+        let perBar: CGFloat
+        let lo: Double, hi: Double        // in scale units
+        let plot: CGRect
+        let opts: ChartOptions
+        let base: Double                  // percent-mode reference price (main series)
+
+        func x(_ i: Double) -> CGFloat { plot.maxX - CGFloat(lastIndexF - i + 0.5) * perBar }
+        func x(_ i: Int) -> CGFloat { x(Double(i)) }
+        func fIndex(atX x: CGFloat) -> Double { lastIndexF + 0.5 - Double((plot.maxX - x) / perBar) }
+        func index(atX x: CGFloat) -> Int { Int(fIndex(atX: x).rounded(.down)) }
+
+        /// price -> scale units (log and/or percent aware)
+        func v(_ p: Double, base b: Double? = nil) -> Double {
+            let b = b ?? base
+            if opts.percent { return opts.log ? log(max(p / b, 1e-9)) : (p / b - 1) * 100 }
+            return opts.log ? log(max(p, 1e-9)) : p
+        }
+        func price(fromV u: Double) -> Double {
+            if opts.percent { return opts.log ? exp(u) * base : (u / 100 + 1) * base }
+            return opts.log ? exp(u) : u
+        }
+        /// scale units -> axis label value (price, or percent in percent mode)
+        func label(fromV u: Double) -> Double {
+            if opts.percent { return opts.log ? (exp(u) - 1) * 100 : u }
+            return opts.log ? exp(u) : u
+        }
+        func yV(_ u: Double) -> CGFloat {
+            let t = CGFloat((u - lo) / (hi - lo))
+            return opts.inverted ? plot.minY + t * plot.height : plot.maxY - t * plot.height
+        }
+        func y(_ p: Double, base b: Double? = nil) -> CGFloat { yV(v(p, base: b)) }
+        func price(atY y: CGFloat) -> Double {
+            var t = Double((plot.maxY - y) / plot.height)
+            if opts.inverted { t = 1 - t }
+            return price(fromV: lo + t * (hi - lo))
+        }
+    }
+
+    private func frame(_ plot: CGRect) -> Frame? {
+        guard !bars.isEmpty else { return nil }
+        let lastF = Double(bars.count - 1) - rightOffset
+        let perBar = plot.width / visibleCount
+        let end = max(0, min(bars.count, Int(lastF.rounded(.up)) + 1))
+        let start = max(0, min(Int((lastF - visibleCount).rounded(.down)), bars.count - 1))
+        guard start < end else { return nil }
+        let base = bars[start].close
+        let proto = Frame(start: start, end: end, lastIndexF: lastF, perBar: perBar, lo: 0, hi: 1,
+                          plot: plot, opts: options, base: base)
+        var lo = Double.infinity, hi = -Double.infinity
+        for i in start..<end { lo = min(lo, proto.v(bars[i].low)); hi = max(hi, proto.v(bars[i].high)) }
+        for line in compareLines where line.count == bars.count {
+            let cb = (start..<end).first { !line[$0].isNaN }.map { line[$0] }
+            for i in start..<end where !line[i].isNaN {
+                // In $ mode compares share the price axis; in % mode each is measured from its own start.
+                let u = options.percent ? proto.v(line[i], base: cb) : proto.v(line[i])
+                lo = min(lo, u); hi = max(hi, u)
+            }
+        }
+        if hi <= lo { hi = lo + 1 }
+        let pad = (hi - lo) * 0.08
+        let range = (hi - lo) + 2 * pad
+        // Leave the bottom ~20% for volume so candles don't sit on the bars.
+        var r = (lo: lo - pad - range * 0.2, hi: hi + pad)
+        if options.autoScale { ref.lastRange = r } else if let m = manualRange { r = m }
+        return Frame(start: start, end: end, lastIndexF: lastF, perBar: perBar,
+                     lo: r.lo, hi: r.hi, plot: plot, opts: options, base: base)
+    }
+
+    // MARK: Drawing
+
+    private func tag(_ ctx: GraphicsContext, _ text: String, y: CGFloat, x: CGFloat, color: Color) {
+        ctx.fill(Path(CGRect(x: x, y: y - 10, width: axisWidth, height: 20)), with: .color(color))
+        ctx.draw(Text(text).font(.system(size: 11, weight: .semibold).monospacedDigit()).foregroundColor(.white),
+                 at: CGPoint(x: x + 6, y: y), anchor: .leading)
+    }
+
+    private func draw(_ ctx: GraphicsContext, plot: CGRect) {
+        guard let f = frame(plot) else { return }
+        let textColor = Color(white: 0.2)
+        let font = Font.system(size: 11).monospacedDigit()
+
+        // Axis lines (no grid)
+        var axisLine = Path()
+        axisLine.move(to: CGPoint(x: plot.maxX, y: plot.minY)); axisLine.addLine(to: CGPoint(x: plot.maxX, y: plot.maxY))
+        axisLine.addLine(to: CGPoint(x: plot.minX, y: plot.maxY))
+        ctx.stroke(axisLine, with: .color(Color(white: 0.85)), lineWidth: 1)
+
+        // Price axis labels
+        let lv = f.label(fromV: f.lo), hv = f.label(fromV: f.hi)
+        let step = niceStep(abs(hv - lv) / 9)
+        var p = (min(lv, hv) / step).rounded(.up) * step
+        var lastY = CGFloat.infinity
+        while p < max(lv, hv) {
+            let u: Double = options.percent ? (options.log ? log(max(p / 100 + 1, 1e-9)) : p)
+                                            : (options.log ? log(max(p, 1e-9)) : p)
+            let y = f.yV(u)
+            // No labels in the volume strip at the bottom, and no negative prices.
+            if abs(y - lastY) > 16, y > plot.minY + 6, y < plot.maxY - plot.height * 0.18, options.percent || p >= 0 {
+                ctx.draw(Text(options.percent ? pct(p) : fmt(p)).font(font).foregroundColor(textColor),
+                         at: CGPoint(x: plot.maxX + 6, y: y), anchor: .leading)
+                lastY = y
+            }
+            p += step
+        }
+
+        drawTimeAxis(ctx, f, plot, textColor)
+
+        var clip = ctx
+        clip.clip(to: Path(plot))
+
+        // Volume (bottom 18% of plot)
+        var maxVol = 0.0
+        for i in f.start..<f.end { maxVol = max(maxVol, bars[i].volume) }
+        let bodyW = max(f.perBar * 0.7, 1)
+        if maxVol > 0 {
+            var upV = Path(), dnV = Path()
+            let vh = plot.height * 0.18
+            for i in f.start..<f.end {
+                let b = bars[i]
+                let h = CGFloat(b.volume / maxVol) * vh
+                let r = CGRect(x: f.x(i) - bodyW / 2, y: plot.maxY - h, width: bodyW, height: h)
+                if b.close >= b.open { upV.addRect(r) } else { dnV.addRect(r) }
+            }
+            clip.fill(upV, with: .color(upColor.opacity(0.5)))
+            clip.fill(dnV, with: .color(downColor.opacity(0.5)))
+        }
+
+        // Candles: hollow white up, solid black down.
+        var upBody = Path(), dnBody = Path(), wicks = Path()
+        for i in f.start..<f.end {
+            let b = bars[i]
+            let x = f.x(i)
+            let y1 = f.y(b.open), y2 = f.y(b.close)
+            let body = CGRect(x: x - bodyW / 2, y: min(y1, y2), width: bodyW, height: max(abs(y1 - y2), 1))
+            wicks.move(to: CGPoint(x: x, y: f.y(b.high))); wicks.addLine(to: CGPoint(x: x, y: f.y(b.low)))
+            if b.close >= b.open { upBody.addRect(body) } else { dnBody.addRect(body) }
+        }
+        clip.stroke(wicks, with: .color(ink), lineWidth: 1)
+        clip.fill(upBody, with: .color(paper))
+        clip.stroke(upBody, with: .color(ink), lineWidth: 1)
+        clip.fill(dnBody, with: .color(ink))
+
+        for (k, ma) in averages.enumerated() where k < maLines.count && maLines[k].count == bars.count {
+            strokeLine(clip, maLines[k], f, color: Color(hex: ma.colorHex), width: 1.2, base: nil)
+        }
+        for (k, c) in compares.enumerated() where k < compareLines.count && compareLines[k].count == bars.count {
+            let line = compareLines[k]
+            let cb = (f.start..<f.end).first { !line[$0].isNaN }.map { line[$0] }
+            strokeLine(clip, line, f, color: Color(hex: c.colorHex), width: 2, base: options.percent ? cb : nil)
+        }
+
+        drawEvents(clip, f, plot)
+        drawDrawings(clip, f, plot)
+
+        // Last price tag
+        if let last = bars.last {
+            let y = f.y(last.close)
+            var dash = Path(); dash.move(to: CGPoint(x: plot.minX, y: y)); dash.addLine(to: CGPoint(x: plot.maxX, y: y))
+            clip.stroke(dash, with: .color(ink.opacity(0.6)), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+            if y > plot.minY && y < plot.maxY {
+                tag(ctx, options.percent ? pct(f.label(fromV: f.v(last.close))) : fmt(last.close), y: y, x: plot.maxX, color: ink)
+            }
+        }
+        for (k, c) in compares.enumerated() where k < compareLines.count {
+            let line = compareLines[k]
+            guard let lastV = line.last(where: { !$0.isNaN }) else { continue }
+            let cb = (f.start..<f.end).first { $0 < line.count && !line[$0].isNaN }.map { line[$0] }
+            let y = f.y(lastV, base: options.percent ? cb : nil)
+            guard y > plot.minY && y < plot.maxY else { continue }
+            tag(ctx, options.percent ? pct(f.label(fromV: f.v(lastV, base: cb))) : fmt(lastV), y: y, x: plot.maxX,
+                color: Color(hex: c.colorHex))
+        }
+
+        // Crosshair with price and date tags
+        if let h = hover, plot.contains(h) {
+            var cross = Path()
+            cross.move(to: CGPoint(x: plot.minX, y: h.y)); cross.addLine(to: CGPoint(x: plot.maxX, y: h.y))
+            let i = min(max(f.index(atX: h.x), 0), bars.count - 1)
+            let x = f.x(i)
+            cross.move(to: CGPoint(x: x, y: plot.minY)); cross.addLine(to: CGPoint(x: x, y: plot.maxY))
+            ctx.stroke(cross, with: .color(textColor.opacity(0.5)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+            let pv = f.price(atY: h.y)
+            tag(ctx, options.percent ? pct(f.label(fromV: f.v(pv))) : fmt(pv), y: h.y, x: plot.maxX, color: Color(white: 0.3))
+            let dl = dateLabel(bars[i].time)
+            let w = CGFloat(dl.count) * 7 + 14
+            ctx.fill(Path(CGRect(x: x - w / 2, y: plot.maxY + 2, width: w, height: 20)), with: .color(Color(white: 0.3)))
+            ctx.draw(Text(dl).font(font).foregroundColor(.white), at: CGPoint(x: x, y: plot.maxY + 12))
+        }
+    }
+
+    private func strokeLine(_ ctx: GraphicsContext, _ line: [Double], _ f: Frame, color: Color, width: CGFloat, base: Double?) {
+        var path = Path(); var started = false
+        for i in max(f.start - 1, 0)..<min(f.end + 1, line.count) where !line[i].isNaN {
+            let pt = CGPoint(x: f.x(i), y: f.y(line[i], base: base))
+            if started { path.addLine(to: pt) } else { path.move(to: pt); started = true }
+        }
+        ctx.stroke(path, with: .color(color), lineWidth: width)
+    }
+
+    /// Date labels along the bottom, years, months, days or times depending on zoom.
+    private func drawTimeAxis(_ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect, _ color: Color) {
+        let cal = Calendar.current
+        // Boundary level of bar i vs bar i-1: 4 year, 3 month, 2 day, 1 hour, 0 none.
+        func level(_ i: Int) -> Int {
+            guard i > 0 else { return 4 }
+            let a = bars[i - 1].time, b = bars[i].time
+            if cal.component(.year, from: a) != cal.component(.year, from: b) { return 4 }
+            if cal.component(.month, from: a) != cal.component(.month, from: b) { return 3 }
+            if !cal.isDate(a, inSameDayAs: b) { return 2 }
+            if cal.component(.hour, from: a) != cal.component(.hour, from: b) { return 1 }
+            return 0
+        }
+        let range = f.start..<f.end
+        let levels = range.map(level)
+        let minGap: CGFloat = 60
+        var chosen = 4
+        for L in 0...4 {
+            let n = levels.filter { $0 >= L }.count
+            if n > 0, plot.width / CGFloat(n) >= minGap { chosen = L; break }
+        }
+        var lastX = -CGFloat.infinity
+        for (k, i) in range.enumerated() where levels[k] >= chosen {
+            let x = f.x(i)
+            guard x - lastX >= minGap, x > plot.minX + 16, x < plot.maxX - 16 else { continue }
+            let d = bars[i].time
+            let text: String = switch levels[k] {
+                case 4: d.formatted(.dateTime.year())
+                case 3: d.formatted(.dateTime.month(.abbreviated))
+                case 2: d.formatted(.dateTime.day())
+                default: d.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute())
+            }
+            ctx.draw(Text(text).font(.system(size: 11, weight: levels[k] >= 4 ? .semibold : .regular)).foregroundColor(color),
+                     at: CGPoint(x: x, y: plot.maxY + timeAxisHeight / 2))
+            lastX = x
+        }
+    }
+
+    private func drawEvents(_ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect) {
+        let r: CGFloat = 8
+        for (i, evs) in eventIdx where i >= f.start && i < f.end {
+            var y = plot.maxY - r - 3
+            for e in evs {
+                let center = CGPoint(x: f.x(i), y: y)
+                let box = CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r)
+                let color: Color = switch e.kind {
+                    case .dividend: toolBlue
+                    case .earnings:
+                        if let a = e.value, let est = e.estimate { a >= est ? Color(hex: "#089981") : Color(hex: "#F23645") }
+                        else { Color(hex: "#089981") }
+                }
+                ctx.fill(Path(ellipseIn: box), with: .color(paper))
+                ctx.stroke(Path(ellipseIn: box), with: .color(color), lineWidth: 1.5)
+                ctx.draw(Text(e.kind == .dividend ? "D" : "E").font(.system(size: 9, weight: .bold)).foregroundColor(color), at: center)
+                y -= 2 * r + 2
+            }
+        }
+    }
+
+    // MARK: User drawings
+
+    private func point(_ p: ChartPoint, _ f: Frame) -> CGPoint { CGPoint(x: f.x(index(of: p.time)), y: f.y(p.price)) }
+
+    private func handles(_ d: Drawing, _ f: Frame) -> [CGPoint] {
+        var pts = [point(d.a, f), point(d.b, f)]
+        if let c = d.c { pts.append(point(c, f)) }
+        return pts
+    }
+
+    private func line(_ a: CGPoint, _ b: CGPoint) -> Path { var p = Path(); p.move(to: a); p.addLine(to: b); return p }
+
+    /// The hit-testable outline of a drawing.
+    private func outline(_ d: Drawing, _ f: Frame, _ plot: CGRect) -> Path {
+        let a = point(d.a, f), b = point(d.b, f)
+        switch d.tool {
+        case .trendLine: return line(a, b)
+        case .ray:
+            let dx = b.x - a.x, dy = b.y - a.y
+            if abs(dx) < 0.001 { return line(a, CGPoint(x: a.x, y: dy >= 0 ? plot.maxY : plot.minY)) }
+            let tx = dx > 0 ? plot.maxX : plot.minX
+            return line(a, CGPoint(x: tx, y: a.y + dy * (tx - a.x) / dx))
+        case .horizontalLine: return line(CGPoint(x: plot.minX, y: a.y), CGPoint(x: plot.maxX, y: a.y))
+        case .horizontalRay: return line(a, CGPoint(x: plot.maxX, y: a.y))
+        case .verticalLine: return line(CGPoint(x: a.x, y: plot.minY), CGPoint(x: a.x, y: plot.maxY))
+        case .parallelChannel:
+            var p = line(a, b)
+            if let c = d.c {
+                let off = point(c, f).y - (a.y + (b.y - a.y) * (point(c, f).x - a.x) / max(b.x - a.x, 0.001))
+                p.addPath(line(CGPoint(x: a.x, y: a.y + off), CGPoint(x: b.x, y: b.y + off)))
+            }
+            return p
+        case .rectangle, .priceRange, .fibRetracement:
+            return Path(CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y)))
+        case .longPosition, .shortPosition:
+            let s = d.c.map { point($0, f) } ?? a
+            let top = min(b.y, s.y), bottom = max(b.y, s.y)
+            return Path(CGRect(x: a.x, y: top, width: max(b.x - a.x, 1), height: bottom - top))
+        }
+    }
+
+    private func drawDrawings(_ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect) {
+        for d in drawings { render(d, ctx, f, plot, preview: false) }
+        // Preview while placing points.
+        if let tool = activeTool, let first = pending.first, let h = hover {
+            let cur = chartPoint(h, f)
+            var d = Drawing(tool: tool, a: first, b: pending.count > 1 ? pending[1] : cur)
+            if tool == .parallelChannel && pending.count > 1 { d.c = cur }
+            if tool == .longPosition || tool == .shortPosition {
+                d.c = ChartPoint(time: d.b.time, price: d.a.price - (d.b.price - d.a.price) / 2)
+            }
+            render(d, ctx, f, plot, preview: true)
+        }
+    }
+
+    private func label(_ ctx: GraphicsContext, _ text: String, at p: CGPoint, color: Color, anchor: UnitPoint = .center) {
+        ctx.draw(Text(text).font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundColor(color), at: p, anchor: anchor)
+    }
+
+    private func render(_ d: Drawing, _ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect, preview: Bool) {
+        let c = Color(hex: d.colorHex)
+        let isSel = d.id == selected
+        let width: CGFloat = isSel ? 2.2 : 1.4
+        let style = preview ? StrokeStyle(lineWidth: 1.4, dash: [5, 3]) : StrokeStyle(lineWidth: width)
+        let a = point(d.a, f), b = point(d.b, f)
+        switch d.tool {
+        case .fibRetracement:
+            let x0 = min(a.x, b.x), x1 = plot.maxX
+            var prevY: CGFloat?
+            for (lvl, hex) in fibLevels {
+                let price = d.b.price + (d.a.price - d.b.price) * lvl
+                let y = f.y(price)
+                if let py = prevY {
+                    ctx.fill(Path(CGRect(x: x0, y: min(py, y), width: x1 - x0, height: abs(y - py))),
+                             with: .color(Color(hex: hex).opacity(0.08)))
+                }
+                ctx.stroke(line(CGPoint(x: x0, y: y), CGPoint(x: x1, y: y)), with: .color(Color(hex: hex)), style: style)
+                label(ctx, "\(String(format: "%g", lvl)) (\(fmt(price)))", at: CGPoint(x: x0 - 4, y: y), color: Color(hex: hex), anchor: .trailing)
+                prevY = y
+            }
+            ctx.stroke(line(a, b), with: .color(Color(white: 0.5)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+        case .priceRange:
+            let r = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+            let up = d.b.price >= d.a.price
+            let col = up ? toolBlue : Color(hex: "#F23645")
+            ctx.fill(Path(r), with: .color(col.opacity(0.12)))
+            ctx.stroke(line(CGPoint(x: r.midX, y: a.y), CGPoint(x: r.midX, y: b.y)), with: .color(col), style: style)
+            ctx.stroke(line(CGPoint(x: a.x, y: r.midY), CGPoint(x: b.x, y: r.midY)), with: .color(col), style: style)
+            let dp = d.b.price - d.a.price
+            let nb = Int((index(of: d.b.time) - index(of: d.a.time)).rounded())
+            let text = "\(fmt(dp)) (\(pct(dp / d.a.price * 100)))  \(nb) bars"
+            let ly = up ? r.minY - 12 : r.maxY + 12
+            let w = CGFloat(text.count) * 6.8 + 12
+            ctx.fill(Path(roundedRect: CGRect(x: r.midX - w / 2, y: ly - 10, width: w, height: 20), cornerRadius: 4), with: .color(col))
+            label(ctx, text, at: CGPoint(x: r.midX, y: ly), color: .white)
+        case .longPosition, .shortPosition:
+            let stop = d.c ?? d.a
+            let s = point(stop, f)
+            let x1 = max(b.x, a.x + 40)
+            let tgt = CGRect(x: a.x, y: min(a.y, b.y), width: x1 - a.x, height: abs(b.y - a.y))
+            let stp = CGRect(x: a.x, y: min(a.y, s.y), width: x1 - a.x, height: abs(s.y - a.y))
+            ctx.fill(Path(tgt), with: .color(Color(hex: "#089981").opacity(0.2)))
+            ctx.fill(Path(stp), with: .color(Color(hex: "#F23645").opacity(0.2)))
+            ctx.stroke(line(CGPoint(x: a.x, y: a.y), CGPoint(x: x1, y: a.y)), with: .color(Color(white: 0.4)), style: style)
+            let reward = abs(d.b.price - d.a.price), risk = abs(stop.price - d.a.price)
+            let rr = risk > 0 ? reward / risk : 0
+            label(ctx, "Target \(fmt(d.b.price)) (\(pct((d.b.price / d.a.price - 1) * 100)))",
+                  at: CGPoint(x: (a.x + x1) / 2, y: b.y + (b.y < a.y ? -10 : 10)), color: Color(hex: "#089981"))
+            label(ctx, "Stop \(fmt(stop.price)) (\(pct((stop.price / d.a.price - 1) * 100)))",
+                  at: CGPoint(x: (a.x + x1) / 2, y: s.y + (s.y > a.y ? 10 : -10)), color: Color(hex: "#F23645"))
+            label(ctx, "\(d.tool == .longPosition ? "Long" : "Short")  R:R \(String(format: "%.2f", rr))",
+                  at: CGPoint(x: (a.x + x1) / 2, y: a.y - 9), color: Color(white: 0.25))
+        case .rectangle:
+            let p = outline(d, f, plot)
+            ctx.fill(p, with: .color(c.opacity(0.12)))
+            ctx.stroke(p, with: .color(c), style: style)
+        case .parallelChannel:
+            let p = outline(d, f, plot)
+            if let cc = d.c {
+                let cp = point(cc, f)
+                let off = cp.y - (a.y + (b.y - a.y) * (cp.x - a.x) / max(b.x - a.x, 0.001))
+                var fill = Path()
+                fill.move(to: a); fill.addLine(to: b)
+                fill.addLine(to: CGPoint(x: b.x, y: b.y + off)); fill.addLine(to: CGPoint(x: a.x, y: a.y + off)); fill.closeSubpath()
+                ctx.fill(fill, with: .color(c.opacity(0.1)))
+                ctx.stroke(line(CGPoint(x: a.x, y: a.y + off / 2), CGPoint(x: b.x, y: b.y + off / 2)),
+                           with: .color(c.opacity(0.6)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            }
+            ctx.stroke(p, with: .color(c), style: style)
+        case .horizontalRay, .horizontalLine:
+            ctx.stroke(outline(d, f, plot), with: .color(c), style: style)
+            label(ctx, fmt(d.a.price), at: CGPoint(x: plot.maxX - 4, y: a.y - 9), color: c, anchor: .trailing)
+        default:
+            ctx.stroke(outline(d, f, plot), with: .color(c), style: style)
+        }
+        if isSel {
+            for q in handles(d, f) {
+                let r = CGRect(x: q.x - 4.5, y: q.y - 4.5, width: 9, height: 9)
+                ctx.fill(Path(ellipseIn: r), with: .color(paper))
+                ctx.stroke(Path(ellipseIn: r), with: .color(toolBlue), lineWidth: 1.5)
+            }
+        }
+    }
+
+    private func hitTest(_ d: Drawing, _ pt: CGPoint, _ f: Frame) -> Bool {
+        let p = outline(d, f, f.plot)
+        let filled: Set<DrawingTool> = [.rectangle, .priceRange, .longPosition, .shortPosition, .fibRetracement]
+        return p.strokedPath(StrokeStyle(lineWidth: 10)).contains(pt) || (filled.contains(d.tool) && p.contains(pt))
+    }
+
+    // MARK: Legend
+
+    @ViewBuilder private func legend(plot: CGRect) -> some View {
+        if let f = frame(plot), !bars.isEmpty {
+            let i: Int = {
+                if let h = hover, plot.contains(h) { return min(max(f.index(atX: h.x), 0), bars.count - 1) }
+                return bars.count - 1
+            }()
+            let b = bars[i]
+            let vc = b.close >= b.open ? upColor : downColor
+            let chg = i > 0 ? b.close - bars[i - 1].close : 0
+            let chgPct = i > 0 && bars[i - 1].close != 0 ? chg / bars[i - 1].close * 100 : 0
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text("O").foregroundStyle(.secondary) + Text(fmt(b.open))
+                    Text("H").foregroundStyle(.secondary) + Text(fmt(b.high))
+                    Text("L").foregroundStyle(.secondary) + Text(fmt(b.low))
+                    Text("C").foregroundStyle(.secondary) + Text(fmt(b.close))
+                    Text(String(format: "%+.2f (%+.2f%%)", chg, chgPct)).foregroundColor(chg >= 0 ? upColor : downColor)
+                }
+                if !averages.isEmpty {
+                    HStack(spacing: 6) {
+                        Text("3 EMAs & MAs").foregroundStyle(.secondary)
+                        ForEach(Array(averages.enumerated()), id: \.element.id) { k, ma in
+                            let v = k < maLines.count && i < maLines[k].count ? maLines[k][i] : .nan
+                            Text(v.isNaN ? "–" : fmt(v)).foregroundColor(Color(hex: ma.colorHex))
+                                .help("\(ma.kind.rawValue) \(ma.length)")
+                        }
+                    }
+                }
+                if b.volume > 0 { Text("Vol ").foregroundStyle(.secondary) + Text(compact(b.volume)).foregroundColor(vc) }
+                ForEach(Array(compares.enumerated()), id: \.element.symbol) { k, c in
+                    let line = k < compareLines.count ? compareLines[k] : []
+                    let v = i < line.count ? line[i] : .nan
+                    let cb = (f.start..<f.end).first { $0 < line.count && !line[$0].isNaN }.map { line[$0] }
+                    HStack(spacing: 4) {
+                        Circle().fill(Color(hex: c.colorHex)).frame(width: 8, height: 8)
+                        Text(SymbolMap.display(c.symbol)).fontWeight(.medium)
+                        Text(v.isNaN ? "–" : (options.percent ? pct(f.label(fromV: f.v(v, base: cb))) : fmt(v)))
+                            .foregroundColor(Color(hex: c.colorHex))
+                    }
+                }
+                ForEach(Array((eventIdx[i] ?? []).enumerated()), id: \.offset) { _, e in
+                    switch e.kind {
+                    case .dividend:
+                        Text("Dividend \(e.time.formatted(date: .abbreviated, time: .omitted))  \(e.value.map { String(format: "%.4g", $0) } ?? "")")
+                    case .earnings:
+                        Text("Earnings report \(e.time.formatted(date: .abbreviated, time: .omitted))")
+                    }
+                }
+            }
+            .font(.system(size: 12).monospacedDigit())
+            .foregroundColor(.black)
+            .allowsHitTesting(false)
+        }
+    }
+
+    private func dateLabel(_ d: Date) -> String {
+        interval.isIntraday
+            ? d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour(.twoDigits(amPM: .omitted)).minute())
+            : d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year(.twoDigits))
+    }
+}
+
+func niceStep(_ raw: Double) -> Double {
+    guard raw > 0, raw.isFinite else { return 1 }
+    let mag = pow(10, floor(log10(raw)))
+    let n = raw / mag
+    return (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * mag
+}
+
+func fmt(_ v: Double) -> String {
+    v.formatted(.number.precision(.fractionLength(abs(v) >= 1 || v == 0 ? 2 : 4)))
+}
+
+func pct(_ v: Double) -> String { String(format: "%+.2f%%", v) }
+
+func compact(_ v: Double) -> String {
+    switch v {
+    case 1e9...: return String(format: "%.2fB", v / 1e9)
+    case 1e6...: return String(format: "%.2fM", v / 1e6)
+    case 1e3...: return String(format: "%.1fK", v / 1e3)
+    default: return String(format: "%.0f", v)
+    }
+}
+
+/// The Command Line Tools toolchain on this Mac lacks the SwiftUI @State macro plugin; this alias avoids it.
+typealias StateVar<Value> = SwiftUI.State<Value>

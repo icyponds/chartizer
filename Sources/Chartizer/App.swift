@@ -1,0 +1,527 @@
+import SwiftUI
+import AppKit
+
+@main
+struct ChartizerApp: App {
+    @StateVar private var store = Store()
+
+    init() {
+        // Running as a bare SwiftPM binary: make sure we show up as a normal app with a Dock icon.
+        NSApplication.shared.setActivationPolicy(.regular)
+    }
+
+    var body: some Scene {
+        WindowGroup("Chartizer") {
+            ContentView()
+                .environment(store)
+                .frame(minWidth: 900, minHeight: 560)
+                .onAppear { NSApp.activate(ignoringOtherApps: true) }
+        }
+        .windowToolbarStyle(.unifiedCompact)
+        .commands {
+            CommandGroup(after: .toolbar) {
+                Button("Symbol Search…") { store.searchForCompare = false; store.showSearch = true }
+                    .keyboardShortcut("k")
+                Button("Compare Symbol…") { store.searchForCompare = true; store.showSearch = true }
+                    .keyboardShortcut("k", modifiers: [.command, .shift])
+            }
+        }
+        Settings {
+            SettingsView().environment(store)
+        }
+    }
+}
+
+struct ContentView: View {
+    @Environment(Store.self) private var store
+    @StateVar private var keyMonitor: Any?
+
+    var body: some View {
+        @Bindable var store = store
+        HStack(spacing: 0) {
+            ToolRail().zIndex(2)
+            Divider()
+            HSplitView {
+                DetailView()
+                    .frame(minWidth: 500)
+                WatchlistView()
+                    .frame(minWidth: 220, idealWidth: 280, maxWidth: 420)
+            }
+        }
+        .sheet(isPresented: $store.showSearch) { SearchPanel().environment(store) }
+        .onAppear(perform: installTypeToSearch)
+    }
+
+    /// Type anywhere (outside a text field) to open symbol search with that first character.
+    private func installTypeToSearch() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            if store.showSearch { return e }
+            if NSApp.keyWindow?.firstResponder is NSTextView { return e }
+            let mods = e.modifierFlags.intersection([.command, .control, .option])
+            guard mods.isEmpty, let ch = e.charactersIgnoringModifiers, ch.count == 1,
+                  let scalar = ch.unicodeScalars.first,
+                  CharacterSet.alphanumerics.contains(scalar) else { return e }
+            store.searchText = ch.uppercased()
+            store.searchForCompare = false
+            store.showSearch = true
+            return nil
+        }
+    }
+}
+
+// MARK: - Left drawing toolbar (the default favorites, plus extras)
+
+struct ToolRail: View {
+    @Environment(Store.self) private var store
+    @StateVar private var hoveredTool: String?
+
+    var body: some View {
+        @Bindable var store = store
+        VStack(spacing: 6) {
+            toolButton(nil, icon: "cursorarrow", help: "Cursor")
+            Divider().frame(width: 24)
+            ForEach(DrawingTool.favorites) { t in toolButton(t, icon: t.icon, help: t.rawValue) }
+            Menu {
+                ForEach(DrawingTool.allCases.filter { !DrawingTool.favorites.contains($0) }) { t in
+                    Button(t.rawValue) { store.activeTool = t }
+                }
+            } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 28).help("More drawing tools")
+            Divider().frame(width: 24)
+            Button { store.locked.toggle() } label: {
+                Image(systemName: store.locked ? "lock.fill" : "lock.open").frame(width: 28, height: 28)
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(store.locked ? Color.accentColor : .primary)
+            .help(store.locked ? "Unlock chart (allow moving, zooming and drawing)" : "Lock chart in place")
+            Button {
+                if let s = store.selectedSymbol { store.drawings[s] = [] }
+            } label: { Image(systemName: "trash").frame(width: 28, height: 28) }
+                .buttonStyle(.borderless).help("Remove all drawings on this symbol")
+            Spacer()
+        }
+        .padding(.vertical, 8)
+        .frame(width: 44)
+    }
+
+    private func toolButton(_ t: DrawingTool?, icon: String, help: String) -> some View {
+        Button { store.activeTool = t } label: {
+            Image(systemName: icon).frame(width: 28, height: 28)
+                .background(store.activeTool == t ? Color.accentColor.opacity(0.18) : .clear,
+                            in: RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.borderless)
+        .help(help)
+        .onHover { hoveredTool = $0 ? help : (hoveredTool == help ? nil : hoveredTool) }
+        .overlay(alignment: .leading) {
+            if hoveredTool == help {
+                Text(help).font(.caption).padding(.horizontal, 6).padding(.vertical, 3)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
+                    .fixedSize().offset(x: 34).allowsHitTesting(false)
+            }
+        }
+        .zIndex(hoveredTool == help ? 1 : 0)
+    }
+}
+
+// MARK: - Watchlist (right side)
+
+struct WatchlistView: View {
+    @Environment(Store.self) private var store
+    @StateVar private var newListName = ""
+    @StateVar private var showNewList = false
+    @StateVar private var sectionEdit: SectionEdit?
+
+    struct SectionEdit: Identifiable {
+        var id: String { (old ?? "") + "|new" }
+        let old: String?   // nil = new section
+    }
+
+    var body: some View {
+        @Bindable var store = store
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Menu {
+                    ForEach(store.watchlists) { w in
+                        Button { store.selectedListID = w.id } label: {
+                            if w.id == store.currentList?.id { Label(w.name, systemImage: "checkmark") } else { Text(w.name) }
+                        }
+                    }
+                    Divider()
+                    Button("New section…") { sectionEdit = SectionEdit(old: nil) }
+                    Divider()
+                    Button("New watchlist…") { showNewList = true }
+                    Button("Delete this watchlist", role: .destructive) { store.deleteCurrentList() }
+                        .disabled(store.watchlists.count < 2)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Lists and sections")
+                Text(store.currentList?.name ?? "Watchlist").font(.headline).lineLimit(1)
+                Spacer()
+                Button { store.searchForCompare = false; store.searchText = ""; store.showSearch = true } label: {
+                    Image(systemName: "plus")
+                }.buttonStyle(.borderless).help("Add symbol")
+            }
+            .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 4)
+            // One click between lists: a horizontally scrolling strip of list names, the current one highlighted.
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(store.watchlists) { w in
+                            let on = w.id == store.currentList?.id
+                            Button { store.selectedListID = w.id } label: {
+                                Text(w.name).font(.system(size: 12, weight: on ? .semibold : .regular)).lineLimit(1)
+                                    .padding(.horizontal, 10).padding(.vertical, 4)
+                                    .background(Capsule().fill(on ? Color.primary : Color.secondary.opacity(0.12)))
+                                    .foregroundStyle(on ? Color(nsColor: .windowBackgroundColor) : Color.primary)
+                            }
+                            .buttonStyle(.plain).id(w.id)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                }
+                .onChange(of: store.selectedListID) { _, id in
+                    if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+                }
+            }
+            .padding(.bottom, 8)
+            HStack {
+                Text("Symbol"); Spacer(); Text("Last").frame(width: 80, alignment: .trailing)
+                Text("Chg%").frame(width: 62, alignment: .trailing)
+            }
+            .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.bottom, 4)
+            Divider()
+            List(selection: Binding(get: { store.selectedSymbol }, set: { s in
+                if let s, !s.hasPrefix("###") { store.selectedSymbol = s }
+            })) {
+                ForEach(store.currentList?.symbols ?? [], id: \.self) { sym in
+                    if sym.hasPrefix("###") {
+                        Text(sym.dropFirst(3).uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            .padding(.top, 6)
+                            .selectionDisabled()
+                            .contextMenu {
+                                let name = String(sym.dropFirst(3))
+                                Button("Rename section…") { sectionEdit = SectionEdit(old: name) }
+                                Button("New section…") { sectionEdit = SectionEdit(old: nil) }
+                                Divider()
+                                Button("Remove section header (keep tickers)") { store.editCurrentList { $0.removeSection(name) } }
+                                Button("Delete section and its tickers", role: .destructive) {
+                                    store.editCurrentList { $0.deleteSectionAndTickers(name) }
+                                }
+                            }
+                    } else {
+                        WatchRow(symbol: sym, quote: store.quotes[sym]).tag(sym)
+                            .contextMenu {
+                                Button("Compare with current chart") { store.addCompare(sym) }
+                                let sections = store.currentList?.sections ?? []
+                                if !sections.isEmpty {
+                                    Menu("Move to section") {
+                                        ForEach(sections, id: \.self) { sec in
+                                            Button(sec.capitalized) { store.editCurrentList { $0.move(sym, toSection: sec) } }
+                                                .disabled(store.currentList?.section(of: sym) == sec)
+                                        }
+                                        Divider()
+                                        Button("End of list") { store.editCurrentList { $0.move(sym, toSection: nil) } }
+                                    }
+                                }
+                                Button("Remove \(SymbolMap.display(sym))") { store.removeSymbol(sym) }
+                            }
+                    }
+                }
+                .onMove { store.moveSymbols(from: $0, to: $1) }
+            }
+            .listStyle(.plain)
+            .onDeleteCommand { if let s = store.selectedSymbol { store.removeSymbol(s) } }
+        }
+        .sheet(item: $sectionEdit) { e in
+            SectionNameSheet(title: e.old == nil ? "New section" : "Rename section", name: e.old?.capitalized ?? "") { n in
+                if let old = e.old { store.editCurrentList { $0.renameSection(old, to: n) } }
+                else { store.editCurrentList { $0.addSection(n) } }
+            }
+        }
+        .alert("New watchlist", isPresented: $showNewList) {
+            TextField("Name", text: $newListName)
+            Button("Create") { store.addList(newListName); newListName = "" }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
+struct WatchRow: View {
+    let symbol: String
+    let quote: Quote?
+
+    var body: some View {
+        HStack {
+            Text(SymbolMap.display(symbol)).fontWeight(.medium).lineLimit(1)
+            Spacer()
+            if let q = quote {
+                Text(fmt(q.price)).monospacedDigit().frame(width: 80, alignment: .trailing)
+                Text(String(format: "%+.2f%%", q.changePercent)).monospacedDigit().frame(width: 62, alignment: .trailing)
+                    .foregroundStyle(q.change >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
+            } else {
+                Text("–").foregroundStyle(.secondary)
+            }
+        }
+        .font(.system(size: 12))
+    }
+}
+
+// MARK: - Search (type anywhere)
+
+struct SearchPanel: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @StateVar private var hits: [SearchHit] = []
+    @StateVar private var pick = 0
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        @Bindable var store = store
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(store.searchForCompare ? "Compare symbol" : "Symbol search").font(.headline)
+                Spacer()
+                Toggle("Compare", isOn: $store.searchForCompare).toggleStyle(.checkbox)
+            }
+            TextField("Ticker, name, or a formula like AAPL/COST or (NVDA+AMD)/2", text: $store.searchText)
+                .textFieldStyle(.roundedBorder).font(.title3)
+                .focused($focused)
+                .onSubmit { choose(hits.indices.contains(pick) && Expr.parse(store.searchText) == nil ? hits[pick].symbol : store.searchText) }
+                .onKeyPress(.downArrow) { pick = min(pick + 1, max(hits.count - 1, 0)); return .handled }
+                .onKeyPress(.upArrow) { pick = max(pick - 1, 0); return .handled }
+            if Expr.parse(store.searchText) != nil {
+                Text("Formula: press Return to chart it. Any tickers with + − × ÷ and parentheses work.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            List(Array(hits.enumerated()), id: \.element.id) { k, h in
+                HStack {
+                    Text(SymbolMap.display(h.symbol)).fontWeight(.semibold).frame(width: 110, alignment: .leading)
+                    Text(h.name).lineLimit(1)
+                    Spacer()
+                    Text(h.exchange).foregroundStyle(.secondary).font(.caption)
+                }
+                .contentShape(Rectangle())
+                .listRowBackground(k == pick ? Color.accentColor.opacity(0.15) : Color.clear)
+                .onTapGesture { choose(h.symbol) }
+            }
+            .listStyle(.plain)
+            .frame(height: 300)
+            HStack {
+                Text("Return: open · ⌘K: search · ⇧⌘K: compare").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                AddToWatchlistMenu(symbol: { currentChoice }, onDone: { dismiss() }).environment(store)
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(16)
+        .frame(width: 560)
+        .onAppear { focused = true }
+        .task(id: store.searchText) {
+            try? await Task.sleep(for: .milliseconds(150))
+            let q = store.searchText
+            let r = await searchSymbols(q)
+            if q == store.searchText { hits = r; pick = 0 }
+        }
+    }
+
+    private var currentChoice: String {
+        hits.indices.contains(pick) && Expr.parse(store.searchText) == nil ? hits[pick].symbol : store.searchText
+    }
+
+    private func choose(_ raw: String) {
+        let s = raw.trimmingCharacters(in: .whitespaces).uppercased()
+        guard !s.isEmpty else { return }
+        if store.searchForCompare { store.addCompare(s) } else { store.selectedSymbol = s.replacingOccurrences(of: " ", with: "") }
+        store.searchText = ""
+        dismiss()
+    }
+}
+
+// MARK: - Chart + toolbar
+
+struct DetailView: View {
+    @Environment(Store.self) private var store
+    @StateVar private var showIndicators = false
+    @StateVar private var showFinancials = false
+
+    var body: some View {
+        @Bindable var store = store
+        VStack(spacing: 0) {
+            topBar
+            Divider()
+            Group {
+                if store.bars.isEmpty {
+                    if let e = store.error { ContentUnavailableView("Couldn't load data", systemImage: "wifi.exclamationmark", description: Text(e)) }
+                    else if store.loading { ProgressView() }
+                    else { ContentUnavailableView("Type a symbol to start", systemImage: "chart.xyaxis.line") }
+                } else {
+                    ChartView(
+                        bars: store.bars, interval: store.interval, averages: store.movingAverages, events: store.events,
+                        compares: store.compareSymbols.enumerated().map { k, s in
+                            CompareSeries(symbol: s, bars: store.compareBars[s] ?? [], colorHex: compareColors[k % compareColors.count])
+                        },
+                        options: ChartOptions(log: store.logScale, inverted: store.inverted, percent: store.percentScale,
+                                              locked: store.locked, autoScale: store.autoScale),
+                        drawings: store.drawings[store.selectedSymbol ?? ""] ?? [],
+                        activeTool: store.activeTool,
+                        onAddDrawing: store.addDrawing,
+                        onUpdateDrawing: store.updateDrawing,
+                        onDeleteDrawing: store.removeDrawing,
+                        onToolFinished: { store.activeTool = nil },
+                        onSetAutoScale: { store.autoScale = $0 })
+                    .id("\(store.barsSymbol ?? "")-\(store.interval.rawValue)")
+                }
+            }
+            Divider()
+            bottomBar
+        }
+        .navigationTitle(SymbolMap.display(store.selectedSymbol ?? "Chartizer"))
+    }
+
+    private var topBar: some View {
+        @Bindable var store = store
+        return HStack(spacing: 10) {
+            Button { store.searchForCompare = false; store.showSearch = true } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "magnifyingglass")
+                    Text(SymbolMap.display(store.selectedSymbol ?? "Search")).fontWeight(.semibold)
+                }
+            }.buttonStyle(.bordered).help("Symbol search (or just start typing)")
+            Button { store.searchForCompare = true; store.searchText = ""; store.showSearch = true } label: {
+                Image(systemName: "plus.circle")
+            }.buttonStyle(.borderless).help("Compare or add symbol")
+
+            Divider().frame(height: 18)
+            ForEach(Interval.favorites) { iv in
+                Button(iv.rawValue) { store.interval = iv }
+                    .buttonStyle(.borderless)
+                    .fontWeight(store.interval == iv ? .bold : .regular)
+                    .foregroundStyle(store.interval == iv ? Color.accentColor : .primary)
+            }
+            Menu {
+                ForEach(Interval.allCases) { iv in Button(iv.rawValue) { store.interval = iv } }
+            } label: { Image(systemName: "chevron.down") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("All timeframes")
+
+            Divider().frame(height: 18)
+            Button { showIndicators.toggle() } label: { Label("Indicators", systemImage: "function") }
+                .buttonStyle(.borderless)
+                .popover(isPresented: $showIndicators) { IndicatorEditor().environment(store).padding() }
+            Button { showFinancials = true } label: { Label("Financials", systemImage: "chart.bar.doc.horizontal") }
+                .buttonStyle(.borderless)
+                .keyboardShortcut("e", modifiers: [.command])
+                .help("Earnings, revenue, P/E (⌘E)")
+                .disabled(store.selectedSymbol.map { Expr.parse($0) != nil || SymbolMap.cryptoProduct($0) != nil } ?? true)
+                .sheet(isPresented: $showFinancials) {
+                    if let s = store.selectedSymbol { FinancialsView(symbol: s) }
+                }
+
+            if !store.compareSymbols.isEmpty {
+                Divider().frame(height: 18)
+                ForEach(store.compareSymbols, id: \.self) { s in
+                    HStack(spacing: 3) {
+                        Text(SymbolMap.display(s)).font(.caption)
+                        Button { store.compareSymbols.removeAll { $0 == s } } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.borderless).font(.caption)
+                    }
+                }
+            }
+            Spacer()
+            if let s = store.selectedSymbol, let q = store.quotes[s] {
+                Text(fmt(q.price)).monospacedDigit().fontWeight(.semibold)
+                Text(String(format: "%+.2f (%+.2f%%)", q.change, q.changePercent)).monospacedDigit()
+                    .foregroundStyle(q.change >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
+            }
+            Button { Task { await store.reloadAll() } } label: { Image(systemName: "arrow.clockwise") }
+                .buttonStyle(.borderless).help("Reload")
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+    }
+
+    /// Bottom-right scale buttons, "%  log  auto".
+    private var bottomBar: some View {
+        @Bindable var store = store
+        return HStack(spacing: 12) {
+            if let t = store.lastUpdate {
+                Text("Updated \(t.formatted(date: .omitted, time: .standard))").font(.caption).foregroundStyle(.secondary)
+            }
+            if let e = store.error, !store.bars.isEmpty {
+                Text(e).font(.caption).foregroundStyle(.red).lineLimit(1)
+            }
+            Spacer()
+            Toggle("%", isOn: $store.percentScale).help("Percentage price scale (great for comparing)")
+            Toggle("log", isOn: $store.logScale).help("Logarithmic price scale")
+            Toggle("invert", isOn: $store.inverted).help("Invert the chart")
+            Toggle("auto", isOn: $store.autoScale)
+                .help("Auto-fit the price scale to the visible bars. Dragging the chart up/down or the price axis turns it off.")
+        }
+        .toggleStyle(.button)
+        .controlSize(.small)
+        .padding(.horizontal, 10).padding(.vertical, 4)
+    }
+}
+
+struct IndicatorEditor: View {
+    @Environment(Store.self) private var store
+    private let palette = ["#2962FF", "#FF9800", "#E91E63", "#00BCD4", "#9C27B0", "#4CAF50", "#FFEB3B"]
+
+    var body: some View {
+        @Bindable var store = store
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Moving averages").font(.headline)
+            ForEach($store.movingAverages) { $ma in
+                HStack {
+                    Picker("", selection: $ma.kind) {
+                        ForEach(MovingAverage.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.labelsHidden().frame(width: 70)
+                    TextField("Length", value: $ma.length, format: .number).frame(width: 50)
+                    ColorPicker("", selection: Binding(
+                        get: { Color(hex: ma.colorHex) },
+                        set: { ma.colorHex = $0.hexString })).labelsHidden()
+                    Button(role: .destructive) { store.movingAverages.removeAll { $0.id == ma.id } } label: {
+                        Image(systemName: "minus.circle")
+                    }.buttonStyle(.borderless)
+                }
+            }
+            Button("Add moving average") {
+                let color = palette[store.movingAverages.count % palette.count]
+                store.movingAverages.append(MovingAverage(kind: .sma, length: 100, colorHex: color))
+            }
+        }
+        .frame(width: 280)
+    }
+}
+
+extension Color {
+    var hexString: String {
+        let c = NSColor(self).usingColorSpace(.sRGB) ?? .gray
+        return String(format: "#%02X%02X%02X", Int(c.redComponent * 255), Int(c.greenComponent * 255), Int(c.blueComponent * 255))
+    }
+}
+
+struct SettingsView: View {
+    @Environment(Store.self) private var store
+    @StateVar private var token = ""
+    @AppStorage("secContact") private var secContact = ""
+
+    var body: some View {
+        @Bindable var store = store
+        Form {
+            Picker("Stock data", selection: $store.provider) {
+                ForEach(ProviderKind.allCases) { Text($0.rawValue).tag($0) }
+            }
+            SecureField("Tradier API token", text: $token)
+                .onSubmit { store.tradierToken = token }
+            Button("Save token") { store.tradierToken = token }
+            TextField("Email for SEC (earnings dates)", text: $secContact)
+            Text("Stocks: Yahoo is free and usually within a few seconds of live. Crypto always comes from Coinbase's free live feed. Earnings dates come from SEC filings; SEC requires a contact email, which is sent only to SEC. Economic series come from FRED, DVOL from Deribit. The token is stored in your Mac's Keychain.")
+                .font(.caption).foregroundStyle(.secondary).frame(width: 380, alignment: .leading)
+        }
+        .padding()
+        .frame(width: 440)
+        .onAppear { token = store.tradierToken }
+    }
+}

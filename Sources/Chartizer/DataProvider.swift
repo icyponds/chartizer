@@ -1,0 +1,487 @@
+import Foundation
+
+protocol DataProvider: Sendable {
+    func bars(symbol: String, interval: Interval) async throws -> [Bar]
+    func quotes(symbols: [String]) async throws -> [String: Quote]
+    func events(symbol: String) async throws -> [ChartEvent]
+}
+
+extension DataProvider {
+    func events(symbol: String) async throws -> [ChartEvent] { [] }
+}
+
+enum DataError: LocalizedError {
+    case badResponse(String)
+    var errorDescription: String? {
+        switch self { case .badResponse(let s): return s }
+    }
+}
+
+private let session: URLSession = {
+    let c = URLSessionConfiguration.ephemeral   // no disk cache
+    c.timeoutIntervalForRequest = 15
+    c.httpMaximumConnectionsPerHost = 6
+    c.urlCache = nil
+    return URLSession(configuration: c)
+}()
+
+private func getJSON(_ url: URL, headers: [String: String] = [:]) async throws -> [String: Any] {
+    var req = URLRequest(url: url)
+    for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+    let (data, resp) = try await session.data(for: req)
+    if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
+        throw DataError.badResponse("HTTP \(http.statusCode) from \(url.host ?? "")")
+    }
+    guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        throw DataError.badResponse("Unexpected response")
+    }
+    return obj
+}
+
+private func num(_ any: Any?) -> Double? {
+    if let d = any as? Double { return d }
+    if let n = any as? NSNumber { return n.doubleValue }
+    if let s = any as? String { return Double(s) }
+    return nil
+}
+
+/// Tradier returns a single object instead of a one-element array; normalise.
+private func list(_ any: Any?) -> [[String: Any]] {
+    if let a = any as? [[String: Any]] { return a }
+    if let o = any as? [String: Any] { return [o] }
+    return []
+}
+
+// MARK: - Yahoo Finance (same feed openbb-yfinance uses). Free, unofficial, usually near real-time for US stocks.
+
+struct YahooProvider: DataProvider {
+    private let headers = ["User-Agent": "Mozilla/5.0 (Macintosh)"]
+
+    private func chart(_ symbol: String, range: String, interval: String, events: String? = nil) async throws -> [String: Any] {
+        var c = URLComponents(string: "https://query1.finance.yahoo.com/v8/finance/chart/")!
+        c.path += SymbolMap.yahoo(symbol)
+        // Yahoo silently downsamples range=max (e.g. 1wk comes back as ~3-month bars), so full history is
+        // requested with explicit period1/period2 instead, which returns the interval actually asked for.
+        if range == "max" {
+            c.queryItems = [.init(name: "period1", value: "-2208988800"),
+                            .init(name: "period2", value: String(Int(Date().timeIntervalSince1970) + 86400))]
+        } else {
+            c.queryItems = [.init(name: "range", value: range)]
+        }
+        c.queryItems! += [.init(name: "interval", value: interval), .init(name: "includePrePost", value: "false")]
+        if let events { c.queryItems!.append(.init(name: "events", value: events)) }
+        let obj = try await getJSON(c.url!, headers: headers)
+        guard let chart = obj["chart"] as? [String: Any],
+              let result = (chart["result"] as? [[String: Any]])?.first else {
+            let msg = ((obj["chart"] as? [String: Any])?["error"] as? [String: Any])?["description"] as? String
+            throw DataError.badResponse(msg ?? "No data for \(symbol)")
+        }
+        return result
+    }
+
+    func bars(symbol: String, interval: Interval) async throws -> [Bar] {
+        let range: String, iv: String
+        switch interval.minutes.map({ _ in interval.base(from: [1, 5, 15, 30, 60]) }) {
+        case 1: (range, iv) = ("7d", "1m")
+        case 5: (range, iv) = ("60d", "5m")
+        case 15: (range, iv) = ("60d", "15m")
+        case 30: (range, iv) = ("60d", "30m")
+        case 60: (range, iv) = ("730d", "60m")
+        default:
+            switch interval {
+            case .w1: (range, iv) = ("max", "1wk")
+            case .mo1, .mo3, .mo6, .mo12: (range, iv) = ("max", "1mo")
+            default: (range, iv) = ("max", "1d")
+            }
+        }
+        let r = try await chart(symbol, range: range, interval: iv)
+        let ts = r["timestamp"] as? [Any] ?? []
+        guard let q = ((r["indicators"] as? [String: Any])?["quote"] as? [[String: Any]])?.first else { return [] }
+        let o = q["open"] as? [Any] ?? [], h = q["high"] as? [Any] ?? [], l = q["low"] as? [Any] ?? []
+        let c = q["close"] as? [Any] ?? [], v = q["volume"] as? [Any] ?? []
+        var out: [Bar] = []
+        out.reserveCapacity(ts.count)
+        for i in ts.indices where i < c.count {
+            guard let t = num(ts[i]), let oo = num(o[i]), let hh = num(h[i]),
+                  let ll = num(l[i]), let cc = num(c[i]) else { continue }
+            out.append(Bar(time: Date(timeIntervalSince1970: t), open: oo, high: hh, low: ll, close: cc,
+                           volume: i < v.count ? (num(v[i]) ?? 0) : 0))
+        }
+        return resample(out, to: interval)
+    }
+
+    /// Dividends (and earnings, where Yahoo includes them) for the D / E markers under the chart.
+    func events(symbol: String) async throws -> [ChartEvent] {
+        let r = try await chart(symbol, range: "max", interval: "3mo", events: "div")
+        guard let ev = r["events"] as? [String: Any] else { return [] }
+        var out: [ChartEvent] = []
+        for case let d as [String: Any] in Array((ev["dividends"] as? [String: Any] ?? [:]).values) {
+            guard let t = num(d["date"]) else { continue }
+            out.append(ChartEvent(time: Date(timeIntervalSince1970: t), kind: .dividend, value: num(d["amount"]), estimate: nil))
+        }
+        for case let e as [String: Any] in Array((ev["earnings"] as? [String: Any] ?? [:]).values) {
+            guard let t = num(e["date"]) else { continue }
+            out.append(ChartEvent(time: Date(timeIntervalSince1970: t), kind: .earnings,
+                                  value: num(e["epsActual"]) ?? num(e["actual"]),
+                                  estimate: num(e["epsEstimate"]) ?? num(e["estimate"])))
+        }
+        return out.sorted { $0.time < $1.time }
+    }
+
+    func quotes(symbols: [String]) async throws -> [String: Quote] {
+        try await withThrowingTaskGroup(of: (String, Quote?).self) { group in
+            for s in symbols {
+                group.addTask {
+                    guard let r = try? await chart(s, range: "1d", interval: "1d"),
+                          let meta = r["meta"] as? [String: Any],
+                          let price = num(meta["regularMarketPrice"]) else { return (s, nil) }
+                    let prev = num(meta["chartPreviousClose"]) ?? num(meta["previousClose"]) ?? price
+                    return (s, Quote(price: price, previousClose: prev))
+                }
+            }
+            var out: [String: Quote] = [:]
+            for try await (s, q) in group { if let q { out[s] = q } }
+            return out
+        }
+    }
+}
+
+// MARK: - Tradier. Official real-time with a (free) Tradier brokerage account token.
+
+struct TradierProvider: DataProvider {
+    let token: String
+    private var base: String { "https://api.tradier.com/v1" }
+    private var headers: [String: String] { ["Authorization": "Bearer \(token)", "Accept": "application/json"] }
+
+    private func url(_ path: String, _ items: [String: String]) -> URL {
+        var c = URLComponents(string: base + path)!
+        c.queryItems = items.map { .init(name: $0.key, value: $0.value) }
+        return c.url!
+    }
+
+    func bars(symbol: String, interval: Interval) async throws -> [Bar] {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = TimeZone(identifier: "America/New_York")
+        df.dateFormat = "yyyy-MM-dd"
+        if interval.isIntraday {
+            let base = interval.base(from: [1, 5, 15])
+            let start = Calendar.current.date(byAdding: .day, value: base == 1 ? -10 : -40, to: Date())!
+            let obj = try await getJSON(url("/markets/timesales", [
+                "symbol": SymbolMap.yahoo(symbol), "interval": "\(base)min",
+                "start": df.string(from: start) + " 09:30", "session_filter": "open"
+            ]), headers: headers)
+            let bars: [Bar] = list((obj["series"] as? [String: Any])?["data"]).compactMap { d in
+                guard let ts = num(d["timestamp"]), let o = num(d["open"]), let h = num(d["high"]),
+                      let l = num(d["low"]), let c = num(d["close"]) else { return nil }
+                return Bar(time: Date(timeIntervalSince1970: ts), open: o, high: h, low: l, close: c,
+                           volume: num(d["volume"]) ?? 0)
+            }
+            return resample(bars, to: interval)
+        }
+        let start = Calendar.current.date(byAdding: .year, value: -30, to: Date())!
+        let iv = interval == .d1 ? "daily" : interval == .w1 ? "weekly" : "monthly"
+        let obj = try await getJSON(url("/markets/history", [
+            "symbol": SymbolMap.yahoo(symbol), "interval": iv, "start": df.string(from: start)
+        ]), headers: headers)
+        let bars: [Bar] = list((obj["history"] as? [String: Any])?["day"]).compactMap { d in
+            guard let ds = d["date"] as? String, let t = df.date(from: ds),
+                  let o = num(d["open"]), let h = num(d["high"]), let l = num(d["low"]), let c = num(d["close"])
+            else { return nil }
+            return Bar(time: t, open: o, high: h, low: l, close: c, volume: num(d["volume"]) ?? 0)
+        }
+        return resample(bars, to: interval)
+    }
+
+    func quotes(symbols: [String]) async throws -> [String: Quote] {
+        guard !symbols.isEmpty else { return [:] }
+        let obj = try await getJSON(url("/markets/quotes", ["symbols": symbols.joined(separator: ",")]), headers: headers)
+        var out: [String: Quote] = [:]
+        for q in list((obj["quotes"] as? [String: Any])?["quote"]) {
+            guard let s = q["symbol"] as? String, let last = num(q["last"]) else { continue }
+            out[s] = Quote(price: last, previousClose: num(q["prevclose"]) ?? last)
+        }
+        return out
+    }
+}
+
+
+// MARK: - Coinbase Exchange public API (crypto). Free, no key, real-time.
+
+struct CoinbaseProvider: DataProvider {
+    private let base = "https://api.exchange.coinbase.com"
+    private let headers = ["User-Agent": "Chartizer/0.1", "Accept": "application/json"]
+
+    private func getArray(_ url: URL) async throws -> [Any] {
+        var req = URLRequest(url: url)
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        let (data, resp) = try await session.data(for: req)
+        if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
+            throw DataError.badResponse("HTTP \(http.statusCode) from Coinbase")
+        }
+        return (try JSONSerialization.jsonObject(with: data) as? [Any]) ?? []
+    }
+
+    func bars(symbol: String, interval: Interval) async throws -> [Bar] {
+        guard let product = SymbolMap.cryptoProduct(symbol) else { return [] }
+        // Coinbase granularities: 60, 300, 900, 3600, 21600, 86400. Everything else is resampled.
+        let gran = interval.isIntraday ? interval.base(from: [1, 5, 15, 60]) * 60 : 86400
+        let pages: Int = switch gran {
+            case 60: 7          // ~35 hours
+            case 300: 10        // ~10 days
+            case 900: 10        // ~31 days
+            case 3600: 15       // ~6 months
+            default: 14         // ~11 years
+        }
+        let iso = ISO8601DateFormatter()
+        var end = Date()
+        var rows: [[Double]] = []
+        try await withThrowingTaskGroup(of: [[Double]].self) { group in
+            for _ in 0..<pages {
+                let start = end.addingTimeInterval(-Double(gran * 300))
+                var c = URLComponents(string: "\(base)/products/\(product)/candles")!
+                c.queryItems = [.init(name: "granularity", value: String(gran)),
+                                .init(name: "start", value: iso.string(from: start)),
+                                .init(name: "end", value: iso.string(from: end))]
+                let url = c.url!
+                group.addTask {
+                    let arr = (try? await getArray(url)) ?? []
+                    return arr.compactMap { ($0 as? [Any])?.compactMap(num) }.filter { $0.count >= 6 }
+                }
+                end = start
+            }
+            for try await page in group { rows += page }
+        }
+        // rows: [time, low, high, open, close, volume]
+        var seen = Set<Double>()
+        let bars = rows.filter { seen.insert($0[0]).inserted }.sorted { $0[0] < $1[0] }.map {
+            Bar(time: Date(timeIntervalSince1970: $0[0]), open: $0[3], high: $0[2], low: $0[1], close: $0[4], volume: $0[5])
+        }
+        return resample(bars, to: interval)
+    }
+
+    func quotes(symbols: [String]) async throws -> [String: Quote] {
+        try await withThrowingTaskGroup(of: (String, Quote?).self) { group in
+            for s in symbols {
+                guard let product = SymbolMap.cryptoProduct(s) else { continue }
+                group.addTask {
+                    // 24h stats: "last" is the live price; daily change measured from today's UTC open.
+                    guard let stats = try? await getJSON(URL(string: "\(base)/products/\(product)/stats")!, headers: headers),
+                          let last = num(stats["last"]) else { return (s, nil) }
+                    var open = num(stats["open"]) ?? last
+                    let today = Calendar(identifier: .gregorian).startOfDay(for: Date())
+                    var c = URLComponents(string: "\(base)/products/\(product)/candles")!
+                    c.queryItems = [.init(name: "granularity", value: "86400")]
+                    if let arr = try? await getArray(c.url!),
+                       let first = arr.first as? [Any], first.count >= 4,
+                       let t = num(first[0]), Date(timeIntervalSince1970: t) >= today.addingTimeInterval(-86400),
+                       let o = num(first[3]) { open = o }
+                    return (s, Quote(price: last, previousClose: open))
+                }
+            }
+            var out: [String: Quote] = [:]
+            for try await (s, q) in group { if let q { out[s] = q } }
+            return out
+        }
+    }
+}
+
+// MARK: - FRED (St. Louis Fed) economic series. Free, official, no key for the CSV download. Daily at best.
+
+actor FREDProvider: DataProvider {
+    static let shared = FREDProvider()
+    private var cache: [String: (Date, [Bar])] = [:]
+
+    private func series(_ id: String) async throws -> [Bar] {
+        if let (t, b) = cache[id], Date().timeIntervalSince(t) < 15 * 60 { return b }
+        let url = URL(string: "https://fred.stlouisfed.org/graph/fredgraph.csv?id=\(id)")!
+        var req = URLRequest(url: url)
+        req.setValue("Chartizer personal charting app", forHTTPHeaderField: "User-Agent")
+        let (data, resp) = try await session.data(for: req)
+        if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
+            throw DataError.badResponse("HTTP \(http.statusCode) from FRED")
+        }
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.timeZone = TimeZone(identifier: "America/New_York")
+        f.locale = Locale(identifier: "en_US_POSIX")
+        var bars: [Bar] = []
+        for line in String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).dropFirst() {
+            let cols = line.split(separator: ",")
+            guard cols.count >= 2, let d = f.date(from: String(cols[0])), let v = Double(cols[1]) else { continue }  // "." = missing
+            bars.append(Bar(time: d, open: v, high: v, low: v, close: v, volume: 0))
+        }
+        cache[id] = (Date(), bars)
+        return bars
+    }
+
+    nonisolated func bars(symbol: String, interval: Interval) async throws -> [Bar] {
+        guard let id = SymbolMap.fredSeries(symbol) else { return [] }
+        let b = try await series(id)
+        return interval.isIntraday ? b : resample(b, to: interval)
+    }
+
+    nonisolated func quotes(symbols: [String]) async throws -> [String: Quote] {
+        var out: [String: Quote] = [:]
+        for s in symbols {
+            guard let id = SymbolMap.fredSeries(s), let b = try? await series(id), let last = b.last else { continue }
+            out[s] = Quote(price: last.close, previousClose: b.count > 1 ? b[b.count - 2].close : last.close)
+        }
+        return out
+    }
+}
+
+// MARK: - Deribit DVOL (bitcoin implied volatility index). Free public API.
+
+struct DeribitDVOLProvider: DataProvider {
+    private func candles(_ cur: String, resolution: String, seconds: Double) async throws -> [Bar] {
+        let now = Date()
+        var c = URLComponents(string: "https://www.deribit.com/api/v2/public/get_volatility_index_data")!
+        c.queryItems = [.init(name: "currency", value: cur),
+                        .init(name: "start_timestamp", value: String(Int(now.addingTimeInterval(-seconds).timeIntervalSince1970 * 1000))),
+                        .init(name: "end_timestamp", value: String(Int(now.timeIntervalSince1970 * 1000))),
+                        .init(name: "resolution", value: resolution)]
+        let obj = try await getJSON(c.url!, headers: ["User-Agent": "Chartizer/0.1"])
+        let rows = ((obj["result"] as? [String: Any])?["data"] as? [[Any]]) ?? []
+        return rows.compactMap { r in
+            let v = r.compactMap(num)
+            guard v.count >= 5 else { return nil }
+            return Bar(time: Date(timeIntervalSince1970: v[0] / 1000), open: v[1], high: v[2], low: v[3], close: v[4], volume: 0)
+        }
+    }
+
+    func bars(symbol: String, interval: Interval) async throws -> [Bar] {
+        guard let cur = SymbolMap.dvolCurrency(symbol) else { return [] }
+        // Deribit returns at most ~1,000 points per call; pick a resolution that covers a useful window.
+        let (res, span): (String, Double) = switch interval.minutes ?? 1440 {
+            case ..<5: ("60", 86400 * 0.7)
+            case ..<60: ("300", 86400 * 3.4)
+            case ..<1440: ("3600", 86400 * 41)
+            default: ("1D", 86400 * 1000)
+        }
+        return resample(try await candles(cur, resolution: res, seconds: span), to: interval)
+    }
+
+    func quotes(symbols: [String]) async throws -> [String: Quote] {
+        var out: [String: Quote] = [:]
+        for s in symbols {
+            guard let cur = SymbolMap.dvolCurrency(s), let b = try? await candles(cur, resolution: "1D", seconds: 86400 * 3),
+                  let last = b.last else { continue }
+            let live = (try? await candles(cur, resolution: "60", seconds: 600))?.last?.close ?? last.close
+            out[s] = Quote(price: live, previousClose: b.count > 1 ? b[b.count - 2].close : last.open)
+        }
+        return out
+    }
+}
+
+// MARK: - Earnings dates from SEC EDGAR (8-K item 2.02 "Results of Operations"). Free, official.
+
+actor SECEarnings {
+    static let shared = SECEarnings()
+    private var cik: [String: Int]?
+    private var cache: [String: [ChartEvent]] = [:]
+    // SEC only serves clients that identify themselves with a contact email. The person enters theirs in
+    // Settings; it is sent to SEC only.
+    private var headers: [String: String] {
+        let contact = UserDefaults.standard.string(forKey: "secContact")?.trimmingCharacters(in: .whitespaces) ?? ""
+        return ["User-Agent": contact.isEmpty ? "Chartizer personal charting app" : "Chartizer \(contact)",
+                "Accept": "application/json"]
+    }
+
+    func events(_ symbol: String) async -> [ChartEvent] {
+        let ticker = SymbolMap.yahoo(symbol)
+        if let c = cache[ticker] { return c }
+        if cik == nil {
+            if let obj = try? await getJSON(URL(string: "https://www.sec.gov/files/company_tickers.json")!, headers: headers) {
+                var m: [String: Int] = [:]
+                for case let v as [String: Any] in obj.values {
+                    if let t = v["ticker"] as? String, let c = num(v["cik_str"]) { m[t.uppercased()] = Int(c) }
+                }
+                cik = m
+            } else { cik = [:] }
+        }
+        guard let id = cik?[ticker] ?? cik?[ticker.replacingOccurrences(of: "-", with: ".")] else { return [] }
+        let url = URL(string: String(format: "https://data.sec.gov/submissions/CIK%010d.json", id))!
+        guard let obj = try? await getJSON(url, headers: headers),
+              let recent = (obj["filings"] as? [String: Any])?["recent"] as? [String: Any],
+              let forms = recent["form"] as? [String], let items = recent["items"] as? [String],
+              let dates = recent["filingDate"] as? [String] else { return [] }
+        let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.dateFormat = "yyyy-MM-dd"
+        df.timeZone = TimeZone(identifier: "America/New_York")
+        var out: [ChartEvent] = []
+        for i in forms.indices where i < items.count && i < dates.count {
+            guard forms[i] == "8-K", items[i].contains("2.02"), let d = df.date(from: dates[i]) else { continue }
+            out.append(ChartEvent(time: d, kind: .earnings, value: nil, estimate: nil))
+        }
+        out.sort { $0.time < $1.time }
+        cache[ticker] = out
+        return out
+    }
+}
+
+// MARK: - Router: crypto -> Coinbase, everything else -> Yahoo (or Tradier when chosen).
+
+struct RoutedProvider: DataProvider {
+    let stocks: DataProvider
+    let crypto = CoinbaseProvider()
+
+    private enum Source { case crypto, fred, dvol, none, yahoo }
+    private func source(_ s: String) -> Source {
+        if SymbolMap.cryptoProduct(s) != nil { return .crypto }
+        if SymbolMap.fredSeries(s) != nil { return .fred }
+        if SymbolMap.dvolCurrency(s) != nil { return .dvol }
+        if SymbolMap.unsupported(s) { return .none }
+        return .yahoo
+    }
+
+    private func leafBars(_ symbol: String, _ interval: Interval) async throws -> [Bar] {
+        switch source(symbol) {
+        case .crypto: return try await crypto.bars(symbol: symbol, interval: interval)
+        case .fred: return try await FREDProvider.shared.bars(symbol: symbol, interval: interval)
+        case .dvol: return try await DeribitDVOLProvider().bars(symbol: symbol, interval: interval)
+        case .none: throw DataError.badResponse("No free data source for \(SymbolMap.display(symbol)) yet")
+        case .yahoo: return try await stocks.bars(symbol: symbol, interval: interval)
+        }
+    }
+
+    func bars(symbol: String, interval: Interval) async throws -> [Bar] {
+        if let e = Expr.parse(symbol) {
+            return try await ExpressionProvider(leaf: LeafRouter(router: self)).bars(e, interval: interval)
+        }
+        return try await leafBars(symbol, interval)
+    }
+
+    private func leafQuotes(_ symbols: [String]) async throws -> [String: Quote] {
+        let by = Dictionary(grouping: symbols, by: source)
+        async let cq = (try? await crypto.quotes(symbols: by[.crypto] ?? [])) ?? [:]
+        async let fq = (try? await FREDProvider.shared.quotes(symbols: by[.fred] ?? [])) ?? [:]
+        async let dq = (try? await DeribitDVOLProvider().quotes(symbols: by[.dvol] ?? [])) ?? [:]
+        async let sq = (by[.yahoo] ?? []).isEmpty ? [:] : stocks.quotes(symbols: by[.yahoo]!)
+        var out = try await sq
+        for part in await [cq, fq, dq] { out.merge(part) { a, _ in a } }
+        return out
+    }
+
+    func quotes(symbols: [String]) async throws -> [String: Quote] {
+        let exprs = symbols.compactMap { s in Expr.parse(s).map { (s, $0) } }
+        var leaves = Set(symbols.filter { Expr.parse($0) == nil })
+        for (_, e) in exprs { leaves.formUnion(e.symbols) }
+        var out = try await leafQuotes(Array(leaves))
+        for (s, e) in exprs { out[s] = ExpressionProvider(leaf: LeafRouter(router: self)).quote(e, quotes: out) }
+        return out
+    }
+
+    func events(symbol: String) async throws -> [ChartEvent] {
+        guard Expr.parse(symbol) == nil, source(symbol) == .yahoo else { return [] }
+        async let div = (try? YahooProvider().events(symbol: symbol)) ?? []
+        async let earn = SECEarnings.shared.events(symbol)
+        return (await div + earn).sorted { $0.time < $1.time }
+    }
+
+    /// Plain-ticker view of the router, used by expressions for their leaves.
+    struct LeafRouter: DataProvider {
+        let router: RoutedProvider
+        func bars(symbol: String, interval: Interval) async throws -> [Bar] { try await router.leafBars(symbol, interval) }
+        func quotes(symbols: [String]) async throws -> [String: Quote] { try await router.leafQuotes(symbols) }
+    }
+}
