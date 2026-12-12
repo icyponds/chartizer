@@ -580,7 +580,7 @@ struct DetailView: View {
             Divider()
             bottomBar
         }
-        .navigationTitle("Chartizer")
+        .navigationTitle(Bundle.main.bundleIdentifier == "local.chartizer" ? "Chartizer" : "Chartizer (test copy)")
     }
 
     private var topBar: some View {
