@@ -28,6 +28,9 @@ final class Store {
     var provider: ProviderKind = .yahoo { didSet { save(); Task { await reloadAll() } } }
 
     var quotes: [String: Quote] = [:]
+    /// Live crypto over websocket; REST polling only refreshes the daily-change baseline for those symbols.
+    @ObservationIgnored private let cryptoStream = CryptoStream()
+    @ObservationIgnored private var cryptoBaselineAt = Date.distantPast
     var bars: [Bar] = []
     var events: [ChartEvent] = []
     var barsSymbol: String?
@@ -78,6 +81,7 @@ final class Store {
         }
         loaded = true
         save()
+        cryptoStream.onTicks = { [weak self] ticks in self?.applyCryptoTicks(ticks) }
         startTimer()
         Task { await reloadAll() }
     }
@@ -209,6 +213,15 @@ final class Store {
     func refreshQuotes() async {
         var syms = (currentList?.symbols ?? []).filter { !$0.hasPrefix("###") }
         if let s = selectedSymbol, !syms.contains(s) { syms.append(s) }
+        updateCryptoSubscriptions()
+        // Streamed crypto pairs don't need polling, except every 5 min to refresh the 00:00 UTC baseline.
+        let refreshBaseline = Date().timeIntervalSince(cryptoBaselineAt) > 300
+        if refreshBaseline { cryptoBaselineAt = Date() } else {
+            syms.removeAll { s in
+                guard let p = SymbolMap.cryptoProduct(s), let t = cryptoStream.lastTickAt[p] else { return false }
+                return Date().timeIntervalSince(t) < 60 && quotes[s] != nil
+            }
+        }
         guard !syms.isEmpty else { return }
         do {
             let q = try await dataProvider.quotes(symbols: syms)
@@ -218,6 +231,43 @@ final class Store {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// Every crypto pair in any watchlist, plus the chart and its compares.
+    private func updateCryptoSubscriptions() {
+        var all = Set(watchlists.flatMap(\.symbols))
+        if let s = selectedSymbol { all.insert(s) }
+        all.formUnion(compareSymbols)
+        cryptoStream.setProducts(Set(all.compactMap(SymbolMap.cryptoProduct)))
+    }
+
+    /// Websocket ticks (coalesced, ≤4/s): update quotes and the chart's last candle, rolling to a new candle
+    /// when a tick falls past the current one's end.
+    private func applyCryptoTicks(_ ticks: [String: CryptoStream.Tick]) {
+        var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+        let symbols = Set(watchlists.flatMap(\.symbols) + [selectedSymbol].compactMap { $0 } + compareSymbols)
+        for s in symbols {
+            guard let p = SymbolMap.cryptoProduct(s), let t = ticks[p] else { continue }
+            let prev = quotes[s]?.previousClose ?? t.price
+            quotes[s] = Quote(price: t.price, previousClose: prev)
+            guard s == selectedSymbol, s == barsSymbol, Expr.parse(s) == nil, let last = bars.last else { continue }
+            let rolls: Bool
+            if let m = interval.minutes { rolls = t.time >= last.time.addingTimeInterval(Double(m * 60)) }
+            else if interval == .d1 { rolls = !utc.isDate(t.time, inSameDayAs: last.time) }
+            else { rolls = false }
+            if rolls {
+                var start = t.time
+                if let m = interval.minutes {
+                    let step = Double(m * 60)
+                    start = last.time.addingTimeInterval((t.time.timeIntervalSince(last.time) / step).rounded(.down) * step)
+                } else { start = utc.startOfDay(for: t.time) }
+                bars.append(Bar(time: start, open: t.price, high: t.price, low: t.price, close: t.price, volume: t.size))
+            } else {
+                bars[bars.count - 1] = Bar(time: last.time, open: last.open, high: max(last.high, t.price),
+                                           low: min(last.low, t.price), close: t.price, volume: last.volume + t.size)
+            }
+        }
+        lastUpdate = Date()
     }
 
     /// Moves the newest bar with the latest quote so the chart ticks between full reloads.

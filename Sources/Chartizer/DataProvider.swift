@@ -284,12 +284,13 @@ struct CoinbaseProvider: DataProvider {
                     guard let stats = try? await getJSON(URL(string: "\(base)/products/\(product)/stats")!, headers: headers),
                           let last = num(stats["last"]) else { return (s, nil) }
                     var open = num(stats["open"]) ?? last
-                    let today = Calendar(identifier: .gregorian).startOfDay(for: Date())
+                    var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
+                    let today = utc.startOfDay(for: Date())     // daily change is vs the 00:00 UTC open
                     var c = URLComponents(string: "\(base)/products/\(product)/candles")!
                     c.queryItems = [.init(name: "granularity", value: "86400")]
                     if let arr = try? await getArray(c.url!),
                        let first = arr.first as? [Any], first.count >= 4,
-                       let t = num(first[0]), Date(timeIntervalSince1970: t) >= today.addingTimeInterval(-86400),
+                       let t = num(first[0]), Date(timeIntervalSince1970: t) >= today,
                        let o = num(first[3]) { open = o }
                     return (s, Quote(price: last, previousClose: open))
                 }
