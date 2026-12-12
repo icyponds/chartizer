@@ -355,6 +355,18 @@ extension Store {
         scheduleGridSave()
     }
 
+    /// Puts a symbol on one chart (the live one through `selectedSymbol`).
+    func setPaneSymbol(_ sym: String, window: UUID? = nil, cell: Int) {
+        let w = ensureWindow(window ?? liveWindow)
+        guard chartWindows[w].cells.indices.contains(cell) else { return }
+        if isLive(chartWindows[w].id, cell) { selectedSymbol = sym; return }
+        chartWindows[w].cells[cell].symbol = sym
+        let c = chartWindows[w].cells[cell], cid = chartWindows[w].cellIDs[cell]
+        Task { await feed(cid).load(c, provider: dataProvider) }
+        Task { await refreshQuotes() }
+        scheduleGridSave()
+    }
+
     /// Every chart of a window back on the shared timeframe.
     func clearPaneIntervals(window: UUID? = nil) {
         let w = ensureWindow(window ?? liveWindow)

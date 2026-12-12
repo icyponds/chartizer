@@ -16,3 +16,12 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
   `CHARTIZER_VALIDATE="SYMBOL|tf|time"` prints the bars around a time. Every series goes through `BarCleaner`.
 - Chart grid (Grid.swift): the live chart (Store state) is the active cell of `liveWindow`; other cells render from
   `CellFeed` and the shared `BarCache`. Debug hook `CHARTIZER_GRID=RxC`. Per-cell timeframes: `ownInterval`.
+
+## Every feature is exposed via MCP
+
+- Each new feature ships with matching `chartizer-mcp` tools (commands in `AppCommands.all`, Control.swift), in the
+  same commit or the next one: anything a user can do or read in the app, an agent can too.
+- Commands that change state go through the undo snapshot (`mutates: true`, the default); extend
+  `AgentSnapshot` when a feature adds state it doesn't cover yet.
+- Document new tools in the README's "AI control (MCP)" section.
+

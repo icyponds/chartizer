@@ -207,6 +207,15 @@ enum AppCommands {
             s.setSync(y, window: id)
             return gridInfo(s, id)
         })
+        c.append(AppCommand(name: "set_pane_symbol", summary: "Put a symbol on one chart of the grid without making it the active chart.",
+                            params: [.req("chart", .integer, "Chart number"), .req("symbol", .string, "Symbol, e.g. AAPL, BTCUSD, ES1!"),
+                                     .opt("window", .integer, "Window number")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let id = try window(s, a)
+            guard let sym = a.optString("symbol"), !sym.isEmpty else { throw ControlError("symbol is required") }
+            guard let n = a.int("chart"), let w = s.windowIndex(id), s.chartWindows[w].cells.indices.contains(n - 1) else { throw ControlError("No such chart") }
+            s.setPaneSymbol(sym.trimmingCharacters(in: .whitespaces), window: id, cell: n - 1)
+            return gridInfo(s, id)
+        })
         c.append(AppCommand(name: "set_pane_interval", summary: "Give one chart of the grid its own timeframe; the others keep the shared one.",
                             params: [.req("chart", .integer, "Chart number"), .req("timeframe", .string, "Timeframe, e.g. 5m, 1h, D, W, 3M"),
                                      .opt("window", .integer, "Window number")]) { (s: Store, a: CommandArgs) async throws -> Any in
