@@ -32,4 +32,13 @@ final class VolumeProfileTests: XCTestCase {
         XCTAssertEqual(ps.count, 0)   // no finer bars: nothing to split a daily bar with
         XCTAssertEqual(VolumeProfile.source(period: .h1, chart: .d1), .m15)
     }
+
+    func testOptionsSavedBeforeExtrasStillLoad() throws {
+        let old = #"{"left":false,"split":true,"poc":true,"valueArea":true,"extendPOC":false,"outline":false,"labels":true}"#
+        let o = try JSONDecoder().decode(VPOptions.self, from: Data(old.utf8))
+        XCTAssertFalse(o.showsPriorLevels); XCTAssertFalse(o.extendsVA)
+        let p = try XCTUnwrap(VolumeProfile.build(ArraySlice([bar(0, 10, 14, 5), bar(60, 9, 12, 5)]), rows: 10, valueArea: 70))
+        XCTAssertEqual(p.high, 14, accuracy: 1e-9); XCTAssertEqual(p.low, 9)
+        XCTAssertEqual(VolumeProfile.levelName(.d1), "D"); XCTAssertEqual(VolumeProfile.levelName(.mo3), "Q")
+    }
 }

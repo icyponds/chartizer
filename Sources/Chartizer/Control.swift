@@ -154,6 +154,10 @@ extension Study {
         let o = vpOptions
         var d: [String: Any] = ["placement": o.left ? "left" : "right", "split_up_down": o.split, "poc": o.poc,
                                 "value_area_lines": o.valueArea, "extend_poc": o.extendPOC, "outline": o.outline, "labels": o.labels]
+        if kind == .vpFixed {
+            d["extend_value_area"] = o.extendsVA; d["prior_levels"] = o.showsPriorLevels
+            d["open_lines"] = o.showsOpenLines; d["stats"] = o.showsStats
+        }
         if kind == .vpFixed { d["period"] = period ?? "auto (next timeframe up)" }
         return d
     }
@@ -178,6 +182,10 @@ extension Study {
         if let v = a.bool("extend_poc") { o.extendPOC = v }
         if let v = a.bool("outline") { o.outline = v }
         if let v = a.bool("labels") { o.labels = v }
+        if let v = a.bool("extend_value_area") { o.extendVA = v }
+        if let v = a.bool("prior_levels") { o.priorLevels = v }
+        if let v = a.bool("open_lines") { o.openLines = v }
+        if let v = a.bool("stats") { o.stats = v }
         vp = o
     }
 }
@@ -190,6 +198,10 @@ let profileParams: [CommandParam] = [
     .opt("poc", .boolean, "Volume profiles: point of control line"), .opt("value_area_lines", .boolean, "Volume profiles: VAH / VAL lines"),
     .opt("extend_poc", .boolean, "Fixed period profiles: extend each POC until price returns to it"),
     .opt("outline", .boolean, "Volume profiles: outline"), .opt("labels", .boolean, "Volume profiles: price labels"),
+    .opt("extend_value_area", .boolean, "Fixed period profiles: extend VAH / VAL until price returns to them"),
+    .opt("prior_levels", .boolean, "Fixed period profiles: previous period's high and low across each period, labelled on the price axis (pDH / pDL, pWH…)"),
+    .opt("open_lines", .boolean, "Fixed period profiles: a dotted line where each period opens"),
+    .opt("stats", .boolean, "Fixed period profiles: volume and high–low range under each profile"),
     .opt("anchor", .string, "VWAP: where it starts again: session, week, month, quarter, half, year (each period), visible (the bars in view), a date or time (UTC, 2026-03-02 or 2026-03-02T14:30), or auto"),
     .opt("bands", .array, "VWAP: standard deviation bands shown, e.g. [1, 2, 3] (their multiples are the 'Band n ×' params)", items: .integer),
     .opt("band_fill", .boolean, "VWAP: shade inside the innermost band")]

@@ -22,6 +22,20 @@ struct VPOptions: Codable, Hashable {
     var outline = false
     /// Price labels on the POC (and VAH / VAL) lines.
     var labels = true
+    // Added later; optional so settings saved before them still load (nil = off).
+    /// Fixed period: VAH / VAL lines extend right until price comes back to them.
+    var extendVA: Bool?
+    /// Fixed period: the previous period's high and low across each period, labelled on the price axis (pDH, pDL).
+    var priorLevels: Bool?
+    /// Fixed period: a dotted line where each period opens.
+    var openLines: Bool?
+    /// Fixed period: each profile's volume and high–low range under it.
+    var stats: Bool?
+
+    var extendsVA: Bool { extendVA ?? false }
+    var showsPriorLevels: Bool { priorLevels ?? false }
+    var showsOpenLines: Bool { openLines ?? false }
+    var showsStats: Bool { stats ?? false }
 }
 
 struct VPRow: Hashable { var up: Double; var down: Double; var total: Double { up + down } }
@@ -38,9 +52,17 @@ struct VPProfile: Hashable {
     var vah: Double { price(row: Double(vaHigh + 1)) }
     var val: Double { price(row: Double(vaLow)) }
     var total: Double { rows.reduce(0) { $0 + $1.total } }
+    /// The period's high and low (the profile spans exactly that range).
+    var high: Double { lo + Double(rows.count) * step }
+    var low: Double { lo }
 }
 
 enum VolumeProfile {
+    /// "D", "W", "M", "Q", "H", "Y", or the timeframe ("4h"): pDH is the previous day's high.
+    static func levelName(_ iv: Interval) -> String {
+        switch iv { case .d1: "D"; case .w1: "W"; case .mo1: "M"; case .mo3: "Q"; case .mo6: "H"; case .mo12: "Y"; default: iv.rawValue }
+    }
+
     /// One profile from the bars between `from` and `to` (nil: every bar).
     static func build(_ bars: ArraySlice<Bar>, rows n: Int, valueArea: Double, from: Date? = nil, to: Date? = nil) -> VPProfile? {
         let bs = bars.filter { b in (from.map { b.time >= $0 } ?? true) && (to.map { b.time < $0 } ?? true) && b.volume > 0 }

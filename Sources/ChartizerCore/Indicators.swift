@@ -660,6 +660,11 @@ struct ProfileSettings: View {
                 set: { v in var o = store.studies[index].vpOptions; o[keyPath: kp] = v; store.studies[index].vp = o })
     }
 
+    private func flag(_ kp: WritableKeyPath<VPOptions, Bool?>) -> Binding<Bool> {
+        Binding(get: { store.studies[index].vpOptions[keyPath: kp] ?? false },
+                set: { v in var o = store.studies[index].vpOptions; o[keyPath: kp] = v; store.studies[index].vp = o })
+    }
+
     var body: some View {
         let st = store.studies[index]
         VStack(alignment: .leading, spacing: 6) {
@@ -675,7 +680,13 @@ struct ProfileSettings: View {
             Toggle("Up / down colors", isOn: opt(\.split))
             Toggle("Point of control", isOn: opt(\.poc))
             Toggle("Value area lines", isOn: opt(\.valueArea))
-            if st.kind == .vpFixed { Toggle("Extend POC until revisited", isOn: opt(\.extendPOC)) }
+            if st.kind == .vpFixed {
+                Toggle("Extend POC until revisited", isOn: opt(\.extendPOC))
+                Toggle("Extend value area until revisited", isOn: flag(\.extendVA))
+                Toggle("Previous period high / low", isOn: flag(\.priorLevels))
+                Toggle("Period open lines", isOn: flag(\.openLines))
+                Toggle("Volume and range under each", isOn: flag(\.stats))
+            }
             Toggle("Outline", isOn: opt(\.outline))
             Toggle("Price labels", isOn: opt(\.labels))
             Text("Colors follow the chart theme.").font(.caption).foregroundStyle(.secondary)

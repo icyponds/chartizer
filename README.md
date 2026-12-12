@@ -21,8 +21,11 @@ extended-hours stock data, financials and futures curves, all from free data sou
 - Volume profiles, two indicators: Visible Range (one profile for the bars in view) and Fixed Period (one per
   15m / 1h / 4h / day / week / month / quarter / half / year on any timeframe; by default the next timeframe up, so a
   daily profile spans that day's hourly candles). Up / down split, value area (70 %), POC and VAH / VAL lines, POCs
-  extended until revisited, outline, labels, left or right. Built from finer bars than the chart where they load
-  (`add_indicator`, `update_indicator` with `period`, `placement`…; `get_volume_profile`)
+  extended until revisited, outline, labels, left or right. Fixed Period extras: value area extended until revisited,
+  the previous period's high / low across each period with pDH / pDL (pWH, pMH…) tags on the price axis, period open
+  lines, and each profile's volume and range under it. Built from finer bars than the chart where they load
+  (`add_indicator`, `update_indicator` with `period`, `placement`, `prior_levels`, `extend_value_area`, `open_lines`,
+  `stats`…; `get_volume_profile`)
 - VWAP anchored to each session, week, month, quarter, half year or year, to the bars in view, or to a date (right-click
   a bar: "Anchor VWAP here"); ±1σ / ±2σ / ±3σ volume-weighted standard deviation bands with a shaded inner band. Add
   as many as you like, each in its own color (`add_indicator` / `update_indicator` with `anchor`, `bands`, `band_fill`)

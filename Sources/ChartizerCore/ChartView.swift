@@ -701,6 +701,7 @@ struct ChartView: View {
         // Close-only series (FRED, spreads of them) draw as a line, instead of flat dashes.
         for st in studies where (st.kind == .vpVisible || st.kind == .vpFixed) && studyVisible(st) {
             drawProfiles(clip, st, f, plot)
+            drawPriorLevelTags(ctx, st, f, plot)
         }
         drawPrice(clip, f, plot)
 
@@ -1678,6 +1679,24 @@ extension ChartView {
         return out
     }
 
+    /// The profile of the period before this one (the one that ends where it starts).
+    private func priorProfile(_ st: Study, _ p: VPProfile) -> VPProfile? {
+        guard let ps = fixedProfiles[st.id], let i = ps.firstIndex(where: { $0.start == p.start }), i > 0 else { return nil }
+        return ps[i - 1]
+    }
+
+    /// "pDH 60.33" / "pDL 57.55" on the price axis: the latest period's previous high and low.
+    private func drawPriorLevelTags(_ ctx: GraphicsContext, _ st: Study, _ f: Frame, _ plot: CGRect) {
+        guard st.kind == .vpFixed, st.vpOptions.showsPriorLevels, let ps = fixedProfiles[st.id], ps.count >= 2 else { return }
+        let prev = ps[ps.count - 2]
+        let name = VolumeProfile.levelName(st.profilePeriod(chart: interval))
+        for (v, s) in [(prev.high, "H"), (prev.low, "L")] {
+            let y = f.y(v)
+            guard y > plot.minY + 8, y < plot.maxY - 8 else { continue }
+            tag(ctx, "p\(name)\(s) " + fmt(v), y: y, x: plot.maxX, color: T.textColor.opacity(0.55))
+        }
+    }
+
     private func barIndex(atOrAfter t: Date) -> Int {
         var lo = 0, hi = bars.count
         while lo < hi { let m = (lo + hi) / 2; if bars[m].time < t { lo = m + 1 } else { hi = m } }
@@ -1765,6 +1784,34 @@ extension ChartView {
                         var e = Path(); e.move(to: CGPoint(x: x1, y: y)); e.addLine(to: CGPoint(x: min(xe, plot.maxX), y: y))
                         ctx.stroke(e, with: .color(Color(hex: T.poc).opacity(0.7)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                     }
+                }
+            }
+            if st.kind == .vpFixed {
+                // Value area lines carried on until price trades back through them.
+                if o.extendsVA {
+                    for v in [p.vah, p.val] {
+                        let from = barIndex(atOrAfter: p.end)
+                        let hit = (from..<bars.count).first { bars[$0].low <= v && bars[$0].high >= v }
+                        let xe = min(hit.map { f.x($0) } ?? plot.maxX, plot.maxX)
+                        guard xe > x1 else { continue }
+                        var e = Path(); e.move(to: CGPoint(x: x1, y: f.y(v))); e.addLine(to: CGPoint(x: xe, y: f.y(v)))
+                        ctx.stroke(e, with: .color(Color(hex: T.valueArea).opacity(0.5)), style: StrokeStyle(lineWidth: 0.8, dash: [2, 3]))
+                    }
+                }
+                if o.showsOpenLines {
+                    var l = Path(); l.move(to: CGPoint(x: x0, y: plot.minY)); l.addLine(to: CGPoint(x: x0, y: plot.maxY))
+                    ctx.stroke(l, with: .color(Color(hex: T.guide).opacity(0.8)), style: StrokeStyle(lineWidth: 0.8, dash: [1, 3]))
+                }
+                if o.showsPriorLevels, let prev = priorProfile(st, p) {
+                    for v in [prev.high, prev.low] {
+                        var l = Path(); l.move(to: CGPoint(x: x0, y: f.y(v))); l.addLine(to: CGPoint(x: x1, y: f.y(v)))
+                        ctx.stroke(l, with: .color(T.textColor.opacity(0.45)), style: StrokeStyle(lineWidth: 0.8, dash: [6, 3]))
+                    }
+                }
+                if o.showsStats, x1 - x0 > 40 {
+                    let txt = compact(p.total) + " · " + fmt(p.high - p.low)
+                    ctx.draw(Text(txt).font(font).foregroundColor(T.textColor.opacity(0.6)),
+                             at: CGPoint(x: (x0 + x1) / 2, y: f.y(p.low) + 3), anchor: .top)
                 }
             }
             if o.labels, x1 - x0 > 70 || st.kind == .vpVisible {
