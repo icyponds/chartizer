@@ -69,6 +69,16 @@ private final class ChartRef {
     var visibleProfiles: [UUID: (key: String, profile: VPProfile?)] = [:]
     /// Visible-range VWAPs, from the first bar in view.
     var visibleVWAP: [UUID: (key: String, out: StudyOutput)] = [:]
+    /// A context menu is open: the chart keeps what it showed when it opened, so the menu isn't rebuilt under the
+    /// pointer (live ticks and pointer moves used to change its items and close the submenu).
+    var menuOpen = false
+    var menuObservers: [NSObjectProtocol] = []
+}
+
+/// What the chart's context menu is about, taken where the pointer was before the menu opened.
+private struct MenuSnap: Equatable {
+    var inPlot = true
+    var anchor: Date?
 }
 
 private let fibLevels: [(Double, String)] = [
@@ -163,6 +173,7 @@ struct ChartView: View {
     @StateVar private var zoomSave: Task<Void, Never>?
     @StateVar private var restoringZoom = false
     // Bars hidden past the right edge; negative leaves empty room after the last candle. Starts at the right margin.
+    @StateVar private var menuSnap = MenuSnap()
     @StateVar private var rightOffset: Double = -Double((LocalPrefs.shared.object(forKey: "chart.rightMargin") as? Int) ?? Defaults.rightMargin)
     @StateVar private var manualRange: (lo: Double, hi: Double)?   // fixed price range when auto is off
     @StateVar private var hover: CGPoint?
@@ -266,7 +277,10 @@ struct ChartView: View {
             .environment(\.colorScheme, T.dark ? .dark : .light)
             .contentShape(Rectangle())
             .onContinuousHover { phase in
+                guard !ref.menuOpen else { return }
                 if case .active(let p) = phase { hover = p } else { hover = nil }
+                let snap = menuSnapshot(plot)
+                if snap != menuSnap { menuSnap = snap }
                 if let report = onHoverTime {
                     report(hover.flatMap { h in frame(plot).map { f in bars[min(max(f.index(atX: h.x), 0), bars.count - 1)].time } })
                 }
@@ -310,13 +324,12 @@ struct ChartView: View {
                 if let s = selected { Button("Delete drawing") { onDeleteDrawing(s); selected = nil } }
                 if paneEditable {
                     if selected != nil { visualOrderMenu("drawings") }
-                    else if hover.map({ ref.plot.contains($0) }) ?? true { visualOrderMenu("price") }
+                    else if menuSnap.inPlot { visualOrderMenu("price") }
                 }
                 Button("Reset chart view") { resetView() }
-                if paneEditable, let h = hover, let f = frame(ref.plot), ref.plot.contains(h), !bars.isEmpty {
-                    let i = min(max(f.index(atX: h.x), 0), bars.count - 1)
-                    Button("Anchor VWAP here (\(bars[i].time.formatted(date: .abbreviated, time: interval.isIntraday ? .shortened : .omitted)))") {
-                        store.addAnchoredVWAP(at: bars[i].time)
+                if paneEditable, let t = menuSnap.anchor {
+                    Button("Anchor VWAP here (\(t.formatted(date: .abbreviated, time: interval.isIntraday ? .shortened : .omitted)))") {
+                        store.addAnchoredVWAP(at: t)
                     }
                 }
                 if paneEditable, !paneStudies.isEmpty {
@@ -348,7 +361,7 @@ struct ChartView: View {
                     #endif
                 }
             }
-            recompute(); installScrollMonitor()
+            recompute(); installScrollMonitor(); watchMenus()
             restoreZoom()
             // The plot's width is known after the first layout.
             DispatchQueue.main.async { restoreZoom() }
@@ -400,6 +413,7 @@ struct ChartView: View {
             store.eventCardShown = p.map { "\($0.kind == .dividend ? "dividend" : $0.kind == .upcoming ? "next earnings" : "earnings") \($0.date.formatted(.iso8601.year().month().day()))" }
         }
         .onDisappear {
+            ref.menuObservers.forEach { NotificationCenter.default.removeObserver($0) }; ref.menuObservers = []
             #if os(macOS)
             if let m = scrollMonitor { NSEvent.removeMonitor(m); scrollMonitor = nil }
             if pointer { NSCursor.pop(); pointer = false }
@@ -1888,12 +1902,31 @@ struct ChartView: View {
     }
 
     /// "Visual order" submenu: bring a price-chart layer forward or send it back.
+    /// The context menu's subject for where the pointer is now.
+    private func menuSnapshot(_ plot: CGRect) -> MenuSnap {
+        guard let h = hover else { return MenuSnap() }
+        guard plot.contains(h), let f = frame(plot), !bars.isEmpty else { return MenuSnap(inPlot: false, anchor: nil) }
+        return MenuSnap(inPlot: true, anchor: bars[min(max(f.index(atX: h.x), 0), bars.count - 1)].time)
+    }
+
+    /// Mac: notes when a menu opens and closes (see ChartRef.menuOpen).
+    private func watchMenus() {
+        #if os(macOS)
+        guard ref.menuObservers.isEmpty else { return }
+        let r = ref
+        ref.menuObservers = [
+            NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { _ in r.menuOpen = true },
+            NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { _ in r.menuOpen = false },
+        ]
+        #endif
+    }
+
     @ViewBuilder private func visualOrderMenu(_ key: String) -> some View {
         #if os(iOS)
         // The long-press menu: the moves themselves, under a heading.
         Section("Visual order") { visualOrderItems(key) }
         #else
-        Menu("Visual order") { visualOrderItems(key) }
+        Menu("Visual order: \(Layers.title(key, studies: store.studies))") { visualOrderItems(key) }
         #endif
     }
 
