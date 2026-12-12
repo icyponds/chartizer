@@ -199,3 +199,8 @@ extension View {
         self.padding(.horizontal, 7).padding(.vertical, 2).selectedHighlight(on)
     }
 }
+
+extension EnvironmentValues {
+    /// Window x where floating controls over the charts' left edge end (the Mac's drawing tools); 0 = none.
+    @Entry var legendClearance: CGFloat = 0
+}

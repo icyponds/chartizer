@@ -157,8 +157,6 @@ struct ToolRail: View {
     @Environment(Store.self) private var store
     @StateVar private var hoveredTool: String?
 
-    /// Width reserved left of the charts for the strip, and for its folded button.
-    static let gutter: CGFloat = 50, collapsedGutter: CGFloat = 40
 
     var body: some View {
         if store.toolRailCollapsed {
@@ -717,10 +715,16 @@ struct DetailView: View {
         attachPanels(chart)
     }
 
+    @StateVar private var chartMinX: CGFloat = 0
+    /// Window x where the drawing-tools strip ends: legends of charts under it start past this.
+    private var legendClearance: CGFloat { chartMinX + 8 + (store.toolRailCollapsed ? 32 : 36) + 6 }
+
     private var chart: some View {
         ChartGridView(windowID: windowID)
-            // The drawing tools sit in their own gutter left of the charts, so they never cover a legend or candles.
-            .padding(.leading, store.toolRailCollapsed ? ToolRail.collapsedGutter : ToolRail.gutter)
+            // The drawing tools float over the chart's left edge (candles and lines run underneath); legends start
+            // to the right of them.
+            .environment(\.legendClearance, legendClearance)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { chartMinX = $0 }
             .extendsUnderSidebar()
             .overlay(alignment: .topLeading) {
                 ToolRail().padding(.leading, 8).padding(.vertical, 10).frame(maxHeight: .infinity, alignment: .center)

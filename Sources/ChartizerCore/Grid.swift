@@ -609,6 +609,8 @@ private struct GridDivider: View {
 /// One chart of the grid: the live chart when it's the active cell of the live window, else drawn from its feed.
 /// Both are the same ChartView in the same place, so zoom and scroll survive switching.
 struct GridCellView: View {
+    @Environment(\.legendClearance) private var legendClearance
+    @StateVar private var cellMinX: CGFloat = 0
     @Environment(Store.self) private var store
     let windowID: UUID
     let index: Int
@@ -641,6 +643,7 @@ struct GridCellView: View {
                     .id("\(cellID)-\(sym)-\(iv.rawValue)")
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { cellMinX = $0 }
         .overlay(alignment: .bottomLeading) {
             // Name of the chart in the corner (the live one has the top bar), and a mark on charts with their own
             // timeframe: click or right-click it to go back to the window's shared timeframe.
@@ -663,6 +666,7 @@ struct GridCellView: View {
                 .font(.caption2.weight(.semibold))
                 .padding(.horizontal, 7).padding(.vertical, 2).glassCapsule()
                 .padding(6)
+                .padding(.leading, max(0, legendClearance - cellMinX - 6))
             }
         }
         .clipped()

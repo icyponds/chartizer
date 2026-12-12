@@ -45,7 +45,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Menu bar commands, keyboard shortcuts | Mac-only | Touch equivalents in menus |
 | Liquid Glass toolbar (native, separate glass groups) | ✓ | Glass tab bar (shrinks while scrolling), glass header group and timeframe capsule |
 | Watchlist as a floating glass panel over the mirrored chart | ✓ | Watchlists tab (full screen on a phone) |
-| Drawing tools in a glass strip with its own gutter (foldable) | – | Mac-only: no drawing on the phone yet |
+| Drawing tools in a glass strip over the chart, legends start past it (foldable) | – | Mac-only: no drawing on the phone yet |
 | One selected-item style (soft accent pill) everywhere | ✓ | Same shared modifier |
 | Scale switches (% log ETH auto) as floating glass capsules | ✓ | Same shared control (ScaleControls); invert stays in the ⋯ menu |
 | Symbol search as a floating glass panel (like Spotlight) | ✓ | Search tab |

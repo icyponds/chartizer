@@ -148,6 +148,11 @@ struct ChartView: View {
     }
     @StateVar private var cardSize = CGSize(width: 294, height: 160)
 
+    /// Floating tools over the chart's left edge end at this window x (Mac): legends start past them.
+    @Environment(\.legendClearance) private var legendClearance
+    @StateVar private var globalMinX: CGFloat = 0
+    private var legendInset: CGFloat { max(0, legendClearance - globalMinX - 8) }
+
     private let axisWidth: CGFloat = 76
     private let timeAxisHeight: CGFloat = 24
 
@@ -161,12 +166,13 @@ struct ChartView: View {
             let _ = { ref.plotWidth = plot.width; ref.plot = plot; ref.locked = options.locked }()
             ZStack(alignment: .topLeading) {
                 Canvas(rendersAsynchronously: false) { ctx, _ in draw(ctx, plot: plot, panes: paneHs) }
-                legend(plot: plot).padding(8).offset(y: plot.minY)
+                legend(plot: plot).padding(8).padding(.leading, legendInset).offset(y: plot.minY)
                 paneLegends(plot: plot, panes: paneHs)
                 paneDividers(plot: plot, panes: paneHs, width: geo.size.width)
                 if let p = eventPopover { eventCard(p, plot: plot) }
             }
             .background(paper)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { globalMinX = $0 }
             .environment(\.colorScheme, .light)
             .contentShape(Rectangle())
             .onContinuousHover { phase in
@@ -900,7 +906,7 @@ struct ChartView: View {
                                onUp: pos > 0 && paneEditable ? { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(st.id, by: -1) } } : nil,
                                onDown: pos < n - 1 && paneEditable ? { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(st.id, by: 1) } } : nil)
                     .font(.system(size: 11).monospacedDigit())
-                    .padding(.leading, 8)
+                    .padding(.leading, 8 + legendInset)
                     .offset(y: paneTop(plot, panes, k) + 3)
             }
         }
