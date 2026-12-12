@@ -533,6 +533,12 @@ enum AppCommands {
             guard let i = parseInterval(t) else { throw ControlError("Unknown timeframe \(t)") }
             s.interval = i; return i.rawValue
         })
+        c.append(AppCommand(name: "pan_chart", summary: "Scroll the live chart sideways: by a number of bars (positive shows older bars, and past the first bar leaves empty space on the left; negative leaves empty space after the latest bar), or back to the latest bar.",
+                   params: [.opt("bars", .number, "Bars to scroll; positive = back in time"), .opt("latest", .boolean, "Back to the latest bar")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+            s.panRequest = PanRequest(bars: a.double("bars") ?? 0, latest: a.bool("latest") == true)
+            try? await Task.sleep(for: .milliseconds(150))
+            return ["bars_hidden_right": s.panOffset, "bars": s.bars.count]
+        })
         c.append(AppCommand(name: "get_zoom", summary: "Chart zoom as candle width (points per bar, anchored to the latest bar), saved per chart and the same on every timeframe. Null means the default (150 bars across on a Mac).",
                    params: [.opt("chart", .integer, "Chart number in the window's grid (default: the active one)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
             let (cell, _) = try zoomTarget(s, a)

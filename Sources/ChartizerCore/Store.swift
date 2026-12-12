@@ -48,6 +48,9 @@ final class Store {
     /// Windows being opened as a tab of another (new id → the window it joins). macOS only.
     @ObservationIgnored var pendingTabParent: [UUID: UUID] = [:]
     var eventCardRequest: EventCardRequest?
+    var panRequest: PanRequest?
+    /// Bars hidden past the live chart's right edge (negative: empty space after the last bar), as last drawn.
+    var panOffset: Double = 0
     /// Bumped when a crypto symbol's data source changes (the Feed menu redraws).
     var cryptoFeedVersion = 0
     /// Options chain and strategy builder (Options.swift).

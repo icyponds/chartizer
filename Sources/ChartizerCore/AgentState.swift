@@ -6,6 +6,8 @@ import SwiftUI
 struct PanelRequest: Equatable { let name: String; let id = UUID() }
 /// An agent's request to open (or close) the card of an event bubble on the live chart.
 struct EventCardRequest: Equatable { var date: Date; var kind: EventDetailView.Kind?; var hide = false; let id = UUID() }
+/// An agent's request to scroll the live chart: by `bars` (positive shows older bars), or back to the latest.
+struct PanRequest: Equatable { var bars: Double; var latest = false; let id = UUID() }
 struct AgentToast: Equatable { let text: String; let id = UUID() }
 
 /// Chart state saved before each agent change, so the toast's Undo (and the `undo` tool) can put it back.

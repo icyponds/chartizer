@@ -270,6 +270,11 @@ struct ChartView: View {
         }
         .onChange(of: rightOffset) { _, _ in reportView() }
         .onChange(of: syncView) { _, v in applyView(v) }
+        .onChange(of: store.panRequest) { _, r in
+            guard paneEditable, let r else { return }
+            rightOffset = r.latest ? 0 : clampOffset(rightOffset + r.bars)
+        }
+        .onChange(of: rightOffset) { _, o in if paneEditable { store.panOffset = o } }
         // Event cards opened or closed by an AI agent (show_event_card), on the live chart.
         .onChange(of: store.eventCardRequest) { _, r in
             guard paneEditable, let r else { return }
