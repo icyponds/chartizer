@@ -16,8 +16,9 @@ struct ChartizerApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Chartizer") {
-            ContentView()
+        // One window group; each window has an id that keys its chart grid in windows.json.
+        WindowGroup("Chartizer", for: UUID.self) { $windowID in
+            ContentView(windowID: windowID ?? Store.mainWindowID)
                 .environment(store)
                 .frame(minWidth: 900, minHeight: 560)
                 .overlay(alignment: .bottom) { AgentToastView().environment(store) }
@@ -27,8 +28,10 @@ struct ChartizerApp: App {
                     ControlServer.shared.setEnabled(LocalPrefs.shared.bool("aiControl", default: Defaults.aiControl))
                 }
         }
+        defaultValue: { Store.mainWindowID }
         .windowToolbarStyle(.unifiedCompact)
         .commands {
+            CommandGroup(replacing: .newItem) { NewWindowButton(store: store) }
             CommandGroup(after: .toolbar) {
                 Button("Symbol Search…") { store.searchForCompare = false; store.showSearch = true }
                     .keyboardShortcut("k")
@@ -44,6 +47,8 @@ struct ChartizerApp: App {
 
 struct ContentView: View {
     @Environment(Store.self) private var store
+    @Environment(\.openWindow) private var openWindow
+    let windowID: UUID
     @StateVar private var keyMonitor: Any?
 
     var body: some View {
@@ -58,15 +63,25 @@ struct ContentView: View {
                 let w = min(maxW, max(210, CGFloat(ProcessInfo.processInfo.environment["CHARTIZER_WL_WIDTH"].flatMap(Double.init)
                                                    ?? Double(store.savedWatchlistWidth ?? total * Defaults.watchlistFraction))))
                 HStack(spacing: 0) {
-                    DetailView().frame(maxWidth: .infinity)
-                    SplitHandle { dx in store.setWatchlistWidth(min(maxW, max(210, w - dx))) }
-                    WatchlistView().frame(width: w)
+                    DetailView(windowID: windowID).frame(maxWidth: .infinity)
+                    if store.chartWindows.first(where: { $0.id == windowID })?.showWatchlist ?? true {
+                        SplitHandle { dx in store.setWatchlistWidth(min(maxW, max(210, w - dx))) }
+                        WatchlistView().frame(width: w)
+                    }
                 }
             }
         }
         .sheet(isPresented: $store.showSearch) { SearchPanel().environment(store).dismissOnOutsideClick() }
         .onAppear(perform: installTypeToSearch)
-        .background(WindowFrameSaver())
+        .background(WindowTracker(windowID: windowID, store: store))
+        .onAppear {
+            store.ensureWindow(windowID)
+            store.openWindowAction = { id in openWindow(value: id) }
+            // The main window reopens the other windows that were open at quit.
+            if windowID == Store.mainWindowID {
+                for w in store.chartWindows where w.id != Store.mainWindowID { openWindow(value: w.id) }
+            }
+        }
     }
 
     /// Type anywhere (outside a text field) to open symbol search with that first character.
@@ -561,52 +576,31 @@ struct SearchPanel: View {
 
 struct DetailView: View {
     @Environment(Store.self) private var store
+    let windowID: UUID
     @StateVar private var showIndicators = false
     @StateVar private var showMAEditor = false
     @StateVar private var showFinancials = false
     @StateVar private var showCurve = false
     @StateVar private var showTimeframes = false
+    @StateVar private var barWidth: CGFloat = 1400
 
     var body: some View {
         @Bindable var store = store
         VStack(spacing: 0) {
+            // A narrow window (grids, or the watchlist open) shows icons instead of labels, then drops the quote.
             topBar
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).clipped()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
             Divider()
-            Group {
-                if store.bars.isEmpty {
-                    if let e = store.error { ContentUnavailableView("Couldn't load data", systemImage: "wifi.exclamationmark", description: Text(e)) }
-                    else if store.loading { ProgressView() }
-                    else { ContentUnavailableView("Type a symbol to start", systemImage: "chart.xyaxis.line") }
-                } else {
-                    ChartView(
-                        symbol: store.barsSymbol ?? "",
-                        bars: store.bars, interval: store.interval, averages: store.movingAverages, events: store.events,
-                        compares: store.compareSymbols.enumerated().map { k, s in
-                            CompareSeries(symbol: s, bars: store.compareBars[s] ?? [], colorHex: compareColors[k % compareColors.count])
-                        },
-                        options: ChartOptions(log: store.logScale, inverted: store.inverted, percent: store.percentScale,
-                                              locked: store.locked, autoScale: store.autoScale),
-                        drawings: store.drawings[store.selectedSymbol ?? ""] ?? [],
-                        activeTool: store.activeTool,
-                        onAddDrawing: store.addDrawing,
-                        onUpdateDrawing: store.updateDrawing,
-                        onDeleteDrawing: store.removeDrawing,
-                        onToolFinished: { store.activeTool = nil },
-                        onSetAutoScale: { store.autoScale = $0 },
-                        hidden: store.hiddenSeries,
-                        onToggleHidden: { store.toggleHidden($0) },
-                        onRemoveCompare: { s in store.compareSymbols.removeAll { $0 == s }; store.compareBars[s] = nil },
-                        onRemoveAllCompares: { store.compareSymbols = []; store.compareBars = [:] },
-                        studies: store.studies,
-                        style: store.chartStyle,
-                        onRemoveStudy: { store.removeStudy($0) })
-                    .id("\(store.barsSymbol ?? "")-\(store.interval.rawValue)")
-                }
-            }
+            ChartGridView(windowID: windowID)
             Divider()
             bottomBar
         }
         .navigationTitle(Bundle.main.bundleIdentifier == "local.chartizer" ? "Chartizer" : "Chartizer (test copy)")
+    }
+
+    @ViewBuilder private func barLabel(_ title: String, _ icon: String) -> some View {
+        if barWidth < 1020 { Image(systemName: icon) } else { Label(title, systemImage: icon) }
     }
 
     private var topBar: some View {
@@ -642,7 +636,13 @@ struct DetailView: View {
             Divider().frame(height: 18)
             ChartTypeMenu()
             LayoutMenu()
-            Button { showIndicators.toggle() } label: { Label("Indicators", systemImage: "function") }
+            GridMenuButton(windowID: windowID)
+            Button {
+                if let i = store.windowIndex(windowID) { store.chartWindows[i].showWatchlist.toggle(); store.scheduleGridSave() }
+            } label: { Image(systemName: "sidebar.right") }
+                .buttonStyle(.borderless).fixedSize()
+                .help("Show or hide the watchlist in this window")
+            Button { showIndicators.toggle() } label: { barLabel("Indicators", "function") }
                 .buttonStyle(.borderless).fixedSize()
                 .keyboardShortcut("/", modifiers: [.command])
                 .help("Indicator library (⌘/)")
@@ -651,7 +651,7 @@ struct DetailView: View {
                         .environment(store).padding()
                 }
                 .popover(isPresented: $showMAEditor) { IndicatorEditor().environment(store).padding() }
-            Button { showFinancials = true } label: { Label("Financials", systemImage: "chart.bar.doc.horizontal") }
+            Button { showFinancials = true } label: { barLabel("Financials", "chart.bar.doc.horizontal") }
                 .buttonStyle(.borderless).fixedSize()
                 .keyboardShortcut("e", modifiers: [.command])
                 .help("Earnings, revenue, P/E (⌘E)")
@@ -667,7 +667,7 @@ struct DetailView: View {
                     }
                 }
             if store.selectedSymbol.flatMap(CurveSpec.of) != nil {
-                Button { showCurve = true } label: { Label("Curve", systemImage: "chart.line.uptrend.xyaxis") }
+                Button { showCurve = true } label: { barLabel("Curve", "chart.line.uptrend.xyaxis") }
                     .buttonStyle(.borderless).fixedSize()
                     .help("Futures curve: every contract month, vs 1W / 1M / 3M / 1Y ago")
             }
@@ -701,7 +701,7 @@ struct DetailView: View {
                 }
             }
             Spacer()
-            if let s = store.selectedSymbol { TopQuote(cell: store.cell(s)) }
+            if let s = store.selectedSymbol, barWidth >= 760 { TopQuote(cell: store.cell(s)) }
             Button { Task { await store.reloadAll() } } label: { Image(systemName: "arrow.clockwise") }
                 .buttonStyle(.borderless).help("Reload")
         }

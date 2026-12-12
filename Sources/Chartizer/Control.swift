@@ -151,12 +151,109 @@ enum AppCommands {
             "layout": s.currentLayout.name, "layout_modified": s.layoutModified, "layouts": s.allLayouts.map(\.name),
             "watchlist": s.currentList?.name ?? NSNull(), "watchlists": s.watchlists.map(\.name),
             "drawings": (s.drawings[s.selectedSymbol ?? ""] ?? []).count,
+            "grid": gridInfo(s, s.liveWindow),
+            "windows": s.chartWindows.count,
             "last_bar": s.bars.last.map { ["time": iso($0.time), "open": $0.open, "high": $0.high, "low": $0.low, "close": $0.close, "volume": $0.volume] } ?? NSNull(),
         ]
     }
 
+    static func gridInfo(_ s: Store, _ id: UUID) -> Any {
+        s.captureLiveCell()
+        guard let w = s.chartWindows.first(where: { $0.id == id }), let wi = s.chartWindows.firstIndex(where: { $0.id == id }) else { return NSNull() }
+        return ["window": wi + 1, "layout": w.preset.name, "rows_or_columns": w.preset.groups, "columns": w.preset.columns,
+                "active_chart": w.active + 1,
+                "shared_timeframe": w.shared.rawValue,
+                "charts": w.cells.enumerated().map { k, c in ["chart": k + 1, "symbol": c.symbol ?? NSNull(), "timeframe": c.interval.rawValue,
+                                                             "own_timeframe": w.hasOwnInterval(k),
+                                                             "chart_type": c.chartStyle.type.rawValue, "indicators": c.studies.map(\.kind.short)] as [String: Any] },
+                "sync": ["symbol": w.sync.symbol, "timeframe": w.sync.interval, "crosshair": w.sync.crosshair, "time": w.sync.time],
+                "watchlist_shown": w.showWatchlist]
+    }
+
+    private static func window(_ s: Store, _ a: CommandArgs) throws -> UUID {
+        guard let n = a.int("window") else { return s.liveWindow }
+        guard s.chartWindows.indices.contains(n - 1) else { throw ControlError("No window \(n); there are \(s.chartWindows.count)") }
+        return s.chartWindows[n - 1].id
+    }
+
     static let all: [AppCommand] = {
         var c: [AppCommand] = []
+        // Grid and windows
+        c.append(AppCommand(name: "set_grid", summary: "How many charts a window shows. Either rows and columns (up to 32 charts), or 'groups': charts per row, e.g. [1,2] = one on top, two below; with 'columns': true the groups are columns, e.g. [1,2] = one big left, two stacked right.",
+                            params: [.opt("rows", .integer, "Rows"), .opt("cols", .integer, "Columns"), .opt("groups", .array, "Charts per row (or column)", items: .integer),
+                                     .opt("columns", .boolean, "Groups are columns"), .opt("window", .integer, "Window number (default: the active one)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let id = try window(s, a)
+            let p: GridPreset
+            if let g = a.array("groups") as? [NSNumber], !g.isEmpty { p = GridPreset(groups: g.map { max(1, $0.intValue) }, columns: a.bool("columns") ?? false) }
+            else { p = .custom(rows: a.int("rows") ?? 1, cols: a.int("cols") ?? 1) }
+            guard p.count <= GridPreset.maxCells else { throw ControlError("Up to \(GridPreset.maxCells) charts") }
+            s.setPreset(p, window: id)
+            return gridInfo(s, id)
+        })
+        c.append(AppCommand(name: "select_chart", summary: "Make a chart of the grid the active one (the one other tools change). Charts are numbered left to right, top to bottom, from 1.",
+                            params: [.req("chart", .integer, "Chart number"), .opt("window", .integer, "Window number")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let id = try window(s, a)
+            guard let n = a.int("chart"), let w = s.windowIndex(id), s.chartWindows[w].cells.indices.contains(n - 1) else { throw ControlError("No such chart") }
+            s.activate(window: id, cell: n - 1)
+            return gridInfo(s, id)
+        })
+        c.append(AppCommand(name: "set_chart_sync", summary: "What the charts of a window share: symbol, timeframe, crosshair, time range.",
+                            params: [.opt("symbol", .boolean, "Same symbol"), .opt("timeframe", .boolean, "Same timeframe"), .opt("crosshair", .boolean, "Crosshair"),
+                                     .opt("time", .boolean, "Scroll and zoom together"), .opt("window", .integer, "Window number")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let id = try window(s, a)
+            var y = s.chartWindows.first { $0.id == id }?.sync ?? GridSync()
+            if let v = a.bool("symbol") { y.symbol = v }; if let v = a.bool("timeframe") { y.interval = v }
+            if let v = a.bool("crosshair") { y.crosshair = v }; if let v = a.bool("time") { y.time = v }
+            s.setSync(y, window: id)
+            return gridInfo(s, id)
+        })
+        c.append(AppCommand(name: "set_pane_interval", summary: "Give one chart of the grid its own timeframe; the others keep the shared one.",
+                            params: [.req("chart", .integer, "Chart number"), .req("timeframe", .string, "Timeframe, e.g. 5m, 1h, D, W, 3M"),
+                                     .opt("window", .integer, "Window number")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let id = try window(s, a)
+            guard let t = a.optString("timeframe"), let iv = parseInterval(t) else { throw ControlError("Unknown timeframe") }
+            guard let n = a.int("chart"), let w = s.windowIndex(id), s.chartWindows[w].cells.indices.contains(n - 1) else { throw ControlError("No such chart") }
+            s.setPaneInterval(iv, window: id, cell: n - 1)
+            return gridInfo(s, id)
+        })
+        c.append(AppCommand(name: "clear_pane_interval", summary: "Put a chart back on the window's shared timeframe (without 'chart': every chart).",
+                            params: [.opt("chart", .integer, "Chart number"), .opt("window", .integer, "Window number")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let id = try window(s, a)
+            if let n = a.int("chart") {
+                guard let w = s.windowIndex(id), s.chartWindows[w].cells.indices.contains(n - 1) else { throw ControlError("No such chart") }
+                s.setPaneInterval(nil, window: id, cell: n - 1)
+            } else { s.clearPaneIntervals(window: id) }
+            return gridInfo(s, id)
+        })
+        c.append(AppCommand(name: "set_shared_timeframe", summary: "The timeframe every chart of a window follows (charts with their own timeframe keep it).",
+                            params: [.req("timeframe", .string, "Timeframe"), .opt("window", .integer, "Window number")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let id = try window(s, a)
+            guard let t = a.optString("timeframe"), let iv = parseInterval(t) else { throw ControlError("Unknown timeframe") }
+            s.setSharedInterval(iv, window: id)
+            return gridInfo(s, id)
+        })
+        c.append(AppCommand(name: "list_windows", summary: "Open windows with their chart grids.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+            s.chartWindows.map { gridInfo(s, $0.id) }
+        })
+        c.append(AppCommand(name: "new_window", summary: "Open another window (starts with a copy of the active chart).") { (s: Store, _: CommandArgs) async throws -> Any in
+            guard let open = s.openWindowAction else { throw ControlError("No window to open from") }
+            let id = s.newWindowState(); open(id)
+            return ["window": s.chartWindows.count]
+        })
+        c.append(AppCommand(name: "close_window", summary: "Close a window (not the main one, window 1).",
+                            params: [.req("window", .integer, "Window number")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let id = try window(s, a)
+            guard id != Store.mainWindowID else { throw ControlError("The main window stays open") }
+            NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue.contains(id.uuidString) == true }?.close()
+            s.windowClosed(id)
+            return ["windows": s.chartWindows.count]
+        })
+        c.append(AppCommand(name: "show_watchlist", summary: "Show or hide the watchlist panel in a window.",
+                            params: [.req("shown", .boolean, "Shown"), .opt("window", .integer, "Window number")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let id = try window(s, a)
+            if let w = s.windowIndex(id) { s.chartWindows[w].showWatchlist = a.bool("shown") ?? true; s.scheduleGridSave() }
+            return gridInfo(s, id)
+        })
         // State and data
         c.append(AppCommand(name: "get_state", summary: "Everything on screen: symbol, timeframe, chart type and style, indicators, moving averages, compares, toggles, layout, watchlists.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in state(s) })
         c.append(AppCommand(name: "search", summary: "Search symbols (stocks, ETFs, futures, crypto on each exchange, indices, FX, crypto market caps).",
@@ -517,19 +614,30 @@ struct AgentSnapshot {
     let drawings: [String: [Drawing]]
     let watchlists: [Watchlist]
     let selectedList: UUID?
+    let windows: [ChartWindowState]
 }
 
 extension Store {
     func snapshotForAgent() {
         agentUndo.append(AgentSnapshot(layout: captureLayout(name: "", includeSymbol: false), symbol: selectedSymbol, compares: compareSymbols,
-                                       drawings: drawings, watchlists: watchlists, selectedList: selectedListID))
+                                       drawings: drawings, watchlists: watchlists, selectedList: selectedListID,
+                                       windows: { captureLiveCell(); return chartWindows }()))
         if agentUndo.count > 30 { agentUndo.removeFirst() }
     }
 
     @discardableResult func undoAgentChange() -> Bool {
         guard let s = agentUndo.popLast() else { return false }
-        let keepID = currentLayoutID
-        applyLayout(s.layout); currentLayoutID = keepID; saveLayouts()
+        // Grids first (window frames stay where they are now), then the live chart's own setup.
+        for w in s.windows {
+            guard let i = windowIndex(w.id) else { continue }
+            var restored = w; restored.frame = chartWindows[i].frame
+            chartWindows[i] = restored
+        }
+        if let w = windowIndex(liveWindow), !chartWindows[w].cells.indices.contains(chartWindows[w].active) { chartWindows[w].active = 0 }
+        var layout = s.layout; layout.symbol = s.symbol; layout.compares = s.compares
+        applyCell(layout)
+        extendedHours = s.layout.extendedHours
+        scheduleGridSave()
         if selectedSymbol != s.symbol { selectedSymbol = s.symbol }
         if compareSymbols != s.compares { compareSymbols = s.compares }
         drawings = s.drawings

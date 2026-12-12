@@ -14,3 +14,5 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
 - Data check: `CHARTIZER_VALIDATE=1 <copy of the app>/Contents/MacOS/Chartizer` prints bar counts, spacing, flat bars,
   bad candles, out-of-order times and spikes for every feed and timeframe (Validate.swift);
   `CHARTIZER_VALIDATE="SYMBOL|tf|time"` prints the bars around a time. Every series goes through `BarCleaner`.
+- Chart grid (Grid.swift): the live chart (Store state) is the active cell of `liveWindow`; other cells render from
+  `CellFeed` and the shared `BarCache`. Debug hook `CHARTIZER_GRID=RxC`. Per-cell timeframes: `ownInterval`.

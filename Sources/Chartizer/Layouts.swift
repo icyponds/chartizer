@@ -16,6 +16,8 @@ struct ChartLayout: Codable, Identifiable, Equatable {
     /// Saved only when "Include symbol" is on.
     var symbol: String?
     var compares: [String]?
+    /// The window's whole chart grid, when it had more than one chart (Grid.swift).
+    var grid: GridSnapshot?
 
     static let defaultID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
     static var builtInDefault: ChartLayout {
@@ -59,6 +61,12 @@ extension Store {
     }
 
     func applyLayout(_ l: ChartLayout) {
+        if let g = l.grid {
+            applyGrid(g, keepSymbols: l.symbol == nil)
+        } else if let w = windowIndex(liveWindow), chartWindows[w].cells.count > 1 {
+            // A one-chart layout on a grid: back to one chart, the active one.
+            setPreset(.single)
+        }
         chartStyle = l.chartStyle; studies = l.studies; movingAverages = l.movingAverages
         hiddenSeries = Set(l.hidden); LocalPrefs.shared.set(l.hidden, forKey: "chart.hidden")
         logScale = l.logScale; percentScale = l.percentScale; inverted = l.inverted; autoScale = l.autoScale
@@ -76,12 +84,14 @@ extension Store {
         let old = layouts[i]
         var l = captureLayout(name: old.name, includeSymbol: old.symbol != nil || layoutIncludesSymbol)
         l.id = old.id
+        l.grid = multiGridSnapshot()
         layouts[i] = l
         saveLayouts()
     }
 
     func saveLayoutAs(_ name: String) {
-        let l = captureLayout(name: name, includeSymbol: layoutIncludesSymbol)
+        var l = captureLayout(name: name, includeSymbol: layoutIncludesSymbol)
+        l.grid = multiGridSnapshot()
         layouts.append(l)
         currentLayoutID = l.id
         saveLayouts()
@@ -95,6 +105,12 @@ extension Store {
         layouts.removeAll { $0.id == id }
         if currentLayoutID == id { currentLayoutID = ChartLayout.defaultID }
         saveLayouts()
+    }
+
+    /// The live window's grid, if it has more than one chart.
+    func multiGridSnapshot() -> GridSnapshot? {
+        guard let g = gridSnapshot(), g.cells.count > 1 else { return nil }
+        return g
     }
 
     func saveLayouts() {

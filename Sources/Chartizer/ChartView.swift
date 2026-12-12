@@ -72,6 +72,13 @@ struct ChartView: View {
     var studies: [Study] = []
     var style = Defaults.chartStyle
     var onRemoveStudy: (UUID) -> Void = { _ in }
+    /// Pane order and heights can be changed (only on the live chart of a grid).
+    var paneEditable = true
+    /// Chart grid sync (Grid.swift): another chart's crosshair time, and the visible time range.
+    var syncTime: Date? = nil
+    var onHoverTime: ((Date?) -> Void)? = nil
+    var syncView: ChartViewSync? = nil
+    var onViewChange: ((Date, Date) -> Void)? = nil
     @StateVar private var studyOut: [UUID: StudyOutput] = [:]
     @StateVar private var studySettings: UUID?
     @Environment(Store.self) private var store
@@ -155,6 +162,9 @@ struct ChartView: View {
             .contentShape(Rectangle())
             .onContinuousHover { phase in
                 if case .active(let p) = phase { hover = p } else { hover = nil }
+                if let report = onHoverTime {
+                    report(hover.flatMap { h in frame(plot).map { f in bars[min(max(f.index(atX: h.x), 0), bars.count - 1)].time } })
+                }
                 // Pointing-hand cursor over E / D markers.
                 let over = hover.flatMap { h in frame(plot).flatMap { marker(at: h, $0, plot) } } != nil
                 if over != pointer {
@@ -185,6 +195,9 @@ struct ChartView: View {
             }
         }
         .onAppear { recompute(); installScrollMonitor() }
+        .onChange(of: visibleCount) { _, _ in reportView() }
+        .onChange(of: rightOffset) { _, _ in reportView() }
+        .onChange(of: syncView) { _, v in applyView(v) }
         .onDisappear {
             if let m = scrollMonitor { NSEvent.removeMonitor(m); scrollMonitor = nil }
             if pointer { NSCursor.pop(); pointer = false }
@@ -210,6 +223,22 @@ struct ChartView: View {
     /// Bars across the plot: the zoom level, but no wider than the data, so short histories (quarterly, yearly)
     /// fill the chart instead of sitting at the right edge.
     private var viewCount: Double { min(visibleCount, max(Double(bars.count) + 2, 10)) }
+    /// Time sync: tell the grid which time range is visible, and follow the range another chart reports.
+    private func reportView() {
+        guard let report = onViewChange, !bars.isEmpty else { return }
+        let last = Double(bars.count - 1) - rightOffset
+        let a = min(max(Int((last - viewCount).rounded()), 0), bars.count - 1), b = min(max(Int(last.rounded()), 0), bars.count - 1)
+        report(bars[a].time, bars[b].time)
+    }
+
+    private func applyView(_ v: ChartViewSync?) {
+        guard let v, bars.count > 1 else { return }
+        let a = bars.lastIndex { $0.time <= v.start } ?? 0, b = bars.lastIndex { $0.time <= v.end } ?? 0
+        let count = clampCount(Double(max(b - a, 10))), off = Double(bars.count - 1 - b)
+        if abs(count - visibleCount) > 0.5 { visibleCount = count }
+        if abs(off - rightOffset) > 0.5 { rightOffset = clampOffset(off) }
+    }
+
     private func resetView() { visibleCount = 150; rightOffset = 0; manualRange = nil; onSetAutoScale(true) }
     private func clampCount(_ c: Double) -> Double { min(max(c, 10), max(Double(bars.count) + 20, 30)) }
     private func clampOffset(_ o: Double) -> Double { min(max(o, -visibleCount * 0.8), max(Double(bars.count) - 5, 0)) }
@@ -571,6 +600,13 @@ struct ChartView: View {
                 color: Color(hex: c.colorHex))
         }
 
+        // Another chart's crosshair (grid sync): the vertical line at the same time.
+        if hover == nil, let t = syncTime, let first = bars.first, t >= first.time,
+           let i = bars.lastIndex(where: { $0.time <= t }), i >= f.start, i < f.end {
+            var line = Path()
+            line.move(to: CGPoint(x: f.x(i), y: full.minY)); line.addLine(to: CGPoint(x: f.x(i), y: full.maxY))
+            ctx.stroke(line, with: .color(textColor.opacity(0.4)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+        }
         // Crosshair with price and date tags (the vertical line runs through the indicator panes)
         if let h = hover, full.contains(h) {
             var cross = Path()
@@ -739,7 +775,7 @@ struct ChartView: View {
                             paneDrag = (st.id, start, min(max(start - v.translation.height, 40), 600))
                         }
                         .onEnded { _ in
-                            if let p = paneDrag { store.setPaneHeight(p.id, Double(p.height)) }
+                            if let p = paneDrag, paneEditable { store.setPaneHeight(p.id, Double(p.height)) }
                             paneDrag = nil
                         })
                     .offset(y: paneTop(plot, panes, k) - 3)
@@ -757,8 +793,8 @@ struct ChartView: View {
             let n = paneStudies.count
             ForEach(Array(paneStudies.enumerated()), id: \.element.id) { k, st in
                 studyLegendRow(st, index: i,
-                               onUp: k > 0 ? { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(st.id, by: -1) } } : nil,
-                               onDown: k < n - 1 ? { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(st.id, by: 1) } } : nil)
+                               onUp: k > 0 && paneEditable ? { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(st.id, by: -1) } } : nil,
+                               onDown: k < n - 1 && paneEditable ? { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(st.id, by: 1) } } : nil)
                     .font(.system(size: 11).monospacedDigit())
                     .padding(.leading, 8)
                     .offset(y: paneTop(plot, panes, k) + 3)

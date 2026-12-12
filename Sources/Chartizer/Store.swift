@@ -23,8 +23,29 @@ private struct Settings: Codable {
 final class Store {
     var watchlists: [Watchlist] = [] { didSet { save() } }
     var selectedListID: UUID? { didSet { save(); Task { await refreshQuotes() } } }
-    var selectedSymbol: String? { didSet { if oldValue != selectedSymbol, loaded { save(); Task { await loadBars() } } } }
-    var interval: Interval = Defaults.interval { didSet { if oldValue != interval, loaded { save(); Task { await loadBars() } } } }
+    var selectedSymbol: String? {
+        didSet {
+            guard oldValue != selectedSymbol, loaded else { return }
+            save(); Task { await loadBars() }
+            if let s = selectedSymbol { syncSymbolToGrid(s) }
+        }
+    }
+    var interval: Interval = Defaults.interval {
+        didSet {
+            guard oldValue != interval, loaded else { return }
+            save(); Task { await loadBars() }
+            syncIntervalToGrid(interval)
+        }
+    }
+    /// Windows and their chart grids (Grid.swift); the live chart is the active cell of `liveWindow`.
+    var chartWindows: [ChartWindowState] = []
+    var liveWindow: UUID = Store.mainWindowID
+    @ObservationIgnored var applyingCell = false
+    @ObservationIgnored var cellFeeds: [UUID: CellFeed] = [:]
+    @ObservationIgnored var hiddenWindows: Set<UUID> = []
+    @ObservationIgnored var gridSaveTask: Task<Void, Never>?
+    @ObservationIgnored var terminating = false
+    @ObservationIgnored var openWindowAction: ((UUID) -> Void)?
     var movingAverages: [MovingAverage] = [] { didSet { save() } }
     var provider: ProviderKind = .yahoo { didSet { if loaded { save(); Task { await reloadAll() } } } }
 
@@ -32,7 +53,7 @@ final class Store {
     /// BTC redraws one row instead of re-laying out the whole watchlist (that cost 10–17% CPU while streaming).
     @ObservationIgnored var quotes: [String: Quote] = [:] {
         didSet {
-            for (k, v) in quotes where oldValue[k] != v {
+            for (k, v) in quotes where oldValue[k] != v {   // (also observed by the grid's background charts)
                 let c = cell(k)
                 if let old = oldValue[k]?.price, old != v.price { c.tick(up: v.price > old) }
                 c.quote = v
@@ -84,8 +105,9 @@ final class Store {
         }
         loadUIState()
         loadLayouts()
+        loadGrid()
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.saveUIStateNow() }
+            MainActor.assumeIsolated { self?.terminating = true; self?.saveGridNow(); self?.saveUIStateNow() }
         }
         // Debug hooks for window captures of a separate test copy: pick symbol / list / timeframe.
         let env = ProcessInfo.processInfo.environment
@@ -218,7 +240,7 @@ final class Store {
     func loadCompares() async {
         let syms = compareSymbols, iv = interval, dp = dataProvider
         var out: [String: [Bar]] = [:]
-        for s in syms { out[s] = (try? await dp.bars(symbol: s, interval: iv)) ?? [] }
+        for s in syms { out[s] = (try? await BarCache.shared.bars(s, iv, maxAge: 15, provider: dp)) ?? [] }
         guard syms == compareSymbols, iv == interval else { return }
         compareBars = out
     }
@@ -249,8 +271,11 @@ final class Store {
         defer { loading = false }
         do {
             let newSymbol = sym != barsSymbol
-            let b = try await dataProvider.bars(symbol: sym, interval: interval)
-            guard sym == selectedSymbol else { return }   // user moved on
+            let iv = interval
+            // Another chart may already have this symbol and timeframe: show it at once, then refresh.
+            if newSymbol || bars.isEmpty, let cached = BarCache.shared.peek(sym, iv) { bars = cached; barsSymbol = sym; events = [] }
+            let b = try await BarCache.shared.bars(sym, iv, maxAge: 15, provider: dataProvider)
+            guard sym == selectedSymbol, iv == interval else { return }   // user moved on
             if newSymbol { events = [] }
             bars = b
             barsSymbol = sym
@@ -271,6 +296,7 @@ final class Store {
     func refreshQuotes() async {
         var syms = (currentList?.symbols ?? []).filter { !$0.hasPrefix("###") }
         if let s = selectedSymbol, !syms.contains(s) { syms.append(s) }
+        for s in gridSymbols.sorted() where !syms.contains(s) && Expr.parse(s) == nil { syms.append(s) }
         updateCryptoSubscriptions()
         // Streamed crypto pairs don't need polling, except every 5 min to refresh the 00:00 UTC baseline.
         let refreshBaseline = Date().timeIntervalSince(cryptoBaselineAt) > 300
@@ -293,7 +319,7 @@ final class Store {
 
     /// Every crypto pair in any watchlist, plus the chart and its compares.
     private func updateCryptoSubscriptions() {
-        var all = Set(watchlists.flatMap(\.symbols))
+        var all = Set(watchlists.flatMap(\.symbols)).union(gridSymbols)
         if let s = selectedSymbol { all.insert(s) }
         all.formUnion(compareSymbols)
         cryptoStream.setPairs(Set(all.compactMap { CryptoDirectory.shared.resolve($0) }))
@@ -303,7 +329,7 @@ final class Store {
     /// when a tick falls past the current one's end.
     private func applyCryptoTicks(_ ticks: [String: CryptoStream.Tick]) {
         var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
-        let symbols = Set(watchlists.flatMap(\.symbols) + [selectedSymbol].compactMap { $0 } + compareSymbols)
+        let symbols = Set(watchlists.flatMap(\.symbols) + [selectedSymbol].compactMap { $0 } + compareSymbols).union(gridSymbols)
         for s in symbols {
             guard let p = CryptoDirectory.shared.resolve(s), let t = ticks[p.key] else { continue }
             let prev = quotes[s]?.previousClose ?? t.price
@@ -341,6 +367,7 @@ final class Store {
                 try? await Task.sleep(for: .seconds(active ? 5 : 30))
                 guard let self else { return }
                 await self.refreshQuotes()
+                self.refreshFeeds()
                 // Intraday bars: full refresh each minute so new candles appear.
                 if self.interval.isIntraday, Date().timeIntervalSince(self.lastFullBarLoad) > 60 {
                     await self.loadBars()
@@ -420,6 +447,10 @@ final class Store {
         movingAverages = Defaults.movingAverages; studies = Defaults.studies; interval = Defaults.interval
         chartStyle = Defaults.chartStyle
         compareSymbols = []; compareBars = [:]
+        if let w = windowIndex(liveWindow) {
+            chartWindows[w].sync = GridSync(); chartWindows[w].showWatchlist = Defaults.showWatchlist
+        }
+        setPreset(.single)
         LocalPrefs.shared.reset()
         hiddenSeries = []; collapsedSections = []
         extendedHours = Defaults.extendedHours

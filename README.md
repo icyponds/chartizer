@@ -14,6 +14,10 @@ extended-hours stock data, financials and futures curves, all from free data sou
 - Earnings and dividend markers with reported vs. estimate details
 - Financials sheet: overview, earnings, estimates, dividends, income statement
 - Futures curve with historical overlays
+- Several charts per window (2 to 32, preset or custom tiles, draggable dividers) and several windows (⌘N).
+  Charts share one timeframe by default; changing the timeframe of the active chart changes only that chart
+  (marked with a pin, click it to go back). Sync options: symbol, same timeframe, crosshair, time range.
+  The window grid is saved in windows.json and in saved layouts.
 
 ## Build
 

@@ -21,6 +21,11 @@ enum Defaults {
     static let locked = false, logScale = false, percentScale = false, inverted = false, autoScale = true
     static let extendedHours = true
     static let flashTicks = true
+    /// Chart grid (Grid.swift): one chart per window. With several, all start on one shared timeframe and only the
+    /// crosshair is synced; changing the timeframe of the active chart gives that chart its own timeframe
+    /// (`interval: true` would change every chart instead).
+    static let gridSync = (symbol: false, interval: false, crosshair: true, time: false)
+    static let showWatchlist = true
     /// Local AI control server for the chartizer-mcp bridge (Control.swift). Off until the user turns it on.
     static let aiControl = false
     /// Watchlist share of the window width until the user drags the divider.
