@@ -1,0 +1,3 @@
+#!/bin/sh
+# Nothing is pushed while the definition-of-done checks fail (CLAUDE.md).
+"$(git rev-parse --show-toplevel)/scripts/check-dod.sh" || exit 1

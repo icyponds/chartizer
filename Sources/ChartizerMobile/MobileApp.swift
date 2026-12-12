@@ -15,7 +15,7 @@ struct ChartizerMobileApp: App {
                 // Match system leaves the scheme to the system (SystemAppearanceReader reads it); otherwise the theme's.
                 .modifier(SystemAppearanceReader(store: store))
                 .preferredColorScheme(ThemeState.shared.followsSystem ? nil : ThemeState.shared.current.dark ? .dark : .light)
-                .onAppear { store.ensureWindow(Store.mainWindowID); CloudSync.shared.start(store: store) }
+                .onAppear { store.ensureWindow(Store.mainWindowID); CloudSync.shared.start(store: store); store.writeSelfTestIfAsked() }
                 .onChange(of: phase) { _, p in if p == .active, CloudSync.shared.enabled { CloudSync.shared.syncNow() } }
         }
     }

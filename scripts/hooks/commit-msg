@@ -1,0 +1,17 @@
+#!/bin/sh
+# iOS parity gate (CLAUDE.md, Definition of done). A commit that changes the Mac app's UI (Sources/Chartizer, other
+# than the MCP server) must also change the iOS app (Sources/ChartizerMobile) or docs/parity.md, or say why not in
+# its message with a line "Parity: <reason>" (e.g. "Parity: Mac-only, window tabs"). Then the definition-of-done
+# checks must pass.
+root=$(git rev-parse --show-toplevel)
+staged=$(git diff --cached --name-only)
+mac=$(echo "$staged" | grep '^Sources/Chartizer/' | grep -v -e 'Control.swift$' -e 'OptionsCommands.swift$')
+if [ -n "$mac" ]; then
+  if ! echo "$staged" | grep -q -e '^Sources/ChartizerMobile/' -e '^docs/parity.md$' && ! grep -qi '^Parity:' "$1"; then
+    echo "iOS parity: this commit changes the Mac app ($(echo $mac | tr '\n' ' '))"
+    echo "but not Sources/ChartizerMobile or docs/parity.md. Make the iOS side match, update docs/parity.md,"
+    echo "or add a line 'Parity: <why it is Mac-only>' to the commit message."
+    exit 1
+  fi
+fi
+"$root/scripts/check-dod.sh" >/dev/null || { "$root/scripts/check-dod.sh"; exit 1; }

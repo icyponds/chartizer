@@ -9,6 +9,11 @@ if [ -n "$missing" ]; then echo "MCP tools not in the README:$missing"; status=1
 if [ -f docs/parity.md ]; then
   gaps=$(grep -c '| ✗ ' docs/parity.md)
   [ "$gaps" -gt 0 ] && { echo "docs/parity.md: $gaps feature(s) still missing on iOS:"; grep '| ✗ ' docs/parity.md | cut -d'|' -f2 | sed 's/^ */  - /'; status=1; }
+  # Every row has the "Verified on iOS" column (Feature | iOS | Verified on iOS | Notes).
+  bad=$(grep '^| ' docs/parity.md | awk -F'|' 'NF != 6')
+  [ -n "$bad" ] && { echo "docs/parity.md rows without the Verified on iOS column:"; echo "$bad" | cut -c1-90 | sed 's/^/  /'; status=1; }
+  todo=$(grep -c '| not yet |' docs/parity.md)
+  [ "$todo" -gt 0 ] && echo "docs/parity.md: $todo row(s) not yet verified in the running iOS app"
 else
   echo "docs/parity.md is missing"; status=1
 fi

@@ -57,11 +57,20 @@ A feature or fix counts as done only when all four hold:
 
 1. **MCP:** matching `chartizer-mcp` tools exist (`AppCommands.all`), state changes go through undo, and the README's
    "AI control (MCP)" section lists them.
-2. **iOS parity:** it works in `ChartizerMobile` with a touch-adapted UI, the logic lives in `ChartizerCore` (shared), and
-   `docs/parity.md` is updated, or says why it is Mac-only (e.g. window tabs, the MCP server).
+2. **iOS parity (exact):** the iPhone app has the same features, settings, defaults, themes and data sources as the Mac.
+   A feature is not done until it works in the running iOS app, checked in the Simulator (screenshot or
+   `scripts/ios-smoke.sh`), in the same commit as the Mac change: not "planned", not "the shared code covers it". The
+   logic lives in `ChartizerCore`, the UI is touch-adapted, and `docs/parity.md` gets the row with its
+   "Verified on iOS" date. Only what is impossible on iOS is Mac-only (window tabs, the MCP server, menu bar), each
+   with its reason in parity.md. First-run defaults are identical on both (`Store.firstRunReport`).
 3. **Settings:** any new setting has its shipped default in `Defaults.swift`, the user's change is saved locally, and
    "Reset to defaults" covers it.
 4. **Commit:** one logical commit, pushed.
 
-`scripts/check-dod.sh` flags parity rows still marked missing and MCP tools missing from the README.
+`scripts/check-dod.sh` flags parity rows still marked missing or without the "Verified on iOS" column and MCP tools
+missing from the README. Run `scripts/install-hooks.sh` once per clone: the commit-msg hook refuses a commit that
+changes the Mac app (`Sources/Chartizer`, the MCP server aside) without touching `Sources/ChartizerMobile` or
+`docs/parity.md` (or a `Parity: <reason>` line in the message for a Mac-only change), and the commit and push hooks run
+check-dod. `scripts/ios-smoke.sh` installs the iOS app on a fresh throwaway simulator, checks its first-run state
+against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each tab.
 

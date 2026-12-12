@@ -125,6 +125,14 @@ Requires macOS 14+ and the Swift toolchain (Xcode or Command Line Tools).
 open dist/Chartizer.app
 ```
 
+
+### Checks
+
+Run `scripts/install-hooks.sh` once after cloning. The hooks enforce the definition of done (CLAUDE.md):
+a commit that changes the Mac app must change the iPhone app or `docs/parity.md` too, and `scripts/check-dod.sh` must
+pass before a commit or push. `scripts/ios-smoke.sh` checks a fresh iOS install on a throwaway simulator (first-run
+defaults the same as the Mac, every tab opens).
+
 ## Data sources
 
 All free and keyless; quotes may be delayed depending on the exchange.
