@@ -348,6 +348,8 @@ extension Store {
             let raw = LocalPrefs.shared.stringArray(forKey: "tf.favorites")
             favoriteIntervals = raw.map { r in Interval.allCases.filter { r.contains($0.rawValue) } } ?? Defaults.favoriteIntervals
             hiddenSeries = Set(LocalPrefs.shared.stringArray(forKey: "chart.hidden") ?? [])
+            let lo = LocalPrefs.shared.stringArray(forKey: "chart.layers") ?? Defaults.layerOrder
+            if lo != layerOrder { layerOrder = lo }
             collapsedSections = Set(LocalPrefs.shared.stringArray(forKey: "watchlist.collapsed") ?? [])
         }
         if names.contains("settings.json") { reloadSharedUIState() }

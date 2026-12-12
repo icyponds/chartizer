@@ -243,7 +243,7 @@ extension Store {
         applyingCell = true
         defer { applyingCell = false }
         chartStyle = c.chartStyle; studies = c.studies; movingAverages = Store.dedupedAverages(c.movingAverages)
-        hiddenSeries = Set(c.hidden)
+        hiddenSeries = Set(c.hidden); layerOrder = c.layers ?? []
         if let cs = c.compares, cs != compareSymbols { compareSymbols = cs; compareBars = [:] }
         logScale = c.logScale; percentScale = c.percentScale; inverted = c.inverted; autoScale = c.autoScale
         if let s = c.symbol, s != selectedSymbol {
@@ -723,6 +723,7 @@ struct GridCellView: View {
             onRemoveCompare: { s in if isLive { store.compareSymbols.removeAll { $0 == s }; store.compareBars[s] = nil } },
             onRemoveAllCompares: { if isLive { store.compareSymbols = []; store.compareBars = [:] } },
             studies: isLive ? store.studies : (cell?.studies ?? []),
+            layers: isLive ? store.layerOrder : (cell?.layers ?? []),
             style: isLive ? store.chartStyle : (cell?.chartStyle ?? Defaults.chartStyle),
             onRemoveStudy: { id in if isLive { store.removeStudy(id) } },
             paneEditable: isLive,

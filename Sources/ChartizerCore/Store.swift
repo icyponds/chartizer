@@ -705,7 +705,7 @@ final class Store {
         LocalPrefs.shared.reset()
         MagnetState.shared.mode = Defaults.magnetMode
         CloudSync.shared.setEnabled(Defaults.iCloudSync)
-        hiddenSeries = []; collapsedSections = []
+        hiddenSeries = []; collapsedSections = []; layerOrder = Defaults.layerOrder
         extendedHours = Defaults.extendedHours
         favoriteIntervals = Defaults.favoriteIntervals
         savedWatchlistWidth = nil
@@ -728,6 +728,22 @@ final class Store {
     }
 
     // MARK: Watchlist UI state (saved in UserDefaults)
+
+    /// Visual order on the price chart, back to front (Layers.swift), saved in prefs "chart.layers". Empty: shipped order.
+    var layerOrder: [String] = LocalPrefs.shared.stringArray(forKey: "chart.layers") ?? Defaults.layerOrder {
+        willSet { if newValue != layerOrder { noteUserChange() } }
+        didSet { if oldValue != layerOrder { LocalPrefs.shared.set(layerOrder, forKey: "chart.layers") } }
+    }
+    /// The live chart's layer keys in shipped order.
+    var presentLayers: [String] { Layers.present(studies: studies, hasAverages: !movingAverages.isEmpty, compares: compareSymbols) }
+    /// The live chart's layers back to front.
+    var resolvedLayers: [String] { Layers.resolve(layerOrder, present: presentLayers, studies: studies) }
+    /// Moves a layer of the live chart; false when it can't move that way.
+    @discardableResult func moveLayer(_ key: String, _ move: LayerMove) -> Bool {
+        guard let o = Layers.moved(layerOrder, key: key, move, present: presentLayers, studies: studies) else { return false }
+        layerOrder = o == Layers.present(studies: studies, hasAverages: !movingAverages.isEmpty, compares: compareSymbols) ? [] : o
+        return true
+    }
 
     /// Hidden chart legend items (averages, volume, compares), saved in UserDefaults "chart.hidden".
     var hiddenSeries: Set<String> = Set(LocalPrefs.shared.stringArray(forKey: "chart.hidden") ?? [])

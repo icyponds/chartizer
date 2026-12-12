@@ -65,6 +65,8 @@ enum Defaults {
     /// (overnight is a little stronger).
     static let extHoursColor = ""
     static let extHoursOpacity = 8.0
+    /// Visual order on the price chart (Layers.swift): empty is the shipped order.
+    static let layerOrder: [String] = []
     /// Watchlist share of the window width until the user drags the divider.
     static let watchlistFraction = 0.24
     static var favoriteIntervals: [Interval] { Interval.defaultFavorites }

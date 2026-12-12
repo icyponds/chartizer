@@ -18,6 +18,8 @@ struct ChartLayout: Codable, Identifiable, Equatable {
     var compares: [String]?
     /// The window's whole chart grid, when it had more than one chart (Grid.swift).
     var grid: GridSnapshot?
+    /// Visual order on the price chart, back to front (Layers.swift); nil or empty: the shipped order.
+    var layers: [String]? = nil
 
     static let defaultID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
     static var builtInDefault: ChartLayout {
@@ -31,7 +33,7 @@ struct ChartLayout: Codable, Identifiable, Equatable {
     func sameSetup(as o: ChartLayout) -> Bool {
         interval == o.interval && chartStyle == o.chartStyle && studies == o.studies && movingAverages == o.movingAverages
             && Set(hidden) == Set(o.hidden) && logScale == o.logScale && percentScale == o.percentScale && inverted == o.inverted
-            && autoScale == o.autoScale && extendedHours == o.extendedHours
+            && autoScale == o.autoScale && extendedHours == o.extendedHours && (layers ?? []) == (o.layers ?? [])
             && (symbol == nil || symbol == o.symbol) && (compares == nil || compares == o.compares)
     }
 }
@@ -57,7 +59,8 @@ extension Store {
         ChartLayout(name: name, interval: interval, chartStyle: chartStyle, studies: studies, movingAverages: movingAverages,
                     hidden: Array(hiddenSeries).sorted(), logScale: logScale, percentScale: percentScale, inverted: inverted,
                     autoScale: autoScale, extendedHours: extendedHours,
-                    symbol: includeSymbol ? selectedSymbol : nil, compares: includeSymbol ? compareSymbols : nil)
+                    symbol: includeSymbol ? selectedSymbol : nil, compares: includeSymbol ? compareSymbols : nil,
+                    layers: layerOrder.isEmpty ? nil : layerOrder)
     }
 
     func applyLayout(_ l: ChartLayout) {
@@ -69,6 +72,7 @@ extension Store {
         }
         chartStyle = l.chartStyle; studies = l.studies; movingAverages = l.movingAverages
         hiddenSeries = Set(l.hidden); LocalPrefs.shared.set(l.hidden, forKey: "chart.hidden")
+        layerOrder = l.layers ?? []
         logScale = l.logScale; percentScale = l.percentScale; inverted = l.inverted; autoScale = l.autoScale
         extendedHours = l.extendedHours
         if let s = l.symbol { selectedSymbol = s }

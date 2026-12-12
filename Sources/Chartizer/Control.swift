@@ -338,6 +338,35 @@ enum AppCommands {
         return l
     }
 
+    /// A price-chart layer key from what an agent passes: price, volume, moving_averages / ma, drawings, an
+    /// indicator's id or name, or a compare's symbol.
+    private static func layerKey(_ s: Store, _ raw: String) throws -> String {
+        let r = raw.lowercased().replacingOccurrences(of: "_", with: " ")
+        switch r {
+        case "price", "candles": return "price"
+        case "volume", "vol": return "volume"
+        case "ma", "mas", "moving averages", "averages": return "ma"
+        case "drawings", "drawing": return "drawings"
+        default: break
+        }
+        let present = s.presentLayers
+        if present.contains(raw) { return raw }
+        if let st = s.studies.first(where: { $0.id.uuidString == raw.uppercased() }) ?? studyKind(raw).flatMap({ k in s.studies.first { $0.kind == k } }),
+           present.contains("st:\(st.id)") { return "st:\(st.id)" }
+        if let c = s.compareSymbols.first(where: { $0.lowercased() == raw.lowercased() }) { return "cmp:\(c)" }
+        throw ControlError("Nothing called \(raw) on the price chart (indicators in their own pane have no visual order)")
+    }
+
+    static func layerList(_ s: Store) -> [String: Any] {
+        ["back_to_front": s.resolvedLayers.map { k -> [String: Any] in
+            var d: [String: Any] = ["item": k, "name": Layers.title(k, studies: s.studies)]
+            if k.hasPrefix("st:") { d["item"] = String(k.dropFirst(3)) }
+            if k.hasPrefix("cmp:") { d["item"] = String(k.dropFirst(4)) }
+            return d
+         },
+         "custom": !s.layerOrder.isEmpty]
+    }
+
     static func appearanceInfo(_ s: Store) -> [String: Any] {
         ["mode": s.appearance.rawValue, "light_theme": s.lightTheme, "dark_theme": s.darkTheme,
          "system_dark": ThemeState.shared.systemDark, "showing": s.chartTheme, "dark": s.showsDark]
@@ -348,6 +377,7 @@ enum AppCommands {
             "symbol": s.selectedSymbol ?? NSNull(), "symbol_name": s.selectedSymbol.flatMap { SymbolNames.shared.legendLabel($0) } ?? NSNull(),
             "timeframe": s.interval.rawValue, "chart_type": s.chartStyle.type.rawValue,
             "magnet_mode": MagnetState.shared.mode,
+            "visual_order": layerList(s)["back_to_front"] ?? [],
             "theme": s.chartTheme, "appearance": s.appearance.rawValue, "light_theme": s.lightTheme, "dark_theme": s.darkTheme,
             "chart_style": json(s.chartStyle),
             "indicators": s.studies.map { var i = $0.info; i["visible"] = !s.hiddenSeries.contains("st:\($0.id)"); return i },
@@ -829,6 +859,26 @@ enum AppCommands {
         c.append(AppCommand(name: "list_themes", summary: "Chart themes: one palette for the chart, volume, moving averages, every indicator, drawings and volume profiles.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
             ChartTheme.all.map { ["id": $0.id, "name": $0.name, "dark": $0.dark, "current": $0.id == s.chartTheme,
                                   "picked": $0.id == ($0.dark ? s.darkTheme : s.lightTheme)] as [String: Any] }
+        })
+        c.append(AppCommand(name: "get_visual_order", summary: "What's drawn on the price chart, back to front: price, volume, moving averages, overlay indicators, compares, drawings.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+            layerList(s)
+        })
+        c.append(AppCommand(name: "set_visual_order", summary: "Bring something on the price chart forward or send it back (front / forward / backward / back), set the whole order back to front, or reset to the shipped order.",
+                   params: [.opt("item", .string, "price, volume, moving_averages, drawings, an indicator id or name, or a compare symbol"),
+                            .opt("move", .string, "Where to move the item", choices: LayerMove.allCases.map(\.rawValue)),
+                            .opt("order", .array, "Items back to front (those left out keep their place after them)"),
+                            .opt("reset", .boolean, "Back to the shipped order")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            if a.bool("reset") == true { s.layerOrder = [] }
+            if let o = a.array("order")?.compactMap({ $0 as? String }) {
+                let keys = try o.map { try layerKey(s, $0) }
+                s.layerOrder = Layers.resolve(keys, present: s.presentLayers, studies: s.studies)
+            }
+            if let item = a.optString("item") {
+                guard let m = a.optString("move").flatMap(LayerMove.init(rawValue:)) else { throw ControlError("move: front, forward, backward or back") }
+                let k = try layerKey(s, item)
+                if !s.moveLayer(k, m) { throw ControlError("\(Layers.title(k, studies: s.studies)) is already at the \(m == .front || m == .forward ? "front" : "back")") }
+            }
+            return layerList(s)
         })
         c.append(AppCommand(name: "get_appearance", summary: "Light / dark: the mode (system = Match system, light, dark), the light and dark chart themes, whether the system is dark, and the theme showing.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
             appearanceInfo(s)

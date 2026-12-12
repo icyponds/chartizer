@@ -102,6 +102,8 @@ struct ChartView: View {
     var onRemoveCompare: (String) -> Void = { _ in }
     var onRemoveAllCompares: () -> Void = {}
     var studies: [Study] = []
+    /// Visual order on the price chart, back to front (Layers.swift); empty: the shipped order.
+    var layers: [String] = []
     var style = Defaults.chartStyle
     var onRemoveStudy: (UUID) -> Void = { _ in }
     /// Pane order and heights can be changed (only on the live chart of a grid).
@@ -274,6 +276,10 @@ struct ChartView: View {
             .onKeyPress(.escape) { eventPopover = nil; pending = []; selected = nil; onToolFinished(); return .handled }
             .contextMenu {
                 if let s = selected { Button("Delete drawing") { onDeleteDrawing(s); selected = nil } }
+                if paneEditable {
+                    if selected != nil { visualOrderMenu("drawings") }
+                    else if hover.map({ ref.plot.contains($0) }) ?? true { visualOrderMenu("price") }
+                }
                 Button("Reset chart view") { resetView() }
                 if paneEditable, let h = hover, let f = frame(ref.plot), ref.plot.contains(h), !bars.isEmpty {
                     let i = min(max(f.index(atX: h.x), 0), bars.count - 1)
@@ -809,44 +815,8 @@ struct ChartView: View {
             clip.fill(night, with: .color(tint.opacity(min(1, a * 1.5))))
         }
 
-        // Volume (bottom 18% of plot)
-        var maxVol = 0.0
-        for i in f.start..<f.end { maxVol = max(maxVol, bars[i].volume) }
-        let bodyW = max(f.perBar * 0.7, 1)
-        if maxVol > 0, showVolume {
-            var upV = Path(), dnV = Path()
-            let vh = plot.height * 0.18
-            for i in f.start..<f.end {
-                let b = bars[i]
-                let h = CGFloat(b.volume / maxVol) * vh
-                let r = CGRect(x: f.x(i) - bodyW / 2, y: plot.maxY - h, width: bodyW, height: h)
-                if b.close >= b.open { upV.addRect(r) } else { dnV.addRect(r) }
-            }
-            clip.fill(upV, with: .color(Color(hex: T.volUp).opacity(T.volOpacity)))
-            clip.fill(dnV, with: .color(Color(hex: T.volDown).opacity(T.volOpacity)))
-        }
-
-        // Close-only series (FRED, spreads of them) draw as a line, instead of flat dashes.
-        for st in studies where (st.kind == .vpVisible || st.kind == .vpFixed) && studyVisible(st) {
-            drawProfiles(clip, st, f, plot)
-            drawPriorLevelTags(ctx, st, f, plot)
-        }
-        drawPrice(clip, f, plot)
-
-        for (k, ma) in averages.enumerated() where k < maLines.count && maLines[k].count == bars.count && maVisible(ma) {
-            strokeLine(clip, maLines[k], f, color: tc(ma.colorHex), width: CGFloat(ma.width ?? 1.2), base: nil, dashed: ma.dashed == true)
-        }
-        for st in studies where st.kind.overlay && st.kind != .vpVisible && st.kind != .vpFixed && studyVisible(st) {
-            if let out = overlayOutput(st, f), out.lines.first?.values.count == bars.count { drawStudy(clip, out, f, y: { f.y($0) }) }
-        }
-        for (k, c) in compares.enumerated() where k < compareLines.count && compareLines[k].count == bars.count && compareVisible(c.symbol) {
-            let line = compareLines[k]
-            let cb = (f.start..<f.end).first { !line[$0].isNaN }.map { line[$0] }
-            strokeLine(clip, line, f, color: tc(c.colorHex), width: 2, base: options.percent ? cb : nil)
-        }
-
+        for key in layerKeys { drawLayer(key, ctx: ctx, clip: clip, f: f, plot: plot) }
         drawEvents(clip, f, plot)
-        drawDrawings(clip, f, plot)
 
         // Last price tag
         if let last = bars.last {
@@ -952,6 +922,59 @@ struct ChartView: View {
         let above = min(panesAbove, panes.count)
         return k < above ? panes.prefix(k).reduce(0, +) : plot.maxY + panes[above..<min(k, panes.count)].reduce(0, +)
     }
+
+    /// The price chart's layers back to front.
+    private var layerKeys: [String] {
+        Layers.resolve(layers, present: Layers.present(studies: studies, hasAverages: !averages.isEmpty, compares: compares.map(\.symbol)),
+                       studies: studies)
+    }
+
+    private func drawLayer(_ key: String, ctx: GraphicsContext, clip: GraphicsContext, f: Frame, plot: CGRect) {
+        switch key {
+        case "volume": drawVolume(clip, f, plot)
+        case "price": drawPrice(clip, f, plot)
+        case "ma":
+            for (k, ma) in averages.enumerated() where k < maLines.count && maLines[k].count == bars.count && maVisible(ma) {
+                strokeLine(clip, maLines[k], f, color: tc(ma.colorHex), width: CGFloat(ma.width ?? 1.2), base: nil, dashed: ma.dashed == true)
+            }
+        case "drawings": drawDrawings(clip, f, plot)
+        default:
+            if key.hasPrefix("cmp:"), let k = compares.firstIndex(where: { "cmp:\($0.symbol)" == key }) {
+                let c = compares[k]
+                guard k < compareLines.count, compareLines[k].count == bars.count, compareVisible(c.symbol) else { return }
+                let line = compareLines[k]
+                let cb = (f.start..<f.end).first { !line[$0].isNaN }.map { line[$0] }
+                strokeLine(clip, line, f, color: tc(c.colorHex), width: 2, base: options.percent ? cb : nil)
+            } else if let st = studies.first(where: { "st:\($0.id)" == key }), studyVisible(st) {
+                if st.kind == .vpVisible || st.kind == .vpFixed {
+                    drawProfiles(clip, st, f, plot)
+                    drawPriorLevelTags(ctx, st, f, plot)
+                } else if let out = overlayOutput(st, f), out.lines.first?.values.count == bars.count {
+                    drawStudy(clip, out, f, y: { f.y($0) })
+                }
+            }
+        }
+    }
+
+    /// Volume (bottom 18% of plot).
+    private func drawVolume(_ clip: GraphicsContext, _ f: Frame, _ plot: CGRect) {
+        var maxVol = 0.0
+        for i in f.start..<f.end { maxVol = max(maxVol, bars[i].volume) }
+        let bodyW = max(f.perBar * 0.7, 1)
+        if maxVol > 0, showVolume {
+            var upV = Path(), dnV = Path()
+            let vh = plot.height * 0.18
+            for i in f.start..<f.end {
+                let b = bars[i]
+                let h = CGFloat(b.volume / maxVol) * vh
+                let r = CGRect(x: f.x(i) - bodyW / 2, y: plot.maxY - h, width: bodyW, height: h)
+                if b.close >= b.open { upV.addRect(r) } else { dnV.addRect(r) }
+            }
+            clip.fill(upV, with: .color(Color(hex: T.volUp).opacity(T.volOpacity)))
+            clip.fill(dnV, with: .color(Color(hex: T.volDown).opacity(T.volOpacity)))
+        }
+    }
+
 
     private func drawPanes(_ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect, _ panes: [CGFloat]) {
         guard !panes.isEmpty else { return }
@@ -1680,10 +1703,35 @@ struct ChartView: View {
         .background(RoundedRectangle(cornerRadius: 4).fill(legendHover == key ? Color(hex: T.hover) : .clear))
         .contentShape(Rectangle())
         .onHover { legendHover = $0 ? key : (legendHover == key ? nil : legendHover) }
+        .contextMenu {
+            // Right-click (long-press on the phone): visual order, for what's drawn on the price chart.
+            if paneEditable, layerKeys.contains(key) { visualOrderMenu(key) }
+        }
         #if os(iOS)
         // No hover on the phone: a tap on a legend line opens its settings.
         .highPriorityGesture(TapGesture().onEnded { onGear?() }, including: onGear == nil ? .subviews : .all)
         #endif
+    }
+
+    /// "Visual order" submenu: bring a price-chart layer forward or send it back.
+    @ViewBuilder private func visualOrderMenu(_ key: String) -> some View {
+        #if os(iOS)
+        // The long-press menu: the moves themselves, under a heading.
+        Section("Visual order") { visualOrderItems(key) }
+        #else
+        Menu("Visual order") { visualOrderItems(key) }
+        #endif
+    }
+
+    @ViewBuilder private func visualOrderItems(_ key: String) -> some View {
+            ForEach(LayerMove.allCases) { m in
+                Button { store.moveLayer(key, m) } label: { Label(m.title, systemImage: m.icon) }
+                    .disabled(!Layers.canMove(store.layerOrder, key: key, m, present: store.presentLayers, studies: store.studies))
+            }
+            if !store.layerOrder.isEmpty {
+                Divider()
+                Button("Reset order") { store.layerOrder = [] }
+            }
     }
 
     private func dateLabel(_ d: Date) -> String {

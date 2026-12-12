@@ -60,6 +60,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Panels close with × at top left (and Esc / click outside on Mac, swipe on iOS) | ✓ | Same header on both |
 | Chart themes (8), whole-chart palette | ✓ | Chart style sheet; dark themes make the app dark |
 | Appearance: match system / always light / always dark, a light and a dark theme, live switch | ✓ | Settings → Display, and the chart style sheet |
+| Visual order of price, volume, averages, overlays, compares, drawings | ✓ | Long-press a legend line or the chart → Visual order |
 | Scale switches (% log ETH auto) as floating glass capsules | ✓ | Same shared control (ScaleControls); invert stays in the ⋯ menu |
 | Symbol search as a floating glass panel (like Spotlight) | ✓ | Search tab |
 | Glass buttons (Done, Save, Close; option legs) | ✓ | Same shared views |
