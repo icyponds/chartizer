@@ -157,9 +157,30 @@ struct ToolRail: View {
     @Environment(Store.self) private var store
     @StateVar private var hoveredTool: String?
 
+    /// Width reserved left of the charts for the strip, and for its folded button.
+    static let gutter: CGFloat = 50, collapsedGutter: CGFloat = 40
+
     var body: some View {
+        if store.toolRailCollapsed {
+            Button { withAnimation(.snappy(duration: 0.2)) { store.toolRailCollapsed = false } } label: {
+                Image(systemName: "pencil.tip.crop.circle").frame(width: 24, height: 24)
+            }
+            .buttonStyle(.borderless)
+            .padding(4).glassCapsule()
+            .help("Show drawing tools")
+            .accessibilityLabel("Show drawing tools")
+        } else {
+            rail
+        }
+    }
+
+    private var rail: some View {
         @Bindable var store = store
-        VStack(spacing: 4) {
+        return VStack(spacing: 4) {
+            Button { withAnimation(.snappy(duration: 0.2)) { store.toolRailCollapsed = true } } label: {
+                Image(systemName: "chevron.left").font(.caption.weight(.semibold)).foregroundStyle(.secondary).frame(width: 28, height: 18)
+            }
+            .buttonStyle(.borderless).help("Hide drawing tools")
             toolButton(nil, icon: "cursorarrow", help: "Cursor")
             Divider().frame(width: 20)
             ForEach(DrawingTool.favorites) { t in toolButton(t, icon: t.icon, help: t.rawValue) }
@@ -695,9 +716,13 @@ struct DetailView: View {
 
     private var chart: some View {
         ChartGridView(windowID: windowID)
+            // The drawing tools sit in their own gutter left of the charts, so they never cover a legend or candles.
+            .padding(.leading, store.toolRailCollapsed ? ToolRail.collapsedGutter : ToolRail.gutter)
             .extendsUnderSidebar()
-            // The drawing tools float over the chart's left edge; the scale buttons over its bottom-right corner.
-            .overlay(alignment: .leading) { ToolRail().padding(.leading, 10).padding(.vertical, 10) }
+            .overlay(alignment: .topLeading) {
+                ToolRail().padding(.leading, 8).padding(.vertical, 10).frame(maxHeight: .infinity, alignment: .center)
+            }
+            // The scale buttons float over the chart's bottom-right corner.
             .overlay(alignment: .bottom) { floatingControls }
             .overlay(alignment: .topLeading) { measuringCopies }
             // The toolbar spans the whole window, the watchlist column included.
@@ -1067,6 +1092,7 @@ struct SettingsView: View {
                 flashTicks = Defaults.flashTicks; secContact = ""
                 aiControl = Defaults.aiControl; ControlServer.shared.setEnabled(Defaults.aiControl)
                 store.showFuturesNames = Defaults.showFuturesNames
+                store.toolRailCollapsed = Defaults.toolRailCollapsed
             }
         } message: {
             Text("Chart options, indicators, moving averages, timeframe and app preferences go back to their defaults. Watchlists, drawings and saved layouts are kept.")

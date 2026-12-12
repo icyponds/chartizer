@@ -1027,7 +1027,9 @@ struct ChartView: View {
             if cal.component(.hour, from: a) != cal.component(.hour, from: b) { return 1 }
             return 0
         }
-        let range = f.start..<f.end
+        // Only the bars actually in view count (the frame's range can reach past the plot's edges).
+        let lo = max(f.start, f.index(atX: plot.minX)), hi = min(f.end, f.index(atX: plot.maxX) + 1)
+        let range = lo..<max(lo, hi)
         let levels = range.map(level)
         let minGap: CGFloat = 60
         // The finest level whose labels all fit. If none fit (a narrow chart), the coarsest level with at least two
@@ -1037,9 +1039,19 @@ struct ChartView: View {
             let n = levels.filter { $0 >= L }.count
             if n > 0, plot.width / CGFloat(n) >= minGap { chosen = L; break }
         }
-        let shown = chosen ?? (2...4).reversed().first { L in levels.filter { $0 >= L }.count >= 2 } ?? 2
+        var shown = chosen ?? (2...4).reversed().first { L in levels.filter { $0 >= L }.count >= 2 } ?? 2
+        // Too many months for one label each, but a few years: label every 2nd, 3rd or 6th month (Jan is the year),
+        // rather than dropping to years only.
+        var monthStep = 1
+        if shown == 4 {
+            let months = levels.filter { $0 >= 3 }.count
+            if let step = [2, 3, 6].first(where: { plot.width / (CGFloat(months) / CGFloat($0)) >= minGap }), months >= 2 {
+                shown = 3; monthStep = step
+            }
+        }
         var lastX = -CGFloat.infinity
         for (k, i) in range.enumerated() where levels[k] >= shown {
+            if levels[k] == 3, monthStep > 1, (cal.component(.month, from: bars[i].time) - 1) % monthStep != 0 { continue }
             let x = f.x(i)
             guard x - lastX >= minGap, x > plot.minX + 16, x < plot.maxX - 16 else { continue }
             let d = bars[i].time

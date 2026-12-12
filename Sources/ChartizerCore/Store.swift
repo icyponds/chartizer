@@ -52,6 +52,10 @@ final class Store {
     var cryptoFeedVersion = 0
     /// Options chain and strategy builder (Options.swift).
     @ObservationIgnored let options = OptionsState()
+    /// Drawing tools folded to a single button (Mac).
+    var toolRailCollapsed = LocalPrefs.shared.bool("draw.railCollapsed", default: Defaults.toolRailCollapsed) {
+        didSet { LocalPrefs.shared.set(toolRailCollapsed, forKey: "draw.railCollapsed") }
+    }
     var showFuturesNames = LocalPrefs.shared.bool("watchlist.futuresNames", default: Defaults.showFuturesNames) {
         didSet { LocalPrefs.shared.set(showFuturesNames, forKey: "watchlist.futuresNames") }
     }

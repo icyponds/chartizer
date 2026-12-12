@@ -47,6 +47,8 @@ enum Defaults {
     static let aiControl = false
     /// Magnet mode for drawing (snap to high/low/open/close); ⌘ flips it while held.
     static let magnetMode = false
+    /// The drawing-tools strip shown in full (not folded to one button).
+    static let toolRailCollapsed = false
     /// Watchlist share of the window width until the user drags the divider.
     static let watchlistFraction = 0.24
     static var favoriteIntervals: [Interval] { Interval.defaultFavorites }
