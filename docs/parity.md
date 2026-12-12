@@ -62,6 +62,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Appearance: match system / always light / always dark, a light and a dark theme, live switch | ✓ | Settings → Display, and the chart style sheet |
 | Visual order of price, volume, averages, overlays, compares, drawings | ✓ | Long-press a legend line or the chart → Visual order |
 | Select a line, volume, profile or pane by clicking it; Delete removes it | ✓ | Tap it, then the Remove button (no Delete key); long-press a legend line → Remove |
+| Time zone of the time axis (exchange, UTC, local, any) | ✓ | Tap the zone under the price axis, or Settings → Chart |
 | Scale switches (% log ETH auto) as floating glass capsules | ✓ | Same shared control (ScaleControls); invert stays in the ⋯ menu |
 | Symbol search as a floating glass panel (like Spotlight) | ✓ | Search tab |
 | Glass buttons (Done, Save, Close; option legs) | ✓ | Same shared views |

@@ -1068,6 +1068,7 @@ struct SettingsView: View {
         Form {
             DataSourcesSettings()
             AppearanceSettings()
+            TimeZoneSettingRow()
             Toggle("Flash price changes", isOn: $flashTicks)
                 .help("Briefly flash prices green or red when they tick up or down")
                 .onChange(of: flashTicks) { _, v in LocalPrefs.shared.set(v, forKey: "flashTicks") }

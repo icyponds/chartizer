@@ -250,6 +250,10 @@ struct ChartView: View {
                     .offset(y: plot.maxY - plot.height * 0.18 - 50)
                 }
                 #endif
+                // The time zone, in the corner under the price axis.
+                TimeZoneCornerButton(symbol: symbol, color: T.textColor.opacity(0.8))
+                    .frame(width: axisWidth - 4, height: timeAxisHeight - 4)
+                    .offset(x: plot.maxX + 2, y: geo.size.height - timeAxisHeight + 2)
             }
             .background(paper)
             .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { globalOrigin = $0 }
@@ -326,6 +330,7 @@ struct ChartView: View {
                     #if os(macOS)
                     // In a window of its own, which window captures can find (a popover of a hidden copy isn't drawn).
                     let content: AnyView = p == "style" ? AnyView(ChartStyleSettings())
+                        : p == "timezone" ? AnyView(TimeZonePicker(symbol: symbol).frame(width: 340, height: 440))
                         : p == "ma" ? AnyView(ScrollView { MovingAverageEditor() }.frame(height: 620))
                         : studies.first { $0.kind.short.lowercased() == p.lowercased() }.map { AnyView(StudySettings(id: $0.id)) } ?? AnyView(Text("No \(p)"))
                     let w = NSWindow(contentViewController: NSHostingController(rootView: content.environment(store)))
@@ -1355,8 +1360,17 @@ struct ChartView: View {
     }
 
     /// Date labels along the bottom, years, months, days or times depending on zoom.
+    /// Calendar for chart times: the chosen zone intraday; daily and longer bars in exchange time, so each keeps
+    /// its session's date.
+    private var chartCalendar: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = interval.isIntraday ? ChartTimeZone.zone(store.chartTimeZone, symbol: symbol) : ChartTimeZone.exchangeZone(symbol)
+        return c
+    }
+
     private func drawTimeAxis(_ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect, _ color: Color) {
-        let cal = Calendar.current
+        let cal = chartCalendar
+        let tz = cal.timeZone
         // Boundary level of bar i vs bar i-1: 4 year, 3 month, 2 day, 1 hour, 0 none.
         func level(_ i: Int) -> Int {
             guard i > 0 else { return 4 }
@@ -1395,11 +1409,12 @@ struct ChartView: View {
             let x = f.x(i)
             guard x - lastX >= minGap, x > plot.minX + 16, x < plot.maxX - 16 else { continue }
             let d = bars[i].time
+            var style = Date.FormatStyle.dateTime; style.timeZone = tz
             let text: String = switch levels[k] {
-                case 4: d.formatted(.dateTime.year())
-                case 3: d.formatted(.dateTime.month(.abbreviated))
-                case 2: d.formatted(.dateTime.day())
-                default: d.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute())
+                case 4: d.formatted(style.year())
+                case 3: d.formatted(style.month(.abbreviated))
+                case 2: d.formatted(style.day())
+                default: d.formatted(style.hour(.twoDigits(amPM: .omitted)).minute())
             }
             ctx.draw(Text(text).font(.system(size: 11, weight: levels[k] >= 4 ? .semibold : .regular)).foregroundColor(color),
                      at: CGPoint(x: x, y: plot.maxY + timeAxisHeight / 2))
@@ -1860,9 +1875,10 @@ struct ChartView: View {
     }
 
     private func dateLabel(_ d: Date) -> String {
-        interval.isIntraday
-            ? d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour(.twoDigits(amPM: .omitted)).minute())
-            : d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year(.twoDigits))
+        var s = Date.FormatStyle.dateTime; s.timeZone = chartCalendar.timeZone
+        return interval.isIntraday
+            ? d.formatted(s.weekday(.abbreviated).day().month(.abbreviated).hour(.twoDigits(amPM: .omitted)).minute())
+            : d.formatted(s.weekday(.abbreviated).day().month(.abbreviated).year(.twoDigits))
     }
 }
 

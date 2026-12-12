@@ -367,6 +367,14 @@ enum AppCommands {
          "custom": !s.layerOrder.isEmpty]
     }
 
+    static func timeZoneInfo(_ s: Store) -> [String: Any] {
+        let sym = s.selectedSymbol ?? ""
+        let tz = ChartTimeZone.zone(s.chartTimeZone, symbol: sym)
+        return ["setting": s.chartTimeZone, "zone": tz.identifier, "offset": ChartTimeZone.offset(tz),
+                "title": ChartTimeZone.title(s.chartTimeZone, symbol: sym), "exchange_zone": ChartTimeZone.exchangeZone(sym).identifier,
+                "recents": ChartTimeZone.recents]
+    }
+
     static func appearanceInfo(_ s: Store) -> [String: Any] {
         ["mode": s.appearance.rawValue, "light_theme": s.lightTheme, "dark_theme": s.darkTheme,
          "system_dark": ThemeState.shared.systemDark, "showing": s.chartTheme, "dark": s.showsDark]
@@ -377,7 +385,7 @@ enum AppCommands {
             "symbol": s.selectedSymbol ?? NSNull(), "symbol_name": s.selectedSymbol.flatMap { SymbolNames.shared.legendLabel($0) } ?? NSNull(),
             "timeframe": s.interval.rawValue, "chart_type": s.chartStyle.type.rawValue,
             "magnet_mode": MagnetState.shared.mode,
-            "visual_order": layerList(s)["back_to_front"] ?? [],
+            "visual_order": layerList(s)["back_to_front"] ?? [], "time_zone": s.chartTimeZone,
             "theme": s.chartTheme, "appearance": s.appearance.rawValue, "light_theme": s.lightTheme, "dark_theme": s.darkTheme,
             "chart_style": json(s.chartStyle),
             "indicators": s.studies.map { var i = $0.info; i["visible"] = !s.hiddenSeries.contains("st:\($0.id)"); return i },
@@ -862,6 +870,19 @@ enum AppCommands {
                  "picked_light": s.lightTheme == f.light.id, "picked_dark": s.darkTheme == f.dark.id,
                  "showing": s.chartTheme == f.light.id || s.chartTheme == f.dark.id] as [String: Any]
             }
+        })
+        c.append(AppCommand(name: "get_time_zone", summary: "Time zone of the chart's times (axis and crosshair, intraday): the setting (exchange, utc, local or a zone id), the zone it means for the current symbol, and recent picks.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+            timeZoneInfo(s)
+        })
+        c.append(AppCommand(name: "set_time_zone", summary: "Set the chart's time zone: exchange (the symbol's exchange; crypto in UTC), utc, local (this Mac's) or any IANA zone id such as Europe/London. Daily and longer bars keep their session's date.",
+                   params: [.req("zone", .string, "exchange, utc, local or an IANA zone id (America/Chicago, Asia/Tokyo…)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let raw = try a.string("zone")
+            let z = [ChartTimeZone.exchange, ChartTimeZone.utc, ChartTimeZone.local].first { $0 == raw.lowercased() }
+                ?? TimeZone.knownTimeZoneIdentifiers.first { $0.lowercased() == raw.lowercased() } ?? (TimeZone(identifier: raw) != nil ? raw : nil)
+            guard let z else { throw ControlError("Unknown time zone \(raw): use exchange, utc, local or an IANA id like Europe/London") }
+            s.chartTimeZone = z
+            ChartTimeZone.noteRecent(z)
+            return timeZoneInfo(s)
         })
         c.append(AppCommand(name: "get_visual_order", summary: "What's drawn on the price chart, back to front: price, volume, moving averages, overlay indicators, compares, drawings.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
             layerList(s)

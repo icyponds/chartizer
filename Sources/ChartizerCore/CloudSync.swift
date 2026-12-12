@@ -350,6 +350,8 @@ extension Store {
             hiddenSeries = Set(LocalPrefs.shared.stringArray(forKey: "chart.hidden") ?? [])
             let lo = LocalPrefs.shared.stringArray(forKey: "chart.layers") ?? Defaults.layerOrder
             if lo != layerOrder { layerOrder = lo }
+            let tz = LocalPrefs.shared.string(forKey: "chart.timeZone") ?? Defaults.chartTimeZone
+            if tz != chartTimeZone { chartTimeZone = tz }
             collapsedSections = Set(LocalPrefs.shared.stringArray(forKey: "watchlist.collapsed") ?? [])
         }
         if names.contains("settings.json") { reloadSharedUIState() }

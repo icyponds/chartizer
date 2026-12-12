@@ -715,6 +715,7 @@ final class Store {
         MagnetState.shared.mode = Defaults.magnetMode
         CloudSync.shared.setEnabled(Defaults.iCloudSync)
         hiddenSeries = []; collapsedSections = []; layerOrder = Defaults.layerOrder
+        chartTimeZone = Defaults.chartTimeZone; LocalPrefs.shared.set(nil, forKey: "chart.timeZoneRecents")
         extendedHours = Defaults.extendedHours
         favoriteIntervals = Defaults.favoriteIntervals
         savedWatchlistWidth = nil
@@ -737,6 +738,12 @@ final class Store {
     }
 
     // MARK: Watchlist UI state (saved in UserDefaults)
+
+    /// Time zone of chart times (ChartTimeZone): exchange, utc, local or a zone id; saved in prefs "chart.timeZone".
+    var chartTimeZone: String = LocalPrefs.shared.string(forKey: "chart.timeZone") ?? Defaults.chartTimeZone {
+        willSet { if newValue != chartTimeZone { noteUserChange() } }
+        didSet { if oldValue != chartTimeZone { LocalPrefs.shared.set(chartTimeZone, forKey: "chart.timeZone") } }
+    }
 
     /// Visual order on the price chart, back to front (Layers.swift), saved in prefs "chart.layers". Empty: shipped order.
     var layerOrder: [String] = LocalPrefs.shared.stringArray(forKey: "chart.layers") ?? Defaults.layerOrder {

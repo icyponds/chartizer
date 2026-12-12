@@ -297,7 +297,7 @@ struct ChartTab: View {
                 Divider()
                 ChartGridView(windowID: Store.mainWindowID)
                     // The scale switches float over the chart's bottom-right corner on glass.
-                    .overlay(alignment: .bottomTrailing) { ScaleControls(compact: true).padding(10) }
+                    .overlay(alignment: .bottomTrailing) { ScaleControls(compact: true).padding(10).padding(.bottom, 24) }   // above the time axis and its time zone corner
                     .overlay(alignment: .top) { if drawing { MobileDrawingBar(close: { drawing = false }).padding(.top, 6) } }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -604,6 +604,7 @@ struct MobileSettings: View {
             Form {
                 Section("Display") {
                     AppearanceSettings()
+                    TimeZoneSettingRow()
                     Toggle("Flash price changes", isOn: $flashTicks)
                         .onChange(of: flashTicks) { _, v in LocalPrefs.shared.set(v, forKey: "flashTicks") }
                     Toggle("Futures names in the watchlist", isOn: $store.showFuturesNames)

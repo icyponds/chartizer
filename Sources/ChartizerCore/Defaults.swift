@@ -67,6 +67,8 @@ enum Defaults {
     static let extHoursOpacity = 8.0
     /// Visual order on the price chart (Layers.swift): empty is the shipped order.
     static let layerOrder: [String] = []
+    /// Time zone of the chart's times: the symbol's exchange (crypto in UTC). See ChartTimeZone.
+    static let chartTimeZone = "exchange"
     /// Watchlist share of the window width until the user drags the divider.
     static let watchlistFraction = 0.24
     static var favoriteIntervals: [Interval] { Interval.defaultFavorites }
