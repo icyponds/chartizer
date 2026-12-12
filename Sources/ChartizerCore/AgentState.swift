@@ -19,6 +19,7 @@ struct AgentSnapshot {
     let windows: [ChartWindowState]
     let strategy: OptionStrategy
     let savedStrategies: [OptionStrategy]
+    let zoomBars: [String: Double]
 }
 
 extension Store {
@@ -26,7 +27,7 @@ extension Store {
         agentUndo.append(AgentSnapshot(layout: captureLayout(name: "", includeSymbol: false), symbol: selectedSymbol, compares: compareSymbols,
                                        drawings: drawings, watchlists: watchlists, selectedList: selectedListID,
                                        windows: { captureLiveCell(); return chartWindows }(),
-                                       strategy: options.strategy, savedStrategies: options.saved))
+                                       strategy: options.strategy, savedStrategies: options.saved, zoomBars: zoomBars))
         if agentUndo.count > 30 { agentUndo.removeFirst() }
     }
 
@@ -49,6 +50,7 @@ extension Store {
         if watchlists != s.watchlists { watchlists = s.watchlists }
         selectedListID = s.selectedList
         options.strategy = s.strategy
+        if zoomBars != s.zoomBars { zoomBars = s.zoomBars }
         if options.saved != s.savedStrategies { options.saved = s.savedStrategies; options.persist() }
         agentToast = nil
         return true

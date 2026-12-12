@@ -79,6 +79,9 @@ struct ChartView: View {
     var onHoverTime: ((Date?) -> Void)? = nil
     var syncView: ChartViewSync? = nil
     var onViewChange: ((Date, Date) -> Void)? = nil
+    /// Saved zoom (bars across) for this chart and timeframe; reported back, debounced, when the user zooms.
+    var savedZoom: Double? = nil
+    var onZoomChange: ((Double) -> Void)? = nil
     @StateVar private var studyOut: [UUID: StudyOutput] = [:]
     @StateVar private var studySettings: UUID?
     @Environment(Store.self) private var store
@@ -102,6 +105,8 @@ struct ChartView: View {
     }
 
     @StateVar private var visibleCount: Double = 150
+    @StateVar private var zoomSave: Task<Void, Never>?
+    @StateVar private var restoringZoom = false
     @StateVar private var rightOffset: Double = 0          // bars hidden past the right edge
     @StateVar private var manualRange: (lo: Double, hi: Double)?   // fixed price range when auto is off
     @StateVar private var hover: CGPoint?
@@ -192,14 +197,30 @@ struct ChartView: View {
                 if !compares.isEmpty { Button("Remove all compares") { onRemoveAllCompares() } }
             }
         }
-        .onAppear { recompute(); installScrollMonitor() }
-        .task {
-            // Phones: start at about 5 points per bar rather than the Mac's 150 bars.
-            guard !Platform.isMac else { return }
-            try? await Task.sleep(for: .milliseconds(60))
-            if ref.plotWidth > 0, ref.plotWidth < 700 { visibleCount = clampCount(max(40, ref.plotWidth / 5)) }
+        .onAppear {
+            recompute(); installScrollMonitor()
+            if let z = savedZoom { applyZoom(z) }
         }
-        .onChange(of: visibleCount) { _, _ in reportView() }
+        .task {
+            // Phones without a saved zoom: start at about 5 points per bar rather than the Mac's 150 bars.
+            guard !Platform.isMac, savedZoom == nil else { return }
+            try? await Task.sleep(for: .milliseconds(60))
+            if ref.plotWidth > 0, ref.plotWidth < 700 { applyZoom(defaultCount) }
+        }
+        // Zoom set from outside (an agent's set_zoom, undo).
+        .onChange(of: savedZoom) { _, z in
+            if let z, abs(clampCount(z) - visibleCount) > 0.5 { applyZoom(z) }
+        }
+        .onChange(of: visibleCount) { _, v in
+            reportView()
+            // Save the user's zoom once they stop pinching or scrolling (not restores of a saved one).
+            if restoringZoom { restoringZoom = false; return }
+            zoomSave?.cancel()
+            zoomSave = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(400))
+                if !Task.isCancelled { onZoomChange?(v) }
+            }
+        }
         .onChange(of: rightOffset) { _, _ in reportView() }
         .onChange(of: syncView) { _, v in applyView(v) }
         // Event cards opened or closed by an AI agent (show_event_card), on the live chart.
@@ -260,7 +281,19 @@ struct ChartView: View {
         if abs(off - rightOffset) > 0.5 { rightOffset = clampOffset(off) }
     }
 
-    private func resetView() { visibleCount = 150; rightOffset = 0; manualRange = nil; onSetAutoScale(true) }
+    /// Sets the zoom without saving it again (it's already the saved one).
+    private func applyZoom(_ z: Double) {
+        let c = clampCount(z)
+        guard abs(c - visibleCount) > 0.01 else { return }
+        restoringZoom = true
+        visibleCount = c
+    }
+
+    /// The shipped zoom: 150 bars on a Mac, about 5 points per bar on a phone.
+    private var defaultCount: Double {
+        Platform.isMac || ref.plotWidth >= 700 || ref.plotWidth <= 1 ? 150 : clampCount(max(40, ref.plotWidth / 5))
+    }
+    private func resetView() { visibleCount = defaultCount; rightOffset = 0; manualRange = nil; onSetAutoScale(true) }
     private func clampCount(_ c: Double) -> Double { min(max(c, 10), max(Double(bars.count) + 20, 30)) }
     private func clampOffset(_ o: Double) -> Double { min(max(o, -visibleCount * 0.8), max(Double(bars.count) - 5, 0)) }
 

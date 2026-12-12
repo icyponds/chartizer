@@ -707,7 +707,9 @@ struct GridCellView: View {
                 if t != nil || live.crossSource == index { live.crossTime = t; live.crossSource = t == nil ? nil : index }
             } : nil,
             syncView: sync && syncFlags.time && live.view?.source != index ? live.view : nil,
-            onViewChange: sync && syncFlags.time ? { s, e in live.view = ChartViewSync(start: s, end: e, source: index) } : nil)
+            onViewChange: sync && syncFlags.time ? { s, e in live.view = ChartViewSync(start: s, end: e, source: index) } : nil,
+            savedZoom: store.zoom(cellID, iv),
+            onZoomChange: { v in store.setZoom(v, cell: cellID, iv) })
     }
 }
 

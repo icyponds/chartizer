@@ -213,6 +213,24 @@ final class Store {
     var chartStyle: ChartStyle = Defaults.chartStyle { didSet { scheduleUISave() } }
     /// Indicators from the library (Bollinger Bands, RSI, MACD…), in the order added.
     var studies: [Study] = [] { didSet { scheduleUISave() } }
+
+    /// Chart zoom as the number of bars across the chart, anchored to the latest bar: per chart and timeframe
+    /// ("<chart id>|<timeframe>"), plus the last zoom used on each timeframe ("*|<timeframe>") for charts that
+    /// have none of their own yet. Saved in settings.json; none means the shipped default.
+    var zoomBars: [String: Double] = [:] { didSet { scheduleUISave() } }
+    func zoom(_ cell: UUID, _ iv: Interval) -> Double? { zoomBars["\(cell)|\(iv.rawValue)"] ?? zoomBars["*|\(iv.rawValue)"] }
+    func setZoom(_ bars: Double, cell: UUID, _ iv: Interval) {
+        let v = (bars * 10).rounded() / 10
+        guard zoomBars["\(cell)|\(iv.rawValue)"] != v || zoomBars["*|\(iv.rawValue)"] != v else { return }
+        zoomBars["\(cell)|\(iv.rawValue)"] = v
+        zoomBars["*|\(iv.rawValue)"] = v
+    }
+    /// The active chart of the live window, which the top bar and agents act on.
+    var activeCellID: UUID? {
+        guard let w = windowIndex(liveWindow) else { return nil }
+        let st = chartWindows[w]
+        return st.cellIDs.indices.contains(st.active) ? st.cellIDs[st.active] : nil
+    }
     func addStudy(_ k: StudyKind) { studies.append(Study(k)) }
     /// Moves a pane indicator above (-1) or below (+1) the neighbouring pane.
     func movePane(_ id: UUID, by d: Int) {
@@ -411,6 +429,7 @@ final class Store {
         var movingAverages: [MovingAverage]?
         var provider: ProviderKind?
         var chartStyle: ChartStyle?
+        var zoom: [String: Double]?
     }
     @ObservationIgnored private var uiLoaded = false
     @ObservationIgnored private var uiSaveTask: Task<Void, Never>?
@@ -430,6 +449,7 @@ final class Store {
             if let v = u.movingAverages { movingAverages = v }
             if let v = u.provider { provider = v }
             chartStyle = u.chartStyle ?? Defaults.chartStyle
+            zoomBars = u.zoom ?? [:]
             if let w = u.watchlistWidth, w.isFinite, w >= 150 { savedWatchlistWidth = CGFloat(w); watchlistWidth = CGFloat(w) }
             if !compareSymbols.isEmpty { Task { await loadCompares() } }
         }
@@ -452,6 +472,7 @@ final class Store {
         inverted = Defaults.inverted; autoScale = Defaults.autoScale
         movingAverages = Defaults.movingAverages; studies = Defaults.studies; interval = Defaults.interval
         chartStyle = Defaults.chartStyle
+        zoomBars = [:]
         compareSymbols = []; compareBars = [:]
         if let w = windowIndex(liveWindow) {
             chartWindows[w].sync = GridSync(); chartWindows[w].showWatchlist = Defaults.showWatchlist
@@ -471,7 +492,7 @@ final class Store {
         let u = UIState(locked: locked, logScale: logScale, percentScale: percentScale, inverted: inverted, autoScale: autoScale,
                         compareSymbols: compareSymbols, drawings: drawings, watchlistWidth: savedWatchlistWidth.map(Double.init),
                         studies: studies, symbol: selectedSymbol, interval: interval, movingAverages: movingAverages,
-                        provider: provider, chartStyle: chartStyle)
+                        provider: provider, chartStyle: chartStyle, zoom: zoomBars.isEmpty ? nil : zoomBars)
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let d = try? enc.encode(u) else { return }
         try? FileManager.default.createDirectory(at: Self.settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -7,6 +7,8 @@ extended-hours stock data, financials and futures curves, all from free data sou
 ## Features
 
 - Candles / line charts, 1m to 12M timeframes (starred favorites), log / % / inverted / auto scale
+- Zoom is remembered per chart and timeframe (D and W keep their own), along with the scale mode; double-click
+  a chart to go back to the default zoom
 - Drawing tools, compare symbols, formula symbols (e.g. `AAPL/COST`)
 - Watchlists with sections, drag-to-reorder lists and rows, resizable columns, ticker logos, delayed-feed badges
 - Pre-market / after-hours bars and quotes for US stocks
@@ -96,6 +98,7 @@ The agent gets one tool for each feature:
 - **Options:** `get_option_expiries`, `get_option_chain`, `get_greeks` (price/IV/greeks from inputs),
   `build_strategy` (preset or legs), `add_option_leg`, `remove_option_leg`, `get_payoff`, `save_strategy`,
   `list_strategies`, `load_strategy`, `delete_strategy`; `open_panel` with `options`.
+- **Zoom:** `get_zoom`, `set_zoom` (bars across a chart, saved per chart and timeframe).
 - **Charts and windows:** grid layout, active chart, per-chart symbol and timeframe, shared timeframe, sync options,
   windows (open, close, list), watchlist panel.
 

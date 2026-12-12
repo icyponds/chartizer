@@ -72,6 +72,20 @@ private func iso(_ d: Date?) -> Any { d.map { isoOut.string(from: $0) } ?? NSNul
 private func num(_ v: Double?) -> Any { v.map { $0.isFinite ? $0 as Any : NSNull() } ?? NSNull() }
 
 /// Timeframe from what an agent is likely to write: "5m", "1h", "D", "1D", "daily", "W", "1W", "M" (month).
+/// The chart (cell id) and timeframe a zoom command is about.
+@MainActor func zoomTarget(_ s: Store, _ a: CommandArgs) throws -> (UUID, Interval) {
+    guard let w = s.windowIndex(s.liveWindow) else { throw ControlError("No chart window") }
+    let st = s.chartWindows[w]
+    let i = (a.int("chart") ?? (st.active + 1)) - 1
+    guard st.cellIDs.indices.contains(i) else { throw ControlError("No chart \(i + 1); the window has \(st.cellIDs.count)") }
+    var iv = i == st.active ? s.interval : (st.cells.indices.contains(i) ? st.cells[i].interval : s.interval)
+    if let t = a.optString("timeframe") {
+        guard let p = parseInterval(t) else { throw ControlError("Unknown timeframe \(t)") }
+        iv = p
+    }
+    return (st.cellIDs[i], iv)
+}
+
 func parseInterval(_ s: String) -> Interval? {
     if let i = Interval(rawValue: s) { return i }
     let aliases: [String: Interval] = ["1d": .d1, "d1": .d1, "daily": .d1, "day": .d1, "1w": .w1, "weekly": .w1, "week": .w1,
@@ -170,6 +184,7 @@ enum AppCommands {
             "grid": gridInfo(s, s.liveWindow),
             "event_card": s.eventCardShown ?? NSNull(),
             "windows": s.chartWindows.count,
+            "zoom_bars": s.activeCellID.flatMap { s.zoom($0, s.interval) } as Any? ?? NSNull(),
             "options": ["symbol": s.options.strategy.symbol, "expiry": s.options.chain.map { OptionDays.day($0.expiry) } ?? NSNull(),
                         "strategy_legs": s.options.strategy.legs.count, "saved_strategies": s.options.saved.count],
             "last_bar": s.bars.last.map { ["time": iso($0.time), "open": $0.open, "high": $0.high, "low": $0.low, "close": $0.close, "volume": $0.volume] } ?? NSNull(),
@@ -369,6 +384,25 @@ enum AppCommands {
             let t = try a.string("timeframe")
             guard let i = parseInterval(t) else { throw ControlError("Unknown timeframe \(t)") }
             s.interval = i; return i.rawValue
+        })
+        c.append(AppCommand(name: "get_zoom", summary: "Chart zoom: bars across the chart (anchored to the latest bar), saved per chart and timeframe. Null means the default (150 on a Mac).",
+                   params: [.opt("chart", .integer, "Chart number in the window's grid (default: the active one)"),
+                            .opt("timeframe", .string, "Timeframe (default: the chart's)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+            let (cell, iv) = try zoomTarget(s, a)
+            return ["bars": s.zoom(cell, iv) as Any? ?? NSNull(), "timeframe": iv.rawValue,
+                    "saved": s.zoomBars.filter { !$0.key.hasPrefix("*|") }.count]
+        })
+        c.append(AppCommand(name: "set_zoom", summary: "Set the chart zoom as bars across the chart (10 to the whole history), saved for that chart and timeframe. reset: back to the default.",
+                   params: [.opt("bars", .number, "Bars across the chart"), .opt("reset", .boolean, "Forget the saved zoom"),
+                            .opt("chart", .integer, "Chart number (default: the active one)"), .opt("timeframe", .string, "Timeframe (default: the chart's)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let (cell, iv) = try zoomTarget(s, a)
+            if a.bool("reset") == true {
+                s.zoomBars["\(cell)|\(iv.rawValue)"] = nil; s.zoomBars["*|\(iv.rawValue)"] = nil
+                return ["bars": NSNull(), "timeframe": iv.rawValue]
+            }
+            guard let b = a.double("bars"), b >= 10 else { throw ControlError("bars: 10 or more") }
+            s.setZoom(b, cell: cell, iv)
+            return ["bars": s.zoom(cell, iv) ?? b, "timeframe": iv.rawValue]
         })
         c.append(AppCommand(name: "set_chart_type", summary: "Chart type (candles, Heikin-Ashi, line, area…).",
                    params: [.req("type", .string, "Chart type", choices: ChartType.allCases.map(\.rawValue))]) { (s: Store, a: CommandArgs) async throws -> Any in
