@@ -1,0 +1,8 @@
+# Roadmap
+
+## Bundle identifier
+
+The iOS app's bundle id is still `io.github.icypools.chartizer` (ios/project.yml), from the GitHub account's old
+name; the account is now `icypools`. It is a candidate for renaming, but a new id makes iOS treat the app as a
+different one, so its on-device settings and watchlists would not carry over unless they are synced or exported
+first (Settings → Sync via iCloud Drive, or Export settings).
