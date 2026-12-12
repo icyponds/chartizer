@@ -26,22 +26,42 @@ struct Quote: Sendable {
 
 /// Timeframe range (seconds left out). Raw values are what the toolbar shows.
 enum Interval: String, CaseIterable, Identifiable, Codable {
-    case m1 = "1m", m3 = "3m", m5 = "5m", m15 = "15m", m30 = "30m", m45 = "45m"
-    case h1 = "1h", h2 = "2h", h3 = "3h", h4 = "4h"
-    case d1 = "D", w1 = "W", mo1 = "M", mo3 = "3M", mo6 = "6M", mo12 = "12M"
+    case m1 = "1m", m2 = "2m", m3 = "3m", m5 = "5m", m10 = "10m", m15 = "15m", m30 = "30m", m45 = "45m"
+    case h1 = "1h", h2 = "2h", h3 = "3h", h4 = "4h", h6 = "6h", h8 = "8h", h12 = "12h"
+    case d1 = "D", d2 = "2D", d3 = "3D", w1 = "W", w2 = "2W", mo1 = "M", mo3 = "3M", mo6 = "6M", mo12 = "12M"
     var id: String { rawValue }
 
-    /// The default favorite timeframes.
-    static let favorites: [Interval] = [.m5, .m15, .h1, .h4, .d1, .w1, .mo1, .mo12]
+    /// Default starred timeframes.
+    static let defaultFavorites: [Interval] = [.m5, .m15, .h1, .h4, .d1, .w1, .mo1, .mo12]
+
+    /// Groups for the timeframe picker, as a dropdown.
+    static let groups: [(String, [Interval])] = [
+        ("Minutes", [.m1, .m2, .m3, .m5, .m10, .m15, .m30, .m45]),
+        ("Hours", [.h1, .h2, .h3, .h4, .h6, .h8, .h12]),
+        ("Days", [.d1, .d2, .d3]),
+        ("Weeks", [.w1, .w2]),
+        ("Months", [.mo1, .mo3, .mo6, .mo12]),
+    ]
+
+    /// Long name for the picker ("6 hours").
+    var longName: String {
+        if let m = minutes { return m < 60 ? "\(m) minute\(m == 1 ? "" : "s")" : "\(m / 60) hour\(m == 60 ? "" : "s")" }
+        if let d = days { return "\(d) day\(d == 1 ? "" : "s")" }
+        if let w = weeks { return "\(w) week\(w == 1 ? "" : "s")" }
+        let n = months ?? 1
+        return "\(n) month\(n == 1 ? "" : "s")"
+    }
 
     /// Minutes per bar for intraday timeframes, nil otherwise.
     var minutes: Int? {
         switch self {
-        case .m1: 1; case .m3: 3; case .m5: 5; case .m15: 15; case .m30: 30; case .m45: 45
-        case .h1: 60; case .h2: 120; case .h3: 180; case .h4: 240
+        case .m1: 1; case .m2: 2; case .m3: 3; case .m5: 5; case .m10: 10; case .m15: 15; case .m30: 30; case .m45: 45
+        case .h1: 60; case .h2: 120; case .h3: 180; case .h4: 240; case .h6: 360; case .h8: 480; case .h12: 720
         default: nil
         }
     }
+    var days: Int? { switch self { case .d1: 1; case .d2: 2; case .d3: 3; default: nil } }
+    var weeks: Int? { switch self { case .w1: 1; case .w2: 2; default: nil } }
     var months: Int? {
         switch self { case .mo1: 1; case .mo3: 3; case .mo6: 6; case .mo12: 12; default: nil }
     }
@@ -56,10 +76,10 @@ enum Interval: String, CaseIterable, Identifiable, Codable {
 
 /// Groups bars into this timeframe's buckets. Intraday buckets start at each day's first bar
 /// (09:30 for US stocks, 00:00 UTC for crypto). Safe to apply to bars already at the target size.
-func resample(_ bars: [Bar], to interval: Interval) -> [Bar] {
+func resample(_ bars: [Bar], to interval: Interval, timeZone: TimeZone = TimeZone(identifier: "America/New_York")!) -> [Bar] {
     guard bars.count > 1 else { return bars }
     var cal = Calendar(identifier: .gregorian)
-    cal.timeZone = TimeZone(identifier: "America/New_York")!
+    cal.timeZone = timeZone
     var iso = Calendar(identifier: .iso8601)
     iso.timeZone = cal.timeZone
     var dayStart: (Date, Date)? = nil     // (calendar day, first bar time of that day)
@@ -70,9 +90,9 @@ func resample(_ bars: [Bar], to interval: Interval) -> [Bar] {
             let since = Int(t.timeIntervalSince(dayStart!.1) / 60)
             return Int(day.timeIntervalSince1970 / 60) + since / mins
         }
+        if interval.weeks != nil { return Int(iso.dateInterval(of: .weekOfYear, for: t)!.start.timeIntervalSince1970) }
+        if interval.days != nil { return Int(cal.startOfDay(for: t).timeIntervalSince1970) }
         switch interval {
-        case .w1: return Int(iso.dateInterval(of: .weekOfYear, for: t)!.start.timeIntervalSince1970)
-        case .d1: return Int(cal.startOfDay(for: t).timeIntervalSince1970)
         default:
             let c = cal.dateComponents([.year, .month], from: t)
             return c.year! * 100 + (c.month! - 1) / (interval.months ?? 1)
@@ -82,8 +102,15 @@ func resample(_ bars: [Bar], to interval: Interval) -> [Bar] {
     out.reserveCapacity(bars.count)
     var chunk: [Bar] = []
     var current = Int.min
+    // 2D/3D/2W: every n sessions (or weeks) make one bar, counting only periods that have data.
+    let every = interval.days ?? interval.weeks ?? 1
+    var lastBase = Int.min, ordinal = -1
     for b in bars {
-        let k = key(b.time)
+        var k = key(b.time)
+        if every > 1 {
+            if k != lastBase { lastBase = k; ordinal += 1 }
+            k = ordinal / every
+        }
         if k != current, !chunk.isEmpty { out += aggregate(chunk, size: chunk.count); chunk.removeAll(keepingCapacity: true) }
         current = k
         chunk.append(b)

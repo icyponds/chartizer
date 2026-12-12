@@ -116,6 +116,17 @@ final class Store {
     var percentScale = false
     var inverted = false
     var autoScale = true
+    /// Starred timeframes shown in the top bar, saved in UserDefaults "tf.favorites".
+    var favoriteIntervals: [Interval] = {
+        let raw = UserDefaults.standard.stringArray(forKey: "tf.favorites")
+        return raw.map { r in Interval.allCases.filter { r.contains($0.rawValue) } } ?? Interval.defaultFavorites
+    }()
+    func toggleFavorite(_ iv: Interval) {
+        var set = Set(favoriteIntervals)
+        if set.contains(iv) { set.remove(iv) } else { set.insert(iv) }
+        favoriteIntervals = Interval.allCases.filter(set.contains)
+        UserDefaults.standard.set(favoriteIntervals.map(\.rawValue), forKey: "tf.favorites")
+    }
     var drawings: [String: [Drawing]] = [:]   // by symbol
     var compareSymbols: [String] = [] { didSet { if oldValue != compareSymbols { Task { await loadCompares() } } } }
     var compareBars: [String: [Bar]] = [:]

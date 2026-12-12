@@ -81,7 +81,8 @@ struct YahooProvider: DataProvider {
 
     func bars(symbol: String, interval: Interval) async throws -> [Bar] {
         let range: String, iv: String
-        switch interval.minutes.map({ _ in interval.base(from: [1, 5, 15, 30, 60]) }) {
+        switch interval.minutes.map({ _ in interval.base(from: [1, 2, 5, 15, 30, 60]) }) {
+        case 2: (range, iv) = ("7d", "2m")
         case 1: (range, iv) = ("7d", "1m")
         case 5: (range, iv) = ("60d", "5m")
         case 15: (range, iv) = ("60d", "15m")
@@ -89,7 +90,7 @@ struct YahooProvider: DataProvider {
         case 60: (range, iv) = ("730d", "60m")
         default:
             switch interval {
-            case .w1: (range, iv) = ("max", "1wk")
+            case .w1, .w2: (range, iv) = ("max", "1wk")
             case .mo1, .mo3, .mo6, .mo12: (range, iv) = ("max", "1mo")
             default: (range, iv) = ("max", "1d")
             }
@@ -180,7 +181,7 @@ struct TradierProvider: DataProvider {
             return resample(bars, to: interval)
         }
         let start = Calendar.current.date(byAdding: .year, value: -30, to: Date())!
-        let iv = interval == .d1 ? "daily" : interval == .w1 ? "weekly" : "monthly"
+        let iv = interval.days != nil ? "daily" : interval.weeks != nil ? "weekly" : "monthly"
         let obj = try await getJSON(url("/markets/history", [
             "symbol": SymbolMap.yahoo(symbol), "interval": iv, "start": df.string(from: start)
         ]), headers: headers)
@@ -225,12 +226,13 @@ struct CoinbaseProvider: DataProvider {
     func bars(symbol: String, interval: Interval) async throws -> [Bar] {
         guard let product = SymbolMap.cryptoProduct(symbol) else { return [] }
         // Coinbase granularities: 60, 300, 900, 3600, 21600, 86400. Everything else is resampled.
-        let gran = interval.isIntraday ? interval.base(from: [1, 5, 15, 60]) * 60 : 86400
+        let gran = interval.isIntraday ? interval.base(from: [1, 5, 15, 60, 360]) * 60 : 86400
         let pages: Int = switch gran {
             case 60: 7          // ~35 hours
             case 300: 10        // ~10 days
             case 900: 10        // ~31 days
             case 3600: 15       // ~6 months
+            case 21600: 12      // ~2.5 years
             default: 14         // ~11 years
         }
         let iso = ISO8601DateFormatter()
@@ -257,7 +259,7 @@ struct CoinbaseProvider: DataProvider {
         let bars = rows.filter { seen.insert($0[0]).inserted }.sorted { $0[0] < $1[0] }.map {
             Bar(time: Date(timeIntervalSince1970: $0[0]), open: $0[3], high: $0[2], low: $0[1], close: $0[4], volume: $0[5])
         }
-        return resample(bars, to: interval)
+        return resample(bars, to: interval, timeZone: TimeZone(identifier: "UTC")!)
     }
 
     func quotes(symbols: [String]) async throws -> [String: Quote] {

@@ -348,6 +348,7 @@ struct DetailView: View {
     @Environment(Store.self) private var store
     @StateVar private var showIndicators = false
     @StateVar private var showFinancials = false
+    @StateVar private var showTimeframes = false
 
     var body: some View {
         @Bindable var store = store
@@ -399,16 +400,18 @@ struct DetailView: View {
             }.buttonStyle(.borderless).help("Compare or add symbol")
 
             Divider().frame(height: 18)
-            ForEach(Interval.favorites) { iv in
+            // Starred timeframes, plus the active one when it isn't starred.
+            ForEach(Interval.allCases.filter { store.favoriteIntervals.contains($0) || $0 == store.interval }) { iv in
                 Button(iv.rawValue) { store.interval = iv }
                     .buttonStyle(.borderless)
                     .fontWeight(store.interval == iv ? .bold : .regular)
                     .foregroundStyle(store.interval == iv ? Color.accentColor : .primary)
             }
-            Menu {
-                ForEach(Interval.allCases) { iv in Button(iv.rawValue) { store.interval = iv } }
-            } label: { Image(systemName: "chevron.down") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("All timeframes")
+            Button { showTimeframes.toggle() } label: { Image(systemName: "chevron.down") }
+                .buttonStyle(.borderless).help("All timeframes (star one to pin it to the bar)")
+                .popover(isPresented: $showTimeframes, arrowEdge: .bottom) {
+                    TimeframePicker(onPick: { showTimeframes = false }).environment(store)
+                }
 
             Divider().frame(height: 18)
             Button { showIndicators.toggle() } label: { Label("Indicators", systemImage: "function") }
@@ -527,5 +530,49 @@ struct SettingsView: View {
         .padding()
         .frame(width: 440)
         .onAppear { token = store.tradierToken }
+    }
+}
+
+
+/// timeframe dropdown: click a row to switch, click its star to pin it to the top bar.
+struct TimeframePicker: View {
+    @Environment(Store.self) private var store
+    var onPick: () -> Void = {}
+    @StateVar private var hovered: Interval?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Interval.groups, id: \.0) { title, items in
+                    Text(title.uppercased()).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 2)
+                    ForEach(items) { iv in row(iv) }
+                }
+            }
+            .padding(.vertical, 6)
+        }
+        .frame(width: 200, height: 460)
+    }
+
+    private func row(_ iv: Interval) -> some View {
+        let fav = store.favoriteIntervals.contains(iv)
+        return HStack {
+            Button { store.interval = iv; onPick() } label: {
+                Text(iv.longName).fontWeight(store.interval == iv ? .semibold : .regular)
+                    .foregroundStyle(store.interval == iv ? Color.accentColor : .primary)
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button { store.toggleFavorite(iv) } label: {
+                Image(systemName: fav ? "star.fill" : "star")
+                    .foregroundStyle(fav ? Color(hex: "#F7C600") : Color.secondary)
+                    .opacity(fav || hovered == iv ? 1 : 0.35)
+            }
+            .buttonStyle(.borderless).help(fav ? "Remove from favorites" : "Add to favorites")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 4)
+        .background(hovered == iv ? Color.secondary.opacity(0.12) : .clear)
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 ? iv : (hovered == iv ? nil : hovered) }
     }
 }
