@@ -16,6 +16,12 @@ let package = Package(
             sources: ["Chartizer", "ChartizerCore"],
             swiftSettings: [.unsafeFlags(["-Osize"])]
         ),
+        // Unit tests: `swift test` (they touch the test bundle's defaults only through MagnetState, which they restore).
+        .testTarget(
+            name: "ChartizerTests",
+            dependencies: ["Chartizer"],
+            path: "Tests/ChartizerTests"
+        ),
         // MCP bridge for AI agents (see README, "AI control").
         .executableTarget(
             name: "chartizer-mcp",

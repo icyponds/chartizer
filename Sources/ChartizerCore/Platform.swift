@@ -188,10 +188,14 @@ struct GlassGroup<Content: View>: View {
 
 extension View {
 
-    /// The selected item of a row of choices (timeframes, presets): tinted, with an accent outline.
-    func selectedOutline(_ on: Bool, cornerRadius: CGFloat = 6) -> some View {
-        self.padding(.horizontal, 6).padding(.vertical, 2)
-            .background(RoundedRectangle(cornerRadius: cornerRadius).fill(on ? Color.accentColor.opacity(0.14) : .clear))
-            .overlay(RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(on ? Color.accentColor : .clear, lineWidth: 1.25))
+    /// The selected item of any row of choices (drawing tools, timeframes, expiries, grid presets, the magnet): a
+    /// soft accent fill, fully rounded, no outline. One look everywhere.
+    func selectedHighlight(_ on: Bool) -> some View {
+        self.background(Capsule().fill(on ? Color.accentColor.opacity(0.22) : .clear))
+    }
+
+    /// A text choice (timeframe) with room around it for the highlight.
+    func selectedChip(_ on: Bool) -> some View {
+        self.padding(.horizontal, 7).padding(.vertical, 2).selectedHighlight(on)
     }
 }

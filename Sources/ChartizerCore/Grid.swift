@@ -722,8 +722,9 @@ struct GridCellView: View {
             } : nil,
             syncView: sync && syncFlags.time && live.view?.source != index ? live.view : nil,
             onViewChange: sync && syncFlags.time ? { s, e in live.view = ChartViewSync(start: s, end: e, source: index) } : nil,
-            savedZoom: store.zoom(cellID, iv),
-            onZoomChange: { v in store.setZoom(v, cell: cellID, iv) })
+            savedZoom: store.zoomWidth(cellID),
+            legacyBars: store.zoom(cellID, iv),
+            onZoomChange: { w in store.setZoomWidth(w, cell: cellID) })
     }
 }
 
@@ -839,8 +840,8 @@ struct GridIcon: View {
             }
             .stroke(selected ? Color.accentColor : Color.secondary, lineWidth: selected ? 1.6 : 1)
         }
-        .padding(2)
-        .background(selected ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 4))
+        .padding(.horizontal, 6).padding(.vertical, 3)
+        .selectedHighlight(selected)
     }
 }
 

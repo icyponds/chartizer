@@ -115,9 +115,9 @@ struct OptionChainView: View {
                                 Text(OptionDays.label(e)).font(.system(size: 11, weight: sel ? .semibold : .regular))
                                 Text("\(OptionDays.dte(e))d").font(.system(size: 9)).foregroundStyle(.secondary)
                             }
-                            .padding(.horizontal, 7).padding(.vertical, 3)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(sel ? Color.accentColor.opacity(0.15) : .clear))
-                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(sel ? Color.accentColor : Color.secondary.opacity(0.25)))
+                            .padding(.horizontal, 9).padding(.vertical, 3)
+                            .selectedHighlight(sel)
+                            .overlay(Capsule().stroke(sel ? Color.clear : Color.secondary.opacity(0.25)))
                         }
                         .buttonStyle(.plain)
                     }

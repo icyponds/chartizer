@@ -12,9 +12,10 @@ extended-hours stock data, financials and futures curves, all from free data sou
   Reduce Transparency and Increase Contrast are handled by the system; on macOS 14 and 15 the same pieces use
   materials.
 - Candles, bars, line, area, baseline and more, black and white by default (`set_chart_style` `monoBars`), 1m to 12M timeframes (starred favorites), log / % / inverted / auto scale
-- Zoom is remembered per chart and timeframe (D and W keep their own), along with the scale mode; double-click
-  a chart to go back to the default zoom
-- Drawing tools, compare symbols, formula symbols (e.g. `AAPL/COST`)
+- Zoom is remembered per chart as candle width, so switching D / W / M keeps the candles the same size; double-click
+  a chart to go back to the default zoom. Zoom stays per device (not synced)
+- Drawing tools with magnet mode (the magnet in the tool capsule, or hold ⌘: points snap to the high, low, open or
+  close), compare symbols, formula symbols (e.g. `AAPL/COST`)
 - Watchlists with sections, drag-to-reorder lists and rows, resizable columns, ticker logos, delayed-feed badges
 - Pre-market / after-hours bars and quotes for US stocks
 - Live crypto over exchange websockets: Coinbase, Kraken, Binance, OKX and Hyperliquid, spot and perpetuals (`.P`,
@@ -118,7 +119,8 @@ The agent gets one tool for each feature:
   `build_strategy` (preset or legs), `list_strategy_presets`, `apply_preset`, `add_option_leg`, `remove_option_leg`, `get_payoff`, `save_strategy`,
   `list_strategies`, `load_strategy`, `delete_strategy`, `set_payoff_range` (payoff chart zoom), `set_option_columns`,
   `set_option_strikes` (±N or all; `get_option_chain` takes `all_strikes`); `open_panel` with `options`.
-- **Zoom:** `get_zoom`, `set_zoom` (bars across a chart, saved per chart and timeframe).
+- **Zoom:** `get_zoom`, `set_zoom` (candle width in points per bar, saved per chart, the same on every timeframe).
+- **Drawing:** `set_magnet_mode` (snap points to high, low, open or close; `get_state` shows `magnet_mode`).
 - **Crypto feeds:** `list_crypto_feeds`, `set_crypto_feed`, `get_perp_stats` (`describe_symbol` shows the bar sources).
 - **Sync:** `sync_status`, `sync_now`, `set_sync_enabled`, `export_settings`, `import_settings`.
 - **Tabs:** `list_tabs`, `new_tab`, `select_tab`, `close_tab`.
@@ -128,7 +130,7 @@ The agent gets one tool for each feature:
 Every change shows a "Changed by AI agent" note in the window with an Undo button. The agent also has an `undo` tool.
 The tool list comes from the app (`Sources/Chartizer/Control.swift`), so new features only need a command there.
 
-Every tool (91): `add_compare`, `add_drawing`, `add_indicator`, `add_option_leg`, `add_section`, `apply_preset`, `build_strategy`, `clear_pane_interval`, `close_tab`, `close_window`, `collapse_section`, `create_watchlist`, `delete_layout`, `delete_strategy`, `delete_watchlist`, `describe_symbol`, `export_settings`, `get_bars`, `get_events`, `get_financials`, `get_futures_curve`, `get_greeks`, `get_option_chain`, `get_option_expiries`, `get_payoff`, `get_perp_stats`, `get_quotes`, `get_state`, `get_zoom`, `import_settings`, `list_chart_types`, `list_crypto_feeds`, `list_drawings`, `list_indicator_types`, `list_layouts`, `list_strategies`, `list_strategy_presets`, `list_tabs`, `list_watchlists`, `list_windows`, `load_layout`, `load_strategy`, `move_indicator_pane`, `move_watchlist`, `new_tab`, `new_window`, `open_panel`, `remove_compare`, `remove_drawing`, `remove_indicator`, `remove_option_leg`, `remove_section`, `rename_layout`, `rename_section`, `rename_watchlist`, `reset_to_defaults`, `save_layout`, `save_strategy`, `screenshot`, `search`, `select_chart`, `select_tab`, `select_watchlist`, `set_chart_style`, `set_chart_sync`, `set_chart_type`, `set_crypto_feed`, `set_grid`, `set_moving_averages`, `set_option_columns`, `set_option_strikes`, `set_pane_interval`, `set_pane_symbol`, `set_payoff_range`, `set_preferences`, `set_shared_timeframe`, `set_symbol`, `set_sync_enabled`, `set_timeframe`, `set_toggles`, `set_visibility`, `set_zoom`, `show_event_card`, `show_watchlist`, `sync_now`, `sync_status`, `undo`, `update_indicator`, `watchlist_add`, `watchlist_move_symbol`, `watchlist_remove`.
+Every tool (92): `add_compare`, `add_drawing`, `add_indicator`, `add_option_leg`, `add_section`, `apply_preset`, `build_strategy`, `clear_pane_interval`, `close_tab`, `close_window`, `collapse_section`, `create_watchlist`, `delete_layout`, `delete_strategy`, `delete_watchlist`, `describe_symbol`, `export_settings`, `get_bars`, `get_events`, `get_financials`, `get_futures_curve`, `get_greeks`, `get_option_chain`, `get_option_expiries`, `get_payoff`, `get_perp_stats`, `get_quotes`, `get_state`, `get_zoom`, `import_settings`, `list_chart_types`, `list_crypto_feeds`, `list_drawings`, `list_indicator_types`, `list_layouts`, `list_strategies`, `list_strategy_presets`, `list_tabs`, `list_watchlists`, `list_windows`, `load_layout`, `load_strategy`, `move_indicator_pane`, `move_watchlist`, `new_tab`, `new_window`, `open_panel`, `remove_compare`, `remove_drawing`, `remove_indicator`, `remove_option_leg`, `remove_section`, `rename_layout`, `rename_section`, `rename_watchlist`, `reset_to_defaults`, `save_layout`, `save_strategy`, `screenshot`, `search`, `select_chart`, `select_tab`, `select_watchlist`, `set_chart_style`, `set_chart_sync`, `set_chart_type`, `set_crypto_feed`, `set_grid`, `set_magnet_mode`, `set_moving_averages`, `set_option_columns`, `set_option_strikes`, `set_pane_interval`, `set_pane_symbol`, `set_payoff_range`, `set_preferences`, `set_shared_timeframe`, `set_symbol`, `set_sync_enabled`, `set_timeframe`, `set_toggles`, `set_visibility`, `set_zoom`, `show_event_card`, `show_watchlist`, `sync_now`, `sync_status`, `undo`, `update_indicator`, `watchlist_add`, `watchlist_move_symbol`, `watchlist_remove`.
 
 ## Settings and development notes
 

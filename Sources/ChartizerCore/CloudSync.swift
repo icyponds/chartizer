@@ -17,7 +17,7 @@ import SwiftUI
         ("watchlists.json", ["selectedListID"]),
         ("layouts.json", ["current"]),
         ("strategies.json", []),
-        ("settings.json", ["symbol", "interval", "watchlistWidth", "compareSymbols", "provider"]),
+        ("settings.json", ["symbol", "interval", "watchlistWidth", "compareSymbols", "provider", "zoom"]),
         ("prefs.json", ["watchlist.colWidths", "aiControl", "sync.enabled", "sync.bookmark", "options.columns", "options.columns.phone",
                         "fin.tab"]),
     ]

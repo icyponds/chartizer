@@ -15,13 +15,13 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Chart: candles, bars, line, area, baseline, Heikin-Ashi | ✓ | |
 | Chart style: colors, sizes | ✓ | |
 | Timeframes: all, starred ones as chips, outlined selection | ✓ | |
-| Saved zoom per chart and timeframe | ✓ | Pinch |
+| Saved zoom per chart as candle width (holds across timeframes) | ✓ | Pinch |
 | Zoom past the history (short histories) | ✓ | |
 | Log, %, invert, auto scale, ETH | ✓ | Chart menu |
 | Indicators: add, settings, panes | ◐ | Add and remove; settings editor missing |
 | Moving averages set | ✓ | |
 | Compare symbols | ✗ | |
-| Drawing tools | ✗ | Touch drawing UI needed |
+| Drawing tools, magnet mode (snap to OHLC) | ✗ | Touch drawing UI needed; the magnet toggle comes with it |
 | E / D event bubbles and cards | ✓ | Shared; larger touch target |
 | D badge (delayed data), EOD badge | ✓ | Shared row code |
 | Multi-chart grid and per-chart timeframes | ✗ | Phone: 1, 2 or 4 stacked planned |
@@ -46,6 +46,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Liquid Glass toolbar (native, separate glass groups) | ✓ | Glass tab bar (shrinks while scrolling), glass header group and timeframe capsule |
 | Watchlist as a floating glass panel over the mirrored chart | ✓ | Watchlists tab (full screen on a phone) |
 | Drawing tools as a floating glass capsule | – | Mac-only: no drawing on the phone yet |
+| One selected-item style (soft accent pill) everywhere | ✓ | Same shared modifier |
 | Scale switches (% log ETH auto) as floating glass capsules | ✓ | Same shared control (ScaleControls); invert stays in the ⋯ menu |
 | Symbol search as a floating glass panel (like Spotlight) | ✓ | Search tab |
 | Glass buttons (Done, Save, Close; option legs) | ✓ | Same shared views |

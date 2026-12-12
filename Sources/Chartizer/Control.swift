@@ -177,6 +177,7 @@ enum AppCommands {
         [
             "symbol": s.selectedSymbol ?? NSNull(), "symbol_name": s.selectedSymbol.flatMap { SymbolNames.shared.legendLabel($0) } ?? NSNull(),
             "timeframe": s.interval.rawValue, "chart_type": s.chartStyle.type.rawValue,
+            "magnet_mode": MagnetState.shared.mode,
             "chart_style": json(s.chartStyle),
             "indicators": s.studies.map { var i = $0.info; i["visible"] = !s.hiddenSeries.contains("st:\($0.id)"); return i },
             "moving_averages": s.movingAverages.map { ["id": $0.id.uuidString, "kind": $0.kind.rawValue, "length": $0.length, "color": $0.colorHex] },
@@ -462,24 +463,22 @@ enum AppCommands {
             guard let i = parseInterval(t) else { throw ControlError("Unknown timeframe \(t)") }
             s.interval = i; return i.rawValue
         })
-        c.append(AppCommand(name: "get_zoom", summary: "Chart zoom: bars across the chart (anchored to the latest bar), saved per chart and timeframe. Null means the default (150 on a Mac).",
-                   params: [.opt("chart", .integer, "Chart number in the window's grid (default: the active one)"),
-                            .opt("timeframe", .string, "Timeframe (default: the chart's)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
-            let (cell, iv) = try zoomTarget(s, a)
-            return ["bars": s.zoom(cell, iv) as Any? ?? NSNull(), "timeframe": iv.rawValue,
-                    "saved": s.zoomBars.filter { !$0.key.hasPrefix("*|") }.count]
+        c.append(AppCommand(name: "get_zoom", summary: "Chart zoom as candle width (points per bar, anchored to the latest bar), saved per chart and the same on every timeframe. Null means the default (150 bars across on a Mac).",
+                   params: [.opt("chart", .integer, "Chart number in the window's grid (default: the active one)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+            let (cell, _) = try zoomTarget(s, a)
+            return ["candle_width": s.zoomWidth(cell) as Any? ?? NSNull()]
         })
-        c.append(AppCommand(name: "set_zoom", summary: "Set the chart zoom as bars across the chart (10 to the whole history), saved for that chart and timeframe. reset: back to the default.",
-                   params: [.opt("bars", .number, "Bars across the chart"), .opt("reset", .boolean, "Forget the saved zoom"),
-                            .opt("chart", .integer, "Chart number (default: the active one)"), .opt("timeframe", .string, "Timeframe (default: the chart's)")]) { (s: Store, a: CommandArgs) async throws -> Any in
-            let (cell, iv) = try zoomTarget(s, a)
+        c.append(AppCommand(name: "set_zoom", summary: "Set the chart zoom as candle width in points per bar (0.2 to 80; 6 is about 150 bars on a wide chart). It holds when the timeframe changes. reset: back to the default.",
+                   params: [.opt("width", .number, "Points per bar"), .opt("reset", .boolean, "Forget the saved zoom"),
+                            .opt("chart", .integer, "Chart number (default: the active one)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let (cell, _) = try zoomTarget(s, a)
             if a.bool("reset") == true {
-                s.zoomBars["\(cell)|\(iv.rawValue)"] = nil; s.zoomBars["*|\(iv.rawValue)"] = nil
-                return ["bars": NSNull(), "timeframe": iv.rawValue]
+                s.zoomBars = s.zoomBars.filter { !$0.key.hasPrefix("\(cell)|") && !$0.key.hasPrefix("*|") }
+                return ["candle_width": NSNull()]
             }
-            guard let b = a.double("bars"), b >= 10 else { throw ControlError("bars: 10 or more") }
-            s.setZoom(b, cell: cell, iv)
-            return ["bars": s.zoom(cell, iv) ?? b, "timeframe": iv.rawValue]
+            guard let w = a.double("width"), w > 0 else { throw ControlError("width: points per bar, e.g. 6") }
+            s.setZoomWidth(w, cell: cell)
+            return ["candle_width": s.zoomWidth(cell) ?? w]
         })
         c.append(AppCommand(name: "set_chart_type", summary: "Chart type (candles, Heikin-Ashi, line, area…).",
                    params: [.req("type", .string, "Chart type", choices: ChartType.allCases.map(\.rawValue))]) { (s: Store, a: CommandArgs) async throws -> Any in
@@ -751,6 +750,11 @@ enum AppCommands {
             return "undone"
         })
         OptionsCommands.add(&c)
+        c.append(AppCommand(name: "set_magnet_mode", summary: "Magnet mode for drawing: points snap to the nearest high, low, open or close of the bar (on the Mac, holding ⌘ flips it while held).",
+                            params: [.req("on", .boolean, "On or off")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            MagnetState.shared.mode = a.bool("on") ?? false
+            return ["magnet_mode": MagnetState.shared.mode]
+        })
         c.append(AppCommand(name: "list_crypto_feeds", summary: "Every market a crypto symbol trades on (spot USD/USDC/USDT and perpetuals on Coinbase, Kraken, Binance, OKX, Hyperliquid), and which one the chart uses.",
                             params: [.opt("symbol", .string, "Symbol (default: the chart's)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
             let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""

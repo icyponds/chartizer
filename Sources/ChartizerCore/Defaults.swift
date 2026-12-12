@@ -45,6 +45,8 @@ enum Defaults {
     static let optionColumns: [OptionColumn] = [.volume, .openInterest, .iv, .delta, .gamma, .theta, .vega, .bid, .ask]
     /// Local AI control server for the chartizer-mcp bridge (Control.swift). Off until the user turns it on.
     static let aiControl = false
+    /// Magnet mode for drawing (snap to high/low/open/close); ⌘ flips it while held.
+    static let magnetMode = false
     /// Watchlist share of the window width until the user drags the divider.
     static let watchlistFraction = 0.24
     static var favoriteIntervals: [Interval] { Interval.defaultFavorites }

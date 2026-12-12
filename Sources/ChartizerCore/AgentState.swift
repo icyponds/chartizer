@@ -24,6 +24,7 @@ struct AgentSnapshot {
     var chainView: ([OptionColumn], Int, Bool)? = nil
     /// Crypto data source picked per symbol (Feed menu).
     var cryptoFeeds: [String: String]? = nil
+    var magnetMode: Bool? = nil
 }
 
 extension Store {
@@ -33,7 +34,8 @@ extension Store {
                                        windows: { captureLiveCell(); return chartWindows }(),
                                        strategy: options.strategy, savedStrategies: options.saved, zoomBars: zoomBars,
                                        chainView: (options.columns, options.strikeCount, options.allStrikes),
-                                       cryptoFeeds: (LocalPrefs.shared.object(forKey: "crypto.feeds") as? [String: String]) ?? [:]))
+                                       cryptoFeeds: (LocalPrefs.shared.object(forKey: "crypto.feeds") as? [String: String]) ?? [:],
+                                       magnetMode: MagnetState.shared.mode))
         if agentUndo.count > 30 { agentUndo.removeFirst() }
     }
 
@@ -66,6 +68,7 @@ extension Store {
             updateCryptoSubscriptions()
             Task { await reloadAll() }
         }
+        if let m = s.magnetMode, MagnetState.shared.mode != m { MagnetState.shared.mode = m }
         if let (c, n, all) = s.chainView {
             if options.columns != c { options.columns = c }
             if options.strikeCount != n { options.strikeCount = n }

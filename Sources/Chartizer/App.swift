@@ -115,9 +115,18 @@ struct ContentView: View {
         }
     }
 
-    /// Type anywhere (outside a text field) to open symbol search with that first character.
+    /// Type anywhere (outside a text field) to open symbol search with that first character. Also follows ⌘ for
+    /// magnet mode (snap drawing points while it's held).
     private func installTypeToSearch() {
         guard keyMonitor == nil else { return }
+        NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { e in
+            let held = e.modifierFlags.contains(.command)
+            if MagnetState.shared.held != held { MagnetState.shared.held = held }
+            return e
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { MagnetState.shared.held = false }
+        }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
             if store.showSearch {
                 // Keys typed while the search sheet is still opening (its field not focused yet) go into the query,
@@ -161,6 +170,7 @@ struct ToolRail: View {
             } label: { Image(systemName: "ellipsis") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 28).help("More drawing tools")
             Divider().frame(width: 20)
+            magnetButton
             Button { store.locked.toggle() } label: {
                 Image(systemName: store.locked ? "lock.fill" : "lock.open").frame(width: 28, height: 28)
             }
@@ -176,10 +186,27 @@ struct ToolRail: View {
         .glassCapsule()
     }
 
+    /// Magnet mode: lit while snapping is on (switched on here, or while ⌘ is held).
+    private var magnetButton: some View {
+        let magnet = MagnetState.shared
+        return Button { magnet.mode.toggle() } label: {
+            MagnetGlyph()
+                .foregroundStyle(magnet.active ? Color.accentColor : Color.primary)
+                .frame(width: 28, height: 28)
+                .selectedHighlight(magnet.active)
+        }
+        .buttonStyle(.borderless)
+        .help(magnet.mode ? "Magnet mode is on: points snap to high, low, open or close (hold ⌘ to place freely)"
+                          : "Magnet mode (hold ⌘): points snap to high, low, open or close")
+        .accessibilityLabel("Magnet mode")
+        .accessibilityAddTraits(magnet.active ? .isSelected : [])
+        .animation(.easeOut(duration: 0.12), value: magnet.active)
+    }
+
     private func toolButton(_ t: DrawingTool?, icon: String, help: String) -> some View {
         Button { store.activeTool = t } label: {
             Image(systemName: icon).frame(width: 28, height: 28)
-                .background(store.activeTool == t ? Color.accentColor.opacity(0.22) : .clear, in: Circle())
+                .selectedHighlight(store.activeTool == t)
         }
         .buttonStyle(.borderless)
         .help(help)
@@ -889,7 +916,7 @@ struct DetailView: View {
                     Text(iv.rawValue)
                         .fontWeight(store.interval == iv ? .semibold : .regular)
                         .foregroundStyle(store.interval == iv ? Color.accentColor : .primary)
-                        .selectedOutline(store.interval == iv)
+                        .selectedChip(store.interval == iv)
                 }
                 .buttonStyle(.borderless).fixedSize()
             }

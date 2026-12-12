@@ -79,8 +79,11 @@ struct ChartView: View {
     var onHoverTime: ((Date?) -> Void)? = nil
     var syncView: ChartViewSync? = nil
     var onViewChange: ((Date, Date) -> Void)? = nil
-    /// Saved zoom (bars across) for this chart and timeframe; reported back, debounced, when the user zooms.
+    /// Saved zoom as candle width (points per bar) for this chart, the same on every timeframe; reported back,
+    /// debounced, when the user zooms. `legacyBars`: a zoom saved the old way (bars across, per timeframe), used
+    /// until the first width is saved.
     var savedZoom: Double? = nil
+    var legacyBars: Double? = nil
     var onZoomChange: ((Double) -> Void)? = nil
     @StateVar private var studyOut: [UUID: StudyOutput] = [:]
     @StateVar private var studySettings: UUID?
@@ -144,6 +147,8 @@ struct ChartView: View {
     private let timeAxisHeight: CGFloat = 24
 
     var body: some View {
+        // The placing preview redraws when magnet mode turns on or off (⌘ pressed without moving the mouse).
+        let _ = activeTool != nil ? MagnetState.shared.active : false
         GeometryReader { geo in
             let paneHs = paneHeights(geo.size.height - timeAxisHeight)
             let plot = CGRect(x: 0, y: 0, width: max(geo.size.width - axisWidth, 10),
@@ -199,18 +204,22 @@ struct ChartView: View {
         }
         .onAppear {
             recompute(); installScrollMonitor()
-            if let z = savedZoom { applyZoom(z) }
+            restoreZoom()
+            // The plot's width is known after the first layout.
+            DispatchQueue.main.async { restoreZoom() }
         }
         .task {
             // Phones without a saved zoom: start at about 5 points per bar rather than the Mac's 150 bars.
-            guard !Platform.isMac, savedZoom == nil else { return }
+            guard !Platform.isMac, savedZoom == nil, legacyBars == nil else { return }
             try? await Task.sleep(for: .milliseconds(60))
             if ref.plotWidth > 0, ref.plotWidth < 700 { applyZoom(defaultCount) }
         }
         // Zoom set from outside (an agent's set_zoom, undo).
         .onChange(of: savedZoom) { _, z in
-            if let z, abs(clampCount(z) - visibleCount) > 0.5 { applyZoom(z) }
+            if let z, ref.plotWidth > 1, abs(clampCount(Double(ref.plotWidth) / z) - visibleCount) > 0.5 { applyZoom(Double(ref.plotWidth) / z) }
         }
+        // Another timeframe: same candle width.
+        .onChange(of: interval) { _, _ in restoreZoom() }
         .onChange(of: visibleCount) { _, v in
             reportView()
             // Save the user's zoom once they stop pinching or scrolling (not restores of a saved one).
@@ -218,7 +227,7 @@ struct ChartView: View {
             zoomSave?.cancel()
             zoomSave = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(400))
-                if !Task.isCancelled { onZoomChange?(v) }
+                if !Task.isCancelled, ref.plotWidth > 1 { onZoomChange?(Double(ref.plotWidth) / v) }
             }
         }
         .onChange(of: rightOffset) { _, _ in reportView() }
@@ -284,6 +293,17 @@ struct ChartView: View {
     }
 
     /// Sets the zoom without saving it again (it's already the saved one).
+    /// The saved candle width (or an old-style saved bar count) as the bars across this chart.
+    private func restoreZoom() {
+        if let w = savedZoom, w > 0 {
+            if ref.plotWidth > 1 { applyZoom(Double(ref.plotWidth) / w) }
+        } else if let b = legacyBars {
+            applyZoom(b)
+            // Save it as a width, so it holds on every timeframe from now on.
+            if ref.plotWidth > 1 { onZoomChange?(Double(ref.plotWidth) / clampCount(b)) }
+        }
+    }
+
     private func applyZoom(_ z: Double) {
         let c = clampCount(z)
         guard abs(c - visibleCount) > 0.01 else { return }
@@ -304,14 +324,6 @@ struct ChartView: View {
     private func clampOffset(_ o: Double) -> Double { min(max(o, -visibleCount * 0.8), max(Double(bars.count) - 5, 0)) }
 
     /// Trackpad / mouse wheel: scroll down zooms in, scroll up zooms out; sideways scroll pans.
-    /// ⌘ held: drawing points snap to the bar's high, low, open or close (macOS).
-    static var magnetHeld: Bool {
-        #if os(macOS)
-        NSEvent.modifierFlags.contains(.command)
-        #else
-        false
-        #endif
-    }
 
     private func installScrollMonitor() {
         #if os(macOS)
@@ -333,15 +345,11 @@ struct ChartView: View {
     }
 
     private func chartPoint(_ loc: CGPoint, _ f: Frame) -> ChartPoint {
-        // Holding ⌘ snaps to the nearest wick end or body end (high, low, open, close) of the bar under the cursor,
-        // as a magnet, so measured percentages are exact.
-        if Self.magnetHeld {
-            let i = max(0, min(bars.count - 1, f.index(atX: loc.x)))
-            if bars.indices.contains(i) {
-                let b = bars[i]
-                let best = [b.high, b.low, b.open, b.close].min { abs(f.y($0) - loc.y) < abs(f.y($1) - loc.y) }!
-                return ChartPoint(time: b.time, price: best)
-            }
+        // Magnet mode (or ⌘ held) snaps to the nearest wick end or body end (high, low, open, close) of the bar under
+        // the cursor, so measured percentages are exact. One function for the preview, clicks and handle drags.
+        if MagnetState.shared.active, !bars.isEmpty {
+            let b = bars[Magnet.barIndex(fIndex: f.fIndex(atX: loc.x), count: bars.count)]
+            return ChartPoint(time: b.time, price: Magnet.snapPrice(b, pointerY: loc.y, y: { f.y($0) }))
         }
         return ChartPoint(time: time(atIndex: f.fIndex(atX: loc.x)), price: f.price(atY: loc.y))
     }
@@ -407,7 +415,7 @@ struct ChartView: View {
         }
         if eventPopover != nil { eventPopover = nil; return }   // a click elsewhere closes the card
         if let tool = activeTool, !options.locked {
-            pending.append(chartPoint(loc, f))
+            pending.append(chartPoint(Magnet.clickLocation(loc, hover: hover), f))
             guard pending.count >= tool.clicks else { return }
             var d = Drawing(tool: tool, a: pending[0], b: pending.count > 1 ? pending[1] : pending[0])
             if tool == .parallelChannel { d.c = pending[2] }
@@ -494,7 +502,8 @@ struct ChartView: View {
         func x(_ i: Double) -> CGFloat { plot.maxX - CGFloat(lastIndexF - i + 0.5) * perBar }
         func x(_ i: Int) -> CGFloat { x(Double(i)) }
         func fIndex(atX x: CGFloat) -> Double { lastIndexF + 0.5 - Double((plot.maxX - x) / perBar) }
-        func index(atX x: CGFloat) -> Int { safeInt(fIndex(atX: x).rounded(.down)) }
+        /// Bars are centred on their index, so the bar under x is the nearest index.
+        func index(atX x: CGFloat) -> Int { safeInt(fIndex(atX: x).rounded()) }
 
         /// price -> scale units (log and/or percent aware)
         func v(_ p: Double, base b: Double? = nil) -> Double {

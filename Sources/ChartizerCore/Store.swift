@@ -223,6 +223,16 @@ final class Store {
     /// have none of their own yet. Saved in settings.json; none means the shipped default.
     var zoomBars: [String: Double] = [:] { didSet { scheduleUISave() } }
     func zoom(_ cell: UUID, _ iv: Interval) -> Double? { zoomBars["\(cell)|\(iv.rawValue)"] ?? zoomBars["*|\(iv.rawValue)"] }
+    /// Zoom as candle width in points per bar ("<chart id>|w"), the same on every timeframe, plus the last width
+    /// used ("*|w") for charts that have none of their own yet. The per-timeframe bar counts above are older saves,
+    /// used once and then replaced by a width.
+    func zoomWidth(_ cell: UUID) -> Double? { zoomBars["\(cell)|w"] ?? zoomBars["*|w"] }
+    func setZoomWidth(_ w: Double, cell: UUID) {
+        let v = (min(max(w, 0.2), 80) * 100).rounded() / 100
+        guard zoomBars["\(cell)|w"] != v || zoomBars["*|w"] != v else { return }
+        zoomBars["\(cell)|w"] = v
+        zoomBars["*|w"] = v
+    }
     func setZoom(_ bars: Double, cell: UUID, _ iv: Interval) {
         let v = (bars * 10).rounded() / 10
         guard zoomBars["\(cell)|\(iv.rawValue)"] != v || zoomBars["*|\(iv.rawValue)"] != v else { return }
@@ -462,6 +472,7 @@ final class Store {
 
     /// settings.json without what is per device (symbol, timeframe, compares, panel width), after a sync.
     func reloadSharedUIState() {
+        MagnetState.shared.reload()
         guard let d = try? Data(contentsOf: Self.settingsURL), let u = try? JSONDecoder().decode(UIState.self, from: d) else { return }
         if locked != u.locked { locked = u.locked }
         if logScale != u.logScale { logScale = u.logScale }
@@ -498,6 +509,7 @@ final class Store {
         }
         setPreset(.single)
         LocalPrefs.shared.reset()
+        MagnetState.shared.mode = Defaults.magnetMode
         CloudSync.shared.setEnabled(Defaults.iCloudSync)
         hiddenSeries = []; collapsedSections = []
         extendedHours = Defaults.extendedHours
