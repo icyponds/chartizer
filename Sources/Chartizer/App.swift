@@ -44,8 +44,12 @@ struct ContentView: View {
             HSplitView {
                 DetailView()
                     .frame(minWidth: 500)
-                WatchlistView()
-                    .frame(minWidth: 220, idealWidth: 280, maxWidth: 420)
+                if let w = ProcessInfo.processInfo.environment["CHARTIZER_WL_WIDTH"].flatMap(Double.init) {
+                    WatchlistView().frame(width: w)          // debug: render the watchlist at a fixed width
+                } else {
+                    WatchlistView()
+                        .frame(minWidth: 210, idealWidth: 280, maxWidth: 560)
+                }
             }
         }
         .sheet(isPresented: $store.showSearch) { SearchPanel().environment(store) }
@@ -181,8 +185,8 @@ struct WatchlistView: View {
                     Image(systemName: "ellipsis.circle")
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Lists and sections")
-                Text(store.currentList?.name ?? "Watchlist").font(.headline).lineLimit(1)
-                Spacer()
+                Text(store.currentList?.name ?? "Watchlist").font(.headline).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 4)
                 Button { store.searchForCompare = false; store.searchText = ""; store.showSearch = true } label: {
                     Image(systemName: "plus")
                 }.buttonStyle(.borderless).help("Add symbol")
@@ -235,9 +239,11 @@ struct WatchlistView: View {
                         }
                     }
                     .padding(.horizontal, 10).padding(.vertical, 3)
+                    .fixedSize(horizontal: false, vertical: true)
                     .coordinateSpace(name: "liststrip")
                     .onPreferenceChange(TabFramesKey.self) { tabFrames = $0 }
                 }
+                .frame(height: 30)
                 .onChange(of: store.selectedListID) { _, id in
                     if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
                 }
@@ -262,9 +268,13 @@ struct WatchlistView: View {
                 ForEach(visible, id: \.1) { _, sym in
                     if sym.hasPrefix("###") {
                         SectionHeader(name: String(sym.dropFirst(3)), onEdit: { sectionEdit = $0 })
+                            .listRowInsets(EdgeInsets(top: 0, leading: watchInset,
+                                                      bottom: 0, trailing: watchInset))
                             .selectionDisabled()
                     } else {
-                        WatchRow(symbol: sym, quote: store.quotes[sym], widths: store.colWidths).tag(sym)
+                        WatchRow(symbol: sym, quote: store.quotes[sym], widths: store.fittedColWidths).tag(sym)
+                            .listRowInsets(EdgeInsets(top: 3, leading: watchInset,
+                                                      bottom: 3, trailing: watchInset))
                             .contextMenu {
                                 Button("Compare with current chart") { store.addCompare(sym) }
                                 let sections = store.currentList?.sections ?? []
@@ -300,6 +310,11 @@ struct WatchlistView: View {
                 else { store.editCurrentList { $0.addSection(n) } }
             }
         }
+        .background(GeometryReader { g in
+            Color.clear
+                .onAppear { store.watchlistWidth = g.size.width }
+                .onChange(of: g.size.width) { _, w in store.watchlistWidth = w }
+        })
         .alert("Rename watchlist", isPresented: Binding(get: { renameList != nil }, set: { if !$0 { renameList = nil } })) {
             TextField("Name", text: $renameText)
             Button("Rename") { if let id = renameList { store.renameList(id, to: renameText) }; renameList = nil }
@@ -319,27 +334,25 @@ struct WatchRow: View {
     var widths: [CGFloat] = Store.defaultColWidths
 
     var body: some View {
-        HStack(spacing: 0) {
+        WatchColumns(widths: widths) {
             HStack(spacing: 6) {
                 TickerLogo(symbol: symbol)
                 Text(SymbolMap.display(symbol)).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
                     .layoutPriority(1)
                 DelayBadge(symbol: symbol).padding(.leading, -4)
             }
-            .frame(width: widths[0], alignment: .leading)
-            Group {
-                VStack(alignment: .trailing, spacing: 0) {
-                    Text(quote.map { fmt($0.price) } ?? "–")
-                    if let q = quote, let e = q.ext, let l = q.extLabel {
-                        Text("\(l) \(fmt(e))").font(.system(size: 9)).foregroundStyle(.secondary)
-                    }
+        } last: {
+            VStack(alignment: .trailing, spacing: 0) {
+                Text(quote.map { fmt($0.price) } ?? "–")
+                if let q = quote, let e = q.ext, let l = q.extLabel {
+                    Text("\(l) \(fmt(e))").font(.system(size: 9)).foregroundStyle(.secondary)
                 }
-                .frame(width: widths[1], alignment: .trailing)
-                Text(quote.map { String(format: "%+.2f%%", $0.changePercent) } ?? "").frame(width: widths[2], alignment: .trailing)
-                    .foregroundStyle((quote?.change ?? 0) >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
             }
             .monospacedDigit().lineLimit(1)
-            Spacer(minLength: 0)
+        } chg: {
+            Text(quote.map { String(format: "%+.2f%%", $0.changePercent) } ?? "")
+                .monospacedDigit().lineLimit(1)
+                .foregroundStyle((quote?.change ?? 0) >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
         }
         .font(.system(size: 12))
     }
@@ -352,27 +365,30 @@ struct ColumnHeader: View {
     @StateVar private var dragStart: CGFloat?
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(0..<3, id: \.self) { i in
-                Text(["Symbol", "Last", "Chg%"][i])
-                    .frame(width: store.colWidths[i] - (i == 0 ? 0 : 0), alignment: i == 0 ? .leading : .trailing)
-                handle(i)
-            }
-            Spacer(minLength: 0)
+        // Same column model as the rows, so headers line up at any panel width; handles sit on the column edges.
+        // Handles sit on the Symbol|Last and Last|Chg% boundaries; Symbol takes the remaining width.
+        WatchColumns(widths: store.fittedColWidths, edge: { $0 < 2 ? AnyView(handle($0 + 1)) : AnyView(EmptyView()) }) {
+            Text("Symbol").lineLimit(1)
+        } last: {
+            Text("Last").lineLimit(1)
+        } chg: {
+            Text("Chg%").lineLimit(1)
         }
         .font(.caption).foregroundStyle(.secondary)
-        .padding(.leading, 18).padding(.trailing, 10).padding(.bottom, 4)
+        .padding(.horizontal, watchInset).padding(.bottom, 4)
     }
 
     private func handle(_ i: Int) -> some View {
         Rectangle().fill(Color.secondary.opacity(0.35)).frame(width: 1, height: 12)
             .padding(.horizontal, 3)
+            .offset(x: 3.5)        // centred on the column edge
             .contentShape(Rectangle())
             .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
             .gesture(DragGesture(minimumDistance: 1)
                 .onChanged { g in
-                    if dragStart == nil { dragStart = store.colWidths[i] }
-                    store.setColWidth(i, dragStart! + g.translation.width)
+                    // Handle i is the left edge of column i: dragging right makes that column narrower.
+                    if dragStart == nil { dragStart = store.fittedColWidths[i] }
+                    store.setColWidth(i, min(220, dragStart! - g.translation.width))
                 }
                 .onEnded { _ in dragStart = nil })
             .onTapGesture(count: 2) { store.setColWidth(i, nil) }
@@ -403,8 +419,9 @@ struct SectionHeader: View {
                     .onChange(of: focused) { _, f in if !f { commit() } }
             } else {
                 Text(name.uppercased()).font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.tail)
             }
-            Spacer()
+            Spacer(minLength: 4)
             Menu {
                 menuItems
             } label: { Image(systemName: "ellipsis") }
@@ -770,3 +787,30 @@ private struct TabFramesKey: PreferenceKey {
     static var defaultValue: [UUID: CGRect] = [:]
     static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) { value.merge(nextValue()) { $1 } }
 }
+
+/// One column model for the watchlist header and rows: Symbol flexes (up to its saved width, down to 40pt),
+/// Last and Chg% are fixed-width and right-aligned, so headers stay aligned with values at any panel width.
+struct WatchColumns<A: View, B: View, C: View>: View {
+
+    let widths: [CGFloat]
+    var edge: (Int) -> AnyView = { _ in AnyView(EmptyView()) }   // e.g. resize handles on each column's right edge
+    @ViewBuilder let symbol: () -> A
+    @ViewBuilder let last: () -> B
+    @ViewBuilder let chg: () -> C
+
+    var body: some View {
+        HStack(spacing: 0) {
+            symbol().padding(.trailing, 4).frame(minWidth: 40, idealWidth: widths[0], maxWidth: widths[0], alignment: .leading)
+                .overlay(alignment: .trailing) { edge(0) }
+                .layoutPriority(1)
+            last().padding(.trailing, 6).frame(width: widths[1], alignment: .trailing)
+                .overlay(alignment: .trailing) { edge(1) }
+            chg().padding(.trailing, 6).frame(width: widths[2], alignment: .trailing)
+                .overlay(alignment: .trailing) { edge(2) }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// Horizontal inset shared by the watchlist header and rows.
+let watchInset: CGFloat = 10

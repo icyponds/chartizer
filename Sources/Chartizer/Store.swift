@@ -282,6 +282,20 @@ final class Store {
         let a = (UserDefaults.standard.array(forKey: "watchlist.colWidths") as? [Double])?.map { CGFloat($0) }
         return a?.count == 3 ? a! : Store.defaultColWidths
     }()
+    /// Watchlist panel width (measured by the view); the columns are fitted to it.
+    var watchlistWidth: CGFloat = 280
+    /// Column widths fitted to the panel: Last and Chg% keep their saved widths (shrinking to fit when the panel is
+    /// narrow), and Symbol takes whatever is left.
+    var fittedColWidths: [CGFloat] {
+        let avail = max(150, watchlistWidth - 2 * watchInset - 12)      // 12: list scroller gutter
+        var w1 = colWidths[1], w2 = colWidths[2]
+        let minSymbol: CGFloat = 78
+        if avail - w1 - w2 < minSymbol {
+            let k = max(0.6, (avail - minSymbol) / (w1 + w2))
+            w1 = max(56, (w1 * k).rounded()); w2 = max(50, (w2 * k).rounded())
+        }
+        return [max(40, avail - w1 - w2), w1, w2]
+    }
     func setColWidth(_ i: Int, _ w: CGFloat?) {
         colWidths[i] = max(36, w ?? Store.defaultColWidths[i])
         UserDefaults.standard.set(colWidths.map(Double.init), forKey: "watchlist.colWidths")
