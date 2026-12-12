@@ -113,8 +113,20 @@ enum AppCommands {
             else { cur["symbols"] = (cur["symbols"] as! [String]) + [s] }
         }
         sections.append(cur)
-        return ["id": w.id.uuidString, "name": w.name,
+        let names = Dictionary(w.symbols.filter { !Watchlist.isHeader($0) }.compactMap { s in SymbolNames.shared.legendLabel(s).map { (s, $0) } },
+                               uniquingKeysWith: { a, _ in a })
+        return ["id": w.id.uuidString, "name": w.name, "names": names,
                 "sections": sections.filter { ($0["name"] is String) || !($0["symbols"] as! [String]).isEmpty }]
+    }
+
+    /// Name, exchange, kind and (futures) contract month of a symbol.
+    static func describe(_ sym: String) -> [String: Any] {
+        var out: [String: Any] = ["symbol": sym, "display": SymbolMap.display(sym), "kind": instrumentKind(sym)]
+        if let d = SymbolNames.shared.describe(sym) {
+            out["name"] = d.name; out["exchange"] = d.exchange ?? NSNull(); out["contract_month"] = d.month ?? NSNull()
+        }
+        if let f = FuturesInfo.of(sym) { out["futures_root"] = f.root; out["contract_month"] = f.month ?? "front month" }
+        return out
     }
 
     private static func list(_ store: Store, _ a: CommandArgs) throws -> Int {
@@ -140,7 +152,8 @@ enum AppCommands {
 
     static func state(_ s: Store) -> [String: Any] {
         [
-            "symbol": s.selectedSymbol ?? NSNull(), "timeframe": s.interval.rawValue, "chart_type": s.chartStyle.type.rawValue,
+            "symbol": s.selectedSymbol ?? NSNull(), "symbol_name": s.selectedSymbol.flatMap { SymbolNames.shared.legendLabel($0) } ?? NSNull(),
+            "timeframe": s.interval.rawValue, "chart_type": s.chartStyle.type.rawValue,
             "chart_style": json(s.chartStyle),
             "indicators": s.studies.map { var i = $0.info; i["visible"] = !s.hiddenSeries.contains("st:\($0.id)"); return i },
             "moving_averages": s.movingAverages.map { ["id": $0.id.uuidString, "kind": $0.kind.rawValue, "length": $0.length, "color": $0.colorHex] },
@@ -575,6 +588,12 @@ enum AppCommands {
             s.panelRequest = PanelRequest(name: p)
             return p
         })
+        c.append(AppCommand(name: "describe_symbol", summary: "What a symbol is: name, exchange, kind and, for futures, the contract month (ZC1! front month, ZC2! 2nd month, ZCZ6 Dec 2026).",
+                   params: [.req("symbol", .string, "Symbol")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+            let sym = try a.string("symbol")
+            if SymbolNames.shared.describe(sym) == nil { _ = try? await s.dataProvider.quotes(symbols: [sym]) }   // fetches the name
+            return describe(sym)
+        })
         c.append(AppCommand(name: "show_event_card", summary: "Open the card of an earnings or dividend bubble on the active chart (it must be in view), or close it with hide.",
                    params: [.opt("date", .string, "Event date, YYYY-MM-DD (nearest bubble within a few days)"),
                             .opt("type", .string, "Event type", choices: ["earnings", "dividend", "next_earnings"]),
@@ -592,9 +611,11 @@ enum AppCommands {
             try await Task.sleep(for: .milliseconds(300))
             return s.eventCardShown ?? "not found on screen"
         })
-        c.append(AppCommand(name: "set_preferences", summary: "App preferences: flash prices on ticks, starred timeframes.",
+        c.append(AppCommand(name: "set_preferences", summary: "App preferences: flash prices on ticks, starred timeframes, futures names in the watchlist.",
                    params: [.opt("flash_ticks", .boolean, "Flash watchlist/top-bar prices green or red on each tick"),
-                            .opt("favorite_timeframes", .array, "Timeframes shown in the top bar", items: .string)]) { (s: Store, a: CommandArgs) async throws -> Any in
+                            .opt("favorite_timeframes", .array, "Timeframes shown in the top bar", items: .string),
+                            .opt("show_futures_names", .boolean, "Name line under futures symbols in the watchlist")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            if let v = a.bool("show_futures_names") { s.showFuturesNames = v }
             if let v = a.bool("flash_ticks") { LocalPrefs.shared.set(v, forKey: "flashTicks") }
             if let f = a.array("favorite_timeframes") as? [String] {
                 s.favoriteIntervals = f.compactMap(parseInterval)

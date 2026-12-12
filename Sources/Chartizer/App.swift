@@ -363,6 +363,7 @@ struct WatchlistView: View {
 }
 
 struct WatchRow: View {
+    @Environment(Store.self) private var store
     let symbol: String
     let cell: QuoteCell
     var widths: [CGFloat] = Store.defaultColWidths
@@ -372,10 +373,19 @@ struct WatchRow: View {
         WatchColumns(widths: widths) {
             HStack(spacing: 6) {
                 TickerLogo(symbol: symbol)
-                Text(SymbolMap.display(symbol)).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
-                    .minimumScaleFactor(0.8).layoutPriority(1)
-                DelayBadge(symbol: symbol).padding(.leading, -4)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 6) {
+                        Text(SymbolMap.display(symbol)).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
+                            .minimumScaleFactor(0.8).layoutPriority(1)
+                        DelayBadge(symbol: symbol).padding(.leading, -4)
+                    }
+                    // Futures: what the contract is, in the size of the pre/post line.
+                    if store.showFuturesNames, let f = FuturesInfo.of(symbol) {
+                        Text(f.label).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                    }
+                }
             }
+            .help(SymbolNames.shared.legendLabel(symbol) ?? "")
         } last: {
             VStack(alignment: .trailing, spacing: 0) {
                 Text(quote.map { fmt($0.price) } ?? "–").tickFlash(cell.flash)
@@ -794,6 +804,8 @@ struct SettingsView: View {
             Toggle("Flash price changes", isOn: $flashTicks)
                 .help("Briefly flash prices green or red when they tick up or down")
                 .onChange(of: flashTicks) { _, v in LocalPrefs.shared.set(v, forKey: "flashTicks") }
+            Toggle("Show futures names in the watchlist", isOn: $store.showFuturesNames)
+                .help("A line under futures symbols with what the contract is, e.g. Corn · Dec 2026")
             Toggle("Allow AI control (MCP)", isOn: $aiControl)
                 .help("Lets an AI agent on this Mac (Claude Code, Claude Desktop…) use every Chartizer feature through the chartizer-mcp tool. Local only: a socket in Application Support/Chartizer that only your user can open.")
                 .onChange(of: aiControl) { _, v in LocalPrefs.shared.set(v, forKey: "aiControl"); ControlServer.shared.setEnabled(v) }
@@ -818,6 +830,7 @@ struct SettingsView: View {
                 store.resetToDefaults()
                 flashTicks = Defaults.flashTicks; secContact = ""
                 aiControl = Defaults.aiControl; ControlServer.shared.setEnabled(Defaults.aiControl)
+                store.showFuturesNames = Defaults.showFuturesNames
             }
         } message: {
             Text("Chart options, indicators, moving averages, timeframe and app preferences go back to their defaults. Watchlists, drawings and saved layouts are kept.")

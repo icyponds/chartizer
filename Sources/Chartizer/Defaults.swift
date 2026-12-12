@@ -26,6 +26,8 @@ enum Defaults {
     /// (`interval: true` would change every chart instead).
     static let gridSync = (symbol: false, interval: false, crosshair: true, time: false)
     static let showWatchlist = true
+    /// Plain name under futures symbols in the watchlist ("Corn · Dec 2026").
+    static let showFuturesNames = true
     /// Local AI control server for the chartizer-mcp bridge (Control.swift). Off until the user turns it on.
     static let aiControl = false
     /// Watchlist share of the window width until the user drags the divider.

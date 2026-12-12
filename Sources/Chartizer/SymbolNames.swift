@@ -1,0 +1,132 @@
+import Foundation
+
+// Plain names for symbols: a table of futures roots (with contract months decoded), the built-in instruments, and
+// names Yahoo sends with quotes (company names), remembered for the session.
+
+struct FuturesInfo: Equatable {
+    let root: String
+    let name: String          // "Corn"
+    let exchange: String      // "CBOT"
+    let month: String?        // "2nd month", "Dec 2026"; nil for the front month (N = 1)
+
+    /// "Corn · Dec 2026", or just "Corn" for the front month.
+    var label: String { month.map { "\(name) · \($0)" } ?? name }
+
+    private static let monthCodes: [Character: Int] = ["F": 1, "G": 2, "H": 3, "J": 4, "K": 5, "M": 6, "N": 7, "Q": 8, "U": 9, "V": 10, "X": 11, "Z": 12]
+
+    /// root: (name, exchange)
+    static let roots: [String: (String, String)] = [
+        // Equity indices
+        "ES": ("E-mini S&P 500", "CME"), "MES": ("Micro E-mini S&P 500", "CME"), "NQ": ("E-mini Nasdaq-100", "CME"),
+        "MNQ": ("Micro E-mini Nasdaq-100", "CME"), "YM": ("E-mini Dow", "CBOT"), "MYM": ("Micro E-mini Dow", "CBOT"),
+        "RTY": ("E-mini Russell 2000", "CME"), "M2K": ("Micro E-mini Russell 2000", "CME"), "EMD": ("E-mini S&P MidCap 400", "CME"),
+        "NKD": ("Nikkei 225 (USD)", "CME"), "NIY": ("Nikkei 225 (Yen)", "CME"),
+        "FDAX": ("DAX", "Eurex"), "FDXM": ("Mini-DAX", "Eurex"), "FESX": ("Euro Stoxx 50", "Eurex"), "FSMI": ("SMI", "Eurex"),
+        // Rates
+        "ZT": ("2-Year T-Note", "CBOT"), "Z3N": ("3-Year T-Note", "CBOT"), "ZF": ("5-Year T-Note", "CBOT"), "ZN": ("10-Year T-Note", "CBOT"),
+        "TN": ("Ultra 10-Year T-Note", "CBOT"), "ZB": ("30-Year T-Bond", "CBOT"), "UB": ("Ultra T-Bond", "CBOT"),
+        "ZQ": ("30-Day Fed Funds", "CBOT"), "SR3": ("3-Month SOFR", "CME"), "SR1": ("1-Month SOFR", "CME"), "GE": ("Eurodollar", "CME"),
+        "FGBL": ("Euro-Bund", "Eurex"), "FGBM": ("Euro-Bobl", "Eurex"), "FGBS": ("Euro-Schatz", "Eurex"), "FGBX": ("Euro-Buxl", "Eurex"),
+        "FOAT": ("Euro-OAT", "Eurex"), "FBTP": ("Euro-BTP", "Eurex"),
+        // Currencies
+        "6E": ("Euro FX", "CME"), "M6E": ("Micro EUR/USD", "CME"), "6J": ("Japanese Yen", "CME"), "6B": ("British Pound", "CME"),
+        "M6B": ("Micro GBP/USD", "CME"), "6A": ("Australian Dollar", "CME"), "M6A": ("Micro AUD/USD", "CME"), "6C": ("Canadian Dollar", "CME"),
+        "6S": ("Swiss Franc", "CME"), "6N": ("New Zealand Dollar", "CME"), "6M": ("Mexican Peso", "CME"), "6L": ("Brazilian Real", "CME"),
+        "DX": ("US Dollar Index", "ICE US"),
+        // Energy
+        "CL": ("WTI Crude Oil", "NYMEX"), "MCL": ("Micro WTI Crude Oil", "NYMEX"), "QM": ("E-mini Crude Oil", "NYMEX"),
+        "BZ": ("Brent Crude Oil", "NYMEX"), "NG": ("Natural Gas", "NYMEX"), "QG": ("E-mini Natural Gas", "NYMEX"),
+        "RB": ("RBOB Gasoline", "NYMEX"), "HO": ("Heating Oil (ULSD)", "NYMEX"),
+        // Metals
+        "GC": ("Gold", "COMEX"), "MGC": ("Micro Gold", "COMEX"), "SI": ("Silver", "COMEX"), "SIL": ("Micro Silver", "COMEX"),
+        "HG": ("Copper", "COMEX"), "MHG": ("Micro Copper", "COMEX"), "ALI": ("Aluminum", "COMEX"),
+        "PL": ("Platinum", "NYMEX"), "PA": ("Palladium", "NYMEX"),
+        // Grains and oilseeds
+        "ZC": ("Corn", "CBOT"), "XC": ("Mini Corn", "CBOT"), "ZW": ("Chicago Wheat", "CBOT"), "XW": ("Mini Wheat", "CBOT"),
+        "KE": ("KC HRW Wheat", "CBOT"), "MWE": ("Spring Wheat", "MGEX"), "ZS": ("Soybeans", "CBOT"), "XK": ("Mini Soybeans", "CBOT"),
+        "ZM": ("Soybean Meal", "CBOT"), "ZL": ("Soybean Oil", "CBOT"), "ZO": ("Oats", "CBOT"), "ZR": ("Rough Rice", "CBOT"),
+        // Livestock and dairy
+        "LE": ("Live Cattle", "CME"), "GF": ("Feeder Cattle", "CME"), "HE": ("Lean Hogs", "CME"), "DC": ("Class III Milk", "CME"),
+        "LBR": ("Lumber", "CME"), "LBS": ("Lumber", "CME"),
+        // Softs
+        "KC": ("Coffee", "ICE US"), "CC": ("Cocoa", "ICE US"), "SB": ("Sugar No. 11", "ICE US"), "CT": ("Cotton", "ICE US"),
+        "OJ": ("Orange Juice", "ICE US"),
+        // Volatility and crypto
+        "VX": ("VIX Futures", "Cboe CFE"), "VXM": ("Mini VIX Futures", "Cboe CFE"),
+        "BTC": ("Bitcoin (CME)", "CME"), "MBT": ("Micro Bitcoin", "CME"), "ETH": ("Ether (CME)", "CME"), "MET": ("Micro Ether", "CME"),
+    ]
+
+    /// ZC1!, ZC2!, ZCZ6, ZCZ26, ZCZ2026, ZC=F, ZCZ26.CBT, CBOT:ZC1!.
+    static func of(_ raw: String) -> FuturesInfo? {
+        var s = raw.uppercased().trimmingCharacters(in: .whitespaces)
+        if let c = s.lastIndex(of: ":") { s = String(s[s.index(after: c)...]) }
+        if let d = s.firstIndex(of: ".") { s = String(s[..<d]) }
+        if s.hasSuffix("=F") { s = String(s.dropLast(2)) + "1!" }
+        // Longest root first, so MES isn't read as ES and M6E not as 6E.
+        for len in stride(from: min(4, s.count), through: 1, by: -1) {
+            let root = String(s.prefix(len))
+            guard let (name, ex) = roots[root] else { continue }
+            let rest = s.dropFirst(len)
+            // A bare root (CL, GE, ZS…) is a stock ticker, not a future: a contract needs N! or a month and year.
+            if rest.hasSuffix("!"), let n = Int(rest.dropLast()), n >= 1 {
+                return FuturesInfo(root: root, name: name, exchange: ex, month: n == 1 ? nil : "\(ordinal(n)) month")
+            }
+            if let code = rest.first, let m = monthCodes[code], let yy = Int(rest.dropFirst()), (1...4).contains(rest.count - 1) {
+                let year = fullYear(yy, digits: rest.count - 1)
+                let mon = DateFormatter().shortMonthSymbols[m - 1]
+                return FuturesInfo(root: root, name: name, exchange: ex, month: "\(mon) \(year)")
+            }
+        }
+        return nil
+    }
+
+    private static func ordinal(_ n: Int) -> String {
+        let suffix = (11...13).contains(n % 100) ? "th" : [1: "st", 2: "nd", 3: "rd"][n % 10] ?? "th"
+        return "\(n)\(suffix)"
+    }
+
+    /// One digit: the year of this decade or the next that is closest ahead (Z6 in 2026 is 2026, Z5 is 2035
+    /// unless that is far off; contracts trade at most a few years out).
+    private static func fullYear(_ y: Int, digits: Int) -> Int {
+        let now = Calendar.current.component(.year, from: Date())
+        switch digits {
+        case 4: return y
+        case 2: return 2000 + y
+        default:
+            let base = now - now % 10 + y
+            return base < now - 1 ? base + 10 : base
+        }
+    }
+}
+
+/// Names Yahoo sends with quotes: company or fund name and exchange.
+final class SymbolNames: @unchecked Sendable {
+    static let shared = SymbolNames()
+    private let lock = NSLock()
+    private var names: [String: (name: String, exchange: String?)] = [:]
+
+    func note(_ symbol: String, name: String?, exchange: String?) {
+        guard let n = name?.trimmingCharacters(in: .whitespaces), !n.isEmpty else { return }
+        lock.lock(); names[symbol.uppercased()] = (n, exchange); lock.unlock()
+    }
+
+    private func cached(_ s: String) -> (name: String, exchange: String?)? {
+        lock.lock(); defer { lock.unlock() }; return names[s.uppercased()]
+    }
+
+    /// Name, exchange and contract month (futures) for a symbol, when known.
+    func describe(_ symbol: String) -> (name: String, exchange: String?, month: String?)? {
+        if let f = FuturesInfo.of(symbol) {
+            return (f.name + " Futures", f.exchange, f.month)
+        }
+        if let b = builtInName(symbol) { return (b, cached(symbol)?.exchange, nil) }
+        if let c = cached(symbol) { return (c.name, c.exchange, nil) }
+        return nil
+    }
+
+    /// "Corn Futures · CBOT", "Apple Inc. · NasdaqGS".
+    func legendLabel(_ symbol: String) -> String? {
+        guard let d = describe(symbol) else { return nil }
+        return ([d.name + (d.month.map { ", \($0)" } ?? "")] + [d.exchange].compactMap { $0 }).joined(separator: " · ")
+    }
+}

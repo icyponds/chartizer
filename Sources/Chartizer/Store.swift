@@ -47,6 +47,9 @@ final class Store {
     @ObservationIgnored var terminating = false
     @ObservationIgnored var openWindowAction: ((UUID) -> Void)?
     var eventCardRequest: EventCardRequest?
+    var showFuturesNames = LocalPrefs.shared.bool("watchlist.futuresNames", default: Defaults.showFuturesNames) {
+        didSet { LocalPrefs.shared.set(showFuturesNames, forKey: "watchlist.futuresNames") }
+    }
     @ObservationIgnored var eventCardShown: String?
     var movingAverages: [MovingAverage] = [] { didSet { save() } }
     var provider: ProviderKind = .yahoo { didSet { if loaded { save(); Task { await reloadAll() } } } }
@@ -697,10 +700,16 @@ private let builtIn: [(String, String, String, String)] = [   // symbol, name, k
     ("COINBASE:SOLUSD", "Solana / US Dollar", "crypto", "solana sol"),
 ]
 
+/// Name of a built-in instrument (search table), e.g. US10Y → "US 10-Year Yield".
+func builtInName(_ s: String) -> String? {
+    let u = s.uppercased()
+    return builtIn.first { $0.0.uppercased() == u || SymbolMap.display($0.0).uppercased() == u }?.1
+}
+
 func instrumentKind(_ s: String) -> String {
     if SymbolMap.cryptoProduct(s) != nil { return "crypto" }
     if SymbolMap.cnbcSymbol(s) != nil { return "bond" }
-    if s.hasSuffix("1!") || s.hasSuffix("2!") || s.hasSuffix("=F") { return "futures" }
+    if s.hasSuffix("1!") || s.hasSuffix("2!") || s.hasSuffix("=F") || FuturesInfo.of(s) != nil { return "futures" }
     if s.hasSuffix("=X") { return "FX" }
     if SymbolMap.yahoo(s).hasPrefix("^") { return "index" }
     if SymbolMap.fredSeries(s) != nil { return "econ" }

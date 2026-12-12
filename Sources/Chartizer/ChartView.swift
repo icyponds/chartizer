@@ -1237,6 +1237,9 @@ struct ChartView: View {
             let chgPct = i > 0 && bars[i - 1].close != 0 ? chg / bars[i - 1].close * 100 : 0
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
+                    // "ZC1! · Corn Futures · CBOT · W": what the chart is, shortened first when the chart is narrow.
+                    Text(([SymbolMap.display(symbol), SymbolNames.shared.legendLabel(symbol)].compactMap { $0 } + [interval.rawValue]).joined(separator: " · "))
+                        .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).layoutPriority(-1)
                     Text("O").foregroundStyle(.secondary) + Text(fmt(b.open))
                     Text("H").foregroundStyle(.secondary) + Text(fmt(b.high))
                     Text("L").foregroundStyle(.secondary) + Text(fmt(b.low))

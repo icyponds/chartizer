@@ -68,8 +68,9 @@ enum LogoResolver {
 
         // Commodities (by Yahoo futures root)
         let y = SymbolMap.yahoo(u)
-        if y.hasSuffix("=F") {
-            let root = String(y.dropLast(2))
+        if y.hasSuffix("=F") || FuturesInfo.of(u) != nil {
+            // Any contract of a root (ZC1!, ZC2!, ZCZ6) gets the root's icon.
+            let root = FuturesInfo.of(u)?.root ?? String(y.dropLast(2))
             switch root {
             case "CL", "BZ", "RB", "HO": return .symbol("drop.fill", Color(hex: "#3E2723"))
             case "NG": return .symbol("flame.fill", Color(hex: "#FF6D00"))

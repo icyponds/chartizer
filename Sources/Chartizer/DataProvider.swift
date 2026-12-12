@@ -142,6 +142,8 @@ struct YahooProvider: DataProvider {
                           let meta = r["meta"] as? [String: Any],
                           let price = num(meta["regularMarketPrice"]) else { return (s, nil) }
                     let prev = num(meta["chartPreviousClose"]) ?? num(meta["previousClose"]) ?? price
+                    SymbolNames.shared.note(s, name: (meta["longName"] as? String) ?? (meta["shortName"] as? String),
+                                            exchange: meta["fullExchangeName"] as? String)
                     var q = Quote(price: price, previousClose: prev)
                     // Latest pre/post-market trade: the last 15m bar outside the regular session.
                     if ext, let ts = r["timestamp"] as? [Any], let lastT = ts.last.flatMap(num),
