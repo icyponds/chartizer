@@ -274,12 +274,19 @@ private struct RemoteLogo: View {
     let size: CGFloat
     /// The image together with the key it was loaded for, so a view reused for another symbol never shows the old logo.
     @StateVar private var loaded: (key: String, image: PlatformImage)?
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Group {
             if let img = LogoMemory.shared.object(forKey: key as NSString) ?? (loaded?.key == key ? loaded?.image : nil) {
                 ZStack {
-                    Circle().fill(.white)
+                    // Dark themes: no white disc, unless the logo itself is dark ink on transparency (Apple, Uber…),
+                    // which would vanish; that keeps a softer light disc.
+                    if scheme == .dark {
+                        Circle().fill(LogoInk.isDark(img, key: key) ? Color.white.opacity(0.85) : Color.white.opacity(0.08))
+                    } else {
+                        Circle().fill(.white)
+                    }
                     Image(platformImage: img).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                 }
             } else {
@@ -287,9 +294,47 @@ private struct RemoteLogo: View {
             }
         }
         .task(id: key) {
-            guard LogoMemory.shared.object(forKey: key as NSString) == nil else { return }
+            // Even when the image is already in memory, set it: this view may have drawn its placeholder before another
+            // view's load finished, and nothing else would draw it again (the selected symbol showed its letter).
             let k = key
+            if let m = LogoMemory.shared.object(forKey: k as NSString) { if loaded?.key != k { loaded = (k, m) }; return }
             if let img = await LogoStore.shared.image(key: k, urls: urls), !Task.isCancelled, k == key { loaded = (k, img) }
         }
+    }
+}
+
+/// Whether a logo is mostly dark ink on a transparent background (it then needs a light disc behind it on dark themes).
+enum LogoInk {
+    nonisolated(unsafe) private static var cache: [String: Bool] = [:]
+    private static let lock = NSLock()
+
+    static func isDark(_ img: PlatformImage, key: String) -> Bool {
+        if let v = lock.withLock({ cache[key] }) { return v }
+        let v = measure(img)
+        lock.withLock { cache[key] = v }
+        return v
+    }
+
+    private static func measure(_ img: PlatformImage) -> Bool {
+        #if os(macOS)
+        guard let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return true }
+        #else
+        guard let cg = img.cgImage else { return true }
+        #endif
+        let n = 24
+        var px = [UInt8](repeating: 0, count: n * n * 4)
+        guard let ctx = CGContext(data: &px, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return true }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: n, height: n))
+        var lum = 0.0, weight = 0.0, transparent = 0
+        for i in stride(from: 0, to: px.count, by: 4) {
+            let a = Double(px[i + 3]) / 255
+            if a < 0.1 { transparent += 1; continue }
+            let r = Double(px[i]) / 255 / a, g = Double(px[i + 1]) / 255 / a, b = Double(px[i + 2]) / 255 / a
+            lum += (0.2126 * r + 0.7152 * g + 0.0722 * b) * a; weight += a
+        }
+        // An opaque logo (its own background) looks fine on any disc; keep the light one for it too.
+        if transparent < n * n / 10 { return true }
+        return weight > 0 && lum / weight < 0.4
     }
 }
