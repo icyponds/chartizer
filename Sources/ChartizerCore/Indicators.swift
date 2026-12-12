@@ -9,6 +9,7 @@ enum StudyKind: String, Codable, CaseIterable, Identifiable {
     case vwap = "VWAP", supertrend = "SuperTrend", psar = "Parabolic SAR", ichimoku = "Ichimoku Cloud"
     case wma = "Weighted MA", hma = "Hull MA", vwma = "Volume-weighted MA", dema = "Double EMA", tema = "Triple EMA"
     case linreg = "Linear Regression"
+    case vpVisible = "Volume Profile (Visible Range)", vpFixed = "Volume Profile (Fixed Period)"
     // Panes
     case rsi = "RSI", macd = "MACD", stoch = "Stochastic", stochRSI = "Stochastic RSI", atr = "ATR", adx = "ADX / DMI"
     case cci = "CCI", willr = "Williams %R", mfi = "Money Flow Index", obv = "On-Balance Volume", cmf = "Chaikin Money Flow"
@@ -20,7 +21,8 @@ enum StudyKind: String, Codable, CaseIterable, Identifiable {
 
     var overlay: Bool {
         switch self {
-        case .bb, .keltner, .donchian, .envelope, .vwap, .supertrend, .psar, .ichimoku, .wma, .hma, .vwma, .dema, .tema, .linreg: true
+        case .bb, .keltner, .donchian, .envelope, .vwap, .supertrend, .psar, .ichimoku, .wma, .hma, .vwma, .dema, .tema, .linreg,
+             .vpVisible, .vpFixed: true
         default: false
         }
     }
@@ -31,6 +33,7 @@ enum StudyKind: String, Codable, CaseIterable, Identifiable {
         case .bb: "BB"; case .keltner: "KC"; case .donchian: "DC"; case .envelope: "Env"; case .vwap: "VWAP"
         case .supertrend: "SuperTrend"; case .psar: "SAR"; case .ichimoku: "Ichimoku"; case .wma: "WMA"; case .hma: "HMA"
         case .vwma: "VWMA"; case .dema: "DEMA"; case .tema: "TEMA"; case .linreg: "LinReg"
+        case .vpVisible: "VPVR"; case .vpFixed: "VP"
         case .rsi: "RSI"; case .macd: "MACD"; case .stoch: "Stoch"; case .stochRSI: "Stoch RSI"; case .atr: "ATR"
         case .adx: "ADX"; case .cci: "CCI"; case .willr: "%R"; case .mfi: "MFI"; case .obv: "OBV"; case .cmf: "CMF"
         case .roc: "ROC"; case .mom: "Mom"; case .ao: "AO"; case .trix: "TRIX"; case .aroon: "Aroon"; case .hv: "HV"
@@ -45,6 +48,8 @@ enum StudyKind: String, Codable, CaseIterable, Identifiable {
         case .adx: "average directional index dmi di"; case .cci: "commodity channel index"; case .willr: "williams percent r"
         case .obv: "on balance volume"; case .ao: "awesome oscillator bill williams"; case .hv: "historical volatility"
         case .relVol: "relative volume rvol"; case .ichimoku: "ichimoku kinko hyo cloud"; case .hma: "hull"
+        case .vpVisible: "volume profile vpvr visible range poc value area"
+        case .vpFixed: "volume profile session daily weekly fixed period anchored poc value area market profile"
         default: ""
         }
     }
@@ -62,6 +67,8 @@ enum StudyKind: String, Codable, CaseIterable, Identifiable {
         case .ichimoku: [("Conversion", 9), ("Base", 26), ("Span B", 52)]
         case .wma, .hma, .vwma, .dema, .tema: [("Length", 20)]
         case .linreg: [("Length", 100), ("Deviations", 2)]
+        case .vpVisible: [("Rows", 24), ("Value area %", 70), ("Width %", 30), ("Opacity %", 55)]
+        case .vpFixed: [("Rows", 24), ("Value area %", 70), ("Width %", 80), ("Opacity %", 45)]
         case .rsi: [("Length", 14)]
         case .macd: [("Fast", 12), ("Slow", 26), ("Signal", 9)]
         case .stoch: [("%K length", 14), ("%K smoothing", 3), ("%D smoothing", 3)]
@@ -94,6 +101,7 @@ enum StudyKind: String, Codable, CaseIterable, Identifiable {
         case .cmf: Palette.green; case .roc: Palette.blue; case .mom: Palette.blue; case .ao: Palette.up; case .trix: Palette.down
         case .aroon: Palette.orange; case .hv: Palette.blue; case .relVol: Palette.blue; case .ultimate: Palette.down
         case .chaikinOsc: Palette.pink
+        case .vpVisible, .vpFixed: Palette.gray
         default: Palette.orange
         }
     }
@@ -108,6 +116,12 @@ struct Study: Codable, Identifiable, Hashable {
     var paneHeight: Double? = nil
     /// Its pane sits above the price chart (the price chart is a pane like the others and can move).
     var abovePrice: Bool? = nil
+    /// Volume profiles: the period of a fixed profile (an Interval; nil = the next timeframe up from the chart's),
+    /// and the drawing options.
+    var period: String? = nil
+    var vp: VPOptions? = nil
+    var vpOptions: VPOptions { vp ?? VPOptions() }
+    func profilePeriod(chart: Interval) -> Interval { period.flatMap(Interval.init(rawValue:)) ?? VolumeProfile.defaultPeriod(for: chart) }
 
     init(_ kind: StudyKind) {
         self.kind = kind; params = kind.params.map(\.1); colorHex = kind.defaultColor
@@ -116,6 +130,8 @@ struct Study: Codable, Identifiable, Hashable {
     func p(_ i: Int) -> Double { i < params.count ? params[i] : (i < kind.params.count ? kind.params[i].1 : 0) }
     func n(_ i: Int) -> Int { max(1, Int(p(i).rounded())) }
     var title: String {
+        if kind == .vpVisible { return "VPVR \(n(0))" }
+        if kind == .vpFixed { return "VP \(period ?? "auto") \(n(0))" }
         let ps = params.map { $0 == $0.rounded() ? String(Int($0)) : String(format: "%g", $0) }
         return ps.isEmpty ? kind.short : "\(kind.short) \(ps.joined(separator: " "))"
     }
@@ -253,6 +269,8 @@ extension Study {
             StudyLine(name: name, values: x, colorHex: hex ?? col, style: style)
         }
         switch kind {
+        case .vpVisible, .vpFixed:
+            return StudyOutput()        // VolumeProfile.swift; ChartView builds and draws them
         case .bb, .bbPct, .bbWidth:
             let m = TA.sma(c, n(0)), sd = TA.stdev(c, n(0)), k = p(1)
             let up = TA.zip2(m, sd) { $0 + k * $1 }, lo = TA.zip2(m, sd) { $0 - k * $1 }
@@ -567,11 +585,14 @@ struct StudySettings: View {
                         }), format: .number).frame(width: 70)
                     }
                 }
+                if s.kind == .vpFixed || s.kind == .vpVisible { ProfileSettings(index: i) }
+                if s.kind != .vpFixed && s.kind != .vpVisible {
                 HStack {
                     Text("Color").frame(width: 100, alignment: .leading)
                     ColorPicker("", selection: Binding(get: { Color(hex: store.studies[i].colorHex) }, set: { c in
                         store.studies[i].colorHex = c.hexString
                     })).labelsHidden()
+                }
                 }
                 HStack {
                     Button("Defaults") { var st = Study(s.kind); st.id = s.id; store.studies[i] = st }
@@ -585,3 +606,39 @@ struct StudySettings: View {
     }
 }
 
+
+/// Period, placement and on / off options of a volume profile. Its colors come from the chart theme.
+struct ProfileSettings: View {
+    @Environment(Store.self) private var store
+    let index: Int
+
+    private func opt(_ kp: WritableKeyPath<VPOptions, Bool>) -> Binding<Bool> {
+        Binding(get: { store.studies[index].vpOptions[keyPath: kp] },
+                set: { v in var o = store.studies[index].vpOptions; o[keyPath: kp] = v; store.studies[index].vp = o })
+    }
+
+    var body: some View {
+        let st = store.studies[index]
+        VStack(alignment: .leading, spacing: 6) {
+            if st.kind == .vpFixed {
+                Picker("Period", selection: Binding(get: { st.period ?? "" }, set: { store.studies[index].period = $0.isEmpty ? nil : $0 })) {
+                    Text("Auto (\(VolumeProfile.defaultPeriod(for: store.interval).longName))").tag("")
+                    ForEach(VolumeProfile.periods) { Text($0.longName).tag($0.rawValue) }
+                }
+                .frame(width: 216)
+            }
+            Picker("Placement", selection: opt(\.left)) { Text("Right").tag(false); Text("Left").tag(true) }
+                .pickerStyle(.segmented).frame(width: 216)
+            Toggle("Up / down colors", isOn: opt(\.split))
+            Toggle("Point of control", isOn: opt(\.poc))
+            Toggle("Value area lines", isOn: opt(\.valueArea))
+            if st.kind == .vpFixed { Toggle("Extend POC until revisited", isOn: opt(\.extendPOC)) }
+            Toggle("Outline", isOn: opt(\.outline))
+            Toggle("Price labels", isOn: opt(\.labels))
+            Text("Colors follow the chart theme.").font(.caption).foregroundStyle(.secondary)
+        }
+        #if os(macOS)
+        .toggleStyle(.checkbox)
+        #endif
+    }
+}

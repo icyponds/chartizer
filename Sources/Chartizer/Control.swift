@@ -121,8 +121,48 @@ extension Study {
     var info: [String: Any] {
         ["id": id.uuidString, "name": kind.rawValue, "short": kind.short, "pane": kind.overlay ? "price" : "below",
          "params": Dictionary(uniqueKeysWithValues: kind.params.enumerated().map { ($1.0, p($0)) }), "color": colorHex]
+            .merging(kind == .vpFixed || kind == .vpVisible ? profileInfo : [:]) { a, _ in a }
+    }
+    private var profileInfo: [String: Any] {
+        let o = vpOptions
+        var d: [String: Any] = ["placement": o.left ? "left" : "right", "split_up_down": o.split, "poc": o.poc,
+                                "value_area_lines": o.valueArea, "extend_poc": o.extendPOC, "outline": o.outline, "labels": o.labels]
+        if kind == .vpFixed { d["period"] = period ?? "auto (next timeframe up)" }
+        return d
+    }
+
+    /// Volume profile settings from MCP arguments (period, placement and the on / off options).
+    mutating func applyProfileArgs(_ a: CommandArgs) throws {
+        guard kind == .vpFixed || kind == .vpVisible else { return }
+        if let p = a.optString("period") {
+            if p == "auto" { period = nil }
+            else {
+                guard let iv = Interval(rawValue: p) ?? Interval.allCases.first(where: { $0.rawValue.lowercased() == p.lowercased() }) else {
+                    throw ControlError("Unknown period \(p): use a timeframe such as 1h, D, W, M, 3M or 'auto'")
+                }
+                period = iv.rawValue
+            }
+        }
+        var o = vpOptions
+        if let v = a.optString("placement") { o.left = v == "left" }
+        if let v = a.bool("split_up_down") { o.split = v }
+        if let v = a.bool("poc") { o.poc = v }
+        if let v = a.bool("value_area_lines") { o.valueArea = v }
+        if let v = a.bool("extend_poc") { o.extendPOC = v }
+        if let v = a.bool("outline") { o.outline = v }
+        if let v = a.bool("labels") { o.labels = v }
+        vp = o
     }
 }
+
+/// MCP parameters of the volume profile indicators.
+let profileParams: [CommandParam] = [
+    .opt("period", .string, "Volume Profile (Fixed Period): one profile per this timeframe (15m, 1h, 4h, D, W, M, 3M, 6M, 12M) or 'auto' (next timeframe up from the chart's)"),
+    .opt("placement", .string, "Volume profiles: rows grow from the left or right edge", choices: ["left", "right"]),
+    .opt("split_up_down", .boolean, "Volume profiles: up and down volume in two colors"),
+    .opt("poc", .boolean, "Volume profiles: point of control line"), .opt("value_area_lines", .boolean, "Volume profiles: VAH / VAL lines"),
+    .opt("extend_poc", .boolean, "Fixed period profiles: extend each POC until price returns to it"),
+    .opt("outline", .boolean, "Volume profiles: outline"), .opt("labels", .boolean, "Volume profiles: price labels")]
 
 @MainActor
 enum AppCommands {
@@ -547,7 +587,7 @@ enum AppCommands {
         // Indicators
         c.append(AppCommand(name: "add_indicator", summary: "Add an indicator from the library (see list_indicator_types). Returns its id.",
                    params: [.req("name", .string, "e.g. 'RSI', 'Bollinger Bands', 'VWAP', 'MACD'"),
-                            .opt("params", .object, "Parameter values by name, e.g. {\"Length\": 7}"), .opt("color", .string, "Hex color")]) { (s: Store, a: CommandArgs) async throws -> Any in
+                            .opt("params", .object, "Parameter values by name, e.g. {\"Length\": 7}"), .opt("color", .string, "Hex color")] + profileParams) { (s: Store, a: CommandArgs) async throws -> Any in
             let n = try a.string("name")
             guard let k = studyKind(n) else { throw ControlError("No indicator called \(n)") }
             var st = Study(k)
@@ -555,12 +595,13 @@ enum AppCommands {
                 for (i, d) in k.params.enumerated() { if let v = (p[d.0] as? NSNumber)?.doubleValue ?? (p[d.0.lowercased()] as? NSNumber)?.doubleValue { st.params[i] = v } }
             }
             if let c = a.optString("color") { st.colorHex = c }
+            try st.applyProfileArgs(a)
             s.studies.append(st)
             return st.info
         })
         c.append(AppCommand(name: "update_indicator", summary: "Change an indicator's parameters, color or visibility.",
                    params: [.req("id", .string, "Indicator id (or its name)"), .opt("params", .object, "Parameter values by name"),
-                            .opt("color", .string, "Hex color"), .opt("visible", .boolean, "Show or hide"), .opt("reset", .boolean, "Back to default parameters and color")]) { (s: Store, a: CommandArgs) async throws -> Any in
+                            .opt("color", .string, "Hex color"), .opt("visible", .boolean, "Show or hide"), .opt("reset", .boolean, "Back to default parameters and color")] + profileParams) { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try study(s, a)
             var st = s.studies[i]
             if a.bool("reset") == true { let id = st.id; st = Study(st.kind); st.id = id }
@@ -568,9 +609,43 @@ enum AppCommands {
                 for (k, d) in st.kind.params.enumerated() { if let v = (p[d.0] as? NSNumber)?.doubleValue { while st.params.count <= k { st.params.append(st.kind.params[st.params.count].1) }; st.params[k] = v } }
             }
             if let c = a.optString("color") { st.colorHex = c }
+            try st.applyProfileArgs(a)
             s.studies[i] = st
             if let v = a.bool("visible"), s.hiddenSeries.contains("st:\(st.id)") == v { s.toggleHidden("st:\(st.id)") }
             return st.info
+        })
+        c.append(AppCommand(name: "get_volume_profile", summary: "Rows, POC, value area high / low of a volume profile indicator on the chart. Fixed period: the latest profiles; visible range: the bars between from and to (default: the last 150 bars).",
+                   params: [.req("id", .string, "Volume profile indicator id or name"), .opt("count", .integer, "Fixed period: how many of the latest profiles (default 1)"),
+                            .opt("from", .string, "Visible range: ISO date"), .opt("to", .string, "Visible range: ISO date"),
+                            .opt("rows", .boolean, "Include every row's up / down volume (default true)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+            let st = s.studies[try study(s, a)]
+            guard st.kind == .vpFixed || st.kind == .vpVisible else { throw ControlError("\(st.kind.rawValue) is not a volume profile") }
+            let bars = s.bars, iv = s.interval, sym = s.barsSymbol ?? ""
+            guard !bars.isEmpty else { throw ControlError("No bars on the chart yet") }
+            let utc = SymbolMap.cryptoProduct(sym) != nil
+            func date(_ k: String) -> Date? { a.optString(k).flatMap { ISO8601DateFormatter().date(from: $0) ?? { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f.date(from: $0) }($0) } }
+            let srcPeriod = st.kind == .vpFixed ? st.profilePeriod(chart: iv) : (VolumeProfile.periods.last { VolumeProfile.span($0) <= VolumeProfile.span(iv) * 150 } ?? .d1)
+            let srcIv = VolumeProfile.source(period: srcPeriod, chart: iv)
+            let fine = srcIv == nil ? nil : try? await BarCache.shared.bars(sym, srcIv!, maxAge: 300, provider: s.dataProvider)
+            var profiles: [VPProfile] = []
+            if st.kind == .vpFixed {
+                profiles = Array(VolumeProfile.fixed(chart: bars, fine: fine, chartInterval: iv, period: st.profilePeriod(chart: iv),
+                                                     rows: st.n(0), valueArea: st.p(1), utc: utc).suffix(max(1, a.int("count") ?? 1)))
+            } else {
+                let from = date("from") ?? bars[max(0, bars.count - 150)].time, to = date("to")
+                let src: [Bar] = fine.flatMap { f in f.first.map { $0.time <= from } == true ? f : nil } ?? bars
+                if let p = VolumeProfile.build(ArraySlice(src), rows: st.n(0), valueArea: st.p(1), from: from, to: to) { profiles = [p] }
+            }
+            let iso = ISO8601DateFormatter()
+            return ["source": srcIv.map { fine == nil ? "chart bars (\($0.rawValue) not available)" : "\($0.rawValue) bars" } ?? "chart bars (\(iv.rawValue))",
+                    "profiles": profiles.map { p -> [String: Any] in
+                        var d: [String: Any] = ["start": iso.string(from: p.start), "end": iso.string(from: p.end), "poc": p.pocPrice,
+                                                "value_area_high": p.vah, "value_area_low": p.val, "total_volume": p.total]
+                        if a.bool("rows") != false {
+                            d["rows"] = p.rows.enumerated().map { k, r in ["low": p.price(row: Double(k)), "high": p.price(row: Double(k + 1)), "up": r.up, "down": r.down] }
+                        }
+                        return d
+                    }]
         })
         c.append(AppCommand(name: "remove_indicator", summary: "Remove an indicator (by id or name). 'all': true removes every indicator.",
                    params: [.opt("id", .string, "Indicator id or name"), .opt("all", .boolean, "Remove all")]) { (s: Store, a: CommandArgs) async throws -> Any in

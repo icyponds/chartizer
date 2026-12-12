@@ -45,6 +45,8 @@ private final class ChartRef {
     var locked = false
     var lastRange: (lo: Double, hi: Double)?   // most recent auto-fitted price range
     var lastTag: (rect: CGRect, text: String)?  // where the last-price label was drawn, for the tick flash
+    /// Visible-range volume profiles, rebuilt only when the bars in view or the settings change.
+    var visibleProfiles: [UUID: (key: String, profile: VPProfile?)] = [:]
 }
 
 private let fibLevels: [(Double, String)] = [
@@ -90,6 +92,9 @@ struct ChartView: View {
     var legacyBars: Double? = nil
     var onZoomChange: ((Double) -> Void)? = nil
     @StateVar private var studyOut: [UUID: StudyOutput] = [:]
+    /// Volume profiles: finer bars than the chart's (by timeframe), and each fixed-period study's profiles.
+    @StateVar private var fineBars: [Interval: [Bar]] = [:]
+    @StateVar private var fixedProfiles: [UUID: [VPProfile]] = [:]
     @StateVar private var studySettings: UUID?
     @Environment(Store.self) private var store
 
@@ -287,6 +292,7 @@ struct ChartView: View {
             #endif
         }
         .task(id: symbol) { await loadFinancials() }
+        .task(id: profileSourceKey) { await loadProfileSources() }
         .onChange(of: events.count) { _, _ in Task { await loadFinancials() } }
         .onChange(of: bars.count) { _, _ in recompute() }
         .onChange(of: bars.last?.close) { _, _ in recompute() }
@@ -342,6 +348,8 @@ struct ChartView: View {
         guard abs(c - visibleCount) > 0.01 else { return }
         restoringZoom = true
         visibleCount = c
+        // Room left past the last bar (for the next earnings date) shrinks with the zoom, so the candles stay in view.
+        if rightOffset < 0 { rightOffset = max(rightOffset, -c * 0.3) }
     }
 
     /// The shipped zoom: 150 bars on a Mac, about 5 points per bar on a phone.
@@ -472,6 +480,7 @@ struct ChartView: View {
         let utc = SymbolMap.cryptoProduct(symbol) != nil || CapSeries.of(symbol) != nil
         for s in studies { so[s.id] = s.compute(bars, intraday: interval.isIntraday, utcSessions: utc) }
         studyOut = so
+        recomputeProfiles()
         // Line each compare series up with the main bars (last value at or before each bar).
         let slack: TimeInterval = interval.isIntraday ? 1 : 12 * 3600
         compareLines = compares.map { c in
@@ -677,12 +686,15 @@ struct ChartView: View {
         }
 
         // Close-only series (FRED, spreads of them) draw as a line, instead of flat dashes.
+        for st in studies where (st.kind == .vpVisible || st.kind == .vpFixed) && studyVisible(st) {
+            drawProfiles(clip, st, f, plot)
+        }
         drawPrice(clip, f, plot)
 
         for (k, ma) in averages.enumerated() where k < maLines.count && maLines[k].count == bars.count && maVisible(ma) {
             strokeLine(clip, maLines[k], f, color: tc(ma.colorHex), width: 1.2, base: nil)
         }
-        for st in studies where st.kind.overlay && studyVisible(st) {
+        for st in studies where st.kind.overlay && st.kind != .vpVisible && st.kind != .vpFixed && studyVisible(st) {
             if let out = studyOut[st.id], out.lines.first?.values.count == bars.count { drawStudy(clip, out, f, y: { f.y($0) }) }
         }
         for (k, c) in compares.enumerated() where k < compareLines.count && compareLines[k].count == bars.count && compareVisible(c.symbol) {
@@ -1579,5 +1591,172 @@ struct EventCardShape: Shape {
         t.addLine(to: CGPoint(x: r.minX + tailX + tail, y: body.maxY - 0.5))
         p.addPath(t)
         return p.normalized()
+    }
+}
+
+// MARK: - Volume profiles
+
+extension ChartView {
+    private var profileStudies: [Study] { studies.filter { $0.kind == .vpVisible || $0.kind == .vpFixed } }
+    private var utcSessions: Bool { SymbolMap.cryptoProduct(symbol) != nil || CapSeries.of(symbol) != nil }
+
+    /// The finer timeframe each profile study wants (nil: the chart's own bars).
+    private func profileSource(_ st: Study) -> Interval? {
+        if st.kind == .vpFixed { return VolumeProfile.source(period: st.profilePeriod(chart: interval), chart: interval) }
+        // Visible range: about what's in view at the default zoom.
+        let mins = VolumeProfile.span(interval) * 150
+        let p = VolumeProfile.periods.last { VolumeProfile.span($0) <= mins } ?? .d1
+        return VolumeProfile.source(period: p, chart: interval)
+    }
+
+    private var profileSourceKey: String {
+        "\(symbol)|\(interval.rawValue)|" + Set(profileStudies.compactMap { profileSource($0)?.rawValue }).sorted().joined(separator: ",")
+    }
+
+    /// Loads the finer bars the profiles need (shared cache, so other charts and timeframes reuse them).
+    private func loadProfileSources() async {
+        let need = Set(profileStudies.compactMap(profileSource))
+        guard !need.isEmpty, !symbol.isEmpty else { if !fineBars.isEmpty { fineBars = [:] }; return }
+        var got: [Interval: [Bar]] = [:]
+        for iv in need {
+            if let b = try? await BarCache.shared.bars(symbol, iv, maxAge: iv.isIntraday ? 120 : 3600, provider: store.dataProvider), !b.isEmpty {
+                got[iv] = b
+            }
+        }
+        guard !Task.isCancelled else { return }
+        fineBars = got
+        ref.visibleProfiles = [:]
+        recomputeProfiles()
+    }
+
+    /// Fixed-period profiles, and their POC / VAH / VAL per bar for the legend.
+    private func recomputeProfiles() {
+        var fx: [UUID: [VPProfile]] = [:]
+        for st in profileStudies where st.kind == .vpFixed {
+            let fine = profileSource(st).flatMap { fineBars[$0] }
+            let ps = VolumeProfile.fixed(chart: bars, fine: fine, chartInterval: interval, period: st.profilePeriod(chart: interval),
+                                         rows: st.n(0), valueArea: st.p(1), utc: utcSessions)
+            fx[st.id] = ps
+            var poc = [Double](repeating: .nan, count: bars.count), vah = poc, val = poc
+            var k = 0
+            for i in bars.indices {
+                while k < ps.count && ps[k].end <= bars[i].time { k += 1 }
+                if k < ps.count, ps[k].start <= bars[i].time { poc[i] = ps[k].pocPrice; vah[i] = ps[k].vah; val[i] = ps[k].val }
+            }
+            studyOut[st.id] = StudyOutput(lines: [StudyLine(name: "POC", values: poc, colorHex: T.poc),
+                                                  StudyLine(name: "VAH", values: vah, colorHex: T.valueArea),
+                                                  StudyLine(name: "VAL", values: val, colorHex: T.valueArea)])
+        }
+        fixedProfiles = fx
+        ref.visibleProfiles = ref.visibleProfiles.filter { id, _ in profileStudies.contains { $0.id == id } }
+    }
+
+    private func barIndex(atOrAfter t: Date) -> Int {
+        var lo = 0, hi = bars.count
+        while lo < hi { let m = (lo + hi) / 2; if bars[m].time < t { lo = m + 1 } else { hi = m } }
+        return lo
+    }
+
+    private func visibleProfile(_ st: Study, _ f: Frame) -> VPProfile? {
+        let a = max(0, f.start), z = min(bars.count, f.end)
+        guard a < z else { return nil }
+        let fine = profileSource(st).flatMap { fineBars[$0] }
+        let key = "\(a)-\(z)-\(bars.count)-\(bars[z - 1].close)-\(st.params)-\(fine?.count ?? 0)"
+        if let c = ref.visibleProfiles[st.id], c.key == key { return c.profile }
+        var p: VPProfile?
+        if let fb = fine, let first = fb.first, first.time <= bars[a].time {
+            let s = ArraySlice(fb)
+            p = VolumeProfile.build(s[VolumeProfile.lowerBound(s, bars[a].time)...], rows: st.n(0), valueArea: st.p(1))
+        }
+        if p == nil { p = VolumeProfile.build(bars[a..<z], rows: st.n(0), valueArea: st.p(1)) }
+        ref.visibleProfiles[st.id] = (key, p)
+        return p
+    }
+
+    /// Draws a profile study: rows (up / down), value area, POC, VAH / VAL, outline and labels, in theme colors.
+    private func drawProfiles(_ ctx: GraphicsContext, _ st: Study, _ f: Frame, _ plot: CGRect) {
+        let o = st.vpOptions
+        let widthPct = CGFloat(min(max(st.p(2), 2), 100)) / 100, alpha = min(max(st.p(3), 5), 100) / 100
+        var items: [(VPProfile, CGFloat, CGFloat, CGFloat)] = []      // profile, x0, x1, max length
+        if st.kind == .vpVisible {
+            if let p = visibleProfile(st, f) { items.append((p, plot.minX, plot.maxX, plot.width * widthPct)) }
+        } else {
+            for p in fixedProfiles[st.id] ?? [] {
+                let i0 = barIndex(atOrAfter: p.start), i1 = barIndex(atOrAfter: p.end) - 1
+                guard i0 <= i1, i1 >= f.start - 1, i0 <= f.end else { continue }
+                let x0 = f.x(i0) - f.perBar / 2, x1 = f.x(i1) + f.perBar / 2
+                items.append((p, x0, x1, (x1 - x0) * widthPct))
+            }
+        }
+        let font = Font.system(size: 9, weight: .medium).monospacedDigit()
+        for (p, x0, x1, W) in items {
+            let mx = p.maxRow
+            guard mx > 0, W > 0.5 else { continue }
+            var outline: [CGPoint] = []
+            for (k, r) in p.rows.enumerated() where r.total > 0 {
+                let top = f.y(p.price(row: Double(k + 1))), bot = f.y(p.price(row: Double(k)))
+                let gap: CGFloat = abs(bot - top) > 4 ? 1 : 0
+                let y0 = min(top, bot) + gap / 2, h = max(abs(bot - top) - gap, 0.5)
+                let len = CGFloat(r.total / mx) * W
+                let inVA = k >= p.vaLow && k <= p.vaHigh
+                let a = inVA ? alpha : alpha * 0.45
+                let upLen = o.split ? len * CGFloat(r.up / r.total) : len
+                let start = o.left ? x0 : x1
+                let dir: CGFloat = o.left ? 1 : -1
+                func seg(_ from: CGFloat, _ l: CGFloat) -> CGRect {
+                    CGRect(x: dir > 0 ? start + from : start - from - l, y: y0, width: l, height: h)
+                }
+                ctx.fill(Path(seg(0, upLen)), with: .color(Color(hex: T.profileUp).opacity(a)))
+                if o.split, len - upLen > 0 { ctx.fill(Path(seg(upLen, len - upLen)), with: .color(Color(hex: T.profileDown).opacity(a))) }
+                if k == p.poc, o.poc {
+                    ctx.fill(Path(seg(0, len)), with: .color(Color(hex: T.poc).opacity(a * 0.9)))
+                }
+                outline.append(CGPoint(x: start + dir * len, y: top)); outline.append(CGPoint(x: start + dir * len, y: bot))
+            }
+            if o.outline, outline.count > 1 {
+                var path = Path(); path.move(to: CGPoint(x: o.left ? x0 : x1, y: outline[0].y))
+                for pt in outline { path.addLine(to: pt) }
+                path.addLine(to: CGPoint(x: o.left ? x0 : x1, y: outline.last!.y))
+                ctx.stroke(path, with: .color(Color(hex: T.profileOutline)), lineWidth: 1)
+            }
+            if o.valueArea {
+                for v in [p.vah, p.val] {
+                    var l = Path(); l.move(to: CGPoint(x: x0, y: f.y(v))); l.addLine(to: CGPoint(x: x1, y: f.y(v)))
+                    ctx.stroke(l, with: .color(Color(hex: T.valueArea).opacity(0.55)), style: StrokeStyle(lineWidth: 0.8, dash: [3, 3]))
+                }
+            }
+            if o.poc {
+                let y = f.y(p.pocPrice)
+                var l = Path(); l.move(to: CGPoint(x: x0, y: y)); l.addLine(to: CGPoint(x: x1, y: y))
+                ctx.stroke(l, with: .color(Color(hex: T.poc).opacity(0.85)), lineWidth: st.kind == .vpVisible ? 1 : 1.3)
+                // A POC price hasn't revisited since its period: extend it until it is.
+                if o.extendPOC, st.kind == .vpFixed {
+                    let from = barIndex(atOrAfter: p.end)
+                    let hit = (from..<bars.count).first { bars[$0].low <= p.pocPrice && bars[$0].high >= p.pocPrice }
+                    let xe = hit.map { f.x($0) } ?? plot.maxX
+                    if xe > x1 {
+                        var e = Path(); e.move(to: CGPoint(x: x1, y: y)); e.addLine(to: CGPoint(x: min(xe, plot.maxX), y: y))
+                        ctx.stroke(e, with: .color(Color(hex: T.poc).opacity(0.7)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    }
+                }
+            }
+            if o.labels, x1 - x0 > 70 || st.kind == .vpVisible {
+                // Beside the profile's widest row, on the open side.
+                let vis = st.kind == .vpVisible
+                let lx = vis ? (o.left ? x0 + W + 4 : x1 - W - 4) : (o.left ? x1 - 4 : x0 + 4)
+                let leading = vis ? o.left : !o.left
+                let anchor: UnitPoint = leading ? .bottomLeading : .bottomTrailing
+                if o.poc {
+                    ctx.draw(Text("POC " + fmt(p.pocPrice)).font(font).foregroundColor(Color(hex: T.poc)),
+                             at: CGPoint(x: lx, y: f.y(p.pocPrice) - 1), anchor: anchor)
+                }
+                if o.valueArea && st.kind == .vpVisible {
+                    ctx.draw(Text("VAH " + fmt(p.vah)).font(font).foregroundColor(T.textColor.opacity(0.7)),
+                             at: CGPoint(x: lx, y: f.y(p.vah) - 1), anchor: anchor)
+                    ctx.draw(Text("VAL " + fmt(p.val)).font(font).foregroundColor(T.textColor.opacity(0.7)),
+                             at: CGPoint(x: lx, y: f.y(p.val) + 1), anchor: leading ? .topLeading : .topTrailing)
+                }
+            }
+        }
     }
 }
