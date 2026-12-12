@@ -298,6 +298,26 @@ final class Store {
         selectedListID = w.id
     }
 
+    /// Reorders the list strip; the order is saved with the lists.
+    func moveList(_ id: UUID, by delta: Int) {
+        guard let i = watchlists.firstIndex(where: { $0.id == id }) else { return }
+        let j = i + delta
+        guard j >= 0, j < watchlists.count else { return }
+        watchlists.swapAt(i, j)
+    }
+
+    func renameList(_ id: UUID, to name: String) {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty, let i = watchlists.firstIndex(where: { $0.id == id }) else { return }
+        watchlists[i].name = n
+    }
+
+    func deleteList(_ id: UUID) {
+        guard watchlists.count > 1 else { return }
+        watchlists.removeAll { $0.id == id }
+        if currentList == nil || selectedListID == id { selectedListID = watchlists.first?.id }
+    }
+
     func deleteCurrentList() {
         guard watchlists.count > 1, let id = currentList?.id else { return }
         watchlists.removeAll { $0.id == id }

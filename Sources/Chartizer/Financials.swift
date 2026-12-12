@@ -281,7 +281,7 @@ struct FinancialsView: View {
                 stats(data)
                 let periods = visible(data)
                 if periods.isEmpty {
-                    ContentUnavailableView("No earnings data", systemImage: "chart.bar")
+                    emptyState("No earnings data", "chart.bar", nil)
                 } else {
                     Text("EPS").font(.headline)
                     epsChart(periods).frame(height: 170)
@@ -290,16 +290,28 @@ struct FinancialsView: View {
                     table(periods, currency: data.currency)
                 }
             } else if let error {
-                ContentUnavailableView("Couldn't load financials", systemImage: "wifi.exclamationmark", description: Text(error))
+                emptyState("No financials available for \(SymbolMap.display(symbol))", "chart.bar.doc.horizontal", error)
             } else {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 200)
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .padding(16)
-        .frame(minWidth: 760, idealWidth: 860, minHeight: 640)
+        // A fixed size: the flexible min/ideal frame made the sheet re-layout forever (100% CPU, frozen app)
+        // when the content was an empty state.
+        .frame(width: data == nil ? 520 : 860, height: data == nil ? 260 : 680, alignment: .top)
         .task(id: symbol) {
             do { data = try await FinancialsProvider.shared.load(symbol) } catch { self.error = error.localizedDescription }
         }
+    }
+
+    private func emptyState(_ title: String, _ icon: String, _ detail: String?) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: icon).font(.system(size: 30)).foregroundStyle(.secondary)
+            Text(title).font(.headline)
+            if let detail { Text(detail).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+            Button("Close") { dismiss() }.padding(.top, 6)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func visible(_ d: Financials) -> [FinPeriod] {

@@ -132,6 +132,29 @@ struct WatchlistView: View {
     @StateVar private var newListName = ""
     @StateVar private var showNewList = false
     @StateVar private var sectionEdit: SectionEdit?
+    @StateVar private var dragList: UUID?
+    @StateVar private var dragX: CGFloat = 0
+    @StateVar private var dragOrigin: CGFloat = 0
+    @StateVar private var dragShift: CGFloat = 0      // how far the dragged tab's slot has moved since the drag began
+    @StateVar private var tabFrames: [UUID: CGRect] = [:]
+    @StateVar private var renameList: UUID?
+    @StateVar private var renameText = ""
+    private let tabSpacing: CGFloat = 6
+
+    /// Swap the dragged tab with a neighbour once its centre passes the neighbour's centre.
+    private func reorderWhileDragging(_ id: UUID, proxy: ScrollViewProxy) {
+        guard let i = store.watchlists.firstIndex(where: { $0.id == id }) else { return }
+        let centre = dragOrigin + dragX     // where the tab is under the pointer, independent of re-layout timing
+        if i + 1 < store.watchlists.count, let n = tabFrames[store.watchlists[i + 1].id], centre > n.midX {
+            withAnimation(.easeInOut(duration: 0.18)) { store.moveList(id, by: 1) }
+            dragShift += n.width + tabSpacing
+            proxy.scrollTo(store.watchlists[min(i + 2, store.watchlists.count - 1)].id)
+        } else if i > 0, let p = tabFrames[store.watchlists[i - 1].id], centre < p.midX {
+            withAnimation(.easeInOut(duration: 0.18)) { store.moveList(id, by: -1) }
+            dragShift -= p.width + tabSpacing
+            proxy.scrollTo(store.watchlists[max(i - 2, 0)].id)
+        }
+    }
 
     struct SectionEdit: Identifiable {
         var id: String { (old ?? "") + "|new" }
@@ -168,19 +191,52 @@ struct WatchlistView: View {
             // One click between lists: a horizontally scrolling strip of list names, the current one highlighted.
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(store.watchlists) { w in
+                    HStack(spacing: tabSpacing) {
+                        ForEach(Array(store.watchlists.enumerated()), id: \.element.id) { k, w in
                             let on = w.id == store.currentList?.id
-                            Button { store.selectedListID = w.id } label: {
-                                Text(w.name).font(.system(size: 12, weight: on ? .semibold : .regular)).lineLimit(1)
-                                    .padding(.horizontal, 10).padding(.vertical, 4)
-                                    .background(Capsule().fill(on ? Color.primary : Color.secondary.opacity(0.12)))
-                                    .foregroundStyle(on ? Color(nsColor: .windowBackgroundColor) : Color.primary)
-                            }
-                            .buttonStyle(.plain).id(w.id)
+                            let dragging = dragList == w.id
+                            Text(w.name).font(.system(size: 12, weight: on ? .semibold : .regular)).lineLimit(1)
+                                .padding(.horizontal, 10).padding(.vertical, 4)
+                                .background(Capsule().fill(on ? Color.primary : Color.secondary.opacity(0.12)))
+                                .foregroundStyle(on ? Color(nsColor: .windowBackgroundColor) : Color.primary)
+                                .contentShape(Capsule())
+                                .background(GeometryReader { g in
+                                    Color.clear.preference(key: TabFramesKey.self, value: [w.id: g.frame(in: .named("liststrip"))])
+                                })
+                                .scaleEffect(dragging ? 1.06 : 1)
+                                .shadow(color: .black.opacity(dragging ? 0.25 : 0), radius: 4, y: 2)
+                                .offset(x: dragging ? dragX - dragShift : 0)
+                                .zIndex(dragging ? 1 : 0)
+                                .onTapGesture { store.selectedListID = w.id }
+                                // Drag sideways to reorder, like Safari tabs; a plain click still selects.
+                                .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("liststrip"))
+                                    .onChanged { v in
+                                        if dragList != w.id {
+                                            dragList = w.id; dragShift = 0; dragOrigin = tabFrames[w.id]?.midX ?? 0
+                                            store.selectedListID = w.id
+                                        }
+                                        dragX = v.translation.width
+                                        reorderWhileDragging(w.id, proxy: proxy)
+                                    }
+                                    .onEnded { _ in
+                                        withAnimation(.spring(duration: 0.25)) { dragList = nil; dragX = 0; dragShift = 0 }
+                                    })
+                                .contextMenu {
+                                    Button("Move left") { withAnimation { store.moveList(w.id, by: -1) } }.disabled(k == 0)
+                                    Button("Move right") { withAnimation { store.moveList(w.id, by: 1) } }
+                                        .disabled(k == store.watchlists.count - 1)
+                                    Divider()
+                                    Button("Rename…") { renameText = w.name; renameList = w.id }
+                                    Button("Delete", role: .destructive) { store.deleteList(w.id) }
+                                        .disabled(store.watchlists.count < 2)
+                                }
+                                .help("Click to open · drag to reorder · right-click for more")
+                                .id(w.id)
                         }
                     }
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 10).padding(.vertical, 3)
+                    .coordinateSpace(name: "liststrip")
+                    .onPreferenceChange(TabFramesKey.self) { tabFrames = $0 }
                 }
                 .onChange(of: store.selectedListID) { _, id in
                     if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
@@ -244,6 +300,11 @@ struct WatchlistView: View {
                 else { store.editCurrentList { $0.addSection(n) } }
             }
         }
+        .alert("Rename watchlist", isPresented: Binding(get: { renameList != nil }, set: { if !$0 { renameList = nil } })) {
+            TextField("Name", text: $renameText)
+            Button("Rename") { if let id = renameList { store.renameList(id, to: renameText) }; renameList = nil }
+            Button("Cancel", role: .cancel) { renameList = nil }
+        }
         .alert("New watchlist", isPresented: $showNewList) {
             TextField("Name", text: $newListName)
             Button("Create") { store.addList(newListName); newListName = "" }
@@ -262,6 +323,8 @@ struct WatchRow: View {
             HStack(spacing: 6) {
                 TickerLogo(symbol: symbol)
                 Text(SymbolMap.display(symbol)).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
+                    .layoutPriority(1)
+                DelayBadge(symbol: symbol).padding(.leading, -4)
             }
             .frame(width: widths[0], alignment: .leading)
             Group {
@@ -404,7 +467,10 @@ struct SearchPanel: View {
             List(Array(hits.enumerated()), id: \.element.id) { k, h in
                 HStack {
                     TickerLogo(symbol: h.symbol)
-                    Text(SymbolMap.display(h.symbol)).fontWeight(.semibold).frame(width: 110, alignment: .leading)
+                    HStack(spacing: 2) {
+                        Text(SymbolMap.display(h.symbol)).fontWeight(.semibold)
+                        DelayBadge(symbol: h.symbol)
+                    }.frame(width: 110, alignment: .leading)
                     Text(h.name).lineLimit(1)
                     Spacer()
                     Text(h.exchange).foregroundStyle(.secondary).font(.caption)
@@ -506,6 +572,7 @@ struct DetailView: View {
                     Image(systemName: "magnifyingglass")
                     if let sel = store.selectedSymbol { TickerLogo(symbol: sel) }
                     Text(SymbolMap.display(store.selectedSymbol ?? "Search")).fontWeight(.semibold)
+                    if let sel = store.selectedSymbol { DelayBadge(symbol: sel) }
                 }
                 .padding(.vertical, 2)
             }.buttonStyle(.bordered).controlSize(.large).help("Symbol search (or just start typing)")
@@ -535,7 +602,7 @@ struct DetailView: View {
                 .buttonStyle(.borderless)
                 .keyboardShortcut("e", modifiers: [.command])
                 .help("Earnings, revenue, P/E (⌘E)")
-                .disabled(store.selectedSymbol.map { Expr.parse($0) != nil || SymbolMap.cryptoProduct($0) != nil } ?? true)
+                .disabled(!(store.selectedSymbol.map(SymbolMap.hasFinancials) ?? false))
                 .sheet(isPresented: $showFinancials) {
                     if let s = store.selectedSymbol { FinancialsView(symbol: s) }
                 }
@@ -697,4 +764,9 @@ struct TimeframePicker: View {
         .contentShape(Rectangle())
         .onHover { hovered = $0 ? iv : (hovered == iv ? nil : hovered) }
     }
+}
+
+private struct TabFramesKey: PreferenceKey {
+    static var defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) { value.merge(nextValue()) { $1 } }
 }

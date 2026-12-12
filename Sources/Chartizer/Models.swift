@@ -45,6 +45,14 @@ enum USSession { case regular, pre, post, overnight
 
 extension SymbolMap {
     /// US-listed stock or ETF on Yahoo (has pre/post-market sessions), as opposed to futures, indices, FX, crypto, bonds.
+    /// A company (stock/ETF on Yahoo) that can have earnings, i.e. not an index, future, FX pair, crypto, bond, macro series or formula.
+    static func hasFinancials(_ raw: String) -> Bool {
+        guard cryptoProduct(raw) == nil, cnbcSymbol(raw) == nil, fredSeries(raw) == nil, dvolCurrency(raw) == nil,
+              Expr.parse(raw) == nil, !raw.hasSuffix("!") else { return false }
+        let y = yahoo(raw)
+        return !y.hasPrefix("^") && !y.hasSuffix("=F") && !y.hasSuffix("=X") && !y.contains("-USD")
+    }
+
     static func hasExtendedSession(_ raw: String) -> Bool {
         guard cryptoProduct(raw) == nil, cnbcSymbol(raw) == nil, fredSeries(raw) == nil, dvolCurrency(raw) == nil,
               Expr.parse(raw) == nil else { return false }

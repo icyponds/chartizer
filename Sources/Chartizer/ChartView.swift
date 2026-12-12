@@ -330,7 +330,7 @@ struct ChartView: View {
 
     private func time(atIndex x: Double) -> Date {
         guard !bars.isEmpty else { return Date() }
-        let i = Int(x.rounded())
+        let i = safeInt(x.rounded())
         if i < 0 { return bars[0].time.addingTimeInterval(Double(i) * barSpacing) }
         if i >= bars.count { return bars[bars.count - 1].time.addingTimeInterval(Double(i - bars.count + 1) * barSpacing) }
         return bars[i].time
@@ -359,7 +359,7 @@ struct ChartView: View {
         func x(_ i: Double) -> CGFloat { plot.maxX - CGFloat(lastIndexF - i + 0.5) * perBar }
         func x(_ i: Int) -> CGFloat { x(Double(i)) }
         func fIndex(atX x: CGFloat) -> Double { lastIndexF + 0.5 - Double((plot.maxX - x) / perBar) }
-        func index(atX x: CGFloat) -> Int { Int(fIndex(atX: x).rounded(.down)) }
+        func index(atX x: CGFloat) -> Int { safeInt(fIndex(atX: x).rounded(.down)) }
 
         /// price -> scale units (log and/or percent aware)
         func v(_ p: Double, base b: Double? = nil) -> Double {
@@ -392,8 +392,8 @@ struct ChartView: View {
         guard !bars.isEmpty else { return nil }
         let lastF = Double(bars.count - 1) - rightOffset
         let perBar = plot.width / visibleCount
-        let end = max(0, min(bars.count, Int(lastF.rounded(.up)) + 1))
-        let start = max(0, min(Int((lastF - visibleCount).rounded(.down)), bars.count - 1))
+        let end = max(0, min(bars.count, safeInt(lastF.rounded(.up)) + 1))
+        let start = max(0, min(safeInt((lastF - visibleCount).rounded(.down)), bars.count - 1))
         guard start < end else { return nil }
         let base = bars[start].close
         let proto = Frame(start: start, end: end, lastIndexF: lastF, perBar: perBar, lo: 0, hi: 1,
@@ -409,6 +409,8 @@ struct ChartView: View {
                 lo = min(lo, u); hi = max(hi, u)
             }
         }
+        // Log scale of a negative price (e.g. WTI in April 2020) gives NaN; never let that reach Int() conversions.
+        if !lo.isFinite || !hi.isFinite { lo = 0; hi = 1 }
         if hi <= lo { hi = lo + 1 }
         let pad = (hi - lo) * 0.08
         let range = (hi - lo) + 2 * pad
@@ -771,7 +773,7 @@ struct ChartView: View {
             ctx.stroke(line(CGPoint(x: r.midX, y: a.y), CGPoint(x: r.midX, y: b.y)), with: .color(col), style: style)
             ctx.stroke(line(CGPoint(x: a.x, y: r.midY), CGPoint(x: b.x, y: r.midY)), with: .color(col), style: style)
             let dp = d.b.price - d.a.price
-            let nb = Int((index(of: d.b.time) - index(of: d.a.time)).rounded())
+            let nb = safeInt((index(of: d.b.time) - index(of: d.a.time)).rounded())
             let text = "\(fmt(dp)) (\(pct(dp / d.a.price * 100)))  \(nb) bars"
             let ly = up ? r.minY - 12 : r.maxY + 12
             let w = CGFloat(text.count) * 6.8 + 12
@@ -882,7 +884,7 @@ struct ChartView: View {
                 }
                 if bars.contains(where: { $0.volume > 0 }) {
                     legendRow("volume", hidden: hidden.contains("volume")) {
-                        Text("Vol ").foregroundStyle(.secondary) + Text(compact(b.volume)).foregroundColor(vc)
+                        Text(SymbolMap.yahoo(symbol).hasSuffix("=F") || symbol.hasSuffix("!") ? "Vol (front-month futures) " : "Vol ").foregroundStyle(.secondary) + Text(compact(b.volume)).foregroundColor(vc)
                     }
                 }
                 ForEach(Array(compares.enumerated()), id: \.element.symbol) { k, c in
@@ -964,3 +966,9 @@ func compact(_ v: Double) -> String {
 
 /// The Command Line Tools toolchain on this Mac lacks the SwiftUI @State macro plugin; this alias avoids it.
 typealias StateVar<Value> = SwiftUI.State<Value>
+
+/// Int(Double) traps on NaN/±∞ or out-of-range values; chart math can produce those (empty ranges, log of ≤0).
+@inline(__always) func safeInt<T: BinaryFloatingPoint>(_ d: T) -> Int {
+    guard d.isFinite else { return 0 }
+    return Int(Swift.max(Swift.min(Double(d), 1e12), -1e12))
+}
