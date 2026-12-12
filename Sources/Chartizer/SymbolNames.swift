@@ -142,6 +142,23 @@ struct FuturesInfo: Equatable {
     }
 }
 
+extension SymbolMap {
+    /// Contract multiplier of a future (dollars per point of its quoted price); 1 when unknown.
+    static func futuresMultiplier(_ s: String) -> Double {
+        let m: [String: Double] = [
+            "ES": 50, "MES": 5, "NQ": 20, "MNQ": 2, "YM": 5, "MYM": 0.5, "RTY": 50, "M2K": 5, "EMD": 100, "NKD": 5,
+            "CL": 1000, "MCL": 100, "QM": 500, "BZ": 1000, "NG": 10000, "QG": 2500, "RB": 42000, "HO": 42000,
+            "GC": 100, "MGC": 10, "SI": 5000, "SIL": 1000, "HG": 25000, "MHG": 2500, "PL": 50, "PA": 100,
+            "ZC": 50, "ZW": 50, "ZS": 50, "KE": 50, "ZM": 100, "ZL": 600, "ZO": 50,
+            "ZT": 2000, "ZF": 1000, "ZN": 1000, "TN": 1000, "ZB": 1000, "UB": 1000, "SR3": 2500, "ZQ": 4167,
+            "6E": 125000, "6J": 12_500_000, "6B": 62500, "6A": 100000, "6C": 100000, "6S": 125000,
+            "LE": 400, "GF": 500, "HE": 400, "KC": 375, "CC": 10, "SB": 1120, "CT": 500, "OJ": 150,
+            "VX": 1000, "BTC": 5, "MBT": 0.1, "ETH": 50, "MET": 0.1,
+        ]
+        return FuturesInfo.of(s).flatMap { m[$0.root] } ?? 1
+    }
+}
+
 /// Names Yahoo sends with quotes: company or fund name and exchange.
 final class SymbolNames: @unchecked Sendable {
     static let shared = SymbolNames()

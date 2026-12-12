@@ -84,6 +84,20 @@ actor FinancialsProvider {
         return c
     }
 
+    /// A Yahoo API call with the session crumb (retried once with a new session). Also used by the options chain.
+    func yahooJSON(_ comps: URLComponents) async throws -> [String: Any] {
+        var lastError: Error?
+        for attempt in 0..<2 {
+            do {
+                let crumb = try await getCrumb(force: attempt > 0)
+                var c = comps
+                c.queryItems = (c.queryItems ?? []) + [.init(name: "crumb", value: crumb)]
+                return try await json(c.url!)
+            } catch { lastError = error }
+        }
+        throw lastError ?? DataError.badResponse("Yahoo request failed")
+    }
+
     func load(_ raw: String) async throws -> Financials {
         let sym = SymbolMap.yahoo(raw)
         if let (t, f) = cache[sym], Date().timeIntervalSince(t) < 30 * 60 { return f }

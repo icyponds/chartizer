@@ -47,6 +47,8 @@ final class Store {
     @ObservationIgnored var terminating = false
     @ObservationIgnored var openWindowAction: ((UUID) -> Void)?
     var eventCardRequest: EventCardRequest?
+    /// Options chain and strategy builder (Options.swift).
+    @ObservationIgnored let options = OptionsState()
     var showFuturesNames = LocalPrefs.shared.bool("watchlist.futuresNames", default: Defaults.showFuturesNames) {
         didSet { LocalPrefs.shared.set(showFuturesNames, forKey: "watchlist.futuresNames") }
     }

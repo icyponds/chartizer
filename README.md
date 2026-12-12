@@ -14,6 +14,11 @@ extended-hours stock data, financials and futures curves, all from free data sou
 - Earnings and dividend markers with reported vs. estimate details
 - Financials sheet: overview, earnings, estimates, dividends, income statement
 - Futures curve with historical overlays
+- Options (⌘O): chain with bid/ask/last/volume/open interest, IV and greeks (pick the columns), and a strategy
+  builder: click an ask to buy or a bid to sell, or start from a preset (spreads, straddles, condors, butterflies,
+  calendars…). Payoff at expiry and on any date with an IV change, max profit/loss, breakevens, probability of
+  profit, position greeks. Strategies are saved in strategies.json. Stocks, ETFs and indices from Yahoo, BTC and
+  ETH from Deribit; futures have no free chain, so their legs are priced with Black-76 from a volatility you set.
 - Several charts per window (2 to 32, preset or custom tiles, draggable dividers) and several windows (⌘N).
   Charts share one timeframe by default; changing the timeframe of the active chart changes only that chart
   (marked with a pin, click it to go back). Sync options: symbol, same timeframe, crosshair, time range.
@@ -38,7 +43,7 @@ All free and keyless; quotes may be delayed depending on the exchange.
 - CNBC: government bond yields
 - FRED: economic series
 - Coinbase, Kraken, OKX, Binance (public market data): crypto bars and live ticks
-- Deribit: DVOL
+- Deribit: DVOL, BTC and ETH options
 
 Chartizer is a personal tool, not financial advice. Respect each source's terms of use.
 
@@ -61,6 +66,9 @@ The agent gets one tool for each feature:
 - **Reading:** chart state, bars, quotes, events, financials, futures curves, symbol search, screenshots.
 - **Changing:** symbol, timeframe, chart type and style, scale toggles, indicators and their panes, moving averages,
   compares, drawings, layouts, watchlists and sections, panels, preferences, reset to defaults.
+- **Options:** `get_option_expiries`, `get_option_chain`, `get_greeks` (price/IV/greeks from inputs),
+  `build_strategy` (preset or legs), `add_option_leg`, `remove_option_leg`, `get_payoff`, `save_strategy`,
+  `list_strategies`, `load_strategy`, `delete_strategy`; `open_panel` with `options`.
 - **Charts and windows:** grid layout, active chart, per-chart symbol and timeframe, shared timeframe, sync options,
   windows (open, close, list), watchlist panel.
 
@@ -76,6 +84,7 @@ your Mac in `~/Library/Application Support/Chartizer/`:
 - `prefs.json`: app preferences (price flash, starred timeframes, column widths, hidden series)
 - `layouts.json`: saved chart layouts
 - `watchlists.json`: your watchlists
+- `strategies.json`: saved option strategies
 
 None of this is in the repository. **Settings → Reset to defaults** goes back to the shipped values (watchlists,
 drawings and layouts are kept). New features follow the same rule: add the default to `Defaults.swift`, save the user's

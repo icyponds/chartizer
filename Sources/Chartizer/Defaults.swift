@@ -28,6 +28,13 @@ enum Defaults {
     static let showWatchlist = true
     /// Plain name under futures symbols in the watchlist ("Corn · Dec 2026").
     static let showFuturesNames = true
+    /// Options (Options.swift): risk-free rate when the T-bill yield can't be loaded, strikes shown on each side
+    /// of the money, and the chain's columns (each side; puts mirror calls).
+    static let optionRate = 0.04
+    static let optionStrikes = 15
+    /// The chain opens on the expiry nearest this many days out.
+    static let optionDays = 30.0
+    static let optionColumns: [OptionColumn] = [.last, .change, .volume, .openInterest, .iv, .delta, .bid, .ask]
     /// Local AI control server for the chartizer-mcp bridge (Control.swift). Off until the user turns it on.
     static let aiControl = false
     /// Watchlist share of the window width until the user drags the divider.

@@ -1,0 +1,201 @@
+import Foundation
+
+// MCP tools for options: chains, greeks, strategies and their payoff (registered in AppCommands.all).
+
+@MainActor
+enum OptionsCommands {
+    static let nyDay: DateFormatter = {
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "America/New_York"); return f
+    }()
+
+    static func day(_ d: Date) -> String { nyDay.string(from: d) }
+    nonisolated static func dteValue(_ d: Date) -> Double { d.timeIntervalSinceNow / 86400 }
+    static func dte(_ d: Date) -> Int { max(Int((d.timeIntervalSinceNow / 86400).rounded(.up)), 0) }
+    static func r(_ v: Double?, _ places: Int = 4) -> Any {
+        guard let v, v.isFinite else { return NSNull() }
+        let p = pow(10, Double(places)); return (v * p).rounded() / p
+    }
+
+    /// The listed expiry on a YYYY-MM-DD day (or the nearest one), or the chain's.
+    static func expiry(_ s: String?, in c: OptionChain?) throws -> Date? {
+        guard let s else { return nil }
+        guard let d = nyDay.date(from: s) else { throw ControlError("Expiry as YYYY-MM-DD") }
+        guard let c else { return d.addingTimeInterval(16 * 3600) }
+        return c.expiries.min { abs($0.timeIntervalSince(d)) < abs($1.timeIntervalSince(d)) }
+    }
+
+    static func ensureChain(_ s: Store, _ a: CommandArgs) async throws -> OptionChain {
+        let sym = a.optString("symbol") ?? s.options.strategy.symbol.nilIfEmpty ?? s.selectedSymbol ?? ""
+        guard !sym.isEmpty else { throw ControlError("No symbol") }
+        if let e = a.optString("expiry") {
+            // The expiry list comes with any chain of the symbol.
+            if s.options.chain?.symbol != sym { await s.loadOptionChain(symbol: sym) }
+            let ex = try expiry(e, in: s.options.chain)
+            await s.loadOptionChain(symbol: sym, expiry: ex)
+        } else if s.options.chain?.symbol != sym {
+            await s.loadOptionChain(symbol: sym)
+        }
+        guard let c = s.options.chain else { throw ControlError(s.options.error ?? "No options chain for \(sym)") }
+        return c
+    }
+
+    static func contractInfo(_ c: OptionContract?) -> Any {
+        guard let c else { return NSNull() }
+        return ["contract": c.id, "bid": r(c.bid, 2), "ask": r(c.ask, 2), "mid": r(c.mid, 3), "last": r(c.last, 2), "change": r(c.change, 2),
+                "volume": c.volume ?? NSNull(), "open_interest": c.openInterest ?? NSNull(), "iv": r(c.iv), "delta": r(c.greeks?.delta),
+                "gamma": r(c.greeks?.gamma, 5), "theta": r(c.greeks?.theta), "vega": r(c.greeks?.vega), "theoretical": r(c.theo, 3)] as [String: Any]
+    }
+
+    static func legInfo(_ l: OptionLeg, _ k: Int) -> [String: Any] {
+        ["leg": k + 1, "type": l.kind == .underlying ? "shares" : l.kind.name.lowercased(), "quantity": l.quantity,
+         "strike": l.kind == .underlying ? NSNull() : r(l.strike, 2), "expiry": l.kind == .underlying ? NSNull() : day(l.expiry) as Any,
+         "price": r(l.price, 3), "iv": l.kind == .underlying ? NSNull() : r(l.iv)]
+    }
+
+    static func analysisInfo(_ s: Store, points: Int = 25) -> [String: Any] {
+        let o = s.options
+        var out: [String: Any] = ["symbol": o.strategy.symbol, "name": o.strategy.name, "spot": r(o.spot, 2),
+                                  "multiplier": o.strategy.multiplier, "model": o.strategy.model == .black76 ? "Black-76" : "Black-Scholes",
+                                  "rate": r(o.strategy.rate), "legs": o.strategy.legs.enumerated().map { legInfo($1, $0) },
+                                  "days_forward": o.daysForward, "iv_change": o.ivShift]
+        guard let a = o.analysis() else { return out }
+        out["net"] = a.cost >= 0 ? "debit \(String(format: "%.2f", a.cost))" : "credit \(String(format: "%.2f", -a.cost))"
+        out["max_profit"] = a.maxProfit.map { r($0, 2) } ?? "unlimited"
+        out["max_loss"] = a.maxLoss.map { r($0, 2) } ?? "unlimited"
+        out["breakevens"] = a.breakevens.map { r($0, 2) }
+        out["probability_of_profit"] = r(a.probProfit, 3)
+        out["greeks"] = ["delta": r(a.greeks.delta, 2), "gamma": r(a.greeks.gamma, 4), "theta_per_day": r(a.greeks.theta, 2),
+                         "vega_per_vol_point": r(a.greeks.vega, 2)]
+        out["valued_at_expiry"] = a.expiry.map(day) ?? NSNull()
+        let step = max(1, a.prices.count / max(points, 2))
+        out["payoff"] = stride(from: 0, to: a.prices.count, by: step).map { i in
+            ["price": r(a.prices[i], 2), "at_expiry": r(a.atExpiry[i], 2), "on_date": r(a.atDate[i], 2)]
+        }
+        return out
+    }
+
+    static func leg(from d: [String: Any], _ s: Store) throws -> (LegKind, Int, Double, Date, Double?, Double?) {
+        let a = CommandArgs(raw: d)
+        let t = (a.optString("type") ?? "call").lowercased()
+        let kind: LegKind = t.hasPrefix("c") ? .call : t.hasPrefix("p") ? .put : .underlying
+        let q = a.int("quantity") ?? 1
+        let k = a.double("strike") ?? s.options.spot
+        let e = try expiry(a.optString("expiry"), in: s.options.chain) ?? s.options.chain?.expiry ?? Date().addingTimeInterval(30 * 86400)
+        return (kind, q, k, e, a.double("price"), a.double("iv").map { $0 > 3 ? $0 / 100 : $0 })
+    }
+
+    static func add(_ c: inout [AppCommand]) {
+        c.append(AppCommand(name: "get_option_expiries", summary: "Listed option expiries for a symbol (default: the chart's). Stocks, ETFs and indices from Yahoo; BTC and ETH from Deribit.",
+                            params: [.opt("symbol", .string, "Symbol")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+            let ch = try await ensureChain(s, a)
+            return ["symbol": ch.symbol, "source": ch.source, "expiries": ch.expiries.map { ["date": day($0), "days": dte($0)] }]
+        })
+        c.append(AppCommand(name: "get_option_chain", summary: "Option chain for one expiry: per strike, call and put bid/ask/last/volume/open interest, implied volatility and greeks (computed from the mid).",
+                            params: [.opt("symbol", .string, "Symbol"), .opt("expiry", .string, "YYYY-MM-DD (default: nearest)"),
+                                     .opt("strikes", .integer, "Strikes on each side of the money (default 10)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+            let ch = try await ensureChain(s, a)
+            let n = a.int("strikes") ?? 10
+            let ks = ch.strikes, atm = ch.atmStrike ?? ch.underlying
+            let i = ks.firstIndex(of: atm) ?? 0
+            let shown = Array(ks[max(i - n, 0)..<min(i + n + 1, ks.count)])
+            return ["symbol": ch.symbol, "underlying": r(ch.underlying, 2), "expiry": day(ch.expiry), "days": dte(ch.expiry),
+                    "source": ch.source, "as_of": ISO8601DateFormatter().string(from: ch.asOf), "rate": r(ch.rate), "dividend_yield": r(ch.yield),
+                    "multiplier": ch.multiplier, "atm_iv": r(ch.atmIV),
+                    "strikes": shown.map { k in ["strike": k, "call": contractInfo(ch.call(k)), "put": contractInfo(ch.put(k))] as [String: Any] }]
+        })
+        c.append(AppCommand(name: "get_greeks", summary: "Price, implied volatility and greeks of one option from inputs (Black-Scholes; Black-76 with model 'black76'). Give iv, or price to solve for it.",
+                            params: [.req("type", .string, "call or put"), .req("strike", .number, "Strike"), .req("spot", .number, "Underlying price"),
+                                     .opt("days", .number, "Days to expiry"), .opt("expiry", .string, "YYYY-MM-DD instead of days"),
+                                     .opt("iv", .number, "Volatility, e.g. 0.25 or 25"), .opt("price", .number, "Option price (solves for iv)"),
+                                     .opt("rate", .number, "Risk-free rate (default: 13-week T-bill)"), .opt("dividend_yield", .number, "Dividend yield"),
+                                     .opt("model", .string, "bsm or black76", choices: ["bsm", "black76"])], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+            let right: OptionRight = (try a.string("type")).lowercased().hasPrefix("p") ? .put : .call
+            guard let k = a.double("strike"), let spot = a.double("spot") else { throw ControlError("strike and spot are required") }
+            let t: Double
+            if let d = a.double("days") { t = d / 365 } else if let e = try expiry(a.optString("expiry"), in: nil) { t = OptionMath.years(e) } else { throw ControlError("Give days or expiry") }
+            var rate = Defaults.optionRate
+            if let v = a.double("rate") { rate = v } else { rate = await s.riskFreeRate() }
+            let q = a.optString("model") == "black76" ? rate : (a.double("dividend_yield") ?? 0)
+            var vol = a.double("iv").map { $0 > 3 ? $0 / 100 : $0 }
+            if vol == nil, let p = a.double("price") { vol = OptionMath.impliedVol(right, price: p, s: spot, k: k, t: t, r: rate, q: q) }
+            guard let v = vol else { throw ControlError("Give iv, or a price within what any volatility gives") }
+            let g = OptionMath.greeks(right, s: spot, k: k, t: t, r: rate, q: q, vol: v)
+            return ["price": r(OptionMath.price(right, s: spot, k: k, t: t, r: rate, q: q, vol: v), 4), "iv": r(v), "delta": r(g.delta),
+                    "gamma": r(g.gamma, 5), "theta_per_day": r(g.theta), "vega_per_vol_point": r(g.vega), "rho_per_point": r(g.rho), "rate": r(rate)]
+        })
+        c.append(AppCommand(name: "build_strategy", summary: "Set the strategy in the options builder: a preset around the money (long call, bull call spread, iron condor, straddle, calendar…) or explicit legs. Returns the payoff analysis. Opens the Options panel unless open is false.",
+                            params: [.opt("symbol", .string, "Symbol (default: the chart's)"), .opt("preset", .string, "Preset", choices: StrategyPreset.allCases.map(\.rawValue)),
+                                     .opt("expiry", .string, "YYYY-MM-DD for the preset (default: nearest)"), .opt("width", .integer, "Strike steps between preset legs (default 1)"),
+                                     .opt("legs", .array, "Legs: {type: call|put|shares, quantity (+ buy, − sell), strike, expiry YYYY-MM-DD, price?, iv?}", items: .object),
+                                     .opt("open", .boolean, "Show the Options panel (default true)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
+            if let e = a.optString("expiry") {
+                await s.loadOptionChain(symbol: sym)
+                await s.loadOptionChain(symbol: sym, expiry: try expiry(e, in: s.options.chain))
+            } else { await s.loadOptionChain(symbol: sym) }
+            guard s.options.spot > 0 else { throw ControlError(s.options.error ?? "No price for \(sym)") }
+            if let p = a.optString("preset") {
+                guard let preset = StrategyPreset.named(p) else { throw ControlError("Unknown preset \(p)") }
+                await s.applyPreset(preset, width: max(a.int("width") ?? 1, 1))
+            } else if let legs = a.array("legs") as? [[String: Any]] {
+                s.options.strategy.legs = []; s.options.strategy.name = "Custom"
+                for d in legs {
+                    let (kind, q, k, e, px, iv) = try leg(from: d, s)
+                    s.addTheoreticalLeg(kind, quantity: q, strike: k, expiry: e, iv: iv)
+                    if let px, let i = s.options.strategy.legs.indices.last { s.options.strategy.legs[i].price = px }
+                }
+            } else { throw ControlError("Give a preset or legs") }
+            if a.bool("open") ?? true { s.panelRequest = PanelRequest(name: "options") }
+            return analysisInfo(s)
+        })
+        c.append(AppCommand(name: "add_option_leg", summary: "Add a leg to the current strategy (buys at the ask, sells at the bid when the chain has it; otherwise priced from iv).",
+                            params: [.req("type", .string, "call, put or shares"), .opt("quantity", .integer, "+ buy, − sell (default 1)"),
+                                     .opt("strike", .number, "Strike (shares: entry price)"), .opt("expiry", .string, "YYYY-MM-DD"),
+                                     .opt("price", .number, "Fill price override"), .opt("iv", .number, "Volatility override")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            if s.options.strategy.symbol.isEmpty { await s.loadOptionChain() }
+            let (kind, q, k, e, px, iv) = try leg(from: a.raw, s)
+            s.addTheoreticalLeg(kind, quantity: q, strike: k, expiry: e, iv: iv)
+            if let px, let i = s.options.strategy.legs.indices.last { s.options.strategy.legs[i].price = px }
+            return analysisInfo(s)
+        })
+        c.append(AppCommand(name: "remove_option_leg", summary: "Remove a leg (1-based) from the current strategy, or every leg with all.",
+                            params: [.opt("leg", .integer, "Leg number"), .opt("all", .boolean, "Clear the strategy")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            if a.bool("all") == true { s.options.strategy.legs = [] }
+            else if let n = a.int("leg"), s.options.strategy.legs.indices.contains(n - 1) { s.options.strategy.legs.remove(at: n - 1) }
+            else { throw ControlError("No such leg") }
+            return analysisInfo(s)
+        })
+        c.append(AppCommand(name: "get_payoff", summary: "The current strategy's analysis: net debit/credit, max profit and loss, breakevens, probability of profit, position greeks, and the P&L curve at expiry and on a date (days_forward) with an IV change.",
+                            params: [.opt("days_forward", .number, "Value the 'now' curve this many days ahead"), .opt("iv_change", .number, "Relative IV change, e.g. -0.2 for 20% lower"),
+                                     .opt("points", .integer, "Curve points (default 25)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+            if let d = a.double("days_forward") { s.options.daysForward = max(d, 0) }
+            if let v = a.double("iv_change") { s.options.ivShift = min(max(v, -0.9), 2) }
+            return analysisInfo(s, points: a.int("points") ?? 25)
+        })
+        c.append(AppCommand(name: "save_strategy", summary: "Save the current strategy under a name (strategies.json, on this Mac).",
+                            params: [.req("name", .string, "Name")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            s.saveStrategy(name: try a.string("name")); return s.options.saved.map(\.name)
+        })
+        c.append(AppCommand(name: "list_strategies", summary: "Saved strategies.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+            s.options.saved.map { ["name": $0.name, "symbol": $0.symbol, "legs": $0.legs.enumerated().map { legInfo($1, $0) }] as [String: Any] }
+        })
+        c.append(AppCommand(name: "load_strategy", summary: "Load a saved strategy into the builder (and its symbol on the chart).",
+                            params: [.req("name", .string, "Name")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let n = try a.string("name")
+            guard let st = s.options.saved.first(where: { $0.name.lowercased() == n.lowercased() }) else { throw ControlError("No strategy named \(n)") }
+            await s.loadStrategy(st)
+            s.panelRequest = PanelRequest(name: "options")
+            return analysisInfo(s)
+        })
+        c.append(AppCommand(name: "delete_strategy", summary: "Delete a saved strategy.", params: [.req("name", .string, "Name")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let n = try a.string("name")
+            guard let st = s.options.saved.first(where: { $0.name.lowercased() == n.lowercased() }) else { throw ControlError("No strategy named \(n)") }
+            s.deleteStrategy(st.id); return s.options.saved.map(\.name)
+        })
+    }
+}
+
+extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
+}

@@ -591,6 +591,7 @@ struct DetailView: View {
     @StateVar private var showMAEditor = false
     @StateVar private var showFinancials = false
     @StateVar private var showCurve = false
+    @StateVar private var showOptions = false
     @StateVar private var showTimeframes = false
     @StateVar private var barWidth: CGFloat = 1400
 
@@ -676,6 +677,21 @@ struct DetailView: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { showFinancials = true }
                     }
                 }
+            Button { showOptions = true } label: { barLabel("Options", "list.number") }
+                .buttonStyle(.borderless).fixedSize()
+                .keyboardShortcut("o", modifiers: [.command])
+                .help("Options chain and strategy builder (⌘O)")
+                .disabled(store.selectedSymbol.map { OptionVenue.of($0) == .none } ?? true)
+                .sheet(isPresented: $showOptions) {
+                    if let s = store.selectedSymbol { OptionsView(symbol: s).environment(store) }
+                }
+                .onAppear {
+                    // Debug: CHARTIZER_OPTIONS=AAPL opens the options panel for that symbol.
+                    if let s = ProcessInfo.processInfo.environment["CHARTIZER_OPTIONS"] {
+                        store.selectedSymbol = s
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { showOptions = true }
+                    }
+                }
             if store.selectedSymbol.flatMap(CurveSpec.of) != nil {
                 Button { showCurve = true } label: { barLabel("Curve", "chart.line.uptrend.xyaxis") }
                     .buttonStyle(.borderless).fixedSize()
@@ -687,6 +703,7 @@ struct DetailView: View {
                     guard let r else { return }
                     showFinancials = r.name == "financials" && (store.selectedSymbol.map(SymbolMap.hasFinancials) ?? false)
                     showCurve = r.name == "curve" && store.selectedSymbol.flatMap(CurveSpec.of) != nil
+                    showOptions = r.name == "options" && store.selectedSymbol != nil
                     if r.name == "none" { store.showSearch = false }
                 }
                 .sheet(isPresented: $showCurve) {

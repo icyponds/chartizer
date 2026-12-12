@@ -16,6 +16,9 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
   `CHARTIZER_VALIDATE="SYMBOL|tf|time"` prints the bars around a time. Every series goes through `BarCleaner`.
 - Chart grid (Grid.swift): the live chart (Store state) is the active cell of `liveWindow`; other cells render from
   `CellFeed` and the shared `BarCache`. Debug hook `CHARTIZER_GRID=RxC`. Per-cell timeframes: `ownInterval`.
+- Options (Options.swift, OptionsView.swift, OptionsCommands.swift): `OptionsProvider` fetches chains (Yahoo v7 with
+  crumb, Deribit book summary); `OptionMath` is Black-Scholes-Merton (Black-76 for futures and Deribit) with a bisection
+  IV solver; `OptionStrategy.analyze` gives the payoff curves and stats. Debug hook `CHARTIZER_OPTIONS=SYMBOL`.
 
 ## Every feature is exposed via MCP
 

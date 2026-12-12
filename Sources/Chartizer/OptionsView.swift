@@ -1,0 +1,530 @@
+import SwiftUI
+
+// Options panel: the chain (calls | strike | puts, with IV and greeks) and the strategy builder with its payoff
+// diagram. Click a bid to sell, an ask to buy: the leg goes into the strategy on the right.
+
+struct OptionsView: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let symbol: String
+
+    var body: some View {
+        let o = store.options
+        VStack(spacing: 0) {
+            header(o)
+            Divider()
+            HStack(spacing: 0) {
+                OptionChainView().frame(minWidth: 560, maxWidth: .infinity)
+                Divider()
+                StrategyBuilderView().frame(width: 430)
+            }
+        }
+        .frame(minWidth: 1100, idealWidth: 1340, maxWidth: .infinity, minHeight: 720, idealHeight: 820, maxHeight: .infinity)
+        .task(id: symbol) { await store.loadOptionChain(symbol: symbol) }
+    }
+
+    private func header(_ o: OptionsState) -> some View {
+        HStack(spacing: 12) {
+            TickerLogo(symbol: symbol)
+            Text("\(SymbolMap.display(symbol)) options").font(.title3.weight(.semibold))
+            if o.spot > 0 { Text(fmt(o.spot)).font(.title3.monospacedDigit()) }
+            if let c = o.chain {
+                Text("\(c.source) · as of \(c.asOf.formatted(date: .omitted, time: .shortened))").font(.caption).foregroundStyle(.secondary)
+                if let v = c.atmIV { Text("ATM IV \(String(format: "%.1f%%", v * 100))").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+            }
+            if o.loading { ProgressView().controlSize(.small) }
+            Spacer()
+            Button { Task { await store.loadOptionChain(symbol: symbol, expiry: o.expiry, force: true) } } label: { Image(systemName: "arrow.clockwise") }
+                .buttonStyle(.borderless).help("Reload the chain")
+            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+}
+
+// MARK: - Chain
+
+struct OptionChainView: View {
+    @Environment(Store.self) private var store
+    @StateVar private var showColumns = false
+    private let colW: CGFloat = 54, strikeW: CGFloat = 70
+
+    var body: some View {
+        let o = store.options
+        VStack(spacing: 0) {
+            expiries(o)
+            Divider()
+            if let c = o.chain {
+                table(c, o)
+            } else {
+                VStack(spacing: 8) {
+                    if o.loading { ProgressView() }
+                    if let e = o.error { Text(e).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 420) }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func expiries(_ o: OptionsState) -> some View {
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(o.chain?.expiries ?? [], id: \.self) { e in
+                        let sel = o.chain.map { Calendar.current.isDate($0.expiry, inSameDayAs: e) } ?? false
+                        Button {
+                            Task { await store.loadOptionChain(symbol: o.chain?.symbol, expiry: e) }
+                        } label: {
+                            VStack(spacing: 0) {
+                                Text(e.formatted(.dateTime.month(.abbreviated).day())).font(.system(size: 11, weight: sel ? .semibold : .regular))
+                                Text("\(OptionsCommands.dte(e))d").font(.system(size: 9)).foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 7).padding(.vertical, 3)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(sel ? Color.accentColor.opacity(0.15) : .clear))
+                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(sel ? Color.accentColor : Color.secondary.opacity(0.25)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+            Divider().frame(height: 22)
+            Stepper("±\(o.strikeCount) strikes", value: Binding(get: { o.strikeCount }, set: { o.strikeCount = min(max($0, 3), 60) }), in: 3...60)
+                .font(.caption).fixedSize()
+            Button { showColumns.toggle() } label: { Image(systemName: "tablecells") }
+                .buttonStyle(.borderless).help("Columns")
+                .popover(isPresented: $showColumns, arrowEdge: .bottom) { columnsPicker(o) }
+        }
+        .padding(.horizontal, 10)
+    }
+
+    private func columnsPicker(_ o: OptionsState) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Columns (each side)").font(.headline)
+            ForEach(OptionColumn.allCases) { col in
+                Toggle(col.title, isOn: Binding(get: { o.columns.contains(col) }, set: { on in
+                    var c = o.columns
+                    if on { c.append(col); c = OptionColumn.allCases.filter { c.contains($0) } } else { c.removeAll { $0 == col } }
+                    o.columns = c
+                }))
+                .toggleStyle(.checkbox)
+            }
+            Divider()
+            Button("Reset to defaults") { o.columns = Defaults.optionColumns; o.strikeCount = Defaults.optionStrikes }
+        }
+        .padding(12)
+    }
+
+    private func table(_ c: OptionChain, _ o: OptionsState) -> some View {
+        let cols = o.columns
+        let ks = c.strikes
+        let atm = c.atmStrike ?? c.underlying
+        let i = ks.firstIndex(of: atm) ?? 0
+        let shown = Array(ks[max(i - o.strikeCount, 0)..<min(i + o.strikeCount + 1, ks.count)])
+        let firstAbove = shown.firstIndex { $0 >= c.underlying }
+        return ScrollView(.horizontal) { VStack(spacing: 0) {
+            // Header: CALLS | strike | PUTS
+            HStack(spacing: 0) {
+                Text("CALLS").font(.caption.weight(.semibold)).frame(width: CGFloat(cols.count) * colW)
+                Text(c.expiry.formatted(.dateTime.month(.abbreviated).day().year())).font(.caption2).foregroundStyle(.secondary).frame(width: strikeW)
+                Text("PUTS").font(.caption.weight(.semibold)).frame(width: CGFloat(cols.count) * colW)
+            }
+            .padding(.top, 6)
+            HStack(spacing: 0) {
+                ForEach(cols) { headerCell($0) }
+                Text("Strike").frame(width: strikeW)
+                ForEach(cols.reversed()) { headerCell($0) }
+            }
+            .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary).padding(.vertical, 4)
+            Divider()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(shown.enumerated()), id: \.element) { n, k in
+                            if n == firstAbove { spotRow(c) }
+                            row(k, c, cols)
+                        }
+                        if firstAbove == nil { spotRow(c) }
+                    }
+                }
+                .onAppear { proxy.scrollTo(atm, anchor: .center) }
+                .onChange(of: c.expiry) { _, _ in proxy.scrollTo(atm, anchor: .center) }
+            }
+        }
+        .frame(minWidth: CGFloat(cols.count * 2) * colW + strikeW) }
+        .font(.system(size: 11).monospacedDigit())
+    }
+
+    private func headerCell(_ col: OptionColumn) -> some View {
+        Text(col.title).frame(width: colW, alignment: .trailing).padding(.trailing, 4)
+    }
+
+    private func spotRow(_ c: OptionChain) -> some View {
+        HStack(spacing: 6) {
+            Rectangle().fill(Color.accentColor).frame(height: 1.5)
+            Text("\(SymbolMap.display(c.symbol)) \(fmt(c.underlying))").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.accentColor).fixedSize()
+            Rectangle().fill(Color.accentColor).frame(height: 1.5)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func row(_ k: Double, _ c: OptionChain, _ cols: [OptionColumn]) -> some View {
+        let call = c.call(k), put = c.put(k)
+        let legs = store.options.strategy.legs
+        let inCall = legs.contains { $0.kind == .call && $0.strike == k && Calendar.current.isDate($0.expiry, inSameDayAs: c.expiry) }
+        let inPut = legs.contains { $0.kind == .put && $0.strike == k && Calendar.current.isDate($0.expiry, inSameDayAs: c.expiry) }
+        let itmTint = Color(red: 1, green: 0.96, blue: 0.82)
+        return HStack(spacing: 0) {
+            HStack(spacing: 0) { ForEach(cols) { cell($0, call) } }
+                .background(k < c.underlying ? itmTint : .clear)
+                .overlay(alignment: .leading) { if inCall { Rectangle().fill(Color.accentColor).frame(width: 3) } }
+            Text(fmt(k)).fontWeight(.semibold).frame(width: strikeW).background(Color.secondary.opacity(0.08))
+            HStack(spacing: 0) { ForEach(cols.reversed()) { cell($0, put) } }
+                .background(k > c.underlying ? itmTint : .clear)
+                .overlay(alignment: .trailing) { if inPut { Rectangle().fill(Color.accentColor).frame(width: 3) } }
+        }
+        .frame(height: 22)
+        .overlay(alignment: .bottom) { Divider().opacity(0.5) }
+        .id(k)
+    }
+
+    @ViewBuilder private func cell(_ col: OptionColumn, _ q: OptionContract?) -> some View {
+        let text: String = {
+            guard let q else { return "" }
+            func p(_ v: Double?) -> String { v.map { String(format: abs($0) >= 1000 ? "%.0f" : "%.2f", $0) } ?? "–" }
+            switch col {
+            case .bid: return p(q.bid)
+            case .ask: return p(q.ask)
+            case .mid: return p(q.mid)
+            case .last: return p(q.last)
+            case .change: return q.change.map { String(format: "%+.2f", $0) } ?? "–"
+            case .volume: return q.volume.map { compact(Double($0)) } ?? "–"
+            case .openInterest: return q.openInterest.map { compact(Double($0)) } ?? "–"
+            case .iv: return q.iv.map { String(format: "%.1f%%", $0 * 100) } ?? "–"
+            case .delta: return q.greeks.map { String(format: "%.2f", $0.delta) } ?? "–"
+            case .gamma: return q.greeks.map { String(format: "%.3f", $0.gamma) } ?? "–"
+            case .theta: return q.greeks.map { String(format: "%.2f", $0.theta) } ?? "–"
+            case .vega: return q.greeks.map { String(format: "%.2f", $0.vega) } ?? "–"
+            case .theo: return p(q.theo)
+            }
+        }()
+        let color: Color = col == .change ? ((q?.change ?? 0) >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645")) : .primary
+        if let q, col == .bid || col == .ask {
+            // Sell at the bid, buy at the ask.
+            Button { store.addOptionLeg(q, quantity: col == .ask ? 1 : -1) } label: {
+                Text(text).frame(width: colW - 6, alignment: .trailing).padding(.horizontal, 3).padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 3).fill((col == .ask ? Color(hex: "#089981") : Color(hex: "#F23645")).opacity(0.08)))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(col == .ask ? Color(hex: "#089981") : Color(hex: "#F23645"))
+            .help(col == .ask ? "Buy 1 \(q.right.name.lowercased()) at \(text)" : "Sell 1 \(q.right.name.lowercased()) at \(text)")
+            .frame(width: colW)
+        } else {
+            Text(text).foregroundStyle(color).frame(width: colW, alignment: .trailing).padding(.trailing, 4).lineLimit(1)
+        }
+    }
+}
+
+// MARK: - Strategy builder
+
+struct StrategyBuilderView: View {
+    @Environment(Store.self) private var store
+    @StateVar private var saving = false
+    @StateVar private var saveName = ""
+
+    var body: some View {
+        let o = store.options
+        let a = o.analysis()
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(o.strategy.legs.isEmpty ? "Strategy" : o.strategy.name).font(.headline)
+                    Spacer()
+                    Menu("Presets") {
+                        ForEach(StrategyPreset.allCases) { p in Button(p.rawValue) { Task { await store.applyPreset(p) } } }
+                    }
+                    .fixedSize()
+                    Menu("Saved") {
+                        if o.saved.isEmpty { Text("No saved strategies") }
+                        ForEach(o.saved) { st in
+                            Menu("\(st.name) · \(SymbolMap.display(st.symbol))") {
+                                Button("Load") { Task { await store.loadStrategy(st) } }
+                                Button("Delete", role: .destructive) { store.deleteStrategy(st.id) }
+                            }
+                        }
+                    }
+                    .fixedSize()
+                }
+                legs(o)
+                HStack {
+                    Menu("Add leg") {
+                        Button("Buy call at the money") { addATM(.call, 1) }
+                        Button("Buy put at the money") { addATM(.put, 1) }
+                        Button("Sell call at the money") { addATM(.call, -1) }
+                        Button("Sell put at the money") { addATM(.put, -1) }
+                        Button("Buy \(Int(o.strategy.multiplier)) shares") { addATM(.underlying, Int(o.strategy.multiplier)) }
+                    }
+                    .fixedSize()
+                    Spacer()
+                    if !o.strategy.legs.isEmpty {
+                        Button("Save…") { saveName = o.strategy.name; saving = true }
+                        Button("Clear") { o.strategy.legs = [] }
+                    }
+                }
+                if o.strategy.legs.isEmpty {
+                    Text("Click a bid (sell) or an ask (buy) in the chain, or pick a preset.")
+                        .font(.callout).foregroundStyle(.secondary).padding(.vertical, 30).frame(maxWidth: .infinity)
+                } else if let a {
+                    PayoffChart(analysis: a, spot: o.spot).frame(height: 250)
+                    controls(o, a)
+                    stats(a, o)
+                }
+            }
+            .padding(12)
+        }
+        .alert("Save strategy", isPresented: $saving) {
+            TextField("Name", text: $saveName)
+            Button("Save") { if !saveName.isEmpty { store.saveStrategy(name: saveName) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Saved on this Mac, in strategies.json.") }
+    }
+
+    private func addATM(_ kind: LegKind, _ q: Int) {
+        let o = store.options
+        let k = o.chain?.atmStrike ?? Store.niceStep(o.spot * 0.01) * (o.spot / Store.niceStep(o.spot * 0.01)).rounded()
+        store.addTheoreticalLeg(kind, quantity: q, strike: kind == .underlying ? o.spot : k,
+                                expiry: o.chain?.expiry ?? o.strategy.firstExpiry ?? Date().addingTimeInterval(30 * 86400))
+    }
+
+    private func legs(_ o: OptionsState) -> some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 6) {
+                Text("Qty").frame(width: 64, alignment: .leading)
+                Text("Type").frame(width: 46, alignment: .leading)
+                Text("Strike").frame(width: 70, alignment: .trailing)
+                Text("Expiry").frame(width: 62, alignment: .trailing)
+                Text("Price").frame(width: 64, alignment: .trailing)
+                Text("IV").frame(width: 52, alignment: .trailing)
+                Spacer()
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            ForEach(Array(o.strategy.legs.enumerated()), id: \.element.id) { i, l in
+                HStack(spacing: 6) {
+                    HStack(spacing: 2) {
+                        Button { bump(i, -1) } label: { Image(systemName: "minus") }.buttonStyle(.borderless)
+                        Text("\(l.quantity > 0 ? "+" : "")\(l.quantity)").monospacedDigit().frame(width: 30)
+                            .foregroundStyle(l.quantity > 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
+                        Button { bump(i, 1) } label: { Image(systemName: "plus") }.buttonStyle(.borderless)
+                    }
+                    .frame(width: 64, alignment: .leading)
+                    Text(l.kind.name).frame(width: 46, alignment: .leading)
+                    Group {
+                        if l.kind == .underlying { Text("") } else { strikeMenu(i, l, o) }
+                    }
+                    .frame(width: 70, alignment: .trailing)
+                    Text(l.kind == .underlying ? "" : l.expiry.formatted(.dateTime.month(.abbreviated).day())).frame(width: 62, alignment: .trailing)
+                    TextField("", value: Binding(get: { l.price }, set: { if o.strategy.legs.indices.contains(i) { o.strategy.legs[i].price = $0 } }),
+                              format: .number.precision(.fractionLength(2)))
+                        .multilineTextAlignment(.trailing).frame(width: 64).textFieldStyle(.roundedBorder)
+                    if l.kind == .underlying { Text("").frame(width: 52) } else {
+                        TextField("", value: Binding(get: { l.iv * 100 }, set: { if o.strategy.legs.indices.contains(i) { o.strategy.legs[i].iv = max($0, 1) / 100 } }),
+                                  format: .number.precision(.fractionLength(1)))
+                            .multilineTextAlignment(.trailing).frame(width: 52).textFieldStyle(.roundedBorder)
+                    }
+                    Spacer()
+                    Button { o.strategy.legs.remove(at: i) } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.borderless).foregroundStyle(.secondary)
+                }
+                .font(.system(size: 12).monospacedDigit())
+            }
+        }
+    }
+
+    private func strikeMenu(_ i: Int, _ l: OptionLeg, _ o: OptionsState) -> some View {
+        // Without a chain (futures), offer round strikes around the leg.
+        let ks = o.chain?.strikes ?? Self.roundStrikes(around: l.strike, spot: o.spot)
+        return Menu(fmt(l.strike)) {
+            ForEach(ks.filter { abs($0 - l.strike) <= max(o.spot * 0.15, 1) }, id: \.self) { k in
+                Button(fmt(k)) { setStrike(i, k) }
+            }
+        }
+        .menuStyle(.borderlessButton).fixedSize()
+    }
+
+    static func roundStrikes(around k: Double, spot: Double) -> [Double] {
+        let step: Double = Store.niceStep(max(spot, k) * 0.01)
+        let mid: Double = (k / step).rounded() * step
+        var out: [Double] = []
+        for i in -20...20 { let v = mid + Double(i) * step; if v > 0 { out.append(v) } }
+        return out
+    }
+
+    private func setStrike(_ i: Int, _ k: Double) {
+        let o = store.options
+        guard o.strategy.legs.indices.contains(i) else { return }
+        var l = o.strategy.legs[i]
+        l.strike = k
+        if let c = o.chain, Calendar.current.isDate(c.expiry, inSameDayAs: l.expiry), let r = l.kind.right, let q = c.contract(r, k) {
+            l.price = (l.quantity > 0 ? q.ask : q.bid).flatMap { $0 > 0 ? $0 : nil } ?? q.mid ?? l.price
+            l.iv = q.iv ?? l.iv
+        } else if let r = l.kind.right {
+            let s = o.strategy
+            l.price = OptionMath.price(r, s: o.spot, k: k, t: OptionMath.years(l.expiry), r: s.rate, q: s.model == .black76 ? s.rate : s.yield, vol: l.iv)
+        }
+        o.strategy.legs[i] = l
+    }
+
+    private func bump(_ i: Int, _ d: Int) {
+        let o = store.options
+        guard o.strategy.legs.indices.contains(i) else { return }
+        let step = o.strategy.legs[i].kind == .underlying ? 100 : 1
+        var q = o.strategy.legs[i].quantity + d * step
+        if q == 0 { q = d * step }
+        o.strategy.legs[i].quantity = q
+    }
+
+    private func controls(_ o: OptionsState, _ a: StrategyAnalysis) -> some View {
+        let maxDays = max(Double(OptionsCommands.dte(a.expiry ?? Date())), 0)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Date").foregroundStyle(.secondary).frame(width: 64, alignment: .leading)
+                Slider(value: Binding(get: { min(o.daysForward, maxDays) }, set: { o.daysForward = $0.rounded() }), in: 0...max(maxDays, 1))
+                Text(o.daysForward == 0 ? "Today" : o.evaluationDate.formatted(.dateTime.month(.abbreviated).day())).monospacedDigit().frame(width: 70, alignment: .trailing)
+            }
+            HStack {
+                Text("IV change").foregroundStyle(.secondary).frame(width: 64, alignment: .leading)
+                Slider(value: Binding(get: { o.ivShift }, set: { o.ivShift = ($0 * 20).rounded() / 20 }), in: -0.5...0.5)
+                Text(String(format: "%+.0f%%", o.ivShift * 100)).monospacedDigit().frame(width: 70, alignment: .trailing)
+            }
+        }
+        .font(.callout)
+    }
+
+    private func stats(_ a: StrategyAnalysis, _ o: OptionsState) -> some View {
+        let money: (Double?) -> String = { v in v.map { String(format: "%@$%@", $0 < 0 ? "−" : "", compactMoney(abs($0))) } ?? "Unlimited" }
+        return Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 5) {
+            GridRow {
+                stat(a.cost >= 0 ? "Net debit" : "Net credit", money(abs(a.cost)))
+                stat("Prob. of profit", a.probProfit.map { String(format: "%.0f%%", $0 * 100) } ?? "–")
+            }
+            GridRow {
+                stat("Max profit", money(a.maxProfit), color: Color(hex: "#089981"))
+                stat("Max loss", money(a.maxLoss), color: Color(hex: "#F23645"))
+            }
+            GridRow {
+                stat("Breakevens", a.breakevens.isEmpty ? "None" : a.breakevens.map { fmt($0) }.joined(separator: ", "))
+                    .gridCellColumns(2)
+            }
+            Divider().gridCellColumns(2)
+            GridRow {
+                stat("Delta", String(format: "%.2f", a.greeks.delta))
+                stat("Gamma", String(format: "%.4f", a.greeks.gamma))
+            }
+            GridRow {
+                stat("Theta / day", money(a.greeks.theta))
+                stat("Vega / vol pt", money(a.greeks.vega))
+            }
+            Text("Position greeks in dollars per contract set (× \(Int(o.strategy.multiplier))). \(o.strategy.model == .black76 ? "Black-76" : "Black-Scholes") at \(String(format: "%.2f%%", o.strategy.rate * 100)) risk-free; probability log-normal at the legs' average IV.")
+                .font(.caption2).foregroundStyle(.secondary).gridCellColumns(2)
+        }
+        .font(.callout)
+    }
+
+    private func stat(_ title: String, _ value: String, color: Color = .primary) -> some View {
+        HStack { Text(title).foregroundStyle(.secondary); Spacer(); Text(value).monospacedDigit().foregroundStyle(color) }
+            .frame(minWidth: 190)
+    }
+}
+
+func compactMoney(_ v: Double) -> String {
+    v >= 100_000 ? compact(v) : String(format: v >= 100 ? "%.0f" : "%.2f", v)
+}
+
+// MARK: - Payoff diagram
+
+struct PayoffChart: View {
+    let analysis: StrategyAnalysis
+    let spot: Double
+    @StateVar private var hover: CGPoint?
+
+    var body: some View {
+        GeometryReader { geo in
+            let a = analysis
+            let rect = CGRect(x: 52, y: 8, width: geo.size.width - 60, height: geo.size.height - 30)
+            let ys = a.atExpiry + a.atDate
+            let lo0 = min(ys.min() ?? -1, 0), hi0 = max(ys.max() ?? 1, 0)
+            let pad = max((hi0 - lo0) * 0.08, 1)
+            let lo = lo0 - pad, hi = hi0 + pad
+            let x0 = a.prices.first ?? 0, x1 = a.prices.last ?? 1
+            let fx: (Double) -> CGFloat = { rect.minX + CGFloat(($0 - x0) / max(x1 - x0, 1e-9)) * rect.width }
+            let fy: (Double) -> CGFloat = { rect.maxY - CGFloat(($0 - lo) / max(hi - lo, 1e-9)) * rect.height }
+            Canvas { ctx, _ in
+                let green = Color(hex: "#089981"), red = Color(hex: "#F23645")
+                // Profit / loss areas under the expiry curve.
+                for (positive, color) in [(true, green), (false, red)] {
+                    var p = Path()
+                    p.move(to: CGPoint(x: fx(x0), y: fy(0)))
+                    for (x, y) in zip(a.prices, a.atExpiry) { p.addLine(to: CGPoint(x: fx(x), y: fy(positive ? max(y, 0) : min(y, 0)))) }
+                    p.addLine(to: CGPoint(x: fx(x1), y: fy(0))); p.closeSubpath()
+                    ctx.fill(p, with: .color(color.opacity(0.12)))
+                }
+                // Grid and labels
+                // Round tick values on both axes.
+                let ystep = Store.niceStep((hi - lo) / 5), xstep = Store.niceStep((x1 - x0) / 5)
+                var v = (lo / ystep).rounded(.up) * ystep
+                while v <= hi {
+                    var g = Path(); g.move(to: CGPoint(x: rect.minX, y: fy(v))); g.addLine(to: CGPoint(x: rect.maxX, y: fy(v)))
+                    ctx.stroke(g, with: .color(.secondary.opacity(0.12)), lineWidth: 0.5)
+                    ctx.draw(Text(compactSigned(v)).font(.system(size: 9)).foregroundColor(.secondary), at: CGPoint(x: rect.minX - 4, y: fy(v)), anchor: .trailing)
+                    v += ystep
+                }
+                var x = (x0 / xstep).rounded(.up) * xstep
+                while x <= x1 {
+                    ctx.draw(Text(fmt(x)).font(.system(size: 9)).foregroundColor(.secondary), at: CGPoint(x: fx(x), y: rect.maxY + 4), anchor: .top)
+                    x += xstep
+                }
+                var zero = Path(); zero.move(to: CGPoint(x: rect.minX, y: fy(0))); zero.addLine(to: CGPoint(x: rect.maxX, y: fy(0)))
+                ctx.stroke(zero, with: .color(.secondary.opacity(0.6)), lineWidth: 1)
+                // Spot
+                if spot > x0, spot < x1 {
+                    var s = Path(); s.move(to: CGPoint(x: fx(spot), y: rect.minY)); s.addLine(to: CGPoint(x: fx(spot), y: rect.maxY))
+                    ctx.stroke(s, with: .color(.accentColor.opacity(0.6)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                }
+                // Curves: on the chosen date (dashed orange), at expiry (solid).
+                func line(_ ys: [Double]) -> Path {
+                    var p = Path()
+                    for (i, (x, y)) in zip(a.prices, ys).enumerated() {
+                        let pt = CGPoint(x: fx(x), y: fy(y))
+                        if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+                    }
+                    return p
+                }
+                ctx.stroke(line(a.atDate), with: .color(Color(hex: "#EE8E3C")), style: StrokeStyle(lineWidth: 1.6, dash: [5, 3]))
+                ctx.stroke(line(a.atExpiry), with: .color(.primary), lineWidth: 1.8)
+                for b in a.breakevens where b > x0 && b < x1 {
+                    ctx.fill(Path(ellipseIn: CGRect(x: fx(b) - 3, y: fy(0) - 3, width: 6, height: 6)), with: .color(.primary))
+                }
+                // Hover readout
+                if let h = hover, rect.contains(h) {
+                    let px = x0 + Double((h.x - rect.minX) / rect.width) * (x1 - x0)
+                    let i = min(max(Int(((px - x0) / (x1 - x0) * Double(a.prices.count - 1)).rounded()), 0), a.prices.count - 1)
+                    var v = Path(); v.move(to: CGPoint(x: h.x, y: rect.minY)); v.addLine(to: CGPoint(x: h.x, y: rect.maxY))
+                    ctx.stroke(v, with: .color(.secondary.opacity(0.5)), lineWidth: 1)
+                    let txt = Text("\(fmt(a.prices[i]))   expiry \(compactSigned(a.atExpiry[i]))   date \(compactSigned(a.atDate[i]))")
+                        .font(.system(size: 10).monospacedDigit())
+                    ctx.draw(txt, at: CGPoint(x: rect.minX + 6, y: rect.minY + 2), anchor: .topLeading)
+                }
+            }
+            .onContinuousHover { phase in if case .active(let p) = phase { hover = p } else { hover = nil } }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            HStack(spacing: 10) {
+                HStack(spacing: 3) { Rectangle().fill(.primary).frame(width: 14, height: 2); Text("At expiry") }
+                HStack(spacing: 3) { Rectangle().fill(Color(hex: "#EE8E3C")).frame(width: 14, height: 2); Text("On date") }
+            }
+            .font(.caption2).foregroundStyle(.secondary).padding(.trailing, 8).padding(.bottom, 26)
+        }
+    }
+
+    private func compactSigned(_ v: Double) -> String { (v < 0 ? "−" : "") + compactMoney(abs(v)) }
+}

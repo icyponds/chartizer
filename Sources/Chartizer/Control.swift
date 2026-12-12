@@ -170,6 +170,8 @@ enum AppCommands {
             "grid": gridInfo(s, s.liveWindow),
             "event_card": s.eventCardShown ?? NSNull(),
             "windows": s.chartWindows.count,
+            "options": ["symbol": s.options.strategy.symbol, "expiry": s.options.chain.map { OptionsCommands.day($0.expiry) } ?? NSNull(),
+                        "strategy_legs": s.options.strategy.legs.count, "saved_strategies": s.options.saved.count],
             "last_bar": s.bars.last.map { ["time": iso($0.time), "open": $0.open, "high": $0.high, "low": $0.low, "close": $0.close, "volume": $0.volume] } ?? NSNull(),
         ]
     }
@@ -340,7 +342,7 @@ enum AppCommands {
                 return r
             }]
         })
-        c.append(AppCommand(name: "screenshot", summary: "PNG of the app window (chart, indicators, watchlist).", mutates: false) { (_: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "screenshot", summary: "PNG of the app window (chart, indicators, watchlist), or of the open panel (options, financials, curve).", mutates: false) { (_: Store, _: CommandArgs) async throws -> Any in
             guard let png = windowPNG() else { throw ControlError("No window to capture") }
             return ["image_png_base64": png.base64EncodedString()]
         })
@@ -583,7 +585,7 @@ enum AppCommands {
 
         // Panels and settings
         c.append(AppCommand(name: "open_panel", summary: "Open a panel for the chart's symbol: financials, curve (futures curve), search, settings; or 'none' to close.",
-                   params: [.req("panel", .string, "Panel", choices: ["financials", "curve", "search", "settings", "none"]),
+                   params: [.req("panel", .string, "Panel", choices: ["financials", "curve", "options", "search", "settings", "none"]),
                             .opt("tab", .string, "Financials tab", choices: ["Overview", "Earnings", "Estimates", "Dividends", "Statements"])]) { (s: Store, a: CommandArgs) async throws -> Any in
             let p = try a.string("panel")
             if let t = a.optString("tab") { LocalPrefs.shared.set(t, forKey: "fin.tab") }
@@ -633,6 +635,7 @@ enum AppCommands {
             guard s.undoAgentChange() else { throw ControlError("Nothing to undo") }
             return "undone"
         })
+        OptionsCommands.add(&c)
         return c
     }()
 
@@ -648,9 +651,25 @@ enum AppCommands {
 
 /// PNG of the main window's content.
 @MainActor func windowPNG() -> Data? {
-    guard let w = NSApp.windows.filter({ $0.isVisible && $0.contentView != nil }).max(by: { $0.frame.width < $1.frame.width }),
-          let v = w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }
-    v.cacheDisplay(in: v.bounds, to: rep)
+    guard let main = NSApp.windows.filter({ $0.isVisible && $0.contentView != nil && $0.sheetParent == nil }).max(by: { $0.frame.width < $1.frame.width }) else { return nil }
+    // An open panel (Financials, Options, curve) is what's on screen: capture it instead.
+    guard let sheet = main.attachedSheet else {
+        guard let v = main.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }
+        v.cacheDisplay(in: v.bounds, to: rep)
+        return rep.representation(using: .png, properties: [:])
+    }
+    let w = sheet
+    // A sheet: render its layer tree (content and title bar), which keeps materials and layer-drawn text
+    // that cacheDisplay drops; works while the screen is locked, unlike a window-server capture.
+    guard let v = w.contentView?.superview ?? w.contentView, let layer = v.layer else { return nil }
+    let scale = w.backingScaleFactor, size = v.bounds.size
+    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
+                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                     bytesPerRow: 0, bitsPerPixel: 0),
+          let ctx = NSGraphicsContext(bitmapImageRep: rep)?.cgContext else { return nil }
+    ctx.setFillColor(NSColor.windowBackgroundColor.cgColor); ctx.fill(CGRect(origin: .zero, size: CGSize(width: size.width * scale, height: size.height * scale)))
+    ctx.scaleBy(x: scale, y: scale)
+    layer.render(in: ctx)
     return rep.representation(using: .png, properties: [:])
 }
 
@@ -668,13 +687,16 @@ struct AgentSnapshot {
     let watchlists: [Watchlist]
     let selectedList: UUID?
     let windows: [ChartWindowState]
+    let strategy: OptionStrategy
+    let savedStrategies: [OptionStrategy]
 }
 
 extension Store {
     func snapshotForAgent() {
         agentUndo.append(AgentSnapshot(layout: captureLayout(name: "", includeSymbol: false), symbol: selectedSymbol, compares: compareSymbols,
                                        drawings: drawings, watchlists: watchlists, selectedList: selectedListID,
-                                       windows: { captureLiveCell(); return chartWindows }()))
+                                       windows: { captureLiveCell(); return chartWindows }(),
+                                       strategy: options.strategy, savedStrategies: options.saved))
         if agentUndo.count > 30 { agentUndo.removeFirst() }
     }
 
@@ -696,6 +718,8 @@ extension Store {
         drawings = s.drawings
         if watchlists != s.watchlists { watchlists = s.watchlists }
         selectedListID = s.selectedList
+        options.strategy = s.strategy
+        if options.saved != s.savedStrategies { options.saved = s.savedStrategies; options.persist() }
         agentToast = nil
         return true
     }
