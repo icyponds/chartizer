@@ -41,6 +41,11 @@ extended-hours stock data, financials and futures curves, all from free data sou
   `update_indicator` with `source`, `ma_type`, `offset`, `lines`, `levels`, `precision`, `save_as_default`, `reset`)
 - Time zone of the time axis and crosshair: the exchange's (default), UTC, your local zone or any other, from the corner
   under the price axis or Settings → Chart. Daily and longer bars keep their session's date (`get_time_zone`, `set_time_zone`)
+- "Also show my time zone" (on by default): intraday charts get a second, smaller row of times in your own zone under the
+  exchange's, and the crosshair label shows both ("Fri 12 Dec 14:30 ET" / "11:30 PT"). Hidden when the zones match
+  (`set_time_zone` `show_local`)
+- Right margin: empty bars between the last candle and the price axis when a chart opens or goes back to the latest
+  bar (6 by default; Settings, `set_zoom` `right_margin`)
 - Click a line on the chart (a moving average, an indicator, a compare), a volume bar, a volume profile or an
   indicator pane, or its legend line, to select it: it's drawn bolder and its legend line is outlined. Delete removes it
   (volume is hidden), Esc deselects, ⌘Z brings it back. On iPhone tap it, then Remove

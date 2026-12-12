@@ -162,7 +162,8 @@ struct ChartView: View {
     @StateVar private var visibleCount: Double = 150
     @StateVar private var zoomSave: Task<Void, Never>?
     @StateVar private var restoringZoom = false
-    @StateVar private var rightOffset: Double = 0          // bars hidden past the right edge
+    // Bars hidden past the right edge; negative leaves empty room after the last candle. Starts at the right margin.
+    @StateVar private var rightOffset: Double = -Double((LocalPrefs.shared.object(forKey: "chart.rightMargin") as? Int) ?? Defaults.rightMargin)
     @StateVar private var manualRange: (lo: Double, hi: Double)?   // fixed price range when auto is off
     @StateVar private var hover: CGPoint?
     @StateVar private var dragStart: (offset: Double, range: (lo: Double, hi: Double), axis: Bool)?
@@ -214,7 +215,12 @@ struct ChartView: View {
     }
 
     private let axisWidth: CGFloat = 76
-    private let timeAxisHeight: CGFloat = 24
+    /// Taller with a second row of times in this device's zone.
+    private var timeAxisHeight: CGFloat { secondZone == nil ? 24 : 36 }
+    /// This device's zone, when it's shown under the chart's own (see ChartTimeZone.second).
+    private var secondZone: TimeZone? {
+        ChartTimeZone.second(store.chartTimeZone, symbol: symbol, showLocal: store.showLocalTime, intraday: interval.isIntraday)
+    }
 
     var body: some View {
         // The placing preview redraws when magnet mode turns on or off (⌘ pressed without moving the mouse).
@@ -251,7 +257,7 @@ struct ChartView: View {
                 }
                 #endif
                 // The time zone, in the corner under the price axis.
-                TimeZoneCornerButton(symbol: symbol, color: T.textColor.opacity(0.8))
+                TimeZoneCornerButton(symbol: symbol, color: T.textColor.opacity(0.8), second: secondZone)
                     .frame(width: axisWidth - 4, height: timeAxisHeight - 4)
                     .offset(x: plot.maxX + 2, y: geo.size.height - timeAxisHeight + 2)
             }
@@ -372,9 +378,11 @@ struct ChartView: View {
         .onChange(of: syncView) { _, v in applyView(v) }
         .onChange(of: store.panRequest) { _, r in
             guard paneEditable, let r else { return }
-            rightOffset = r.latest ? 0 : clampOffset(rightOffset + r.bars)
+            rightOffset = r.latest ? homeOffset : clampOffset(rightOffset + r.bars)
         }
         .onChange(of: rightOffset) { _, o in if paneEditable { store.panOffset = o } }
+        // A chart sitting at the latest bar follows a new right margin.
+        .onChange(of: store.rightMargin) { old, new in if abs(rightOffset + Double(old)) < 0.5 { rightOffset = -Double(new) } }
         // Event cards opened or closed by an AI agent (show_event_card), on the live chart.
         .onChange(of: store.eventCardRequest) { _, r in
             guard paneEditable, let r else { return }
@@ -522,7 +530,9 @@ struct ChartView: View {
     private var defaultCount: Double {
         Platform.isMac || ref.plotWidth >= 700 || ref.plotWidth <= 1 ? 150 : clampCount(max(40, ref.plotWidth / 5))
     }
-    private func resetView() { visibleCount = defaultCount; rightOffset = 0; manualRange = nil; onSetAutoScale(true) }
+    private func resetView() { visibleCount = defaultCount; rightOffset = homeOffset; manualRange = nil; onSetAutoScale(true) }
+    /// Where the chart sits at the latest bar: the right margin's empty bars after the last candle.
+    private var homeOffset: Double { -Double(store.rightMargin) }
     /// Candles between about 60 px wide (zoomed in) and 1 px (zoomed out), whatever the length of the history.
     private func clampCount(_ c: Double) -> Double {
         let w = Double(max(ref.plotWidth, 300))
@@ -970,9 +980,19 @@ struct ChartView: View {
                 tag(ctx, options.percent ? pct(f.label(fromV: f.v(pv))) : fmt(pv), y: h.y, x: plot.maxX, color: Color(hex: T.tag))
             }
             let dl = dateLabel(bars[i].time)
-            let w = CGFloat(dl.count) * 7 + 14
-            ctx.fill(Path(CGRect(x: x - w / 2, y: full.maxY + 2, width: w, height: 20)), with: .color(Color(hex: T.tag)))
-            ctx.draw(Text(dl).font(font).foregroundColor(.white), at: CGPoint(x: x, y: full.maxY + 12))
+            if let sz = secondZone {
+                // Two lines: the chart's zone, then this device's ("11:30 PT"; with the day when it differs).
+                let primary = dl + " " + ChartTimeZone.abbr(chartCalendar.timeZone, at: bars[i].time)
+                let local = localLabel(bars[i].time, sz)
+                let w = CGFloat(max(primary.count, local.count)) * 7 + 14
+                ctx.fill(Path(roundedRect: CGRect(x: x - w / 2, y: full.maxY + 2, width: w, height: 32), cornerRadius: 3), with: .color(Color(hex: T.tag)))
+                ctx.draw(Text(primary).font(font).foregroundColor(.white), at: CGPoint(x: x, y: full.maxY + 11))
+                ctx.draw(Text(local).font(.system(size: 10)).foregroundColor(.white.opacity(0.75)), at: CGPoint(x: x, y: full.maxY + 26))
+            } else {
+                let w = CGFloat(dl.count) * 7 + 14
+                ctx.fill(Path(CGRect(x: x - w / 2, y: full.maxY + 2, width: w, height: 20)), with: .color(Color(hex: T.tag)))
+                ctx.draw(Text(dl).font(font).foregroundColor(.white), at: CGPoint(x: x, y: full.maxY + 12))
+            }
         }
     }
 
@@ -1377,6 +1397,7 @@ struct ChartView: View {
     private func drawTimeAxis(_ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect, _ color: Color) {
         let cal = chartCalendar
         let tz = cal.timeZone
+        let second = secondZone
         // Boundary level of bar i vs bar i-1: 4 year, 3 month, 2 day, 1 hour, 0 none.
         func level(_ i: Int) -> Int {
             guard i > 0 else { return 4 }
@@ -1423,7 +1444,13 @@ struct ChartView: View {
                 default: d.formatted(style.hour(.twoDigits(amPM: .omitted)).minute())
             }
             ctx.draw(Text(text).font(.system(size: 11, weight: levels[k] >= 4 ? .semibold : .regular)).foregroundColor(color),
-                     at: CGPoint(x: x, y: plot.maxY + timeAxisHeight / 2))
+                     at: CGPoint(x: x, y: plot.maxY + (second == nil ? timeAxisHeight / 2 : 11)))
+            if let second {
+                // The same moment where you are, smaller and muted.
+                var ls = Date.FormatStyle.dateTime; ls.timeZone = second
+                ctx.draw(Text(d.formatted(ls.hour(.twoDigits(amPM: .omitted)).minute())).font(.system(size: 9.5)).foregroundColor(color.opacity(0.6)),
+                         at: CGPoint(x: x, y: plot.maxY + 26))
+            }
             lastX = x
         }
     }
@@ -1436,9 +1463,9 @@ struct ChartView: View {
         guard fin == nil, !symbol.isEmpty, !events.isEmpty else { return }
         fin = try? await FinancialsProvider.shared.load(symbol)
         // Leave room past the last candle so the next earnings date shows.
-        if let next = fin?.nextEarnings, rightOffset == 0, !bars.isEmpty {
+        if let next = fin?.nextEarnings, rightOffset == homeOffset, !bars.isEmpty {
             let ahead = index(of: next) - Double(bars.count - 1)
-            if ahead > 0, ahead < visibleCount * 0.3 { rightOffset = -(ahead + 3) }
+            if ahead > 0, ahead < visibleCount * 0.3 { rightOffset = min(homeOffset, -(ahead + 3)) }
         }
     }
 
@@ -1878,6 +1905,17 @@ struct ChartView: View {
                 Divider()
                 Button("Reset order") { store.layerOrder = [] }
             }
+    }
+
+    /// A bar's time in another zone: "11:30 PT", or "Sat 13 01:30 JST" when it falls on another day there.
+    private func localLabel(_ d: Date, _ tz: TimeZone) -> String {
+        var s = Date.FormatStyle.dateTime; s.timeZone = tz
+        var a = Calendar(identifier: .gregorian); a.timeZone = chartCalendar.timeZone
+        var b = Calendar(identifier: .gregorian); b.timeZone = tz
+        let sameDay = a.component(.day, from: d) == b.component(.day, from: d)
+        let t = sameDay ? d.formatted(s.hour(.twoDigits(amPM: .omitted)).minute())
+            : d.formatted(s.weekday(.abbreviated).day().hour(.twoDigits(amPM: .omitted)).minute())
+        return t + " " + ChartTimeZone.abbr(tz, at: d)
     }
 
     private func dateLabel(_ d: Date) -> String {

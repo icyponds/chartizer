@@ -372,7 +372,8 @@ enum AppCommands {
         let tz = ChartTimeZone.zone(s.chartTimeZone, symbol: sym)
         return ["setting": s.chartTimeZone, "zone": tz.identifier, "offset": ChartTimeZone.offset(tz),
                 "title": ChartTimeZone.title(s.chartTimeZone, symbol: sym), "exchange_zone": ChartTimeZone.exchangeZone(sym).identifier,
-                "recents": ChartTimeZone.recents]
+                "recents": ChartTimeZone.recents, "show_local": s.showLocalTime, "local_zone": TimeZone.current.identifier,
+                "local_abbreviation": ChartTimeZone.abbr(.current), "zone_abbreviation": ChartTimeZone.abbr(tz)]
     }
 
     static func appearanceInfo(_ s: Store) -> [String: Any] {
@@ -724,12 +725,18 @@ enum AppCommands {
         c.append(AppCommand(name: "get_zoom", summary: "Chart zoom as candle width (points per bar, anchored to the latest bar), saved per chart and the same on every timeframe. Null means the default (150 bars across on a Mac).",
                    params: [.opt("chart", .integer, "Chart number in the window's grid (default: the active one)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
             let (cell, _) = try zoomTarget(s, a)
-            return ["candle_width": s.zoomWidth(cell) as Any? ?? NSNull()]
+            return ["candle_width": s.zoomWidth(cell) as Any? ?? NSNull(), "right_margin": s.rightMargin]
         })
         c.append(AppCommand(name: "set_zoom", summary: "Set the chart zoom as candle width in points per bar (0.2 to 80; 6 is about 150 bars on a wide chart). It holds when the timeframe changes. reset: back to the default.",
                    params: [.opt("width", .number, "Points per bar"), .opt("reset", .boolean, "Forget the saved zoom"),
+                            .opt("right_margin", .integer, "Empty bars between the last candle and the price axis (0–50, default 6), on every chart"),
                             .opt("chart", .integer, "Chart number (default: the active one)")]) { (s: Store, a: CommandArgs) async throws -> Any in
             let (cell, _) = try zoomTarget(s, a)
+            if let m = a.int("right_margin") {
+                s.rightMargin = m
+                s.panRequest = PanRequest(bars: 0, latest: true)
+                if a.double("width") == nil && a.bool("reset") != true { return ["candle_width": s.zoomWidth(cell) as Any? ?? NSNull(), "right_margin": s.rightMargin] }
+            }
             if a.bool("reset") == true {
                 s.zoomBars = s.zoomBars.filter { ($0.key.hasSuffix("|ps") || $0.key.hasSuffix("|pc")) || (!$0.key.hasPrefix("\(cell)|") && !$0.key.hasPrefix("*|")) }
                 return ["candle_width": NSNull()]
@@ -875,8 +882,10 @@ enum AppCommands {
             timeZoneInfo(s)
         })
         c.append(AppCommand(name: "set_time_zone", summary: "Set the chart's time zone: exchange (the symbol's exchange; crypto in UTC), utc, local (this Mac's) or any IANA zone id such as Europe/London. Daily and longer bars keep their session's date.",
-                   params: [.req("zone", .string, "exchange, utc, local or an IANA zone id (America/Chicago, Asia/Tokyo…)")]) { (s: Store, a: CommandArgs) async throws -> Any in
-            let raw = try a.string("zone")
+                   params: [.opt("zone", .string, "exchange, utc, local or an IANA zone id (America/Chicago, Asia/Tokyo…)"),
+                            .opt("show_local", .boolean, "Also show this device's zone in a second row on the time axis and crosshair (intraday; default on)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            if let v = a.bool("show_local") { s.showLocalTime = v }
+            guard let raw = a.optString("zone") else { return timeZoneInfo(s) }
             let z = [ChartTimeZone.exchange, ChartTimeZone.utc, ChartTimeZone.local].first { $0 == raw.lowercased() }
                 ?? TimeZone.knownTimeZoneIdentifiers.first { $0.lowercased() == raw.lowercased() } ?? (TimeZone(identifier: raw) != nil ? raw : nil)
             guard let z else { throw ControlError("Unknown time zone \(raw): use exchange, utc, local or an IANA id like Europe/London") }

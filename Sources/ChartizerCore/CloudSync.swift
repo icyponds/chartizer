@@ -352,6 +352,10 @@ extension Store {
             if lo != layerOrder { layerOrder = lo }
             let tz = LocalPrefs.shared.string(forKey: "chart.timeZone") ?? Defaults.chartTimeZone
             if tz != chartTimeZone { chartTimeZone = tz }
+            let sl = LocalPrefs.shared.bool("chart.showLocalTime", default: Defaults.showLocalTime)
+            if sl != showLocalTime { showLocalTime = sl }
+            let rm = (LocalPrefs.shared.object(forKey: "chart.rightMargin") as? Int) ?? Defaults.rightMargin
+            if rm != rightMargin { rightMargin = rm }
             collapsedSections = Set(LocalPrefs.shared.stringArray(forKey: "watchlist.collapsed") ?? [])
         }
         if names.contains("settings.json") { reloadSharedUIState() }

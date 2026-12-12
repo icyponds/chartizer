@@ -715,7 +715,7 @@ final class Store {
         MagnetState.shared.mode = Defaults.magnetMode
         CloudSync.shared.setEnabled(Defaults.iCloudSync)
         hiddenSeries = []; collapsedSections = []; layerOrder = Defaults.layerOrder
-        chartTimeZone = Defaults.chartTimeZone; LocalPrefs.shared.set(nil, forKey: "chart.timeZoneRecents")
+        chartTimeZone = Defaults.chartTimeZone; showLocalTime = Defaults.showLocalTime; rightMargin = Defaults.rightMargin; LocalPrefs.shared.set(nil, forKey: "chart.timeZoneRecents")
         extendedHours = Defaults.extendedHours
         favoriteIntervals = Defaults.favoriteIntervals
         savedWatchlistWidth = nil
@@ -740,6 +740,18 @@ final class Store {
     // MARK: Watchlist UI state (saved in UserDefaults)
 
     /// Time zone of chart times (ChartTimeZone): exchange, utc, local or a zone id; saved in prefs "chart.timeZone".
+    /// Empty bars past the last candle (0–50).
+    var rightMargin: Int = (LocalPrefs.shared.object(forKey: "chart.rightMargin") as? Int) ?? Defaults.rightMargin {
+        willSet { if newValue != rightMargin { noteUserChange() } }
+        didSet {
+            if rightMargin != min(max(rightMargin, 0), 50) { rightMargin = min(max(rightMargin, 0), 50) }
+            if oldValue != rightMargin { LocalPrefs.shared.set(rightMargin, forKey: "chart.rightMargin") }
+        }
+    }
+    var showLocalTime: Bool = LocalPrefs.shared.bool("chart.showLocalTime", default: Defaults.showLocalTime) {
+        willSet { if newValue != showLocalTime { noteUserChange() } }
+        didSet { if oldValue != showLocalTime { LocalPrefs.shared.set(showLocalTime, forKey: "chart.showLocalTime") } }
+    }
     var chartTimeZone: String = LocalPrefs.shared.string(forKey: "chart.timeZone") ?? Defaults.chartTimeZone {
         willSet { if newValue != chartTimeZone { noteUserChange() } }
         didSet { if oldValue != chartTimeZone { LocalPrefs.shared.set(chartTimeZone, forKey: "chart.timeZone") } }

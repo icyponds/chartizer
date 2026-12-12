@@ -33,6 +33,8 @@ struct AgentSnapshot {
     var theme: (AppearanceMode, String, String)? = nil
     var extHours: (String, Double)? = nil
     var timeZone: String? = nil
+    var showLocalTime: Bool? = nil
+    var rightMargin: Int? = nil
 }
 
 extension Store {
@@ -50,7 +52,7 @@ extension Store {
                                        cryptoFeeds: (LocalPrefs.shared.object(forKey: "crypto.feeds") as? [String: String]) ?? [:],
                                        magnetMode: MagnetState.shared.mode,
                                        dataSources: (BrokerHub.shared.order, BrokerHub.shared.disabled), theme: (appearance, lightTheme, darkTheme),
-                                       extHours: (extHoursColor, extHoursOpacity), timeZone: chartTimeZone)
+                                       extHours: (extHoursColor, extHoursOpacity), timeZone: chartTimeZone, showLocalTime: showLocalTime, rightMargin: rightMargin)
     }
 
     @discardableResult func undoAgentChange() -> Bool {
@@ -130,6 +132,8 @@ extension Store {
             BrokerHub.shared.order = o; BrokerHub.shared.disabled = off
         }
         if let z = s.timeZone, chartTimeZone != z { chartTimeZone = z }
+        if let v = s.showLocalTime, showLocalTime != v { showLocalTime = v }
+        if let v = s.rightMargin, rightMargin != v { rightMargin = v }
         if let (m, l, d) = s.theme {
             if lightTheme != l { lightTheme = l }
             if darkTheme != d { darkTheme = d }

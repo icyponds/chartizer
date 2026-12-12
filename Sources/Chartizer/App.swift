@@ -1069,6 +1069,8 @@ struct SettingsView: View {
             DataSourcesSettings()
             AppearanceSettings()
             TimeZoneSettingRow()
+            Stepper("Right margin: \(store.rightMargin) bars", value: $store.rightMargin, in: 0...50)
+                .help("Empty space between the last candle and the price axis when a chart opens or goes back to the latest bar")
             Toggle("Flash price changes", isOn: $flashTicks)
                 .help("Briefly flash prices green or red when they tick up or down")
                 .onChange(of: flashTicks) { _, v in LocalPrefs.shared.set(v, forKey: "flashTicks") }

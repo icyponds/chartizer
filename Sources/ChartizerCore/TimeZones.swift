@@ -72,6 +72,34 @@ enum ChartTimeZone {
         return offset(tz)
     }
 
+    /// A legible abbreviation for axis labels: ET, CT, PT, GMT/BST, CET/CEST, JST, …; else "UTC+9".
+    static func abbr(_ tz: TimeZone, at d: Date = Date()) -> String {
+        if tz.secondsFromGMT(for: d) == 0, ["UTC", "GMT"].contains(tz.identifier) { return "UTC" }
+        let dst = tz.isDaylightSavingTime(for: d)
+        let central = ["Europe/Berlin", "Europe/Paris", "Europe/Amsterdam", "Europe/Brussels", "Europe/Rome", "Europe/Madrid",
+                       "Europe/Zurich", "Europe/Stockholm", "Europe/Oslo", "Europe/Copenhagen", "Europe/Vienna", "Europe/Prague",
+                       "Europe/Warsaw", "Europe/Budapest", "Europe/Luxembourg"]
+        if central.contains(tz.identifier) { return dst ? "CEST" : "CET" }
+        let fixed = ["Europe/London": dst ? "BST" : "GMT", "Europe/Dublin": dst ? "IST" : "GMT", "Europe/Lisbon": dst ? "WEST" : "WET",
+                     "Europe/Helsinki": dst ? "EEST" : "EET", "Europe/Athens": dst ? "EEST" : "EET", "Asia/Tokyo": "JST",
+                     "Asia/Seoul": "KST", "Asia/Hong_Kong": "HKT", "Asia/Singapore": "SGT", "Asia/Kolkata": "IST",
+                     "Asia/Shanghai": "CST", "Asia/Taipei": "CST", "Australia/Sydney": dst ? "AEDT" : "AEST",
+                     "Pacific/Auckland": dst ? "NZDT" : "NZST", "Asia/Dubai": "GST"]
+        if let f = fixed[tz.identifier] { return f }
+        if let g = tz.localizedName(for: .shortGeneric, locale: Locale(identifier: "en_US")), g.count <= 4, !g.contains(" "),
+           !g.hasPrefix("GMT") { return g }
+        return offset(tz, at: d)
+    }
+
+    /// The second zone shown under the chart's own: this device's, when "Also show my time zone" is on and it
+    /// differs from the chart's zone (intraday only). Nil when there's nothing extra to show.
+    static func second(_ setting: String, symbol: String, showLocal: Bool, intraday: Bool) -> TimeZone? {
+        guard showLocal, intraday else { return nil }
+        let primary = zone(setting, symbol: symbol), mine = TimeZone.current
+        return primary.secondsFromGMT() == mine.secondsFromGMT() && primary.nextDaylightSavingTimeTransition == mine.nextDaylightSavingTimeTransition
+            ? nil : mine
+    }
+
     /// The setting's name in menus: "Exchange (New York, UTC−5)", "UTC", "Local (Berlin, UTC+1)", "Tokyo (UTC+9)".
     static func title(_ setting: String, symbol: String) -> String {
         let tz = zone(setting, symbol: symbol)
@@ -151,7 +179,8 @@ struct TimeZonePicker: View {
             #if os(macOS)
             .listStyle(.inset)
             #endif
-            Text("Times on the axis and crosshair, for intraday charts. Daily and longer bars keep their session's date; extended-hours shading follows the exchange.")
+            Toggle("Also show my time zone (\(ChartTimeZone.abbr(.current)))", isOn: Binding(get: { store.showLocalTime }, set: { store.showLocalTime = $0 }))
+            Text("Times on the axis and crosshair, for intraday charts. With your own zone on, a second row shows the same times where you are. Daily and longer bars keep their session's date; extended-hours shading follows the exchange.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(Platform.isMac ? 12 : 0)
@@ -163,12 +192,19 @@ struct TimeZoneCornerButton: View {
     @Environment(Store.self) private var store
     var symbol: String
     var color: Color
+    var second: TimeZone? = nil
     @StateVar private var show = false
     var body: some View {
         Button { show = true } label: {
-            Text(ChartTimeZone.short(store.chartTimeZone, symbol: symbol))
-                .font(.system(size: 10, weight: .medium)).foregroundStyle(color)
-                .lineLimit(1).minimumScaleFactor(0.7)
+            VStack(spacing: 1) {
+                Text(second == nil ? ChartTimeZone.short(store.chartTimeZone, symbol: symbol)
+                     : ChartTimeZone.abbr(ChartTimeZone.zone(store.chartTimeZone, symbol: symbol)))
+                    .font(.system(size: 10, weight: .medium)).foregroundStyle(color)
+                if let second {
+                    Text(ChartTimeZone.abbr(second)).font(.system(size: 9)).foregroundStyle(color.opacity(0.6))
+                }
+            }
+            .lineLimit(1).minimumScaleFactor(0.7)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
@@ -202,6 +238,7 @@ struct TimeZoneSettingRow: View {
         } label: {
             LabeledContent("Time zone", value: ChartTimeZone.title(store.chartTimeZone, symbol: sym))
         }
+        Toggle("Also show my time zone", isOn: Binding(get: { store.showLocalTime }, set: { store.showLocalTime = $0 }))
         #else
         LabeledContent("Time zone") {
             Button(ChartTimeZone.title(store.chartTimeZone, symbol: sym)) { show = true }
@@ -209,6 +246,8 @@ struct TimeZoneSettingRow: View {
                     TimeZonePicker(symbol: sym, onDone: { show = false }).frame(width: 340, height: 440).environment(store)
                 }
         }
+        Toggle("Also show my time zone", isOn: Binding(get: { store.showLocalTime }, set: { store.showLocalTime = $0 }))
+            .help("A second row on the time axis and crosshair with the same times in this device's zone (intraday)")
         #endif
     }
 }

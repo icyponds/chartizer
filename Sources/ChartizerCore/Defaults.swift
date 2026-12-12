@@ -69,6 +69,10 @@ enum Defaults {
     static let layerOrder: [String] = []
     /// Time zone of the chart's times: the symbol's exchange (crypto in UTC). See ChartTimeZone.
     static let chartTimeZone = "exchange"
+    /// Also show this device's zone under the chart's on intraday time axes.
+    static let showLocalTime = true
+    /// Empty bars left between the last candle and the price axis when a chart opens or goes back to the latest bar.
+    static let rightMargin = 6
     /// Watchlist share of the window width until the user drags the divider.
     static let watchlistFraction = 0.24
     static var favoriteIntervals: [Interval] { Interval.defaultFavorites }
