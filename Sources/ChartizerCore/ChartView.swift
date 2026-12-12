@@ -678,8 +678,9 @@ struct ChartView: View {
                 case .regular: break
                 }
             }
-            clip.fill(ext, with: .color(Color(red: 0.90, green: 0.93, blue: 0.97)))
-            clip.fill(night, with: .color(Color(red: 0.93, green: 0.91, blue: 0.97)))
+            // A faint tint over the theme's background (dark themes were painted with the light theme's solid blue).
+            clip.fill(ext, with: .color(T.dark ? Color(red: 0.45, green: 0.62, blue: 1).opacity(0.09) : Color(red: 0.90, green: 0.93, blue: 0.97)))
+            clip.fill(night, with: .color(T.dark ? Color(red: 0.62, green: 0.5, blue: 1).opacity(0.09) : Color(red: 0.93, green: 0.91, blue: 0.97)))
         }
 
         // Volume (bottom 18% of plot)
