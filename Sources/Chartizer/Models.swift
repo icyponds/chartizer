@@ -68,7 +68,7 @@ enum Interval: String, CaseIterable, Identifiable, Codable {
     case d1 = "D", d2 = "2D", d3 = "3D", w1 = "W", w2 = "2W", mo1 = "M", mo3 = "3M", mo6 = "6M", mo12 = "12M"
     var id: String { rawValue }
 
-    /// Default starred timeframes.
+    /// Default starred timeframes (the default favorites).
     static let defaultFavorites: [Interval] = [.m5, .m15, .h1, .h4, .d1, .w1, .mo1, .mo12]
 
     /// Groups for the timeframe picker, as a dropdown.
@@ -221,7 +221,7 @@ struct ChartPoint: Codable, Hashable {
 }
 
 enum DrawingTool: String, Codable, CaseIterable, Identifiable {
-    // Favorites first, in the same order as the favorites bar.
+    // Default favorites first, in favorites-bar order.
     case horizontalRay = "Horizontal ray"
     case trendLine = "Trend line"
     case parallelChannel = "Parallel channel"

@@ -344,7 +344,7 @@ struct WatchRow: View {
             }
         } last: {
             VStack(alignment: .trailing, spacing: 0) {
-                Text(quote.map { fmt($0.price) } ?? "–")
+                Text(quote.map { fmt($0.price) } ?? "–").tickFlash(cell.flash)
                 if let q = quote, let e = q.ext, let l = q.extLabel {
                     Text("\(l) \(fmt(e))").font(.system(size: 9)).foregroundStyle(.secondary)
                 }
@@ -580,7 +580,7 @@ struct DetailView: View {
             Divider()
             bottomBar
         }
-        .navigationTitle(SymbolMap.display(store.selectedSymbol ?? "Chartizer"))
+        .navigationTitle("Chartizer")
     }
 
     private var topBar: some View {
@@ -733,6 +733,7 @@ struct SettingsView: View {
     @Environment(Store.self) private var store
     @StateVar private var token = ""
     @AppStorage("secContact") private var secContact = ""
+    @AppStorage("flashTicks") private var flashTicks = true
 
     var body: some View {
         @Bindable var store = store
@@ -743,6 +744,8 @@ struct SettingsView: View {
             SecureField("Tradier API token", text: $token)
                 .onSubmit { store.tradierToken = token }
             Button("Save token") { store.tradierToken = token }
+            Toggle("Flash price changes", isOn: $flashTicks)
+                .help("Briefly flash prices green or red when they tick up or down")
             TextField("Email for SEC (earnings dates)", text: $secContact)
             Text("Stocks: Yahoo is free and usually within a few seconds of live. Crypto always comes from Coinbase's free live feed. Earnings dates come from SEC filings; SEC requires a contact email, which is sent only to SEC. Economic series come from FRED, DVOL from Deribit. The token is stored in your Mac's Keychain.")
                 .font(.caption).foregroundStyle(.secondary).frame(width: 380, alignment: .leading)
@@ -844,7 +847,7 @@ struct TopQuote: View {
     private func content(showChange: Bool, showExt: Bool) -> some View {
         HStack(spacing: 8) {
             if let q = cell.quote {
-                Text(fmt(q.price)).monospacedDigit().fontWeight(.semibold)
+                Text(fmt(q.price)).monospacedDigit().fontWeight(.semibold).tickFlash(cell.flash)
                 if showChange {
                     Text(String(format: "%+.2f (%+.2f%%)", q.change, q.changePercent)).monospacedDigit()
                         .foregroundStyle(q.change >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))

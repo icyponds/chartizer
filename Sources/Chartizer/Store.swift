@@ -1,3 +1,4 @@
+import SwiftUI
 import Foundation
 import Observation
 import Security
@@ -31,7 +32,11 @@ final class Store {
     /// BTC redraws one row instead of re-laying out the whole watchlist (that cost 10–17% CPU while streaming).
     @ObservationIgnored var quotes: [String: Quote] = [:] {
         didSet {
-            for (k, v) in quotes where oldValue[k] != v { cell(k).quote = v }
+            for (k, v) in quotes where oldValue[k] != v {
+                let c = cell(k)
+                if let old = oldValue[k]?.price, old != v.price { c.tick(up: v.price > old) }
+                c.quote = v
+            }
         }
     }
     @ObservationIgnored private var quoteCells: [String: QuoteCell] = [:]
@@ -87,6 +92,11 @@ final class Store {
             watchlists = local.lists
             if let id = local.selected, local.lists.contains(where: { $0.id == id }) { selectedListID = id }
         }
+        // Debug hooks for window captures of a separate test copy: pick symbol / list / timeframe.
+        let env = ProcessInfo.processInfo.environment
+        if let v = env["CHARTIZER_SYMBOL"] { selectedSymbol = v }
+        if let v = env["CHARTIZER_LIST"], let l = watchlists.first(where: { $0.name == v }) { selectedListID = l.id }
+        if let v = env["CHARTIZER_INTERVAL"], let i = Interval(rawValue: v) { interval = i }
         loaded = true
         save()
         cryptoStream.onTicks = { [weak self] ticks in self?.applyCryptoTicks(ticks) }
@@ -546,4 +556,44 @@ func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [Searc
 @MainActor @Observable
 final class QuoteCell {
     var quote: Quote?
+    /// Bumped on each price change (at most 4×/s) so views can flash green/red.
+    private(set) var flash = TickFlash()
+    @ObservationIgnored private var lastFlash = Date.distantPast
+
+    func tick(up: Bool) {
+        guard TickFlash.enabled, Date().timeIntervalSince(lastFlash) >= 0.25 else { return }
+        lastFlash = Date()
+        flash = TickFlash(seq: flash.seq &+ 1, up: up)
+    }
+}
+
+struct TickFlash: Equatable {
+    var seq = 0
+    var up = true
+    static var enabled: Bool { UserDefaults.standard.object(forKey: "flashTicks") as? Bool ?? true }
+    var color: Color { up ? Color(hex: "#089981") : Color(hex: "#F23645") }
+}
+
+/// Background flash on a price tick: full, half, gone over ~0.36s. Three discrete steps instead of a per-frame
+/// animation: a smooth fade re-rendered every display frame and cost ~10% CPU with a busy crypto list.
+struct FlashBackground: ViewModifier {
+    let flash: TickFlash
+    var strength = 0.35
+    @StateVar private var level = 0.0
+    func body(content: Content) -> some View {
+        content
+            .background(RoundedRectangle(cornerRadius: 3).fill(flash.color.opacity(strength * level)).padding(-2))
+            .task(id: flash.seq) {
+                guard flash.seq > 0 else { return }
+                level = 1
+                try? await Task.sleep(for: .milliseconds(180)); if Task.isCancelled { return }
+                level = 0.45
+                try? await Task.sleep(for: .milliseconds(180)); if Task.isCancelled { return }
+                level = 0
+            }
+    }
+}
+
+extension View {
+    func tickFlash(_ f: TickFlash, strength: Double = 0.35) -> some View { modifier(FlashBackground(flash: f, strength: strength)) }
 }
