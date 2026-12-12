@@ -658,7 +658,7 @@ struct GridCellView: View {
                     }
                 }
                 .font(.caption2.weight(.semibold))
-                .padding(.horizontal, 5).padding(.vertical, 2).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 4))
+                .padding(.horizontal, 7).padding(.vertical, 2).glassCapsule()
                 .padding(6)
             }
         }
@@ -874,8 +874,6 @@ struct WindowTracker: NSViewRepresentable {
             let mates = (w.tabbedWindows ?? []).compactMap { Self.id(of: $0) }
             let group: UUID? = mates.count > 1 ? mates.min { $0.uuidString < $1.uuidString } : nil
             if store.chartWindows[i].tabGroup != group { store.chartWindows[i].tabGroup = group; changed = true }
-            let inset = (w.frame.height - w.contentLayoutRect.height).rounded()
-            if store.windowTopInset[id] != inset { store.windowTopInset[id] = inset }
         }
         if changed { store.scheduleGridSave() }
     }

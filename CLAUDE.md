@@ -24,6 +24,10 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
 - Use `@StateVar` (alias of SwiftUI `State`) for view state.
 - Debug hooks for window captures: `CHARTIZER_SYMBOL`, `CHARTIZER_INTERVAL`, `CHARTIZER_LIST`, `CHARTIZER_SYMBOL_SEQ`,
   `CHARTIZER_CURVE`. Test in a copy of the app with a different bundle id so the real settings aren't touched.
+- Linked against the macOS 26+ SDK (build.sh records it with vtool), a copy launched in the background (`open -g`)
+  opens no window until it gets a reopen event: `osascript -e 'tell application id "<bundle id>" to reopen'`.
+- Liquid Glass helpers live in Platform.swift (`glassCapsule`, `glassPanel`, `GlassGroup`, `glassButton`,
+  `glassProminentButton`, `extendsUnderSidebar`), each with a material fallback before macOS 26 / iOS 26.
 - `CHARTIZER_SYNC_DIR=/tmp/x` points iCloud sync at a scratch folder (two test copies, or a copy and the simulator,
   can then sync with each other without touching iCloud Drive).
 - Data check: `CHARTIZER_VALIDATE=1 <copy of the app>/Contents/MacOS/Chartizer` prints bar counts, spacing, flat bars,

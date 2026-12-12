@@ -59,7 +59,7 @@ struct OptionsView: View {
             Spacer()
             Button { Task { await store.loadOptionChain(symbol: symbol, expiry: o.expiry, force: true) } } label: { Image(systemName: "arrow.clockwise") }
                 .buttonStyle(.borderless).help("Reload the chain")
-            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).glassProminentButton()
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
     }
@@ -323,8 +323,8 @@ struct StrategyBuilderView: View {
                     .fixedSize()
                     Spacer()
                     if !o.strategy.legs.isEmpty {
-                        Button("Save…") { saveName = o.strategy.name; saving = true }
-                        Button("Clear") { o.strategy.legs = [] }
+                        Button("Save…") { saveName = o.strategy.name; saving = true }.glassProminentButton()
+                        Button("Clear") { o.strategy.legs = [] }.glassButton()
                     }
                 }
                 if o.strategy.legs.isEmpty {
@@ -372,6 +372,8 @@ struct StrategyBuilderView: View {
                             .foregroundStyle(l.quantity > 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
                         Button { bump(i, 1) } label: { Image(systemName: "plus") }.buttonStyle(.borderless)
                     }
+                    .padding(.horizontal, 4).padding(.vertical, 1)
+                    .glassCapsule(interactive: true, tint: (l.quantity > 0 ? Color(hex: "#089981") : Color(hex: "#F23645")).opacity(0.5))
                     .frame(width: 64, alignment: .leading)
                     Text(l.kind.name).frame(width: 46, alignment: .leading)
                     Group {

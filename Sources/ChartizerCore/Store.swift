@@ -47,8 +47,6 @@ final class Store {
     @ObservationIgnored var openWindowAction: ((UUID) -> Void)?
     /// Windows being opened as a tab of another (new id → the window it joins). macOS only.
     @ObservationIgnored var pendingTabParent: [UUID: UUID] = [:]
-    /// Height of each window's title bar plus its tab bar (macOS), for laying out under them.
-    var windowTopInset: [UUID: CGFloat] = [:]
     var eventCardRequest: EventCardRequest?
     /// Options chain and strategy builder (Options.swift).
     @ObservationIgnored let options = OptionsState()

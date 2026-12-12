@@ -42,6 +42,14 @@ struct MobileRoot: View {
             MobileSettings()
                 .tabItem { Label("Settings", systemImage: "gearshape") }.tag(MobileTab.settings)
         }
+        .minimizingTabBarOnScroll()
+    }
+}
+
+private extension View {
+    /// iOS 26: the glass tab bar shrinks while a list scrolls down, as in Music and News.
+    @ViewBuilder func minimizingTabBarOnScroll() -> some View {
+        if #available(iOS 26, *) { self.tabBarMinimizeBehavior(.onScrollDown) } else { self }
     }
 }
 
@@ -201,6 +209,8 @@ struct ChartTab: View {
                 timeframes
                 Divider()
                 ChartGridView(windowID: Store.mainWindowID)
+                    // The scale switches float over the chart's bottom-right corner on glass.
+                    .overlay(alignment: .bottomTrailing) { ScaleControls(compact: true).padding(10) }
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
@@ -243,6 +253,8 @@ struct ChartTab: View {
                 TopQuote(cell: store.cell(sym)).font(.caption)
             }
             Spacer()
+            // The panels and the chart menu share one glass capsule, like a toolbar group.
+            HStack(spacing: 16) {
             if CurveSpec.of(sym) != nil {
                 Button { sheet = .curve } label: { Image(systemName: "chart.line.uptrend.xyaxis") }
             }
@@ -257,14 +269,14 @@ struct ChartTab: View {
                 ChartTypeMenu()
                 Button { sheet = .style } label: { Label("Chart style", systemImage: "paintpalette") }
                 Divider()
-                Toggle("Log scale", isOn: Binding(get: { store.logScale }, set: { store.logScale = $0 }))
-                Toggle("Percent scale", isOn: Binding(get: { store.percentScale }, set: { store.percentScale = $0 }))
                 Toggle("Invert", isOn: Binding(get: { store.inverted }, set: { store.inverted = $0 }))
-                Toggle("Auto scale", isOn: Binding(get: { store.autoScale }, set: { store.autoScale = $0 }))
                 if !store.compareSymbols.isEmpty {
                     Button(role: .destructive) { store.compareSymbols = []; store.compareBars = [:] } label: { Label("Remove compares", systemImage: "xmark") }
                 }
             } label: { Image(systemName: "slider.horizontal.3") }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .glassCapsule(interactive: true)
         }
         .font(.title3)
         .padding(.horizontal, 14).padding(.vertical, 8)
@@ -306,6 +318,8 @@ struct ChartTab: View {
                         Image(systemName: "chevron.down.circle").font(.subheadline).padding(.horizontal, 6).padding(.vertical, 5)
                     }
                 }
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .glassCapsule()
                 .padding(.horizontal, 10).padding(.bottom, 6)
             }
             .onAppear { proxy.scrollTo(store.interval, anchor: .center) }

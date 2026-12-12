@@ -54,7 +54,7 @@ struct FinancialsView: View {
                     Image(systemName: "chart.bar.doc.horizontal").font(.system(size: 30)).foregroundStyle(.secondary)
                     Text("No financials available for \(SymbolMap.display(symbol))").font(.headline)
                     Text(error).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    Button("Close") { dismiss() }.padding(.top, 6)
+                    Button("Close") { dismiss() }.glassProminentButton().padding(.top, 6)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {

@@ -32,7 +32,9 @@ struct ChartizerApp: App {
                 }
         }
         defaultValue: { Store.mainWindowID }
-        .windowStyle(.hiddenTitleBar)
+        // A unified glass toolbar, level with the window buttons, as in Mail and Finder (no title text: the tab bar
+        // and the Window menu show "NVDA · D").
+        .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
             CommandGroup(replacing: .newItem) { NewWindowButton(store: store) }
             CommandGroup(after: .toolbar) {
@@ -49,55 +51,58 @@ struct ChartizerApp: App {
 }
 
 struct ContentView: View {
+    static let panelGap: CGFloat = 16, panelRadius: CGFloat = 18
     @Environment(Store.self) private var store
     @Environment(\.openWindow) private var openWindow
     let windowID: UUID
     @StateVar private var keyMonitor: Any?
-    private var isTabbed: Bool { store.chartWindows.first { $0.id == windowID }?.tabGroup != nil }
-    /// With tabs the tab bar sits under the window-button row; the charts start below it.
-    private var tabInset: CGFloat {
-        isTabbed ? max((store.windowTopInset[windowID] ?? 56) - DetailView.barHeight(tabbed: true), 0) : 0
-    }
 
     var body: some View {
         @Bindable var store = store
-        HStack(spacing: 0) {
-            // The tool rail starts below the top bar, so no line runs through the window buttons.
-            VStack(spacing: 0) {
-                Color.clear.frame(height: DetailView.barHeight(tabbed: isTabbed) + tabInset)
-                Divider()
-                ToolRail()
-            }
-            .frame(width: 44).zIndex(2)
-            VStack(spacing: 0) {
-                Color.clear.frame(height: DetailView.barHeight(tabbed: isTabbed) + tabInset)
-                Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1)
-            }
-            .frame(width: 1)
-            GeometryReader { geo in
-                // First run: the watchlist gets ~24% of the window; after that, wherever the divider was left.
-                let total = geo.size.width
-                let maxW = max(210, min(700, total - 500))
-                let w = min(maxW, max(210, CGFloat(ProcessInfo.processInfo.environment["CHARTIZER_WL_WIDTH"].flatMap(Double.init)
-                                                   ?? Double(store.savedWatchlistWidth ?? total * Defaults.watchlistFraction))))
-                HStack(spacing: 0) {
-                    DetailView(windowID: windowID, tabInset: tabInset).frame(maxWidth: .infinity)
-                    if store.chartWindows.first(where: { $0.id == windowID })?.showWatchlist ?? true {
-                        SplitHandle { dx in store.setWatchlistWidth(min(maxW, max(210, w - dx))) }
-                        // With tabs, the watchlist starts below the tab bar (its header keeps the window-button row's height).
-                        VStack(spacing: 0) {
-                            if tabInset > 0 { Color.clear.frame(height: DetailView.barHeight(tabbed: true) + tabInset) }
-                            WatchlistView()
-                        }
-                        .frame(width: w)
+        // The watchlist floats on the right as an inset glass panel, like the sidebars of the system apps. The chart
+        // keeps its full plot to the panel's left (the panel's room is a safe-area inset) and is mirrored, blurred,
+        // underneath the glass (backgroundExtensionEffect). Drag the panel's left edge to resize it.
+        let showWatchlist = store.chartWindows.first { $0.id == windowID }?.showWatchlist ?? true
+        GeometryReader { geo in
+            let total = geo.size.width
+            let maxW = max(210, min(700, total - 500))
+            let w = min(maxW, max(210, CGFloat(ProcessInfo.processInfo.environment["CHARTIZER_WL_WIDTH"].flatMap(Double.init)
+                                               ?? Double(store.savedWatchlistWidth ?? total * Defaults.watchlistFraction))))
+            DetailView(windowID: windowID)
+                .safeAreaInset(edge: .trailing, spacing: 0) {
+                    if showWatchlist { Color.clear.frame(width: w + Self.panelGap) }
+                }
+                .overlay(alignment: .trailing) {
+                    if showWatchlist {
+                        WatchlistView()
+                            .frame(width: w)
+                            .clipShape(RoundedRectangle(cornerRadius: Self.panelRadius, style: .continuous))
+                            .glassPanel(cornerRadius: Self.panelRadius)
+                            .overlay(alignment: .leading) {
+                                SplitHandle { dx in store.setWatchlistWidth(min(maxW, max(210, w - dx))) }
+                                    .frame(width: 8).offset(x: -4)
+                            }
+                            .padding(.vertical, Self.panelGap / 2).padding(.trailing, Self.panelGap / 2)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
+        }
+        .animation(.spring(duration: 0.3), value: showWatchlist)
+        // Symbol search floats over the window on glass, like Spotlight; a click outside or Esc closes it.
+        .overlay {
+            if store.showSearch {
+                ZStack(alignment: .top) {
+                    Color.black.opacity(0.06).contentShape(Rectangle())
+                        .onTapGesture { store.showSearch = false }
+                    SearchPanel()
+                        .glassPanel(cornerRadius: 22)
+                        .shadow(color: .black.opacity(0.18), radius: 24, y: 10)
+                        .padding(.top, 70)
+                }
+                .transition(.opacity)
             }
         }
-        // The title bar is hidden: the top bar sits level with the window buttons, as in Mail. With tabs, the
-        // tab bar takes that row's place and the bar sits below it.
-        .ignoresSafeArea(.container, edges: .top)
-        .sheet(isPresented: $store.showSearch) { SearchPanel().environment(store).dismissOnOutsideClick() }
+        .animation(.easeOut(duration: 0.12), value: store.showSearch)
         .onAppear(perform: installTypeToSearch)
         .background(WindowTracker(windowID: windowID, store: store))
         .onAppear {
@@ -137,7 +142,7 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Left drawing toolbar (the default favorites, plus extras)
+// MARK: - Drawing tools: a slim glass capsule floating over the chart's left edge
 
 struct ToolRail: View {
     @Environment(Store.self) private var store
@@ -145,9 +150,9 @@ struct ToolRail: View {
 
     var body: some View {
         @Bindable var store = store
-        VStack(spacing: 6) {
+        VStack(spacing: 4) {
             toolButton(nil, icon: "cursorarrow", help: "Cursor")
-            Divider().frame(width: 24)
+            Divider().frame(width: 20)
             ForEach(DrawingTool.favorites) { t in toolButton(t, icon: t.icon, help: t.rawValue) }
             Menu {
                 ForEach(DrawingTool.allCases.filter { !DrawingTool.favorites.contains($0) }) { t in
@@ -155,7 +160,7 @@ struct ToolRail: View {
                 }
             } label: { Image(systemName: "ellipsis") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 28).help("More drawing tools")
-            Divider().frame(width: 24)
+            Divider().frame(width: 20)
             Button { store.locked.toggle() } label: {
                 Image(systemName: store.locked ? "lock.fill" : "lock.open").frame(width: 28, height: 28)
             }
@@ -166,17 +171,15 @@ struct ToolRail: View {
                 if let s = store.selectedSymbol { store.drawings[s] = [] }
             } label: { Image(systemName: "trash").frame(width: 28, height: 28) }
                 .buttonStyle(.borderless).help("Remove all drawings on this symbol")
-            Spacer()
         }
-        .padding(.top, 8).padding(.bottom, 8)
-        .frame(width: 44)
+        .padding(.vertical, 10).padding(.horizontal, 4)
+        .glassCapsule()
     }
 
     private func toolButton(_ t: DrawingTool?, icon: String, help: String) -> some View {
         Button { store.activeTool = t } label: {
             Image(systemName: icon).frame(width: 28, height: 28)
-                .background(store.activeTool == t ? Color.accentColor.opacity(0.18) : .clear,
-                            in: RoundedRectangle(cornerRadius: 6))
+                .background(store.activeTool == t ? Color.accentColor.opacity(0.22) : .clear, in: Circle())
         }
         .buttonStyle(.borderless)
         .help(help)
@@ -184,8 +187,8 @@ struct ToolRail: View {
         .overlay(alignment: .leading) {
             if hoveredTool == help {
                 Text(help).font(.caption).padding(.horizontal, 6).padding(.vertical, 3)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5))
-                    .fixedSize().offset(x: 34).allowsHitTesting(false)
+                    .glassCapsule()
+                    .fixedSize().offset(x: 40).allowsHitTesting(false)
             }
         }
         .zIndex(hoveredTool == help ? 1 : 0)
@@ -196,6 +199,7 @@ struct ToolRail: View {
 
 struct WatchlistView: View {
     @Environment(Store.self) private var store
+    @Environment(\.colorScheme) private var scheme
     @StateVar private var sectionEdit: SectionEdit?
     @StateVar private var dragList: UUID?
     @StateVar private var dragX: CGFloat = 0
@@ -267,8 +271,8 @@ struct WatchlistView: View {
                             let dragging = dragList == w.id
                             Text(w.name).font(.system(size: 12, weight: on ? .semibold : .regular)).lineLimit(1)
                                 .padding(.horizontal, 10).padding(.vertical, 4)
-                                .background(Capsule().fill(on ? Color.primary : Color.secondary.opacity(0.12)))
-                                .foregroundStyle(on ? Color(nsColor: .windowBackgroundColor) : Color.primary)
+                                .background(Capsule().fill(on ? Color(white: scheme == .dark ? 0.95 : 0.12) : Color.secondary.opacity(0.12)))
+                                .foregroundStyle(on ? Color(white: scheme == .dark ? 0.1 : 1) : Color.primary)
                                 .contentShape(Capsule())
                                 .background(GeometryReader { g in
                                     Color.clear.preference(key: TabFramesKey.self, value: [w.id: g.frame(in: .named("liststrip"))])
@@ -368,6 +372,7 @@ struct WatchlistView: View {
                 }
             }
             .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .contextMenu {
                 // Right-click on empty space in the list (rows have their own menu).
                 Button("Add symbol…") { store.searchForCompare = false; store.searchText = ""; store.showSearch = true }
@@ -538,7 +543,7 @@ struct SectionHeader: View {
 
 struct SearchPanel: View {
     @Environment(Store.self) private var store
-    @Environment(\.dismiss) private var dismiss
+    private func dismiss() { store.showSearch = false }
     @StateVar private var hits: [SearchHit] = []
     @StateVar private var pick = 0
     @FocusState private var focused: Bool
@@ -585,16 +590,17 @@ struct SearchPanel: View {
                 .onTapGesture { choose(h.symbol) }
             }
             .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .frame(height: 300)
             HStack {
                 Text("Return: open · ⌘K: search · ⇧⌘K: compare").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 AddToWatchlistMenu(symbol: { currentChoice }, onDone: { dismiss() }).environment(store)
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).glassButton()
             }
         }
-        .padding(16)
-        .frame(width: 620)
+        .padding(18)
+        .frame(width: 640)
         .onAppear {
             focused = true
             // Typed-to-open: the first letter is already in the field. Put the caret after it instead of selecting
@@ -643,7 +649,6 @@ struct SearchPanel: View {
 struct DetailView: View {
     @Environment(Store.self) private var store
     let windowID: UUID
-    var tabInset: CGFloat = 0
     @StateVar private var showIndicators = false
     @StateVar private var showMAEditor = false
     @StateVar private var showFinancials = false
@@ -651,26 +656,34 @@ struct DetailView: View {
     @StateVar private var showOptions = false
     @StateVar private var showTimeframes = false
     @StateVar private var barWidth: CGFloat = 1400
+    @StateVar private var chartWidth: CGFloat = 1000
     @StateVar private var fit = 0
     @StateVar private var levelWidths: [Int: CGFloat] = [:]
     @StateVar private var quoteWidths: [Int: CGFloat] = [:]
     @StateVar private var quoteDetail = 0
 
     var body: some View {
-        @Bindable var store = store
-        VStack(spacing: 0) {
-            // A narrow window (grids, or the watchlist open) shows icons instead of labels, then drops the quote.
-            topBar
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
-            Color.clear.frame(height: tabInset)
-            Divider()
-            ChartGridView(windowID: windowID)
-            Divider()
-            bottomBar
-        }
-        // "NVDA · D": the window's (or tab's) active chart; shown in the tab bar and the Window menu.
-        .navigationTitle(windowTitle)
+        attachPanels(chart)
+    }
+
+    private var chart: some View {
+        ChartGridView(windowID: windowID)
+            .extendsUnderSidebar()
+            // The drawing tools float over the chart's left edge; the scale buttons over its bottom-right corner.
+            .overlay(alignment: .leading) { ToolRail().padding(.leading, 10).padding(.vertical, 10) }
+            .overlay(alignment: .bottom) { floatingControls }
+            .overlay(alignment: .topLeading) { measuringCopies }
+            // The toolbar spans the whole window, the watchlist column included.
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chartWidth = $0 }
+            .onChange(of: chartWidth) { updateBarWidth() }
+            .onChange(of: store.savedWatchlistWidth) { updateBarWidth() }
+            .onChange(of: showsWatchlist) { updateBarWidth() }
+            .onChange(of: barWidth) { refit() }
+            .onChange(of: levelWidths) { refit() }
+            .onChange(of: quoteWidths) { refit() }
+            .toolbar { toolbarContent }
+            // "NVDA · D": the window's (or tab's) active chart; shown in the tab bar and the Window menu.
+            .navigationTitle(windowTitle)
     }
 
     private var windowTitle: String {
@@ -682,47 +695,64 @@ struct DetailView: View {
         return Bundle.main.bundleIdentifier == "local.chartizer" ? t : t + " (test copy)"
     }
 
-    // MARK: Top bar
+    // MARK: Toolbar
     //
-    // One row, level with the window buttons (the title bar is hidden), in glass groups like the system apps:
-    // symbol | timeframes | chart type, layout, grid, watchlist, indicators | panels; the quote and reload are pinned
-    // right. When it gets narrow it gives up room in this order (`fit` levels, picked by a hidden ViewThatFits):
-    // 1 tighter groups, 2 panel labels become icons, 3 the layout name becomes its icon, 4 grid and watchlist go in
-    // a » menu, 5 (last resort) the starred timeframes fold into the ▾ menu.
+    // A native unified toolbar, so the groups get the system's Liquid Glass (refraction, the scroll-edge blur, Reduce
+    // Transparency and Increase Contrast handled by the system): symbol | timeframes | chart type, layout, grid,
+    // watchlist, indicators | panels, then the quote and reload on the right. When it gets narrow it gives up room in
+    // this order (`fit` levels): 1 tighter groups, 2 panel labels become icons, 3 the layout name becomes its icon,
+    // 4 grid and watchlist go in a » menu, 5 (last resort) the starred timeframes fold into the ▾ menu. The quote
+    // shortens before level 5. Anything that still doesn't fit goes in the toolbar's own » overflow.
 
-    private var topBar: some View {
-        HStack(spacing: 6) {
-            ZStack(alignment: .leading) {
-                // Each level's natural width, and the quote's, measured off screen (nothing in these copies is live).
-                ForEach(0..<6, id: \.self) { l in
-                    barGroups(l, live: false).fixedSize()
-                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { levelWidths[l] = $0 }
-                        .hidden().allowsHitTesting(false).accessibilityHidden(true)
-                }
-                if let s = store.selectedSymbol {
-                    ForEach(0..<3, id: \.self) { d in
-                        TopQuote(cell: store.cell(s), detail: d).fixedSize()
-                            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { quoteWidths[d] = $0 }
-                            .hidden().allowsHitTesting(false).accessibilityHidden(true)
-                    }
-                }
-                barGroups(fit, live: true).fixedSize()
-            }
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            .clipped()
-            .onChange(of: barWidth) { refit() }
-            .onChange(of: levelWidths) { refit() }
-            .onChange(of: quoteWidths) { refit() }
-            HStack(spacing: 6) {
-                if let s = store.selectedSymbol { TopQuote(cell: store.cell(s), detail: quoteDetail) }
-                Button { Task { await store.reloadAll() } } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.borderless).help("Reload")
-            }
-            .fixedSize()
+    @ToolbarContentBuilder private var toolbarContent: some ToolbarContent {
+        // The left side is one toolbar item holding its own glass groups (the system would draw the items of one
+        // placement as a single capsule).
+        if #available(macOS 26, *) {
+            ToolbarItem(placement: .navigation) { leftGroups }.sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .navigation) { leftGroups }
         }
-        // Room for the window buttons on the left (the bar starts after the tool rail, which is narrower).
-        .padding(.leading, 30).padding(.trailing, 10)
-        .frame(height: Self.barHeight(tabbed: tabInset > 0))
+        ToolbarItem(placement: .primaryAction) {
+            if let s = store.selectedSymbol { TopQuote(cell: store.cell(s), detail: quoteDetail).padding(.horizontal, 4) }
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Button { Task { await store.reloadAll() } } label: { Image(systemName: "arrow.clockwise") }
+                .help(store.lastUpdate.map { "Reload · updated \($0.formatted(date: .omitted, time: .standard))" } ?? "Reload")
+        }
+    }
+
+    private var leftGroups: some View {
+        GlassGroup(spacing: 8) {
+            HStack(spacing: 8) {
+                symbolGroup(fit).padding(.horizontal, 10).padding(.vertical, 5).glassCapsule()
+                timeframeGroup(fit, live: true).padding(.horizontal, 6).padding(.vertical, 3).glassCapsule()
+                toolsGroup(fit, live: true).padding(.horizontal, 8).padding(.vertical, 5).glassCapsule()
+                panelsGroup(fit, live: true).padding(.horizontal, 8).padding(.vertical, 5).glassCapsule()
+                if !store.compareSymbols.isEmpty { compareChips.padding(.horizontal, 8).padding(.vertical, 5).glassCapsule() }
+            }
+        }
+    }
+
+    /// Each level's natural width, and the quote's, measured off screen (nothing in these copies is live).
+    private var measuringCopies: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(0..<6, id: \.self) { l in
+                barGroups(l).fixedSize()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { levelWidths[l] = $0 }
+            }
+            if let s = store.selectedSymbol {
+                ForEach(0..<3, id: \.self) { d in
+                    TopQuote(cell: store.cell(s), detail: d).fixedSize()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { quoteWidths[d] = $0 }
+                }
+            }
+        }
+        .frame(width: 0, height: 0, alignment: .topLeading)
+        .hidden().allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private func attachPanels<V: View>(_ v: V) -> some View {
+        v
         .sheet(isPresented: $showFinancials) {
             if let s = store.selectedSymbol { FinancialsView(symbol: s).dismissOnOutsideClick() }
         }
@@ -750,10 +780,16 @@ struct DetailView: View {
         }
     }
 
+    private var showsWatchlist: Bool { store.chartWindows.first { $0.id == windowID }?.showWatchlist ?? true }
+    private func updateBarWidth() {
+        barWidth = chartWidth + (showsWatchlist ? (store.savedWatchlistWidth ?? 340) : 0)
+    }
+
     /// Picks the roomiest arrangement that fits: the bar's levels first, then a shorter quote, and the starred
     /// timeframes fold away only after that.
     private func refit() {
-        let avail = barWidth - 30 - 10 - 6 - 6 - 22   // paddings, gaps and the reload button
+        // The window buttons, the padding and gaps of the glass groups, the quote's capsule and reload.
+        let avail = barWidth - 84 - 5 * 28 - 70
         let order = [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (4, 1), (4, 2), (5, 1), (5, 2)]
         let pick = order.first { l, d in
             (levelWidths[l] ?? .infinity) + (store.selectedSymbol == nil ? 0 : (quoteWidths[d] ?? 0)) <= avail
@@ -762,31 +798,37 @@ struct DetailView: View {
         if pick.1 != quoteDetail { quoteDetail = pick.1 }
     }
 
-    /// Height of the top bar; the tool rail starts below it.
-    /// With tabs it shares the window-button row's height, so the tab bar fits right under it.
-    static func barHeight(tabbed: Bool) -> CGFloat { tabbed ? 28 : 38 }
-
     @ViewBuilder private func barLabel(_ title: String, _ icon: String, _ level: Int) -> some View {
         if level >= 2 { Image(systemName: icon) } else { Label(title, systemImage: icon) }
     }
 
-    @ViewBuilder private func barGroups(_ level: Int, live: Bool) -> some View {
-        let pad: CGFloat = level >= 1 ? 7 : 10, gap: CGFloat = level >= 1 ? 8 : 11
-        HStack(spacing: level >= 1 ? 5 : 7) {
-            symbolGroup(level).padding(.horizontal, pad).padding(.vertical, 4).glassCapsule()
-            timeframeGroup(level, live: live).padding(.horizontal, pad - 3).padding(.vertical, 2).glassCapsule()
-            HStack(spacing: gap) {
-                ChartTypeMenu()
-                LayoutMenu(compact: level >= 3)
-                if level < 4 {
-                    GridMenuButton(windowID: windowID)
-                    watchlistToggle
-                }
-                indicatorsButton(level, live: live)
-                if level >= 4 { overflowMenu }
+    /// The groups side by side, for measuring.
+    private func barGroups(_ level: Int) -> some View {
+        HStack(spacing: 0) {
+            symbolGroup(level)
+            timeframeGroup(level, live: false)
+            toolsGroup(level, live: false)
+            panelsGroup(level, live: false)
+            compareChips
+        }
+    }
+
+    private func toolsGroup(_ level: Int, live: Bool) -> some View {
+        HStack(spacing: level >= 1 ? 8 : 11) {
+            ChartTypeMenu()
+            LayoutMenu(compact: level >= 3)
+            if level < 4 {
+                GridMenuButton(windowID: windowID)
+                watchlistToggle
             }
-            .padding(.horizontal, pad).padding(.vertical, 4).glassCapsule()
-            HStack(spacing: gap) {
+            indicatorsButton(level, live: live)
+            if level >= 4 { overflowMenu }
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private func panelsGroup(_ level: Int, live: Bool) -> some View {
+        HStack(spacing: level >= 1 ? 8 : 11) {
                 Button { showFinancials = true } label: { barLabel("Financials", "chart.bar.doc.horizontal", level) }
                     .buttonStyle(.borderless).fixedSize()
                     .keyboardShortcut(live ? KeyboardShortcut("e", modifiers: [.command]) : nil)
@@ -802,20 +844,25 @@ struct DetailView: View {
                         .buttonStyle(.borderless).fixedSize()
                         .help("Futures curve: every contract month, vs 1W / 1M / 3M / 1Y ago")
                 }
-            }
-            .padding(.horizontal, pad).padding(.vertical, 4).glassCapsule()
-            if !store.compareSymbols.isEmpty {
+        }
+        .padding(.horizontal, 4)
+    }
+
+    @ViewBuilder private var compareChips: some View {
+        if !store.compareSymbols.isEmpty {
+            HStack(spacing: 8) {
                 ForEach(store.compareSymbols, id: \.self) { s in
                     HStack(spacing: 3) {
                         Text(SymbolMap.display(s)).font(.caption)
                         Button { store.compareSymbols.removeAll { $0 == s } } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.borderless).font(.caption)
                     }
-                    .padding(.horizontal, 7).padding(.vertical, 3).glassCapsule()
                 }
             }
+            .padding(.horizontal, 4)
         }
     }
+
 
     private func symbolGroup(_ level: Int) -> some View {
         HStack(spacing: 6) {
@@ -894,33 +941,28 @@ struct DetailView: View {
             .help("More: charts in this window, watchlist")
     }
 
-    /// Bottom-right scale buttons, "%  log  auto".
-    private var bottomBar: some View {
-        @Bindable var store = store
-        return HStack(spacing: 12) {
-            if let t = store.lastUpdate {
-                Text("Updated \(t.formatted(date: .omitted, time: .standard))").font(.caption).foregroundStyle(.secondary)
+    /// Floating over the chart's bottom edge: the data source or an error on the left; the scale buttons
+    /// (% log invert ETH auto) on the right as glass capsules that blend into each other.
+    private var floatingControls: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            let crypto = store.selectedSymbol.flatMap { CryptoDirectory.shared.resolve($0) }
+            if crypto != nil || (store.error != nil && !store.bars.isEmpty) {
+                HStack(spacing: 6) {
+                    if let p = crypto {
+                        Text("\(p.label), live").foregroundStyle(.secondary)
+                            .help("Crypto prices come from the first exchange that lists the pair: Coinbase, Kraken, Binance, then OKX (USD markets before USDT). Prefix a symbol, e.g. KRAKEN:BTCUSD, to choose.")
+                    }
+                    if let e = store.error, !store.bars.isEmpty { Text(e).foregroundStyle(.red).lineLimit(1) }
+                }
+                .font(.caption).padding(.horizontal, 10).padding(.vertical, 4).glassCapsule()
             }
-            if let s = store.selectedSymbol, let p = CryptoDirectory.shared.resolve(s) {
-                Text("· \(p.label), live").font(.caption).foregroundStyle(.secondary)
-                    .help("Crypto prices come from the first exchange that lists the pair: Coinbase, Kraken, Binance, then OKX (USD markets before USDT). Prefix a symbol, e.g. KRAKEN:BTCUSD, to choose.")
-            }
-            if let e = store.error, !store.bars.isEmpty {
-                Text(e).font(.caption).foregroundStyle(.red).lineLimit(1)
-            }
-            Spacer()
-            Toggle("%", isOn: $store.percentScale).help("Percentage price scale (great for comparing)")
-            Toggle("log", isOn: $store.logScale).help("Logarithmic price scale")
-            Toggle("invert", isOn: $store.inverted).help("Invert the chart")
-            Toggle("ETH", isOn: $store.extendedHours).help("Extended trading hours: pre-market and after-hours on intraday stock charts")
-            Toggle("auto", isOn: $store.autoScale)
-                .help("Auto-fit the price scale to the visible bars. Dragging the chart up/down or the price axis turns it off.")
+            Spacer(minLength: 0)
+            ScaleControls()
         }
-        .toggleStyle(.button)
-        .controlSize(.small)
-        .padding(.horizontal, 10).padding(.vertical, 4)
+        .padding(.leading, 60).padding(.trailing, 10).padding(.bottom, 8)
     }
 }
+
 
 struct IndicatorEditor: View {
     @Environment(Store.self) private var store
@@ -969,7 +1011,7 @@ struct SettingsView: View {
             }
             SecureField("Tradier API token", text: $token)
                 .onSubmit { store.tradierToken = token }
-            Button("Save token") { store.tradierToken = token }
+            Button("Save token") { store.tradierToken = token }.glassProminentButton()
             Toggle("Flash price changes", isOn: $flashTicks)
                 .help("Briefly flash prices green or red when they tick up or down")
                 .onChange(of: flashTicks) { _, v in LocalPrefs.shared.set(v, forKey: "flashTicks") }
@@ -1097,20 +1139,6 @@ struct WindowFrameSaver: NSViewRepresentable {
 }
 
 
-/// Draggable divider between the chart and the watchlist.
-struct SplitHandle: View {
-    let onDrag: (CGFloat) -> Void
-    @StateVar private var last: CGFloat = 0
-    var body: some View {
-        Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1)
-            .padding(.horizontal, 3).contentShape(Rectangle())
-            .onHover { if $0 { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
-            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                .onChanged { g in onDrag(g.translation.width - last); last = g.translation.width }
-                .onEnded { _ in last = 0 })
-            .padding(.horizontal, -3)
-    }
-}
 
 /// Quit always works (Dock, ⌘Q, the app menu, an AppleEvent): AppKit refuses to terminate while a sheet is attached
 /// ("User canceled"), so open sheets, popovers and modal sessions are closed first. State is saved on the
@@ -1165,3 +1193,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// The draggable left edge of the watchlist panel.
+struct SplitHandle: View {
+    let onDrag: (CGFloat) -> Void
+    @StateVar private var last: CGFloat = 0
+    var body: some View {
+        Color.clear.frame(width: 1)
+            .padding(.horizontal, 3).contentShape(Rectangle())
+            .onHover { if $0 { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { g in onDrag(g.translation.width - last); last = g.translation.width }
+                .onEnded { _ in last = 0 })
+            .padding(.horizontal, -3)
+    }
+}

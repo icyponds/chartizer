@@ -111,8 +111,8 @@ struct SectionNameSheet: View {
                 .onSubmit { save() }
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") { save() }.keyboardShortcut(.defaultAction)
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).glassButton()
+                Button("Save") { save() }.keyboardShortcut(.defaultAction).glassProminentButton()
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }

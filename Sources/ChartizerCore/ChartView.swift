@@ -1438,9 +1438,9 @@ struct ChartView: View {
                     if let onGear { Button(action: onGear) { Image(systemName: "gearshape") }.help("Settings") }
                     if let onRemove { Button(action: onRemove) { Image(systemName: "xmark") }.help("Remove") }
                 }
-                .buttonStyle(.borderless).foregroundStyle(Color(white: 0.3))
-                .padding(.horizontal, 4).padding(.vertical, 1)
-                .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.9)))
+                .buttonStyle(.borderless).foregroundStyle(Color(white: 0.25))
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .glassCapsule(interactive: true)
             }
         }
         .padding(.vertical, 1).padding(.trailing, 4)

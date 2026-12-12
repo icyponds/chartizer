@@ -6,6 +6,11 @@ extended-hours stock data, financials and futures curves, all from free data sou
 
 ## Features
 
+- Liquid Glass design (macOS 26 / iOS 26): a native glass toolbar in groups, the watchlist as a floating glass panel
+  over the chart, drawing tools in a floating glass capsule, glass scale switches, and symbol search as a floating
+  glass panel like Spotlight. The plot, the watchlist text and the options chain stay opaque for readability.
+  Reduce Transparency and Increase Contrast are handled by the system; on macOS 14 and 15 the same pieces use
+  materials.
 - Candles, bars, line, area, baseline and more, black and white by default (`set_chart_style` `monoBars`), 1m to 12M timeframes (starred favorites), log / % / inverted / auto scale
 - Zoom is remembered per chart and timeframe (D and W keep their own), along with the scale mode; double-click
   a chart to go back to the default zoom

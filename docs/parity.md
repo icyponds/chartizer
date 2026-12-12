@@ -43,4 +43,9 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | AI control (MCP server) | Mac-only | An iPhone app can't host a local server for other apps |
 | Window tabs (⌘T), several windows | Mac-only | iPad multi-window later |
 | Menu bar commands, keyboard shortcuts | Mac-only | Touch equivalents in menus |
-| Liquid Glass toolbar (unified with the title bar) | ✓ | iOS 26 tab bar and sheets are glass by default |
+| Liquid Glass toolbar (native, separate glass groups) | ✓ | Glass tab bar (shrinks while scrolling), glass header group and timeframe capsule |
+| Watchlist as a floating glass panel over the mirrored chart | ✓ | Watchlists tab (full screen on a phone) |
+| Drawing tools as a floating glass capsule | – | Mac-only: no drawing on the phone yet |
+| Scale switches (% log ETH auto) as floating glass capsules | ✓ | Same shared control (ScaleControls); invert stays in the ⋯ menu |
+| Symbol search as a floating glass panel (like Spotlight) | ✓ | Search tab |
+| Glass buttons (Done, Save, Close; option legs) | ✓ | Same shared views |

@@ -137,23 +137,56 @@ extension View {
 // MARK: - Liquid Glass (macOS 26 / iOS 26 and later; a material before)
 
 extension View {
-    /// A group of controls on a glass capsule, like the toolbars of the system apps.
-    @ViewBuilder func glassCapsule() -> some View {
+    /// A group of controls on a glass capsule, like the toolbars of the system apps. `interactive` controls
+    /// (floating buttons) react to the pointer and touches the way system glass buttons do.
+    @ViewBuilder func glassCapsule(interactive: Bool = false, tint: Color? = nil) -> some View {
         if #available(macOS 26, iOS 26, *) {
-            self.glassEffect(.regular, in: Capsule())
+            self.glassEffect(Glass.regular.interactive(interactive).tint(tint), in: Capsule())
         } else {
             self.background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().fill(tint?.opacity(0.25) ?? .clear))
         }
     }
 
-    /// A glass rounded panel (floating controls, sidebars).
-    @ViewBuilder func glassPanel(cornerRadius: CGFloat = 12) -> some View {
+    /// A glass rounded panel (floating controls, sidebars, search).
+    @ViewBuilder func glassPanel(cornerRadius: CGFloat = 12, interactive: Bool = false) -> some View {
         if #available(macOS 26, iOS 26, *) {
-            self.glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius))
+            self.glassEffect(Glass.regular.interactive(interactive), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         } else {
-            self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
+            self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         }
     }
+
+    /// The system glass button (secondary actions); bordered before macOS 26 / iOS 26.
+    @ViewBuilder func glassButton() -> some View {
+        if #available(macOS 26, iOS 26, *) { self.buttonStyle(.glass) } else { self.buttonStyle(.bordered) }
+    }
+
+    /// The system prominent glass button (Done, Save, the main action of a panel).
+    @ViewBuilder func glassProminentButton() -> some View {
+        if #available(macOS 26, iOS 26, *) { self.buttonStyle(.glassProminent) } else { self.buttonStyle(.borderedProminent) }
+    }
+
+    /// Lets the chart run under a floating glass sidebar, mirrored and blurred, as in the system apps.
+    @ViewBuilder func extendsUnderSidebar() -> some View {
+        if #available(macOS 26, iOS 26, *) { self.backgroundExtensionEffect() } else { self }
+    }
+}
+
+/// Glass shapes close together blend and morph into each other (floating chart controls, the tool capsule).
+struct GlassGroup<Content: View>: View {
+    var spacing: CGFloat = 8
+    @ViewBuilder var content: Content
+    var body: some View {
+        if #available(macOS 26, iOS 26, *) {
+            GlassEffectContainer(spacing: spacing) { content }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
 
     /// The selected item of a row of choices (timeframes, presets): tinted, with an accent outline.
     func selectedOutline(_ on: Bool, cornerRadius: CGFloat = 6) -> some View {
