@@ -362,6 +362,7 @@ struct DetailView: View {
                     else { ContentUnavailableView("Type a symbol to start", systemImage: "chart.xyaxis.line") }
                 } else {
                     ChartView(
+                        symbol: store.barsSymbol ?? "",
                         bars: store.bars, interval: store.interval, averages: store.movingAverages, events: store.events,
                         compares: store.compareSymbols.enumerated().map { k, s in
                             CompareSeries(symbol: s, bars: store.compareBars[s] ?? [], colorHex: compareColors[k % compareColors.count])

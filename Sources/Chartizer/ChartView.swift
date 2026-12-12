@@ -49,6 +49,7 @@ private let fibLevels: [(Double, String)] = [
 
 /// Candlestick chart with moving averages, volume, compare lines and drawings, all drawn in one Canvas.
 struct ChartView: View {
+    var symbol: String = ""
     let bars: [Bar]
     let interval: Interval
     let averages: [MovingAverage]
@@ -77,6 +78,16 @@ struct ChartView: View {
     @StateVar private var pending: [ChartPoint] = []
     @StateVar private var selected: UUID?
     @StateVar private var ref = ChartRef()
+    @StateVar private var fin: Financials?
+    @StateVar private var eventPopover: EventPop?
+    @StateVar private var pointer = false
+
+    struct EventPop: Equatable {
+        let kind: EventDetailView.Kind
+        let date: Date
+        let amount: Double?
+        let anchor: CGPoint
+    }
 
     private let axisWidth: CGFloat = 76
     private let timeAxisHeight: CGFloat = 24
@@ -89,12 +100,27 @@ struct ChartView: View {
             ZStack(alignment: .topLeading) {
                 Canvas(rendersAsynchronously: false) { ctx, _ in draw(ctx, plot: plot) }
                 legend(plot: plot).padding(8)
+                if let p = eventPopover {
+                    Color.clear.frame(width: 16, height: 16)
+                        .position(p.anchor)
+                        .popover(isPresented: Binding(get: { eventPopover != nil }, set: { if !$0 { eventPopover = nil } }),
+                                 arrowEdge: .top) {
+                            EventDetailView(kind: p.kind, date: p.date, symbol: symbol, amount: p.amount)
+                                .onKeyPress(.escape) { eventPopover = nil; return .handled }
+                        }
+                }
             }
             .background(paper)
             .environment(\.colorScheme, .light)
             .contentShape(Rectangle())
             .onContinuousHover { phase in
                 if case .active(let p) = phase { hover = p } else { hover = nil }
+                // Pointing-hand cursor over E / D markers.
+                let over = hover.flatMap { h in frame(plot).flatMap { marker(at: h, $0, plot) } } != nil
+                if over != pointer {
+                    pointer = over
+                    if over { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                }
             }
             .gesture(DragGesture(minimumDistance: 3)
                 .onChanged { g in drag(g, plot: plot) }
@@ -118,7 +144,12 @@ struct ChartView: View {
             }
         }
         .onAppear { recompute(); installScrollMonitor() }
-        .onDisappear { if let m = scrollMonitor { NSEvent.removeMonitor(m); scrollMonitor = nil } }
+        .onDisappear {
+            if let m = scrollMonitor { NSEvent.removeMonitor(m); scrollMonitor = nil }
+            if pointer { NSCursor.pop(); pointer = false }
+        }
+        .task(id: symbol) { await loadFinancials() }
+        .onChange(of: events.count) { _, _ in Task { await loadFinancials() } }
         .onChange(of: bars.count) { _, _ in recompute() }
         .onChange(of: bars.last?.close) { _, _ in recompute() }
         .onChange(of: averages) { _, _ in recompute() }
@@ -224,6 +255,10 @@ struct ChartView: View {
 
     private func tap(at loc: CGPoint, plot: CGRect) {
         guard plot.contains(loc), let f = frame(plot) else { return }
+        if activeTool == nil, let m = marker(at: loc, f, plot) {
+            eventPopover = m
+            return
+        }
         if let tool = activeTool, !options.locked {
             pending.append(chartPoint(loc, f))
             guard pending.count >= tool.clicks else { return }
@@ -534,8 +569,58 @@ struct ChartView: View {
         }
     }
 
+    private static let markerR: CGFloat = 8
+
+    /// Earnings data for marker colors and the upcoming-earnings marker. Only for symbols that have E/D events
+    /// (stocks); FinancialsProvider caches per symbol.
+    private func loadFinancials() async {
+        guard fin == nil, !symbol.isEmpty, !events.isEmpty else { return }
+        fin = try? await FinancialsProvider.shared.load(symbol)
+        // Leave room past the last candle so the next earnings date shows.
+        if let next = fin?.nextEarnings, rightOffset == 0, !bars.isEmpty {
+            let ahead = index(of: next) - Double(bars.count - 1)
+            if ahead > 0, ahead < visibleCount * 0.3 { rightOffset = -(ahead + 3) }
+        }
+    }
+
+    /// Screen positions of every E / D marker (past events stacked above the time axis, plus the next earnings date).
+    private func markerSpots(_ f: Frame, _ plot: CGRect) -> [EventPop] {
+        let r = Self.markerR
+        var out: [EventPop] = []
+        for (i, evs) in eventIdx where i >= f.start && i < f.end {
+            var y = plot.maxY - r - 3
+            for e in evs {
+                out.append(EventPop(kind: e.kind == .dividend ? .dividend : .earnings, date: e.time, amount: e.value,
+                                    anchor: CGPoint(x: f.x(i), y: y)))
+                y -= 2 * r + 2
+            }
+        }
+        if let next = fin?.nextEarnings, let last = bars.last, next > last.time {
+            let x = f.x(index(of: next))
+            if x > plot.minX, x < plot.maxX {
+                out.append(EventPop(kind: .upcoming, date: next, amount: nil, anchor: CGPoint(x: x, y: plot.maxY - r - 3)))
+            }
+        }
+        return out
+    }
+
+    private func marker(at p: CGPoint, _ f: Frame, _ plot: CGRect) -> EventPop? {
+        markerSpots(f, plot).first { hypot($0.anchor.x - p.x, $0.anchor.y - p.y) <= Self.markerR + 2 }
+    }
+
     private func drawEvents(_ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect) {
-        let r: CGFloat = 8
+        let r = Self.markerR
+        if let next = fin?.nextEarnings, let last = bars.last, next > last.time {
+            let x = f.x(index(of: next))
+            if x > plot.minX, x < plot.maxX {
+                let c = CGPoint(x: x, y: plot.maxY - r - 3)
+                let box = CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)
+                let grey = Color(white: 0.45)
+                ctx.fill(Path(ellipseIn: box), with: .color(paper))
+                ctx.stroke(Path(ellipseIn: box), with: .color(grey), style: StrokeStyle(lineWidth: 1.2, dash: [2, 2]))
+                ctx.draw(Text("E").font(.system(size: 9, weight: .bold)).foregroundColor(grey), at: c)
+            }
+        }
         for (i, evs) in eventIdx where i >= f.start && i < f.end {
             var y = plot.maxY - r - 3
             for e in evs {
@@ -544,8 +629,10 @@ struct ChartView: View {
                 let color: Color = switch e.kind {
                     case .dividend: toolBlue
                     case .earnings:
-                        if let a = e.value, let est = e.estimate { a >= est ? Color(hex: "#089981") : Color(hex: "#F23645") }
-                        else { Color(hex: "#089981") }
+                        if let a = e.value ?? fin?.quarter(reportedOn: e.time)?.eps,
+                           let est = e.estimate ?? fin?.quarter(reportedOn: e.time)?.epsEst?.avg {
+                            a >= est ? Color(hex: "#089981") : Color(hex: "#F23645")
+                        } else { Color(hex: "#787B86") }
                 }
                 ctx.fill(Path(ellipseIn: box), with: .color(paper))
                 ctx.stroke(Path(ellipseIn: box), with: .color(color), lineWidth: 1.5)

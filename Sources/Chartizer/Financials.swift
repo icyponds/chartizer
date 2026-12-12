@@ -32,6 +32,11 @@ struct Financials: Sendable {
     var trailingEPS: Double?
     var forwardEPS: Double?
     var nextEarnings: Date?
+    var nextEarningsIsEstimate = false
+    var dividendYield: Double?      // fraction, e.g. 0.0052
+    var dividendRate: Double?       // annual $ per share
+    var exDividendDate: Date?
+    var dividendPayDate: Date?
     var quarterly: [FinPeriod] = []
     var annual: [FinPeriod] = []
 }
@@ -153,7 +158,13 @@ actor FinancialsProvider {
         if let ce = (r["calendarEvents"] as? [String: Any])?["earnings"] as? [String: Any],
            let first = (ce["earningsDate"] as? [Any])?.first, let t = num((first as? [String: Any])?["raw"]) {
             f.nextEarnings = Date(timeIntervalSince1970: t)
+            f.nextEarningsIsEstimate = (ce["isEarningsDateEstimate"] as? Bool) ?? false
         }
+        let cal = r["calendarEvents"]
+        f.exDividendDate = raw(cal, "exDividendDate").map { Date(timeIntervalSince1970: $0) }
+        f.dividendPayDate = raw(cal, "dividendDate").map { Date(timeIntervalSince1970: $0) }
+        f.dividendYield = raw(sd, "dividendYield") ?? raw(sd, "trailingAnnualDividendYield")
+        f.dividendRate = raw(sd, "dividendRate") ?? raw(sd, "trailingAnnualDividendRate")
 
         // Last 4 quarters: adjusted EPS actual vs. consensus.
         for h in ((r["earningsHistory"] as? [String: Any])?["history"] as? [[String: Any]]) ?? [] {
@@ -413,5 +424,139 @@ struct FinancialsView: View {
             .font(.callout)
             .padding(.vertical, 4)
         }
+    }
+}
+
+
+// MARK: - E / D marker popovers
+
+extension Financials {
+    /// The reported quarter an earnings release on `date` belongs to: the latest period ending within ~100 days before it.
+    func quarter(reportedOn date: Date) -> FinPeriod? {
+        quarterly.filter { !$0.isEstimate && $0.end < date && date.timeIntervalSince($0.end) <= 100 * 86400 }
+            .max { $0.end < $1.end }
+    }
+    /// Consensus for the upcoming report: the first estimate period ending within ~100 days before the next date.
+    func upcomingQuarter() -> FinPeriod? {
+        guard let next = nextEarnings else { return quarterly.first { $0.isEstimate } }
+        return quarterly.filter { $0.isEstimate && $0.end < next.addingTimeInterval(86400 * 5) && next.timeIntervalSince($0.end) <= 100 * 86400 }
+            .max { $0.end < $1.end } ?? quarterly.first { $0.isEstimate }
+    }
+}
+
+func quarterLabel(_ end: Date) -> String {
+    var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+    // Fiscal periods can end a few days into the next month (e.g. Sep 28); shift back a week before bucketing.
+    let d = end.addingTimeInterval(-7 * 86400)
+    let c = cal.dateComponents([.year, .month], from: d.addingTimeInterval(14 * 86400))
+    let q = ((c.month ?? 1) - 1) / 3 + 1
+    return "Q\(q) \(c.year ?? 0)"
+}
+
+struct EventDetailView: View {
+    enum Kind { case earnings, upcoming, dividend }
+    let kind: Kind
+    let date: Date
+    let symbol: String
+    var amount: Double?            // dividend per share
+    @StateVar private var fin: Financials?
+    @StateVar private var loading = true
+
+    private let green = Color(hex: "#089981"), red = Color(hex: "#F23645")
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch kind {
+            case .dividend: dividend
+            case .earnings: earnings
+            case .upcoming: upcoming
+            }
+        }
+        .font(.system(size: 12))
+        .padding(12)
+        .frame(width: 270, alignment: .leading)
+        .task {
+            fin = try? await FinancialsProvider.shared.load(symbol)
+            loading = false
+        }
+    }
+
+    private func day(_ d: Date) -> String { d.formatted(date: .abbreviated, time: .omitted) }
+    private func money(_ v: Double?) -> String { v.map { String(format: "%.2f", $0) } ?? "n/a" }
+    private func big(_ v: Double?) -> String { v.map { compact($0) } ?? "n/a" }
+
+    private func row(_ title: String, _ value: String, color: Color = .primary) -> some View {
+        HStack { Text(title).foregroundStyle(.secondary); Spacer(); Text(value).monospacedDigit().foregroundStyle(color) }
+    }
+
+    private func surprise(_ a: Double?, _ e: Double?, money: Bool) -> some View {
+        Group {
+            if let a, let e, e != 0 {
+                let d = a - e, pctv = d / abs(e) * 100
+                row("Surprise", (money ? String(format: "%+.2f", d) : (d >= 0 ? "+" : "−") + compact(abs(d)))
+                    + String(format: " (%+.1f%%)", pctv), color: d >= 0 ? green : red)
+            }
+        }
+    }
+
+    @ViewBuilder private var earnings: some View {
+        let p = fin?.quarter(reportedOn: date)
+        HStack(alignment: .firstTextBaseline) {
+            Text("Earnings").font(.headline)
+            if let p { Text(quarterLabel(p.end)).font(.headline).foregroundStyle(.secondary) }
+        }
+        Text("Reported \(day(date))" + (p.map { " · period ending \(day($0.end))" } ?? "")).font(.caption).foregroundStyle(.secondary)
+        if loading { ProgressView().controlSize(.small) }
+        else if let p {
+            Divider()
+            Text("EPS").font(.subheadline.weight(.semibold))
+            row("Reported", money(p.eps))
+            row("Estimate", money(p.epsEst?.avg))
+            surprise(p.eps, p.epsEst?.avg, money: true)
+            Divider()
+            Text("Revenue").font(.subheadline.weight(.semibold))
+            row("Reported", big(p.revenue))
+            row("Estimate", big(p.revEst?.avg))
+            surprise(p.revenue, p.revEst?.avg, money: false)
+            if p.epsEst == nil || p.revEst == nil {
+                Text("Yahoo only keeps estimates for recent quarters.").font(.caption2).foregroundStyle(.secondary)
+            }
+        } else {
+            Text("No reported figures for this quarter in Yahoo's free data.").foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var upcoming: some View {
+        Text("Next earnings").font(.headline)
+        Text(day(fin?.nextEarnings ?? date) + ((fin?.nextEarningsIsEstimate ?? false) ? " (estimated date)" : ""))
+            .foregroundStyle(.secondary)
+        if loading { ProgressView().controlSize(.small) }
+        else if let p = fin?.upcomingQuarter() {
+            Text(quarterLabel(p.end)).font(.caption).foregroundStyle(.secondary)
+            Divider()
+            Text("EPS estimate").font(.subheadline.weight(.semibold))
+            estimate(p.epsEst, fmt: money)
+            Divider()
+            Text("Revenue estimate").font(.subheadline.weight(.semibold))
+            estimate(p.revEst, fmt: big)
+        }
+    }
+
+    @ViewBuilder private func estimate(_ e: Estimate?, fmt: (Double?) -> String) -> some View {
+        row("Average", fmt(e?.avg))
+        row("Low – high", e?.low != nil || e?.high != nil ? "\(fmt(e?.low)) – \(fmt(e?.high))" : "n/a")
+        row("Analysts", e?.count.map(String.init) ?? "n/a")
+    }
+
+    @ViewBuilder private var dividend: some View {
+        Text("Dividend").font(.headline)
+        Divider()
+        row("Ex-dividend date", day(date))
+        row("Amount per share", amount.map { String(format: "%.4g", $0) } ?? "n/a")
+        if let ex = fin?.exDividendDate, abs(ex.timeIntervalSince(date)) < 4 * 86400, let pay = fin?.dividendPayDate {
+            row("Payment date", day(pay))
+        }
+        if let y = fin?.dividendYield { row("Current yield", String(format: "%.2f%%", y * 100)) }
+        if let r = fin?.dividendRate { row("Annual rate", String(format: "%.2f", r)) }
     }
 }
