@@ -153,7 +153,8 @@ extension Study {
     private var profileInfo: [String: Any] {
         let o = vpOptions
         var d: [String: Any] = ["placement": o.left ? "left" : "right", "split_up_down": o.split, "poc": o.poc,
-                                "value_area_lines": o.valueArea, "extend_poc": o.extendPOC, "outline": o.outline, "labels": o.labels]
+                                "value_area_lines": o.valueArea, "extend_poc": o.extendPOC, "outline": o.outline, "labels": o.labels,
+                                "style": o.drawStyle.rawValue, "outline_width": o.lineWidth]
         if kind == .vpFixed {
             d["extend_value_area"] = o.extendsVA; d["prior_levels"] = o.showsPriorLevels
             d["open_lines"] = o.showsOpenLines; d["stats"] = o.showsStats
@@ -180,7 +181,12 @@ extension Study {
         if let v = a.bool("poc") { o.poc = v }
         if let v = a.bool("value_area_lines") { o.valueArea = v }
         if let v = a.bool("extend_poc") { o.extendPOC = v }
-        if let v = a.bool("outline") { o.outline = v }
+        if let v = a.bool("outline") { o.outline = v; o.style = nil }
+        if let v = a.optString("style") {
+            guard let s = VPStyle(rawValue: v) else { throw ControlError("Unknown style \(v): use filled, outline or both") }
+            o.style = s; o.outline = s != .filled
+        }
+        if let v = a.double("outline_width") { o.outlineWidth = min(max(v, 0.5), 4) }
         if let v = a.bool("labels") { o.labels = v }
         if let v = a.bool("extend_value_area") { o.extendVA = v }
         if let v = a.bool("prior_levels") { o.priorLevels = v }
@@ -197,7 +203,9 @@ let profileParams: [CommandParam] = [
     .opt("split_up_down", .boolean, "Volume profiles: up and down volume in two colors"),
     .opt("poc", .boolean, "Volume profiles: point of control line"), .opt("value_area_lines", .boolean, "Volume profiles: VAH / VAL lines"),
     .opt("extend_poc", .boolean, "Fixed period profiles: extend each POC until price returns to it"),
-    .opt("outline", .boolean, "Volume profiles: outline"), .opt("labels", .boolean, "Volume profiles: price labels"),
+    .opt("outline", .boolean, "Volume profiles: outline"),
+    .opt("style", .string, "Volume profiles: filled rows, outline only (no fill), or outline and fill", choices: VPStyle.allCases.map(\.rawValue)),
+    .opt("outline_width", .number, "Volume profiles: outline width in points (0.5–4)"), .opt("labels", .boolean, "Volume profiles: price labels"),
     .opt("extend_value_area", .boolean, "Fixed period profiles: extend VAH / VAL until price returns to them"),
     .opt("prior_levels", .boolean, "Fixed period profiles: previous period's high and low across each period, labelled on the price axis (pDH / pDL, pWH…)"),
     .opt("open_lines", .boolean, "Fixed period profiles: a dotted line where each period opens"),
@@ -959,7 +967,11 @@ enum AppCommands {
                    params: [.opt("flash_ticks", .boolean, "Flash watchlist/top-bar prices green or red on each tick"),
                             .opt("favorite_timeframes", .array, "Timeframes shown in the top bar", items: .string),
                             .opt("show_futures_names", .boolean, "Name line under futures symbols in the watchlist"),
-                            .opt("drawing_tools_folded", .boolean, "Fold the drawing-tools strip to one button")]) { (s: Store, a: CommandArgs) async throws -> Any in
+                            .opt("drawing_tools_folded", .boolean, "Fold the drawing-tools strip to one button"),
+                            .opt("extended_hours_color", .string, "Pre/post-market and overnight shading color as hex, or 'theme' for the theme's warm gray"),
+                            .opt("extended_hours_opacity", .number, "Extended-hours shading opacity in percent (0–40; overnight is 1.5× this)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            if let v = a.optString("extended_hours_color") { s.extHoursColor = v == "theme" ? "" : v }
+            if let v = a.double("extended_hours_opacity") { s.extHoursOpacity = min(max(v, 0), 40) }
             if let v = a.bool("show_futures_names") { s.showFuturesNames = v }
             if let v = a.bool("drawing_tools_folded") { s.toolRailCollapsed = v }
             if let v = a.bool("flash_ticks") { LocalPrefs.shared.set(v, forKey: "flashTicks") }
@@ -967,7 +979,8 @@ enum AppCommands {
                 s.favoriteIntervals = f.compactMap(parseInterval)
                 LocalPrefs.shared.set(s.favoriteIntervals.map(\.rawValue), forKey: "tf.favorites")
             }
-            return ["flash_ticks": LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks), "favorite_timeframes": s.favoriteIntervals.map(\.rawValue)]
+            return ["flash_ticks": LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks), "favorite_timeframes": s.favoriteIntervals.map(\.rawValue),
+                    "extended_hours_color": s.extHoursColor.isEmpty ? "theme" : s.extHoursColor, "extended_hours_opacity": s.extHoursOpacity]
         })
         c.append(AppCommand(name: "reset_to_defaults", summary: "Reset chart options, indicators, moving averages, timeframe and preferences to the shipped defaults (watchlists, drawings and layouts are kept).") { (s: Store, _: CommandArgs) async throws -> Any in
             s.resetToDefaults(); return "reset"

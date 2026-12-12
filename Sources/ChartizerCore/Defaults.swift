@@ -57,6 +57,10 @@ enum Defaults {
     static let chartTheme = "paper"
     /// The drawing-tools strip shown in full (not folded to one button).
     static let toolRailCollapsed = false
+    /// Pre/post-market and overnight shading: "" = the theme's warm gray, else a hex color; opacity in percent
+    /// (overnight is a little stronger).
+    static let extHoursColor = ""
+    static let extHoursOpacity = 8.0
     /// Watchlist share of the window width until the user drags the divider.
     static let watchlistFraction = 0.24
     static var favoriteIntervals: [Interval] { Interval.defaultFavorites }

@@ -30,6 +30,7 @@ struct AgentSnapshot {
     /// Brokerage data sources: order and the ones switched off.
     var dataSources: ([BrokerID], Set<BrokerID>)? = nil
     var theme: String? = nil
+    var extHours: (String, Double)? = nil
 }
 
 extension Store {
@@ -46,7 +47,8 @@ extension Store {
                                        chainView: (options.columns, options.strikeCount, options.allStrikes),
                                        cryptoFeeds: (LocalPrefs.shared.object(forKey: "crypto.feeds") as? [String: String]) ?? [:],
                                        magnetMode: MagnetState.shared.mode,
-                                       dataSources: (BrokerHub.shared.order, BrokerHub.shared.disabled), theme: chartTheme)
+                                       dataSources: (BrokerHub.shared.order, BrokerHub.shared.disabled), theme: chartTheme,
+                                       extHours: (extHoursColor, extHoursOpacity))
     }
 
     @discardableResult func undoAgentChange() -> Bool {
@@ -126,6 +128,7 @@ extension Store {
             BrokerHub.shared.order = o; BrokerHub.shared.disabled = off
         }
         if let t = s.theme, chartTheme != t { chartTheme = t }
+        if let e = s.extHours, e.0 != extHoursColor || e.1 != extHoursOpacity { extHoursColor = e.0; extHoursOpacity = e.1 }
         if let (c, n, all) = s.chainView {
             if options.columns != c { options.columns = c }
             if options.strikeCount != n { options.strikeCount = n }

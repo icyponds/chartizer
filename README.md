@@ -21,7 +21,8 @@ extended-hours stock data, financials and futures curves, all from free data sou
 - Volume profiles, two indicators: Visible Range (one profile for the bars in view) and Fixed Period (one per
   15m / 1h / 4h / day / week / month / quarter / half / year on any timeframe; by default the next timeframe up, so a
   daily profile spans that day's hourly candles). Up / down split, value area (70 %), POC and VAH / VAL lines, POCs
-  extended until revisited, outline, labels, left or right. Fixed Period extras: value area extended until revisited,
+  extended until revisited, labels, left or right. Style: filled rows, outline only (one stepped outline, no fill,
+  width settable) or outline and fill; opacity 80 % by default. Fixed Period extras: value area extended until revisited,
   the previous period's high / low across each period with pDH / pDL (pWH, pMH…) tags on the price axis, period open
   lines, and each profile's volume and range under it. Built from finer bars than the chart where they load
   (`add_indicator`, `update_indicator` with `period`, `placement`, `prior_levels`, `extend_value_area`, `open_lines`,

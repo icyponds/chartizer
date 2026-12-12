@@ -159,9 +159,14 @@ struct ChartStyleSettings: View {
             LabeledSlider(title: "Bar thickness", value: num(\.thickness), range: 0.1...1)
             LabeledSlider(title: "Area fill", value: num(\.areaOpacity), range: 0...0.6)
             LabeledSlider(title: "Baseline level", value: num(\.baselineLevel), range: 0...1)
+            Divider()
+            ExtendedHoursSettings()
             HStack {
                 Spacer()
-                Button("Reset to defaults") { store.chartStyle = Defaults.chartStyle }
+                Button("Reset to defaults") {
+                    store.chartStyle = Defaults.chartStyle
+                    store.extHoursColor = Defaults.extHoursColor; store.extHoursOpacity = Defaults.extHoursOpacity
+                }
             }
         }
         .padding(14)
@@ -182,6 +187,29 @@ private struct LabeledSlider: View {
             Text(title).frame(width: 100, alignment: .leading)
             Slider(value: $value, in: range)
             Text(String(format: "%.0f%%", value * 100)).monospacedDigit().frame(width: 40, alignment: .trailing)
+        }
+    }
+}
+
+/// Color and opacity of the pre/post-market and overnight shading.
+struct ExtendedHoursSettings: View {
+    @Environment(Store.self) private var store
+    var body: some View {
+        @Bindable var store = store
+        let theme = ThemeState.shared.current
+        HStack {
+            Text("Extended hours")
+            Spacer()
+            ColorPicker("", selection: Binding(get: { Color(hex: store.extHoursColor.isEmpty ? theme.sessionTint : store.extHoursColor) },
+                                               set: { store.extHoursColor = $0.hexString }), supportsOpacity: false).labelsHidden()
+            if !store.extHoursColor.isEmpty {
+                Button("Theme color") { store.extHoursColor = "" }.buttonStyle(.borderless).font(.caption)
+            }
+        }
+        HStack {
+            Text("Opacity")
+            Slider(value: $store.extHoursOpacity, in: 0...40, step: 1)
+            Text("\(Int(store.extHoursOpacity))%").monospacedDigit().frame(width: 36, alignment: .trailing)
         }
     }
 }

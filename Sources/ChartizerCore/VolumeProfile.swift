@@ -36,6 +36,22 @@ struct VPOptions: Codable, Hashable {
     var showsPriorLevels: Bool { priorLevels ?? false }
     var showsOpenLines: Bool { openLines ?? false }
     var showsStats: Bool { stats ?? false }
+
+    /// How the rows are drawn: filled bars, only the histogram's stepped outline, or both. nil: from `outline`
+    /// (settings saved before the style existed).
+    var style: VPStyle?
+    /// Width of the outline, in points.
+    var outlineWidth: Double?
+    var drawStyle: VPStyle { style ?? (outline ? .both : .filled) }
+    var lineWidth: Double { min(max(outlineWidth ?? 1, 0.5), 4) }
+}
+
+enum VPStyle: String, Codable, CaseIterable, Identifiable {
+    case filled, outline, both
+    var id: String { rawValue }
+    var label: String {
+        switch self { case .filled: "Filled"; case .outline: "Outline only"; case .both: "Outline and fill" }
+    }
 }
 
 struct VPRow: Hashable { var up: Double; var down: Double; var total: Double { up + down } }

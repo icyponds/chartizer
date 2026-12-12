@@ -784,8 +784,10 @@ struct ChartView: View {
                 }
             }
             // A faint tint over the theme's background (dark themes were painted with the light theme's solid blue).
-            clip.fill(ext, with: .color(T.dark ? Color(red: 0.45, green: 0.62, blue: 1).opacity(0.09) : Color(red: 0.90, green: 0.93, blue: 0.97)))
-            clip.fill(night, with: .color(T.dark ? Color(red: 0.62, green: 0.5, blue: 1).opacity(0.09) : Color(red: 0.93, green: 0.91, blue: 0.97)))
+            let tint = Color(hex: store.extHoursColor.isEmpty ? T.sessionTint : store.extHoursColor)
+            let a = min(max(store.extHoursOpacity, 0), 100) / 100
+            clip.fill(ext, with: .color(tint.opacity(a)))
+            clip.fill(night, with: .color(tint.opacity(min(1, a * 1.5))))
         }
 
         // Volume (bottom 18% of plot)
@@ -1601,7 +1603,7 @@ struct ChartView: View {
                 ForEach(studies.filter(\.kind.overlay)) { st in studyLegendRow(st, index: i) }
                 if bars.contains(where: { $0.volume > 0 }) {
                     legendRow("volume", hidden: hidden.contains("volume")) {
-                        Text(SymbolMap.yahoo(symbol).hasSuffix("=F") ? "Vol (front-month futures) " : "Vol ").foregroundStyle(.secondary) + Text(compact(b.volume)).foregroundColor(vc)
+                        Text(SymbolMap.yahoo(symbol).hasSuffix("=F") ? "Vol (front-month futures) " : "Vol ").foregroundStyle(.secondary) + Text(b.volume > 0 ? compact(b.volume) : "—").foregroundColor(vc)
                     }
                 }
                 ForEach(Array(compares.enumerated()), id: \.element.symbol) { k, c in
@@ -1868,18 +1870,32 @@ extension ChartView {
                 func seg(_ from: CGFloat, _ l: CGFloat) -> CGRect {
                     CGRect(x: dir > 0 ? start + from : start - from - l, y: y0, width: l, height: h)
                 }
-                ctx.fill(Path(seg(0, upLen)), with: .color(Color(hex: T.profileUp).opacity(a)))
-                if o.split, len - upLen > 0 { ctx.fill(Path(seg(upLen, len - upLen)), with: .color(Color(hex: T.profileDown).opacity(a))) }
-                if k == p.poc, o.poc {
+                if o.drawStyle != .outline {
+                    ctx.fill(Path(seg(0, upLen)), with: .color(Color(hex: T.profileUp).opacity(a)))
+                    if o.split, len - upLen > 0 { ctx.fill(Path(seg(upLen, len - upLen)), with: .color(Color(hex: T.profileDown).opacity(a))) }
+                }
+                if k == p.poc, o.poc, o.drawStyle != .outline {
                     ctx.fill(Path(seg(0, len)), with: .color(Color(hex: T.poc).opacity(a * 0.9)))
                 }
-                outline.append(CGPoint(x: start + dir * len, y: top)); outline.append(CGPoint(x: start + dir * len, y: bot))
             }
-            if o.outline, outline.count > 1 {
+            // The outline steps row by row, from the lowest price up (empty rows at the base line), so it is one
+            // continuous staircase without diagonals.
+            if o.drawStyle != .filled {
+                let base = o.left ? x0 : x1, dir: CGFloat = o.left ? 1 : -1
+                for (k, r) in p.rows.enumerated() {
+                    let top = f.y(p.price(row: Double(k + 1))), bot = f.y(p.price(row: Double(k)))
+                    let x = base + dir * CGFloat(r.total / mx) * W
+                    outline.append(CGPoint(x: x, y: bot)); outline.append(CGPoint(x: x, y: top))
+                }
+            }
+            if o.drawStyle != .filled, outline.count > 1 {
+                // One continuous stepped outline of the histogram. Outline only: in the up color at the
+                // profile's opacity, so it reads like the filled version without the fill.
                 var path = Path(); path.move(to: CGPoint(x: o.left ? x0 : x1, y: outline[0].y))
                 for pt in outline { path.addLine(to: pt) }
                 path.addLine(to: CGPoint(x: o.left ? x0 : x1, y: outline.last!.y))
-                ctx.stroke(path, with: .color(Color(hex: T.profileOutline)), lineWidth: 1)
+                let c = o.drawStyle == .outline ? Color(hex: T.profileUp).opacity(min(1, alpha + 0.2)) : Color(hex: T.profileOutline)
+                ctx.stroke(path, with: .color(c), style: StrokeStyle(lineWidth: o.lineWidth, lineJoin: .miter))
             }
             if o.valueArea {
                 for v in [p.vah, p.val] {

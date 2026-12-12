@@ -42,6 +42,8 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Price axis stretch: drag the axis (chart or indicator pane), double-click to fit; saved per chart | ✓ | Drag or pinch vertically on the axis; double-tap it to fit |
 | Date & price range label: change, bars and elapsed time (days on daily charts; d/h/m intraday) | ✓ | Same label |
 | Menus mark the current choice with a checkmark (chart type, watchlist, layout, grid, crypto feed, timeframe, drawing tool) | ✓ | Same menus, same checkmarks |
+| Volume profile style (filled / outline only / both), outline width, opacity sliders | ✓ | Same indicator settings sheet |
+| Extended-hours shading color and opacity (theme warm gray by default) | ✓ | Chart style sheet |
 | Config sync with the Mac (iCloud Drive), export / import | ✓ | Pick iCloud Drive/Chartizer once in Files |
 | AI control (MCP server) | Mac-only | An iPhone app can't host a local server for other apps |
 | Window tabs (⌘T), several windows | Mac-only | iPad multi-window later |

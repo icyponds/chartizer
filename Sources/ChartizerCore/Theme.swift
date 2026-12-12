@@ -28,6 +28,8 @@ struct ChartTheme: Identifiable, Sendable {
     let name: String
     let dark: Bool
     var monospaced = false
+    /// Extended-hours shading: a quiet warm gray, lighter on dark themes.
+    var sessionTint: String { dark ? "#C9BBA8" : "#8A7A66" }
 
     // Chrome
     let background: String, text: String, axis: String, separator: String, guide: String, tag: String, hover: String

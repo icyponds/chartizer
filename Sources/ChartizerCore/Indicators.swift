@@ -67,8 +67,8 @@ enum StudyKind: String, Codable, CaseIterable, Identifiable {
         case .ichimoku: [("Conversion", 9), ("Base", 26), ("Span B", 52)]
         case .wma, .hma, .vwma, .dema, .tema: [("Length", 20)]
         case .linreg: [("Length", 100), ("Deviations", 2)]
-        case .vpVisible: [("Rows", 24), ("Value area %", 70), ("Width %", 30), ("Opacity %", 55)]
-        case .vpFixed: [("Rows", 24), ("Value area %", 70), ("Width %", 80), ("Opacity %", 45)]
+        case .vpVisible: [("Rows", 24), ("Value area %", 70), ("Width %", 30), ("Opacity %", 80)]
+        case .vpFixed: [("Rows", 24), ("Value area %", 70), ("Width %", 80), ("Opacity %", 80)]
         case .rsi: [("Length", 14)]
         case .macd: [("Fast", 12), ("Slow", 26), ("Signal", 9)]
         case .stoch: [("%K length", 14), ("%K smoothing", 3), ("%D smoothing", 3)]
@@ -586,21 +586,27 @@ struct StudySettings: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(s.kind.rawValue).font(.headline)
                 ForEach(Array(s.kind.params.enumerated()), id: \.offset) { k, p in
-                    HStack {
-                        Text(p.0).frame(width: 100, alignment: .leading)
-                        TextField("", value: Binding(get: { store.studies[i].p(k) }, set: { v in
-                            var st = store.studies[i]
-                            while st.params.count <= k { st.params.append(st.kind.params[st.params.count].1) }
-                            st.params[k] = max(p.1 < 1 ? 0.0001 : 1, v)
-                            store.studies[i] = st
-                        }), format: .number).frame(width: 70)
+                    let value = Binding(get: { store.studies[i].p(k) }, set: { (v: Double) in
+                        var st = store.studies[i]
+                        while st.params.count <= k { st.params.append(st.kind.params[st.params.count].1) }
+                        st.params[k] = max(p.1 < 1 ? 0.0001 : 1, p.0.hasSuffix("%") ? min(v, 100) : v)
+                        store.studies[i] = st
+                    })
+                    SettingRow(p.0) {
+                        // Percentages: a slider with the number beside it.
+                        if p.0.hasSuffix("%") {
+                            Slider(value: Binding(get: { value.wrappedValue }, set: { value.wrappedValue = $0.rounded() }), in: 1...100)
+                                .frame(maxWidth: .infinity)
+                            TextField("", value: value, format: .number).frame(width: 44).multilineTextAlignment(.trailing)
+                        } else {
+                            TextField("", value: value, format: .number).frame(width: 70)
+                        }
                     }
                 }
                 if s.kind == .vpFixed || s.kind == .vpVisible { ProfileSettings(index: i) }
                 if s.kind == .vwap { VWAPSettings(index: i) }
                 if s.kind != .vpFixed && s.kind != .vpVisible {
-                HStack {
-                    Text("Color").frame(width: 100, alignment: .leading)
+                SettingRow("Color") {
                     ColorPicker("", selection: Binding(get: { Color(hex: store.studies[i].colorHex) }, set: { c in
                         store.studies[i].colorHex = c.hexString
                     })).labelsHidden()
@@ -612,8 +618,8 @@ struct StudySettings: View {
                     Button("Remove", role: .destructive) { store.removeStudy(s.id) }
                 }
             }
-            .padding(12)
-            .frame(width: 240)
+            .padding(16)
+            .frame(width: 300)
         }
     }
 }
@@ -684,14 +690,31 @@ struct ProfileSettings: View {
         let st = store.studies[index]
         VStack(alignment: .leading, spacing: 6) {
             if st.kind == .vpFixed {
-                Picker("Period", selection: Binding(get: { st.period ?? "" }, set: { store.studies[index].period = $0.isEmpty ? nil : $0 })) {
-                    Text("Auto (\(VolumeProfile.defaultPeriod(for: store.interval).longName))").tag("")
-                    ForEach(VolumeProfile.periods) { Text($0.longName).tag($0.rawValue) }
+                SettingRow("Period") {
+                    Picker("", selection: Binding(get: { st.period ?? "" }, set: { store.studies[index].period = $0.isEmpty ? nil : $0 })) {
+                        Text("Auto (\(VolumeProfile.defaultPeriod(for: store.interval).longName))").tag("")
+                        ForEach(VolumeProfile.periods) { Text($0.longName).tag($0.rawValue) }
+                    }
+                    .labelsHidden()
                 }
-                .frame(width: 216)
             }
-            Picker("Placement", selection: opt(\.left)) { Text("Right").tag(false); Text("Left").tag(true) }
-                .pickerStyle(.segmented).frame(width: 216)
+            SettingRow("Placement") {
+                Picker("", selection: opt(\.left)) { Text("Left").tag(true); Text("Right").tag(false) }
+                    .pickerStyle(.segmented).labelsHidden()
+            }
+            SettingRow("Style") {
+                Picker("", selection: Binding(get: { st.vpOptions.drawStyle }, set: { v in
+                    var o = store.studies[index].vpOptions; o.style = v; o.outline = v != .filled; store.studies[index].vp = o
+                })) { ForEach(VPStyle.allCases) { Text($0.label).tag($0) } }
+                    .labelsHidden()
+            }
+            if st.vpOptions.drawStyle != .filled {
+                SettingRow("Outline width") {
+                    Stepper(String(format: "%g pt", st.vpOptions.lineWidth), value: Binding(get: { st.vpOptions.lineWidth }, set: { v in
+                        var o = store.studies[index].vpOptions; o.outlineWidth = v; store.studies[index].vp = o
+                    }), in: 0.5...4, step: 0.5)
+                }
+            }
             Toggle("Up / down colors", isOn: opt(\.split))
             Toggle("Point of control", isOn: opt(\.poc))
             Toggle("Value area lines", isOn: opt(\.valueArea))
@@ -702,12 +725,24 @@ struct ProfileSettings: View {
                 Toggle("Period open lines", isOn: flag(\.openLines))
                 Toggle("Volume and range under each", isOn: flag(\.stats))
             }
-            Toggle("Outline", isOn: opt(\.outline))
             Toggle("Price labels", isOn: opt(\.labels))
             Text("Colors follow the chart theme.").font(.caption).foregroundStyle(.secondary)
         }
         #if os(macOS)
         .toggleStyle(.checkbox)
         #endif
+    }
+}
+
+/// One row of an indicator's settings: the name in a fixed-width column, then its control, so every row lines up.
+struct SettingRow<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+    init(_ title: String, @ViewBuilder content: () -> Content) { self.title = title; self.content = content() }
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title).frame(width: 100, alignment: .leading)
+            content
+        }
     }
 }

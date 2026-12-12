@@ -56,6 +56,12 @@ final class Store {
     /// Options chain and strategy builder (Options.swift).
     @ObservationIgnored let options = OptionsState()
     /// Drawing tools folded to a single button (Mac).
+    var extHoursColor = LocalPrefs.shared.string(forKey: "chart.extHoursColor") ?? Defaults.extHoursColor {
+        didSet { LocalPrefs.shared.set(extHoursColor, forKey: "chart.extHoursColor") }
+    }
+    var extHoursOpacity = (LocalPrefs.shared.object(forKey: "chart.extHoursOpacity") as? NSNumber)?.doubleValue ?? Defaults.extHoursOpacity {
+        didSet { LocalPrefs.shared.set(extHoursOpacity, forKey: "chart.extHoursOpacity") }
+    }
     var toolRailCollapsed = LocalPrefs.shared.bool("draw.railCollapsed", default: Defaults.toolRailCollapsed) {
         didSet { LocalPrefs.shared.set(toolRailCollapsed, forKey: "draw.railCollapsed") }
     }
@@ -613,6 +619,7 @@ final class Store {
         movingAverages = Defaults.movingAverages; studies = Defaults.studies; interval = Defaults.interval
         chartStyle = Defaults.chartStyle
         chartTheme = Defaults.chartTheme
+        extHoursColor = Defaults.extHoursColor; extHoursOpacity = Defaults.extHoursOpacity
         zoomBars = [:]
         compareSymbols = []; compareBars = [:]
         if let w = windowIndex(liveWindow) {
