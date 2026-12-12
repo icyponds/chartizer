@@ -133,3 +133,32 @@ extension View {
         #endif
     }
 }
+
+// MARK: - Liquid Glass (macOS 26 / iOS 26 and later; a material before)
+
+extension View {
+    /// A group of controls on a glass capsule, like the toolbars of the system apps.
+    @ViewBuilder func glassCapsule() -> some View {
+        if #available(macOS 26, iOS 26, *) {
+            self.glassEffect(.regular, in: Capsule())
+        } else {
+            self.background(.regularMaterial, in: Capsule())
+        }
+    }
+
+    /// A glass rounded panel (floating controls, sidebars).
+    @ViewBuilder func glassPanel(cornerRadius: CGFloat = 12) -> some View {
+        if #available(macOS 26, iOS 26, *) {
+            self.glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius))
+        } else {
+            self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
+        }
+    }
+
+    /// The selected item of a row of choices (timeframes, presets): tinted, with an accent outline.
+    func selectedOutline(_ on: Bool, cornerRadius: CGFloat = 6) -> some View {
+        self.padding(.horizontal, 6).padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: cornerRadius).fill(on ? Color.accentColor.opacity(0.14) : .clear))
+            .overlay(RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(on ? Color.accentColor : .clear, lineWidth: 1.25))
+    }
+}

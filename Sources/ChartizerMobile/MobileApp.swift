@@ -281,6 +281,7 @@ struct ChartTab: View {
                                 .foregroundStyle(on ? Color.accentColor : .primary)
                                 .padding(.horizontal, 9).padding(.vertical, 5)
                                 .background(Capsule().fill(on ? Color.accentColor.opacity(0.14) : .clear))
+                                .overlay(Capsule().strokeBorder(on ? Color.accentColor : .clear, lineWidth: 1.25))
                         }
                         .buttonStyle(.plain).id(iv)
                     }

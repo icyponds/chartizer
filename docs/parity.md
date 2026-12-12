@@ -14,7 +14,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Watchlist tab strip (several lists side by side) | ◐ | List picker instead of tabs |
 | Chart: candles, bars, line, area, baseline, Heikin-Ashi | ✓ | |
 | Chart style: colors, sizes | ✓ | |
-| Timeframes: all, starred ones as chips | ✓ | |
+| Timeframes: all, starred ones as chips, outlined selection | ✓ | |
 | Saved zoom per chart and timeframe | ✓ | Pinch |
 | Zoom past the history (short histories) | ✓ | |
 | Log, %, invert, auto scale, ETH | ✓ | Chart menu |
@@ -43,3 +43,4 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | AI control (MCP server) | Mac-only | An iPhone app can't host a local server for other apps |
 | Window tabs (⌘T), several windows | Mac-only | iPad multi-window later |
 | Menu bar commands, keyboard shortcuts | Mac-only | Touch equivalents in menus |
+| Liquid Glass toolbar (unified with the title bar) | ✓ | iOS 26 tab bar and sheets are glass by default |
