@@ -79,6 +79,13 @@ struct ChartView: View {
     @StateVar private var selected: UUID?
     @StateVar private var ref = ChartRef()
     @StateVar private var fin: Financials?
+    /// True when most bars have no range (open = high = low = close): the source only publishes closes.
+    private var closeOnly: Bool {
+        let n = min(bars.count, 200)
+        guard n > 0 else { return false }
+        let flat = bars.suffix(n).filter { $0.high == $0.low }.count
+        return Double(flat) / Double(n) > 0.8
+    }
     @StateVar private var eventPopover: EventPop?
     @StateVar private var pointer = false
 
@@ -459,9 +466,13 @@ struct ChartView: View {
             clip.fill(dnV, with: .color(downColor.opacity(0.5)))
         }
 
+        // Close-only series (FRED, spreads of them) draw as a line, instead of flat dashes.
+        if closeOnly {
+            strokeLine(clip, bars.map(\.close), f, color: ink, width: 1.5, base: nil)
+        }
         // Candles: hollow white up, solid black down.
         var upBody = Path(), dnBody = Path(), wicks = Path()
-        for i in f.start..<f.end {
+        for i in f.start..<f.end where !closeOnly {
             let b = bars[i]
             let x = f.x(i)
             let y1 = f.y(b.open), y2 = f.y(b.close)
@@ -811,6 +822,7 @@ struct ChartView: View {
                     Text("L").foregroundStyle(.secondary) + Text(fmt(b.low))
                     Text("C").foregroundStyle(.secondary) + Text(fmt(b.close))
                     Text(String(format: "%+.2f (%+.2f%%)", chg, chgPct)).foregroundColor(chg >= 0 ? upColor : downColor)
+                    if closeOnly { Text("close only").font(.system(size: 10)).foregroundStyle(.secondary) }
                 }
                 if !averages.isEmpty {
                     HStack(spacing: 6) {

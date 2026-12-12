@@ -314,6 +314,22 @@ enum SymbolMap {
         return parts.count == 1 ? fredAlias[String(parts[0])] : nil
     }
 
+    /// CNBC symbol for government bond yields (real OHLC, unlike FRED's daily closes).
+    static let cnbcUS: [String: String] = [
+        "US01MY": "US1M", "US1M": "US1M", "US03MY": "US3M", "US3M": "US3M", "US06MY": "US6M", "US6M": "US6M",
+        "US01Y": "US1Y", "US1Y": "US1Y", "US02Y": "US2Y", "US2Y": "US2Y", "US05Y": "US5Y", "US5Y": "US5Y",
+        "US07Y": "US7Y", "US7Y": "US7Y", "US10Y": "US10Y", "TNX": "US10Y", "US20Y": "US20Y", "US30Y": "US30Y",
+    ]
+    static func cnbcSymbol(_ raw: String) -> String? {
+        let parts = raw.uppercased().split(separator: ":")
+        let exch = parts.count > 1 ? String(parts[0]) : ""
+        guard ["", "TVC", "CNBC", "BONDS"].contains(exch), let sym = parts.last.map(String.init) else { return nil }
+        if let s = cnbcUS[sym] { return s }
+        let foreign = ["DE", "GB", "JP", "FR", "IT", "CA", "AU", "CN"]
+        if sym.count == 5, sym.hasSuffix("10Y"), foreign.contains(String(sym.prefix(2))) { return "\(sym)-\(sym.prefix(2))" }
+        return nil
+    }
+
     /// Deribit volatility index currency for DVOL symbols.
     static func dvolCurrency(_ raw: String) -> String? {
         let u = raw.uppercased()
@@ -325,7 +341,7 @@ enum SymbolMap {
     /// Symbols with no free data source yet (computed crypto market caps, China 10Y).
     static func unsupported(_ raw: String) -> Bool {
         let u = raw.uppercased()
-        return u.hasPrefix("CRYPTOCAP:") || u == "CN10Y"
+        return u.hasPrefix("CRYPTOCAP:")
     }
 
     /// Short name for display.

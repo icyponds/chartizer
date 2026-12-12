@@ -427,9 +427,10 @@ struct RoutedProvider: DataProvider {
     let stocks: DataProvider
     let crypto = CoinbaseProvider()
 
-    private enum Source { case crypto, fred, dvol, none, yahoo }
+    private enum Source { case crypto, cnbc, fred, dvol, none, yahoo }
     private func source(_ s: String) -> Source {
         if SymbolMap.cryptoProduct(s) != nil { return .crypto }
+        if SymbolMap.cnbcSymbol(s) != nil { return .cnbc }
         if SymbolMap.fredSeries(s) != nil { return .fred }
         if SymbolMap.dvolCurrency(s) != nil { return .dvol }
         if SymbolMap.unsupported(s) { return .none }
@@ -439,6 +440,11 @@ struct RoutedProvider: DataProvider {
     private func leafBars(_ symbol: String, _ interval: Interval) async throws -> [Bar] {
         switch source(symbol) {
         case .crypto: return try await crypto.bars(symbol: symbol, interval: interval)
+        case .cnbc:
+            // Fall back to Yahoo (^TNX etc.) or FRED if CNBC is down.
+            if let b = try? await CNBCProvider.shared.bars(symbol: symbol, interval: interval), !b.isEmpty { return b }
+            if SymbolMap.fredSeries(symbol) != nil { return try await FREDProvider.shared.bars(symbol: symbol, interval: interval) }
+            return try await stocks.bars(symbol: symbol, interval: interval)
         case .fred: return try await FREDProvider.shared.bars(symbol: symbol, interval: interval)
         case .dvol: return try await DeribitDVOLProvider().bars(symbol: symbol, interval: interval)
         case .none: throw DataError.badResponse("No free data source for \(SymbolMap.display(symbol)) yet")
@@ -457,10 +463,11 @@ struct RoutedProvider: DataProvider {
         let by = Dictionary(grouping: symbols, by: source)
         async let cq = (try? await crypto.quotes(symbols: by[.crypto] ?? [])) ?? [:]
         async let fq = (try? await FREDProvider.shared.quotes(symbols: by[.fred] ?? [])) ?? [:]
+        async let bq = (try? await CNBCProvider.shared.quotes(symbols: by[.cnbc] ?? [])) ?? [:]
         async let dq = (try? await DeribitDVOLProvider().quotes(symbols: by[.dvol] ?? [])) ?? [:]
         async let sq = (by[.yahoo] ?? []).isEmpty ? [:] : stocks.quotes(symbols: by[.yahoo]!)
         var out = try await sq
-        for part in await [cq, fq, dq] { out.merge(part) { a, _ in a } }
+        for part in await [cq, fq, dq, bq] { out.merge(part) { a, _ in a } }
         return out
     }
 
@@ -485,5 +492,68 @@ struct RoutedProvider: DataProvider {
         let router: RoutedProvider
         func bars(symbol: String, interval: Interval) async throws -> [Bar] { try await router.leafBars(symbol, interval) }
         func quotes(symbols: [String]) async throws -> [String: Quote] { try await router.leafQuotes(symbols) }
+    }
+}
+
+
+// MARK: - CNBC (government bond yields with real OHLC: every US tenor, foreign 10Ys, China 10Y). Free, no key.
+
+actor CNBCProvider: DataProvider {
+    static let shared = CNBCProvider()
+    private var cache: [String: (Date, [Bar])] = [:]
+    private let headers = ["User-Agent": "Mozilla/5.0 (Macintosh) Chartizer", "Accept": "application/json"]
+
+    private func fetch(_ sym: String, _ tf: String, from start: Date) async throws -> [Bar] {
+        let key = sym + "|" + tf
+        if let (t, b) = cache[key], Date().timeIntervalSince(t) < 60 { return b }
+        let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.dateFormat = "yyyyMMddHHmmss"
+        df.timeZone = TimeZone(identifier: "America/New_York")
+        let end = df.string(from: Date().addingTimeInterval(86400))
+        let url = URL(string: "https://ts-api.cnbc.com/harmony/app/bars/\(sym)/\(tf)/\(df.string(from: start))/\(end)/adjusted/EST5EDT.json")!
+        let obj = try await getJSON(url, headers: headers)
+        let rows = ((obj["barData"] as? [String: Any])?["priceBars"] as? [[String: Any]]) ?? []
+        let bars: [Bar] = rows.compactMap { r in
+            guard let t = num(r["tradeTimeinMills"]), let o = num(r["open"]), let h = num(r["high"]),
+                  let l = num(r["low"]), let c = num(r["close"]) else { return nil }
+            return Bar(time: Date(timeIntervalSince1970: t / 1000), open: o, high: max(h, o, c), low: min(l, o, c), close: c, volume: 0)
+        }
+        guard !bars.isEmpty else { throw DataError.badResponse("No CNBC data for \(sym)") }
+        cache[key] = (Date(), bars)
+        return bars
+    }
+
+    nonisolated func bars(symbol: String, interval: Interval) async throws -> [Bar] {
+        guard let sym = SymbolMap.cnbcSymbol(symbol) else { return [] }
+        if let m = interval.minutes {
+            // CNBC intraday history is ~3 months, at 5-minute or hourly resolution.
+            let tf = m % 60 == 0 ? "1H" : "5M"
+            let b = try await fetch(sym, tf, from: Date().addingTimeInterval(-95 * 86400))
+            return resample(b, to: interval)
+        }
+        let tf = interval.weeks != nil ? "1W" : "1D"
+        let b = try await fetch(sym, tf, from: Date(timeIntervalSince1970: 315_532_800))   // 1980-01-01
+        return resample(b, to: interval)
+    }
+
+    nonisolated func quotes(symbols: [String]) async throws -> [String: Quote] {
+        let pairs = symbols.compactMap { s in SymbolMap.cnbcSymbol(s).map { (s, $0) } }
+        guard !pairs.isEmpty else { return [:] }
+        var c = URLComponents(string: "https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol")!
+        c.queryItems = [.init(name: "symbols", value: pairs.map(\.1).joined(separator: "|")),
+                        .init(name: "requestMethod", value: "itv"), .init(name: "noform", value: "1"),
+                        .init(name: "partnerId", value: "2"), .init(name: "fund", value: "1"),
+                        .init(name: "exthrs", value: "1"), .init(name: "output", value: "json")]
+        let obj = try await getJSON(c.url!, headers: ["User-Agent": "Mozilla/5.0 (Macintosh) Chartizer"])
+        let fq = (obj["FormattedQuoteResult"] as? [String: Any])?["FormattedQuote"]
+        let list = (fq as? [[String: Any]]) ?? ((fq as? [String: Any]).map { [$0] } ?? [])
+        func pct(_ v: Any?) -> Double? { (v as? String).flatMap { Double($0.replacingOccurrences(of: "%", with: "")) } ?? num(v) }
+        var bySym: [String: Quote] = [:]
+        for q in list {
+            guard let s = q["symbol"] as? String, let last = pct(q["last"]) else { continue }
+            bySym[s.uppercased()] = Quote(price: last, previousClose: pct(q["previous_day_closing"]) ?? last)
+        }
+        var out: [String: Quote] = [:]
+        for (s, cs) in pairs { if let q = bySym[cs.uppercased()] { out[s] = q } }
+        return out
     }
 }
