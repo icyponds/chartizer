@@ -41,19 +41,22 @@ struct ContentView: View {
         HStack(spacing: 0) {
             ToolRail().zIndex(2)
             Divider()
-            HSplitView {
-                DetailView()
-                    .frame(minWidth: 500)
-                if let w = ProcessInfo.processInfo.environment["CHARTIZER_WL_WIDTH"].flatMap(Double.init) {
-                    WatchlistView().frame(width: w)          // debug: render the watchlist at a fixed width
-                } else {
-                    WatchlistView()
-                        .frame(minWidth: 210, idealWidth: 280, maxWidth: 560)
+            GeometryReader { geo in
+                // First run: the watchlist gets ~24% of the window; after that, wherever the divider was left.
+                let total = geo.size.width
+                let maxW = max(210, min(700, total - 500))
+                let w = min(maxW, max(210, CGFloat(ProcessInfo.processInfo.environment["CHARTIZER_WL_WIDTH"].flatMap(Double.init)
+                                                   ?? Double(store.savedWatchlistWidth ?? total * 0.24))))
+                HStack(spacing: 0) {
+                    DetailView().frame(maxWidth: .infinity)
+                    SplitHandle { dx in store.setWatchlistWidth(min(maxW, max(210, w - dx))) }
+                    WatchlistView().frame(width: w)
                 }
             }
         }
         .sheet(isPresented: $store.showSearch) { SearchPanel().environment(store) }
         .onAppear(perform: installTypeToSearch)
+        .background(WindowFrameSaver())
     }
 
     /// Type anywhere (outside a text field) to open symbol search with that first character.
@@ -866,5 +869,37 @@ struct TopQuote: View {
             }
         }
         .lineLimit(1).fixedSize()
+    }
+}
+
+
+/// Remembers the main window's size and position across launches (AppKit's frame autosave, kept in the app's
+/// local preferences).
+struct WindowFrameSaver: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        DispatchQueue.main.async {
+            guard let w = v.window else { return }
+            w.setFrameUsingName("ChartizerMain")
+            w.setFrameAutosaveName("ChartizerMain")
+        }
+        return v
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+
+/// Draggable divider between the chart and the watchlist.
+struct SplitHandle: View {
+    let onDrag: (CGFloat) -> Void
+    @StateVar private var last: CGFloat = 0
+    var body: some View {
+        Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1)
+            .padding(.horizontal, 3).contentShape(Rectangle())
+            .onHover { if $0 { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { g in onDrag(g.translation.width - last); last = g.translation.width }
+                .onEnded { _ in last = 0 })
+            .padding(.horizontal, -3)
     }
 }

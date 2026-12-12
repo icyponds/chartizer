@@ -92,6 +92,10 @@ final class Store {
             watchlists = local.lists
             if let id = local.selected, local.lists.contains(where: { $0.id == id }) { selectedListID = id }
         }
+        loadUIState()
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saveUIStateNow() }
+        }
         // Debug hooks for window captures of a separate test copy: pick symbol / list / timeframe.
         let env = ProcessInfo.processInfo.environment
         if let v = env["CHARTIZER_SYMBOL"] { selectedSymbol = v }
@@ -143,11 +147,11 @@ final class Store {
     var showSearch = false
     var searchForCompare = false
     var activeTool: DrawingTool?
-    var locked = false
-    var logScale = false
-    var percentScale = false
-    var inverted = false
-    var autoScale = true
+    var locked = false { didSet { scheduleUISave() } }
+    var logScale = false { didSet { scheduleUISave() } }
+    var percentScale = false { didSet { scheduleUISave() } }
+    var inverted = false { didSet { scheduleUISave() } }
+    var autoScale = true { didSet { scheduleUISave() } }
     /// Extended trading hours (pre/post-market) on intraday stock charts.
     var extendedHours: Bool = UserDefaults.standard.object(forKey: "chart.eth") as? Bool ?? true {
         didSet {
@@ -167,10 +171,11 @@ final class Store {
         favoriteIntervals = Interval.allCases.filter(set.contains)
         UserDefaults.standard.set(favoriteIntervals.map(\.rawValue), forKey: "tf.favorites")
     }
-    var drawings: [String: [Drawing]] = [:]   // by symbol
+    var drawings: [String: [Drawing]] = [:] { didSet { scheduleUISave() } }   // by symbol
     var compareSymbols: [String] = [] {
         didSet {
             guard oldValue != compareSymbols else { return }
+            scheduleUISave()
             // Back to the $ axis once the last compare is removed (comparing switched it to %).
             if compareSymbols.isEmpty, !oldValue.isEmpty { percentScale = false }
             Task { await loadCompares() }
@@ -335,6 +340,53 @@ final class Store {
         watchlists[i].symbols.removeAll { $0 == s }
     }
 
+    // MARK: View state saved across launches (~/Library/Application Support/Chartizer/settings.json)
+
+    private struct UIState: Codable {
+        var locked = false, logScale = false, percentScale = false, inverted = false, autoScale = true
+        var compareSymbols: [String] = []
+        var drawings: [String: [Drawing]] = [:]
+        var watchlistWidth: Double?
+    }
+    @ObservationIgnored private var uiLoaded = false
+    @ObservationIgnored private var uiSaveTask: Task<Void, Never>?
+
+    static var settingsURL: URL { LocalWatchlists.url.deletingLastPathComponent().appendingPathComponent("settings.json") }
+
+    private func loadUIState() {
+        // Missing or unreadable file: keep the defaults.
+        if let d = try? Data(contentsOf: Self.settingsURL), let u = try? JSONDecoder().decode(UIState.self, from: d) {
+            locked = u.locked; logScale = u.logScale; inverted = u.inverted; autoScale = u.autoScale
+            drawings = u.drawings
+            compareSymbols = u.compareSymbols
+            percentScale = u.percentScale
+            if let w = u.watchlistWidth, w.isFinite, w >= 150 { savedWatchlistWidth = CGFloat(w); watchlistWidth = CGFloat(w) }
+            if !compareSymbols.isEmpty { Task { await loadCompares() } }
+        }
+        uiLoaded = true
+    }
+
+    private func scheduleUISave() {
+        guard uiLoaded else { return }
+        uiSaveTask?.cancel()
+        uiSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            self?.saveUIStateNow()
+        }
+    }
+
+    func saveUIStateNow() {
+        guard uiLoaded else { return }
+        let u = UIState(locked: locked, logScale: logScale, percentScale: percentScale, inverted: inverted, autoScale: autoScale,
+                        compareSymbols: compareSymbols, drawings: drawings, watchlistWidth: savedWatchlistWidth.map(Double.init))
+        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let d = try? enc.encode(u) else { return }
+        try? FileManager.default.createDirectory(at: Self.settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? d.write(to: Self.settingsURL, options: .atomic)
+        LocalWatchlists.save(watchlists, selected: selectedListID)
+    }
+
     // MARK: Watchlist UI state (saved in UserDefaults)
 
     /// Hidden chart legend items (averages, volume, compares), saved in UserDefaults "chart.hidden".
@@ -361,6 +413,9 @@ final class Store {
     }()
     /// Watchlist panel width (measured by the view); the columns are fitted to it.
     var watchlistWidth: CGFloat = 280
+    /// Saved divider position, or nil on first run (then the watchlist gets ~24% of the window).
+    private(set) var savedWatchlistWidth: CGFloat? { didSet { scheduleUISave() } }
+    func setWatchlistWidth(_ w: CGFloat) { savedWatchlistWidth = w }
     /// Column widths fitted to the panel: Last and Chg% keep their saved widths (shrinking to fit when the panel is
     /// narrow), and Symbol takes whatever is left.
     var fittedColWidths: [CGFloat] {
