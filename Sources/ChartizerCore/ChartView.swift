@@ -264,7 +264,9 @@ struct ChartView: View {
 
     /// Bars across the plot: the zoom level, but no wider than the data, so short histories (quarterly, yearly)
     /// fill the chart instead of sitting at the right edge.
-    private var viewCount: Double { min(visibleCount, max(Double(bars.count) + 2, 10)) }
+    /// Bars across the plot. Not capped at the history: zooming out past it shrinks the candles and leaves room on
+    /// the left, so a short history can still be zoomed both ways.
+    private var viewCount: Double { visibleCount }
     /// Time sync: tell the grid which time range is visible, and follow the range another chart reports.
     private func reportView() {
         guard let report = onViewChange, !bars.isEmpty else { return }
@@ -294,7 +296,11 @@ struct ChartView: View {
         Platform.isMac || ref.plotWidth >= 700 || ref.plotWidth <= 1 ? 150 : clampCount(max(40, ref.plotWidth / 5))
     }
     private func resetView() { visibleCount = defaultCount; rightOffset = 0; manualRange = nil; onSetAutoScale(true) }
-    private func clampCount(_ c: Double) -> Double { min(max(c, 10), max(Double(bars.count) + 20, 30)) }
+    /// Candles between about 60 px wide (zoomed in) and 1 px (zoomed out), whatever the length of the history.
+    private func clampCount(_ c: Double) -> Double {
+        let w = Double(max(ref.plotWidth, 300))
+        return min(max(c, max(w / 60, 5)), max(w, Double(bars.count) + 20))
+    }
     private func clampOffset(_ o: Double) -> Double { min(max(o, -visibleCount * 0.8), max(Double(bars.count) - 5, 0)) }
 
     /// Trackpad / mouse wheel: scroll down zooms in, scroll up zooms out; sideways scroll pans.
@@ -1049,22 +1055,39 @@ struct ChartView: View {
     }
 
     /// Screen positions of every E / D marker (past events stacked above the time axis, plus the next earnings date).
+    /// E / D bubbles along the bottom of the plot. Bubbles that would overlap (same bar, or bars a few pixels apart
+    /// at this zoom) stack upwards, each still centered on its own bar, so every one stays fully visible and clickable.
     private func markerSpots(_ f: Frame, _ plot: CGRect) -> [EventPop] {
         let r = Self.markerR
-        var out: [EventPop] = []
+        var items: [EventPop] = []
         for (i, evs) in eventIdx where i >= f.start && i < f.end {
-            var y = plot.maxY - r - 3
             for e in evs {
-                out.append(EventPop(kind: e.kind == .dividend ? .dividend : .earnings, date: e.time, amount: e.value,
-                                    anchor: CGPoint(x: f.x(i), y: y), color: eventColor(e)))
-                y -= 2 * r + 2
+                let kind: EventDetailView.Kind = e.kind == .dividend ? .dividend : .earnings
+                items.append(EventPop(kind: kind, date: e.time, amount: e.value, anchor: CGPoint(x: f.x(i), y: 0), color: eventColor(e)))
             }
         }
         if let next = fin?.nextEarnings, let last = bars.last, next > last.time {
             let x = f.x(index(of: next))
             if x > plot.minX, x < plot.maxX {
-                out.append(EventPop(kind: .upcoming, date: next, amount: nil, anchor: CGPoint(x: x, y: plot.maxY - r - 3), color: Color(white: 0.45)))
+                items.append(EventPop(kind: .upcoming, date: next, amount: nil, anchor: CGPoint(x: x, y: 0), color: Color(white: 0.45)))
             }
+        }
+        // Left to right, earnings before dividends on the same bar; each takes the lowest row with room.
+        items.sort { (a: EventPop, b: EventPop) -> Bool in
+            if a.anchor.x != b.anchor.x { return a.anchor.x < b.anchor.x }
+            return a.kind != .dividend && b.kind == .dividend
+        }
+        var rowsRight: [CGFloat] = []          // right edge of the last bubble in each row
+        let gap: CGFloat = 2
+        var out: [EventPop] = []
+        for e in items {
+            let left = e.anchor.x - r
+            var row = rowsRight.count
+            for (k, edge) in rowsRight.enumerated() where edge + gap <= left { row = k; break }
+            if row == rowsRight.count { rowsRight.append(0) }
+            rowsRight[row] = e.anchor.x + r
+            let y = plot.maxY - r - 3 - CGFloat(row) * (2 * r + gap)
+            out.append(EventPop(kind: e.kind, date: e.date, amount: e.amount, anchor: CGPoint(x: e.anchor.x, y: y), color: e.color))
         }
         return out
     }
@@ -1100,35 +1123,54 @@ struct ChartView: View {
             .transition(.opacity)
     }
 
+    /// The bubble nearest the point (not the one drawn on top), within reach: the bubble, or a finger's width on a phone.
     private func marker(at p: CGPoint, _ f: Frame, _ plot: CGRect) -> EventPop? {
-        markerSpots(f, plot).first { hypot($0.anchor.x - p.x, $0.anchor.y - p.y) <= Self.markerR + 2 }
+        let reach: CGFloat = Platform.isPhone ? 22 : Self.markerR + 2
+        var best: EventPop?
+        var bestD = CGFloat.infinity
+        for m in markerSpots(f, plot) {
+            let d = hypot(m.anchor.x - p.x, m.anchor.y - p.y)
+            if d <= reach, d < bestD { best = m; bestD = d }
+        }
+        return best
     }
 
     private func drawEvents(_ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect) {
-        let r = Self.markerR
-        if let next = fin?.nextEarnings, let last = bars.last, next > last.time {
-            let x = f.x(index(of: next))
-            if x > plot.minX, x < plot.maxX {
-                let c = CGPoint(x: x, y: plot.maxY - r - 3)
-                let box = CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)
-                let grey = Color(white: 0.45)
-                ctx.fill(Path(ellipseIn: box), with: .color(paper))
-                ctx.stroke(Path(ellipseIn: box), with: .color(grey), style: StrokeStyle(lineWidth: 1.2, dash: [2, 2]))
-                ctx.draw(Text("E").font(.system(size: 9, weight: .bold)).foregroundColor(grey), at: c)
-            }
+        let spots = markerSpots(f, plot)
+        let hot: EventPop? = hover.flatMap { marker(at: $0, f, plot) }
+        for m in spots where m != hot { drawBubble(ctx, m, scale: 1) }
+        // The bubble under the cursor: larger, ringed, on top, with what it is.
+        guard let m = hot else { return }
+        let r: CGFloat = Self.markerR * 1.15 + 2.5
+        let ring = CGRect(x: m.anchor.x - r, y: m.anchor.y - r, width: 2 * r, height: 2 * r)
+        ctx.stroke(Path(ellipseIn: ring), with: .color(m.color.opacity(0.45)), lineWidth: 2)
+        drawBubble(ctx, m, scale: 1.15)
+        let day = OptionDays.label(m.date)
+        let what: String
+        switch m.kind {
+        case .dividend: what = "Dividend · ex " + day
+        case .upcoming: what = "Next earnings · " + day
+        case .earnings: what = "Earnings · " + day
         }
-        for (i, evs) in eventIdx where i >= f.start && i < f.end {
-            var y = plot.maxY - r - 3
-            for e in evs {
-                let center = CGPoint(x: f.x(i), y: y)
-                let box = CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r)
-                let color = eventColor(e)
-                ctx.fill(Path(ellipseIn: box), with: .color(paper))
-                ctx.stroke(Path(ellipseIn: box), with: .color(color), lineWidth: 1.5)
-                ctx.draw(Text(e.kind == .dividend ? "D" : "E").font(.system(size: 9, weight: .bold)).foregroundColor(color), at: center)
-                y -= 2 * r + 2
-            }
+        let label = ctx.resolve(Text(what).font(.system(size: 10, weight: .medium)).foregroundColor(.white))
+        let sz = label.measure(in: CGSize(width: 300, height: 30))
+        var tip = CGRect(x: m.anchor.x - sz.width / 2 - 6, y: m.anchor.y - r - sz.height - 8, width: sz.width + 12, height: sz.height + 4)
+        tip.origin.x = min(max(tip.minX, plot.minX + 2), plot.maxX - tip.width - 2)
+        ctx.fill(Path(roundedRect: tip, cornerRadius: 4), with: .color(m.color))
+        ctx.draw(label, at: CGPoint(x: tip.midX, y: tip.midY))
+    }
+
+    private func drawBubble(_ ctx: GraphicsContext, _ m: EventPop, scale: CGFloat) {
+        let r: CGFloat = Self.markerR * scale
+        let box = CGRect(x: m.anchor.x - r, y: m.anchor.y - r, width: 2 * r, height: 2 * r)
+        ctx.fill(Path(ellipseIn: box), with: .color(paper))
+        if m.kind == .upcoming {
+            ctx.stroke(Path(ellipseIn: box), with: .color(m.color), style: StrokeStyle(lineWidth: 1.2, dash: [2, 2]))
+        } else {
+            ctx.stroke(Path(ellipseIn: box), with: .color(m.color), lineWidth: 1.5)
         }
+        let letter = m.kind == .dividend ? "D" : "E"
+        ctx.draw(Text(letter).font(.system(size: 9 * scale, weight: .bold)).foregroundColor(m.color), at: m.anchor)
     }
 
     // MARK: User drawings
