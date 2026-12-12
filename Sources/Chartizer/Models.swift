@@ -278,23 +278,30 @@ struct Drawing: Codable, Identifiable, Hashable {
 enum SymbolMap {
     static let cryptoQuotes = ["USD", "USDT", "USDC", "EUR", "BTC"]
 
-    /// Coinbase product id ("BTC-USD") if the symbol is crypto, else nil.
-    static func cryptoProduct(_ raw: String) -> String? {
+    static let cryptoExchanges: Set<String> = ["COINBASE", "BINANCE", "BINANCEUS", "KRAKEN", "BITSTAMP", "GEMINI", "CRYPTO", "BITFINEX",
+                                               "CRYPTOCAP", "OKX", "BYBIT", "KUCOIN", "MEXC", "GATEIO", "BITGET", "HTX", "CRYPTOCOM"]
+
+    /// Exchange prefix, base and quote of a crypto symbol ("KRAKEN:KASUSD" -> KRAKEN, KAS, USD; "BTC-USD" -> "", BTC, USD).
+    static func cryptoParts(_ raw: String) -> (String, String, String)? {
         let parts = raw.uppercased().split(separator: ":")
         let exch = parts.count > 1 ? String(parts[0]) : ""
         let sym = String(parts.last ?? "")
-        let cryptoExchanges = ["COINBASE", "BINANCE", "BINANCEUS", "KRAKEN", "BITSTAMP", "GEMINI", "CRYPTO", "BITFINEX", "CRYPTOCAP"]
         if sym.contains("-") {
-            let q = sym.split(separator: "-").last.map(String.init) ?? ""
-            return cryptoQuotes.contains(q) ? sym : nil
+            let p = sym.split(separator: "-").map(String.init)
+            return p.count == 2 && cryptoQuotes.contains(p[1]) ? (exch, p[0], p[1]) : nil
         }
         guard cryptoExchanges.contains(exch) else { return nil }
-        for q in cryptoQuotes where sym.hasSuffix(q) && sym.count > q.count {
-            let base = sym.dropLast(q.count)
-            // Coinbase lists USD pairs; map stablecoin quotes to USD.
-            return "\(base)-\(q == "USDT" ? "USD" : q)"
+        for q in ["USDT", "USDC", "USD", "EUR", "BTC"] where sym.hasSuffix(q) && sym.count > q.count {
+            return (exch, String(sym.dropLast(q.count)), q)
         }
         return nil
+    }
+
+    /// "BASE-QUOTE" (stablecoins shown as USD) if the symbol is crypto, else nil. Where it's fetched from is
+    /// CryptoDirectory.resolve's job.
+    static func cryptoProduct(_ raw: String) -> String? {
+        guard let (_, b, q) = cryptoParts(raw) else { return nil }
+        return "\(b)-\(q == "USDT" || q == "USDC" ? "USD" : q)"
     }
 
     /// Yahoo ticker for a stock / ETF / index symbol.

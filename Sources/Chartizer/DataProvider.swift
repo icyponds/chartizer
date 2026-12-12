@@ -238,6 +238,10 @@ struct CoinbaseProvider: DataProvider {
 
     func bars(symbol: String, interval: Interval) async throws -> [Bar] {
         guard let product = SymbolMap.cryptoProduct(symbol) else { return [] }
+        return try await bars(product: product, interval: interval)
+    }
+
+    func bars(product: String, interval: Interval) async throws -> [Bar] {
         // Coinbase granularities: 60, 300, 900, 3600, 21600, 86400. Everything else is resampled.
         let gran = interval.isIntraday ? interval.base(from: [1, 5, 15, 60, 360]) * 60 : 86400
         let pages: Int = switch gran {
@@ -276,9 +280,12 @@ struct CoinbaseProvider: DataProvider {
     }
 
     func quotes(symbols: [String]) async throws -> [String: Quote] {
+        try await quotes(products: symbols.compactMap { s in SymbolMap.cryptoProduct(s).map { (s, $0) } })
+    }
+
+    func quotes(products: [(String, String)]) async throws -> [String: Quote] {
         try await withThrowingTaskGroup(of: (String, Quote?).self) { group in
-            for s in symbols {
-                guard let product = SymbolMap.cryptoProduct(s) else { continue }
+            for (s, product) in products {
                 group.addTask {
                     // 24h stats: "last" is the live price; daily change measured from today's UTC open.
                     guard let stats = try? await getJSON(URL(string: "\(base)/products/\(product)/stats")!, headers: headers),
@@ -452,11 +459,11 @@ actor SECEarnings {
     }
 }
 
-// MARK: - Router: crypto -> Coinbase, everything else -> Yahoo (or Tradier when chosen).
+// MARK: - Router: crypto -> Coinbase/Kraken/Binance/OKX, everything else -> Yahoo (or Tradier when chosen).
 
 struct RoutedProvider: DataProvider {
     let stocks: DataProvider
-    let crypto = CoinbaseProvider()
+    let crypto = MultiCryptoProvider()
 
     private enum Source { case crypto, cnbc, fred, dvol, none, yahoo }
     private func source(_ s: String) -> Source {

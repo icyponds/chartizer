@@ -97,7 +97,8 @@ struct ChartView: View {
     /// True when most bars have no range (open = high = low = close): the source only publishes closes.
     private var closeOnly: Bool {
         let n = min(bars.count, 200)
-        guard n > 0 else { return false }
+        // Thin crypto markets have many single-trade minutes; those are real candles, not a close-only feed.
+        guard n > 0, SymbolMap.cryptoProduct(symbol) == nil else { return false }
         let flat = bars.suffix(n).filter { $0.high == $0.low }.count
         return Double(flat) / Double(n) > 0.8
     }
@@ -986,7 +987,10 @@ func niceStep(_ raw: Double) -> Double {
 }
 
 func fmt(_ v: Double) -> String {
-    v.formatted(.number.precision(.fractionLength(abs(v) >= 1 || v == 0 ? 2 : 4)))
+    // Below 1, keep about 4 significant digits (0.02384, 0.00001234), like a typical tick size.
+    let a = abs(v)
+    let d = a >= 1 || a == 0 || !a.isFinite ? 2 : min(10, max(4, 3 - Int(floor(log10(a)))))
+    return v.formatted(.number.precision(.fractionLength(d)))
 }
 
 func pct(_ v: Double) -> String { String(format: "%+.2f%%", v) }

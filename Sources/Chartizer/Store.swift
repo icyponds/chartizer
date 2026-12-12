@@ -100,6 +100,15 @@ final class Store {
         loaded = true
         save()
         cryptoStream.onTicks = { [weak self] ticks in self?.applyCryptoTicks(ticks) }
+        // When the exchanges' market lists arrive (first run / daily), crypto symbols may move to another exchange.
+        NotificationCenter.default.addObserver(forName: CryptoDirectory.changed, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.cryptoBaselineAt = .distantPast
+                if let s = self.selectedSymbol, SymbolMap.cryptoProduct(s) != nil { await self.loadBars() }
+                await self.refreshQuotes()
+            }
+        }
         startTimer()
         Task { await reloadAll() }
     }
@@ -237,7 +246,7 @@ final class Store {
         let refreshBaseline = Date().timeIntervalSince(cryptoBaselineAt) > 300
         if refreshBaseline { cryptoBaselineAt = Date() } else {
             syms.removeAll { s in
-                guard let p = SymbolMap.cryptoProduct(s), let t = cryptoStream.lastTickAt[p] else { return false }
+                guard let p = CryptoDirectory.shared.resolve(s), let t = cryptoStream.lastTickAt[p.key] else { return false }
                 return Date().timeIntervalSince(t) < 60 && quotes[s] != nil
             }
         }
@@ -257,7 +266,7 @@ final class Store {
         var all = Set(watchlists.flatMap(\.symbols))
         if let s = selectedSymbol { all.insert(s) }
         all.formUnion(compareSymbols)
-        cryptoStream.setProducts(Set(all.compactMap(SymbolMap.cryptoProduct)))
+        cryptoStream.setPairs(Set(all.compactMap { CryptoDirectory.shared.resolve($0) }))
     }
 
     /// Websocket ticks (coalesced, ≤4/s): update quotes and the chart's last candle, rolling to a new candle
@@ -266,7 +275,7 @@ final class Store {
         var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
         let symbols = Set(watchlists.flatMap(\.symbols) + [selectedSymbol].compactMap { $0 } + compareSymbols)
         for s in symbols {
-            guard let p = SymbolMap.cryptoProduct(s), let t = ticks[p] else { continue }
+            guard let p = CryptoDirectory.shared.resolve(s), let t = ticks[p.key] else { continue }
             let prev = quotes[s]?.previousClose ?? t.price
             quotes[s] = Quote(price: t.price, previousClose: prev)
             guard s == selectedSymbol, s == barsSymbol, Expr.parse(s) == nil, let last = bars.last else { continue }
@@ -522,6 +531,11 @@ func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [Searc
     // 3. Symbols already in the watchlists.
     for s in watchlistSymbols where !s.hasPrefix("###") && SymbolMap.display(s).lowercased().hasPrefix(lq) {
         add(SearchHit(symbol: s, name: "In your watchlists", exchange: "", kind: instrumentKind(s)))
+    }
+    // 3b. Crypto: every exchange that lists the coin, best first (Coinbase, Kraken, Binance, OKX).
+    for p in CryptoDirectory.shared.search(raw) {
+        add(SearchHit(symbol: "\(p.venue.rawValue):\(p.base)\(p.quote)", name: "\(p.base) / \(p.quote == "USD" ? "US Dollar" : p.quote)",
+                      exchange: p.venue.title, kind: "crypto"))
     }
     // 4. Yahoo search: every instrument type.
     guard Expr.parse(raw) == nil, var c = URLComponents(string: "https://query2.finance.yahoo.com/v1/finance/search") else { return out }
