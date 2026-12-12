@@ -247,12 +247,18 @@ import SwiftUI
         guard var lb = byID(l), let rb = byID(r) else { return nil }
         let bb = Dictionary(byID(b) ?? [], uniquingKeysWith: { a, _ in a })
         // First sync between two devices: items with the same name but different ids (each device's starter
-        // "Watchlist", say) are the same item; they take the folder's id and their contents are combined.
+        // "Watchlist", say) are the same item; they take the folder's id and their contents are combined. Items
+        // without a name (moving averages) are the same item when everything but the id is equal, so each device's
+        // default set doesn't end up on both twice.
         if bb.isEmpty {
             let rIDs = Set(rb.map(\.0))
+            func sansID(_ x: Any) -> NSDictionary? { (x as? [String: Any]).map { var d = $0; d["id"] = nil; return d as NSDictionary } }
             for (k, (id, item)) in lb.enumerated() where !rIDs.contains(id) {
-                guard let name = (item as? [String: Any])?["name"] as? String,
-                      let match = rb.first(where: { ($0.1 as? [String: Any])?["name"] as? String == name }),
+                let name = (item as? [String: Any])?["name"] as? String
+                guard let match = rb.first(where: { r in
+                          if let name { return (r.1 as? [String: Any])?["name"] as? String == name }
+                          return sansID(r.1).map { $0.isEqual(sansID(item)) } ?? false
+                      }),
                       !lb.contains(where: { $0.0 == match.0 }), var d = item as? [String: Any] else { continue }
                 d["id"] = match.0
                 lb[k] = (match.0, d)

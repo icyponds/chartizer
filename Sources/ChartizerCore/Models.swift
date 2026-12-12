@@ -181,11 +181,19 @@ struct Watchlist: Codable, Identifiable, Hashable {
 }
 
 struct MovingAverage: Codable, Identifiable, Hashable {
-    enum Kind: String, Codable, CaseIterable { case sma = "SMA", ema = "EMA" }
+    /// SMMA is Wilder's smoothing (RMA).
+    enum Kind: String, Codable, CaseIterable { case sma = "SMA", ema = "EMA", wma = "WMA", hma = "HMA", vwma = "VWMA", smma = "SMMA", dema = "DEMA", tema = "TEMA" }
     var id = UUID()
     var kind: Kind
     var length: Int
     var colorHex: String
+    // Optional so settings saved before they existed still load (nil = close, no offset, 1.2 pt, solid).
+    var source: PriceSource? = nil
+    var offset: Int? = nil
+    var width: Double? = nil
+    var dashed: Bool? = nil
+
+    var label: String { "\(kind.rawValue) \(length)" + ((source ?? .close) == .close ? "" : " \(source!.rawValue)") + (offset.map { $0 == 0 ? "" : " \($0 > 0 ? "+" : "")\($0)" } ?? "") }
 }
 
 /// Simple moving average; returns NaN until enough bars exist.

@@ -22,7 +22,7 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
   user-specific (watchlists, layouts, keys, emails, paths) goes into the repository.
 - Offer a way back to the default ("Reset to defaults") for anything configurable.
 - Use `@StateVar` (alias of SwiftUI `State`) for view state.
-- Debug hooks for window captures: `CHARTIZER_SYMBOL`, `CHARTIZER_INTERVAL`, `CHARTIZER_LIST`, `CHARTIZER_SYMBOL_SEQ`,
+- Debug hooks for window captures: `CHARTIZER_SYMBOL`, `CHARTIZER_INTERVAL`, `CHARTIZER_LIST`, `CHARTIZER_SYMBOL_SEQ`, `CHARTIZER_POPOVER` (ma or an indicator short name: its settings in a window of their own),
   `CHARTIZER_CURVE`. Test in a copy of the app with a different bundle id so the real settings aren't touched.
 - Linked against the macOS 26+ SDK (build.sh records it with vtool), a copy launched in the background (`open -g`)
   opens no window until it gets a reopen event: `osascript -e 'tell application id "<bundle id>" to reopen'`.

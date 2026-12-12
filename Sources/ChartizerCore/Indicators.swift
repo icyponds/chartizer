@@ -126,6 +126,8 @@ struct Study: Codable, Identifiable, Hashable {
     /// VWAP: anchor, bands (nil on VWAPs saved before anchors: no bands, session / year anchor).
     var vw: VWAPOptions? = nil
     var vwapOptions: VWAPOptions { vw ?? VWAPOptions(bands: [false, false, false]) }
+    /// Source, moving-average type, offset, line styles, levels and precision the person changed (IndicatorStyle.swift).
+    var style: StudyStyle? = nil
     func profilePeriod(chart: Interval) -> Interval { period.flatMap(Interval.init(rawValue:)) ?? VolumeProfile.defaultPeriod(for: chart) }
 
     init(_ kind: StudyKind) {
@@ -153,6 +155,8 @@ struct StudyLine {
     var width: CGFloat = 1.3
     /// Per-bar colors for histograms (e.g. MACD rising/falling); nil = colorHex.
     var colors: [String]? = nil
+    /// Turned off in the indicator's settings: not drawn and not in the legend.
+    var hidden = false
 }
 
 struct StudyOutput {
@@ -160,6 +164,10 @@ struct StudyOutput {
     var levels: [Double] = []                    // dashed horizontal guides (30/70…)
     var range: (Double, Double)? = nil            // fixed pane scale (0…100)
     var fills: [(Int, Int, String)] = []          // shade between two lines (indices) with a color
+    /// Shade between the outer guide levels (nil: on for fixed-scale oscillators such as RSI).
+    var levelFill: Bool? = nil
+    /// Decimals for values in the legend and on the axis (nil: by size).
+    var precision: Int? = nil
 }
 
 // MARK: - Math
@@ -268,8 +276,15 @@ enum TA {
 extension Study {
     /// `utcSessions`: 24-hour markets (crypto) start a new VWAP session at 00:00 UTC instead of New York midnight.
     func compute(_ bars: [Bar], intraday: Bool, utcSessions: Bool = false) -> StudyOutput {
-        let c = bars.map(\.close), h = bars.map(\.high), l = bars.map(\.low), v = bars.map(\.volume)
-        let hl2 = bars.map { ($0.high + $0.low) / 2 }, hlc3 = bars.map { ($0.high + $0.low + $0.close) / 3 }
+        // The price it reads (Close unless changed, for the indicators that take a source).
+        let src: PriceSource = kind.defaultSource == nil ? .close : (source ?? .close)
+        let c = src.values(bars), h = bars.map(\.high), l = bars.map(\.low), v = bars.map(\.volume)
+        let hl2 = bars.map { ($0.high + $0.low) / 2 }
+        let hlc3 = kind == .cci && style?.source != nil ? c : bars.map { ($0.high + $0.low + $0.close) / 3 }
+        // The moving average it's built on, where that can be changed (BB, envelope: SMA; Keltner, MACD: EMA).
+        func ma(_ x: [Double], _ n: Int, _ fallback: MovingAverage.Kind) -> [Double] {
+            (maType ?? fallback).compute(x, n, volume: v)
+        }
         let col = colorHex
         let N = bars.count
         func line(_ name: String, _ x: [Double], _ hex: String? = nil, _ style: StudyLine.Style = .line) -> StudyLine {
@@ -279,7 +294,7 @@ extension Study {
         case .vpVisible, .vpFixed:
             return StudyOutput()        // VolumeProfile.swift; ChartView builds and draws them
         case .bb, .bbPct, .bbWidth:
-            let m = TA.sma(c, n(0)), sd = TA.stdev(c, n(0)), k = p(1)
+            let m = ma(c, n(0), .sma), sd = TA.stdev(c, n(0)), k = p(1)
             let up = TA.zip2(m, sd) { $0 + k * $1 }, lo = TA.zip2(m, sd) { $0 - k * $1 }
             if kind == .bbPct {
                 let pb = c.indices.map { i in up[i].isNaN || up[i] == lo[i] ? Double.nan : (c[i] - lo[i]) / (up[i] - lo[i]) }
@@ -290,7 +305,7 @@ extension Study {
             }
             return StudyOutput(lines: [line("Basis", m, Palette.orange), line("Upper", up), line("Lower", lo)], fills: [(1, 2, col)])
         case .keltner:
-            let m = TA.ema(c, n(0)), a = TA.atr(bars, n(2)), k = p(1)
+            let m = ma(c, n(0), .ema), a = TA.atr(bars, n(2)), k = p(1)
             return StudyOutput(lines: [line("Basis", m), line("Upper", TA.zip2(m, a) { $0 + k * $1 }), line("Lower", TA.zip2(m, a) { $0 - k * $1 })],
                                fills: [(1, 2, col)])
         case .donchian:
@@ -298,7 +313,7 @@ extension Study {
             return StudyOutput(lines: [line("Upper", up), line("Lower", lo), line("Basis", TA.zip2(up, lo) { ($0 + $1) / 2 }, Palette.orange)],
                                fills: [(0, 1, col)])
         case .envelope:
-            let m = TA.sma(c, n(0)), k = p(1) / 100
+            let m = ma(c, n(0), .sma), k = p(1) / 100
             return StudyOutput(lines: [line("Basis", m, Palette.orange), line("Upper", m.map { $0 * (1 + k) }), line("Lower", m.map { $0 * (1 - k) })],
                                fills: [(1, 2, col)])
         case .vwap:
@@ -382,8 +397,8 @@ extension Study {
         case .rsi:
             return StudyOutput(lines: [line("RSI", TA.rsi(c, n(0)))], levels: [30, 50, 70], range: (0, 100), fills: [])
         case .macd:
-            let m = TA.zip2(TA.ema(c, n(0)), TA.ema(c, n(1))) { $0 - $1 }
-            let sig = TA.ema(m, n(2)), hist = TA.zip2(m, sig) { $0 - $1 }
+            let m = TA.zip2(ma(c, n(0), .ema), ma(c, n(1), .ema)) { $0 - $1 }
+            let sig = ma(m, n(2), .ema), hist = TA.zip2(m, sig) { $0 - $1 }
             let colors = hist.indices.map { i -> String in
                 let x = hist[i], prev = i > 0 ? hist[i - 1] : .nan
                 if x >= 0 { return prev.isNaN || x >= prev ? Palette.histUp : Palette.histUpSoft }
@@ -519,18 +534,26 @@ struct IndicatorPicker: View {
                         Text("On the chart").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 6)
                         ForEach(store.studies) { st in
                             NavigationLink {
-                                ScrollView { StudySettings(id: st.id).frame(maxWidth: .infinity) }
+                                StudySettings(id: st.id).frame(maxWidth: .infinity)
                                     .navigationTitle(st.title).navigationBarTitleDisplayMode(.inline)
                             } label: { row(st.title, detail: "Edit") }
                             .buttonStyle(.plain)
                         }
                     }
-                    #endif
+                    if query.isEmpty {
+                        NavigationLink {
+                            MovingAverageEditor(isHidden: { store.hiddenSeries.contains("ma:\($0)") }, toggleHidden: { store.toggleHidden("ma:\($0)") })
+                            .navigationTitle("Moving averages").navigationBarTitleDisplayMode(.inline)
+                        } label: { row("Moving averages…", detail: "\(store.movingAverages.count) on chart") }
+                        .buttonStyle(.plain)
+                    }
+                    #else
                     if query.isEmpty {
                         Button { onEditMAs() } label: {
-                            row("Moving averages (SMA / EMA)…", detail: "\(store.movingAverages.count) on chart")
+                            row("Moving averages…", detail: "\(store.movingAverages.count) on chart")
                         }.buttonStyle(.plain)
                     }
+                    #endif
                     section("On the price chart", matches.filter(\.overlay))
                     section("Below the chart", matches.filter { !$0.overlay })
                 }
@@ -575,56 +598,6 @@ private struct HoverHighlight: ViewModifier {
     }
 }
 
-/// Inputs and color for one indicator (legend gear).
-struct StudySettings: View {
-    @Environment(Store.self) private var store
-    let id: UUID
-
-    var body: some View {
-        if let i = store.studies.firstIndex(where: { $0.id == id }) {
-            let s = store.studies[i]
-            VStack(alignment: .leading, spacing: 8) {
-                Text(s.kind.rawValue).font(.headline)
-                ForEach(Array(s.kind.params.enumerated()), id: \.offset) { k, p in
-                    let value = Binding(get: { store.studies[i].p(k) }, set: { (v: Double) in
-                        var st = store.studies[i]
-                        while st.params.count <= k { st.params.append(st.kind.params[st.params.count].1) }
-                        st.params[k] = max(p.1 < 1 ? 0.0001 : 1, p.0.hasSuffix("%") ? min(v, 100) : v)
-                        store.studies[i] = st
-                    })
-                    SettingRow(p.0) {
-                        // Percentages: a slider with the number beside it.
-                        if p.0.hasSuffix("%") {
-                            Slider(value: Binding(get: { value.wrappedValue }, set: { value.wrappedValue = $0.rounded() }), in: 1...100)
-                                .frame(maxWidth: .infinity)
-                            TextField("", value: value, format: .number).frame(width: 44).multilineTextAlignment(.trailing)
-                        } else {
-                            TextField("", value: value, format: .number).frame(width: 70)
-                        }
-                    }
-                }
-                if s.kind == .vpFixed || s.kind == .vpVisible { ProfileSettings(index: i) }
-                if s.kind == .vwap { VWAPSettings(index: i) }
-                if s.kind != .vpFixed && s.kind != .vpVisible {
-                SettingRow("Color") {
-                    ColorPicker("", selection: Binding(get: { Color(hex: store.studies[i].colorHex) }, set: { c in
-                        store.studies[i].colorHex = c.hexString
-                    })).labelsHidden()
-                }
-                }
-                HStack {
-                    Button("Defaults") { var st = Study(s.kind); st.id = s.id; store.studies[i] = st }
-                    Spacer()
-                    Button("Remove", role: .destructive) { store.removeStudy(s.id) }
-                }
-            }
-            .padding(16)
-            .frame(width: 300)
-        }
-    }
-}
-
-
 /// A VWAP's anchor (a period, the bars in view, or a date), its ±σ bands and their fill.
 struct VWAPSettings: View {
     @Environment(Store.self) private var store
@@ -636,8 +609,9 @@ struct VWAPSettings: View {
     var body: some View {
         let anchor = VWAPAnchor(opts.anchor, intraday: store.interval.isIntraday)
         let isDate: Bool = { if case .date = anchor { return true }; return false }()
-        VStack(alignment: .leading, spacing: 6) {
-            Picker("Anchor", selection: Binding(get: { isDate ? "date" : (opts.anchor ?? "") }, set: { v in
+        FormStack {
+            SettingRow("Anchor") {
+            Picker("", selection: Binding(get: { isDate ? "date" : (opts.anchor ?? "") }, set: { v in
                 set { o in
                     if v == "date" { o.anchor = VWAPAnchor.date(store.bars.last.map { Calendar.current.startOfDay(for: $0.time) } ?? Date()).raw }
                     else { o.anchor = v.isEmpty ? nil : v }
@@ -648,21 +622,26 @@ struct VWAPSettings: View {
                 Text("Bars in view").tag("visible")
                 Text("From a date…").tag("date")
             }
-            .frame(width: 216)
-            if case .date(let d) = anchor {
-                DatePicker("From", selection: Binding(get: { d }, set: { v in set { $0.anchor = VWAPAnchor.date(v).raw } }),
-                           displayedComponents: store.interval.isIntraday ? [.date, .hourAndMinute] : [.date])
-                    .frame(width: 216)
+            .labelsHidden()
             }
-            HStack(spacing: 10) {
-                Text("Bands")
-                ForEach(0..<3, id: \.self) { k in
-                    Toggle("±\(String(format: "%g", store.studies[index].p(k)))σ", isOn: Binding(
-                        get: { k < opts.bands.count && opts.bands[k] },
-                        set: { v in set { o in while o.bands.count < 3 { o.bands.append(false) }; o.bands[k] = v } }))
+            if case .date(let d) = anchor {
+                SettingRow("From") {
+                    DatePicker("", selection: Binding(get: { d }, set: { v in set { $0.anchor = VWAPAnchor.date(v).raw } }),
+                               displayedComponents: store.interval.isIntraday ? [.date, .hourAndMinute] : [.date])
+                        .labelsHidden()
                 }
             }
-            Toggle("Shade the inner band", isOn: Binding(get: { opts.fill }, set: { v in set { $0.fill = v } }))
+            let bands = ForEach(0..<3, id: \.self) { k in
+                Toggle("\(Platform.isMac ? "" : "Band ")±\(String(format: "%g", store.studies[index].p(k)))σ", isOn: Binding(
+                    get: { k < opts.bands.count && opts.bands[k] },
+                    set: { v in set { o in while o.bands.count < 3 { o.bands.append(false) }; o.bands[k] = v } }))
+            }
+            #if os(macOS)
+            SettingRow("Bands") { bands }
+            #else
+            bands
+            #endif
+            SettingRow("Band fill") { Toggle(Platform.isMac ? "Inner band" : "", isOn: Binding(get: { opts.fill }, set: { v in set { $0.fill = v } })) }
             if Platform.isMac { Text("Right-click the chart for a VWAP anchored at that bar.").font(.caption).foregroundStyle(.secondary) }
         }
         #if os(macOS)
@@ -688,7 +667,7 @@ struct ProfileSettings: View {
 
     var body: some View {
         let st = store.studies[index]
-        VStack(alignment: .leading, spacing: 6) {
+        FormStack {
             if st.kind == .vpFixed {
                 SettingRow("Period") {
                     Picker("", selection: Binding(get: { st.period ?? "" }, set: { store.studies[index].period = $0.isEmpty ? nil : $0 })) {
@@ -740,9 +719,36 @@ struct SettingRow<Content: View>: View {
     @ViewBuilder var content: Content
     init(_ title: String, @ViewBuilder content: () -> Content) { self.title = title; self.content = content() }
     var body: some View {
+        #if os(iOS)
+        LabeledContent(title) { HStack(spacing: 8) { content } }
+        #else
         HStack(spacing: 8) {
             Text(title).frame(width: 100, alignment: .leading)
             content
         }
+        #endif
+    }
+}
+
+/// A column of settings: a VStack on the Mac, and on the phone a Group, so each control is its own Form row.
+struct FormStack<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        #if os(iOS)
+        Group { content }
+        #else
+        VStack(alignment: .leading, spacing: 6) { content }
+        #endif
+    }
+}
+
+extension View {
+    /// A fixed width on the Mac only (phone forms size their rows).
+    @ViewBuilder func macWidth(_ w: CGFloat) -> some View {
+        #if os(macOS)
+        frame(width: w)
+        #else
+        self
+        #endif
     }
 }

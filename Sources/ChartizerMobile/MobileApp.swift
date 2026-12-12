@@ -476,9 +476,12 @@ struct ChartTab: View {
                     }
                 }
                 .padding(.horizontal, 6).padding(.vertical, 2)
-                .glassCapsule()
-                .padding(.horizontal, 10).padding(.bottom, 6)
             }
+            // The capsule stays the width of what's visible and its contents scroll inside it, so the undo buttons
+            // beside it never cut its end off.
+            .clipShape(Capsule())
+            .glassCapsule()
+            .padding(.leading, 10).padding(.trailing, 6).padding(.bottom, 6)
             .onAppear { proxy.scrollTo(store.interval, anchor: .center) }
         }
     }

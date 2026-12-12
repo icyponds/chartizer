@@ -70,6 +70,16 @@ final class Store {
     }
     @ObservationIgnored var eventCardShown: String?
     var movingAverages: [MovingAverage] = [] { willSet { noteUserChange() } didSet { save() } }
+
+    /// The same average twice (an earlier sync merged two devices' default sets) is kept once.
+    static func dedupedAverages(_ list: [MovingAverage]) -> [MovingAverage] {
+        var seen: [MovingAverage] = []
+        return list.filter { m in
+            var k = m; k.id = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
+            if seen.contains(k) { return false }
+            seen.append(k); return true
+        }
+    }
     var provider: ProviderKind = .yahoo { didSet { if loaded { save(); Task { await reloadAll() } } } }
 
     /// Latest quotes. Not observed as a whole: each symbol's row observes only its own `QuoteCell`, so a tick on
@@ -309,6 +319,8 @@ final class Store {
 
     /// A new indicator; a second VWAP (or more) takes the next color of the theme's series palette.
     func newStudy(_ k: StudyKind) -> Study {
+        // The person's saved default for this indicator, if they saved one ("Save as my default").
+        if var t = IndicatorDefaults.template(k) { t.id = UUID(); return t.validated }
         var st = Study(k)
         if k == .vwap {
             let used = Set(studies.filter { $0.kind == .vwap }.map { $0.colorHex.uppercased() })
@@ -574,7 +586,7 @@ final class Store {
             studies = u.studies ?? Defaults.studies
             if let v = u.symbol { selectedSymbol = v }
             if let v = u.interval { interval = v }
-            if let v = u.movingAverages { movingAverages = v }
+            if let v = u.movingAverages { movingAverages = Self.dedupedAverages(v) }
             if let v = u.provider { provider = v }
             chartStyle = u.chartStyle ?? Defaults.chartStyle
             chartTheme = u.theme ?? Defaults.chartTheme
@@ -596,7 +608,7 @@ final class Store {
         if percentScale != u.percentScale { percentScale = u.percentScale }
         if drawings != u.drawings { drawings = u.drawings }
         if let v = u.studies, studies != v { studies = v }
-        if let v = u.movingAverages, movingAverages != v { movingAverages = v }
+        if let v = u.movingAverages.map(Self.dedupedAverages), movingAverages != v { movingAverages = v }
         if let v = u.chartStyle, chartStyle != v { chartStyle = v }
         if let v = u.theme, chartTheme != v { chartTheme = v }
         if let v = u.zoom, zoomBars != v { zoomBars = v }
@@ -609,6 +621,9 @@ final class Store {
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
             self?.saveUIStateNow()
+            // The live chart's cell too: on launch it is read back from windows.json, so a change saved only to
+            // settings.json was lost if the app didn't quit normally.
+            self?.saveGridNow()
         }
     }
 
@@ -617,6 +632,7 @@ final class Store {
         locked = Defaults.locked; logScale = Defaults.logScale; percentScale = Defaults.percentScale
         inverted = Defaults.inverted; autoScale = Defaults.autoScale
         movingAverages = Defaults.movingAverages; studies = Defaults.studies; interval = Defaults.interval
+        IndicatorDefaults.clearAll()
         chartStyle = Defaults.chartStyle
         chartTheme = Defaults.chartTheme
         extHoursColor = Defaults.extHoursColor; extHoursOpacity = Defaults.extHoursOpacity

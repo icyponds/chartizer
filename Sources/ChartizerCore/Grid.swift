@@ -242,7 +242,7 @@ extension Store {
     func applyCell(_ c: ChartLayout) {
         applyingCell = true
         defer { applyingCell = false }
-        chartStyle = c.chartStyle; studies = c.studies; movingAverages = c.movingAverages
+        chartStyle = c.chartStyle; studies = c.studies; movingAverages = Store.dedupedAverages(c.movingAverages)
         hiddenSeries = Set(c.hidden)
         if let cs = c.compares, cs != compareSymbols { compareSymbols = cs; compareBars = [:] }
         logScale = c.logScale; percentScale = c.percentScale; inverted = c.inverted; autoScale = c.autoScale

@@ -76,6 +76,10 @@ private let fibLevels: [(Double, String)] = [
     (0.618, "#089981"), (0.786, "#00BCD4"), (1, "#787B86"),
 ]
 
+#if os(macOS)
+@MainActor private var debugPreviewWindows: [NSWindow] = []
+#endif
+
 /// Candlestick chart with moving averages, volume, compare lines and drawings, all drawn in one Canvas.
 struct ChartView: View {
     var symbol: String = ""
@@ -287,6 +291,22 @@ struct ChartView: View {
             }
         }
         .onAppear {
+            // Debug hook for window captures: CHARTIZER_POPOVER=ma opens the moving-average settings, or an indicator's
+            // short name (RSI, MACD…) opens its settings, a few seconds after launch.
+            if let p = ProcessInfo.processInfo.environment["CHARTIZER_POPOVER"] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                    #if os(macOS)
+                    // In a window of its own, which window captures can find (a popover of a hidden copy isn't drawn).
+                    let content: AnyView = p == "ma" ? AnyView(ScrollView { MovingAverageEditor() }.frame(height: 620))
+                        : studies.first { $0.kind.short.lowercased() == p.lowercased() }.map { AnyView(StudySettings(id: $0.id)) } ?? AnyView(Text("No \(p)"))
+                    let w = NSWindow(contentViewController: NSHostingController(rootView: content.environment(store)))
+                    w.title = "Settings preview"; w.isReleasedWhenClosed = false; w.orderFront(nil)
+                    debugPreviewWindows.append(w)
+                    #else
+                    if p == "ma" { showMASettings = true } else { studySettings = studies.first { $0.kind.short.lowercased() == p.lowercased() }?.id }
+                    #endif
+                }
+            }
             recompute(); installScrollMonitor()
             restoreZoom()
             // The plot's width is known after the first layout.
@@ -590,11 +610,10 @@ struct ChartView: View {
     }
 
     private func recompute() {
-        let closes = bars.map(\.close)
-        maLines = averages.map { $0.kind == .sma ? sma(closes, $0.length) : ema(closes, $0.length) }
+        maLines = averages.map { $0.values(bars) }
         var so: [UUID: StudyOutput] = [:]
         let utc = SymbolMap.cryptoProduct(symbol) != nil || CapSeries.of(symbol) != nil
-        for s in studies { so[s.id] = s.compute(bars, intraday: interval.isIntraday, utcSessions: utc) }
+        for s in studies { so[s.id] = s.styled(s.compute(bars, intraday: interval.isIntraday, utcSessions: utc)) }
         studyOut = so
         recomputeProfiles()
         // Line each compare series up with the main bars (last value at or before each bar).
@@ -815,7 +834,7 @@ struct ChartView: View {
         drawPrice(clip, f, plot)
 
         for (k, ma) in averages.enumerated() where k < maLines.count && maLines[k].count == bars.count && maVisible(ma) {
-            strokeLine(clip, maLines[k], f, color: tc(ma.colorHex), width: 1.2, base: nil)
+            strokeLine(clip, maLines[k], f, color: tc(ma.colorHex), width: CGFloat(ma.width ?? 1.2), base: nil, dashed: ma.dashed == true)
         }
         for st in studies where st.kind.overlay && st.kind != .vpVisible && st.kind != .vpFixed && studyVisible(st) {
             if let out = overlayOutput(st, f), out.lines.first?.values.count == bars.count { drawStudy(clip, out, f, y: { f.y($0) }) }
@@ -881,7 +900,7 @@ struct ChartView: View {
     /// Lines, histograms, dots and band fills of one indicator, with `y` mapping values to the drawing area.
     private func drawStudy(_ ctx: GraphicsContext, _ out: StudyOutput, _ f: Frame, y: (Double) -> CGFloat, zeroY: CGFloat? = nil) {
         let lo = max(f.start - 1, 0)
-        for (a, b, hex) in out.fills where a < out.lines.count && b < out.lines.count {
+        for (a, b, hex) in out.fills where a < out.lines.count && b < out.lines.count && !out.lines[a].hidden && !out.lines[b].hidden {
             let la = out.lines[a].values, lb = out.lines[b].values
             var i = lo
             while i < min(f.end + 1, la.count) {
@@ -895,7 +914,7 @@ struct ChartView: View {
                 ctx.fill(p, with: .color(tc(hex).opacity(0.08)))
             }
         }
-        for line in out.lines {
+        for line in out.lines where !line.hidden {
             let v = line.values, color = tc(line.colorHex)
             let range = lo..<min(f.end + 1, v.count)
             switch line.style {
@@ -949,7 +968,7 @@ struct ChartView: View {
             // Scale: fixed (RSI 0–100) or fitted to the visible values.
             var lo = Double.infinity, hi = -Double.infinity
             if let fr = out.range { lo = fr.0; hi = fr.1 } else {
-                for l in out.lines { for i in f.start..<min(f.end, l.values.count) where !l.values[i].isNaN { lo = min(lo, l.values[i]); hi = max(hi, l.values[i]) } }
+                for l in out.lines where !l.hidden { for i in f.start..<min(f.end, l.values.count) where !l.values[i].isNaN { lo = min(lo, l.values[i]); hi = max(hi, l.values[i]) } }
                 if out.lines.contains(where: { $0.style == .histogram }) { lo = min(lo, 0); hi = max(hi, 0) }
                 for lv in out.levels where lv > lo - (hi - lo) && lv < hi + (hi - lo) { lo = min(lo, lv); hi = max(hi, lv) }
                 if !lo.isFinite || !hi.isFinite { continue }
@@ -965,7 +984,7 @@ struct ChartView: View {
                 var p = Path(); p.move(to: CGPoint(x: r.minX, y: yv(lv))); p.addLine(to: CGPoint(x: r.maxX, y: yv(lv)))
                 ctx.stroke(p, with: .color(Color(hex: T.guide)), style: StrokeStyle(lineWidth: 0.8, dash: [3, 3]))
             }
-            if out.range != nil, out.levels.count >= 2 {
+            if out.levelFill ?? (out.range != nil), out.levels.count >= 2 {
                 var band = Path(); band.addRect(CGRect(x: r.minX, y: yv(out.levels.last!), width: r.width, height: yv(out.levels.first!) - yv(out.levels.last!)))
                 ctx.fill(band, with: .color(tc(st.colorHex).opacity(0.05)))
             }
@@ -974,19 +993,20 @@ struct ChartView: View {
             // Axis labels: guide levels, or the scale's ends.
             let marks = out.levels.isEmpty ? [lo + (hi - lo) * 0.15, hi - (hi - lo) * 0.15] : out.levels
             for m in marks where yv(m) > r.minY + 8 && yv(m) < r.maxY - 6 {
-                ctx.draw(Text(paneLabel(m)).font(font).foregroundColor(T.textColor), at: CGPoint(x: r.maxX + 6, y: yv(m)), anchor: .leading)
+                ctx.draw(Text(paneLabel(m, out.precision)).font(font).foregroundColor(T.textColor), at: CGPoint(x: r.maxX + 6, y: yv(m)), anchor: .leading)
             }
-            if let lastLine = out.lines.first(where: { $0.style != .histogram }) ?? out.lines.first,
+            if let lastLine = out.lines.first(where: { $0.style != .histogram && !$0.hidden }) ?? out.lines.first(where: { !$0.hidden }),
                let lv = lastLine.values.last(where: { !$0.isNaN }) {
                 let yy = min(max(yv(lv), r.minY + 8), r.maxY - 8)
                 ctx.fill(Path(CGRect(x: r.maxX, y: yy - 8, width: axisWidth, height: 16)), with: .color(tc(lastLine.colorHex)))
-                ctx.draw(Text(paneLabel(lv)).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundColor(.white),
+                ctx.draw(Text(paneLabel(lv, out.precision)).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundColor(.white),
                          at: CGPoint(x: r.maxX + 6, y: yy), anchor: .leading)
             }
         }
     }
 
-    private func paneLabel(_ v: Double) -> String {
+    private func paneLabel(_ v: Double, _ precision: Int? = nil) -> String {
+        if let p = precision { return String(format: "%.\(p)f", v) }
         let a = abs(v)
         if a >= 1e5 { return (v < 0 ? "-" : "") + compact(a) }
         if a >= 100 { return String(format: "%.0f", v) }
@@ -1001,9 +1021,9 @@ struct ChartView: View {
             Text(st.title).foregroundStyle(.secondary)
             if let out = ref.visibleVWAP[st.id]?.out ?? studyOut[st.id] {
                 // A VWAP's legend shows the VWAP only, not each band.
-                ForEach(Array((st.kind == .vwap ? Array(out.lines.prefix(1)) : out.lines).enumerated()), id: \.offset) { _, l in
+                ForEach(Array((st.kind == .vwap ? Array(out.lines.prefix(1)) : out.lines.filter { !$0.hidden }).enumerated()), id: \.offset) { _, l in
                     let v = i < l.values.count ? l.values[i] : .nan
-                    Text(v.isNaN ? "–" : (st.kind.overlay ? fmt(v) : paneLabel(v))).foregroundColor(tc(l.colorHex))
+                    Text(v.isNaN ? "–" : out.precision.map { String(format: "%.\($0)f", v) } ?? (st.kind.overlay ? fmt(v) : paneLabel(v))).foregroundColor(tc(l.colorHex))
                 }
             }
         }
@@ -1018,7 +1038,15 @@ struct ChartView: View {
             Button("Remove \(st.kind.short)") { onRemoveStudy(st.id) }
         }
         .popover(isPresented: Binding(get: { studySettings == st.id }, set: { if !$0 { studySettings = nil } }), arrowEdge: .bottom) {
+            #if os(iOS)
+            NavigationStack {
+                StudySettings(id: st.id).environment(store)
+                    .navigationTitle(st.kind.rawValue).navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("Done") { studySettings = nil } }
+            }
+            #else
             StudySettings(id: st.id).environment(store)
+            #endif
         }
     }
 
@@ -1186,13 +1214,13 @@ struct ChartView: View {
         }
     }
 
-    private func strokeLine(_ ctx: GraphicsContext, _ line: [Double], _ f: Frame, color: Color, width: CGFloat, base: Double?) {
+    private func strokeLine(_ ctx: GraphicsContext, _ line: [Double], _ f: Frame, color: Color, width: CGFloat, base: Double?, dashed: Bool = false) {
         var path = Path(); var started = false
         for i in max(f.start - 1, 0)..<min(f.end + 1, line.count) where !line[i].isNaN {
             let pt = CGPoint(x: f.x(i), y: f.y(line[i], base: base))
             if started { path.addLine(to: pt) } else { path.move(to: pt); started = true }
         }
-        ctx.stroke(path, with: .color(color), lineWidth: width)
+        ctx.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: width, dash: dashed ? [5, 3] : []))
     }
 
     /// Date labels along the bottom, years, months, days or times depending on zoom.
@@ -1575,29 +1603,26 @@ struct ChartView: View {
                 }
                 if !averages.isEmpty {
                     legendRow("ma", hidden: hidden.contains("ma"), onGear: { showMASettings = true }) {
-                        Text(narrow ? "\(averages.count) MAs" : "\(averages.count) EMAs & MAs").foregroundStyle(.secondary)
+                        Text(MovingAverage.title(averages, narrow: narrow)).foregroundStyle(.secondary)
                         // Narrow charts: as many values as fit (about 55 points each).
                         ForEach(Array(averages.enumerated().prefix(narrow ? max(Int((plot.width - 110) / 55), 0) : averages.count)), id: \.element.id) { k, ma in
                             let v = k < maLines.count && i < maLines[k].count ? maLines[k][i] : .nan
                             Text(v.isNaN ? "–" : fmt(v)).foregroundColor(tc(ma.colorHex))
                                 .opacity(maVisible(ma) ? 1 : 0.35)
-                                .help("\(ma.kind.rawValue) \(ma.length)")
+                                .help(ma.label)
                         }
                     }
                     .popover(isPresented: $showMASettings, arrowEdge: .bottom) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Moving averages").font(.headline)
-                            ForEach(averages) { ma in
-                                Toggle(isOn: Binding(get: { !hidden.contains("ma:\(ma.id)") }, set: { _ in onToggleHidden("ma:\(ma.id)") })) {
-                                    HStack(spacing: 6) {
-                                        Circle().fill(tc(ma.colorHex)).frame(width: 8, height: 8)
-                                        Text("\(ma.kind.rawValue) \(ma.length)")
-                                    }
-                                }
-                                .checkboxStyle()
-                            }
+                        let editor = MovingAverageEditor(isHidden: { hidden.contains("ma:\($0)") }, toggleHidden: { onToggleHidden("ma:\($0)") })
+                            .environment(store)
+                        #if os(iOS)
+                        NavigationStack {
+                            editor.navigationTitle("Moving averages").navigationBarTitleDisplayMode(.inline)
+                                .toolbar { Button("Done") { showMASettings = false } }
                         }
-                        .padding(12)
+                        #else
+                        ScrollView { editor }.frame(maxHeight: 620)
+                        #endif
                     }
                 }
                 ForEach(studies.filter(\.kind.overlay)) { st in studyLegendRow(st, index: i) }
@@ -1655,6 +1680,10 @@ struct ChartView: View {
         .background(RoundedRectangle(cornerRadius: 4).fill(legendHover == key ? Color(hex: T.hover) : .clear))
         .contentShape(Rectangle())
         .onHover { legendHover = $0 ? key : (legendHover == key ? nil : legendHover) }
+        #if os(iOS)
+        // No hover on the phone: a tap on a legend line opens its settings.
+        .highPriorityGesture(TapGesture().onEnded { onGear?() }, including: onGear == nil ? .subviews : .all)
+        #endif
     }
 
     private func dateLabel(_ d: Date) -> String {
@@ -1790,9 +1819,9 @@ extension ChartView {
             return studyOut[st.id]
         }
         let a = max(0, min(f.start, bars.count - 1))
-        let key = "\(a)-\(bars.count)-\(bars[bars.count - 1].close)-\(st.params)-\(st.vwapOptions.bands)-\(st.vwapOptions.fill)-\(st.colorHex)"
+        let key = "\(a)-\(bars.count)-\(bars[bars.count - 1].close)-\(st.params)-\(st.vwapOptions.bands)-\(st.vwapOptions.fill)-\(st.colorHex)-\(st.style.map { "\($0)" } ?? "")"
         if let c = ref.visibleVWAP[st.id], c.key == key { return c.out }
-        let out = VWAPCalc.output(VWAPCalc.run(bars, from: a), study: st)
+        let out = st.styled(VWAPCalc.output(VWAPCalc.run(bars, from: a), study: st))
         ref.visibleVWAP[st.id] = (key, out)
         return out
     }

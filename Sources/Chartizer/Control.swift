@@ -123,6 +123,65 @@ extension Study {
          "params": Dictionary(uniqueKeysWithValues: kind.params.enumerated().map { ($1.0, p($0)) }), "color": colorHex]
             .merging(kind == .vpFixed || kind == .vpVisible ? profileInfo : [:]) { a, _ in a }
             .merging(kind == .vwap ? vwapInfo : [:]) { a, _ in a }
+            .merging(styleInfo) { a, _ in a }
+    }
+    /// Source, average type, offset, lines, levels and decimals, as the settings sheet shows them.
+    private var styleInfo: [String: Any] {
+        guard kind != .vpFixed && kind != .vpVisible else { return [:] }
+        var d: [String: Any] = [:]
+        if let s = source { d["source"] = s.rawValue }
+        if let m = maType { d["ma_type"] = m.rawValue }
+        if kind.takesOffset { d["offset"] = style?.offset ?? 0 }
+        d["precision"] = style?.precision.map { $0 as Any } ?? "auto"
+        let out = styled(compute([], intraday: false))
+        d["lines"] = out.lines.map { ["name": $0.name, "color": $0.colorHex, "width": Double($0.width),
+                                      "dashed": $0.style == .dashed, "visible": !$0.hidden] as [String: Any] }
+        let base = compute([], intraday: false)
+        if !base.levels.isEmpty {
+            d["levels"] = style?.levels ?? base.levels; d["show_levels"] = style?.showLevels != false
+            d["level_fill"] = style?.levelFill ?? (base.range != nil)
+        }
+        d["has_my_default"] = IndicatorDefaults.template(kind) != nil
+        return d
+    }
+
+    /// Settings-sheet options from MCP arguments.
+    mutating func applyStyleArgs(_ a: CommandArgs) throws {
+        var s = style ?? StudyStyle()
+        if let v = a.optString("source") {
+            guard kind.defaultSource != nil else { throw ControlError("\(kind.rawValue) has no price source") }
+            guard let p = PriceSource(rawValue: v.lowercased()) else { throw ControlError("Source: \(PriceSource.allCases.map(\.rawValue).joined(separator: ", "))") }
+            s.source = p == kind.defaultSource ? nil : p
+        }
+        if let v = a.optString("ma_type") {
+            guard let def = kind.defaultMA else { throw ControlError("\(kind.rawValue) has no moving-average type") }
+            guard let m = MovingAverage.Kind(rawValue: v.uppercased()) else { throw ControlError("ma_type: \(MovingAverage.Kind.allCases.map(\.rawValue).joined(separator: ", "))") }
+            s.maType = m == def ? nil : m
+        }
+        if let v = a.double("offset") {
+            guard kind.takesOffset else { throw ControlError("\(kind.rawValue) takes no offset") }
+            s.offset = Int(v.rounded())
+        }
+        if let v = a.optString("precision") { s.precision = v == "auto" ? nil : Int(v) }
+        else if let v = a.double("precision") { s.precision = Int(v) }
+        if let ls = a.object("lines") {
+            var map = s.lines ?? [:]
+            for (name, val) in ls {
+                guard let o = val as? [String: Any] else { continue }
+                var l = map[name] ?? LineStyle()
+                if let c = o["color"] as? String { l.color = c }
+                if let w = (o["width"] as? NSNumber)?.doubleValue { l.width = min(max(w, 0.5), 6) }
+                if let d = o["dashed"] as? Bool { l.dashed = d }
+                if let v = o["visible"] as? Bool { l.hidden = v ? nil : true }
+                map[name] = l == LineStyle() ? nil : l
+            }
+            s.lines = map.isEmpty ? nil : map
+        }
+        if let lv = a.array("levels") { let v = lv.compactMap { ($0 as? NSNumber)?.doubleValue }; s.levels = v.isEmpty ? nil : v }
+        if let v = a.bool("show_levels") { s.showLevels = v ? nil : false }
+        if let v = a.bool("level_fill") { s.levelFill = v }
+        style = s.isEmpty ? nil : s
+        self = validated
     }
     private var vwapInfo: [String: Any] {
         let o = vwapOptions
@@ -287,7 +346,9 @@ enum AppCommands {
             "theme": s.chartTheme,
             "chart_style": json(s.chartStyle),
             "indicators": s.studies.map { var i = $0.info; i["visible"] = !s.hiddenSeries.contains("st:\($0.id)"); return i },
-            "moving_averages": s.movingAverages.map { ["id": $0.id.uuidString, "kind": $0.kind.rawValue, "length": $0.length, "color": $0.colorHex] },
+            "moving_averages": s.movingAverages.map { ["id": $0.id.uuidString, "kind": $0.kind.rawValue, "length": $0.length, "color": $0.colorHex,
+                                                       "source": ($0.source ?? .close).rawValue, "offset": $0.offset ?? 0, "width": $0.width ?? 1.2,
+                                                       "dashed": $0.dashed == true, "visible": !s.hiddenSeries.contains("ma:\($0.id)")] as [String: Any] },
             "hidden": Array(s.hiddenSeries).sorted(),
             "compares": s.compareSymbols,
             "toggles": ["log": s.logScale, "percent": s.percentScale, "invert": s.inverted, "auto": s.autoScale,
@@ -686,17 +747,31 @@ enum AppCommands {
         })
         c.append(AppCommand(name: "update_indicator", summary: "Change an indicator's parameters, color or visibility.",
                    params: [.req("id", .string, "Indicator id (or its name)"), .opt("params", .object, "Parameter values by name"),
-                            .opt("color", .string, "Hex color"), .opt("visible", .boolean, "Show or hide"), .opt("reset", .boolean, "Back to default parameters and color")] + profileParams) { (s: Store, a: CommandArgs) async throws -> Any in
+                            .opt("color", .string, "Hex color"), .opt("visible", .boolean, "Show or hide"),
+                            .opt("reset", .string, "Back to 'mine' (your saved default for this indicator, else shipped) or 'shipped' (also forgets your saved default)", choices: ["mine", "shipped"]),
+                            .opt("source", .string, "Price source, for indicators that take one", choices: PriceSource.allCases.map(\.rawValue)),
+                            .opt("ma_type", .string, "Moving average it's built on (Bollinger, envelope, Keltner, MACD)", choices: MovingAverage.Kind.allCases.map(\.rawValue)),
+                            .opt("offset", .integer, "Bars to shift the lines (overlays such as Bollinger, Keltner, Donchian, the averages)"),
+                            .opt("precision", .string, "Decimals in the legend and axis: 0–8 or 'auto'"),
+                            .opt("lines", .object, "Per output line, by name: {color, width, dashed, visible}"),
+                            .opt("levels", .array, "Guide levels, e.g. [20, 50, 80]", items: .number),
+                            .opt("show_levels", .boolean, "Show the guide levels"), .opt("level_fill", .boolean, "Shade between the outer levels"),
+                            .opt("save_as_default", .boolean, "Save this indicator's settings as your default for new ones")] + profileParams) { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try study(s, a)
             var st = s.studies[i]
-            if a.bool("reset") == true { let id = st.id; st = Study(st.kind); st.id = id }
+            if let r = a.optString("reset") ?? (a.bool("reset") == true ? "mine" : nil) {
+                if r == "shipped" { IndicatorDefaults.clear(st.kind) }
+                let old = st; st = s.newStudy(st.kind); st.id = old.id; st.paneHeight = old.paneHeight; st.abovePrice = old.abovePrice
+            }
             if let p = a.object("params") {
                 for (k, d) in st.kind.params.enumerated() { if let v = (p[d.0] as? NSNumber)?.doubleValue { while st.params.count <= k { st.params.append(st.kind.params[st.params.count].1) }; st.params[k] = v } }
             }
             if let c = a.optString("color") { st.colorHex = c }
             try st.applyProfileArgs(a)
             try st.applyVWAPArgs(a)
+            try st.applyStyleArgs(a)
             s.studies[i] = st
+            if a.bool("save_as_default") == true { IndicatorDefaults.save(st) }
             if let v = a.bool("visible"), s.hiddenSeries.contains("st:\(st.id)") == v { s.toggleHidden("st:\(st.id)") }
             return st.info
         })
@@ -776,16 +851,34 @@ enum AppCommands {
             }
             return paneList(s)
         })
-        c.append(AppCommand(name: "set_moving_averages", summary: "Replace the moving averages: list of {kind: SMA|EMA, length, color}. Empty list removes all; 'reset': true restores the defaults.",
-                   params: [.opt("averages", .array, "Moving averages", items: .object), .opt("reset", .boolean, "Default set")]) { (s: Store, a: CommandArgs) async throws -> Any in
-            if a.bool("reset") == true { s.movingAverages = Defaults.movingAverages }
-            else if let list = a.array("averages") as? [[String: Any]] {
-                s.movingAverages = list.compactMap { m in
-                    guard let l = (m["length"] as? NSNumber)?.intValue else { return nil }
-                    let k: MovingAverage.Kind = ((m["kind"] as? String)?.uppercased() == "SMA") ? .sma : .ema
-                    return MovingAverage(kind: k, length: max(1, l), colorHex: (m["color"] as? String) ?? "#2962FF")
+        c.append(AppCommand(name: "set_moving_averages", summary: "Replace the moving averages: list of {kind: \(MovingAverage.Kind.allCases.map(\.rawValue).joined(separator: "|")), length, color, source (close, open, high, low, hl2, hlc3, ohlc4), offset (bars, + right), width (pt), dashed, visible}. Empty list removes all. 'reset': 'mine' (your saved set, else shipped) or 'shipped'. 'save_as_default' saves the resulting set as yours for new charts.",
+                   params: [.opt("averages", .array, "Moving averages", items: .object),
+                            .opt("reset", .string, "Back to your saved set ('mine') or the shipped one ('shipped', also forgets yours)", choices: ["mine", "shipped"]),
+                            .opt("save_as_default", .boolean, "Save the set as your default")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            if let r = a.optString("reset") ?? (a.bool("reset") == true ? "shipped" : nil) {
+                if r == "shipped" { IndicatorDefaults.clearAverages(); s.movingAverages = Defaults.movingAverages }
+                else { s.movingAverages = IndicatorDefaults.startingAverages }
+            } else if let list = a.array("averages") as? [[String: Any]] {
+                var hide: [UUID] = [], show: [UUID] = []
+                s.movingAverages = try list.map { m in
+                    guard let l = (m["length"] as? NSNumber)?.intValue else { throw ControlError("Each average needs a length") }
+                    let ks = (m["kind"] as? String)?.uppercased() ?? "EMA"
+                    guard let k = MovingAverage.Kind(rawValue: ks) else { throw ControlError("kind: \(MovingAverage.Kind.allCases.map(\.rawValue).joined(separator: ", "))") }
+                    var ma = MovingAverage(kind: k, length: l, colorHex: (m["color"] as? String) ?? "#2962FF")
+                    if let src = m["source"] as? String {
+                        guard let p = PriceSource(rawValue: src.lowercased()) else { throw ControlError("source: \(PriceSource.allCases.map(\.rawValue).joined(separator: ", "))") }
+                        ma.source = p == .close ? nil : p
+                    }
+                    ma.offset = (m["offset"] as? NSNumber)?.intValue
+                    ma.width = (m["width"] as? NSNumber)?.doubleValue
+                    ma.dashed = (m["dashed"] as? Bool) == true ? true : nil
+                    if let v = m["visible"] as? Bool { if v { show.append(ma.id) } else { hide.append(ma.id) } }
+                    return ma.validated
                 }
+                for id in hide where !s.hiddenSeries.contains("ma:\(id)") { s.toggleHidden("ma:\(id)") }
+                _ = show
             }
+            if a.bool("save_as_default") == true { IndicatorDefaults.saveAverages(s.movingAverages) }
             return state(s)["moving_averages"]!
         })
 

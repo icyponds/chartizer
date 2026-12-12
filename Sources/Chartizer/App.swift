@@ -1011,7 +1011,7 @@ struct DetailView: View {
                     IndicatorPicker(onEditMAs: { showIndicators = false; DispatchQueue.main.async { showMAEditor = true } })
                         .environment(store).padding()
                 }
-                .popover(isPresented: $showMAEditor) { IndicatorEditor().environment(store).padding() }
+                .popover(isPresented: $showMAEditor) { MovingAverageEditor().environment(store) }
         } else { b }
     }
 
@@ -1054,37 +1054,6 @@ struct DetailView: View {
     }
 }
 
-
-struct IndicatorEditor: View {
-    @Environment(Store.self) private var store
-    private let palette = ["#2962FF", "#FF9800", "#E91E63", "#00BCD4", "#9C27B0", "#4CAF50", "#FFEB3B"]
-
-    var body: some View {
-        @Bindable var store = store
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Moving averages").font(.headline)
-            ForEach($store.movingAverages) { $ma in
-                HStack {
-                    Picker("", selection: $ma.kind) {
-                        ForEach(MovingAverage.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.labelsHidden().frame(width: 70)
-                    TextField("Length", value: $ma.length, format: .number).frame(width: 50)
-                    ColorPicker("", selection: Binding(
-                        get: { Color(hex: ma.colorHex) },
-                        set: { ma.colorHex = $0.hexString })).labelsHidden()
-                    Button(role: .destructive) { store.movingAverages.removeAll { $0.id == ma.id } } label: {
-                        Image(systemName: "minus.circle")
-                    }.buttonStyle(.borderless)
-                }
-            }
-            Button("Add moving average") {
-                let color = palette[store.movingAverages.count % palette.count]
-                store.movingAverages.append(MovingAverage(kind: .sma, length: 100, colorHex: color))
-            }
-        }
-        .frame(width: 280)
-    }
-}
 
 struct SettingsView: View {
     @Environment(Store.self) private var store

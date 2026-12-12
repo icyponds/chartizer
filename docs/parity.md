@@ -43,6 +43,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Date & price range label: change, bars and elapsed time (days on daily charts; d/h/m intraday) | ✓ | Same label |
 | Menus mark the current choice with a checkmark (chart type, watchlist, layout, grid, crypto feed, timeframe, drawing tool) | ✓ | Same menus, same checkmarks |
 | Volume profile style (filled / outline only / both), outline width, opacity sliders | ✓ | Same indicator settings sheet |
+| Moving averages: 8 types, source, offset, width, dash; every indicator's inputs, source, MA type, line styles, levels, decimals; save as my default / reset | ✓ | Same settings as forms: tap a legend line, or Indicators → On the chart / Moving averages |
 | Extended-hours shading color and opacity (theme warm gray by default) | ✓ | Chart style sheet |
 | Config sync with the Mac (iCloud Drive), export / import | ✓ | Pick iCloud Drive/Chartizer once in Files |
 | AI control (MCP server) | Mac-only | An iPhone app can't host a local server for other apps |
