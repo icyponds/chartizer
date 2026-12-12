@@ -21,6 +21,7 @@ Requires macOS 14+ and the Swift toolchain (Xcode or Command Line Tools).
 
 ```sh
 ./build.sh          # builds dist/Chartizer.app
+./clean.sh          # removes .build and dist (build output only)
 open dist/Chartizer.app
 ```
 

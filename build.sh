@@ -2,7 +2,7 @@
 # Builds Chartizer.app into ./dist. Needs Xcode Command Line Tools (xcode-select --install).
 set -euo pipefail
 cd "$(dirname "$0")"
-swift build -c release --arch arm64
+swift build -c release --arch arm64 --disable-index-store
 APP=dist/Chartizer.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
