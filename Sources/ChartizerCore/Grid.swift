@@ -72,6 +72,8 @@ struct ChartWindowState: Codable, Identifiable, Equatable {
     /// The timeframe every chart follows unless it has its own (`ownInterval`, by cell id).
     var sharedInterval: Interval? = nil
     var ownInterval: Set<UUID>? = nil
+    /// Windows that share a tab group id are tabs of one window (macOS window tabs); nil: a window of its own.
+    var tabGroup: UUID? = nil
 
     var shared: Interval { sharedInterval ?? cells.first?.interval ?? Defaults.interval }
     func hasOwnInterval(_ k: Int) -> Bool { cellIDs.indices.contains(k) && (ownInterval?.contains(cellIDs[k]) ?? false) }
@@ -403,6 +405,15 @@ extension Store {
         let id = UUID()
         ensureWindow(id)
         scheduleGridSave()
+        return id
+    }
+
+    /// A new tab next to `parent` (default: the key window), its own workspace starting with a copy of the live chart.
+    func newTabState(parent: UUID? = nil) -> UUID {
+        let id = newWindowState()
+        #if os(macOS)
+        if let p = parent ?? WindowTracker.keyWindowID() { pendingTabParent[id] = p }
+        #endif
         return id
     }
 
@@ -848,10 +859,49 @@ struct WindowTracker: NSViewRepresentable {
     }
     func updateNSView(_ nsView: NSView, context: Context) {}
 
+    /// Open windows by id (weak), for tabs and agent commands.
+    private final class Weak { weak var w: NSWindow?; init(_ w: NSWindow) { self.w = w } }
+    @MainActor private static var registry: [UUID: Weak] = [:]
+    @MainActor static func nsWindow(_ id: UUID) -> NSWindow? { registry[id]?.w }
+    @MainActor static func id(of w: NSWindow?) -> UUID? { guard let w else { return nil }; return registry.first { $0.value.w === w }?.key }
+    @MainActor static func keyWindowID() -> UUID? { id(of: NSApp.keyWindow) ?? id(of: NSApp.mainWindow) }
+
+    /// Records which windows are tabs of one another (the user can drag tabs in and out), for windows.json.
+    @MainActor static func syncTabGroups(_ store: Store) {
+        var changed = false
+        for (id, box) in registry {
+            guard let w = box.w, let i = store.windowIndex(id) else { continue }
+            let mates = (w.tabbedWindows ?? []).compactMap { Self.id(of: $0) }
+            let group: UUID? = mates.count > 1 ? mates.min { $0.uuidString < $1.uuidString } : nil
+            if store.chartWindows[i].tabGroup != group { store.chartWindows[i].tabGroup = group; changed = true }
+            let inset = (w.frame.height - w.contentLayoutRect.height).rounded()
+            if store.windowTopInset[id] != inset { store.windowTopInset[id] = inset }
+        }
+        if changed { store.scheduleGridSave() }
+    }
+
     @MainActor final class Coordinator {
         private var tokens: [NSObjectProtocol] = []
         func attach(_ w: NSWindow?, id: UUID, store: Store) {
             guard let w, tokens.isEmpty else { return }
+            // Window restoration can bring back a second window for an id that is already open: close the copy.
+            if let other = WindowTracker.nsWindow(id), other !== w {
+                DispatchQueue.main.async { w.close() }
+                return
+            }
+            WindowTracker.registry[id] = Weak(w)
+            // The app reopens its windows and tabs itself (windows.json); AppKit's own restoration would double them.
+            w.isRestorable = false
+            w.tabbingIdentifier = "ChartizerChart"
+            // Join a tab group: a new tab (⌘T), or a window that was a tab at quit and whose group is already open.
+            let saved = store.windowIndex(id).flatMap { store.chartWindows[$0].tabGroup }
+            let parentID = store.pendingTabParent.removeValue(forKey: id)
+                ?? saved.flatMap { g in store.chartWindows.first { $0.id != id && $0.tabGroup == g && WindowTracker.nsWindow($0.id) != nil }?.id }
+            if let pid = parentID, let parent = WindowTracker.nsWindow(pid), parent !== w {
+                parent.addTabbedWindow(w, ordered: .above)
+                if store.pendingTabParent.isEmpty, saved == nil { w.makeKeyAndOrderFront(nil) }
+                DispatchQueue.main.async { WindowTracker.syncTabGroups(store) }
+            }
             if let i = store.windowIndex(id), let f = store.chartWindows[i].frame, f.count == 4 {
                 w.setFrame(NSRect(x: f[0], y: f[1], width: f[2], height: f[3]), display: true)
             } else if id == Store.mainWindowID {
@@ -870,6 +920,7 @@ struct WindowTracker: NSViewRepresentable {
             tokens.append(nc.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: w, queue: .main, using: save))
             tokens.append(nc.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w, queue: .main) { _ in
                 MainActor.assumeIsolated {
+                    WindowTracker.syncTabGroups(store)
                     guard let i = store.windowIndex(id) else { return }
                     store.activate(window: id, cell: store.chartWindows[i].active)
                 }
@@ -878,12 +929,20 @@ struct WindowTracker: NSViewRepresentable {
                 MainActor.assumeIsolated {
                     guard let w else { return }
                     if w.occlusionState.contains(.visible) { store.hiddenWindows.remove(id) } else { store.hiddenWindows.insert(id) }
+                    // A tab brought to the front becomes the live chart, so the bar above it shows its symbol.
+                    if w.occlusionState.contains(.visible), (w.tabbedWindows?.count ?? 0) > 1, w.tabGroup?.selectedWindow === w,
+                       store.liveWindow != id, let i = store.windowIndex(id) {
+                        store.activate(window: id, cell: store.chartWindows[i].active)
+                    }
                 }
             })
             tokens.append(nc.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     // Quitting closes windows too; give the app a moment so those stay saved.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { store.windowClosed(id) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        store.windowClosed(id)
+                        if !store.terminating { WindowTracker.registry[id] = nil; WindowTracker.syncTabGroups(store) }
+                    }
                     self?.tokens.forEach(nc.removeObserver)
                     self?.tokens = []
                 }
@@ -900,5 +959,9 @@ struct NewWindowButton: View {
     var body: some View {
         Button("New Window") { openWindow(value: store.newWindowState()) }
             .keyboardShortcut("n")
+        #if os(macOS)
+        Button("New Tab") { openWindow(value: store.newTabState()) }
+            .keyboardShortcut("t")
+        #endif
     }
 }

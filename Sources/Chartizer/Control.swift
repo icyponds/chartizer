@@ -284,11 +284,56 @@ enum AppCommands {
             let id = s.newWindowState(); open(id)
             return ["window": s.chartWindows.count]
         })
+        c.append(AppCommand(name: "list_tabs", summary: "Windows grouped by tab bar: each group lists its tabs (window numbers, title, active chart) and which tab is showing.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+            WindowTracker.syncTabGroups(s)
+            var groups: [[String: Any]] = [], seen = Set<UUID>()
+            for (n, w) in s.chartWindows.enumerated() where !seen.contains(w.id) {
+                let mates = s.chartWindows.enumerated().filter { $0.element.id == w.id || (w.tabGroup != nil && $0.element.tabGroup == w.tabGroup) }
+                mates.forEach { seen.insert($0.element.id) }
+                let shown = mates.first { WindowTracker.nsWindow($0.element.id)?.tabGroup?.selectedWindow === WindowTracker.nsWindow($0.element.id) }
+                groups.append(["tabs": mates.map { m -> [String: Any] in
+                    let ns = WindowTracker.nsWindow(m.element.id)
+                    return ["window": m.offset + 1, "title": ns?.title ?? "", "key": ns?.isKeyWindow ?? false] },
+                               "showing": (shown ?? mates.first).map { $0.offset + 1 } ?? n + 1])
+            }
+            return groups
+        })
+        c.append(AppCommand(name: "new_tab", summary: "Open a new tab (its own charts, starting with a copy of the active chart) next to a window's tabs.",
+                            params: [.opt("window", .integer, "Window whose tab bar gets the tab (default: the active one)"),
+                                     .opt("symbol", .string, "Symbol for the new tab")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            guard let open = s.openWindowAction else { throw ControlError("No window to open from") }
+            let parent = try window(s, a)
+            let id = s.newTabState(parent: parent)
+            if let sym = a.optString("symbol"), let i = s.windowIndex(id) {
+                for k in s.chartWindows[i].cells.indices { s.chartWindows[i].cells[k].symbol = sym.uppercased() }
+            }
+            open(id)
+            try? await Task.sleep(for: .milliseconds(400))
+            if let i = s.windowIndex(id) { s.activate(window: id, cell: s.chartWindows[i].active) }
+            return ["window": (s.windowIndex(id) ?? 0) + 1]
+        })
+        c.append(AppCommand(name: "select_tab", summary: "Show a tab (by window number) and make it the active window.",
+                            params: [.req("window", .integer, "Window number (see list_tabs)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let id = try window(s, a)
+            guard let ns = WindowTracker.nsWindow(id) else { throw ControlError("That window isn't open") }
+            ns.tabGroup?.selectedWindow = ns
+            ns.makeKeyAndOrderFront(nil)
+            if let i = s.windowIndex(id) { s.activate(window: id, cell: s.chartWindows[i].active) }
+            return ["window": a.int("window") ?? 0]
+        })
+        c.append(AppCommand(name: "close_tab", summary: "Close a tab (by window number); the main window's first tab stays.",
+                            params: [.req("window", .integer, "Window number (see list_tabs)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let id = try window(s, a)
+            guard id != Store.mainWindowID else { throw ControlError("The main window stays open") }
+            WindowTracker.nsWindow(id)?.close()
+            s.windowClosed(id)
+            return ["windows": s.chartWindows.count]
+        })
         c.append(AppCommand(name: "close_window", summary: "Close a window (not the main one, window 1).",
                             params: [.req("window", .integer, "Window number")]) { (s: Store, a: CommandArgs) async throws -> Any in
             let id = try window(s, a)
             guard id != Store.mainWindowID else { throw ControlError("The main window stays open") }
-            NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue.contains(id.uuidString) == true }?.close()
+            (WindowTracker.nsWindow(id) ?? NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue.contains(id.uuidString) == true })?.close()
             s.windowClosed(id)
             return ["windows": s.chartWindows.count]
         })

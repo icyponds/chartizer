@@ -52,19 +52,24 @@ struct ContentView: View {
     @Environment(\.openWindow) private var openWindow
     let windowID: UUID
     @StateVar private var keyMonitor: Any?
+    private var isTabbed: Bool { store.chartWindows.first { $0.id == windowID }?.tabGroup != nil }
+    /// With tabs the tab bar sits under the window-button row; the charts start below it.
+    private var tabInset: CGFloat {
+        isTabbed ? max((store.windowTopInset[windowID] ?? 56) - DetailView.barHeight(tabbed: true), 0) : 0
+    }
 
     var body: some View {
         @Bindable var store = store
         HStack(spacing: 0) {
             // The tool rail starts below the top bar, so no line runs through the window buttons.
             VStack(spacing: 0) {
-                Color.clear.frame(height: DetailView.barHeight)
+                Color.clear.frame(height: DetailView.barHeight(tabbed: isTabbed) + tabInset)
                 Divider()
                 ToolRail()
             }
             .frame(width: 44).zIndex(2)
             VStack(spacing: 0) {
-                Color.clear.frame(height: DetailView.barHeight)
+                Color.clear.frame(height: DetailView.barHeight(tabbed: isTabbed) + tabInset)
                 Rectangle().fill(Color(nsColor: .separatorColor)).frame(width: 1)
             }
             .frame(width: 1)
@@ -75,15 +80,21 @@ struct ContentView: View {
                 let w = min(maxW, max(210, CGFloat(ProcessInfo.processInfo.environment["CHARTIZER_WL_WIDTH"].flatMap(Double.init)
                                                    ?? Double(store.savedWatchlistWidth ?? total * Defaults.watchlistFraction))))
                 HStack(spacing: 0) {
-                    DetailView(windowID: windowID).frame(maxWidth: .infinity)
+                    DetailView(windowID: windowID, tabInset: tabInset).frame(maxWidth: .infinity)
                     if store.chartWindows.first(where: { $0.id == windowID })?.showWatchlist ?? true {
                         SplitHandle { dx in store.setWatchlistWidth(min(maxW, max(210, w - dx))) }
-                        WatchlistView().frame(width: w)
+                        // With tabs, the watchlist starts below the tab bar (its header keeps the window-button row's height).
+                        VStack(spacing: 0) {
+                            if tabInset > 0 { Color.clear.frame(height: DetailView.barHeight(tabbed: true) + tabInset) }
+                            WatchlistView()
+                        }
+                        .frame(width: w)
                     }
                 }
             }
         }
-        // The title bar is hidden: the top bar sits level with the window buttons, as in Mail.
+        // The title bar is hidden: the top bar sits level with the window buttons, as in Mail. With tabs, the
+        // tab bar takes that row's place and the bar sits below it.
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $store.showSearch) { SearchPanel().environment(store).dismissOnOutsideClick() }
         .onAppear(perform: installTypeToSearch)
@@ -631,6 +642,7 @@ struct SearchPanel: View {
 struct DetailView: View {
     @Environment(Store.self) private var store
     let windowID: UUID
+    var tabInset: CGFloat = 0
     @StateVar private var showIndicators = false
     @StateVar private var showMAEditor = false
     @StateVar private var showFinancials = false
@@ -650,12 +662,23 @@ struct DetailView: View {
             topBar
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
+            Color.clear.frame(height: tabInset)
             Divider()
             ChartGridView(windowID: windowID)
             Divider()
             bottomBar
         }
-        .navigationTitle(Bundle.main.bundleIdentifier == "local.chartizer" ? "Chartizer" : "Chartizer (test copy)")
+        // "NVDA · D": the window's (or tab's) active chart; shown in the tab bar and the Window menu.
+        .navigationTitle(windowTitle)
+    }
+
+    private var windowTitle: String {
+        var sym = store.selectedSymbol, iv = store.interval
+        if windowID != store.liveWindow, let w = store.chartWindows.first(where: { $0.id == windowID }), w.cells.indices.contains(w.active) {
+            sym = w.cells[w.active].symbol; iv = w.cells[w.active].interval
+        }
+        let t = sym.map { "\(SymbolMap.display($0)) · \(iv.rawValue)" } ?? "Chartizer"
+        return Bundle.main.bundleIdentifier == "local.chartizer" ? t : t + " (test copy)"
     }
 
     // MARK: Top bar
@@ -698,7 +721,7 @@ struct DetailView: View {
         }
         // Room for the window buttons on the left (the bar starts after the tool rail, which is narrower).
         .padding(.leading, 30).padding(.trailing, 10)
-        .frame(height: Self.barHeight)
+        .frame(height: Self.barHeight(tabbed: tabInset > 0))
         .sheet(isPresented: $showFinancials) {
             if let s = store.selectedSymbol { FinancialsView(symbol: s).dismissOnOutsideClick() }
         }
@@ -739,7 +762,8 @@ struct DetailView: View {
     }
 
     /// Height of the top bar; the tool rail starts below it.
-    static let barHeight: CGFloat = 38
+    /// With tabs it shares the window-button row's height, so the tab bar fits right under it.
+    static func barHeight(tabbed: Bool) -> CGFloat { tabbed ? 28 : 38 }
 
     @ViewBuilder private func barLabel(_ title: String, _ icon: String, _ level: Int) -> some View {
         if level >= 2 { Image(systemName: icon) } else { Label(title, systemImage: icon) }
