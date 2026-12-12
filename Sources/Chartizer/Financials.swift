@@ -37,9 +37,15 @@ struct Financials: Sendable {
     var dividendRate: Double?       // annual $ per share
     var exDividendDate: Date?
     var dividendPayDate: Date?
+    var payoutRatio: Double?        // fraction of earnings paid as dividends
     var quarterly: [FinPeriod] = []
     var annual: [FinPeriod] = []
+    /// Reported line items by series name ("quarterlyTotalRevenue", "annualNetIncome", …), oldest first.
+    var statements: [String: [FinPoint]] = [:]
+    var fromSEC = false
 }
+
+struct FinPoint: Sendable { let date: Date; let value: Double }
 
 actor FinancialsProvider {
     static let shared = FinancialsProvider()
@@ -83,8 +89,15 @@ actor FinancialsProvider {
         if let (t, f) = cache[sym], Date().timeIntervalSince(t) < 30 * 60 { return f }
         async let series = timeseries(sym)
         async let summary = quoteSummary(sym)
-        let ts = (try? await series) ?? [:]
+        async let filings = SECFacts.shared.series(raw)
+        var ts = (try? await series) ?? [:]
         var f = (try? await summary) ?? Financials()
+        // SEC filings: up to ~10 years of quarterly/annual revenue, GAAP EPS and income lines. They replace Yahoo's
+        // timeseries, which is often empty or only covers the last 4–5 quarters.
+        let sec = await filings
+        for (k, v) in sec where !v.isEmpty { ts[k] = v }
+        f.fromSEC = !sec.isEmpty
+        f.statements = ts.mapValues { $0.map { FinPoint(date: $0.0, value: $0.1) } }
         if ts.isEmpty && f.marketCap == nil { throw DataError.badResponse("No financial data for \(SymbolMap.display(raw))") }
         merge(&f, ts)
         cache[sym] = (Date(), f)
@@ -165,6 +178,7 @@ actor FinancialsProvider {
         f.dividendPayDate = raw(cal, "dividendDate").map { Date(timeIntervalSince1970: $0) }
         f.dividendYield = raw(sd, "dividendYield") ?? raw(sd, "trailingAnnualDividendYield")
         f.dividendRate = raw(sd, "dividendRate") ?? raw(sd, "trailingAnnualDividendRate")
+        f.payoutRatio = raw(sd, "payoutRatio")
 
         // Last 4 quarters: adjusted EPS actual vs. consensus.
         for h in ((r["earningsHistory"] as? [String: Any])?["history"] as? [[String: Any]]) ?? [] {
@@ -255,191 +269,6 @@ private func num(_ any: Any?) -> Double? {
     return nil
 }
 
-// MARK: - View
-
-struct FinancialsView: View {
-    let symbol: String
-    @Environment(\.dismiss) private var dismiss
-    @StateVar private var data: Financials?
-    @StateVar private var error: String?
-    @StateVar private var annual = false
-    @StateVar private var hover: String?
-
-    private let blue = Color(hex: "#2962FF"), orange = Color(hex: "#FF9800"), green = Color(hex: "#089981"), red = Color(hex: "#F23645")
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(data?.name ?? SymbolMap.display(symbol)).font(.title3.weight(.semibold))
-                Text("· Earnings").foregroundStyle(.secondary)
-                Spacer()
-                Picker("", selection: $annual) { Text("Quarterly").tag(false); Text("Annual").tag(true) }
-                    .pickerStyle(.segmented).fixedSize()
-                Button { dismiss() } label: { Image(systemName: "xmark") }.buttonStyle(.borderless).keyboardShortcut(.cancelAction)
-            }
-            if let data {
-                stats(data)
-                let periods = visible(data)
-                if periods.isEmpty {
-                    emptyState("No earnings data", "chart.bar", nil)
-                } else {
-                    Text("EPS").font(.headline)
-                    epsChart(periods).frame(height: 170)
-                    Text("Revenue").font(.headline)
-                    revenueChart(periods).frame(height: 130)
-                    table(periods, currency: data.currency)
-                }
-            } else if let error {
-                emptyState("No financials available for \(SymbolMap.display(symbol))", "chart.bar.doc.horizontal", error)
-            } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .padding(16)
-        // A fixed size: the flexible min/ideal frame made the sheet re-layout forever (100% CPU, frozen app)
-        // when the content was an empty state.
-        .frame(width: data == nil ? 520 : 860, height: data == nil ? 260 : 680, alignment: .top)
-        .task(id: symbol) {
-            do { data = try await FinancialsProvider.shared.load(symbol) } catch { self.error = error.localizedDescription }
-        }
-    }
-
-    private func emptyState(_ title: String, _ icon: String, _ detail: String?) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: icon).font(.system(size: 30)).foregroundStyle(.secondary)
-            Text(title).font(.headline)
-            if let detail { Text(detail).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center) }
-            Button("Close") { dismiss() }.padding(.top, 6)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func visible(_ d: Financials) -> [FinPeriod] {
-        let list = annual ? d.annual : d.quarterly
-        return Array(list.filter { $0.eps != nil || $0.revenue != nil || $0.epsEst != nil || $0.revEst != nil }.suffix(annual ? 6 : 10))
-    }
-
-    private func stats(_ d: Financials) -> some View {
-        HStack(spacing: 24) {
-            stat("Market cap", d.marketCap.map { compact($0) })
-            stat("P/E (TTM)", d.trailingPE.map { String(format: "%.2f", $0) })
-            stat("Forward P/E", d.forwardPE.map { String(format: "%.2f", $0) })
-            stat("EPS (TTM)", d.trailingEPS.map { String(format: "%.2f", $0) })
-            stat("Forward EPS", d.forwardEPS.map { String(format: "%.2f", $0) })
-            stat("Next earnings", d.nextEarnings.map { $0.formatted(date: .abbreviated, time: .omitted) })
-        }
-    }
-
-    private func stat(_ title: String, _ value: String?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value ?? "—").font(.system(.body, design: .rounded).weight(.semibold)).monospacedDigit()
-        }
-    }
-
-    private func label(_ p: FinPeriod) -> String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = annual ? "yyyy" : "MMM ''yy"
-        f.timeZone = TimeZone(identifier: "UTC")
-        return f.string(from: p.end) + (p.isEstimate ? " E" : "")
-    }
-
-    /// EPS: blue = actual, orange = consensus, shaded bar = analyst high–low range.
-    private func epsChart(_ ps: [FinPeriod]) -> some View {
-        Canvas { ctx, size in
-            let vals: [Double] = ps.flatMap { p -> [Double] in [p.eps, p.epsEst?.avg, p.epsEst?.high, p.epsEst?.low].compactMap { $0 } } + [0]
-            guard let lo = vals.min(), let hi = vals.max(), hi > lo else { return }
-            let pad = (hi - lo) * 0.12
-            let y = { (v: Double) in size.height - 22 - (v - (lo - pad)) / ((hi + pad) - (lo - pad)) * (size.height - 30) }
-            let w = size.width / CGFloat(ps.count)
-            ctx.stroke(Path { $0.move(to: CGPoint(x: 0, y: y(0))); $0.addLine(to: CGPoint(x: size.width, y: y(0))) }, with: .color(.secondary.opacity(0.3)))
-            var actualLine = Path(), estLine = Path()
-            for (i, p) in ps.enumerated() {
-                let x = w * (CGFloat(i) + 0.5)
-                if let h = p.epsEst?.high, let l = p.epsEst?.low {
-                    ctx.fill(Path(roundedRect: CGRect(x: x - 7, y: y(h), width: 14, height: max(2, y(l) - y(h))), cornerRadius: 3),
-                             with: .color(orange.opacity(0.18)))
-                }
-                if let e = p.epsEst?.avg {
-                    let pt = CGPoint(x: x, y: y(e))
-                    if estLine.isEmpty { estLine.move(to: pt) } else { estLine.addLine(to: pt) }
-                    ctx.fill(Path(ellipseIn: CGRect(x: pt.x - 5, y: pt.y - 5, width: 10, height: 10)), with: .color(orange))
-                }
-                if let a = p.eps {
-                    let pt = CGPoint(x: x, y: y(a))
-                    if actualLine.isEmpty { actualLine.move(to: pt) } else { actualLine.addLine(to: pt) }
-                    let beat = p.epsEst?.avg.map { a >= $0 }
-                    ctx.fill(Path(ellipseIn: CGRect(x: pt.x - 6, y: pt.y - 6, width: 12, height: 12)),
-                             with: .color(beat == nil ? blue : (beat! ? green : red)))
-                    ctx.draw(Text(String(format: "%.2f", a)).font(.caption2).foregroundColor(.primary), at: CGPoint(x: x, y: pt.y - 14))
-                } else if let e = p.epsEst?.avg {
-                    ctx.draw(Text(String(format: "%.2f", e)).font(.caption2).foregroundColor(orange), at: CGPoint(x: x, y: y(e) - 14))
-                }
-                ctx.draw(Text(label(p)).font(.caption2).foregroundColor(.secondary), at: CGPoint(x: x, y: size.height - 8))
-            }
-            ctx.stroke(actualLine, with: .color(blue.opacity(0.6)), lineWidth: 1.5)
-            ctx.stroke(estLine, with: .color(orange), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-        }
-    }
-
-    /// Revenue: solid bars = reported, outlined bars = consensus estimate.
-    private func revenueChart(_ ps: [FinPeriod]) -> some View {
-        Canvas { ctx, size in
-            let vals: [Double] = ps.flatMap { p -> [Double] in [p.revenue, p.revEst?.avg, p.revEst?.high].compactMap { $0 } }
-            guard let hi = vals.max(), hi > 0 else { return }
-            let h = size.height - 22
-            let w = size.width / CGFloat(ps.count)
-            for (i, p) in ps.enumerated() {
-                let x = w * (CGFloat(i) + 0.5)
-                let bw = min(w * 0.5, 44)
-                if let r = p.revenue {
-                    let bh = CGFloat(r / hi) * (h - 14)
-                    ctx.fill(Path(roundedRect: CGRect(x: x - bw / 2, y: h - bh, width: bw, height: bh), cornerRadius: 3), with: .color(blue.opacity(0.75)))
-                    ctx.draw(Text(compact(r)).font(.caption2), at: CGPoint(x: x, y: h - bh - 8))
-                } else if let e = p.revEst?.avg {
-                    let bh = CGFloat(e / hi) * (h - 14)
-                    ctx.stroke(Path(roundedRect: CGRect(x: x - bw / 2, y: h - bh, width: bw, height: bh), cornerRadius: 3),
-                               with: .color(orange), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-                    ctx.draw(Text(compact(e)).font(.caption2).foregroundColor(orange), at: CGPoint(x: x, y: h - bh - 8))
-                }
-                ctx.draw(Text(label(p)).font(.caption2).foregroundColor(.secondary), at: CGPoint(x: x, y: size.height - 8))
-            }
-        }
-    }
-
-    private func table(_ ps: [FinPeriod], currency: String?) -> some View {
-        let rows: [(String, (FinPeriod) -> String)] = [
-            ("EPS actual", { $0.eps.map { String(format: "%.2f", $0) } ?? "—" }),
-            ("EPS estimate", { $0.epsEst?.avg.map { String(format: "%.2f", $0) } ?? "—" }),
-            ("EPS high / low", { p in p.epsEst?.high.flatMap { h in p.epsEst?.low.map { String(format: "%.2f / %.2f", h, $0) } } ?? "—" }),
-            ("Surprise", { p in
-                guard let a = p.eps, let e = p.epsEst?.avg, e != 0 else { return "—" }
-                return String(format: "%+.1f%%", (a - e) / abs(e) * 100) }),
-            ("Revenue", { $0.revenue.map { compact($0) } ?? "—" }),
-            ("Revenue estimate", { $0.revEst?.avg.map { compact($0) } ?? "—" }),
-            ("# analysts", { $0.epsEst?.count.map(String.init) ?? $0.revEst?.count.map(String.init) ?? "—" }),
-        ]
-        return ScrollView(.horizontal) {
-            Grid(alignment: .trailing, horizontalSpacing: 18, verticalSpacing: 6) {
-                GridRow {
-                    Text(currency.map { "Currency: \($0)" } ?? "").font(.caption).foregroundStyle(.secondary).gridColumnAlignment(.leading)
-                    ForEach(ps) { p in Text(label(p)).font(.caption.weight(.semibold)).foregroundStyle(p.isEstimate ? orange : .primary) }
-                }
-                Divider()
-                ForEach(rows.indices, id: \.self) { i in
-                    GridRow {
-                        Text(rows[i].0).foregroundStyle(.secondary).gridColumnAlignment(.leading)
-                        ForEach(ps) { p in Text(rows[i].1(p)).monospacedDigit() }
-                    }
-                }
-            }
-            .font(.callout)
-            .padding(.vertical, 4)
-        }
-    }
-}
-
-
 // MARK: - E / D marker popovers
 
 extension Financials {
@@ -457,12 +286,10 @@ extension Financials {
 }
 
 func quarterLabel(_ end: Date) -> String {
-    var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
-    // Fiscal periods can end a few days into the next month (e.g. Sep 28); shift back a week before bucketing.
-    let d = end.addingTimeInterval(-7 * 86400)
-    let c = cal.dateComponents([.year, .month], from: d.addingTimeInterval(14 * 86400))
-    let q = ((c.month ?? 1) - 1) / 3 + 1
-    return "Q\(q) \(c.year ?? 0)"
+    // Fiscal quarters end on or near a month end (e.g. Sep 26 for "September"); bucket by that month.
+    let k = FinancialsProvider.key(end)                  // "2026-09"
+    let y = Int(k.prefix(4)) ?? 0, m = Int(k.suffix(2)) ?? 1
+    return "Q\((m - 1) / 3 + 1) \(y)"
 }
 
 struct EventDetailView: View {
@@ -517,7 +344,7 @@ struct EventDetailView: View {
             Text("Earnings").font(.headline)
             if let p { Text(quarterLabel(p.end)).font(.headline).foregroundStyle(.secondary) }
         }
-        Text("Reported \(day(date))" + (p.map { " · period ending \(day($0.end))" } ?? "")).font(.caption).foregroundStyle(.secondary)
+        Text("Reported \(day(date))" + (p.map { " · period ending \(utcDay($0.end))" } ?? "")).font(.caption).foregroundStyle(.secondary)
         if loading { ProgressView().controlSize(.small) }
         else if let p {
             Divider()
@@ -566,9 +393,110 @@ struct EventDetailView: View {
         row("Ex-dividend date", day(date))
         row("Amount per share", amount.map { String(format: "%.4g", $0) } ?? "n/a")
         if let ex = fin?.exDividendDate, abs(ex.timeIntervalSince(date)) < 4 * 86400, let pay = fin?.dividendPayDate {
-            row("Payment date", day(pay))
+            row("Payment date", utcDay(pay))
         }
         if let y = fin?.dividendYield { row("Current yield", String(format: "%.2f%%", y * 100)) }
         if let r = fin?.dividendRate { row("Annual rate", String(format: "%.2f", r)) }
+    }
+}
+
+
+// MARK: - SEC EDGAR company facts (XBRL from 10-Q / 10-K filings)
+
+/// Reported revenue, GAAP diluted EPS, gross profit, operating and net income from SEC filings. Free and official.
+/// Quarterly values are 3-month facts; Q4 (not filed on its own) is derived as fiscal year minus Q1–Q3.
+/// Raw JSON is cached on disk for 24 hours.
+actor SECFacts {
+    static let shared = SECFacts()
+    private var mem: [Int: [String: [(Date, Double)]]] = [:]
+    private let dir: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Chartizer/sec", isDirectory: true)
+
+    private static let metrics: [(key: String, unit: String, tags: [String])] = [
+        ("TotalRevenue", "USD", ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet",
+                                 "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueGoodsNet"]),
+        ("DilutedEPS", "USD/shares", ["EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted"]),
+        ("GrossProfit", "USD", ["GrossProfit"]),
+        ("OperatingIncome", "USD", ["OperatingIncomeLoss"]),
+        ("NetIncome", "USD", ["NetIncomeLoss", "ProfitLoss"]),
+    ]
+
+    func series(_ symbol: String) async -> [String: [(Date, Double)]] {
+        guard SymbolMap.hasFinancials(symbol), let cik = await SECEarnings.shared.cikNumber(symbol) else { return [:] }
+        if let m = mem[cik] { return m }
+        let file = dir.appendingPathComponent(String(format: "CIK%010d.json", cik))
+        var data: Data?
+        if let mod = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date,
+           Date().timeIntervalSince(mod) < 86400 { data = try? Data(contentsOf: file) }
+        if data == nil {
+            var req = URLRequest(url: URL(string: String(format: "https://data.sec.gov/api/xbrl/companyfacts/CIK%010d.json", cik))!)
+            req.timeoutInterval = 30
+            for (k, v) in await SECEarnings.shared.requestHeaders { req.setValue(v, forHTTPHeaderField: k) }
+            if let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 {
+                data = d
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try? d.write(to: file)
+            } else {
+                data = try? Data(contentsOf: file)          // a stale copy beats nothing
+            }
+        }
+        guard let data, let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let facts = (o["facts"] as? [String: Any])?["us-gaap"] as? [String: Any] else { return [:] }
+        var out: [String: [(Date, Double)]] = [:]
+        for m in Self.metrics {
+            let (q, a) = Self.split(Self.rows(facts, tags: m.tags, unit: m.unit))
+            if !q.isEmpty { out["quarterly" + m.key] = q }
+            if !a.isEmpty { out["annual" + m.key] = a }
+        }
+        mem[cik] = out
+        return out
+    }
+
+    private struct Row { let start: Date; let end: Date; let val: Double; let filed: String }
+
+    /// All duration facts for the first tags that have them; earlier tags win for the same period.
+    private static func rows(_ facts: [String: Any], tags: [String], unit: String) -> [Row] {
+        var byPeriod: [String: Row] = [:]
+        for tag in tags {
+            guard let units = (facts[tag] as? [String: Any])?["units"] as? [String: Any],
+                  let list = units[unit] as? [[String: Any]] else { continue }
+            var mine: [String: Row] = [:]
+            for r in list {
+                guard let form = r["form"] as? String, form.hasPrefix("10-Q") || form.hasPrefix("10-K"),
+                      let s = (r["start"] as? String).flatMap(FinancialsProvider.ymd.date(from:)),
+                      let e = (r["end"] as? String).flatMap(FinancialsProvider.ymd.date(from:)),
+                      let v = num(r["val"]) else { continue }
+                let filed = r["filed"] as? String ?? ""
+                let k = "\(Int(s.timeIntervalSince1970 / 86400))-\(Int(e.timeIntervalSince1970 / 86400))"
+                if let old = mine[k], old.filed >= filed { continue }     // latest filing (restatements) wins
+                mine[k] = Row(start: s, end: e, val: v, filed: filed)
+            }
+            for (k, r) in mine where byPeriod[k] == nil { byPeriod[k] = r }
+        }
+        return Array(byPeriod.values)
+    }
+
+    /// 3-month rows → quarterly, 12-month rows → annual (last ~12 years), plus derived Q4s.
+    private static func split(_ rows: [Row]) -> (q: [(Date, Double)], a: [(Date, Double)]) {
+        let cutoff = Date().addingTimeInterval(-12 * 366 * 86400)
+        func days(_ r: Row) -> Double { r.end.timeIntervalSince(r.start) / 86400 }
+        func dedupe(_ rs: [Row]) -> [Row] {
+            var m: [Int: Row] = [:]
+            for r in rs {
+                let k = Int(r.end.timeIntervalSince1970 / 86400 / 7)      // same week = same period
+                if let o = m[k], o.filed >= r.filed { continue }
+                m[k] = r
+            }
+            return m.values.sorted { $0.end < $1.end }
+        }
+        var q = dedupe(rows.filter { (80...100).contains(days($0)) && $0.end > cutoff })
+        let a = dedupe(rows.filter { (350...380).contains(days($0)) && $0.end > cutoff })
+        for y in a where !q.contains(where: { abs($0.end.timeIntervalSince(y.end)) < 10 * 86400 }) {
+            let inYear = q.filter { $0.end > y.start.addingTimeInterval(20 * 86400) && $0.end < y.end.addingTimeInterval(-20 * 86400) }
+            guard inYear.count == 3 else { continue }
+            q.append(Row(start: inYear.last!.end, end: y.end, val: y.val - inYear.reduce(0) { $0 + $1.val }, filed: y.filed))
+        }
+        q.sort { $0.end < $1.end }
+        return (q.map { ($0.end, $0.val) }, a.map { ($0.end, $0.val) })
     }
 }

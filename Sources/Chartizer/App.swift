@@ -593,7 +593,7 @@ struct DetailView: View {
                     if let sel = store.selectedSymbol { DelayBadge(symbol: sel) }
                 }
                 .padding(.vertical, 2)
-            }.buttonStyle(.bordered).controlSize(.large).help("Symbol search (or just start typing)")
+            }.buttonStyle(.bordered).controlSize(.large).help("Symbol search (or just start typing)").fixedSize()
             Button { store.searchForCompare = true; store.searchText = ""; store.showSearch = true } label: {
                 Image(systemName: "plus.circle")
             }.buttonStyle(.borderless).help("Compare or add symbol")
@@ -602,7 +602,7 @@ struct DetailView: View {
             // Starred timeframes, plus the active one when it isn't starred.
             ForEach(Interval.allCases.filter { store.favoriteIntervals.contains($0) || $0 == store.interval }) { iv in
                 Button(iv.rawValue) { store.interval = iv }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.borderless).fixedSize()
                     .fontWeight(store.interval == iv ? .bold : .regular)
                     .foregroundStyle(store.interval == iv ? Color.accentColor : .primary)
             }
@@ -614,15 +614,22 @@ struct DetailView: View {
 
             Divider().frame(height: 18)
             Button { showIndicators.toggle() } label: { Label("Indicators", systemImage: "function") }
-                .buttonStyle(.borderless)
+                .buttonStyle(.borderless).fixedSize()
                 .popover(isPresented: $showIndicators) { IndicatorEditor().environment(store).padding() }
             Button { showFinancials = true } label: { Label("Financials", systemImage: "chart.bar.doc.horizontal") }
-                .buttonStyle(.borderless)
+                .buttonStyle(.borderless).fixedSize()
                 .keyboardShortcut("e", modifiers: [.command])
                 .help("Earnings, revenue, P/E (⌘E)")
                 .disabled(!(store.selectedSymbol.map(SymbolMap.hasFinancials) ?? false))
                 .sheet(isPresented: $showFinancials) {
                     if let s = store.selectedSymbol { FinancialsView(symbol: s) }
+                }
+                .onAppear {
+                    // Debug (screenshots without clicking): CHARTIZER_FIN=AMD opens Financials for that symbol.
+                    if let s = ProcessInfo.processInfo.environment["CHARTIZER_FIN"] {
+                        store.selectedSymbol = s
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { showFinancials = true }
+                    }
                 }
 
             if !store.compareSymbols.isEmpty {
@@ -809,12 +816,23 @@ let watchInset: CGFloat = 10
 struct TopQuote: View {
     let cell: QuoteCell
     var body: some View {
+        // Drop the extended-hours part, then the change, rather than squeezing the rest of the bar.
+        ViewThatFits(in: .horizontal) {
+            content(showChange: true, showExt: true)
+            content(showChange: true, showExt: false)
+            content(showChange: false, showExt: false)
+        }
+    }
+
+    private func content(showChange: Bool, showExt: Bool) -> some View {
         HStack(spacing: 8) {
             if let q = cell.quote {
                 Text(fmt(q.price)).monospacedDigit().fontWeight(.semibold)
-                Text(String(format: "%+.2f (%+.2f%%)", q.change, q.changePercent)).monospacedDigit()
-                    .foregroundStyle(q.change >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
-                if let e = q.ext, let l = q.extLabel, let p = q.extChangePercent {
+                if showChange {
+                    Text(String(format: "%+.2f (%+.2f%%)", q.change, q.changePercent)).monospacedDigit()
+                        .foregroundStyle(q.change >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
+                }
+                if showExt, let e = q.ext, let l = q.extLabel, let p = q.extChangePercent {
                     Text(l).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                         .padding(.horizontal, 4).background(Capsule().fill(Color.secondary.opacity(0.15)))
                     Text(fmt(e)).monospacedDigit()
@@ -823,6 +841,6 @@ struct TopQuote: View {
                 }
             }
         }
-        .lineLimit(1).fixedSize()      // never wrap the price; the timeframe bar gives way instead
+        .lineLimit(1).fixedSize()
     }
 }

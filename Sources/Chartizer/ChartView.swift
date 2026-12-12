@@ -956,10 +956,12 @@ func fmt(_ v: Double) -> String {
 func pct(_ v: Double) -> String { String(format: "%+.2f%%", v) }
 
 func compact(_ v: Double) -> String {
-    switch v {
-    case 1e9...: return String(format: "%.2fB", v / 1e9)
-    case 1e6...: return String(format: "%.2fM", v / 1e6)
-    case 1e3...: return String(format: "%.1fK", v / 1e3)
+    let a = abs(v), sign = v < 0 ? "-" : ""
+    switch a {
+    case 1e12...: return sign + String(format: "%.2fT", a / 1e12)
+    case 1e9...: return sign + String(format: "%.2fB", a / 1e9)
+    case 1e6...: return sign + String(format: "%.2fM", a / 1e6)
+    case 1e3...: return sign + String(format: "%.1fK", a / 1e3)
     default: return String(format: "%.0f", v)
     }
 }

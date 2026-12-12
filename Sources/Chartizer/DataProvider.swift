@@ -404,6 +404,23 @@ actor SECEarnings {
                 "Accept": "application/json"]
     }
 
+    /// SEC Central Index Key for a ticker (from company_tickers.json, loaded once).
+    func cikNumber(_ symbol: String) async -> Int? {
+        let ticker = SymbolMap.yahoo(symbol)
+        if cik == nil {
+            if let obj = try? await getJSON(URL(string: "https://www.sec.gov/files/company_tickers.json")!, headers: headers) {
+                var m: [String: Int] = [:]
+                for case let v as [String: Any] in obj.values {
+                    if let t = v["ticker"] as? String, let c = num(v["cik_str"]) { m[t.uppercased()] = Int(c) }
+                }
+                cik = m
+            } else { return nil }      // try again next time
+        }
+        return cik?[ticker] ?? cik?[ticker.replacingOccurrences(of: "-", with: ".")]
+    }
+
+    var requestHeaders: [String: String] { headers }
+
     func events(_ symbol: String) async -> [ChartEvent] {
         let ticker = SymbolMap.yahoo(symbol)
         if let c = cache[ticker] { return c }
