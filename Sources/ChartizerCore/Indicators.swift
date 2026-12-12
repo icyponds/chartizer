@@ -61,7 +61,7 @@ enum StudyKind: String, Codable, CaseIterable, Identifiable {
         case .keltner: [("Length", 20), ("ATR mult", 2), ("ATR length", 10)]
         case .donchian: [("Length", 20)]
         case .envelope: [("Length", 20), ("Percent", 2.5)]
-        case .vwap: []
+        case .vwap: [("Band 1 ×", 1), ("Band 2 ×", 2), ("Band 3 ×", 3), ("Line width", 1.5)]
         case .supertrend: [("ATR length", 10), ("Factor", 3)]
         case .psar: [("Start", 0.02), ("Increment", 0.02), ("Max", 0.2)]
         case .ichimoku: [("Conversion", 9), ("Base", 26), ("Span B", 52)]
@@ -121,16 +121,21 @@ struct Study: Codable, Identifiable, Hashable {
     var period: String? = nil
     var vp: VPOptions? = nil
     var vpOptions: VPOptions { vp ?? VPOptions() }
+    /// VWAP: anchor, bands (nil on VWAPs saved before anchors: no bands, session / year anchor).
+    var vw: VWAPOptions? = nil
+    var vwapOptions: VWAPOptions { vw ?? VWAPOptions(bands: [false, false, false]) }
     func profilePeriod(chart: Interval) -> Interval { period.flatMap(Interval.init(rawValue:)) ?? VolumeProfile.defaultPeriod(for: chart) }
 
     init(_ kind: StudyKind) {
         self.kind = kind; params = kind.params.map(\.1); colorHex = kind.defaultColor
+        if kind == .vwap { vw = VWAPOptions() }
     }
 
     func p(_ i: Int) -> Double { i < params.count ? params[i] : (i < kind.params.count ? kind.params[i].1 : 0) }
     func n(_ i: Int) -> Int { max(1, Int(p(i).rounded())) }
     var title: String {
         if kind == .vpVisible { return "VPVR \(n(0))" }
+        if kind == .vwap { return "VWAP " + (vwapOptions.anchor.map { VWAPAnchor($0, intraday: false).label } ?? "") }
         if kind == .vpFixed { return "VP \(period ?? "auto") \(n(0))" }
         let ps = params.map { $0 == $0.rounded() ? String(Int($0)) : String(format: "%g", $0) }
         return ps.isEmpty ? kind.short : "\(kind.short) \(ps.joined(separator: " "))"
@@ -295,20 +300,11 @@ extension Study {
             return StudyOutput(lines: [line("Basis", m, Palette.orange), line("Upper", m.map { $0 * (1 + k) }), line("Lower", m.map { $0 * (1 - k) })],
                                fills: [(1, 2, col)])
         case .vwap:
-            // Resets each session on intraday charts; on daily and longer, each year (an anchored VWAP).
-            var out = [Double](repeating: .nan, count: N)
-            var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: utcSessions ? "UTC" : "America/New_York")!
-            var pv = 0.0, vol = 0.0
-            for i in 0..<N {
-                let newPeriod = i == 0 || (intraday ? !cal.isDate(bars[i].time, inSameDayAs: bars[i - 1].time)
-                                                    : cal.component(.year, from: bars[i].time) != cal.component(.year, from: bars[i - 1].time))
-                if newPeriod { pv = 0; vol = 0 }
-                let w = v[i] > 0 ? v[i] : 1
-                pv += hlc3[i] * w; vol += w
-                // Leave a gap where a new session starts, so the line doesn't jump across it.
-                out[i] = newPeriod && i > 0 ? .nan : pv / vol
-            }
-            return StudyOutput(lines: [line("VWAP", out)])
+            // Anchored to a period (session on intraday charts, year on daily and longer by default), a date, or the
+            // bars in view (ChartView recomputes that one from the first visible bar).
+            _ = (v, hlc3)
+            let anchor = VWAPAnchor(vwapOptions.anchor, intraday: intraday)
+            return VWAPCalc.output(VWAPCalc.compute(bars, anchor: anchor, utc: utcSessions), study: self)
         case .supertrend:
             let a = TA.atr(bars, n(0)), f = p(1)
             var upL = [Double](repeating: .nan, count: N), dnL = upL
@@ -586,6 +582,7 @@ struct StudySettings: View {
                     }
                 }
                 if s.kind == .vpFixed || s.kind == .vpVisible { ProfileSettings(index: i) }
+                if s.kind == .vwap { VWAPSettings(index: i) }
                 if s.kind != .vpFixed && s.kind != .vpVisible {
                 HStack {
                     Text("Color").frame(width: 100, alignment: .leading)
@@ -606,6 +603,52 @@ struct StudySettings: View {
     }
 }
 
+
+/// A VWAP's anchor (a period, the bars in view, or a date), its ±σ bands and their fill.
+struct VWAPSettings: View {
+    @Environment(Store.self) private var store
+    let index: Int
+
+    private var opts: VWAPOptions { store.studies[index].vwapOptions }
+    private func set(_ f: (inout VWAPOptions) -> Void) { var o = opts; f(&o); store.studies[index].vw = o }
+
+    var body: some View {
+        let anchor = VWAPAnchor(opts.anchor, intraday: store.interval.isIntraday)
+        let isDate: Bool = { if case .date = anchor { return true }; return false }()
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("Anchor", selection: Binding(get: { isDate ? "date" : (opts.anchor ?? "") }, set: { v in
+                set { o in
+                    if v == "date" { o.anchor = VWAPAnchor.date(store.bars.last.map { Calendar.current.startOfDay(for: $0.time) } ?? Date()).raw }
+                    else { o.anchor = v.isEmpty ? nil : v }
+                }
+            })) {
+                Text("Auto (\(store.interval.isIntraday ? "session" : "year"))").tag("")
+                ForEach(VWAPAnchor.periods, id: \.0) { Text($0.1).tag($0.0.rawValue) }
+                Text("Bars in view").tag("visible")
+                Text("From a date…").tag("date")
+            }
+            .frame(width: 216)
+            if case .date(let d) = anchor {
+                DatePicker("From", selection: Binding(get: { d }, set: { v in set { $0.anchor = VWAPAnchor.date(v).raw } }),
+                           displayedComponents: store.interval.isIntraday ? [.date, .hourAndMinute] : [.date])
+                    .frame(width: 216)
+            }
+            HStack(spacing: 10) {
+                Text("Bands")
+                ForEach(0..<3, id: \.self) { k in
+                    Toggle("±\(String(format: "%g", store.studies[index].p(k)))σ", isOn: Binding(
+                        get: { k < opts.bands.count && opts.bands[k] },
+                        set: { v in set { o in while o.bands.count < 3 { o.bands.append(false) }; o.bands[k] = v } }))
+                }
+            }
+            Toggle("Shade the inner band", isOn: Binding(get: { opts.fill }, set: { v in set { $0.fill = v } }))
+            if Platform.isMac { Text("Right-click the chart for a VWAP anchored at that bar.").font(.caption).foregroundStyle(.secondary) }
+        }
+        #if os(macOS)
+        .toggleStyle(.checkbox)
+        #endif
+    }
+}
 
 /// Period, placement and on / off options of a volume profile. Its colors come from the chart theme.
 struct ProfileSettings: View {

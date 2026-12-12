@@ -267,7 +267,25 @@ final class Store {
         let st = chartWindows[w]
         return st.cellIDs.indices.contains(st.active) ? st.cellIDs[st.active] : nil
     }
-    func addStudy(_ k: StudyKind) { studies.append(Study(k)) }
+    func addStudy(_ k: StudyKind) { studies.append(newStudy(k)) }
+
+    /// A VWAP that starts at this bar.
+    func addAnchoredVWAP(at t: Date) {
+        var st = newStudy(.vwap)
+        st.vw?.anchor = VWAPAnchor.date(t).raw
+        studies.append(st)
+    }
+
+    /// A new indicator; a second VWAP (or more) takes the next color of the theme's series palette.
+    func newStudy(_ k: StudyKind) -> Study {
+        var st = Study(k)
+        if k == .vwap {
+            let used = Set(studies.filter { $0.kind == .vwap }.map { $0.colorHex.uppercased() })
+            let order = [Palette.magenta, Palette.blue, Palette.orange, Palette.teal, Palette.purple, Palette.green, Palette.pink, Palette.brown]
+            st.colorHex = order.first { !used.contains($0.uppercased()) } ?? Palette.magenta
+        }
+        return st
+    }
     /// Moves a pane indicator above (-1) or below (+1) the neighbouring pane.
     /// The pane stack top to bottom: indicator ids, with nil for the price chart.
     static func paneStack(_ studies: [Study]) -> [UUID?] {

@@ -48,6 +48,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | Drawing tools in a glass strip over the chart, legends start past it (foldable) | – | Mac-only: no drawing on the phone yet |
 | One selected-item style (soft accent pill) everywhere | ✓ | Same shared modifier |
 | Volume profiles (visible range, fixed period) | ✓ | Default settings; changing period / options needs the settings editor (see Indicators) |
+| VWAP: anchors (period, bars in view, date), ±σ bands, several at once | ✓ | Same anchors and bands; picking them needs the settings editor (see Indicators). Right-click "Anchor VWAP here" is Mac-only (no hover on touch): pick a date in the editor |
 | Panels close with × at top left (and Esc / click outside on Mac, swipe on iOS) | ✓ | Same header on both |
 | Chart themes (8), whole-chart palette | ✓ | Chart style sheet; dark themes make the app dark |
 | Scale switches (% log ETH auto) as floating glass capsules | ✓ | Same shared control (ScaleControls); invert stays in the ⋯ menu |

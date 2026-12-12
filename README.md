@@ -23,6 +23,9 @@ extended-hours stock data, financials and futures curves, all from free data sou
   daily profile spans that day's hourly candles). Up / down split, value area (70 %), POC and VAH / VAL lines, POCs
   extended until revisited, outline, labels, left or right. Built from finer bars than the chart where they load
   (`add_indicator`, `update_indicator` with `period`, `placement`…; `get_volume_profile`)
+- VWAP anchored to each session, week, month, quarter, half year or year, to the bars in view, or to a date (right-click
+  a bar: "Anchor VWAP here"); ±1σ / ±2σ / ±3σ volume-weighted standard deviation bands with a shaded inner band. Add
+  as many as you like, each in its own color (`add_indicator` / `update_indicator` with `anchor`, `bands`, `band_fill`)
 - The price chart is a pane like the indicator panes: move any pane up or down (legend arrows or right-click), RSI
   can sit above the chart; drag a divider to resize
 - Drawing tools with magnet mode (the magnet in the tool capsule, or hold ⌘: points snap to the high, low, open or

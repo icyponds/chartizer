@@ -47,6 +47,8 @@ private final class ChartRef {
     var lastTag: (rect: CGRect, text: String)?  // where the last-price label was drawn, for the tick flash
     /// Visible-range volume profiles, rebuilt only when the bars in view or the settings change.
     var visibleProfiles: [UUID: (key: String, profile: VPProfile?)] = [:]
+    /// Visible-range VWAPs, from the first bar in view.
+    var visibleVWAP: [UUID: (key: String, out: StudyOutput)] = [:]
 }
 
 private let fibLevels: [(Double, String)] = [
@@ -231,6 +233,12 @@ struct ChartView: View {
             .contextMenu {
                 if let s = selected { Button("Delete drawing") { onDeleteDrawing(s); selected = nil } }
                 Button("Reset chart view") { resetView() }
+                if paneEditable, let h = hover, let f = frame(ref.plot), ref.plot.contains(h), !bars.isEmpty {
+                    let i = min(max(f.index(atX: h.x), 0), bars.count - 1)
+                    Button("Anchor VWAP here (\(bars[i].time.formatted(date: .abbreviated, time: interval.isIntraday ? .shortened : .omitted)))") {
+                        store.addAnchoredVWAP(at: bars[i].time)
+                    }
+                }
                 if paneEditable, !paneStudies.isEmpty {
                     Button("Move price chart up") { withAnimation(.easeInOut(duration: 0.2)) { store.movePane(nil, by: -1) } }
                         .disabled(panesAbove == 0)
@@ -700,7 +708,7 @@ struct ChartView: View {
             strokeLine(clip, maLines[k], f, color: tc(ma.colorHex), width: 1.2, base: nil)
         }
         for st in studies where st.kind.overlay && st.kind != .vpVisible && st.kind != .vpFixed && studyVisible(st) {
-            if let out = studyOut[st.id], out.lines.first?.values.count == bars.count { drawStudy(clip, out, f, y: { f.y($0) }) }
+            if let out = overlayOutput(st, f), out.lines.first?.values.count == bars.count { drawStudy(clip, out, f, y: { f.y($0) }) }
         }
         for (k, c) in compares.enumerated() where k < compareLines.count && compareLines[k].count == bars.count && compareVisible(c.symbol) {
             let line = compareLines[k]
@@ -878,8 +886,9 @@ struct ChartView: View {
         legendRow("st:\(st.id)", hidden: !studyVisible(st), onGear: { studySettings = st.id }, onRemove: { onRemoveStudy(st.id) },
                   onUp: onUp, onDown: onDown) {
             Text(st.title).foregroundStyle(.secondary)
-            if let out = studyOut[st.id] {
-                ForEach(Array(out.lines.enumerated()), id: \.offset) { _, l in
+            if let out = ref.visibleVWAP[st.id]?.out ?? studyOut[st.id] {
+                // A VWAP's legend shows the VWAP only, not each band.
+                ForEach(Array((st.kind == .vwap ? Array(out.lines.prefix(1)) : out.lines).enumerated()), id: \.offset) { _, l in
                     let v = i < l.values.count ? l.values[i] : .nan
                     Text(v.isNaN ? "–" : (st.kind.overlay ? fmt(v) : paneLabel(v))).foregroundColor(tc(l.colorHex))
                 }
@@ -1654,6 +1663,19 @@ extension ChartView {
         }
         fixedProfiles = fx
         ref.visibleProfiles = ref.visibleProfiles.filter { id, _ in profileStudies.contains { $0.id == id } }
+    }
+
+    /// An overlay's lines; a visible-range VWAP is computed again from the first bar in view.
+    private func overlayOutput(_ st: Study, _ f: Frame) -> StudyOutput? {
+        guard st.kind == .vwap, VWAPAnchor(st.vwapOptions.anchor, intraday: interval.isIntraday) == .visible, !bars.isEmpty else {
+            return studyOut[st.id]
+        }
+        let a = max(0, min(f.start, bars.count - 1))
+        let key = "\(a)-\(bars.count)-\(bars[bars.count - 1].close)-\(st.params)-\(st.vwapOptions.bands)-\(st.vwapOptions.fill)-\(st.colorHex)"
+        if let c = ref.visibleVWAP[st.id], c.key == key { return c.out }
+        let out = VWAPCalc.output(VWAPCalc.run(bars, from: a), study: st)
+        ref.visibleVWAP[st.id] = (key, out)
+        return out
     }
 
     private func barIndex(atOrAfter t: Date) -> Int {

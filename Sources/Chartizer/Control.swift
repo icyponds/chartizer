@@ -122,6 +122,33 @@ extension Study {
         ["id": id.uuidString, "name": kind.rawValue, "short": kind.short, "pane": kind.overlay ? "price" : "below",
          "params": Dictionary(uniqueKeysWithValues: kind.params.enumerated().map { ($1.0, p($0)) }), "color": colorHex]
             .merging(kind == .vpFixed || kind == .vpVisible ? profileInfo : [:]) { a, _ in a }
+            .merging(kind == .vwap ? vwapInfo : [:]) { a, _ in a }
+    }
+    private var vwapInfo: [String: Any] {
+        let o = vwapOptions
+        var anchor: Any = o.anchor ?? "auto (session intraday, year on daily and longer)"
+        if case .date(let d) = VWAPAnchor(o.anchor, intraday: false) { anchor = isoOut.string(from: d) }
+        return ["anchor": anchor, "bands": (0..<3).filter { $0 < o.bands.count && o.bands[$0] }.map { p($0) }, "band_fill": o.fill]
+    }
+
+    /// VWAP settings from MCP arguments: anchor and bands.
+    mutating func applyVWAPArgs(_ a: CommandArgs) throws {
+        guard kind == .vwap else { return }
+        var o = vwapOptions
+        if let v = a.optString("anchor") {
+            let names = ["session": "D", "day": "D", "week": "W", "month": "M", "quarter": "3M", "half": "6M", "year": "12M"]
+            if v == "auto" { o.anchor = nil }
+            else if v == "visible" { o.anchor = "visible" }
+            else if let iv = Interval(rawValue: names[v.lowercased()] ?? v), [.d1, .w1, .mo1, .mo3, .mo6, .mo12].contains(iv) { o.anchor = iv.rawValue }
+            else if let d = parseDate(v) { o.anchor = VWAPAnchor.date(d).raw }
+            else { throw ControlError("Unknown anchor \(v): use session, week, month, quarter, half, year, visible, auto or a date (2026-03-02 or 2026-03-02T14:30)") }
+        }
+        if let b = a.array("bands") {
+            let on = Set(b.compactMap { ($0 as? NSNumber)?.intValue })
+            o.bands = [1, 2, 3].map { on.contains($0) }
+        }
+        if let v = a.bool("band_fill") { o.fill = v }
+        vw = o
     }
     private var profileInfo: [String: Any] {
         let o = vpOptions
@@ -162,7 +189,10 @@ let profileParams: [CommandParam] = [
     .opt("split_up_down", .boolean, "Volume profiles: up and down volume in two colors"),
     .opt("poc", .boolean, "Volume profiles: point of control line"), .opt("value_area_lines", .boolean, "Volume profiles: VAH / VAL lines"),
     .opt("extend_poc", .boolean, "Fixed period profiles: extend each POC until price returns to it"),
-    .opt("outline", .boolean, "Volume profiles: outline"), .opt("labels", .boolean, "Volume profiles: price labels")]
+    .opt("outline", .boolean, "Volume profiles: outline"), .opt("labels", .boolean, "Volume profiles: price labels"),
+    .opt("anchor", .string, "VWAP: where it starts again: session, week, month, quarter, half, year (each period), visible (the bars in view), a date or time (UTC, 2026-03-02 or 2026-03-02T14:30), or auto"),
+    .opt("bands", .array, "VWAP: standard deviation bands shown, e.g. [1, 2, 3] (their multiples are the 'Band n ×' params)", items: .integer),
+    .opt("band_fill", .boolean, "VWAP: shade inside the innermost band")]
 
 @MainActor
 enum AppCommands {
@@ -596,12 +626,13 @@ enum AppCommands {
                             .opt("params", .object, "Parameter values by name, e.g. {\"Length\": 7}"), .opt("color", .string, "Hex color")] + profileParams) { (s: Store, a: CommandArgs) async throws -> Any in
             let n = try a.string("name")
             guard let k = studyKind(n) else { throw ControlError("No indicator called \(n)") }
-            var st = Study(k)
+            var st = s.newStudy(k)
             if let p = a.object("params") {
                 for (i, d) in k.params.enumerated() { if let v = (p[d.0] as? NSNumber)?.doubleValue ?? (p[d.0.lowercased()] as? NSNumber)?.doubleValue { st.params[i] = v } }
             }
             if let c = a.optString("color") { st.colorHex = c }
             try st.applyProfileArgs(a)
+            try st.applyVWAPArgs(a)
             s.studies.append(st)
             return st.info
         })
@@ -616,6 +647,7 @@ enum AppCommands {
             }
             if let c = a.optString("color") { st.colorHex = c }
             try st.applyProfileArgs(a)
+            try st.applyVWAPArgs(a)
             s.studies[i] = st
             if let v = a.bool("visible"), s.hiddenSeries.contains("st:\(st.id)") == v { s.toggleHidden("st:\(st.id)") }
             return st.info
@@ -947,12 +979,8 @@ enum AppCommands {
 @MainActor func windowPNG() -> Data? {
     guard let main = NSApp.windows.filter({ ($0.isVisible || $0.level.rawValue < 0) && $0.contentView != nil && $0.sheetParent == nil }).max(by: { $0.frame.width < $1.frame.width }) else { return nil }
     // An open panel (Financials, Options, curve) is what's on screen: capture it instead.
-    guard let sheet = main.attachedSheet else {
-        guard let v = main.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return nil }
-        v.cacheDisplay(in: v.bounds, to: rep)
-        return rep.representation(using: .png, properties: [:])
-    }
-    let w = sheet
+    // Otherwise the window's layer tree, which also holds the chart's canvas (cacheDisplay leaves it blank).
+    let w = main.attachedSheet ?? main
     // A sheet: render its layer tree (content and title bar), which keeps materials and layer-drawn text
     // that cacheDisplay drops; works while the screen is locked, unlike a window-server capture.
     guard let v = w.contentView?.superview ?? w.contentView, let layer = v.layer else { return nil }
