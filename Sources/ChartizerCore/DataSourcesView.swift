@@ -1,0 +1,167 @@
+import SwiftUI
+
+/// Settings → Data sources: brokerage accounts in order, each with its own sign-in. Shared by the Mac and the iPhone.
+struct DataSourcesSettings: View {
+    @Environment(Store.self) private var store
+    @StateVar private var version = 0
+    @StateVar private var open: BrokerID?
+
+    var body: some View {
+        let _ = version
+        let hub = BrokerHub.shared
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Data sources").font(.headline)
+            Text("Connected brokers serve quotes, charts and option chains for stocks, ETFs and indices, first to last; Yahoo fills in whatever they don't have. Read-only: Chartizer never places orders. Keys and sign-ins stay in this device's Keychain.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            ForEach(Array(hub.order.enumerated()), id: \.element) { i, b in
+                BrokerRow(broker: b, index: i, count: hub.order.count, expanded: open == b) { open = open == b ? nil : b }
+            }
+            Button("Reset order") { hub.order = BrokerID.allCases; hub.disabled = [] }
+                .font(.caption).buttonStyle(.borderless)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: BrokerHub.changed)) { _ in version += 1 }
+    }
+}
+
+private struct BrokerRow: View {
+    let broker: BrokerID
+    let index: Int
+    let count: Int
+    let expanded: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        let hub = BrokerHub.shared
+        let status = hub.status(broker)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Toggle("", isOn: Binding(get: { !hub.disabled.contains(broker) }, set: { on in
+                    var d = hub.disabled; if on { d.remove(broker) } else { d.insert(broker) }; hub.disabled = d
+                })).labelsHidden()
+                    .tip("Use \(broker.title) when it's connected")
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(index + 1). \(broker.title)").fontWeight(.medium)
+                    Text(status.label).font(.caption)
+                        .foregroundStyle(status.isConnected ? Color(hex: "#089981") : (status == .notSetUp ? .secondary : Color(hex: "#F23645")))
+                }
+                Spacer()
+                Button { move(-1) } label: { Image(systemName: "chevron.up") }.disabled(index == 0).tip("Use before the one above")
+                Button { move(1) } label: { Image(systemName: "chevron.down") }.disabled(index == count - 1).tip("Use after the one below")
+                Button(action: toggle) { Image(systemName: expanded ? "chevron.down.circle.fill" : "gearshape") }
+                    .tip(expanded ? "Hide \(broker.title) setup" : "Set up \(broker.title)")
+            }
+            .buttonStyle(.borderless)
+            if expanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(broker.blurb).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if !broker.testedLive {
+                        Text("Not yet tried with a live \(broker.title) account: tell Claude if anything looks off.")
+                            .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    }
+                    BrokerSetup(broker: broker)
+                    if status != .notSetUp {
+                        Button("Disconnect \(broker.title)", role: .destructive) { hub.disconnect(broker) }.font(.caption)
+                    }
+                }
+                .padding(.leading, 30)
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    private func move(_ d: Int) {
+        var o = BrokerHub.shared.order
+        let j = index + d
+        guard o.indices.contains(j) else { return }
+        o.swapAt(index, j)
+        BrokerHub.shared.order = o
+    }
+}
+
+/// The fields and buttons to connect one broker.
+private struct BrokerSetup: View {
+    let broker: BrokerID
+    @Environment(\.openURL) private var openURL
+    @StateVar private var a = ""
+    @StateVar private var b = ""
+    @StateVar private var code = ""
+    @StateVar private var flag = false
+    @StateVar private var waitingForCode = false
+    @StateVar private var busy = false
+    @StateVar private var message: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            switch broker {
+            case .etrade:
+                TextField("Consumer key", text: $a)
+                SecureField("Consumer secret", text: $b)
+                Toggle("Sandbox keys (test data)", isOn: $flag)
+                Button("Sign in at E*TRADE…") {
+                    run { let url = try await ETradeClient.startSignIn(consumerKey: a, consumerSecret: b, sandbox: flag)
+                          openURL(url); waitingForCode = true
+                          return "Sign in on E*TRADE's page, accept, and paste the code it shows." }
+                }.disabled(a.isEmpty || b.isEmpty || busy)
+                if waitingForCode {
+                    TextField("Code from E*TRADE", text: $code)
+                    Button("Finish") { run { try await ETradeClient.finishSignIn(verifier: code); waitingForCode = false; return "Connected until midnight Eastern." } }
+                        .disabled(code.isEmpty || busy)
+                }
+            case .schwab:
+                TextField("App key", text: $a)
+                SecureField("App secret", text: $b)
+                Button("Sign in at Schwab…") { openURL(SchwabClient.authorizeURL(appKey: a)); waitingForCode = true }
+                    .disabled(a.isEmpty || b.isEmpty)
+                if waitingForCode {
+                    TextField("Address the browser ended on (https://127.0.0.1/?code=…)", text: $code)
+                    Button("Finish") { run { try await SchwabClient.finishSignIn(appKey: a, appSecret: b, pasted: code); waitingForCode = false; return "Connected for 7 days." } }
+                        .disabled(code.isEmpty || busy)
+                }
+            case .tastytrade:
+                SecureField("OAuth client secret", text: $a)
+                SecureField("Refresh token (from Create Grant)", text: $b)
+                Button("Connect") { run { try await TastytradeClient.connect(clientSecret: a, refreshToken: b); return "Connected." } }
+                    .disabled(a.isEmpty || b.isEmpty || busy)
+            case .tradier:
+                SecureField("API access token", text: $a)
+                Button("Connect") {
+                    var c = BrokerCredentials(); c["token"] = a.trimmingCharacters(in: .whitespacesAndNewlines); c.save(.tradier)
+                    BrokerHub.shared.setStatus(.tradier, .connected(until: nil)); message = "Saved."
+                }.disabled(a.isEmpty)
+            case .alpaca:
+                TextField("API key ID", text: $a)
+                SecureField("Secret key", text: $b)
+                Toggle("Paid plan with full market data (SIP)", isOn: $flag)
+                Button("Connect") {
+                    var c = BrokerCredentials(); c["keyID"] = a.trimmingCharacters(in: .whitespaces); c["secret"] = b.trimmingCharacters(in: .whitespaces)
+                    c["feed"] = flag ? "sip" : "iex"; c.save(.alpaca)
+                    BrokerHub.shared.setStatus(.alpaca, .connected(until: nil)); message = "Saved."
+                }.disabled(a.isEmpty || b.isEmpty)
+            }
+            if let message { Text(message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+        }
+        .textFieldStyle(.roundedBorder)
+        .frame(maxWidth: 360, alignment: .leading)
+    }
+
+    private func run(_ f: @escaping () async throws -> String) {
+        busy = true; message = nil
+        Task {
+            do { message = try await f() } catch { message = error.localizedDescription }
+            busy = false
+        }
+    }
+}
+
+/// "E*TRADE quotes · Yahoo history" under the chart when a broker serves this symbol (nothing otherwise).
+struct BrokerSourceLabel: View {
+    let symbol: String
+    @StateVar private var text: String?
+    var body: some View {
+        Group { if let text { Text(text).lineLimit(1) } }
+            .onAppear { text = BrokerHub.shared.label(symbol) }
+            .onChange(of: symbol) { _, s in text = BrokerHub.shared.label(s) }
+            .onReceive(NotificationCenter.default.publisher(for: BrokerHub.changed)) { _ in text = BrokerHub.shared.label(symbol) }
+    }
+    static func has(_ symbol: String) -> Bool { BrokerHub.shared.label(symbol) != nil }
+}

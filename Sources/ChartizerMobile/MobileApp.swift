@@ -259,6 +259,7 @@ struct ChartTab: View {
                 Text(SymbolMap.display(sym)).font(.headline).lineLimit(1)
                 TopQuote(cell: store.cell(sym)).font(.caption)
                 if SymbolMap.cryptoProduct(sym) != nil { CryptoFeedLabel(symbol: sym).font(.caption2).foregroundStyle(.secondary) }
+                else { BrokerSourceLabel(symbol: sym).font(.caption2).foregroundStyle(.secondary) }
             }
             Spacer()
             // The panels and the chart menu share one glass capsule, like a toolbar group.
@@ -434,6 +435,9 @@ struct MobileSettings: View {
                 } header: { Text("Data") } footer: {
                     Text("Stocks, ETFs, indices and futures from Yahoo; crypto live from Coinbase, Kraken, Binance and OKX; options from Yahoo and Deribit; earnings dates from SEC filings (SEC asks for a contact email, sent only to SEC); economic series from FRED.")
                 }
+                Section {
+                    DataSourcesSettings()
+                } header: { Text("Brokerage accounts") }
                 Section {
                     SyncSettingsSection()
                 } header: { Text("Sync with your Mac") } footer: {

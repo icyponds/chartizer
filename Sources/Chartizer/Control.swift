@@ -942,6 +942,43 @@ enum AppCommands {
             MagnetState.shared.mode = a.bool("on") ?? false
             return ["magnet_mode": MagnetState.shared.mode]
         })
+        c.append(AppCommand(name: "list_data_sources", summary: "Brokerage accounts used for stock, ETF and index data (E*TRADE, tastytrade, Schwab, Tradier, Alpaca): their order, whether each is on and connected, what each offers, and for a symbol which source served its quotes, chart history and options (Yahoo when no broker did). Connecting a broker needs the person's own keys and sign-in, in Settings → Data sources; it can't be done here.",
+                            params: [.opt("symbol", .string, "Symbol (default: the chart's)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+            let hub = BrokerHub.shared, sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
+            let list: [[String: Any]] = hub.order.enumerated().map { i, b in
+                ["broker": b.rawValue, "name": b.title, "position": i + 1, "on": !hub.disabled.contains(b), "status": hub.status(b).label,
+                 "connected": hub.status(b).isConnected, "offers": b.capabilities.map(\.title).sorted(), "tested_with_live_account": b.testedLive,
+                 "symbol_here": BrokerHub.brokerSymbol(sym, b) ?? NSNull()]
+            }
+            let used = hub.sources(sym)
+            return ["sources": list, "symbol": sym,
+                    "served": Dictionary(uniqueKeysWithValues: BrokerCapability.allCases.map { ($0.title, used[$0] ?? "Yahoo") }),
+                    "fallback": "Yahoo"]
+        })
+        c.append(AppCommand(name: "set_data_sources", summary: "Change the order brokers are tried in, or switch one on or off. Not connected brokers are skipped.",
+                            params: [.opt("order", .array, "Brokers first to last (etrade, tastytrade, schwab, tradier, alpaca); missing ones go last", items: .string),
+                                     .opt("on", .array, "Brokers to switch on", items: .string), .opt("off", .array, "Brokers to switch off", items: .string)]) { (_: Store, a: CommandArgs) async throws -> Any in
+            let hub = BrokerHub.shared
+            func ids(_ k: String) throws -> [BrokerID] {
+                try ((a.array(k) as? [String]) ?? []).map { n in
+                    guard let b = BrokerID(rawValue: n.lowercased().replacingOccurrences(of: "*", with: "")) else { throw ControlError("Unknown broker \(n): use etrade, tastytrade, schwab, tradier or alpaca") }
+                    return b
+                }
+            }
+            let o = try ids("order")
+            if !o.isEmpty { hub.order = o + BrokerID.allCases.filter { !o.contains($0) } }
+            var d = hub.disabled
+            for b in try ids("on") { d.remove(b) }
+            for b in try ids("off") { d.insert(b) }
+            if d != hub.disabled { hub.disabled = d }
+            return ["order": hub.order.map(\.rawValue), "off": hub.disabled.map(\.rawValue).sorted()]
+        })
+        c.append(AppCommand(name: "disconnect_broker", summary: "Forget a broker's keys and sign-in on this device (deleted from the Keychain; reconnecting needs the person's keys again). Not undoable.",
+                            params: [.req("broker", .string, "etrade, tastytrade, schwab, tradier or alpaca")], mutates: false) { (_: Store, a: CommandArgs) async throws -> Any in
+            guard let b = BrokerID(rawValue: try a.string("broker").lowercased().replacingOccurrences(of: "*", with: "")) else { throw ControlError("Unknown broker") }
+            BrokerHub.shared.disconnect(b)
+            return ["broker": b.rawValue, "status": BrokerHub.shared.status(b).label]
+        })
         c.append(AppCommand(name: "list_crypto_feeds", summary: "Every market a crypto symbol trades on (spot USD/USDC/USDT and perpetuals on Coinbase, Kraken, Binance, OKX, Hyperliquid), and which one the chart uses.",
                             params: [.opt("symbol", .string, "Symbol (default: the chart's)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
             let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""

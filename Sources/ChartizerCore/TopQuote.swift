@@ -21,7 +21,7 @@ struct TopQuote: View {
     private func content(showChange: Bool, showExt: Bool) -> some View {
         HStack(spacing: 8) {
             if let q = cell.quote {
-                Text(fmt(q.price)).monospacedDigit().fontWeight(.semibold).tickFlash(cell.flash)
+                Text(fmt(q.price)).monospacedDigit().fontWeight(.semibold).tickFlash(cell.flash, pill: true)
                 if showChange {
                     Text(fmtChange(q.change, price: q.price) + String(format: " (%+.2f%%)", q.changePercent)).monospacedDigit()
                         .foregroundStyle(q.change >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))

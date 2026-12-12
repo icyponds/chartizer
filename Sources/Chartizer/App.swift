@@ -788,7 +788,7 @@ struct DetailView: View {
             ToolbarItem(placement: .navigation) { leftGroups }
         }
         ToolbarItem(placement: .primaryAction) {
-            if let s = store.selectedSymbol { TopQuote(cell: store.cell(s), detail: quoteDetail).padding(.horizontal, 4) }
+            if let s = store.selectedSymbol { TopQuote(cell: store.cell(s), detail: quoteDetail).padding(.leading, 12).padding(.trailing, 6) }
         }
         ToolbarItem(placement: .primaryAction) {
             Button { Task { await store.reloadAll() } } label: { Image(systemName: "arrow.clockwise") }
@@ -817,7 +817,7 @@ struct DetailView: View {
             }
             if let s = store.selectedSymbol {
                 ForEach(0..<3, id: \.self) { d in
-                    TopQuote(cell: store.cell(s), detail: d).fixedSize()
+                    TopQuote(cell: store.cell(s), detail: d).padding(.leading, 12).padding(.trailing, 6).fixedSize()
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { quoteWidths[d] = $0 }
                 }
             }
@@ -1022,9 +1022,11 @@ struct DetailView: View {
     private var floatingControls: some View {
         HStack(alignment: .bottom, spacing: 8) {
             let crypto = store.selectedSymbol.flatMap { SymbolMap.cryptoProduct($0) }
-            if crypto != nil || (store.error != nil && !store.bars.isEmpty) {
+            let broker = crypto == nil && store.selectedSymbol.map(BrokerSourceLabel.has) == true
+            if crypto != nil || broker || (store.error != nil && !store.bars.isEmpty) {
                 HStack(spacing: 6) {
                     if crypto != nil, let sym = store.selectedSymbol { CryptoFeedLabel(symbol: sym).foregroundStyle(.secondary) }
+                    if broker, let sym = store.selectedSymbol { BrokerSourceLabel(symbol: sym).foregroundStyle(.secondary) }
                     if let e = store.error, !store.bars.isEmpty { Text(e).foregroundStyle(.red).lineLimit(1) }
                 }
                 .font(.caption).padding(.horizontal, 10).padding(.vertical, 4).glassCapsule()
@@ -1071,7 +1073,6 @@ struct IndicatorEditor: View {
 
 struct SettingsView: View {
     @Environment(Store.self) private var store
-    @StateVar private var token = ""
     @StateVar private var secContact = LocalPrefs.shared.string(forKey: "secContact") ?? ""
     @StateVar private var flashTicks = LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks)
     @StateVar private var confirmReset = false
@@ -1080,12 +1081,7 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var store = store
         Form {
-            Picker("Stock data", selection: $store.provider) {
-                ForEach(ProviderKind.allCases) { Text($0.rawValue).tag($0) }
-            }
-            SecureField("Tradier API token", text: $token)
-                .onSubmit { store.tradierToken = token }
-            Button("Save token") { store.tradierToken = token }.glassProminentButton()
+            DataSourcesSettings()
             Toggle("Flash price changes", isOn: $flashTicks)
                 .help("Briefly flash prices green or red when they tick up or down")
                 .onChange(of: flashTicks) { _, v in LocalPrefs.shared.set(v, forKey: "flashTicks") }
@@ -1097,12 +1093,11 @@ struct SettingsView: View {
             TextField("Email for SEC (earnings dates)", text: $secContact)
                 .onChange(of: secContact) { _, v in LocalPrefs.shared.set(v, forKey: "secContact") }
             SyncSettingsSection()
-            Text("Stocks: Yahoo is free and usually within a few seconds of live. Crypto streams live from the first exchange that lists the pair: Coinbase, Kraken, Binance (public data), then OKX; USD markets before USDT. An exchange prefix such as KRAKEN:BTCUSD picks one. Earnings dates come from SEC filings; SEC requires a contact email, which is sent only to SEC. Economic series come from FRED, DVOL from Deribit. The token is stored in your Mac's Keychain.")
+            Text("Stocks: your connected brokers first (above), then Yahoo, which is free and usually within a few seconds of live. Crypto streams live from the first exchange that lists the pair: Coinbase, Kraken, Binance (public data), then OKX; USD markets before USDT. An exchange prefix such as KRAKEN:BTCUSD picks one. Earnings dates come from SEC filings; SEC requires a contact email, which is sent only to SEC. Economic series come from FRED, DVOL from Deribit.")
                 .font(.caption).foregroundStyle(.secondary).frame(width: 380, alignment: .leading)
         }
         .padding()
         .frame(width: 440)
-        .onAppear { token = store.tradierToken }
         .safeAreaInset(edge: .bottom) {
             HStack {
                 Text("Settings are saved on this Mac in Application Support/Chartizer.").font(.caption).foregroundStyle(.secondary)

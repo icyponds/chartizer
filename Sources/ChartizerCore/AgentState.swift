@@ -27,6 +27,8 @@ struct AgentSnapshot {
     /// Crypto data source picked per symbol (Feed menu).
     var cryptoFeeds: [String: String]? = nil
     var magnetMode: Bool? = nil
+    /// Brokerage data sources: order and the ones switched off.
+    var dataSources: ([BrokerID], Set<BrokerID>)? = nil
     var theme: String? = nil
 }
 
@@ -38,7 +40,8 @@ extension Store {
                                        strategy: options.strategy, savedStrategies: options.saved, zoomBars: zoomBars,
                                        chainView: (options.columns, options.strikeCount, options.allStrikes),
                                        cryptoFeeds: (LocalPrefs.shared.object(forKey: "crypto.feeds") as? [String: String]) ?? [:],
-                                       magnetMode: MagnetState.shared.mode, theme: chartTheme))
+                                       magnetMode: MagnetState.shared.mode,
+                                       dataSources: (BrokerHub.shared.order, BrokerHub.shared.disabled), theme: chartTheme))
         if agentUndo.count > 30 { agentUndo.removeFirst() }
     }
 
@@ -72,6 +75,9 @@ extension Store {
             Task { await reloadAll() }
         }
         if let m = s.magnetMode, MagnetState.shared.mode != m { MagnetState.shared.mode = m }
+        if let (o, off) = s.dataSources, BrokerHub.shared.order != o || BrokerHub.shared.disabled != off {
+            BrokerHub.shared.order = o; BrokerHub.shared.disabled = off
+        }
         if let t = s.theme, chartTheme != t { chartTheme = t }
         if let (c, n, all) = s.chainView {
             if options.columns != c { options.columns = c }

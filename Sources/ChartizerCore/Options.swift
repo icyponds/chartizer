@@ -195,7 +195,10 @@ actor OptionsProvider {
         if let (t, c) = cache[key], Date().timeIntervalSince(t) < maxAge { return c }
         var c: OptionChain
         switch OptionVenue.of(symbol) {
-        case .yahoo(let y): c = try await yahoo(symbol, y, expiry: expiry, rate: rate)
+        case .yahoo(let y):
+            // A connected broker's chain (real-time, Settings → Data sources) first; Yahoo's otherwise.
+            if let b = await BrokerHub.shared.optionChain(symbol, expiry: expiry, rate: rate) { cache[key] = (Date(), b); return b }
+            c = try await yahoo(symbol, y, expiry: expiry, rate: rate)
         case .deribit(let cur): c = try await deribitChain(symbol, cur, expiry: expiry)
         case .futures:
             throw DataError.badResponse("No free source has futures options chains. Use Strategy to price legs from a volatility you set.")
@@ -244,6 +247,13 @@ actor OptionsProvider {
         let ymd = cal.dateComponents([.year, .month, .day], from: utcMidnight)
         var ny = Calendar(identifier: .gregorian); ny.timeZone = TimeZone(identifier: "America/New_York")!
         return ny.date(from: DateComponents(year: ymd.year, month: ymd.month, day: ymd.day, hour: 16)) ?? utcMidnight
+    }
+
+    /// 16:00 New York on the New York day of `d`.
+    static func closeOf(nyDay d: Date) -> Date {
+        var ny = Calendar(identifier: .gregorian); ny.timeZone = TimeZone(identifier: "America/New_York")!
+        let ymd = ny.dateComponents([.year, .month, .day], from: d)
+        return ny.date(from: DateComponents(year: ymd.year, month: ymd.month, day: ymd.day, hour: 16)) ?? d
     }
 
     static func utcDay(_ d: Date) -> Date {

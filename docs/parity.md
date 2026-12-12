@@ -49,6 +49,8 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until this file is up
 | One selected-item style (soft accent pill) everywhere | ✓ | Same shared modifier |
 | Volume profiles (visible range, fixed period) | ✓ | Same settings, edited from the Indicators sheet |
 | VWAP: anchors (period, bars in view, date), ±σ bands, several at once | ✓ | Same anchors and bands, edited from the Indicators sheet. Right-click "Anchor VWAP here" is Mac-only (no hover on touch): pick a date in the editor |
+| Brokerage data sources (E*TRADE, tastytrade, Schwab, Tradier, Alpaca), order, fallback to Yahoo | ✓ | Same Data sources section in Settings; sign-ins are per device (Keychain, not synced) |
+| Rounded tick flash (toolbar price, watchlist prices) | ✓ | Same |
 | Panels close with × at top left (and Esc / click outside on Mac, swipe on iOS) | ✓ | Same header on both |
 | Chart themes (8), whole-chart palette | ✓ | Chart style sheet; dark themes make the app dark |
 | Scale switches (% log ETH auto) as floating glass capsules | ✓ | Same shared control (ScaleControls); invert stays in the ⋯ menu |

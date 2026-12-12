@@ -153,6 +153,10 @@ final class Store {
                 await self.refreshQuotes()
             }
         }
+        // A broker connected, disconnected or reordered (Settings → Data sources): load prices again from the new order.
+        NotificationCenter.default.addObserver(forName: BrokerHub.configChanged, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in await self?.reloadAll() }
+        }
         startTimer()
         Task { await reloadAll() }
     }
@@ -176,8 +180,8 @@ final class Store {
 
     var dataProvider: DataProvider {
         // Crypto -> Coinbase, "AAPL/COST"-style expressions, stocks -> Yahoo (or Tradier when chosen).
-        if provider == .tradier, !tradierToken.isEmpty { return RoutedProvider(stocks: TradierProvider(token: tradierToken)) }
-        return RoutedProvider(stocks: YahooProvider())
+        // Stocks, ETFs, indices: connected brokers first (Settings → Data sources), Yahoo for the rest.
+        RoutedProvider(stocks: BrokerFirstProvider(fallback: YahooProvider()))
     }
 
     // MARK: Chart UI state used by App/ChartView (missing from the v2 Store.swift)
@@ -969,10 +973,19 @@ struct TickFlash: Equatable {
 struct FlashBackground: ViewModifier {
     let flash: TickFlash
     var strength = 0.35
+    /// A capsule (inside the toolbar's glass capsule), else a rounded rectangle like the selection highlight.
+    var pill = false
     @StateVar private var level = 0.0
     func body(content: Content) -> some View {
         content
-            .background(RoundedRectangle(cornerRadius: 3).fill(flash.color.opacity(strength * level)).padding(-2))
+            .background {
+                if pill {
+                    Capsule().fill(flash.color.opacity(strength * level)).padding(.horizontal, -7).padding(.vertical, -3)
+                } else {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(flash.color.opacity(strength * level))
+                        .padding(.horizontal, -4).padding(.vertical, -2)
+                }
+            }
             .task(id: flash.seq) {
                 guard flash.seq > 0 else { return }
                 level = 1
@@ -985,5 +998,7 @@ struct FlashBackground: ViewModifier {
 }
 
 extension View {
-    func tickFlash(_ f: TickFlash, strength: Double = 0.35) -> some View { modifier(FlashBackground(flash: f, strength: strength)) }
+    func tickFlash(_ f: TickFlash, strength: Double = 0.35, pill: Bool = false) -> some View {
+        modifier(FlashBackground(flash: f, strength: strength, pill: pill))
+    }
 }
