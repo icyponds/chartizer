@@ -5,7 +5,8 @@
 //! history go in front, when the two agree within 1% where they meet. A feed picked for a symbol (prefs.json
 //! "crypto.feeds", the Feed menu) is used alone.
 
-use super::{coinbase, num, DataError, Quote};
+use super::{coinbase, DataError, Quote};
+use crate::net::{arrays, objects, swift_bool, swift_num as num, swift_split};
 use chartizer_core::bars::{clean, resample};
 use chartizer_core::crypto::{feed_for, Directory, Pair, Venue};
 use chartizer_core::{Bar, Interval};
@@ -18,18 +19,14 @@ const KRAKEN: &str = "https://api.kraken.com/0/public";
 const BINANCE: &str = "https://data-api.binance.vision/api/v3";
 const OKX: &str = "https://www.okx.com/api/v5";
 
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).user_agent("Chartizer/0.1").build()
-}
-
+/// A GET read as JSONSerialization reads it (on Apple through URLSession), one retry after a network error.
 fn get(url: &str) -> Result<Value, DataError> {
-    let host = url.split('/').nth(2).unwrap_or("").to_string();
+    let headers = [("User-Agent", "Chartizer/0.1"), ("Accept", "application/json")];
     for attempt in 0..2 {
-        match agent().get(url).set("Accept", "application/json").call() {
-            Ok(r) => return r.into_json::<Value>().map_err(|e| DataError::BadResponse(e.to_string())),
-            Err(ureq::Error::Status(code, _)) => return Err(DataError::BadResponse(format!("HTTP {code} from {host}"))),
-            Err(_) if attempt == 0 => std::thread::sleep(Duration::from_millis(400)),
-            Err(e) => return Err(DataError::Network(e.to_string())),
+        match crate::net::get(url, &headers, 30) {
+            Ok(b) => return crate::net::json(&b).ok_or_else(|| DataError::BadResponse("Unexpected response".into())),
+            Err(DataError::Network(_)) if attempt == 0 => std::thread::sleep(Duration::from_millis(400)),
+            Err(e) => return Err(e),
         }
     }
     unreachable!()
@@ -52,14 +49,18 @@ pub fn base_minutes(interval: Interval, bases: &[i64]) -> i64 {
 /// Coinbase /products: online, tradable pairs.
 pub fn parse_coinbase_products(v: &Value) -> HashMap<String, String> {
     let mut m = HashMap::new();
-    for p in v.as_array().into_iter().flatten() {
-        let (Some(id), Some(b), Some(q)) = (p["id"].as_str(), p["base_currency"].as_str(), p["quote_currency"].as_str()) else { continue };
-        if p["status"].as_str() != Some("online") || p["trading_disabled"].as_bool() == Some(true) {
+    for p in objects(v).unwrap_or_default() {
+        let (Some(id), Some(b), Some(q)) = (str_of(p, "id"), str_of(p, "base_currency"), str_of(p, "quote_currency")) else { continue };
+        if str_of(p, "status") != Some("online") || p.get("trading_disabled").and_then(swift_bool) == Some(true) {
             continue;
         }
         m.insert(format!("{b}/{q}"), id.to_string());
     }
     m
+}
+
+fn str_of<'a>(o: &'a serde_json::Map<String, Value>, k: &str) -> Option<&'a str> {
+    o.get(k).and_then(Value::as_str)
 }
 
 /// Kraken /AssetPairs: named by their websocket name ("XBT/USD", with XBT as BTC and XDG as DOGE), REST id the key.
@@ -71,11 +72,12 @@ pub fn parse_kraken_pairs(v: &Value) -> HashMap<String, String> {
     };
     let mut m = HashMap::new();
     for (key, p) in v["result"].as_object().into_iter().flatten() {
-        let Some(ws) = p["wsname"].as_str() else { continue };
-        if p["status"].as_str().unwrap_or("online") != "online" {
+        let Some(p) = p.as_object() else { continue };
+        let Some(ws) = str_of(p, "wsname") else { continue };
+        if str_of(p, "status").unwrap_or("online") != "online" {
             continue;
         }
-        let parts: Vec<String> = ws.split('/').map(fix).collect();
+        let parts: Vec<String> = swift_split(ws, '/').into_iter().map(fix).collect();
         if parts.len() == 2 {
             m.insert(format!("{}/{}", parts[0], parts[1]), key.clone());
         }
@@ -83,14 +85,11 @@ pub fn parse_kraken_pairs(v: &Value) -> HashMap<String, String> {
     m
 }
 
-/// Binance /exchangeInfo (spot, trading).
+/// Binance /exchangeInfo (asked for trading spot pairs only).
 pub fn parse_binance_exchange_info(v: &Value) -> HashMap<String, String> {
     let mut m = HashMap::new();
-    for s in v["symbols"].as_array().into_iter().flatten() {
-        let (Some(id), Some(b), Some(q)) = (s["symbol"].as_str(), s["baseAsset"].as_str(), s["quoteAsset"].as_str()) else { continue };
-        if s["status"].as_str().map(|x| x != "TRADING").unwrap_or(false) {
-            continue;
-        }
+    for s in objects(&v["symbols"]).unwrap_or_default() {
+        let (Some(id), Some(b), Some(q)) = (str_of(s, "symbol"), str_of(s, "baseAsset"), str_of(s, "quoteAsset")) else { continue };
         m.insert(format!("{b}/{q}"), id.to_string());
     }
     m
@@ -99,18 +98,19 @@ pub fn parse_binance_exchange_info(v: &Value) -> HashMap<String, String> {
 /// OKX /public/instruments: live spot pairs, and linear perpetual swaps (BTC-USDT-SWAP) as "BTC/USDT.P".
 pub fn parse_okx_instruments(spot: &Value, swap: &Value) -> HashMap<String, String> {
     let mut m = HashMap::new();
-    for s in spot["data"].as_array().into_iter().flatten() {
-        let (Some(id), Some(b), Some(q)) = (s["instId"].as_str(), s["baseCcy"].as_str(), s["quoteCcy"].as_str()) else { continue };
-        if s["state"].as_str() == Some("live") {
+    for s in objects(&spot["data"]).unwrap_or_default() {
+        let (Some(id), Some(b), Some(q)) = (str_of(s, "instId"), str_of(s, "baseCcy"), str_of(s, "quoteCcy")) else { continue };
+        if str_of(s, "state") == Some("live") {
             m.insert(format!("{b}/{q}"), id.to_string());
         }
     }
-    for s in swap["data"].as_array().into_iter().flatten() {
-        let (Some(id), Some(fam)) = (s["instId"].as_str(), s["instFamily"].as_str()) else { continue };
-        if s["state"].as_str() != Some("live") || s["ctType"].as_str() != Some("linear") {
+    for s in objects(&swap["data"]).unwrap_or_default() {
+        let Some(id) = str_of(s, "instId") else { continue };
+        if str_of(s, "state") != Some("live") || str_of(s, "ctType") != Some("linear") {
             continue;
         }
-        if let Some((b, q)) = fam.split_once('-') {
+        let Some(fam) = str_of(s, "instFamily") else { continue };
+        if let [b, q] = swift_split(fam, '-')[..] {
             m.insert(format!("{b}/{q}.P"), id.to_string());
         }
     }
@@ -306,12 +306,9 @@ pub fn feed_menu(symbol: &str) -> Value {
 
 /// Kraken /OHLC: `{"result": {"XXBTZUSD": [[time, open, high, low, close, vwap, volume, count], …], "last": …}}`.
 pub fn parse_kraken_ohlc(v: &Value) -> Vec<Bar> {
-    let rows = v["result"].as_object().and_then(|o| o.iter().find(|(k, _)| k.as_str() != "last").map(|(_, r)| r.clone())).unwrap_or(Value::Null);
-    rows.as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|k| {
-            let a = k.as_array()?;
+    let Some(rows) = v["result"].as_object().and_then(|o| o.iter().find(|(k, _)| k.as_str() != "last")).and_then(|(_, r)| arrays(r)) else { return vec![] };
+    rows.into_iter()
+        .filter_map(|a| {
             if a.len() < 7 {
                 return None;
             }
@@ -320,13 +317,10 @@ pub fn parse_kraken_ohlc(v: &Value) -> Vec<Bar> {
         .collect()
 }
 
-/// Binance /klines: `[[openTime ms, open, high, low, close, volume, …], …]`, oldest first.
-pub fn parse_binance_klines(v: &Value) -> Vec<Bar> {
-    v.as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|k| {
-            let a = k.as_array()?;
+/// `[[time ms, open, high, low, close, volume, …], …]` rows (Binance klines, OKX candles) to bars, in their order.
+fn ms_rows(rows: Vec<&Vec<Value>>) -> Vec<Bar> {
+    rows.into_iter()
+        .filter_map(|a| {
             if a.len() < 6 {
                 return None;
             }
@@ -335,20 +329,14 @@ pub fn parse_binance_klines(v: &Value) -> Vec<Bar> {
         .collect()
 }
 
+/// Binance /klines: `[[openTime ms, open, high, low, close, volume, …], …]`, oldest first.
+pub fn parse_binance_klines(v: &Value) -> Vec<Bar> {
+    arrays(v).map(ms_rows).unwrap_or_default()
+}
+
 /// OKX /market/history-candles: `{"data": [[ts ms, o, h, l, c, vol, …], …]}`, newest first; returned oldest first.
 pub fn parse_okx_candles(v: &Value) -> Vec<Bar> {
-    let mut out: Vec<Bar> = v["data"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|k| {
-            let a = k.as_array()?;
-            if a.len() < 6 {
-                return None;
-            }
-            Some(Bar { time: num(&a[0])? / 1000.0, open: num(&a[1])?, high: num(&a[2])?, low: num(&a[3])?, close: num(&a[4])?, volume: num(&a[5]).unwrap_or(0.0) })
-        })
-        .collect();
+    let mut out = arrays(&v["data"]).map(ms_rows).unwrap_or_default();
     out.reverse();
     out
 }
@@ -469,9 +457,10 @@ pub fn market_bars(p: &Pair, interval: Interval) -> Result<Vec<Bar>, DataError> 
     Ok(clean(&resample(&raw, interval, chrono_tz::UTC), false, false))
 }
 
-/// Older daily history from another exchange put in front of `main`, when the two agree within 1% on the day `main`
-/// starts. `older`: that exchange's daily bars. None when there's nothing older or they don't agree.
-pub fn stitch(main: &[Bar], older: &[Bar], interval: Interval) -> Option<Vec<Bar>> {
+/// Where older daily history joins `main`: the bars put in front (possibly none), the UTC day of the seam and the gap
+/// there in percent. None when the two don't agree within 1% on the day `main` starts. `older`: that exchange's daily
+/// bars.
+pub fn seam(main: &[Bar], older: &[Bar], interval: Interval) -> Option<(Vec<Bar>, f64, f64)> {
     let first = *main.first()?;
     let day = (first.time / 86_400.0).floor() * 86_400.0;
     let twin = older.iter().rev().find(|b| (b.time / 86_400.0).floor() * 86_400.0 <= day)?;
@@ -479,7 +468,14 @@ pub fn stitch(main: &[Bar], older: &[Bar], interval: Interval) -> Option<Vec<Bar
         return None;
     }
     let before: Vec<Bar> = older.iter().copied().filter(|b| b.time < day).collect();
-    let mut out: Vec<Bar> = resample(&before, interval, chrono_tz::UTC).into_iter().filter(|b| b.time < first.time).collect();
+    let prefix: Vec<Bar> = resample(&before, interval, chrono_tz::UTC).into_iter().filter(|b| b.time < first.time).collect();
+    Some((prefix, day, (twin.close / first.close - 1.0) * 100.0))
+}
+
+/// Older daily history from another exchange put in front of `main`, when the two agree within 1% on the day `main`
+/// starts. None when there's nothing older or they don't agree.
+pub fn stitch(main: &[Bar], older: &[Bar], interval: Interval) -> Option<Vec<Bar>> {
+    let (mut out, _, _) = seam(main, older, interval)?;
     if out.is_empty() {
         return None;
     }
@@ -487,47 +483,97 @@ pub fn stitch(main: &[Bar], older: &[Bar], interval: Interval) -> Option<Vec<Bar
     Some(out)
 }
 
-/// A crypto symbol's bars from the exchange that serves it (see the module notes).
-pub fn bars(symbol: &str, interval: Interval) -> Result<Vec<Bar>, DataError> {
-    let Some(p) = pair(symbol) else {
-        return Err(DataError::BadResponse(format!("{} isn't listed on Coinbase, Kraken, Binance, OKX or Hyperliquid", chartizer_core::symbols::display(symbol))));
+/// The lists in memory (else the cache file, else a download): what a symbol resolves to right away. A symbol the
+/// cached lists don't know waits for a fresh download (it may be new).
+pub fn pair_now(raw: &str) -> Option<Pair> {
+    if let Some(d) = directory_cached().filter(|d| d.is_loaded()) {
+        if let Some(p) = d.resolve(raw) {
+            return Some(p);
+        }
+    }
+    directory().resolve(raw)
+}
+
+/// A crypto symbol's bars and where they came from (`{"sources": [labels], "seams": [{at, from, to, gap_pct}],
+/// "note"?}`, for describe_symbol). `raw`: the symbol, or the market picked for it (`picked`: used alone, never
+/// stitched).
+pub fn bars_with_sources(raw: &str, interval: Interval, picked: bool) -> Result<(Vec<Bar>, Value), DataError> {
+    let Some(p) = pair_now(raw) else {
+        return Err(DataError::BadResponse(format!("{} isn't listed on Coinbase, Kraken, Binance, OKX or Hyperliquid", chartizer_core::symbols::display(raw))));
     };
     let main = market_bars(&p, interval)?;
-    let Some(first) = main.first().copied() else { return Ok(main) };
-    if interval.is_intraday() || p.perp || feed(symbol).is_some() {
-        return Ok(main);
+    let alone = |main: Vec<Bar>, note: Option<String>| {
+        let mut info = json!({"sources": [p.label()], "seams": []});
+        if let Some(n) = note {
+            info["note"] = json!(n);
+        }
+        Ok((main, info))
+    };
+    let Some(first) = main.first().copied() else { return alone(main, None) };
+    if interval.is_intraday() || p.perp || picked {
+        return alone(main, None);
     }
     // Only dollar markets join (a EUR or BTC price isn't the same series).
-    let others: Vec<Pair> = directory()
-        .feeds(symbol)
+    let dir = directory_cached().unwrap_or_default();
+    let others: Vec<Pair> = dir
+        .feeds(raw)
         .into_iter()
         .filter(|o| !o.perp && *o != p && o.venue != p.venue && ["USD", "USDC", "USDT"].contains(&o.quote.as_str()))
         .collect();
-    let got: Vec<Vec<Bar>> = others
+    let got: Vec<(Pair, Vec<Bar>)> = others
         .into_iter()
-        .map(|o| std::thread::spawn(move || market_bars(&o, Interval::D1).unwrap_or_default()))
+        .map(|o| std::thread::spawn(move || { let b = market_bars(&o, Interval::D1).unwrap_or_default(); (o, b) }))
         .collect::<Vec<_>>()
         .into_iter()
         .filter_map(|h| h.join().ok())
         .collect();
-    let best = got.into_iter().filter(|b| b.first().map(|f| f.time < first.time - 86_400.0 * 7.0).unwrap_or(false)).min_by(|a, b| a[0].time.total_cmp(&b[0].time));
-    Ok(best.and_then(|older| stitch(&main, &older, interval)).unwrap_or(main))
+    let best = got.into_iter().filter(|(_, b)| b.first().map(|f| f.time < first.time - 86_400.0 * 7.0).unwrap_or(false)).min_by(|a, b| a.1[0].time.total_cmp(&b.1[0].time));
+    let Some((o, older)) = best else { return alone(main, None) };
+    let Some((mut prefix, day, gap)) = seam(&main, &older, interval) else {
+        return alone(main, Some(format!("{} has older bars but differs by more than 1% where they meet", o.label())));
+    };
+    let at = chrono::DateTime::from_timestamp(day as i64, 0).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
+    let info = json!({"sources": [o.label(), p.label()], "seams": [{"at": at, "from": o.label(), "to": p.label(), "gap_pct": gap}]});
+    prefix.extend_from_slice(&main);
+    Ok((prefix, info))
+}
+
+/// A crypto symbol's bars from the exchange that serves it (see the module notes), with its picked feed if any.
+pub fn bars(symbol: &str, interval: Interval) -> Result<Vec<Bar>, DataError> {
+    let f = feed(symbol);
+    bars_with_sources(f.as_deref().unwrap_or(symbol), interval, f.is_some()).map(|r| r.0)
 }
 
 // MARK: Quotes
 
 /// Kraken /Ticker: last trade (`c[0]`) and today's 00:00 UTC open (`o`).
 pub fn parse_kraken_ticker(v: &Value) -> Option<Quote> {
-    let t = v["result"].as_object()?.values().next()?;
-    let last = num(t["c"].get(0)?)?;
-    Some(Quote { price: last, previous_close: num(&t["o"]).unwrap_or(last), ..Default::default() })
+    let t = v["result"].as_object()?.values().next()?.as_object()?;
+    let last = num(t.get("c")?.as_array()?.first()?)?;
+    Some(Quote { price: last, previous_close: t.get("o").and_then(num).unwrap_or(last), ..Default::default() })
 }
 
 /// OKX /market/ticker: last price and the 00:00 UTC open (`sodUtc0`).
 pub fn parse_okx_ticker(v: &Value) -> Option<Quote> {
-    let d = v["data"].get(0)?;
-    let last = num(&d["last"])?;
-    Some(Quote { price: last, previous_close: num(&d["sodUtc0"]).unwrap_or(last), ..Default::default() })
+    let d = objects(&v["data"])?.into_iter().next()?;
+    let last = d.get("last").and_then(num)?;
+    Some(Quote { price: last, previous_close: d.get("sodUtc0").and_then(num).unwrap_or(last), ..Default::default() })
+}
+
+/// Binance's latest daily kline: its close and its 00:00 UTC open.
+pub fn parse_binance_quote(v: &Value) -> Option<Quote> {
+    let k = arrays(v)?.into_iter().last()?;
+    if k.len() <= 4 {
+        return None;
+    }
+    let (o, c) = (num(&k[1])?, num(&k[4])?);
+    Some(Quote { price: c, previous_close: o, ..Default::default() })
+}
+
+/// OKX funding (8-hourly) and open interest answers to a perpetual's stats.
+pub fn okx_perp_stats(funding: Option<&Value>, oi: Option<&Value>) -> Value {
+    let first = |v: Option<&Value>, k: &str| v.and_then(|v| objects(&v["data"])).and_then(|d| d.into_iter().next()).and_then(|d| d.get(k)).and_then(num).unwrap_or(0.0);
+    json!({"funding_rate": first(funding, "fundingRate"), "funding_period": "8h", "open_interest_usd": first(oi, "oiUsd")})
 }
 
 /// The last price and the 00:00 UTC open (the usual daily change for crypto).
@@ -536,10 +582,7 @@ pub fn market_quote(p: &Pair) -> Result<Quote, DataError> {
     match p.venue {
         Venue::Coinbase => coinbase::quote(&p.rest),
         Venue::Kraken => parse_kraken_ticker(&get(&format!("{KRAKEN}/Ticker?pair={}", p.rest))?).ok_or_else(none),
-        Venue::Binance => {
-            let b = parse_binance_klines(&get(&format!("{BINANCE}/klines?symbol={}&interval=1d&limit=1", p.rest))?);
-            b.last().map(|k| Quote { price: k.close, previous_close: k.open, ..Default::default() }).ok_or_else(none)
-        }
+        Venue::Binance => parse_binance_quote(&get(&format!("{BINANCE}/klines?symbol={}&interval=1d&limit=1", p.rest))?).ok_or_else(none),
         Venue::Okx => parse_okx_ticker(&get(&format!("{OKX}/market/ticker?instId={}", p.rest))?).ok_or_else(none),
         // Hyperliquid's daily change is over the last 24 hours.
         Venue::Hyperliquid => crate::hyperliquid::quote(p),
@@ -556,8 +599,7 @@ pub fn market_perp_stats(p: &Pair) -> Option<Value> {
         Venue::Okx => {
             let f = get(&format!("{OKX}/public/funding-rate?instId={}", p.rest)).ok();
             let o = get(&format!("{OKX}/public/open-interest?instId={}", p.rest)).ok();
-            let first = |v: &Option<Value>, k: &str| v.as_ref().and_then(|v| v["data"].get(0)).and_then(|d| num(&d[k])).unwrap_or(0.0);
-            Some(json!({"funding_rate": first(&f, "fundingRate"), "funding_period": "8h", "open_interest_usd": first(&o, "oiUsd")}))
+            Some(okx_perp_stats(f.as_ref(), o.as_ref()))
         }
         _ => None,
     }

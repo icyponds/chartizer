@@ -31,7 +31,8 @@ fn market_lists() {
     assert!(!k.contains_key("OLD/USD"));
     let b = &d.markets[&Venue::Binance];
     assert_eq!(b.get("BTC/USDT").map(String::as_str), Some("BTCUSDT"));
-    assert!(!b.contains_key("OLD/USDT"));
+    // The request asks for trading pairs only; the answer is taken as it is (as the Swift app did).
+    assert!(b.contains_key("OLD/USDT"));
     let o = &d.markets[&Venue::Okx];
     assert_eq!(o.get("BTC/USDT").map(String::as_str), Some("BTC-USDT"));
     assert_eq!(o.get("BTC/USDT.P").map(String::as_str), Some("BTC-USDT-SWAP"));

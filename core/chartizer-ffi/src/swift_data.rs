@@ -43,7 +43,7 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
         "splits" => Ok(json!({ "splits": chartizer_data::splits(st(&v["symbol"])).iter().map(|s| json!([hex(s.date), hex(s.factor), s.ratio])).collect::<Vec<_>>() })),
         "yahooQuotes" => Ok(yahoo_quotes(&symbols(v))),
         "cnbcQuotes" => Ok(batch(chartizer_data::cnbc::quotes(&symbols(v)))),
-        _ => return None,
+        _ => return crate::swift_crypto::dispatch(f, v),
     })
 }
 

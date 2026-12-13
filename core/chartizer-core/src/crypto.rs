@@ -163,7 +163,7 @@ impl Directory {
             for (k, id) in self.markets.get(&v).into_iter().flatten() {
                 let Some(rest) = k.strip_prefix(&prefix) else { continue };
                 let perp = rest.ends_with(".P");
-                let q = rest.trim_end_matches(".P");
+                let q = rest.strip_suffix(".P").unwrap_or(rest);
                 if !symbols::CRYPTO_QUOTES.contains(&q) {
                     continue;
                 }
@@ -225,7 +225,9 @@ impl Directory {
         let mut d = Directory::default();
         for (k, m) in v.as_object().into_iter().flatten() {
             let Some(venue) = Venue::from_code(k) else { continue };
-            let mm: HashMap<String, String> = m.as_object().into_iter().flatten().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect();
+            // A REST id, or the Mac app's older cache entries `[rest id, websocket id]`.
+            let id = |v: &Value| v.as_str().or_else(|| v.get(0).and_then(Value::as_str)).map(str::to_string);
+            let mm: HashMap<String, String> = m.as_object().into_iter().flatten().filter_map(|(k, v)| id(v).map(|s| (k.clone(), s))).collect();
             d.markets.insert(venue, mm);
         }
         d
