@@ -174,7 +174,8 @@ public sealed partial class MainWindow
         }
     }
 
-    /// <summary>What the core needs from the shell: the files it edits and the chart's defaults.</summary>
+    /// <summary>What the core needs from the shell: the files it edits, the chart's defaults, the settings folder (sync
+    /// tools) and the window's grid (grid tools).</summary>
     private JsonObject ControlState() => new()
     {
         ["watchlists"] = watchlistJson,
@@ -183,6 +184,8 @@ public sealed partial class MainWindow
         ["demo"] = demo,
         ["symbol"] = Native.Symbol(chart),
         ["interval"] = Native.Interval(chart),
+        ["localDir"] = ConfigDir,
+        ["grid"] = new JsonObject { ["preset"] = gridPreset.DeepClone(), ["sync"] = gridSync.DeepClone() },
     };
 
     /// <summary>A chart command on the UI thread, then what it changed applied.</summary>
@@ -232,6 +235,40 @@ public sealed partial class MainWindow
             SyncHeader();
         }
         if ((bool?)ch["reload"] == true && layout == null) Load(null, null);
+        // Volume profiles / net dollar volume need data beside the bars (a reload fetches it with them).
+        if ((bool?)ch["extras"] == true && (bool?)ch["reload"] != true) LoadExtras();
+        if (ch["themes"] is JsonValue th && th.TryGetValue<string>(out var themes))
+        {
+            try { Directory.CreateDirectory(ConfigDir); File.WriteAllText(ThemesPath, themes); } catch (IOException) { }
+            ApplyPrefsAll(new JsonObject());
+            Canvas.Invalidate();
+        }
+        if (ch["sync"] is JsonObject sync)
+        {
+            if (sync["reload"] is JsonArray files)
+            {
+                ReloadSynced(files.Select(f => (string?)f ?? "").Where(f => f.Length > 0).ToHashSet());
+                syncStamp = (string?)SyncCall(new JsonObject { ["fn"] = "syncStamp" })?["stamp"] ?? syncStamp;
+                syncPendingStamp = null;
+            }
+            syncShow?.Invoke(SyncCall(new JsonObject { ["fn"] = "syncStatus" }));
+        }
+        if (ch["grid"] is JsonObject grid)
+        {
+            if (grid["preset"] is JsonObject preset) SetPreset(preset);
+            if (grid["select"] is JsonValue sel && sel.TryGetValue<int>(out var index) && index >= 0 && index < cells.Count)
+            {
+                Activate(index);
+                PlaceLegend();
+            }
+            if (grid["sync"] is JsonObject gs)
+            {
+                gridSync = (JsonObject)gs.DeepClone();
+                FollowActive();
+                SaveGrid();
+                Canvas.Invalidate();
+            }
+        }
     }
 
     /// <summary>The notice after an agent's change, with Undo.</summary>

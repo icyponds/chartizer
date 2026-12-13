@@ -1,14 +1,19 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 
 namespace Chartizer;
 
 /// <summary>Watchlist editing: the list menu, the add flyout, row menus and drag to reorder. Every edit is a JSON
-/// operation the Rust core applies (WatchlistFile::apply), the same ones the Linux and Android apps send.</summary>
+/// operation the Rust core applies (WatchlistFile::apply), the same ones the Linux and Android apps send.
+/// Live quotes come from the core's stream (cz_call streamSet / streamPoll: crypto over venue websockets, the rest
+/// polled), with the tick flash (CryptoStream.swift) and the names under the symbols (symbolNames, futures decoded).
+/// Debug hook: CHARTIZER_FLASH=SYMBOL keeps that row's flash lit (CI screenshot).</summary>
 public sealed partial class MainWindow
 {
     private string CurrentListId = "", CurrentListName = "";
@@ -177,7 +182,147 @@ public sealed partial class MainWindow
         Edit(Op("move", ("from", moved.Index), ("to", to > moved.Index ? to + 1 : to)));
     }
 
+    // MARK: Live quotes and the tick flash
+
+    private readonly DispatcherTimer streamTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private readonly DispatcherTimer flashTimer = new() { Interval = TimeSpan.FromMilliseconds(30) };
+    private readonly Stopwatch flashClock = Stopwatch.StartNew();
+    /// <summary>Symbol → (when its flash started, in flashClock ms; up).</summary>
+    private readonly Dictionary<string, (long Start, bool Up)> flashes = new();
+    private JsonNode? flashStyle;
+    private bool windowActive = true;
+    private string streamKey = "";
+    private string? flashHold;
+    private int namedQuotes = -1;
+    /// <summary>prefs.json "flashTicks" and "watchlist.futuresNames", read when prefs change (not on each poll, which
+    /// mustn't wait for the chart lock while bars load).</summary>
+    private bool flashPref = true, futuresNamesPref = true;
+
+    /// <summary>After any prefs change: re-reads the watchlist's prefs, re-subscribes and refreshes the names.</summary>
+    private void WatchlistPrefsChanged()
+    {
+        var p = Cmd(new { cmd = "prefs" });
+        flashPref = (bool?)p?["flashTicks"] != false;
+        futuresNamesPref = (bool?)p?["watchlist.futuresNames"] != false;
+        RefreshQuotes();
+        RefreshNames();
+    }
+
+    private void InitStream()
+    {
+        Activated += (_, e) =>
+        {
+            windowActive = e.WindowActivationState != WindowActivationState.Deactivated;
+            RefreshQuotes();
+        };
+        streamTimer.Tick += (_, _) => PollStream();
+        streamTimer.Start();
+        flashTimer.Tick += (_, _) => StepFlashes();
+        RefreshQuotes();
+    }
+
+    /// <summary>(Re)subscribes the stream to the watchlist's symbols: on start, after list edits, when the window
+    /// gains or loses focus (5 s or 30 s polls) and when "Flash price changes" changes.</summary>
+    private void RefreshQuotes()
+    {
+        var syms = new JsonArray(rows.Where(r => !r.IsSection).Select(r => (JsonNode?)JsonValue.Create(r.Symbol)).ToArray());
+        var flash = flashPref;
+        var req = new JsonObject { ["fn"] = "streamSet", ["symbols"] = syms, ["active"] = windowActive, ["demo"] = demo, ["flash"] = flash };
+        var key = req.ToJsonString();
+        if (key == streamKey) return;
+        streamKey = key;
+        Native.Call(key);
+        if (!flash) ClearFlashes();
+    }
+
+    private void PollStream()
+    {
+        if (JsonNode.Parse(Native.Call("""{"fn":"streamPoll"}""")) is not JsonObject r) return;
+        if (r["style"] is JsonObject st) flashStyle = st;
+        if (r["quotes"] is JsonObject q && q.Count > 0)
+        {
+            var json = q.ToJsonString();
+            if (json != lastQuotes) FillQuotes(json);
+            // Stock names come with their first quote (the core caches them): refresh the subtitles then.
+            if (q.Count != namedQuotes) { namedQuotes = q.Count; RefreshNames(); }
+        }
+        if (r["flash"] is JsonObject f && f.Count > 0)
+        {
+            foreach (var (sym, dir) in f) flashes[sym] = (flashClock.ElapsedMilliseconds, (string?)dir == "up");
+            StepFlashes();
+            flashTimer.Start();
+        }
+    }
+
+    /// <summary>The flash (Mac): the row tinted at strength × level, level 1 for a step, then half for a step, then
+    /// fading out over a step.</summary>
+    private void StepFlashes()
+    {
+        var now = flashClock.ElapsedMilliseconds;
+        var step = Math.Max(30.0, (double?)flashStyle?["stepMs"] ?? 180);
+        var strength = (double?)flashStyle?["strength"] ?? 0.35;
+        var half = (double?)flashStyle?["half"] ?? 0.45;
+        var upColor = ParseColor((string?)flashStyle?["up"] ?? "#089981");
+        var downColor = ParseColor((string?)flashStyle?["down"] ?? "#F23645");
+        foreach (var sym in flashes.Keys.ToList())
+        {
+            var (start, up) = flashes[sym];
+            var t = now - start;
+            double level = sym == flashHold ? 1 : t < step ? 1 : t < 2 * step ? half : t < 3 * step ? half * (1 - (t - 2 * step) / step) : 0;
+            Brush? brush = null;
+            if (level > 0)
+            {
+                var c = up ? upColor : downColor;
+                brush = new SolidColorBrush(Windows.UI.Color.FromArgb((byte)Math.Round(255 * Math.Clamp(strength * level, 0, 1)), c.R, c.G, c.B));
+            }
+            foreach (var row in rows)
+                if (!row.IsSection && row.Symbol == sym) row.FlashBrush = brush;
+            if (level <= 0) flashes.Remove(sym);
+        }
+        if (flashes.Count == 0) flashTimer.Stop();
+    }
+
+    private void ClearFlashes()
+    {
+        flashes.Clear();
+        flashHold = null;
+        flashTimer.Stop();
+        foreach (var row in rows) if (row.FlashBrush != null) row.FlashBrush = null;
+    }
+
+    /// <summary>The second line of each row: "Corn · Dec 2026" for futures (the legend label with "Show futures names"
+    /// off), the company or fund name once known.</summary>
+    private void RefreshNames()
+    {
+        var syms = rows.Where(r => !r.IsSection).Select(r => r.Symbol).Distinct().ToList();
+        if (syms.Count == 0) return;
+        var show = futuresNamesPref;
+        var req = new JsonObject
+        {
+            ["fn"] = "symbolNames",
+            ["symbols"] = new JsonArray(syms.Select(x => (JsonNode?)JsonValue.Create(x)).ToArray()),
+            ["futuresNames"] = show,
+        };
+        if (JsonNode.Parse(Native.Call(req.ToJsonString())) is not JsonObject names) return;
+        foreach (var row in rows)
+            if (!row.IsSection) row.Subtitle = (string?)names[row.Symbol]?["subtitle"] ?? "";
+    }
+
     // MARK: Debug hooks (CI screenshots)
+
+    /// <summary>CHARTIZER_FLASH=SYMBOL: once the watchlist shows, flash that row up and keep it lit.</summary>
+    private void FlashDebug()
+    {
+        if (Environment.GetEnvironmentVariable("CHARTIZER_FLASH") is not { Length: > 0 } sym) return;
+        sym = sym.Trim();
+        flashHold = sym;
+        RefreshQuotes();
+        Native.Call(new JsonObject { ["fn"] = "streamFlash", ["symbol"] = sym, ["up"] = true }.ToJsonString());
+        // Shown at once (the next poll delivers the core's flash too).
+        flashes[sym] = (flashClock.ElapsedMilliseconds, true);
+        StepFlashes();
+        flashTimer.Start();
+    }
 
     private void ApplyDebugWatchlistOps()
     {
@@ -207,6 +352,7 @@ public sealed partial class MainWindow
             case "options": _ = OpenOptions(Environment.GetEnvironmentVariable("CHARTIZER_OPTIONS_PRESET")); break;
             case "financials": _ = OpenFinancials(Environment.GetEnvironmentVariable("CHARTIZER_FIN_TAB"), Environment.GetEnvironmentVariable("CHARTIZER_FIN_ANNUAL") is { Length: > 0 }); break;
             case "layouts": LayoutMenu().ShowAt(LayoutButton); break;
+            case "timeframes": IntervalMore.Flyout?.ShowAt(IntervalMore); break;
             case string r when r.StartsWith("row:") && int.TryParse(r[4..], out var i) && i < rows.Count:
                 if (Watchlist.ContainerFromIndex(i) is FrameworkElement c) RowMenu(rows[i]).ShowAt(c, new Windows.Foundation.Point(120, 20));
                 break;

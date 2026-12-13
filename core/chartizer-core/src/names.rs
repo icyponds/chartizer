@@ -1,0 +1,113 @@
+//! Plain names for symbols (SymbolNames.swift): futures with their contract month decoded ("Corn · Dec 2026"), the
+//! built-in instruments, aliases of continuous futures and broker index names, and names Yahoo sends with quotes,
+//! remembered for the session. What the watchlists, the legend and search show under or beside a ticker.
+
+use crate::futures::{FuturesInfo, Now};
+use crate::symbols;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+fn cache() -> &'static Mutex<HashMap<String, (String, Option<String>)>> {
+    static C: OnceLock<Mutex<HashMap<String, (String, Option<String>)>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The clock in New York (futures month codes are read against the current year).
+pub fn now() -> Now {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    Now::new(t, chrono_tz::America::New_York)
+}
+
+/// Remembers the name (and exchange) a quote or search hit gave for a symbol.
+pub fn note(symbol: &str, name: Option<&str>, exchange: Option<&str>) {
+    let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) else { return };
+    if let Ok(mut c) = cache().lock() {
+        c.insert(symbol.trim().to_uppercase(), (n.to_string(), exchange.map(str::trim).filter(|e| !e.is_empty()).map(str::to_string)));
+    }
+}
+
+fn cached(symbol: &str) -> Option<(String, Option<String>)> {
+    cache().lock().ok()?.get(&symbol.trim().to_uppercase()).cloned()
+}
+
+/// The futures contract a symbol names (ZC1!, ZCZ6, CBOT:ZC1!, ZC=F), if any.
+pub fn futures(symbol: &str, now: Now) -> Option<FuturesInfo> {
+    FuturesInfo::of(symbol, now)
+}
+
+/// "Corn · Dec 2026" (the front month: "Corn"), for a futures symbol.
+pub fn futures_label(symbol: &str, now: Now) -> Option<String> {
+    futures(symbol, now).map(|f| f.label())
+}
+
+/// Name, exchange and contract month (futures) of a symbol, when known (SymbolNames.describe).
+pub fn describe(symbol: &str, now: Now) -> Option<(String, Option<String>, Option<String>)> {
+    if let Some(f) = futures(symbol, now) {
+        return Some((format!("{} Futures", f.name), Some(f.exchange.to_string()), f.month.clone()));
+    }
+    if let Some(b) = crate::search::built_in_name(symbol) {
+        return Some((b.to_string(), cached(symbol).and_then(|c| c.1), None));
+    }
+    // Aliases of a continuous future (GOLD, USOIL → GC=F, CL=F): the contract's name.
+    let y = symbols::yahoo(symbol, now);
+    if let Some(root) = y.strip_suffix("=F") {
+        if let Some(f) = futures(&format!("{root}1!"), now) {
+            return Some((format!("{} Futures", f.name), Some(f.exchange.to_string()), None));
+        }
+    }
+    // Broker index names (NAS100, US500 …): the index and where the app shows it from (its automatic source).
+    if let Some(f) = symbols::index_family(symbol) {
+        let k = if f.perp.is_some() { symbols::IndexKind::Perp } else { symbols::IndexKind::Cash };
+        return Some((f.name.to_string(), Some(symbols::index_source_title(f, k)), None));
+    }
+    cached(symbol).map(|(n, e)| (n, e, None))
+}
+
+/// "Corn Futures, Dec 2026 · CBOT", "Apple Inc. · NasdaqGS" (SymbolNames.legendLabel).
+pub fn legend_label(symbol: &str, now: Now) -> Option<String> {
+    let (name, exchange, month) = describe(symbol, now)?;
+    let head = match month {
+        Some(m) => format!("{name}, {m}"),
+        None => name,
+    };
+    Some(match exchange {
+        Some(e) => format!("{head} · {e}"),
+        None => head,
+    })
+}
+
+/// The line under a ticker in a watchlist: futures as "Corn · Dec 2026" when `show_futures_names` (the setting), a
+/// spread or ratio as "Spread", else what the ticker is (name · exchange), or "" when nothing is known.
+pub fn subtitle(symbol: &str, show_futures_names: bool, now: Now) -> String {
+    if show_futures_names {
+        if let Some(l) = futures_label(symbol, now) {
+            return l;
+        }
+    }
+    if crate::expr::Expr::parse(symbol).is_some_and(|e| e.symbols().len() > 1) {
+        return "Spread".into();
+    }
+    legend_label(symbol, now).unwrap_or_default()
+}
+
+/// Every name the shells show for `symbols`: `{"SYM": {"display","subtitle","legend","futures"}}` (`futures`: the
+/// contract label, or null).
+pub fn names_json(symbols_in: &[String], show_futures_names: bool, now: Now) -> Value {
+    let mut m = serde_json::Map::new();
+    for s in symbols_in {
+        if s.starts_with("###") || m.contains_key(s) {
+            continue;
+        }
+        m.insert(
+            s.clone(),
+            json!({
+                "display": symbols::display(s),
+                "subtitle": subtitle(s, show_futures_names, now),
+                "legend": legend_label(s, now),
+                "futures": futures_label(s, now),
+            }),
+        );
+    }
+    Value::Object(m)
+}

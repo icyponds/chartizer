@@ -3,7 +3,7 @@
 //! a placeholder) and draw into the same area at their frames. A click, drag or scroll on another chart makes it
 //! active.
 
-use crate::{compare, env, load, paint, settings, Shared, Ui, INTERVALS};
+use crate::{compare, env, load, paint, settings, Shared, Ui};
 use adw::prelude::*;
 use chartizer_core::layouts::{same_setup, GridDivider, GridPreset, GridShares, GridSync, LayoutFile, DEFAULT_LAYOUT_ID};
 use chartizer_core::session::{demo_bars, Session};
@@ -208,18 +208,17 @@ pub fn paint(st: &mut crate::State, cr: &cairo::Context, w: f64, h: f64) {
 
 /// Puts the legend and compare chips over the active chart, and the header controls in step with it.
 pub fn sync_ui(state: &Shared, ui: &Rc<Ui>) {
-    let (frame, legend, interval, kind) = {
+    let (frame, legend, kind) = {
         let st = state.borrow();
         let f = st.grid.frames.get(st.grid.active).copied().filter(|_| st.grid.frames.len() > 1).unwrap_or((0.0, 0.0, 0.0, 0.0));
-        (f, st.s.legend(), st.s.interval, st.s.chart.style.kind)
+        (f, st.s.legend(), st.s.chart.style.kind)
     };
     ui.legend_box.set_margin_start(frame.0 as i32);
     ui.legend_box.set_margin_top(frame.1 as i32);
     ui.legend.set_text(&legend);
+    crate::timeframes::refresh(state, ui);
+    crate::scale::refresh(state, ui);
     ui.syncing.set(true);
-    if let Some(i) = INTERVALS.iter().position(|x| *x == interval) {
-        ui.iv_drop.set_selected(i as u32);
-    }
     if let Some(i) = ChartType::ALL.iter().position(|x| *x == kind) {
         ui.type_drop.set_selected(i as u32);
     }
@@ -281,15 +280,17 @@ pub fn load_cell(state: &Shared, ui: &Rc<Ui>, i: usize) {
             Ok((b, e)) => (Ok(b), e),
             Err(e) => (Err(e), None),
         };
-        let mut st = state.borrow_mut();
-        let st = &mut *st;
+        let mut guard = state.borrow_mut();
+        let st = &mut *guard;
         let a = st.grid.active;
         let Some(s) = (if i == a { Some(&mut st.s) } else { st.grid.cells.get_mut(i) }) else { return };
         if s.symbol != symbol || s.interval != interval {
             return;
         }
+        let mut loaded = false;
         if let Ok(Ok(bars)) = r {
             if !bars.is_empty() {
+                loaded = true;
                 let missing = s.missing_compares();
                 if let Some(evs) = events {
                     s.set_events(&symbol, evs, None);
@@ -303,7 +304,11 @@ pub fn load_cell(state: &Shared, ui: &Rc<Ui>, i: usize) {
                 }
             }
         }
+        drop(guard);
         ui.area.queue_draw();
+        if loaded {
+            crate::extras::load(&state, &ui, i);
+        }
     });
 }
 
@@ -391,7 +396,7 @@ fn snapshot(st: &crate::State) -> Value {
 }
 
 /// windows.json-like local state: this window's grid, so it comes back next time.
-fn save_window(state: &Shared) {
+pub fn save_window(state: &Shared) {
     let st = state.borrow();
     let _ = std::fs::create_dir_all(crate::config_dir());
     let _ = std::fs::write(crate::config_dir().join("grid.json"), snapshot(&st).to_string());
@@ -494,8 +499,10 @@ pub fn grid_button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
     body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     body.append(&gtk::Label::builder().label("All charts follow").xalign(0.0).css_classes(["heading"]).build());
     let sync = state.borrow().grid.sync;
+    let checks: Rc<std::cell::RefCell<Vec<(&str, gtk::CheckButton)>>> = Rc::default();
     for (key, label, on) in [("symbol", "Symbol", sync.symbol), ("interval", "Timeframe", sync.interval), ("crosshair", "Crosshair", sync.crosshair)] {
         let c = gtk::CheckButton::builder().label(label).active(on).build();
+        checks.borrow_mut().push((key, c.clone()));
         let (state, ui) = (state.clone(), ui.clone());
         c.connect_toggled(move |c| {
             {
@@ -510,6 +517,23 @@ pub fn grid_button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
             save_window(&state);
         });
         body.append(&c);
+    }
+    {
+        // An agent may have changed what the charts follow (set_chart_sync): the checks show it when the menu opens.
+        let state = state.clone();
+        pop.connect_show(move |_| {
+            let y = state.borrow().grid.sync;
+            for (key, c) in checks.borrow().iter() {
+                let on = match *key {
+                    "symbol" => y.symbol,
+                    "crosshair" => y.crosshair,
+                    _ => y.interval,
+                };
+                if c.is_active() != on {
+                    c.set_active(on);
+                }
+            }
+        });
     }
     gtk::MenuButton::builder().icon_name("view-grid-symbolic").popover(&pop).tooltip_text("Charts in the window").build()
 }

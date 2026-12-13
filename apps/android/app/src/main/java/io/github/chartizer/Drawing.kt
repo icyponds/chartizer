@@ -43,6 +43,21 @@ suspend fun PointerInputScope.chartGestures(model: ChartModel, demo: Boolean = f
         val f = model.lastFrames.getOrNull(cell)
         val ox = if (model.cells.size > 1 && f != null) f[0] else 0f
         val oy = if (model.cells.size > 1 && f != null) f[1] else 0f
+        // A vertical drag on the price axis stretches (up) or squeezes (down) the scale; auto-fit goes off.
+        val onAxis = model.cmd("scaleDragBegin", "x" to x, "y" to y)?.let { JSONObject(it).optBoolean("axis") } == true
+        if (onAxis) {
+            val y0 = down.position.y
+            var moved = false
+            drag(down.id) { c ->
+                moved = true
+                model.cmd("scaleDragTo", "dy" to ((c.position.y - y0) / density).toDouble())
+                model.refresh()
+                c.consume()
+            }
+            model.cmd("scaleDragEnd")
+            if (moved) model.afterSettingsChange()
+            return@awaitEachGesture
+        }
         val onDrawing = model.cmd("dragBegin", "x" to x, "y" to y, "touch" to true)?.let { JSONObject(it).optBoolean("dragging") } == true
         if (onDrawing) {
             var moved = false

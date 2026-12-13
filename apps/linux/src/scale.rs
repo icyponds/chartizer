@@ -1,0 +1,181 @@
+//! The price scale controls (ScaleControls.swift): a small capsule of toggles at the chart's bottom right, beside the
+//! price axis: "%", "log", "inv" (inverted), "ETH" (extended hours, only for symbols that have them) and "auto"
+//! (auto-fit). A drag on the price axis stretches or squeezes the scale (auto-fit goes off); a double-click on the
+//! axis puts auto-fit back. The switches are saved with the chart settings (chart.json), ETH in prefs.json.
+//! Debug hook: CHARTIZER_SCALE=invert,log,percent,noauto,stretch (applied once after the first load; `stretch` drags
+//! the axis by 120 points).
+
+use crate::{env, Shared, Ui};
+use adw::prelude::*;
+use chartizer_core::chart::{AXIS_WIDTH, TIME_AXIS_HEIGHT};
+use gtk::glib;
+use serde_json::{json, Value};
+use std::cell::Cell;
+use std::rc::Rc;
+
+pub struct Capsule {
+    pub widget: gtk::Box,
+    percent: gtk::ToggleButton,
+    log: gtk::ToggleButton,
+    inverted: gtk::ToggleButton,
+    eth: gtk::ToggleButton,
+    auto: gtk::ToggleButton,
+}
+
+const CSS: &str = "
+.scale-capsule { border-radius: 999px; padding: 2px; background-color: alpha(@window_bg_color, 0.85); box-shadow: 0 1px 3px alpha(black, 0.18); }
+.scale-capsule button { min-height: 20px; min-width: 22px; padding: 0 7px; border-radius: 999px; font-size: 0.82em; }
+";
+
+pub fn capsule() -> Capsule {
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(CSS);
+    if let Some(d) = gtk::gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(&d, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+    let t = |label: &str, tip: &str| gtk::ToggleButton::builder().label(label).tooltip_text(tip).css_classes(["flat"]).build();
+    let widget = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(1)
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::End)
+        .css_classes(["scale-capsule"])
+        .build();
+    let c = Capsule {
+        percent: t("%", "Percent scale"),
+        log: t("log", "Logarithmic scale"),
+        inverted: t("inv", "Invert scale"),
+        eth: t("ETH", "Extended trading hours"),
+        auto: t("auto", "Auto-fit the price scale"),
+        widget,
+    };
+    for b in [&c.percent, &c.log, &c.inverted, &c.eth, &c.auto] {
+        c.widget.append(b);
+    }
+    place(&c, 0.0, 0.0);
+    c
+}
+
+/// Keeps the capsule at the active chart's bottom right (`right`, `bottom`: the chart's distance from the area's edges).
+fn place(c: &Capsule, right: f64, bottom: f64) {
+    c.widget.set_margin_end((right + AXIS_WIDTH + 6.0) as i32);
+    c.widget.set_margin_bottom((bottom + TIME_AXIS_HEIGHT + 6.0) as i32);
+}
+
+pub fn install(state: &Shared, ui: &Rc<Ui>) {
+    let c = &ui.scale;
+    for (b, key) in [(&c.percent, "percent"), (&c.log, "log"), (&c.inverted, "inverted"), (&c.eth, "eth"), (&c.auto, "autoScale")] {
+        let (state, ui) = (state.clone(), ui.clone());
+        b.connect_toggled(move |b| {
+            if ui.syncing.get() {
+                return;
+            }
+            let mut v = json!({"cmd":"setScale"});
+            v[key] = json!(b.is_active());
+            set(&state, &ui, v);
+        });
+    }
+    refresh(state, ui);
+}
+
+/// Runs a `setScale` (or a scale drag / reset) and applies what it changed.
+pub fn set(state: &Shared, ui: &Rc<Ui>, v: Value) -> Value {
+    let r = state.borrow_mut().s.command(&v);
+    after(state, ui, &r);
+    r
+}
+
+fn after(state: &Shared, ui: &Rc<Ui>, r: &Value) {
+    if r["prefs"] == true {
+        // ETH is an app-wide pref: every chart of the grid takes it.
+        crate::prefs::apply_all(state, &json!({"chart.eth": r["eth"]}));
+        crate::prefs::save(state);
+    }
+    crate::settings::save(state);
+    if r["reload"] == true {
+        crate::load(state, ui);
+    }
+    ui.area.queue_draw();
+    refresh(state, ui);
+}
+
+/// The toggles from the active chart, and the capsule over it.
+pub fn refresh(state: &Shared, ui: &Rc<Ui>) {
+    let (r, right, bottom) = {
+        let mut st = state.borrow_mut();
+        let r = st.s.command(&json!({"cmd":"scale"}));
+        let (w, h) = st.grid.size;
+        let (right, bottom) = match st.grid.frames.get(st.grid.active) {
+            Some(f) if st.grid.frames.len() > 1 => ((w - f.0 - f.2).max(0.0), (h - f.1 - f.3).max(0.0)),
+            _ => (0.0, 0.0),
+        };
+        (r, right, bottom)
+    };
+    let c = &ui.scale;
+    let was = ui.syncing.replace(true);
+    c.percent.set_active(r["percent"] == true);
+    c.log.set_active(r["log"] == true);
+    c.inverted.set_active(r["inverted"] == true);
+    c.eth.set_active(r["eth"] == true);
+    c.eth.set_visible(r["ethApplies"] == true);
+    c.auto.set_active(r["autoScale"] == true);
+    ui.syncing.set(was);
+    place(c, right, bottom);
+}
+
+/// Whether a point of the area is on the active chart's price axis (beside the price chart).
+pub fn on_axis(st: &crate::State, x: f64, y: f64) -> bool {
+    let (x, y) = crate::grid::local(st, x, y);
+    let p = st.s.chart.plot_rect(st.s.size.0, st.s.size.1);
+    x >= p.max_x() && y >= p.y && y <= p.max_y()
+}
+
+/// Double-click on the price axis: auto-fit back on.
+pub fn reset(state: &Shared, ui: &Rc<Ui>) {
+    set(state, ui, json!({"cmd":"resetScale"}));
+}
+
+thread_local! {
+    static HOOK_DONE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Debug hook CHARTIZER_SCALE (once, after the first load): the switches named, and `stretch` (an axis drag).
+pub fn debug_hook(state: &Shared, ui: &Rc<Ui>) {
+    let Some(spec) = env("CHARTIZER_SCALE") else { return };
+    if HOOK_DONE.with(|d| d.replace(true)) {
+        return;
+    }
+    let (state, ui) = (state.clone(), ui.clone());
+    glib::timeout_add_local_once(std::time::Duration::from_millis(700), move || {
+        for item in spec.split(',').map(str::trim) {
+            let mut st = state.borrow_mut();
+            match item {
+                "invert" | "inverted" => {
+                    st.s.command(&json!({"cmd":"setScale","inverted":true}));
+                }
+                "log" => {
+                    st.s.command(&json!({"cmd":"setScale","log":true}));
+                }
+                "percent" | "pct" => {
+                    st.s.command(&json!({"cmd":"setScale","percent":true}));
+                }
+                "noauto" => {
+                    st.s.command(&json!({"cmd":"setScale","autoScale":false}));
+                }
+                "stretch" => {
+                    let (w, h) = st.s.size;
+                    let p = st.s.chart.plot_rect(w, h);
+                    let x = p.max_x() + AXIS_WIDTH / 2.0;
+                    let y = p.y + p.h / 2.0;
+                    if st.s.command(&json!({"cmd":"scaleDragBegin","x":x,"y":y}))["axis"] == true {
+                        st.s.command(&json!({"cmd":"scaleDragTo","dy":120}));
+                    }
+                    st.s.command(&json!({"cmd":"scaleDragEnd"}));
+                }
+                _ => {}
+            }
+        }
+        ui.area.queue_draw();
+        refresh(&state, &ui);
+    });
+}

@@ -65,6 +65,16 @@ jobs:
           Shot "theme-midnight-tokyo" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_PREFS = '{"appearance":"dark","darkTheme":"midnight","chart.timeZone":"Asia/Tokyo"}' }
           Shot "formula" @{ CHARTIZER_SYMBOL = "(NVDA+AMD)/2"; CHARTIZER_INTERVAL = "D" }
           Shot "theme-custom-dark" @{ CHARTIZER_DEMO = "1"; CHARTIZER_THEME_DEMO = "1"; CHARTIZER_STUDIES = "BB,RSI"; CHARTIZER_PREFS = '{"appearance":"dark"}' }
+          # A watchlist row's tick flash, held lit; the scale capsule with the chart inverted and the price axis stretched.
+          Shot "tick-flash" @{ CHARTIZER_DEMO = "1"; CHARTIZER_FLASH = "QQQ" }
+          Shot "scale-inverted" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SCALE = "invert,stretch" }
+          # Volume profiles (visible range and fixed period) and net dollar volume (venue sums), live data.
+          Shot "volume-profile" @{ CHARTIZER_SYMBOL = "SPY"; CHARTIZER_INTERVAL = "D"; CHARTIZER_STUDIES = "VPVR,VP" }
+          Shot "net-volume" @{ CHARTIZER_SYMBOL = "COINBASE:BTCUSD"; CHARTIZER_INTERVAL = "D"; CHARTIZER_STUDIES = 'Net $ Vol' }
+          # Futures names under the symbols ("Corn · Dec 2026"); the watchlist goes back to the default after.
+          $fut = '[{"op":"newList","name":"Futures","id":"B0000000-0000-4000-8000-000000000002"},{"op":"add","symbol":"ZC1!"},{"op":"add","symbol":"ZCZ26"},{"op":"add","symbol":"CL2!"},{"op":"add","symbol":"ES1!"},{"op":"add","symbol":"GC1!"},{"op":"add","symbol":"SPY"}]'
+          Shot "futures-names" @{ CHARTIZER_DEMO = "1"; CHARTIZER_WATCHLIST_OPS = $fut }
+          Remove-Item "$env:APPDATA\Chartizer\watchlists.json" -ErrorAction SilentlyContinue
           # Menus and flyouts are popups outside a XAML capture: take those from the desktop.
           function Desktop($name, $vars) {
             Remove-Item env:CHARTIZER_SCREENSHOT -ErrorAction SilentlyContinue
@@ -88,6 +98,8 @@ jobs:
           Desktop "settings-averages" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SETTINGS = $set; CHARTIZER_POPUP = "averages" }
           Desktop "search-toyota" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SEARCH = "toyota"; CHARTIZER_POPUP = "none" }
           Desktop "grid-flyout" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "grid" }
+          # Starred timeframes as chips (custom stars, not saved) and the full picker open.
+          Desktop "timeframes-custom" @{ CHARTIZER_DEMO = "1"; CHARTIZER_PREFS = '{"tf.favorites":["1m","2h","D","W"]}'; CHARTIZER_POPUP = "timeframes" }
           '{"layouts":[{"id":"C0000000-0000-4000-8000-000000000001","name":"Swing","interval":"D","chartStyle":{"type":"Candles"},"studies":[],"movingAverages":[],"hidden":[],"logScale":false,"percentScale":false,"inverted":false,"autoScale":true,"extendedHours":true}],"current":"C0000000-0000-4000-8000-000000000001","includeSymbol":false}' | Set-Content "$env:APPDATA\Chartizer\layouts.json"
           Desktop "layouts-menu" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "layouts" }
           Remove-Item "$env:APPDATA\Chartizer\layouts.json" -ErrorAction SilentlyContinue
@@ -136,7 +148,8 @@ jobs:
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}',
             '{"jsonrpc":"2.0","id":2,"method":"tools/list"}',
             (Call 3 'set_symbol' '{"symbol":"AAPL"}'), (Call 4 'add_indicator' '{"name":"RSI"}'), (Call 5 'get_state' '{}'),
-            (Call 6 'undo' '{}'), (Call 7 'get_state' '{}'), (Call 8 'screenshot' '{}'))
+            (Call 6 'undo' '{}'), (Call 7 'get_state' '{}'), (Call 8 'screenshot' '{}'),
+            (Call 9 'get_timeframes' '{}'), (Call 10 'sync_status' '{}'), (Call 11 'set_grid' '{"rows":1,"cols":2}'))
           $out = $lines | & ..\..\..\core\target\release\chartizer-mcp.exe
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           $r = @{}; foreach ($l in $out) { $m = $l | ConvertFrom-Json; $r[[int]$m.id] = $m }
@@ -144,7 +157,9 @@ jobs:
           $fail = @()
           if ($r[1].result.serverInfo.name -ne "chartizer") { $fail += "initialize" }
           if ($r[2].result.tools.Count -lt 60) { $fail += "tools/list: $($r[2].result.tools.Count)" }
-          foreach ($i in 3..8) { if ($r[$i].result.isError) { $fail += "call $i : $($r[$i].result.content[0].text)" } }
+          foreach ($i in 3..11) { if ($r[$i].result.isError) { $fail += "call $i : $($r[$i].result.content[0].text)" } }
+          if (@((Text 9).favorites).Count -lt 1) { $fail += "get_timeframes: $($r[9].result.content[0].text)" }
+          if ((Text 11).charts -ne 2) { $fail += "set_grid: $($r[11].result.content[0].text)" }
           if ((Text 5).symbol -ne "AAPL" -or @((Text 5).indicators).Count -ne 1) { $fail += "state after add: $($r[5].result.content[0].text)" }
           if (@((Text 7).indicators).Count -ne 0) { $fail += "undo: $($r[7].result.content[0].text)" }
           if ($r[8].result.content[0].type -ne "image") { $fail += "screenshot" }

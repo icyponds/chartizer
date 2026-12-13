@@ -7,7 +7,7 @@
 
 use crate::{config_dir, env, Shared, Ui};
 use adw::prelude::*;
-use chartizer_core::layouts::LayoutFile;
+use chartizer_core::layouts::{GridPreset, GridSync, LayoutFile};
 use chartizer_core::watchlist::WatchlistFile;
 use chartizer_ffi::control;
 use gtk::glib;
@@ -186,6 +186,9 @@ fn state_json(state: &Shared) -> Value {
         "demo": env("CHARTIZER_DEMO").is_some(),
         "symbol": st.s.symbol,
         "interval": st.s.interval.name(),
+        // Where prefs.json and the other files live (sync tools), and the window's grid (grid tools).
+        "localDir": config_dir().display().to_string(),
+        "grid": {"preset": st.grid.preset.to_json(), "sync": st.grid.sync.to_json()},
     })
 }
 
@@ -248,18 +251,48 @@ fn apply(state: &Shared, ui: &Rc<Ui>, ch: &Value) {
         let _ = std::fs::write(config_dir().join("portfolios.json"), text);
         chartizer_ffi::call(&json!({"fn": "setPortfolios", "file": text}));
     }
-    if ch["prefs"] == true {
+    if let Some(text) = ch["themes"].as_str() {
+        // The core holds the custom themes already; themes.json keeps them.
+        let _ = std::fs::create_dir_all(config_dir());
+        let _ = std::fs::write(config_dir().join("themes.json"), text);
+    }
+    if ch["prefs"] == true || ch["themes"].is_string() {
         let p = state.borrow().s.prefs.to_json();
         crate::prefs::apply_all(state, &p);
         crate::prefs::save(state);
         crate::prefs::apply_appearance(state);
         let dark = adw::StyleManager::default().is_dark();
-        let mut st = state.borrow_mut();
-        let st = &mut *st;
-        st.s.set_dark(dark);
-        for c in &mut st.grid.cells {
-            c.set_dark(dark);
+        {
+            let mut st = state.borrow_mut();
+            let st = &mut *st;
+            st.s.set_dark(dark);
+            for c in &mut st.grid.cells {
+                c.set_dark(dark);
+            }
         }
+        // Futures names, the flash switch, timeframe stars, ETH.
+        crate::prefs::refresh_dependents(state, ui);
+    }
+    let g = &ch["grid"];
+    if let Some(p) = GridPreset::from_json(&g["preset"]) {
+        crate::grid::set_preset(state, ui, p);
+    }
+    if let Some(i) = g["select"].as_u64() {
+        crate::grid::activate(state, ui, i as usize);
+        crate::grid::save_window(state);
+    }
+    if g["sync"].is_object() {
+        state.borrow_mut().grid.sync = GridSync::from_json(&g["sync"]);
+        crate::grid::follow(state, ui);
+        crate::grid::save_window(state);
+    }
+    let sync = &ch["sync"];
+    if sync["enabled"] == true {
+        crate::sync::run(state, ui);
+    }
+    if let Some(files) = sync["reload"].as_array() {
+        let names: Vec<String> = files.iter().filter_map(|f| f.as_str().map(String::from)).collect();
+        crate::sync::reload(state, ui, &names);
     }
     if ch["applyLayout"].is_object() {
         crate::grid::apply_layout(state, ui, &ch["applyLayout"]);
@@ -270,6 +303,9 @@ fn apply(state: &Shared, ui: &Rc<Ui>, ch: &Value) {
     }
     if ch["reload"] == true && !ch["applyLayout"].is_object() {
         crate::load(state, ui);
+    } else if ch["extras"] == true {
+        // A volume profile or net volume was added or changed (a reload fetches them after the bars anyway).
+        crate::extras::load_active(state, ui);
     }
 }
 

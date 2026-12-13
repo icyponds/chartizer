@@ -15,7 +15,9 @@ use std::time::Duration;
 
 pub mod broker;
 pub mod crypto;
+pub mod extras;
 pub mod portfolio;
+pub mod stream;
 pub use portfolio::set_portfolios;
 
 #[derive(Debug)]
@@ -238,6 +240,9 @@ fn currencies() -> &'static Mutex<HashMap<String, String>> {
 }
 
 fn note_currency(symbol: &str, meta: &Value) {
+    // The name and exchange the chart meta carries, for the legend and watchlist subtitles (chartizer_core::names).
+    let name = meta["longName"].as_str().or(meta["shortName"].as_str());
+    chartizer_core::names::note(symbol, name, meta["fullExchangeName"].as_str().or(meta["exchangeName"].as_str()));
     if let (Some(c), Ok(mut m)) = (meta["currency"].as_str().filter(|c| !c.is_empty()), currencies().lock()) {
         m.insert(symbol.trim().to_uppercase(), c.to_string());
     }
@@ -496,6 +501,12 @@ pub fn search(q: &str, watchlist: &[String], online: bool) -> Vec<chartizer_core
     // A connected broker's lookup (Settings > Data sources) adds what Yahoo doesn't list.
     for h in broker::route_search(raw) {
         add_hit(&mut out, h);
+    }
+    // Names seen in search show later as the legend's and the watchlist's subtitle.
+    for h in &out {
+        if chartizer_core::names::futures(&h.symbol, now()).is_none() {
+            chartizer_core::names::note(&h.symbol, Some(&h.name), Some(&h.exchange));
+        }
     }
     out
 }

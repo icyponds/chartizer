@@ -30,7 +30,9 @@
             </StackPanel>
             <StackPanel x:Name="Controls" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="8,0,0,0">
                 <AutoSuggestBox x:Name="SymbolBox" PlaceholderText="Symbol" Width="150" QueryIcon="Find" QuerySubmitted="SymbolBox_QuerySubmitted" />
-                <ComboBox x:Name="IntervalBox" Width="86" SelectionChanged="IntervalBox_SelectionChanged" ToolTipService.ToolTip="Timeframe" />
+                <!-- Starred timeframes as chips, then every timeframe in groups (stars there pick the chips). -->
+                <StackPanel x:Name="IntervalChips" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" />
+                <DropDownButton x:Name="IntervalMore" ToolTipService.ToolTip="All timeframes" MinWidth="0" Padding="8,4" />
                 <ComboBox x:Name="TypeBox" Width="140" SelectionChanged="TypeBox_SelectionChanged" ToolTipService.ToolTip="Chart type" />
                 <DropDownButton x:Name="StudiesButton" Content="Indicators" ToolTipService.ToolTip="Indicators">
                     <DropDownButton.Flyout>
@@ -95,15 +97,23 @@
                   DragItemsStarting="Watchlist_DragItemsStarting" DragItemsCompleted="Watchlist_DragItemsCompleted">
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="local:Row" xmlns:local="using:Chartizer">
-                    <Grid Padding="4,6" ColumnSpacing="8" Background="Transparent" RightTapped="Row_RightTapped" Holding="Row_Holding">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="66" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="{x:Bind Name}" Style="{x:Bind NameStyle}" Opacity="{x:Bind NameOpacity}" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Grid.Column="1" Text="{x:Bind Price, Mode=OneWay}" HorizontalAlignment="Right" />
-                        <TextBlock Grid.Column="2" Text="{x:Bind Change, Mode=OneWay}" Foreground="{x:Bind ChangeBrush, Mode=OneWay}" HorizontalAlignment="Right" />
+                    <Grid Background="Transparent" RightTapped="Row_RightTapped" Holding="Row_Holding">
+                        <!-- The tick flash: the row tinted up / down for a moment (MainWindow.Watchlist.cs). -->
+                        <Border Background="{x:Bind FlashBrush, Mode=OneWay}" CornerRadius="4" />
+                        <Grid Padding="4,6" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="66" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind Name}" Style="{x:Bind NameStyle}" Opacity="{x:Bind NameOpacity}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{x:Bind Subtitle, Mode=OneWay}" Visibility="{x:Bind SubtitleVisibility, Mode=OneWay}" FontSize="11"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" Text="{x:Bind Price, Mode=OneWay}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2" Text="{x:Bind Change, Mode=OneWay}" Foreground="{x:Bind ChangeBrush, Mode=OneWay}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                        </Grid>
                     </Grid>
                 </DataTemplate>
             </ListView.ItemTemplate>
@@ -123,10 +133,17 @@
                     <StackPanel x:Name="CompareChips" Orientation="Horizontal" Spacing="12" />
                 </StackPanel>
                 <!-- Scale toggles in the chart's corner, under the price axis (as on the Mac). -->
-                <StackPanel Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,6,4">
-                    <ToggleButton x:Name="LogButton" Content="log" Click="Scale_Click" ToolTipService.ToolTip="Log scale" Padding="6,1" MinHeight="0" FontSize="12" />
-                    <ToggleButton x:Name="PercentButton" Content="%" Click="Scale_Click" ToolTipService.ToolTip="Percent scale" Padding="6,1" MinHeight="0" FontSize="12" />
-                </StackPanel>
+                <!-- % log invert ETH auto in a capsule (ScaleControls.swift); drag the price axis to stretch it, double-click it to fit again. -->
+                <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,6,4" Padding="2" CornerRadius="12" BorderThickness="1"
+                        Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                        <ToggleButton x:Name="PercentButton" Content="%" Click="Scale_Click" ToolTipService.ToolTip="Percentage price scale (great for comparing)" Padding="8,1" MinHeight="0" MinWidth="0" FontSize="12" CornerRadius="10" />
+                        <ToggleButton x:Name="LogButton" Content="log" Click="Scale_Click" ToolTipService.ToolTip="Logarithmic price scale" Padding="8,1" MinHeight="0" MinWidth="0" FontSize="12" CornerRadius="10" />
+                        <ToggleButton x:Name="InvertButton" Content="invert" Click="Scale_Click" ToolTipService.ToolTip="Invert the chart" Padding="8,1" MinHeight="0" MinWidth="0" FontSize="12" CornerRadius="10" />
+                        <ToggleButton x:Name="EthButton" Content="ETH" Click="Scale_Click" Visibility="Collapsed" ToolTipService.ToolTip="Extended trading hours: pre-market and after-hours on intraday stock charts" Padding="8,1" MinHeight="0" MinWidth="0" FontSize="12" CornerRadius="10" />
+                        <ToggleButton x:Name="AutoButton" Content="auto" Click="Scale_Click" ToolTipService.ToolTip="Auto-fit the price scale to the visible bars. Dragging the price axis turns it off." Padding="8,1" MinHeight="0" MinWidth="0" FontSize="12" CornerRadius="10" />
+                    </StackPanel>
+                </Border>
                 <InfoBar x:Name="Error" Severity="Warning" IsOpen="False" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,40" />
             </Grid>
         </Border>

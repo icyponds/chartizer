@@ -47,7 +47,9 @@ jobs:
           { printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
             call 3 set_symbol '{"symbol":"AAPL"}'; call 4 add_indicator '{"name":"RSI","params":{"Length":9}}'; call 5 get_state '{}'
             call 6 watchlist_add '{"symbol":"INTC"}'; call 7 get_bars '{"count":5}'; call 8 undo '{}'; call 9 undo '{}'; call 10 get_state '{}'
-            call 11 screenshot '{}'; } | ../../core/target/release/chartizer-mcp > mcp.out
+            call 11 screenshot '{}'
+            call 12 get_timeframes '{}'; call 13 set_price_scale '{"stretch":1.5}'; call 14 get_price_scale '{}'
+            call 15 describe_symbol '{"symbol":"ZCZ26"}'; call 16 set_grid '{"rows":1,"cols":2}'; } | ../../core/target/release/chartizer-mcp > mcp.out
           python3 - <<'PY'
           import json
           r = {m["id"]: m for m in map(json.loads, open("mcp.out"))}
@@ -71,6 +73,15 @@ jobs:
           st = text(10)
           assert st["symbol"] == "AAPL" and st["indicators"] == [], st
           assert ok(11)["type"] == "image"
+          tf = text(12)
+          assert [g["title"] for g in tf["groups"]] == ["Minutes", "Hours", "Days", "Weeks", "Months"], tf
+          assert sum(len(g["intervals"]) for g in tf["groups"]) == 24 and tf["current"] and tf["favorites"], tf
+          ps = text(13)
+          assert ps["auto"] is False and abs(ps["stretch"] - 1.5) < 1e-6, ps
+          assert abs(text(14)["stretch"] - 1.5) < 1e-6
+          d = text(15)
+          assert d["futures_root"].startswith("ZC") and d["contract_month"], d
+          assert text(16)["charts"] == 2
           print("MCP OK")
           PY
           pkill -f target/release/chartizer || true
@@ -105,6 +116,14 @@ jobs:
           run theme-midnight-tokyo CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=1h CHARTIZER_PREFS='{"appearance":"dark","darkTheme":"midnight","chart.timeZone":"Asia/Tokyo"}'
           run theme-solar CHARTIZER_DEMO=1 CHARTIZER_PREFS='{"appearance":"light","lightTheme":"solar"}'
           run theme-custom-dark CHARTIZER_DEMO=1 CHARTIZER_THEME_DEMO=1 CHARTIZER_STUDIES=BB,RSI CHARTIZER_PREFS='{"appearance":"dark"}'
+          # Watchlist rows: a tick flash kept lit, futures names under the tickers.
+          run tick-flash CHARTIZER_DEMO=1 CHARTIZER_FLASH=AAPL
+          run futures-names CHARTIZER_DEMO=1 CHARTIZER_LIST_SYMBOLS='ZC1!,ZCZ26,CL2!,ES1!,GC1!,SPY'
+          # The scale capsule (inverted, axis stretched), volume profiles and net dollar volume (venue sums load after
+          # the bars: a longer wait).
+          run scale-inverted CHARTIZER_DEMO=1 CHARTIZER_SCALE=invert,stretch
+          run volume-profile CHARTIZER_SYMBOL=SPY CHARTIZER_INTERVAL=D CHARTIZER_STUDIES=VPVR,VP CHARTIZER_SCREENSHOT_DELAY=6000
+          run net-volume CHARTIZER_SYMBOL=COINBASE:BTCUSD CHARTIZER_INTERVAL=D CHARTIZER_STUDIES='Net $ Vol' CHARTIZER_SCREENSHOT_DELAY=12000
           # Menus and popovers are separate surfaces: capture the whole X screen for those.
           sudo apt-get install -y --no-install-recommends imagemagick >/dev/null
           screen() { name=$1; shift; Xvfb :77 -screen 0 1440x900x24 & xv=$!; sleep 1
@@ -125,6 +144,8 @@ jobs:
           screen layouts-menu CHARTIZER_DEMO=1 CHARTIZER_POPUP=layouts
           rm ~/.config/chartizer/layouts.json
           screen grid-menu CHARTIZER_DEMO=1 CHARTIZER_POPUP=grid
+          # Custom starred timeframes as chips, and the full picker open.
+          screen timeframes-custom CHARTIZER_DEMO=1 CHARTIZER_PREFS='{"tf.favorites":["1m","2h","D","W"]}' CHARTIZER_POPUP=timeframes
           rm -f ~/.config/chartizer/grid.json
           screen events-card CHARTIZER_DEMO=1 CHARTIZER_EVENTS=card
           screen prefs CHARTIZER_DEMO=1 CHARTIZER_POPUP=prefs

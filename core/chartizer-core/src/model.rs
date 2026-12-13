@@ -64,4 +64,33 @@ impl Interval {
     pub fn is_intraday(self) -> bool {
         self.minutes().is_some()
     }
+
+    /// Long name for the picker ("6 hours", "3 months (quarterly)"), as Interval.longName.
+    pub fn long_name(self) -> String {
+        let pl = |n: i64| if n == 1 { "" } else { "s" };
+        if let Some(m) = self.minutes() {
+            return if m < 60 { format!("{m} minute{}", pl(m)) } else { format!("{} hour{}", m / 60, if m == 60 { "" } else { "s" }) };
+        }
+        if let Some(d) = self.days() {
+            return format!("{d} day{}", pl(d));
+        }
+        if let Some(w) = self.weeks() {
+            return format!("{w} week{}", pl(w));
+        }
+        match self.months().unwrap_or(1) {
+            3 => "3 months (quarterly)".into(),
+            6 => "6 months (half-year)".into(),
+            12 => "12 months (1 year)".into(),
+            n => format!("{n} month{}", pl(n as i64)),
+        }
+    }
+
+    /// The timeframe picker's groups (Interval.groups).
+    pub const GROUPS: [(&'static str, &'static [Interval]); 5] = [
+        ("Minutes", &[Interval::M1, Interval::M2, Interval::M3, Interval::M5, Interval::M10, Interval::M15, Interval::M30, Interval::M45]),
+        ("Hours", &[Interval::H1, Interval::H2, Interval::H3, Interval::H4, Interval::H6, Interval::H8, Interval::H12]),
+        ("Days", &[Interval::D1, Interval::D2, Interval::D3]),
+        ("Weeks", &[Interval::W1, Interval::W2]),
+        ("Months", &[Interval::Mo1, Interval::Mo3, Interval::Mo6, Interval::Mo12]),
+    ];
 }

@@ -1,0 +1,103 @@
+//! AI control tools added with the scale switches, timeframes, futures names, volume profiles, net dollar volume, custom
+//! themes, folder sync and the grid (one test: the undo history is shared).
+
+use chartizer_core::session::{demo_bars, Session};
+use chartizer_core::Interval;
+use chartizer_ffi::control::{registry, run};
+use serde_json::{json, Value};
+
+fn go(s: &mut Session, cmd: &str, args: Value, state: Value) -> Value {
+    run(Some(s), &json!({"command": cmd, "args": args, "state": state}))
+}
+
+#[test]
+fn new_tools() {
+    let names: Vec<&str> = registry().iter().map(|c| c.name).collect();
+    for n in ["get_price_scale", "set_price_scale", "set_visibility", "get_timeframes", "describe_symbol", "get_volume_profile", "get_net_volume",
+              "get_theme", "create_theme", "update_theme", "delete_theme", "export_theme", "import_theme", "sync_status", "sync_now",
+              "set_sync_enabled", "set_grid", "select_chart", "set_chart_sync"] {
+        assert!(names.contains(&n), "{n} missing");
+    }
+    // Keys, sign-ins and the AI switch stay out of reach.
+    assert!(!names.iter().any(|n| n.contains("broker") || n.contains("ai_control") || n.contains("key")));
+
+    let mut s = Session::new(false);
+    s.size = (1000.0, 700.0);
+    s.interval = Interval::D1;
+    s.set_bars(demo_bars(300, 3, Interval::D1));
+    let st = json!({"demo": true});
+
+    // Price scale: stretch 2 doubles the fitted span; undo puts auto back.
+    let r = go(&mut s, "set_price_scale", json!({"stretch": 2}), st.clone());
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["mutates"], true);
+    assert!((r["result"]["stretch"].as_f64().unwrap() - 2.0).abs() < 1e-9);
+    assert!(!s.chart.options.auto_scale);
+    assert_eq!(go(&mut s, "undo", json!({}), st.clone())["ok"], true);
+    assert!(s.chart.options.auto_scale && s.chart.manual_range.is_none());
+    assert_eq!(go(&mut s, "get_price_scale", json!({}), st.clone())["result"]["auto"], true);
+    // Scale toggles (existing set_toggles) and visibility.
+    assert_eq!(go(&mut s, "set_toggles", json!({"invert": true}), st.clone())["result"]["invert"], true);
+    let r = go(&mut s, "set_visibility", json!({"key": "volume", "visible": false}), st.clone());
+    assert_eq!(r["changes"]["prefs"], true);
+    assert!(!s.chart.show_volume);
+    assert_eq!(go(&mut s, "set_visibility", json!({"key": "bogus", "visible": false}), st.clone())["ok"], false);
+    // Timeframes: starred through set_preferences, read with get_timeframes.
+    let r = go(&mut s, "set_preferences", json!({"favorite_timeframes": ["1h", "D", "2W"], "show_futures_names": false}), st.clone());
+    assert_eq!(r["result"]["tf.favorites"], json!(["1h", "D", "2W"]));
+    assert_eq!(r["result"]["watchlist.futuresNames"], false);
+    assert_eq!(go(&mut s, "get_timeframes", json!({}), st.clone())["result"]["favorites"], json!(["1h", "D", "2W"]));
+    // Futures names.
+    let d = run(None, &json!({"command": "describe_symbol", "args": {"symbol": "ZCZ26"}, "state": st}));
+    assert_eq!(d["result"]["futures_root"], "ZC");
+    assert_eq!(d["result"]["name"], "Corn Futures");
+    // Volume profile with its options; the shell is told to load the finer bars.
+    let r = go(&mut s, "add_indicator", json!({"name": "Volume Profile (Fixed Period)", "period": "W", "placement": "left", "prior_levels": true}), st.clone());
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["changes"]["extras"], true);
+    let id = r["result"]["id"].as_str().unwrap().to_string();
+    assert_eq!(s.studies[0].vp_options().left, true);
+    assert_eq!(s.studies[0].profile_period(Interval::D1), Interval::W1);
+    let v = go(&mut s, "get_volume_profile", json!({"id": id, "count": 2, "rows": false}), st.clone());
+    assert_eq!(v["result"]["profiles"].as_array().unwrap().len(), 2, "{v}");
+    assert!(v["result"]["profiles"][0]["poc"].is_number());
+    assert!(v["result"]["profiles"][0].get("rows").is_none());
+    // Net dollar volume (demo data).
+    let n = run(None, &json!({"command": "get_net_volume", "args": {"symbol": "SPY", "count": 5}, "state": st}));
+    assert_eq!(n["result"]["bars"].as_array().unwrap().len(), 5, "{n}");
+    let r = go(&mut s, "add_indicator", json!({"name": "Net Dollar Volume", "mode": "gross"}), st.clone());
+    assert_eq!(s.studies[1].net_volume_options().mode, chartizer_core::net_volume::Mode::Gross, "{r}");
+    // Custom themes: create (picked), update, export / import, delete; undo restores.
+    chartizer_ffi::call(&json!({"fn": "themesLoad", "file": "[]"}));
+    let r = go(&mut s, "create_theme", json!({"name": "Agent", "from": "solar", "dark": {"background": "#101010"}}), st.clone());
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(r["changes"]["themes"].as_str().unwrap().contains("#101010"));
+    assert!(s.prefs.dark_theme.starts_with("custom-"));
+    let r = go(&mut s, "update_theme", json!({"theme": "Agent", "name": "Agent 2", "light": {"background": "#fafafa"}}), st.clone());
+    assert_eq!(r["result"]["name"], "Agent 2");
+    let ex = go(&mut s, "export_theme", json!({"theme": "Agent 2"}), st.clone());
+    let im = go(&mut s, "import_theme", json!({"json": ex["result"]}), st.clone());
+    assert_eq!(im["ok"], true, "{im}");
+    assert_eq!(go(&mut s, "delete_theme", json!({"theme": "Agent 2"}), st.clone())["ok"], true);
+    let u = go(&mut s, "undo", json!({}), st.clone());
+    assert!(u["changes"]["themes"].as_str().unwrap().contains("Agent 2"));
+    // Sync needs the app's folder; with it, status and the switch work (scratch folder).
+    assert_eq!(go(&mut s, "sync_status", json!({}), st.clone())["ok"], false);
+    let dir = std::env::temp_dir().join(format!("cz-sync-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let sst = json!({"demo": true, "localDir": dir.display().to_string()});
+    assert_eq!(go(&mut s, "sync_status", json!({}), sst.clone())["result"]["enabled"], false);
+    assert_eq!(go(&mut s, "sync_now", json!({}), sst.clone())["ok"], false);
+    let r = go(&mut s, "set_sync_enabled", json!({"enabled": true}), sst.clone());
+    assert_eq!(r["result"]["enabled"], true);
+    assert_eq!(r["changes"]["sync"]["enabled"], true);
+    let _ = std::fs::remove_dir_all(&dir);
+    // Grid: the shell applies the change.
+    let r = go(&mut s, "set_grid", json!({"groups": [1, 2]}), st.clone());
+    assert_eq!(r["result"]["charts"], 3);
+    assert!(r["changes"]["grid"]["preset"].is_object());
+    let gst = json!({"demo": true, "grid": {"preset": r["changes"]["grid"]["preset"]}});
+    assert_eq!(go(&mut s, "select_chart", json!({"chart": 3}), gst.clone())["changes"]["grid"]["select"], 2);
+    assert_eq!(go(&mut s, "select_chart", json!({"chart": 4}), gst.clone())["ok"], false);
+    assert_eq!(go(&mut s, "set_chart_sync", json!({"symbol": true}), gst)["changes"]["grid"]["sync"]["symbol"], true);
+}

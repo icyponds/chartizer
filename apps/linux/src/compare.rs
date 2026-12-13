@@ -10,7 +10,8 @@ use std::rc::Rc;
 /// Rebuilds the chips and the popover's list from the core, and syncs the % button.
 pub fn refresh(state: &Shared, ui: &Rc<Ui>) {
     let v = state.borrow_mut().s.command(&json!({"cmd":"compares"}));
-    ui.pct_btn.set_active(v["percent"].as_bool().unwrap_or(false));
+    // Adding a compare turns the % scale on: the scale toggles follow.
+    crate::scale::refresh(state, ui);
     for target in [&ui.compare_chips, &ui.compare_list] {
         while let Some(c) = target.first_child() {
             target.remove(&c);

@@ -117,6 +117,8 @@ private fun StudiesPage(model: ChartModel) {
                         }
                     }
                     StyleRows(model, st, id)
+                    VolumeProfileRows(model, st, id)
+                    NetVolumeRows(model, st, id)
                     st.optJSONArray("sources")?.let { sources ->
                         Text("Source", style = MaterialTheme.typography.labelLarge)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -130,6 +132,92 @@ private fun StudiesPage(model: ChartModel) {
             }
         }
     }
+}
+
+/** A switch with its title, for the volume profile and net volume options. */
+@Composable
+private fun OptionSwitch(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(checked = on, onCheckedChange = onChange)
+    }
+}
+
+/** Volume profiles (VolumeProfileSettings): the fixed period, the drawing options and the style. Options merge into the
+ *  study (`{"vp":{key:value}}`); a new period needs other bars, fetched off the UI thread. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VolumeProfileRows(model: ChartModel, st: JSONObject, id: String) {
+    val vp = st.optJSONObject("vp") ?: return
+    fun send(o: JSONObject) { o.put("cmd", "updateStudy"); o.put("id", id); model.command(o); model.afterSettingsChange(); model.loadExtrasLater() }
+    fun vpSet(k: String, v: Any) = send(JSONObject().put("vp", JSONObject().put(k, v)))
+    val fixed = st.optJSONArray("periods")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (fixed != null) {
+            val periods = (0 until fixed.length()).map { fixed.getJSONObject(it).let { p -> p.optString("name") to p.optString("title") } }
+            val current = if (st.isNull("period")) "Automatic" else periods.firstOrNull { it.first == st.optString("period") }?.second ?: st.optString("period")
+            Choice("Period", current, listOf("Automatic") + periods.map { it.second }, Modifier.width(170.dp)) { t ->
+                send(JSONObject().put("period", periods.firstOrNull { it.second == t }?.first ?: ""))
+            }
+        }
+        val styles = listOf("filled" to "Filled", "outline" to "Outline", "both" to "Both")
+        val style = vp.optString("style").ifEmpty { if (vp.optBoolean("outline")) "both" else "filled" }
+        Choice("Style", styles.firstOrNull { it.first == style }?.second ?: "Filled", styles.map { it.second }, Modifier.width(130.dp)) { t ->
+            vpSet("style", styles.firstOrNull { it.second == t }?.first ?: "filled")
+        }
+        if (style != "filled") NumberField("Outline width", vp.optDouble("outlineWidth", 1.0), false, Modifier.width(130.dp)) { vpSet("outlineWidth", it) }
+    }
+    val switches = buildList {
+        add(Triple("split", "Up / down volume", true))
+        add(Triple("poc", "Point of control", true))
+        add(Triple("valueArea", "Value area", true))
+        add(Triple("extendPOC", "Extend point of control", false))
+        add(Triple("extendVA", "Extend value area", false))
+        add(Triple("labels", "Labels", true))
+        add(Triple("left", "Place on the left", false))
+        if (fixed != null) {
+            add(Triple("priorLevels", "Prior period levels", false))
+            add(Triple("openLines", "Period open lines", false))
+        }
+        add(Triple("stats", "Stats", false))
+    }
+    switches.forEach { (k, title, def) -> OptionSwitch(title, vp.optBoolean(k, def)) { vpSet(k, it) } }
+}
+
+/** Net dollar volume (NetVolumeSettings): mode, venues, perpetuals, outliers and the venues left out, with the venue
+ *  note ("N venues · M filtered"). Option changes fetch the venue sums again off the UI thread. */
+@Composable
+private fun NetVolumeRows(model: ChartModel, st: JSONObject, id: String) {
+    val nv = st.optJSONObject("nv") ?: return
+    fun nvSet(k: String, v: Any) {
+        model.command(JSONObject().put("cmd", "updateStudy").put("id", id).put("nv", JSONObject().put(k, v)))
+        model.afterSettingsChange()
+        model.loadExtrasLater()
+    }
+    val modes = st.optJSONArray("nvModes")?.let { a ->
+        (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { it.optString(0) to it.optString(1) } ?: a.optJSONObject(i)?.let { it.optString("name") to it.optString("title") } }
+    } ?: emptyList()
+    if (modes.isNotEmpty()) {
+        val mode = nv.optString("mode")
+        Choice("Mode", modes.firstOrNull { it.first == mode }?.second ?: mode, modes.map { it.second }, Modifier.width(220.dp)) { t ->
+            modes.firstOrNull { it.second == t }?.let { nvSet("mode", it.first) }
+        }
+    }
+    OptionSwitch("All venues", nv.optBoolean("allVenues", true)) { nvSet("allVenues", it) }
+    OptionSwitch("Include perpetuals", nv.optBoolean("perps")) { nvSet("perps", it) }
+    OptionSwitch("Drop outliers", nv.optBoolean("dropOutliers", true)) { nvSet("dropOutliers", it) }
+    val excluded = nv.optJSONArray("excluded")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList()
+    var text by remember(excluded) { mutableStateOf(excluded.joinToString(", ")) }
+    OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, label = { Text("Venues left out (comma-separated)") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = {
+            nvSet("excluded", JSONArray(text.split(',').map { it.trim() }.filter { it.isNotEmpty() }))
+        }), modifier = Modifier.fillMaxWidth())
+    // The venue note, once the sums are loaded (Session::command "netVolume").
+    val note = remember(st.toString(), model.version) {
+        model.cmd("netVolume", "id" to id)?.let { s -> runCatching { JSONObject(s) }.getOrNull() }?.let { o -> if (o.isNull("note")) null else o.optString("note") }
+    }
+    if (!note.isNullOrEmpty()) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /** A labelled dropdown of `options`. */

@@ -167,6 +167,8 @@ pub struct Chart {
     /// Earnings and dividends by bar (events::index_events), and the next earnings date.
     pub event_index: Vec<(usize, crate::events::ChartEvent)>,
     pub next_earnings: Option<f64>,
+    /// Volume profile studies (drawn behind the price, over the volume).
+    pub profiles: Vec<ProfileLayer>,
 }
 
 /// Visible bars and the mappings between bars, prices and points.
@@ -248,6 +250,9 @@ fn local(t: f64, tz: Tz) -> chrono::DateTime<Tz> {
 
 #[path = "chart_drawings.rs"]
 mod chart_drawings;
+#[path = "chart_profiles.rs"]
+mod chart_profiles;
+pub use chart_profiles::{ProfileLayer, VpOptions};
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -305,6 +310,7 @@ impl Chart {
             magnet: false,
             event_index: vec![],
             next_earnings: None,
+            profiles: vec![],
         }
     }
 
@@ -526,6 +532,7 @@ impl Chart {
         if self.show_volume {
             self.volume(&mut ops, &f, plot);
         }
+        self.render_profiles(&mut ops, &f, plot);
         self.price(&mut ops, &f, plot);
         for a in &self.averages {
             self.stroke_line(&mut ops, &a.values, &f, self.tc(&a.color), a.width, None, a.dashed);
@@ -550,6 +557,7 @@ impl Chart {
         let y = f.y(last.close, None);
         ops.push(Op::Stroke { path: line_path((plot.x, y), (plot.max_x(), y)), color: ink.opacity(0.6), width: 1.0, dash: vec![2.0, 3.0] });
         ops.push(Op::Unclip);
+        self.profile_axis_tags(&mut ops, &f, plot);
         if y > plot.y && y < plot.max_y() {
             let label = if o.percent { pct(f.label_from_v(f.v(last.close, None))) } else { fmt(last.close) };
             self.tag(&mut ops, label, y, plot.max_x(), ink, 20.0, 11.0);

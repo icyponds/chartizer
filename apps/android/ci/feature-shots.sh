@@ -55,3 +55,14 @@ shot sync-settings --es tab settings --es popup sync --es sync_demo 1
 shot data-sources --es tab settings --es popup data-sources
 shot theme-custom-dark --es popup theme-demo --es prefs "$(q '{"appearance":"dark"}')"
 shot theme-midnight --es prefs "$(q '{"appearance":"dark","darkTheme":"midnight","chart.timeZone":"Asia/Tokyo"}')"
+# Watchlist tick flash (demo: a forced flash kept lit on SPY's row), futures names under the tickers.
+shot tick-flash --es tab watchlist --es flash SPY
+FUT='[{"op":"newList","name":"Futures","id":"B0000000-0000-4000-8000-000000000002"},{"op":"add","symbol":"ZC1!"},{"op":"add","symbol":"ZCZ26"},{"op":"add","symbol":"CL2!"},{"op":"add","symbol":"ES1!"},{"op":"add","symbol":"GC1!"},{"op":"add","symbol":"SPY"}]'
+shot futures-names --es tab watchlist --es watchlist_ops "$(q "$FUT")"
+# Custom starred timeframes as chips, with the grouped picker open.
+shot timeframes-custom --es prefs "$(q '{"tf.favorites":["1m","2h","D","W"]}')" --es popup timeframes
+# Inverted scale with the price axis stretched.
+shot scale-inverted --es interval D --es scale "$(q 'invert,stretch')"
+# Volume profiles (visible range and fixed period) and net dollar volume (public market data; generated bars on failure).
+WAIT=25 shot volume-profile --es demo "$(q '')" --es demo_fallback 1 --es symbol SPY --es interval D --es studies "$(q 'VPVR,VP')"
+WAIT=25 shot net-volume --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'COINBASE:BTCUSD')" --es interval D --es studies "$(q 'Net $ Vol')"

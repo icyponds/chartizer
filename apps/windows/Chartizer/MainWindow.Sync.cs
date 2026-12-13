@@ -80,11 +80,15 @@ public sealed partial class MainWindow
         {
             try { if (JsonNode.Parse(File.ReadAllText(PrefsPath)) is JsonObject p) ApplyPrefsAll(p); } catch (JsonException) { }
             ApplyAppearance();
+            WatchlistPrefsChanged();
+            BuildIntervalChips();
         }
         if (names.Contains("chart.json"))
         {
             lock (chartLock) LoadChartSettings();
             SyncStudiesMenu();
+            SyncScaleButtons();
+            LoadExtras();
         }
         lock (chartLock) foreach (var h in cells) Native.cz_chart_set_dark(h, IsDark ? 1 : 0);
         Canvas.Invalidate();

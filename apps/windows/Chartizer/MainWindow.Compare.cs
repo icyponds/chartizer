@@ -53,12 +53,12 @@ public sealed partial class MainWindow
         return true;
     }
 
-    /// <summary>Rebuilds the chips and the flyout's list from the core, and syncs the % button.</summary>
+    /// <summary>Rebuilds the chips and the flyout's list from the core, and syncs the scale switches (a compare turns % on).</summary>
     private void RefreshCompares()
     {
         var v = Cmd(new { cmd = "compares" });
         if (v == null) return;
-        PercentButton.IsChecked = (bool?)v["percent"] == true;
+        SyncScaleButtons();
         CompareChips.Children.Clear();
         compareList.Children.Clear();
         foreach (var c in v["compares"]?.AsArray() ?? new JsonArray())

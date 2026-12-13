@@ -1,0 +1,137 @@
+using System.Text.Json.Nodes;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
+
+namespace Chartizer;
+
+/// <summary>The timeframe picker (TimeframePicker on the Mac): the starred timeframes as chips in the header, the
+/// current one selected, beside a drop-down with every timeframe grouped (Minutes, Hours, Days, Weeks, Months), each
+/// with a star. Stars are prefs ("tf.favorites" in prefs.json; Reset to defaults restores them). Chips that don't fit
+/// the header hide, and the drop-down then shows the current timeframe. Debug hook: CHARTIZER_POPUP=timeframes.</summary>
+public sealed partial class MainWindow
+{
+    private bool intervalChipsFit = true;
+
+    private void InitTimeframes()
+    {
+        var fly = new Flyout { Placement = FlyoutPlacementMode.Bottom };
+        fly.Content = TimeframePanel(fly);
+        fly.Opening += (_, _) => fly.Content = TimeframePanel(fly);
+        IntervalMore.Flyout = fly;
+        BuildIntervalChips();
+    }
+
+    /// <summary>Rebuilds the chips from the active chart's timeframes (after a load, a star, a prefs change).</summary>
+    private void BuildIntervalChips()
+    {
+        var tf = Cmd(new { cmd = "timeframes" });
+        var current = (string?)tf?["current"] ?? Native.Interval(chart);
+        var longNames = new Dictionary<string, string>();
+        foreach (var g in tf?["groups"]?.AsArray() ?? new JsonArray())
+            foreach (var iv in g?["intervals"]?.AsArray() ?? new JsonArray())
+                if ((string?)iv?["name"] is { } n) longNames[n] = (string?)iv?["long"] ?? n;
+        IntervalChips.Children.Clear();
+        foreach (var name in (tf?["favorites"]?.AsArray() ?? new JsonArray()).Select(x => (string?)x ?? "").Where(x => x.Length > 0))
+        {
+            var b = new ToggleButton
+            {
+                Content = name, Tag = name, IsChecked = name == current,
+                Padding = new Thickness(7, 3, 7, 4), MinWidth = 0, MinHeight = 0, FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
+            };
+            ToolTipService.SetToolTip(b, longNames.GetValueOrDefault(name, name));
+            var iv = name;
+            b.Click += (_, _) => PickInterval(iv);
+            IntervalChips.Children.Add(b);
+        }
+        FitHeader(Root.ActualWidth);
+    }
+
+    /// <summary>The drop-down's label: the current timeframe when no chip shows it.</summary>
+    private void UpdateIntervalLabel()
+    {
+        var current = Native.Interval(chart);
+        var chip = intervalChipsFit && IntervalChips.Children.OfType<ToggleButton>().Any(b => b.Tag as string == current);
+        IntervalMore.Content = chip ? null : current;
+    }
+
+    /// <summary>Hides the chips when the header's controls wouldn't fit beside the caption buttons.</summary>
+    private void FitHeader(double width)
+    {
+        if (width <= 0) { UpdateIntervalLabel(); return; }
+        IntervalChips.Visibility = Visibility.Visible;
+        Controls.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        var room = width - SideColumn.Width.Value - TitleBar.Padding.Right - Controls.Margin.Left - 8;
+        intervalChipsFit = Controls.DesiredSize.Width <= room;
+        IntervalChips.Visibility = intervalChipsFit ? Visibility.Visible : Visibility.Collapsed;
+        UpdateIntervalLabel();
+    }
+
+    private void PickInterval(string name)
+    {
+        foreach (var b in IntervalChips.Children.OfType<ToggleButton>()) b.IsChecked = b.Tag as string == name;
+        if (name == Native.Interval(chart)) return;
+        Load(null, name);
+    }
+
+    /// <summary>Stars or unstars a timeframe: every chart takes the new favorites, saved to prefs.json.</summary>
+    private void ToggleFavorite(string name)
+    {
+        var r = Cmd(new { cmd = "toggleFavorite", interval = name });
+        if ((bool?)r?["changed"] != true) return;
+        ApplyPrefsAll(new JsonObject { ["tf.favorites"] = r?["favorites"]?.DeepClone() ?? new JsonArray() });
+        SavePrefs();
+        BuildIntervalChips();
+    }
+
+    /// <summary>Every timeframe in its group: a click picks it, the star adds or removes its chip.</summary>
+    private FrameworkElement TimeframePanel(Flyout fly)
+    {
+        var tf = Cmd(new { cmd = "timeframes" });
+        var current = (string?)tf?["current"] ?? "";
+        var columns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        var transparent = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        foreach (var g in tf?["groups"]?.AsArray() ?? new JsonArray())
+        {
+            var col = new StackPanel { Spacing = 2, MinWidth = 140 };
+            col.Children.Add(new TextBlock
+            {
+                Text = (string?)g?["title"] ?? "", Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+                Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"], Margin = new Thickness(10, 0, 0, 4),
+            });
+            foreach (var iv in g?["intervals"]?.AsArray() ?? new JsonArray())
+            {
+                var name = (string?)iv?["name"] ?? "";
+                if (name.Length == 0) continue;
+                var starred = (bool?)iv?["starred"] == true;
+                var row = new Grid();
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var pick = new Button
+                {
+                    Content = new TextBlock { Text = (string?)iv?["long"] ?? name, FontWeight = name == current ? FontWeights.SemiBold : FontWeights.Normal },
+                    HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+                    Background = name == current ? (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"] : transparent,
+                    BorderThickness = new Thickness(0), Padding = new Thickness(10, 5, 10, 5),
+                };
+                pick.Click += (_, _) => { fly.Hide(); PickInterval(name); };
+                var star = new Button
+                {
+                    Content = new FontIcon { Glyph = starred ? "" : "", FontSize = 13 },
+                    Background = transparent, BorderThickness = new Thickness(0), Padding = new Thickness(8, 5, 8, 5), VerticalAlignment = VerticalAlignment.Stretch,
+                };
+                if (starred) star.Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"];
+                ToolTipService.SetToolTip(star, starred ? "Remove from favorites" : "Add to favorites");
+                star.Click += (_, _) => { ToggleFavorite(name); fly.Content = TimeframePanel(fly); };
+                Grid.SetColumn(star, 1);
+                row.Children.Add(pick);
+                row.Children.Add(star);
+                col.Children.Add(row);
+            }
+            columns.Children.Add(col);
+        }
+        return columns;
+    }
+}

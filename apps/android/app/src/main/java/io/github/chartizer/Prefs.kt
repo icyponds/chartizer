@@ -120,6 +120,21 @@ fun SettingsScreen(model: ChartModel, demo: Boolean, startOnZones: Boolean = fal
                 },
             )
         }
+        item { SectionTitle("Watchlist") }
+        item {
+            ListItem(
+                headlineContent = { Text("Show futures names") },
+                supportingContent = { Text("Contract and month under futures tickers, e.g. Corn · Dec 2026") },
+                trailingContent = { Switch(p.optBoolean("watchlist.futuresNames", true), { model.setPref(JSONObject().put("watchlist.futuresNames", it)) }) },
+            )
+        }
+        item {
+            ListItem(
+                headlineContent = { Text("Flash price changes") },
+                supportingContent = { Text("Tint a row green or red when its price ticks up or down") },
+                trailingContent = { Switch(p.optBoolean("flashTicks", true), { model.setPref(JSONObject().put("flashTicks", it)) }) },
+            )
+        }
         item { SectionTitle("Data") }
         item {
             var email by remember(p.optString("secContact")) { mutableStateOf(p.optString("secContact")) }

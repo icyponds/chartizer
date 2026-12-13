@@ -294,7 +294,8 @@ pub fn search_local(q: &str, watchlist: &[String], now: Now) -> Vec<SearchHit> {
         if s.starts_with("###") || !symbols::display(s).to_lowercase().starts_with(&lq) {
             continue;
         }
-        let name = built_in_name(s).unwrap_or("").to_string();
+        // Futures by what the contract is ("Corn · Dec 2026"), as the watchlist shows them.
+        let name = built_in_name(s).map(str::to_string).or_else(|| crate::names::futures_label(s, now)).unwrap_or_default();
         add_hit(&mut out, SearchHit { symbol: s.clone(), name, exchange: exchange_name(s, None, None, now), kind: instrument_kind(s, now).into() });
     }
     out

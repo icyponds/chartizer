@@ -1,12 +1,23 @@
 //! Watchlist editing in the sidebar: the list menu (switch, new, rename, delete, add section), the add-symbol popover,
 //! row menus (right-click or long-press) and drag-to-reorder. Every edit goes through the core's
 //! `WatchlistFile::apply`, the same operations the Windows and Android apps send.
+//!
+//! Live quotes (CryptoStream.swift, Store's quote polling): the core's stream (`cz_call stream*`) keeps the list's
+//! symbols live (venue websockets for crypto, polling for the rest, faster while the window is in front); a 250 ms
+//! timer reads it, updates each row's price and change in place, and flashes a row whose price ticked (its background
+//! tinted green or red, then half as much, then fading out) unless Settings > "Flash price changes" is off.
+//! Debug hooks: CHARTIZER_FLASH=SYMBOL (keeps that row lit for screenshots), CHARTIZER_LIST_SYMBOLS=A,B,C (the current
+//! list shows these symbols, not saved).
 
-use crate::{fill_list, refresh_quotes, save_lists, Shared, Ui};
+use crate::{env, fill_list, refresh_quotes, save_lists, Shared, Ui};
 use adw::prelude::*;
+use chartizer_core::format::fmt;
 use chartizer_core::watchlist;
+use chartizer_data::Quote;
 use gtk::{gio, glib};
 use serde_json::{json, Value};
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 pub fn edit(state: &Shared, ui: &Rc<Ui>, op: Value) {
@@ -300,3 +311,234 @@ pub fn add_popover(state: &Shared, ui: &Rc<Ui>) -> gtk::Popover {
     pop
 }
 
+
+// MARK: - Live quotes and tick flashes
+
+/// A watchlist row's widgets that live quotes update in place.
+#[derive(Clone)]
+pub struct RowWidgets {
+    pub row: gtk::ListBoxRow,
+    pub price: gtk::Label,
+    pub change: gtk::Label,
+    pub subtitle: gtk::Label,
+}
+
+thread_local! {
+    static ROWS: RefCell<HashMap<String, Vec<RowWidgets>>> = RefCell::new(HashMap::new());
+    /// Each symbol's latest flash, so an older one's steps stop when a new tick comes.
+    static FLASH_GEN: RefCell<HashMap<String, u64>> = RefCell::new(HashMap::new());
+    static CSS_DONE: Cell<bool> = const { Cell::new(false) };
+    /// Demo mode: symbols given a generated quote already.
+    static SEEDED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    /// CHARTIZER_FLASH: the row kept lit.
+    static FROZEN: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The flash setting the stream was last given.
+    static LAST_FLASH: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+const FLASH_CLASSES: [&str; 4] = ["flash-up-1", "flash-up-2", "flash-down-1", "flash-down-2"];
+
+/// Forgets the rows (the list is being rebuilt).
+pub fn clear_rows() {
+    ROWS.with(|r| r.borrow_mut().clear());
+}
+
+pub fn register_row(symbol: &str, w: RowWidgets) {
+    w.row.add_css_class("tick-row");
+    w.price.add_css_class("tick-price");
+    ROWS.with(|r| r.borrow_mut().entry(symbol.to_string()).or_default().push(w));
+}
+
+/// The change label's markup, in the theme's up / down colors.
+pub fn change_markup(q: &Quote, dark: bool) -> String {
+    let pc = q.change_percent();
+    let c = if pc >= 0.0 { if dark { "#4CC2A8" } else { "#089981" } } else if dark { "#F7707B" } else { "#F23645" };
+    format!("<span foreground=\"{c}\">{:+.2}%</span>", pc)
+}
+
+/// The line under a ticker: "Corn · Dec 2026" for futures (Settings > "Show futures names"), else the name the core
+/// knows ("" until a quote brought it).
+pub fn subtitle(state: &Shared, symbol: &str) -> String {
+    let show = state.borrow().s.prefs.show_futures_names;
+    chartizer_core::names::subtitle(symbol, show, chartizer_core::names::now())
+}
+
+fn install_css(style: &Value) {
+    if CSS_DONE.with(|d| d.replace(true)) {
+        return;
+    }
+    let up = style["up"].as_str().unwrap_or("#089981");
+    let down = style["down"].as_str().unwrap_or("#F23645");
+    let strength = style["strength"].as_f64().unwrap_or(0.35);
+    let half = strength * style["half"].as_f64().unwrap_or(0.45);
+    let ms = style["stepMs"].as_u64().unwrap_or(180);
+    let css = format!(
+        "row.tick-row {{ transition: background-color {ms}ms ease-out; }}
+row.tick-row.flash-up-1 {{ background-color: alpha({up}, {strength}); transition: none; }}
+row.tick-row.flash-up-2 {{ background-color: alpha({up}, {half}); }}
+row.tick-row.flash-down-1 {{ background-color: alpha({down}, {strength}); transition: none; }}
+row.tick-row.flash-down-2 {{ background-color: alpha({down}, {half}); }}
+row.tick-row.flash-up-1 .tick-price, row.tick-row.flash-up-2 .tick-price {{ color: {up}; }}
+row.tick-row.flash-down-1 .tick-price, row.tick-row.flash-down-2 .tick-price {{ color: {down}; }}"
+    );
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(&css);
+    if let Some(d) = gtk::gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(&d, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    }
+}
+
+/// The watchlist's tickers (sections left out).
+fn list_symbols(state: &Shared) -> Vec<String> {
+    state.borrow().lists.current().symbols.iter().filter(|s| watchlist::section(s).is_none()).cloned().collect()
+}
+
+/// (Re)subscribes the stream to the watchlist: at start, when the list changes, when the window comes to the front
+/// or goes behind, and when the flash setting changes.
+pub fn stream_set(state: &Shared, ui: &Rc<Ui>) {
+    let syms = list_symbols(state);
+    let demo = env("CHARTIZER_DEMO").is_some();
+    let flash = state.borrow().s.prefs.flash_ticks;
+    LAST_FLASH.with(|f| f.set(Some(flash)));
+    chartizer_ffi::call(&json!({"fn":"streamSet","symbols":syms,"active":ui.window.is_active(),"demo":demo,"flash":flash}));
+    if demo {
+        seed_demo(&syms);
+    }
+}
+
+/// After a prefs change: tells the stream when "Flash price changes" changed (not on every other setting).
+pub fn sync_flash(state: &Shared, ui: &Rc<Ui>) {
+    let flash = state.borrow().s.prefs.flash_ticks;
+    if LAST_FLASH.with(|f| f.get()) != Some(flash) {
+        stream_set(state, ui);
+    }
+}
+
+/// Demo mode has no network: each ticker gets a generated quote once (the last two closes of generated bars).
+fn seed_demo(syms: &[String]) {
+    for s in syms {
+        if !SEEDED.with(|x| x.borrow_mut().insert(s.clone())) {
+            continue;
+        }
+        let seed = s.bytes().fold(7u64, |h, b| h.wrapping_mul(31).wrapping_add(b as u64));
+        let bars = chartizer_core::session::demo_bars(30, seed % 1000, chartizer_core::Interval::D1);
+        if let [.., prev, last] = &bars[..] {
+            chartizer_ffi::call(&json!({"fn":"streamInject","symbol":s,"price":last.close,"previousClose":prev.close}));
+        }
+    }
+}
+
+/// Starts the stream and the timer that reads it.
+pub fn start_stream(state: &Shared, ui: &Rc<Ui>) {
+    stream_set(state, ui);
+    {
+        let (state, ui) = (state.clone(), ui.clone());
+        glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
+            poll(&state, &ui);
+            glib::ControlFlow::Continue
+        });
+    }
+    // Debug hook: CHARTIZER_FLASH=SYMBOL keeps that row's flash lit (forced again now and then, in case the list was
+    // rebuilt) so a screenshot catches it.
+    if let Some(sym) = env("CHARTIZER_FLASH") {
+        FROZEN.with(|f| *f.borrow_mut() = Some(sym.clone()));
+        glib::timeout_add_local(std::time::Duration::from_millis(700), move || {
+            chartizer_ffi::call(&json!({"fn":"streamFlash","symbol":sym,"up":true}));
+            glib::ControlFlow::Continue
+        });
+    }
+}
+
+/// One read of the stream: new quotes into the rows, then the flashes.
+fn poll(state: &Shared, ui: &Rc<Ui>) {
+    let r = chartizer_ffi::call(&json!({"fn":"streamPoll"}));
+    let mut changed = vec![];
+    {
+        let mut st = state.borrow_mut();
+        for (sym, q) in r["quotes"].as_object().into_iter().flatten() {
+            let (Some(price), Some(prev)) = (q[0].as_f64(), q[1].as_f64()) else { continue };
+            let same = st.quotes.get(sym).is_some_and(|o| o.price == price && o.previous_close == prev);
+            if !same {
+                st.quotes.insert(sym.clone(), Quote { price, previous_close: prev });
+                changed.push(sym.clone());
+            }
+        }
+    }
+    if !changed.is_empty() {
+        update_rows(state, ui, &changed);
+    }
+    if let Some(f) = r["flash"].as_object().filter(|f| !f.is_empty()) {
+        install_css(&r["style"]);
+        let ms = r["style"]["stepMs"].as_u64().unwrap_or(180);
+        for (sym, dir) in f {
+            flash(sym, dir == "up", ms);
+        }
+    }
+}
+
+/// Puts the latest quote (and name, which the quote may have brought) into each row of these symbols.
+fn update_rows(state: &Shared, _ui: &Rc<Ui>, syms: &[String]) {
+    let dark = state.borrow().s.chart.theme.dark;
+    for sym in syms {
+        let Some(q) = state.borrow().quotes.get(sym).cloned() else { continue };
+        let sub = subtitle(state, sym);
+        ROWS.with(|r| {
+            for w in r.borrow().get(sym).into_iter().flatten() {
+                w.price.set_label(&fmt(q.price));
+                w.change.set_markup(&change_markup(&q, dark));
+                w.subtitle.set_label(&sub);
+                w.subtitle.set_visible(!sub.is_empty());
+            }
+        });
+    }
+}
+
+/// The flash: full tint for a step, half for a step, then a fade back (the CSS transition).
+fn flash(sym: &str, up: bool, step_ms: u64) {
+    let gen = FLASH_GEN.with(|g| {
+        let mut g = g.borrow_mut();
+        let n = g.get(sym).copied().unwrap_or(0) + 1;
+        g.insert(sym.to_string(), n);
+        n
+    });
+    let dir = if up { "up" } else { "down" };
+    set_level(sym, Some(format!("flash-{dir}-1")));
+    if FROZEN.with(|f| f.borrow().as_deref() == Some(sym)) {
+        return;
+    }
+    let current = move |s: &str| FLASH_GEN.with(|g| g.borrow().get(s).copied() == Some(gen));
+    let sym = sym.to_string();
+    glib::timeout_add_local_once(std::time::Duration::from_millis(step_ms), move || {
+        if !current(&sym) {
+            return;
+        }
+        set_level(&sym, Some(format!("flash-{dir}-2")));
+        glib::timeout_add_local_once(std::time::Duration::from_millis(step_ms), move || {
+            if current(&sym) {
+                set_level(&sym, None);
+            }
+        });
+    });
+}
+
+fn set_level(sym: &str, class: Option<String>) {
+    ROWS.with(|r| {
+        for w in r.borrow().get(sym).into_iter().flatten() {
+            for c in FLASH_CLASSES {
+                w.row.remove_css_class(c);
+            }
+            if let Some(c) = &class {
+                w.row.add_css_class(c);
+            }
+        }
+    });
+}
+
+/// Debug hook CHARTIZER_LIST_SYMBOLS=A,B,C: the current list shows these (in memory only).
+pub fn list_symbols_hook(state: &Shared) {
+    let Some(l) = env("CHARTIZER_LIST_SYMBOLS") else { return };
+    let syms: Vec<String> = l.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    let mut st = state.borrow_mut();
+    let i = st.lists.current_index();
+    st.lists.watchlists[i].symbols = syms;
+}

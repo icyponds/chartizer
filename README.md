@@ -318,9 +318,17 @@ strategy: a preset or legs), `get_quotes`, `get_state`, `get_time_zone`, `get_zo
 `search`, `select_watchlist`, `set_appearance`, `set_chart_style`, `set_chart_type`, `set_magnet_mode`,
 `set_moving_averages`, `set_preferences`, `set_symbol`, `set_theme`, `set_time_zone`, `set_timeframe`, `set_toggles`,
 `set_zoom`, `undo`, `update_indicator`, `update_portfolio`, `watchlist_add`, `watchlist_move_symbol`, `watchlist_remove`.
-Not on the desktop ports yet: window tabs and windows, the chart grid commands, the options builder's saved state
-(strategies, legs, columns), theme editing, sync, data sources and crypto / index feeds, the price-axis stretch, pane
-order, settings by section, and the app-wide undo history (`undo_edit`, `redo_edit`).
+Also on both ports: `get_price_scale`, `set_price_scale` (auto-fit, or a stretch and shift of the fitted range),
+`set_visibility` (show or hide volume, moving averages, an indicator or a compare), `get_timeframes` (the picker's
+groups, the starred ones and the current), `describe_symbol` (name, exchange, kind, futures contract month),
+`get_volume_profile`, `get_net_volume` (venues counted and filtered), `get_theme`, `create_theme`, `update_theme`,
+`delete_theme`, `export_theme`, `import_theme` (custom themes, saved to themes.json), `sync_status`, `sync_now`,
+`set_sync_enabled` (settings sync through a folder), `set_grid`, `select_chart`, `set_chart_sync` (the window's charts);
+`add_indicator` / `update_indicator` take the volume profile and net dollar volume options, `set_preferences` takes
+`favorite_timeframes` and `show_futures_names`.
+Not on the desktop ports yet: window tabs and windows, the options builder's saved state (strategies, legs, columns),
+data sources and crypto / index feeds, pane order, settings by section, and the app-wide undo history (`undo_edit`,
+`redo_edit`).
 
 ## Settings and development notes
 

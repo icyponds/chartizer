@@ -26,11 +26,20 @@ public sealed class Row : INotifyPropertyChanged
     public int Index { get; init; }
     public Style NameStyle => (Style)Application.Current.Resources[IsSection ? "CaptionTextBlockStyle" : "BodyStrongTextBlockStyle"];
     public double NameOpacity => IsSection ? 0.6 : 1;
-    private string price = "", change = "";
-    private Brush? changeBrush;
-    public string Price { get => price; set { price = value; Changed(nameof(Price)); } }
-    public string Change { get => change; set { change = value; Changed(nameof(Change)); } }
+    private string price = "", change = "", subtitle = "";
+    private Brush? changeBrush, flashBrush;
+    public string Price { get => price; set { if (price == value) return; price = value; Changed(nameof(Price)); } }
+    public string Change { get => change; set { if (change == value) return; change = value; Changed(nameof(Change)); } }
     public Brush? ChangeBrush { get => changeBrush; set { changeBrush = value; Changed(nameof(ChangeBrush)); } }
+    /// <summary>The second line under the symbol: the name ("Corn · Dec 2026" for futures), from the core's symbolNames.</summary>
+    public string Subtitle
+    {
+        get => subtitle;
+        set { if (subtitle == value) return; subtitle = value; Changed(nameof(Subtitle)); Changed(nameof(SubtitleVisibility)); }
+    }
+    public Visibility SubtitleVisibility => subtitle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>The tick flash's tint behind the row (null: none).</summary>
+    public Brush? FlashBrush { get => flashBrush; set { flashBrush = value; Changed(nameof(FlashBrush)); } }
     public event PropertyChangedEventHandler? PropertyChanged;
     private void Changed(string n) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(n));
 }
@@ -49,7 +58,6 @@ public sealed partial class MainWindow : Window
     private double dragX;
     private readonly bool demo = Environment.GetEnvironmentVariable("CHARTIZER_DEMO") is { Length: > 0 };
     private readonly string? screenshot = Environment.GetEnvironmentVariable("CHARTIZER_SCREENSHOT");
-    private readonly DispatcherTimer quoteTimer = new() { Interval = TimeSpan.FromSeconds(30) };
 
     private static string Env(string k, string fallback) => Environment.GetEnvironmentVariable(k) is { Length: > 0 } v ? v : fallback;
     private static string ConfigDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Chartizer");
@@ -76,7 +84,6 @@ public sealed partial class MainWindow : Window
             foreach (var t in cat.RootElement.GetProperty("types").EnumerateArray()) TypeBox.Items.Add(t.GetString());
             foreach (var s in cat.RootElement.GetProperty("studies").EnumerateArray()) studies.Add((s[0].GetString()!, s[1].GetString()!));
         }
-        foreach (var i in intervals) IntervalBox.Items.Add(i);
         LoadChartSettings();
         LoadPrefs();
         var initialStudies = Env("CHARTIZER_STUDIES", "");
@@ -90,7 +97,7 @@ public sealed partial class MainWindow : Window
         foreach (var (shortName, name) in studies)
         {
             var item = new ToggleMenuFlyoutItem { Text = name, Tag = shortName };
-            item.Click += (_, _) => { lock (chartLock) Native.cz_chart_toggle_study(chart, shortName, item.IsChecked ? 1 : 0); SaveChartSettings(); Canvas.Invalidate(); };
+            item.Click += (_, _) => { lock (chartLock) Native.cz_chart_toggle_study(chart, shortName, item.IsChecked ? 1 : 0); SaveChartSettings(); Canvas.Invalidate(); LoadExtras(); };
             StudiesMenu.Items.Add(item);
         }
         SyncStudiesMenu();
@@ -106,7 +113,9 @@ public sealed partial class MainWindow : Window
             StudiesButton.Content = narrow ? "ƒx" : "Indicators";
             CompareButton.Content = narrow ? "vs" : "Compare";
             LayoutButton.Content = narrow ? new FontIcon { Glyph = "\uE81E", FontSize = 14 } : "Layout";
+            FitHeader(e.NewSize.Width);
         };
+        InitTimeframes();
         BuildDrawTools();
         BuildCompare();
         BuildSearch();
@@ -127,11 +136,8 @@ public sealed partial class MainWindow : Window
             Native.cz_chart_hover(chart, hx, hy);
 
         var interval = Env("CHARTIZER_INTERVAL", "W");
-        IntervalBox.SelectedIndex = Math.Max(0, intervals.IndexOf(interval)); // triggers the first load
         Load(Env("CHARTIZER_SYMBOL", "SPY"), interval);
-        quoteTimer.Tick += (_, _) => RefreshQuotes();
-        quoteTimer.Start();
-        RefreshQuotes();
+        InitStream();
         InitControl();
         InitSync();
         InitDataSources();
@@ -181,15 +187,7 @@ public sealed partial class MainWindow : Window
         }
         ListButton.Content = CurrentListName;
         FillQuotes(null);
-    }
-
-    private async void RefreshQuotes()
-    {
-        if (demo) return;
-        var syms = string.Join(",", rows.Where(r => !r.IsSection).Select(r => r.Symbol));
-        if (syms.Length == 0) return;
-        var json = await Task.Run(() => Native.Quotes(syms));
-        FillQuotes(json);
+        RefreshNames();
     }
 
     private string? lastQuotes;
@@ -244,8 +242,9 @@ public sealed partial class MainWindow : Window
         RefreshDrawTools();
         RefreshCompares();
         SyncFeedButton();
+        BuildIntervalChips();
         if (symbol != null || interval != null) FollowActive();
-        if (!drawDemoDone) { drawDemoDone = true; RestoreGrid(); await Task.Delay(300); DrawDemoIfAsked(); EventsDebug(); }
+        if (!drawDemoDone) { drawDemoDone = true; RestoreGrid(); await Task.Delay(300); DrawDemoIfAsked(); EventsDebug(); ScaleDebug(); FlashDebug(); }
         if (screenshot != null)
         {
             await Task.Delay(2500);
@@ -264,6 +263,7 @@ public sealed partial class MainWindow : Window
         var raw = e.GetCurrentPoint(Canvas).Position;
         if (DividerMove(raw)) return;
         var p = Local(raw);
+        if (AxisDragMove(p)) return;
         // The crosshair shows in the chart under the pointer.
         if (cells.Count > 1 && !dragging)
         {
@@ -313,6 +313,7 @@ public sealed partial class MainWindow : Window
         if (DividerPress(p.Position, e)) return;
         Activate(CellAt(p.Position));
         var lp = Local(p.Position);
+        if (AxisDragBegin(lp, e)) return;
         dragging = true;
         moved = false;
         (pressX, pressY, dragX) = (lp.X, lp.Y, lp.X);
@@ -324,6 +325,7 @@ public sealed partial class MainWindow : Window
     private void Canvas_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
         if (DividerRelease(e)) return;
+        if (AxisDragEnd(e)) return;
         if (!dragging) return;
         dragging = false;
         Canvas.ReleasePointerCapture(e.Pointer);
@@ -361,6 +363,7 @@ public sealed partial class MainWindow : Window
     private void Canvas_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
         if (DividerEven(e.GetPosition(Canvas))) return;
+        if (AxisDoubleClick(Local(e.GetPosition(Canvas)))) return;
         if ((string?)Cmd(new { cmd = "drawState" })?["tool"] != null) return;
         lock (chartLock) Native.cz_chart_reset_view(chart);
         Canvas.Invalidate();
@@ -380,25 +383,10 @@ public sealed partial class MainWindow : Window
         Load(s, null);
     }
 
-    private bool initialInterval = true;
-
-    private void IntervalBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (syncingHeader) return;
-        if (initialInterval) { initialInterval = false; return; }
-        if (IntervalBox.SelectedItem is string iv) Load(null, iv);
-    }
-
     private void TypeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (syncingHeader) return;
         lock (chartLock) Native.cz_chart_set_type(chart, (uint)Math.Max(0, TypeBox.SelectedIndex));
-        Canvas.Invalidate();
-    }
-
-    private void Scale_Click(object sender, RoutedEventArgs e)
-    {
-        lock (chartLock) Native.cz_chart_set_scale(chart, LogButton.IsChecked == true ? 1 : 0, PercentButton.IsChecked == true ? 1 : 0);
         Canvas.Invalidate();
     }
 

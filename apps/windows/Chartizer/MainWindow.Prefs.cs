@@ -28,6 +28,7 @@ public sealed partial class MainWindow
         if (Environment.GetEnvironmentVariable("CHARTIZER_PREFS") is { Length: > 0 } j && JsonNode.Parse(j) is JsonObject d) ApplyPrefsAll(d);
         ThemeDemoHook();
         ApplyAppearance();
+        WatchlistPrefsChanged();
         InitPortfolios();
         Native.Call(new JsonObject { ["fn"] = "setSecContact", ["contact"] = (string?)Cmd(new { cmd = "prefs" })?["secContact"] ?? "" }.ToJsonString());
         // Ctrl+, opens Settings (the comma key has no VirtualKey name, so no KeyboardAccelerator).
@@ -71,6 +72,9 @@ public sealed partial class MainWindow
         SavePrefs();
         ApplyAppearance();
         lock (chartLock) foreach (var h in cells) Native.cz_chart_set_dark(h, IsDark ? 1 : 0);
+        WatchlistPrefsChanged();
+        BuildIntervalChips();
+        SyncScaleButtons();
         Canvas.Invalidate();
     }
 
@@ -134,6 +138,10 @@ public sealed partial class MainWindow
         var margin = new NumberBox { Header = "Right margin (empty bars after the last one)", Minimum = 0, Maximum = 50, Value = (double?)prefs["chart.rightMargin"] ?? 6, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
         margin.ValueChanged += (_, a) => { if (!double.IsNaN(a.NewValue)) SetPref(new JsonObject { ["chart.rightMargin"] = a.NewValue }); };
         panel.Children.Add(margin);
+
+        panel.Children.Add(Header("Watchlist"));
+        panel.Children.Add(Toggle("Show futures names", "watchlist.futuresNames", (bool?)prefs["watchlist.futuresNames"] ?? true));
+        panel.Children.Add(Toggle("Flash price changes", "flashTicks", (bool?)prefs["flashTicks"] ?? true));
 
         panel.Children.Add(Header("Data"));
         var sec = new TextBox { Header = "Contact email for SEC", Text = (string?)prefs["secContact"] ?? "", PlaceholderText = "you@example.com" };

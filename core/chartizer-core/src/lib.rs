@@ -18,6 +18,7 @@ pub mod events;
 pub mod layouts;
 pub mod instrument;
 pub mod model;
+pub mod names;
 pub mod net_volume;
 pub mod option_chain;
 pub mod options;

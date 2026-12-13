@@ -15,6 +15,10 @@ pub mod defaults {
     pub const EXT_HOURS_COLOR: &str = "";
     pub const EXT_HOURS_OPACITY: f64 = 8.0;
     pub const FLASH_TICKS: bool = true;
+    /// Plain name under futures symbols in the watchlist ("Corn · Dec 2026").
+    pub const SHOW_FUTURES_NAMES: bool = true;
+    /// Starred timeframes (chips beside the picker), as Interval.defaultFavorites.
+    pub const FAVORITE_INTERVALS: [&str; 10] = ["5m", "15m", "1h", "4h", "D", "W", "M", "3M", "6M", "12M"];
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -38,6 +42,12 @@ pub struct Prefs {
     /// The email SEC EDGAR requests carry (earnings dates, filings); sent to SEC only.
     pub sec_contact: String,
     pub flash_ticks: bool,
+    /// "watchlist.futuresNames".
+    pub show_futures_names: bool,
+    /// "tf.favorites": starred timeframes, always in the picker's order.
+    pub favorite_intervals: Vec<String>,
+    /// "chart.hidden": series hidden from the chart ("volume", "ma", "ma:<id>", "st:<id>", "cmp:<symbol>").
+    pub hidden: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -56,6 +66,9 @@ impl Default for Prefs {
             ext_hours_opacity: EXT_HOURS_OPACITY,
             sec_contact: String::new(),
             flash_ticks: FLASH_TICKS,
+            show_futures_names: SHOW_FUTURES_NAMES,
+            favorite_intervals: FAVORITE_INTERVALS.iter().map(|s| s.to_string()).collect(),
+            hidden: vec![],
         }
     }
 }
@@ -103,6 +116,42 @@ impl Prefs {
         if let Some(x) = b("flashTicks") {
             self.flash_ticks = x;
         }
+        if let Some(x) = b("watchlist.futuresNames") {
+            self.show_futures_names = x;
+        }
+        if let Some(a) = v.get("chart.hidden").and_then(Value::as_array) {
+            self.hidden = a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
+        }
+        if let Some(a) = v.get("tf.favorites").and_then(Value::as_array) {
+            // As the Mac reads it: every timeframe the list names, in the picker's order (unknown names dropped).
+            let names: Vec<&str> = a.iter().filter_map(Value::as_str).collect();
+            self.favorite_intervals = crate::Interval::ALL.iter().filter(|i| names.contains(&i.name())).map(|i| i.name().to_string()).collect();
+        }
+    }
+
+    pub fn is_hidden(&self, key: &str) -> bool {
+        self.hidden.iter().any(|k| k == key)
+    }
+
+    /// Shows or hides a series (Store.toggleHidden).
+    pub fn set_hidden(&mut self, key: &str, hidden: bool) {
+        self.hidden.retain(|k| k != key);
+        if hidden {
+            self.hidden.push(key.to_string());
+        }
+    }
+
+    /// Stars or unstars a timeframe (Store.toggleFavorite); the list stays in the picker's order.
+    pub fn toggle_favorite(&mut self, name: &str) -> bool {
+        let Some(iv) = crate::Interval::from_name(name) else { return false };
+        let mut set: Vec<String> = self.favorite_intervals.clone();
+        if let Some(k) = set.iter().position(|s| s == iv.name()) {
+            set.remove(k);
+        } else {
+            set.push(iv.name().to_string());
+        }
+        self.favorite_intervals = crate::Interval::ALL.iter().filter(|i| set.iter().any(|s| s == i.name())).map(|i| i.name().to_string()).collect();
+        true
     }
 
     pub fn to_json(&self) -> Value {
@@ -119,6 +168,9 @@ impl Prefs {
             "chart.extHoursOpacity": self.ext_hours_opacity,
             "secContact": self.sec_contact,
             "flashTicks": self.flash_ticks,
+            "watchlist.futuresNames": self.show_futures_names,
+            "tf.favorites": self.favorite_intervals,
+            "chart.hidden": self.hidden,
         })
     }
 

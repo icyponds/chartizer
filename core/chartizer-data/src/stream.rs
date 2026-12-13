@@ -1,0 +1,483 @@
+//! Live watchlist quotes (CryptoStream.swift and Store.refreshQuotes): crypto trades over each exchange's free public
+//! websocket (Coinbase, Kraken, Binance's public data mirror, OKX), one connection per venue carrying every pair the
+//! shell asked for; everything else polled (every 5 s while the app is active, 30 s in the background), and streamed
+//! pairs re-polled every 5 minutes for their 00:00 UTC baseline or when they go quiet for a minute. Prices pass the
+//! Mac's bad-tick guard. Each price change marks a tick flash (green up, red down, at most 4 per second per symbol)
+//! that the shell reads with `poll` and shows as a background flash on the row.
+//!
+//! The shells call `set_symbols` with what they show (watchlist, chart, compares, grid) and `poll` a few times a second
+//! (`{"fn":"streamSet"}` / `{"fn":"streamPoll"}` through `cz_call`).
+
+use crate::Quote;
+use chartizer_core::crypto::{Pair, Venue};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// Flash colors and timing (QuoteCell / TickFlash / FlashBackground): the row's background in `UP` or `DOWN` at
+/// `STRENGTH` opacity, full for `STEP_MS`, then at `HALF` of that for `STEP_MS`, then gone.
+pub mod flash {
+    pub const UP: &str = "#089981";
+    pub const DOWN: &str = "#F23645";
+    pub const STRENGTH: f64 = 0.35;
+    pub const HALF: f64 = 0.45;
+    pub const STEP_MS: u64 = 180;
+    /// At most one flash per symbol in this time.
+    pub const MIN_GAP_MS: u64 = 250;
+}
+
+/// The id of a market on its venue's websocket: BTC-USD (Coinbase), BTC/USD (Kraken v2), btcusdt (Binance), BTC-USDT
+/// or BTC-USDT-SWAP (OKX).
+pub fn ws_id(p: &Pair) -> String {
+    match p.venue {
+        Venue::Coinbase | Venue::Okx => p.rest.clone(),
+        Venue::Kraken => format!("{}/{}", if p.base == "XBT" { "BTC" } else { &p.base }, p.quote),
+        Venue::Binance => p.rest.to_lowercase(),
+    }
+}
+
+pub fn ws_url(v: Venue) -> &'static str {
+    match v {
+        Venue::Coinbase => "wss://ws-feed.exchange.coinbase.com",
+        Venue::Kraken => "wss://ws.kraken.com/v2",
+        Venue::Binance => "wss://data-stream.binance.vision/ws",
+        Venue::Okx => "wss://ws.okx.com:443/ws/v5/public",
+    }
+}
+
+/// Subscribe (or unsubscribe) messages for these markets, 50 to a message (Binance and OKX cap arguments).
+pub fn subscribe_messages(v: Venue, ids: &[String], on: bool, next_id: &mut u64) -> Vec<String> {
+    ids.chunks(50)
+        .map(|chunk| {
+            match v {
+                Venue::Coinbase => json!({"type": if on { "subscribe" } else { "unsubscribe" }, "product_ids": chunk, "channels": ["ticker", "heartbeat"]}),
+                Venue::Kraken => json!({"method": if on { "subscribe" } else { "unsubscribe" }, "params": {"channel": "trade", "symbol": chunk, "snapshot": false}}),
+                Venue::Binance => {
+                    *next_id += 1;
+                    json!({"method": if on { "SUBSCRIBE" } else { "UNSUBSCRIBE" }, "params": chunk.iter().map(|c| format!("{c}@trade")).collect::<Vec<_>>(), "id": *next_id})
+                }
+                Venue::Okx => json!({"op": if on { "subscribe" } else { "unsubscribe" }, "args": chunk.iter().map(|c| json!({"channel": "trades", "instId": c})).collect::<Vec<_>>()}),
+            }
+            .to_string()
+        })
+        .collect()
+}
+
+fn num(v: &Value) -> Option<f64> {
+    match v {
+        Value::String(s) => s.parse().ok(),
+        Value::Number(n) => n.as_f64(),
+        _ => None,
+    }
+}
+
+/// Trades in one websocket message: (market id as subscribed, price, size).
+pub fn parse_ticks(v: Venue, text: &str) -> Vec<(String, f64, f64)> {
+    if text == "pong" {
+        return vec![];
+    }
+    let Ok(o) = serde_json::from_str::<Value>(text) else { return vec![] };
+    let mut out = vec![];
+    let mut push = |id: Option<&str>, p: Option<f64>, sz: Option<f64>| {
+        if let (Some(id), Some(p)) = (id, p.filter(|p| p.is_finite() && *p > 0.0)) {
+            out.push((id.to_string(), p, sz.unwrap_or(0.0)));
+        }
+    };
+    match v {
+        Venue::Coinbase => {
+            if o["type"] == "ticker" {
+                push(o["product_id"].as_str(), num(&o["price"]), num(&o["last_size"]));
+            }
+        }
+        Venue::Kraken => {
+            if o["channel"] == "trade" {
+                for r in o["data"].as_array().into_iter().flatten() {
+                    push(r["symbol"].as_str(), num(&r["price"]), num(&r["qty"]));
+                }
+            }
+        }
+        Venue::Binance => {
+            if o["e"] == "trade" {
+                let s = o["s"].as_str().map(str::to_lowercase);
+                push(s.as_deref(), num(&o["p"]), num(&o["q"]));
+            }
+        }
+        Venue::Okx => {
+            for r in o["data"].as_array().into_iter().flatten() {
+                push(r["instId"].as_str(), num(&r["px"]), num(&r["sz"]));
+            }
+        }
+    }
+    out
+}
+
+/// Quotes, the bad-tick guard and pending flashes (no network; the threads below feed it).
+#[derive(Default)]
+pub struct Board {
+    pub quotes: HashMap<String, Quote>,
+    /// "up" / "down" per symbol since the last `take_flashes`.
+    flashes: HashMap<String, bool>,
+    last_flash: HashMap<String, Instant>,
+    /// Prices held back by the guard, per symbol.
+    suspect: HashMap<String, Vec<f64>>,
+    pub flash_enabled: bool,
+}
+
+impl Board {
+    pub fn new() -> Board {
+        Board { flash_enabled: true, ..Default::default() }
+    }
+
+    /// Store.acceptPrice: a price more than 20 % (crypto) or 12 % away from the last accepted one is held back until
+    /// three in a row agree with each other.
+    pub fn accept(&mut self, symbol: &str, p: f64) -> bool {
+        if !p.is_finite() || p <= 0.0 {
+            return false;
+        }
+        let Some(r) = self.quotes.get(symbol).map(|q| q.price).filter(|r| *r > 0.0) else { return true };
+        let limit = if chartizer_core::symbols::crypto_product(symbol).is_some() { 0.20 } else { 0.12 };
+        if (p / r - 1.0).abs() <= limit {
+            self.suspect.remove(symbol);
+            return true;
+        }
+        let held = self.suspect.entry(symbol.to_string()).or_default();
+        if held.first().is_some_and(|f| (p / f - 1.0).abs() > 0.02) {
+            held.clear();
+        }
+        held.push(p);
+        if held.len() >= 3 {
+            self.suspect.remove(symbol);
+            return true;
+        }
+        false
+    }
+
+    /// A new quote: a changed price flashes (at most once per `MIN_GAP_MS`).
+    pub fn set(&mut self, symbol: &str, q: Quote, now: Instant) {
+        if let Some(old) = self.quotes.get(symbol).map(|o| o.price) {
+            if old != q.price {
+                self.tick(symbol, q.price > old, now);
+            }
+        }
+        self.quotes.insert(symbol.to_string(), q);
+    }
+
+    pub fn tick(&mut self, symbol: &str, up: bool, now: Instant) {
+        if !self.flash_enabled {
+            return;
+        }
+        if self.last_flash.get(symbol).is_some_and(|t| now.duration_since(*t) < Duration::from_millis(flash::MIN_GAP_MS)) {
+            return;
+        }
+        self.last_flash.insert(symbol.to_string(), now);
+        self.flashes.insert(symbol.to_string(), up);
+    }
+
+    pub fn take_flashes(&mut self) -> HashMap<String, bool> {
+        std::mem::take(&mut self.flashes)
+    }
+}
+
+struct Shared {
+    board: Board,
+    symbols: Vec<String>,
+    active: bool,
+    /// Symbol → streamed market (venue, ws id), and when its last trade came.
+    streamed: HashMap<String, (Venue, String)>,
+    last_tick: HashMap<String, Instant>,
+    baseline_at: Option<Instant>,
+    /// Bumped by `set_symbols` so the poller runs right away.
+    generation: u64,
+}
+
+fn shared() -> &'static Arc<Mutex<Shared>> {
+    static S: OnceLock<Arc<Mutex<Shared>>> = OnceLock::new();
+    S.get_or_init(|| {
+        Arc::new(Mutex::new(Shared {
+            board: Board::new(),
+            symbols: vec![],
+            active: true,
+            streamed: HashMap::new(),
+            last_tick: HashMap::new(),
+            baseline_at: None,
+            generation: 0,
+        }))
+    })
+}
+
+/// Each venue's wanted markets (the venue thread diffs them against what it subscribed).
+fn venue_markets() -> &'static Mutex<HashMap<Venue, HashSet<String>>> {
+    static M: OnceLock<Mutex<HashMap<Venue, HashSet<String>>>> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn started() -> &'static Mutex<bool> {
+    static B: OnceLock<Mutex<bool>> = OnceLock::new();
+    B.get_or_init(|| Mutex::new(false))
+}
+
+/// The symbols to keep live (watchlist rows, the chart and its compares, grid charts). `demo`: no network (quotes
+/// come only from `inject`). `active`: the app is in front (5 s polls, else 30 s).
+pub fn set_symbols(symbols: &[String], active: bool, demo: bool) {
+    let syms: Vec<String> = symbols.iter().filter(|s| !s.starts_with("###") && !s.trim().is_empty()).map(|s| s.trim().to_string()).collect();
+    {
+        let Ok(mut s) = shared().lock() else { return };
+        s.symbols = syms;
+        s.active = active;
+        s.generation += 1;
+    }
+    if demo {
+        return;
+    }
+    let mut st = started().lock().unwrap_or_else(|e| e.into_inner());
+    if !*st {
+        *st = true;
+        std::thread::spawn(poller);
+        for v in Venue::ALL {
+            std::thread::spawn(move || venue_thread(v));
+        }
+    }
+}
+
+/// Turns the tick flash on or off (Settings "Flash price changes", prefs.json "flashTicks").
+pub fn set_flash_enabled(on: bool) {
+    if let Ok(mut s) = shared().lock() {
+        s.board.flash_enabled = on;
+    }
+}
+
+/// A quote from elsewhere (demo ticks, a test): goes through the guard and flashes like a live one.
+pub fn inject(symbol: &str, price: f64, previous_close: Option<f64>) {
+    if let Ok(mut s) = shared().lock() {
+        if !s.board.accept(symbol, price) {
+            return;
+        }
+        let prev = previous_close.or_else(|| s.board.quotes.get(symbol).map(|q| q.previous_close)).unwrap_or(price);
+        s.board.set(symbol, Quote { price, previous_close: prev }, Instant::now());
+    }
+}
+
+/// Debug hook: a flash on `symbol` now (CI screenshots of the flash).
+pub fn force_flash(symbol: &str, up: bool) {
+    if let Ok(mut s) = shared().lock() {
+        s.board.last_flash.remove(symbol);
+        s.board.tick(symbol, up, Instant::now());
+    }
+}
+
+/// What changed for the shell: every quote known for the symbols asked for (`{"SYM":[price, previousClose]}`), the
+/// flashes since the last poll (`{"SYM":"up"|"down"}`), the streamed symbols, and the flash look.
+pub fn poll() -> Value {
+    let Ok(mut s) = shared().lock() else { return json!({}) };
+    let flashes = s.board.take_flashes();
+    let mut quotes = serde_json::Map::new();
+    for sym in &s.symbols {
+        if let Some(q) = s.board.quotes.get(sym) {
+            quotes.insert(sym.clone(), json!([q.price, q.previous_close]));
+        }
+    }
+    let streaming: Vec<&String> = s.symbols.iter().filter(|x| s.last_tick.get(*x).is_some_and(|t| t.elapsed() < Duration::from_secs(60))).collect();
+    json!({
+        "quotes": quotes,
+        "flash": flashes.iter().filter(|(k, _)| s.symbols.contains(k)).map(|(k, up)| (k.clone(), json!(if *up { "up" } else { "down" }))).collect::<serde_json::Map<_, _>>(),
+        "streaming": streaming,
+        "style": {"up": flash::UP, "down": flash::DOWN, "strength": flash::STRENGTH, "half": flash::HALF, "stepMs": flash::STEP_MS},
+    })
+}
+
+/// Polls the symbols that aren't streaming (all of them every 5 minutes, for the crypto baseline).
+fn poller() {
+    let mut seen_gen = 0;
+    let mut last = Instant::now() - Duration::from_secs(3600);
+    loop {
+        std::thread::sleep(Duration::from_millis(250));
+        let (syms, every, gen) = {
+            let Ok(s) = shared().lock() else { continue };
+            (s.symbols.clone(), Duration::from_secs(if s.active { 5 } else { 30 }), s.generation)
+        };
+        if gen == seen_gen && last.elapsed() < every {
+            continue;
+        }
+        seen_gen = gen;
+        last = Instant::now();
+        update_subscriptions(&syms);
+        let want: Vec<String> = {
+            let Ok(mut s) = shared().lock() else { continue };
+            let baseline = s.baseline_at.map_or(true, |t| t.elapsed() > Duration::from_secs(300));
+            if baseline {
+                s.baseline_at = Some(Instant::now());
+            }
+            syms.iter()
+                .filter(|x| {
+                    baseline
+                        || !s.board.quotes.contains_key(*x)
+                        || !s.streamed.contains_key(*x)
+                        || s.last_tick.get(*x).map_or(true, |t| t.elapsed() > Duration::from_secs(60))
+                })
+                .cloned()
+                .collect()
+        };
+        if want.is_empty() {
+            continue;
+        }
+        let got = crate::quotes(&want);
+        if let Ok(mut s) = shared().lock() {
+            let now = Instant::now();
+            for (k, q) in got {
+                if s.board.accept(&k, q.price) {
+                    s.board.set(&k, q, now);
+                }
+            }
+        }
+    }
+}
+
+/// Which venue market each crypto symbol streams from (its picked feed, else its own exchange).
+fn update_subscriptions(syms: &[String]) {
+    let mut map = HashMap::new();
+    for s in syms {
+        if chartizer_core::symbols::crypto_product(s).is_none() {
+            continue;
+        }
+        if let Some(p) = crate::crypto::pair(s) {
+            map.insert(s.clone(), (p.venue, ws_id(&p)));
+        }
+    }
+    let mut by_venue: HashMap<Venue, HashSet<String>> = HashMap::new();
+    for (v, id) in map.values() {
+        by_venue.entry(*v).or_default().insert(id.clone());
+    }
+    if let Ok(mut m) = venue_markets().lock() {
+        *m = by_venue;
+    }
+    if let Ok(mut s) = shared().lock() {
+        s.streamed = map;
+    }
+}
+
+fn record_tick(v: Venue, id: &str, price: f64) {
+    let Ok(mut s) = shared().lock() else { return };
+    let syms: Vec<String> = s.streamed.iter().filter(|(_, m)| m.0 == v && m.1 == id).map(|(k, _)| k.clone()).collect();
+    let now = Instant::now();
+    for sym in syms {
+        if !s.board.accept(&sym, price) {
+            continue;
+        }
+        let prev = s.board.quotes.get(&sym).map(|q| q.previous_close).unwrap_or(price);
+        s.board.set(&sym, Quote { price, previous_close: prev }, now);
+        s.last_tick.insert(sym, now);
+    }
+}
+
+/// One venue's websocket: connects while it has markets, follows the wanted set, pings, reconnects with backoff.
+fn venue_thread(v: Venue) {
+    use std::io::ErrorKind;
+    use tungstenite::Message;
+    let mut backoff = 1u64;
+    loop {
+        let want = venue_markets().lock().map(|m| m.get(&v).cloned().unwrap_or_default()).unwrap_or_default();
+        if want.is_empty() {
+            std::thread::sleep(Duration::from_secs(1));
+            continue;
+        }
+        let Ok((mut ws, _)) = connect(ws_url(v)) else {
+            std::thread::sleep(Duration::from_secs(backoff));
+            backoff = (backoff * 2).min(30);
+            continue;
+        };
+        let mut next_id = 1u64;
+        let mut subscribed: HashSet<String> = HashSet::new();
+        let mut last_msg = Instant::now();
+        let mut last_ping = Instant::now();
+        loop {
+            let want = venue_markets().lock().map(|m| m.get(&v).cloned().unwrap_or_default()).unwrap_or_default();
+            if want.is_empty() {
+                let _ = ws.close(None);
+                break;
+            }
+            let add: Vec<String> = want.difference(&subscribed).cloned().collect();
+            let remove: Vec<String> = subscribed.difference(&want).cloned().collect();
+            let mut failed = false;
+            for (ids, on) in [(add, true), (remove, false)] {
+                if ids.is_empty() {
+                    continue;
+                }
+                for m in subscribe_messages(v, &ids, on, &mut next_id) {
+                    failed |= ws.send(Message::text(m)).is_err();
+                }
+            }
+            if failed {
+                break;
+            }
+            subscribed = want;
+            // Thin markets can go quiet for minutes: liveness comes from pings, not from trades.
+            if last_ping.elapsed() > Duration::from_secs(15) {
+                last_ping = Instant::now();
+                let r = match v {
+                    Venue::Okx => ws.send(Message::text("ping")),
+                    Venue::Coinbase => Ok(()),
+                    _ => ws.send(Message::Ping(Vec::new().into())),
+                };
+                if r.is_err() {
+                    break;
+                }
+            }
+            if last_msg.elapsed() > Duration::from_secs(40) {
+                break;
+            }
+            match ws.read() {
+                Ok(msg) => {
+                    last_msg = Instant::now();
+                    backoff = 1;
+                    let text = match &msg {
+                        Message::Text(t) => t.as_str().to_string(),
+                        Message::Binary(b) => String::from_utf8_lossy(b).into_owned(),
+                        _ => continue,
+                    };
+                    for (id, p, _) in parse_ticks(v, &text) {
+                        record_tick(v, &id, p);
+                    }
+                }
+                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+        }
+        std::thread::sleep(Duration::from_secs(backoff));
+        backoff = (backoff * 2).min(30);
+    }
+}
+
+type Ws = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
+
+fn connect(url: &str) -> Result<(Ws, ()), String> {
+    use std::net::{TcpStream, ToSocketAddrs};
+    let rest = url.strip_prefix("wss://").ok_or("not wss")?;
+    let authority = rest.split('/').next().unwrap_or("");
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) => (h.to_string(), p.parse::<u16>().unwrap_or(443)),
+        None => (authority.to_string(), 443),
+    };
+    let addr = (host.as_str(), port).to_socket_addrs().map_err(|e| e.to_string())?.next().ok_or("no address")?;
+    let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(10)).map_err(|e| e.to_string())?;
+    stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
+    let (ws, _) = tungstenite::client_tls_with_config(url, stream, None, Some(tungstenite::Connector::Rustls(tls()))).map_err(|e| e.to_string())?;
+    if let tungstenite::stream::MaybeTlsStream::Rustls(s) = ws.get_ref() {
+        s.sock.set_read_timeout(Some(Duration::from_millis(500))).ok();
+    }
+    Ok((ws, ()))
+}
+
+fn tls() -> Arc<rustls::ClientConfig> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    Arc::new(
+        rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("TLS versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    )
+}

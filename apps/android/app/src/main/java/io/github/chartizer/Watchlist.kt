@@ -1,5 +1,7 @@
 package io.github.chartizer
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -15,10 +17,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 private fun op(name: String, vararg kv: Pair<String, Any?>) = JSONObject().apply {
@@ -135,13 +139,34 @@ fun WatchlistScreen(model: ChartModel, popup: String?, open: (String) -> Unit) {
 @Composable
 private fun QuoteRow(model: ChartModel, r: Row, onClick: () -> Unit, onLongClick: () -> Unit) {
     val q = model.quotes[r.symbol]
+    // Tick flash (Stream.kt): the row tinted up / down at full strength for one step, at `half` for the next, then fading.
+    val style = model.flashStyle
+    val flash = model.flashes[r.symbol]
+    val level = remember { Animatable(0f) }
+    LaunchedEffect(flash) {
+        if (flash == null) return@LaunchedEffect
+        val step = style.optLong("stepMs", 180)
+        level.snapTo(1f)
+        delay(step)
+        level.snapTo(style.optDouble("half", 0.45).toFloat())
+        delay(step)
+        level.animateTo(0f, tween(step.toInt()))
+    }
+    val tint = hexColor(if (flash?.first == false) style.optString("down", "#F23645") else style.optString("up", "#089981"))
+    val surface = MaterialTheme.colorScheme.surface
+    val lit = level.value > 0f
+    val sub = model.subtitles[r.symbol]
     ListItem(
         headlineContent = { Text(r.name, fontWeight = FontWeight.SemiBold) },
+        supportingContent = if (sub != null) {
+            { Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
+        } else null,
+        colors = ListItemDefaults.colors(containerColor = lerp(surface, tint, (style.optDouble("strength", 0.35).toFloat() * level.value).coerceIn(0f, 1f))),
         trailingContent = {
             if (q != null) {
                 val pc = if (q.second != 0.0) (q.first - q.second) / q.second * 100 else 0.0
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(Core.take(Core.lib.cz_format_price(q.first)) ?: "", fontFamily = FontFamily.Monospace)
+                    Text(Core.take(Core.lib.cz_format_price(q.first)) ?: "", fontFamily = FontFamily.Monospace, color = if (lit) tint else Color.Unspecified)
                     Surface(color = if (pc >= 0) Color(0xFF089981) else Color(0xFFF23645), shape = MaterialTheme.shapes.small) {
                         Text("%+.2f%%".format(pc), color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp))
                     }

@@ -107,3 +107,152 @@ pub fn filtered(data: &BTreeMap<String, HashMap<u64, (f64, f64)>>, drop_outliers
     }
     (sum, dropped)
 }
+
+// MARK: - Options as saved, venue reports, and the indicator's lines
+
+impl Mode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Net => "net",
+            Mode::Gross => "gross",
+            Mode::Holdings => "holdings",
+        }
+    }
+    pub fn title(self) -> &'static str {
+        match self {
+            Mode::Net => "Net (long − short)",
+            Mode::Gross => "Gross",
+            Mode::Holdings => "By holding",
+        }
+    }
+    pub fn from_name(s: &str) -> Option<Mode> {
+        [Mode::Net, Mode::Gross, Mode::Holdings].into_iter().find(|m| m.name() == s)
+    }
+}
+
+impl NetVolumeOptions {
+    /// The Swift shape (Study.nv): `{"mode","allVenues","perps","dropOutliers","excluded"}`; missing keys keep defaults.
+    pub fn from_json(v: &serde_json::Value) -> NetVolumeOptions {
+        let d = NetVolumeOptions::default();
+        let b = |k: &str, x: bool| v.get(k).and_then(serde_json::Value::as_bool).unwrap_or(x);
+        NetVolumeOptions {
+            mode: v.get("mode").and_then(serde_json::Value::as_str).and_then(Mode::from_name).unwrap_or(d.mode),
+            all_venues: b("allVenues", d.all_venues),
+            perps: b("perps", d.perps),
+            drop_outliers: b("dropOutliers", d.drop_outliers),
+            excluded: v.get("excluded").and_then(serde_json::Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or(d.excluded),
+        }
+    }
+
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({"mode": self.mode.name(), "allVenues": self.all_venues, "perps": self.perps, "dropOutliers": self.drop_outliers, "excluded": self.excluded})
+    }
+
+    /// What the venue sums depend on (the mode only picks among them).
+    pub fn data_key(&self, symbol: &str, interval: Interval) -> String {
+        format!("{}|{}|{}|{}|{}|{}", symbol, interval.name(), self.all_venues, self.perps, self.drop_outliers, self.excluded.join(","))
+    }
+}
+
+/// Which venues were counted for a coin, left out by hand, and how many bars the filter dropped per venue.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VenueReport {
+    pub coin: String,
+    pub counted: Vec<String>,
+    pub left_out: Vec<String>,
+    pub filtered: BTreeMap<String, usize>,
+}
+
+/// The legs added up (NetVolumeService.Series): net, gross, each holding signed by side, and the venue reports.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NetVolumeData {
+    pub net: Series,
+    pub gross: Series,
+    pub holdings: Vec<(String, Series)>,
+    pub venues: Vec<VenueReport>,
+}
+
+impl NetVolumeData {
+    /// "5 venues · 3 filtered" (None without venue reports), and the per-coin detail lines.
+    pub fn note(&self) -> Option<(String, String)> {
+        if self.venues.is_empty() {
+            return None;
+        }
+        let filtered: usize = self.venues.iter().map(|r| r.filtered.values().sum::<usize>()).sum();
+        let mut names: Vec<&String> = self.venues.iter().flat_map(|r| r.counted.iter()).collect();
+        names.sort();
+        names.dedup();
+        let n = names.len();
+        let note = format!("{n} venue{}", if n == 1 { "" } else { "s" }) + &if filtered > 0 { format!(" · {filtered} filtered") } else { String::new() };
+        let detail = self
+            .venues
+            .iter()
+            .map(|r| {
+                let mut line = format!("{}: {}", r.coin, if r.counted.is_empty() { "no venue".to_string() } else { r.counted.join(", ") });
+                if !r.left_out.is_empty() {
+                    line += &format!("; left out: {}", r.left_out.join(", "));
+                }
+                if !r.filtered.is_empty() {
+                    line += &format!("; filtered: {}", r.filtered.iter().map(|(k, v)| format!("{k} ({v} bars)")).collect::<Vec<_>>().join(", "));
+                }
+                line
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        Some((note, detail))
+    }
+
+    pub fn to_json(&self) -> serde_json::Value {
+        let ser = |s: &Series| {
+            let mut v: Vec<(f64, f64)> = s.iter().map(|(t, x)| (f64::from_bits(*t), *x)).collect();
+            v.sort_by(|a, b| a.0.total_cmp(&b.0));
+            serde_json::json!({"t": v.iter().map(|x| x.0).collect::<Vec<_>>(), "v": v.iter().map(|x| x.1).collect::<Vec<_>>()})
+        };
+        serde_json::json!({
+            "net": ser(&self.net),
+            "gross": ser(&self.gross),
+            "holdings": self.holdings.iter().map(|(n, s)| serde_json::json!({"name": n, "series": ser(s)})).collect::<Vec<_>>(),
+            "venues": self.venues.iter().map(|r| serde_json::json!({"coin": r.coin, "counted": r.counted, "leftOut": r.left_out, "filtered": r.filtered})).collect::<Vec<_>>(),
+            "note": self.note().map(|n| n.0),
+            "detail": self.note().map(|n| n.1),
+        })
+    }
+}
+
+/// The indicator's lines on the chart's bars (NetVolumeService.output): until the venues are in (`data` None), the
+/// chart's own dollar volume. Net / gross as a histogram (red below zero); by holding, a line per holding.
+pub fn output(opts: &NetVolumeOptions, color: &str, data: Option<&NetVolumeData>, bars: &[Bar], interval: Interval, tz: Tz, own_name: &str) -> crate::indicators::StudyOutput {
+    use crate::indicators::{LineStyle, StudyLine, StudyOutput};
+    use crate::theme::palette;
+    let times: Vec<u64> = bars.iter().map(|b| bucket(b.time, interval, tz).to_bits()).collect();
+    let aligned = |m: &Series| -> Vec<f64> { times.iter().map(|t| m.get(t).copied().unwrap_or(f64::NAN)).collect() };
+    let own: Vec<f64> = bars.iter().map(dollars).collect();
+    let line = |name: &str, values: Vec<f64>, color: &str, style: LineStyle, colors: Option<Vec<&'static str>>| StudyLine {
+        name: name.into(),
+        values,
+        color: color.into(),
+        style,
+        width: 1.3,
+        colors,
+        hidden: false,
+    };
+    let lines = match opts.mode {
+        Mode::Net | Mode::Gross => {
+            let v = data.map(|d| aligned(if opts.mode == Mode::Net { &d.net } else { &d.gross })).unwrap_or(own);
+            // Per-bar colors only where a bar is negative (the line's color otherwise, so a color change applies).
+            let colors = v.iter().any(|x| *x < 0.0).then(|| v.iter().map(|x| if *x < 0.0 { palette::DOWN } else { palette::BLUE }).collect());
+            let colors = if color.eq_ignore_ascii_case(palette::BLUE) { colors } else { None };
+            vec![line(if opts.mode == Mode::Net { "Net $" } else { "Gross $" }, v, color, LineStyle::Histogram, colors)]
+        }
+        Mode::Holdings => match data.filter(|d| !d.holdings.is_empty()) {
+            Some(d) => d
+                .holdings
+                .iter()
+                .enumerate()
+                .map(|(i, (n, s))| line(n, aligned(s), if i == 0 { color } else { palette::SERIES[i % palette::SERIES.len()] }, LineStyle::Line, None))
+                .collect(),
+            None => vec![line(own_name, own, color, LineStyle::Line, None)],
+        },
+    };
+    StudyOutput { lines, levels: vec![0.0], ..Default::default() }
+}

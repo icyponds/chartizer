@@ -1,5 +1,5 @@
 //! The Settings window (SettingsView): appearance and chart themes, time zone, right margin, extended hours and the
-//! SEC contact, with "Reset to defaults". Values live in the core (`Session::prefs`) and are saved to prefs.json.
+//! SEC contact, the watchlist's futures names and tick flash, with "Reset to defaults". Values live in the core (`Session::prefs`) and are saved to prefs.json.
 
 use crate::{config_dir, env, Shared, Ui};
 use adw::prelude::*;
@@ -77,6 +77,15 @@ pub(crate) fn set(state: &Shared, ui: &Rc<Ui>, v: Value) {
         }
     }
     ui.area.queue_draw();
+    refresh_dependents(state, ui);
+}
+
+/// What shows prefs outside the chart: watchlist names, the stream's flash switch, timeframe chips, ETH toggle.
+pub(crate) fn refresh_dependents(state: &Shared, ui: &Rc<Ui>) {
+    crate::fill_list(state, ui);
+    crate::lists::sync_flash(state, ui);
+    crate::timeframes::refresh(state, ui);
+    crate::scale::refresh(state, ui);
 }
 
 fn combo(title: &str, items: &[(String, String)], current: &str) -> adw::ComboRow {
@@ -193,6 +202,30 @@ pub(crate) fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>)
     data.add(&sec);
     general.add(&data);
 
+    // Watchlist: futures as "Corn · Dec 2026" under the ticker, and the tick flash.
+    let wl = adw::PreferencesGroup::builder().title("Watchlist").build();
+    let futures = adw::SwitchRow::builder()
+        .title("Show futures names")
+        .subtitle("The contract under the ticker, as “Corn · Dec 2026”")
+        .active(p["watchlist.futuresNames"].as_bool().unwrap_or(true))
+        .build();
+    {
+        let (state, ui) = (state.clone(), ui.clone());
+        futures.connect_active_notify(move |r| set(&state, &ui, json!({"watchlist.futuresNames": r.is_active()})));
+    }
+    wl.add(&futures);
+    let flash = adw::SwitchRow::builder()
+        .title("Flash price changes")
+        .subtitle("Tint a row green or red for a moment when its price ticks")
+        .active(p["flashTicks"].as_bool().unwrap_or(true))
+        .build();
+    {
+        let (state, ui) = (state.clone(), ui.clone());
+        flash.connect_active_notify(move |r| set(&state, &ui, json!({"flashTicks": r.is_active()})));
+    }
+    wl.add(&flash);
+    general.add(&wl);
+
     general.add(&crate::control::settings_group());
     let reset = adw::PreferencesGroup::new();
     let btn = gtk::Button::builder().label("Reset to defaults").halign(gtk::Align::Center).css_classes(["destructive-action", "pill"]).build();
@@ -204,6 +237,8 @@ pub(crate) fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>)
             crate::control::set_enabled(false);
             crate::sync::reset();
             crate::sources::reset();
+            // The scale switches are chart settings: saved with chart.json.
+            crate::settings::save(&state);
             set(&state, &ui, json!({}));
             let (d2, state, ui) = (d.clone(), state.clone(), ui.clone());
             glib::idle_add_local_once(move || fill(&d2, &state, &ui));

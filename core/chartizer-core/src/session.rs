@@ -7,6 +7,8 @@ use crate::indicators::{MaKind, PriceSource, StudyKind};
 use crate::records::{MovingAverage, StudyRecord};
 use crate::drawings::{index_of, time_at_index, ChartPoint, Drawing, DrawingTool};
 use crate::watchlist::new_id;
+use crate::net_volume::{NetVolumeData, NetVolumeOptions};
+use std::collections::HashMap;
 use serde_json::{json, Value};
 use crate::symbols::{crypto_product, display};
 use crate::theme::{self, is_close_only, ChartType};
@@ -50,9 +52,31 @@ pub const PICKER_INTERVALS: [Interval; 12] = [
     Interval::Mo12,
 ];
 
-/// Indicators the shells can add (the volume profiles and net dollar volume need data these shells don't load yet).
+/// Indicators the shells can add: all of them (the volume profiles' finer bars and net dollar volume's venue sums come
+/// through `Session::extras_request` / `set_extras`).
 pub fn pickable_studies() -> impl Iterator<Item = StudyKind> {
-    StudyKind::ALL.iter().copied().filter(|k| !matches!(k, StudyKind::VpVisible | StudyKind::VpFixed | StudyKind::NetVolume))
+    StudyKind::ALL.iter().copied()
+}
+
+/// What a chart needs fetched beside its bars (chartizer-data's `extras`): finer bars for the volume profiles, and the
+/// venue sums of each net dollar volume study.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtrasRequest {
+    pub symbol: String,
+    pub interval: Interval,
+    pub extended: bool,
+    pub fine: Vec<Interval>,
+    pub net_volume: Vec<NetVolumeOptions>,
+}
+
+/// What came back for an `ExtrasRequest` (`Session::set_extras`).
+#[derive(Clone, Debug)]
+pub struct Extras {
+    pub symbol: String,
+    pub interval: Interval,
+    pub fine: Vec<(Interval, Vec<Bar>)>,
+    /// By `NetVolumeOptions::data_key`.
+    pub net_volume: Vec<(String, NetVolumeData)>,
 }
 
 pub struct Session {
@@ -80,6 +104,15 @@ pub struct Session {
     pub prefs: crate::prefs::Prefs,
     /// The system's light / dark mode, as the shell last reported it.
     pub system_dark: bool,
+    /// Finer bars for the volume profiles, loaded for `extras_for` ("SYMBOL|interval").
+    pub fine_bars: HashMap<Interval, Vec<Bar>>,
+    extras_for: String,
+    /// Net dollar volume venue sums, by `NetVolumeOptions::data_key`.
+    pub net_volume: HashMap<String, NetVolumeData>,
+    /// The price range when a drag on the price axis began (it stretches around the middle).
+    scale_drag: Option<(f64, f64)>,
+    /// "SYMBOL|interval" of the bars shown (a stretched price scale survives reloads of the same chart).
+    bars_for: String,
 }
 
 /// Compare line colors, in order (ChartView.swift compareColors).
@@ -123,6 +156,11 @@ impl Session {
             events_symbol: String::new(),
             prefs: Default::default(),
             system_dark: dark,
+            fine_bars: HashMap::new(),
+            extras_for: String::new(),
+            net_volume: HashMap::new(),
+            scale_drag: None,
+            bars_for: String::new(),
         }
     }
 
@@ -325,7 +363,13 @@ impl Session {
         self.chart.close_only = is_close_only(&bars, crypto_product(&self.symbol).is_some());
         self.chart.bars = bars;
         self.chart.interval = self.interval;
+        let range = self.chart.manual_range;
         self.reset_view();
+        let key = self.extras_key();
+        if self.bars_for == key {
+            self.chart.manual_range = range;
+        }
+        self.bars_for = key;
         self.recompute();
     }
 
@@ -572,6 +616,9 @@ impl Session {
                 self.apply_theme();
                 self.apply_time_zone();
                 self.reset_view();
+                // The scale switches go back too (Store.resetToDefaults: log, %, invert off; auto on).
+                self.chart.options = crate::chart::ChartOptions { auto_scale: true, ..Default::default() };
+                self.percent_from_compare = false;
                 self.prefs_view()
             }
             "choices" => self.choices(v),
@@ -648,6 +695,34 @@ impl Session {
                 self.apply_settings(v.get("settings").unwrap_or(&Value::Null));
                 self.settings_json()
             }
+            // Scale switches and the price axis stretch.
+            "scale" => self.scale_json(),
+            "setScale" => self.set_scale_options(v),
+            "scaleDragBegin" => json!({"axis": self.scale_drag_begin(v["x"].as_f64().unwrap_or(-1.0), v["y"].as_f64().unwrap_or(-1.0))}),
+            "scaleDragTo" => {
+                self.scale_drag_to(v["dy"].as_f64().unwrap_or(0.0));
+                self.scale_json()
+            }
+            "scaleDragEnd" => {
+                self.scale_drag_end();
+                self.scale_json()
+            }
+            "resetScale" => {
+                self.set_auto_scale(true);
+                self.scale_json()
+            }
+            // Timeframes: picker groups, stars (prefs.json "tf.favorites": save prefs after a change).
+            "timeframes" => self.timeframes_json(),
+            "toggleFavorite" => {
+                let ok = self.prefs.toggle_favorite(v["interval"].as_str().unwrap_or(""));
+                let mut r = self.timeframes_json();
+                r["changed"] = json!(ok);
+                r
+            }
+            // Volume profiles and net dollar volume.
+            "volumeProfile" => self.volume_profile_json(v["id"].as_str()),
+            "netVolume" => self.net_volume_json(v["id"].as_str()),
+            "needsExtras" => json!({"needs": self.extras_request().is_some()}),
             other => json!({"error": format!("unknown command {other}")}),
         }
     }
@@ -724,6 +799,11 @@ impl Session {
             "drawings": drawings.iter().map(|(k, v)| (k.clone(), Value::Array(v.iter().map(Drawing::to_json).collect()))).collect::<serde_json::Map<_, _>>(),
             "magnet": self.chart.magnet,
             "compareSymbols": self.compare_symbols,
+            // The Mac's settings.json keys for the scale switches.
+            "logScale": self.chart.options.log,
+            "percentScale": self.chart.options.percent,
+            "inverted": self.chart.options.inverted,
+            "autoScale": self.chart.options.auto_scale,
         })
     }
 
@@ -757,6 +837,15 @@ impl Session {
             self.compare_bars.retain(|k, _| syms.contains(k));
             self.compare_symbols = syms;
         }
+        let o = &mut self.chart.options;
+        for (k, x) in [("logScale", &mut o.log), ("percentScale", &mut o.percent), ("inverted", &mut o.inverted), ("autoScale", &mut o.auto_scale)] {
+            if let Some(b) = v.get(k).and_then(Value::as_bool) {
+                *x = b;
+            }
+        }
+        if v.get("percentScale").is_some() {
+            self.percent_from_compare = false;
+        }
         self.recompute();
     }
 
@@ -789,6 +878,11 @@ impl Session {
 
     /// Sets the price scale; a choice of the person's own keeps % when the last compare goes.
     pub fn set_scale(&mut self, log: bool, percent: bool) {
+        // A new kind of scale fits again (ChartView: log / % changes drop the manual range and turn auto on).
+        if log != self.chart.options.log || percent != self.chart.options.percent {
+            self.chart.manual_range = None;
+            self.chart.options.auto_scale = true;
+        }
         self.chart.options.log = log;
         if percent != self.chart.options.percent {
             self.percent_from_compare = false;
@@ -864,10 +958,17 @@ impl Session {
                 })
             })
             .collect();
+        // Series hidden from the chart (legend eye, set_visibility): "volume", "ma", "ma:<id>", "st:<id>", "cmp:<symbol>".
+        let hidden = self.prefs.hidden.clone();
+        let is_hidden = |k: String| hidden.iter().any(|h| *h == k);
+        self.chart.show_volume = !is_hidden("volume".into());
+        self.chart.compares.retain(|c| !is_hidden(format!("cmp:{}", c.name)));
         let bars = &self.chart.bars;
+        let all_ma_hidden = is_hidden("ma".into());
         self.chart.averages = self
             .averages
             .iter()
+            .filter(|m| !all_ma_hidden && !is_hidden(format!("ma:{}", m.id)))
             .map(|m| SeriesLine {
                 name: m.label(),
                 values: moving_average(bars, m.kind, m.length, m.source.unwrap_or(PriceSource::Close), m.offset.unwrap_or(0)),
@@ -880,9 +981,16 @@ impl Session {
         let mut overlays = vec![];
         let mut panes = vec![];
         let n_panes = self.studies.iter().filter(|s| !s.study.kind.overlay()).count();
-        for r in &self.studies {
+        for r in self.studies.iter().filter(|r| !is_hidden(format!("st:{}", r.id))) {
             let s = &r.study;
-            let (out, precision, level_fill) = s.styled(s.compute(bars, intraday));
+            let raw = if s.kind == StudyKind::NetVolume {
+                let o = r.net_volume_options();
+                let data = self.net_volume.get(&o.data_key(&self.symbol, self.interval));
+                crate::net_volume::output(&o, &s.color, data, bars, self.interval, chrono_tz::America::New_York, &display(&self.symbol))
+            } else {
+                s.compute(bars, intraday)
+            };
+            let (out, precision, level_fill) = s.styled(raw);
             if s.kind.overlay() {
                 overlays.push(out);
             } else {
@@ -892,12 +1000,274 @@ impl Session {
         }
         self.chart.overlays = overlays;
         self.chart.panes = panes;
+        self.chart.profiles = self.profile_layers();
+    }
+
+    fn extras_key(&self) -> String {
+        format!("{}|{}", self.symbol, self.interval.name())
+    }
+
+    /// 24-hour markets (crypto, market caps): profile periods start at 00:00 UTC.
+    fn utc_sessions(&self) -> bool {
+        crypto_product(&self.symbol).is_some() || crate::symbols::cap_series(&self.symbol).is_some()
+    }
+
+    /// The finer timeframe a profile study wants (ChartView.profileSource; None: the chart's own bars).
+    pub fn profile_source(&self, r: &StudyRecord) -> Option<Interval> {
+        use crate::volume_profile as vp;
+        match r.study.kind {
+            StudyKind::VpFixed => vp::source(r.profile_period(self.interval), self.interval),
+            StudyKind::VpVisible => {
+                // About what's in view at the default zoom.
+                let mins = vp::span(self.interval) * 150.0;
+                let p = vp::PERIODS.iter().rev().find(|i| vp::span(**i) <= mins).copied().unwrap_or(Interval::D1);
+                vp::source(p, self.interval)
+            }
+            _ => None,
+        }
+    }
+
+    /// The volume profile studies as the chart draws them (fixed profiles built here, visible ones at render).
+    fn profile_layers(&self) -> Vec<crate::chart::ProfileLayer> {
+        use crate::volume_profile as vp;
+        let same = self.extras_for == self.extras_key();
+        let utc = self.utc_sessions();
+        let bars = &self.chart.bars;
+        self.studies
+            .iter()
+            .filter(|r| matches!(r.study.kind, StudyKind::VpFixed | StudyKind::VpVisible) && !self.prefs.is_hidden(&format!("st:{}", r.id)))
+            .map(|r| {
+                let s = &r.study;
+                let visible = s.kind == StudyKind::VpVisible;
+                let fine = self.profile_source(r).filter(|_| same).and_then(|iv| self.fine_bars.get(&iv));
+                let period = r.profile_period(self.interval);
+                let rows = s.n(0) as i64;
+                crate::chart::ProfileLayer {
+                    visible,
+                    rows,
+                    value_area: s.p(1),
+                    width_pct: s.p(2),
+                    opacity_pct: s.p(3),
+                    opts: r.vp_options(),
+                    fixed: if visible { vec![] } else { vp::fixed(bars, fine.map(|v| &v[..]), self.interval, period, rows, s.p(1), utc) },
+                    fine: if visible { fine.cloned() } else { None },
+                    level_name: vp::level_name(period).to_string(),
+                }
+            })
+            .collect()
+    }
+
+    /// What to fetch beside the bars (finer bars for profiles, venue sums for net dollar volume), or None when
+    /// everything the studies need is loaded.
+    pub fn extras_request(&self) -> Option<ExtrasRequest> {
+        let same = self.extras_for == self.extras_key();
+        let mut fine: Vec<Interval> = vec![];
+        for r in &self.studies {
+            if let Some(iv) = self.profile_source(r) {
+                if !fine.contains(&iv) && !(same && self.fine_bars.contains_key(&iv)) {
+                    fine.push(iv);
+                }
+            }
+        }
+        let mut nv: Vec<NetVolumeOptions> = vec![];
+        for r in self.studies.iter().filter(|r| r.study.kind == StudyKind::NetVolume) {
+            let o = r.net_volume_options();
+            if !self.net_volume.contains_key(&o.data_key(&self.symbol, self.interval)) && !nv.contains(&o) {
+                nv.push(o);
+            }
+        }
+        if self.symbol.is_empty() || (fine.is_empty() && nv.is_empty()) {
+            return None;
+        }
+        Some(ExtrasRequest { symbol: self.symbol.clone(), interval: self.interval, extended: self.prefs.extended_hours, fine, net_volume: nv })
+    }
+
+    /// Takes what an `ExtrasRequest` fetched (ignored when the chart moved on to another symbol or timeframe).
+    pub fn set_extras(&mut self, e: Extras) {
+        if e.symbol != self.symbol || e.interval != self.interval {
+            return;
+        }
+        let key = self.extras_key();
+        if self.extras_for != key {
+            self.fine_bars.clear();
+            self.extras_for = key;
+        }
+        for (iv, b) in e.fine {
+            self.fine_bars.insert(iv, b);
+        }
+        for (k, d) in e.net_volume {
+            self.net_volume.insert(k, d);
+        }
+        if self.net_volume.len() > 16 {
+            let p = format!("{}|", self.symbol);
+            self.net_volume.retain(|k, _| k.starts_with(&p));
+        }
+        self.recompute();
+    }
+
+    /// Drops the loaded extras so the next `extras_request` fetches them again (fresh venue sums and finer bars).
+    pub fn forget_extras(&mut self) {
+        self.fine_bars.clear();
+        self.extras_for.clear();
+        self.net_volume.clear();
+    }
+
+    /// Net dollar volume of a study (or the first one): its options, the venue sums' note and detail, and the values
+    /// on the chart's bars.
+    pub fn net_volume_json(&self, id: Option<&str>) -> Value {
+        let Some(r) = self.studies.iter().find(|r| r.study.kind == StudyKind::NetVolume && id.map_or(true, |i| r.id == i)) else {
+            return json!({"error": "No net dollar volume indicator on the chart"});
+        };
+        let o = r.net_volume_options();
+        let data = self.net_volume.get(&o.data_key(&self.symbol, self.interval));
+        let out = crate::net_volume::output(&o, &r.study.color, data, &self.chart.bars, self.interval, chrono_tz::America::New_York, &display(&self.symbol));
+        let note = data.and_then(|d| d.note());
+        json!({
+            "id": r.id,
+            "symbol": self.symbol,
+            "timeframe": self.interval.name(),
+            "options": o.to_json(),
+            "loaded": data.is_some(),
+            "note": note.as_ref().map(|n| n.0.clone()),
+            "detail": note.map(|n| n.1),
+            "venues": data.map(|d| d.to_json()["venues"].clone()),
+            "t": self.chart.bars.iter().map(|b| b.time).collect::<Vec<_>>(),
+            "lines": out.lines.iter().map(|l| json!({"name": l.name, "values": l.values.iter().map(|v| if v.is_nan() { Value::Null } else { json!(v) }).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+        })
+    }
+
+    /// Each volume profile study's profiles: visible range (the bars in view) or one per fixed period, with POC, value
+    /// area and rows.
+    pub fn volume_profile_json(&self, id: Option<&str>) -> Value {
+        let plot = self.chart.plot_rect(self.size.0, self.size.1);
+        let frame = self.chart.frame(plot);
+        let layers = self.profile_layers();
+        let recs: Vec<&StudyRecord> = self
+            .studies
+            .iter()
+            .filter(|r| matches!(r.study.kind, StudyKind::VpFixed | StudyKind::VpVisible) && !self.prefs.is_hidden(&format!("st:{}", r.id)))
+            .collect();
+        let prof = |p: &crate::volume_profile::Profile| {
+            json!({"start": p.start, "end": p.end, "poc": p.poc_price(), "vah": p.vah(), "val": p.val(), "high": p.high(), "low": p.lo, "volume": p.total(),
+                   "rows": p.rows.iter().enumerate().map(|(k, r)| json!({"from": p.price(k as f64), "to": p.price(k as f64 + 1.0), "up": r.up, "down": r.down})).collect::<Vec<_>>()})
+        };
+        let out: Vec<Value> = recs
+            .iter()
+            .zip(layers.iter())
+            .filter(|(r, _)| id.map_or(true, |i| r.id == i))
+            .map(|(r, l)| {
+                let profiles: Vec<Value> = if l.visible {
+                    frame.as_ref().and_then(|f| self.chart.visible_profile(l, f)).map(|p| vec![prof(&p)]).unwrap_or_default()
+                } else {
+                    l.fixed.iter().map(prof).collect()
+                };
+                json!({"id": r.id, "kind": r.study.kind.name(), "period": if l.visible { Value::Null } else { json!(r.profile_period(self.interval).name()) },
+                       "rows": l.rows, "valueArea": l.value_area, "fineBars": self.profile_source(r).filter(|iv| self.fine_bars.contains_key(iv)).map(|iv| iv.name()),
+                       "profiles": profiles})
+            })
+            .collect();
+        json!(out)
+    }
+
+    /// The scale switches (ScaleControls: % log invert ETH auto), and whether ETH applies to this symbol.
+    pub fn scale_json(&self) -> Value {
+        let o = self.chart.options;
+        json!({
+            "log": o.log, "percent": o.percent, "inverted": o.inverted, "autoScale": o.auto_scale,
+            "eth": self.prefs.extended_hours,
+            "ethApplies": crate::symbols::has_extended_session(&self.symbol, crate::names::now()),
+            "stretched": self.chart.manual_range.is_some(),
+        })
+    }
+
+    /// Changes the switches present (`log`, `percent`, `inverted`, `autoScale`, `eth`); the answer adds `prefs` (ETH
+    /// changed: save prefs.json) and `reload` (fetch the bars again: ETH changed on an intraday chart).
+    pub fn set_scale_options(&mut self, v: &Value) -> Value {
+        let o = self.chart.options;
+        let b = |k: &str| v.get(k).and_then(Value::as_bool);
+        self.set_scale(b("log").unwrap_or(o.log), b("percent").unwrap_or(o.percent));
+        if let Some(x) = b("inverted") {
+            self.chart.options.inverted = x;
+        }
+        if let Some(a) = b("autoScale") {
+            self.set_auto_scale(a);
+        }
+        let (mut prefs, mut reload) = (false, false);
+        if let Some(e) = b("eth") {
+            if e != self.prefs.extended_hours {
+                self.apply_prefs(&json!({"chart.eth": e}));
+                prefs = true;
+                reload = self.interval.is_intraday();
+            }
+        }
+        let mut r = self.scale_json();
+        r["prefs"] = json!(prefs);
+        r["reload"] = json!(reload);
+        r
+    }
+
+    /// Auto-fit on (back to the fitted range) or off (the range shown now stays fixed).
+    pub fn set_auto_scale(&mut self, on: bool) {
+        if on {
+            self.chart.manual_range = None;
+            self.chart.price_scale = None;
+        } else if self.chart.options.auto_scale && self.chart.manual_range.is_none() {
+            let plot = self.chart.plot_rect(self.size.0, self.size.1);
+            if let Some(f) = self.chart.frame(plot) {
+                self.chart.manual_range = Some((f.lo, f.hi));
+            }
+        }
+        self.chart.options.auto_scale = on;
+    }
+
+    /// A drag starting at (x, y): over the price axis (beside the price chart) it stretches the price scale. Returns
+    /// whether it does; the shell sends `scale_drag_to` with the drag's vertical travel then, instead of panning.
+    pub fn scale_drag_begin(&mut self, x: f64, y: f64) -> bool {
+        let plot = self.chart.plot_rect(self.size.0, self.size.1);
+        self.scale_drag = None;
+        if x < plot.max_x() || y < plot.y || y > plot.max_y() {
+            return false;
+        }
+        let Some(f) = self.chart.frame(plot) else { return false };
+        self.scale_drag = Some((f.lo, f.hi));
+        true
+    }
+
+    /// The axis drag's vertical travel since it began (points, down positive): down squeezes, up stretches, around the
+    /// middle of the range; auto-fit goes off.
+    pub fn scale_drag_to(&mut self, dy: f64) {
+        if let Some((lo, hi)) = self.scale_drag {
+            let (mid, half, k) = ((lo + hi) / 2.0, (hi - lo) / 2.0, (dy / 150.0).exp());
+            self.chart.manual_range = Some((mid - half * k, mid + half * k));
+            self.chart.options.auto_scale = false;
+        }
+    }
+
+    pub fn scale_drag_end(&mut self) {
+        self.scale_drag = None;
+    }
+
+    /// The timeframe picker: groups with each timeframe's long name and star, the starred ones (chips) and the current.
+    pub fn timeframes_json(&self) -> Value {
+        let fav = &self.prefs.favorite_intervals;
+        json!({
+            "groups": Interval::GROUPS.iter().map(|(title, ivs)| json!({
+                "title": title,
+                "intervals": ivs.iter().map(|i| json!({"name": i.name(), "long": i.long_name(), "starred": fav.iter().any(|f| f == i.name())})).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+            "favorites": fav,
+            "current": self.interval.name(),
+        })
     }
 
     /// "SPY · W   O … H … L … C …  +1.23 (+0.45%)" for the bar under the pointer, else the latest.
     pub fn legend(&self) -> String {
         let b = &self.chart.bars;
-        let head = format!("{}  ·  {}", display(&self.symbol), self.interval.name());
+        // "SPY  ·  SPDR S&P 500 ETF Trust · NYSEArca  ·  W", futures as "Corn Futures, Dec 2026 · CBOT" (ChartView legend).
+        let head = match crate::names::legend_label(&self.symbol, crate::names::now()) {
+            Some(l) => format!("{}  ·  {l}  ·  {}", display(&self.symbol), self.interval.name()),
+            None => format!("{}  ·  {}", display(&self.symbol), self.interval.name()),
+        };
         if b.is_empty() {
             return head;
         }

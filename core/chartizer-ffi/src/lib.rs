@@ -16,8 +16,8 @@ pub mod broker_call;
 pub mod control;
 mod crypto_call;
 mod grid_call;
-mod sync_call;
 mod swift_call;
+mod sync_call;
 
 fn s(p: *const c_char) -> String {
     if p.is_null() {
@@ -107,6 +107,9 @@ pub extern "C" fn cz_chart_load(h: *mut Session, symbol: *const c_char, interval
             Ok(b) if !b.is_empty() => {
                 c.set_bars(b);
                 load_compares(c, demo != 0);
+                // Finer bars for volume profiles and venue sums for net dollar volume, fresh with each load.
+                c.forget_extras();
+                load_extras(c, demo != 0);
                 None
             }
             Ok(_) => Some(format!("No data for {}", chartizer_core::symbols::display(&c.symbol))),
@@ -192,6 +195,14 @@ pub extern "C" fn cz_chart_command(h: *mut Session, json: *const c_char) -> *mut
             load_compares(c, v["demo"].as_bool().unwrap_or(false));
             return c.command(&serde_json::json!({"cmd": "compares"})).to_string();
         }
+        // What the volume profiles and net dollar volume need beyond the bars (after adding one of them).
+        if v["cmd"] == "loadExtras" {
+            if v["refresh"].as_bool() == Some(true) {
+                c.forget_extras();
+            }
+            let loaded = load_extras(c, v["demo"].as_bool().unwrap_or(false));
+            return serde_json::json!({"loaded": loaded}).to_string();
+        }
         c.command(&v).to_string()
     })
     .unwrap_or_else(|| r#"{"error":"busy"}"#.into()))
@@ -213,6 +224,18 @@ fn sec_contact() -> String {
 }
 
 static SEC_CONTACT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Fetches what the chart's studies need beside the bars (`Session::extras_request`); false when nothing was needed.
+pub fn load_extras(c: &mut Session, demo: bool) -> bool {
+    match c.extras_request() {
+        Some(req) => {
+            let e = chartizer_data::extras::fetch(&req, demo);
+            c.set_extras(e);
+            true
+        }
+        None => false,
+    }
+}
 
 fn load_compares(c: &mut Session, demo: bool) {
     let iv = c.interval;
@@ -394,15 +417,57 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
         "controlInfo" => control::info(v["command"].as_str().unwrap_or("")),
         // Settings sync through a picked folder: see `sync_call`.
         f if f.starts_with("sync") => sync_call::call(v),
-        // The Mac and iOS apps built with CHARTIZER_RUST_CORE=1 (swift_call.rs).
-        f if f.starts_with("swift.") => swift_call::call(v),
         // Settings > Data sources (broker market data; secrets stay in the shell's secure store): see `broker_call`.
         f if f.starts_with("broker") => broker_call::call(v),
         // Custom themes: see `themes_call`.
         f if f.starts_with("theme") => themes_call(v),
+        // Live quotes and tick flashes (chartizer_data::stream): see `stream_call`.
+        f if f.starts_with("stream") => stream_call(v),
+        // Names under tickers and in the legend, futures decoded (chartizer_core::names).
+        "symbolNames" => {
+            let syms: Vec<String> = v["symbols"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            chartizer_core::names::names_json(&syms, v["futuresNames"].as_bool().unwrap_or(true), chartizer_core::names::now())
+        }
+        // The Mac and iOS apps built with CHARTIZER_RUST_CORE=1 (swift_call.rs).
+        f if f.starts_with("swift.") => swift_call::call(v),
         other => json!({"error": format!("unknown fn {other}")}),
     };
     r
+}
+
+/// Live quotes (`chartizer_data::stream`): `{"fn":"streamSet","symbols":[…],"active"?:true,"demo"?:false,"flash"?:true}`
+/// keeps those symbols live (websocket trades for crypto, polling for the rest) → `{"ok":true}`;
+/// `{"fn":"streamPoll"}` → `{"quotes":{"SYM":[price, previousClose]},"flash":{"SYM":"up"|"down"},"streaming":[…],
+/// "style":{"up","down","strength","half","stepMs"}}` (call a few times a second; flash a row's background in `up` /
+/// `down` at `strength` opacity for `stepMs`, then at `strength × half` for `stepMs`, then clear);
+/// `{"fn":"streamInject","symbol","price","previousClose"?}` (demo ticks) and `{"fn":"streamFlash","symbol","up"}` (a
+/// flash now, for screenshots).
+fn stream_call(v: &serde_json::Value) -> serde_json::Value {
+    use chartizer_data::stream;
+    use serde_json::json;
+    let sym = v["symbol"].as_str().unwrap_or("").trim().to_string();
+    match v["fn"].as_str().unwrap_or("") {
+        "streamSet" => {
+            let syms: Vec<String> = v["symbols"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            if let Some(f) = v["flash"].as_bool() {
+                stream::set_flash_enabled(f);
+            }
+            stream::set_symbols(&syms, v["active"].as_bool().unwrap_or(true), v["demo"].as_bool().unwrap_or(false));
+            json!({"ok": true})
+        }
+        "streamPoll" => stream::poll(),
+        "streamInject" => {
+            if let Some(p) = v["price"].as_f64() {
+                stream::inject(&sym, p, v["previousClose"].as_f64());
+            }
+            json!({"ok": true})
+        }
+        "streamFlash" => {
+            stream::force_flash(&sym, v["up"].as_bool().unwrap_or(true));
+            json!({"ok": true})
+        }
+        other => json!({"error": format!("unknown fn {other}")}),
+    }
 }
 
 /// Portfolios (portfolios.json's text is `file`, in the Swift app's shape; see `chartizer_core::portfolios`).
@@ -548,6 +613,25 @@ fn options_view_call(v: &serde_json::Value) -> serde_json::Value {
         "strategy": strategy.as_ref().map(ov::strategy_json).unwrap_or(Value::Null),
         "payoff": payoff.unwrap_or(Value::Null),
     })
+}
+
+/// OptionMath for the Swift apps (built with CHARTIZER_RUST_CORE=1), without text in between: `op` 0 price, 1 greeks
+/// (delta, gamma, theta, vega, rho into `out[0..5]`), 2 implied volatility (`x` the price; returns 0 when there is none),
+/// 3 ncdf(`s`), 4 npdf(`s`), 5 years(expiry `s`, from `k`). `x` is the volatility for 0 and 1. Returns 1, or -1 for an
+/// unknown op.
+#[no_mangle]
+pub extern "C" fn cz_option_math(op: i32, call: i32, s: f64, k: f64, t: f64, r: f64, q: f64, x: f64, out: *mut f64) -> i32 {
+    if out.is_null() {
+        return -1;
+    }
+    let (rc, o) = std::panic::catch_unwind(|| {
+        let mut o = [0.0; 5];
+        (swift_call::option_math(op, call != 0, [s, k, t, r, q, x, 0.0], &mut o), o)
+    })
+    .unwrap_or((-1, [0.0; 5]));
+    let dst = unsafe { std::slice::from_raw_parts_mut(out, 5) };
+    dst.copy_from_slice(&o);
+    rc
 }
 
 /// Symbol search: `[{"symbol","display","name","exchange","kind"}, …]`. `watchlist`: a JSON array of the watchlists'
@@ -790,23 +874,4 @@ fn themes_call(v: &serde_json::Value) -> serde_json::Value {
         },
         other => json!({"error": format!("unknown fn {other}")}),
     }
-}
-
-/// OptionMath for the Swift apps (built with CHARTIZER_RUST_CORE=1), without text in between: `op` 0 price, 1 greeks
-/// (delta, gamma, theta, vega, rho into `out[0..5]`), 2 implied volatility (`x` the price; returns 0 when there is none),
-/// 3 ncdf(`s`), 4 npdf(`s`), 5 years(expiry `s`, from `k`). `x` is the volatility for 0 and 1. Returns 1, or -1 for an
-/// unknown op.
-#[no_mangle]
-pub extern "C" fn cz_option_math(op: i32, call: i32, s: f64, k: f64, t: f64, r: f64, q: f64, x: f64, out: *mut f64) -> i32 {
-    if out.is_null() {
-        return -1;
-    }
-    let (rc, o) = std::panic::catch_unwind(|| {
-        let mut o = [0.0; 5];
-        (swift_call::option_math(op, call != 0, [s, k, t, r, q, x, 0.0], &mut o), o)
-    })
-    .unwrap_or((-1, [0.0; 5]));
-    let dst = unsafe { std::slice::from_raw_parts_mut(out, 5) };
-    dst.copy_from_slice(&o);
-    rc
 }

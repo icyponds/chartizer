@@ -50,6 +50,20 @@ public sealed partial class MainWindow
         Canvas.Invalidate();
     }
 
+    /// <summary>Called after each fetch of study data, to refresh what shows it (the net volume caption).</summary>
+    private Action? extrasLoaded;
+
+    /// <summary>Fetches what volume profiles and net dollar volume need beside the bars (finer bars, venue sums), off
+    /// the UI thread, when the active chart misses some (after adding such a study or changing its options), then redraws.</summary>
+    private void LoadExtras()
+    {
+        if ((bool?)Cmd(new { cmd = "needsExtras" })?["needs"] != true) return;
+        var h = chart;
+        var req = new JsonObject { ["cmd"] = "loadExtras", ["demo"] = demo }.ToJsonString();
+        _ = Task.Run(() => { lock (chartLock) Native.Command(h, req); })
+            .ContinueWith(_ => DispatcherQueue.TryEnqueue(() => { Canvas.Invalidate(); extrasLoaded?.Invoke(); }));
+    }
+
     private static Windows.UI.Color ParseColor(string? hex)
     {
         hex = (hex ?? "#000000").TrimStart('#');
@@ -164,6 +178,8 @@ public sealed partial class MainWindow
                 card.Children.Add(LabeledRow("Source", box));
             }
             StyleRows(card, st, id);
+            ProfileRows(card, st, id);
+            NetVolumeRows(card, st, id);
             panel.Children.Add(Card(card));
         }
         return panel;
@@ -247,6 +263,125 @@ public sealed partial class MainWindow
             fill.Toggled += (_, _) => Send(new JsonObject { ["levelFill"] = fill.IsOn });
             card.Children.Add(LabeledRow("Shade between levels", fill));
         }
+    }
+
+    private static TextBlock SettingsCaption(string text) => new()
+    {
+        Text = text, TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+        Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+    };
+
+    /// <summary>A volume profile's options (ProfileSettings): period (fixed range), placement, style, outline width and
+    /// the on / off parts. Colors follow the chart theme.</summary>
+    private void ProfileRows(StackPanel card, JsonNode st, string id)
+    {
+        if (st["vp"] is not JsonObject vp) return;
+        void Send(JsonObject v) { v["cmd"] = "updateStudy"; v["id"] = id; Cmd(v); Changed(); LoadExtras(); }
+        void SendVp(string key, JsonNode? value) => Send(new JsonObject { ["vp"] = new JsonObject { [key] = value } });
+        var isFixed = st["periods"] is JsonArray;
+        if (st["periods"] is JsonArray periods)
+        {
+            var items = new List<(string Name, string Title)> { ("", "Automatic") };
+            items.AddRange(periods.Select(p => ((string?)p?["name"] ?? "", (string?)p?["title"] ?? "")).Where(p => p.Item1.Length > 0));
+            var box = new ComboBox { ItemsSource = items.Select(i => i.Title).ToList(), Width = 150 };
+            box.SelectedIndex = Math.Max(0, items.FindIndex(i => i.Name == ((string?)st["period"] ?? "")));
+            box.SelectionChanged += (_, _) => { if (box.SelectedIndex >= 0) Send(new JsonObject { ["period"] = items[box.SelectedIndex].Name }); };
+            card.Children.Add(LabeledRow("Period", box));
+        }
+        var place = new ComboBox { ItemsSource = new List<string> { "Left", "Right" }, SelectedIndex = (bool?)vp["left"] == true ? 0 : 1, Width = 150 };
+        place.SelectionChanged += (_, _) => { if (place.SelectedIndex >= 0) SendVp("left", place.SelectedIndex == 0); };
+        card.Children.Add(LabeledRow("Placement", place));
+        var styles = new List<(string Name, string Title)> { ("filled", "Filled"), ("outline", "Outline only"), ("both", "Outline and fill") };
+        var curStyle = (string?)vp["style"] ?? ((bool?)vp["outline"] == true ? "both" : "filled");
+        var style = new ComboBox { ItemsSource = styles.Select(x => x.Title).ToList(), SelectedIndex = Math.Max(0, styles.FindIndex(x => x.Name == curStyle)), Width = 150 };
+        var width = new NumberBox
+        {
+            Value = (double?)vp["outlineWidth"] ?? 1, Minimum = 0.5, Maximum = 4, SmallChange = 0.5,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, Width = 150,
+        };
+        var widthRow = LabeledRow("Outline width", width);
+        widthRow.Visibility = curStyle == "filled" ? Visibility.Collapsed : Visibility.Visible;
+        style.SelectionChanged += (_, _) =>
+        {
+            if (style.SelectedIndex < 0) return;
+            var s = styles[style.SelectedIndex].Name;
+            widthRow.Visibility = s == "filled" ? Visibility.Collapsed : Visibility.Visible;
+            Send(new JsonObject { ["vp"] = new JsonObject { ["style"] = s, ["outline"] = s != "filled" } });
+        };
+        width.ValueChanged += (_, e) => { if (!double.IsNaN(e.NewValue)) SendVp("outlineWidth", e.NewValue); };
+        card.Children.Add(LabeledRow("Style", style));
+        card.Children.Add(widthRow);
+        var flags = new List<(string Key, string Title)> { ("split", "Up / down colors"), ("poc", "Point of control"), ("valueArea", "Value area lines") };
+        if (isFixed)
+            flags.AddRange(new[]
+            {
+                ("extendPOC", "Extend POC until revisited"), ("extendVA", "Extend value area until revisited"),
+                ("priorLevels", "Previous period high / low"), ("openLines", "Period open lines"), ("stats", "Volume and range under each"),
+            });
+        flags.Add(("labels", "Price labels"));
+        foreach (var (key, title) in flags)
+        {
+            var t = new ToggleSwitch { IsOn = (bool?)vp[key] == true, OnContent = "", OffContent = "", MinWidth = 0 };
+            t.Toggled += (_, _) => SendVp(key, t.IsOn);
+            card.Children.Add(LabeledRow(title, t));
+        }
+        card.Children.Add(SettingsCaption("Colors follow the chart theme."));
+    }
+
+    /// <summary>Net dollar volume's options (NetVolumeSettings): what to show, every venue added up (crypto), perpetuals,
+    /// the wash-trading filter and the venues, with what was counted and filtered.</summary>
+    private void NetVolumeRows(StackPanel card, JsonNode st, string id)
+    {
+        if (st["nv"] is not JsonObject nv) return;
+        var note = SettingsCaption("");
+        void ShowNote()
+        {
+            var r = Cmd(new { cmd = "netVolume", id });
+            var parts = new[] { (string?)r?["note"], (string?)r?["detail"] }.Where(x => !string.IsNullOrEmpty(x)).ToList();
+            note.Text = string.Join(" · ", parts);
+            note.Visibility = parts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        void Send(JsonObject v) { Cmd(new JsonObject { ["cmd"] = "updateStudy", ["id"] = id, ["nv"] = v }); Changed(); LoadExtras(); ShowNote(); }
+        static (string Name, string Title) Pair(JsonNode? n) =>
+            n is JsonArray a ? ((string?)a[0] ?? "", (string?)a[1] ?? "") : ((string?)n?["name"] ?? "", (string?)n?["title"] ?? "");
+        var modes = (st["nvModes"] as JsonArray ?? new JsonArray()).Select(Pair).Where(m => m.Name.Length > 0).ToList();
+        if (modes.Count > 0)
+        {
+            var box = new ComboBox { ItemsSource = modes.Select(m => m.Title).ToList(), Width = 150 };
+            box.SelectedIndex = Math.Max(0, modes.FindIndex(m => m.Name == (string?)nv["mode"]));
+            box.SelectionChanged += (_, _) => { if (box.SelectedIndex >= 0) Send(new JsonObject { ["mode"] = modes[box.SelectedIndex].Name }); };
+            card.Children.Add(LabeledRow("Show", box));
+        }
+        var venuesPanel = new StackPanel { Spacing = 4, Visibility = (bool?)nv["allVenues"] != false ? Visibility.Visible : Visibility.Collapsed };
+        var all = new ToggleSwitch { IsOn = (bool?)nv["allVenues"] != false, OnContent = "", OffContent = "", MinWidth = 0 };
+        all.Toggled += (_, _) => { venuesPanel.Visibility = all.IsOn ? Visibility.Visible : Visibility.Collapsed; Send(new JsonObject { ["allVenues"] = all.IsOn }); };
+        card.Children.Add(LabeledRow("Crypto: add up every venue", all));
+        var perps = new ToggleSwitch { IsOn = (bool?)nv["perps"] == true, OnContent = "", OffContent = "", MinWidth = 0 };
+        perps.Toggled += (_, _) => Send(new JsonObject { ["perps"] = perps.IsOn });
+        venuesPanel.Children.Add(LabeledRow("Include perpetuals", perps));
+        var outliers = new ToggleSwitch { IsOn = (bool?)nv["dropOutliers"] != false, OnContent = "", OffContent = "", MinWidth = 0 };
+        outliers.Toggled += (_, _) => Send(new JsonObject { ["dropOutliers"] = outliers.IsOn });
+        venuesPanel.Children.Add(LabeledRow("Filter wash trading (outlier venues)", outliers));
+        venuesPanel.Children.Add(SettingsCaption("Venues"));
+        var excluded = (nv["excluded"] as JsonArray ?? new JsonArray()).Select(x => (string?)x ?? "").ToHashSet();
+        foreach (var (venue, title) in new[] { ("COINBASE", "Coinbase"), ("KRAKEN", "Kraken"), ("BINANCE", "Binance"), ("OKX", "OKX"), ("HYPERLIQUID", "Hyperliquid") })
+        {
+            var t = new ToggleSwitch { IsOn = !excluded.Contains(venue), OnContent = "", OffContent = "", MinWidth = 0 };
+            t.Toggled += (_, _) =>
+            {
+                if (t.IsOn) excluded.Remove(venue); else excluded.Add(venue);
+                Send(new JsonObject { ["excluded"] = new JsonArray(excluded.Select(x => (JsonNode?)JsonValue.Create(x)).ToArray()) });
+            };
+            venuesPanel.Children.Add(LabeledRow(title, t));
+        }
+        card.Children.Add(venuesPanel);
+        card.Children.Add(note);
+        card.Children.Add(SettingsCaption("Dollar volume = volume × typical price. A venue's bar is filtered when its volume per unit of price range is far above the other venues' (3 robust standard deviations)."));
+        ShowNote();
+        // The venue sums may still be loading: the caption follows when they come.
+        Action refresh = ShowNote;
+        extrasLoaded += refresh;
+        note.Unloaded += (_, _) => extrasLoaded -= refresh;
     }
 
     private StackPanel AveragesPanel(Action rebuild)

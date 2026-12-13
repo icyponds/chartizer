@@ -117,6 +117,11 @@ impl StudyRecord {
             "levels": if k.overlay() { Value::Null } else { json!(st.levels.clone().unwrap_or(shipped.levels.clone())) },
             "showLevels": st.show_levels.unwrap_or(true),
             "levelFill": st.level_fill.unwrap_or(shipped.range.is_some()),
+            "period": if k == StudyKind::VpFixed { self.extra.get("period").cloned().unwrap_or(Value::Null) } else { Value::Null },
+            "periods": if k == StudyKind::VpFixed { json!(crate::volume_profile::PERIODS.iter().map(|i| json!({"name": i.name(), "title": i.long_name()})).collect::<Vec<_>>()) } else { Value::Null },
+            "vp": if matches!(k, StudyKind::VpFixed | StudyKind::VpVisible) { self.vp_options().to_json() } else { Value::Null },
+            "nv": if k == StudyKind::NetVolume { self.net_volume_options().to_json() } else { Value::Null },
+            "nvModes": if k == StudyKind::NetVolume { json!([["net", "Net (long − short)"], ["gross", "Gross"], ["holdings", "By holding"]]) } else { Value::Null },
         })
     }
 
@@ -182,12 +187,61 @@ impl StudyRecord {
         }
         self.study.style = Some(st);
         self.study.validate();
+        // Volume profiles: the fixed period ("" or null: automatic) and the drawing options; net dollar volume: its
+        // options. Kept in the Swift shape (Study.period, .vp, .nv); objects merge into what is saved.
+        if kind == StudyKind::VpFixed {
+            match v.get("period") {
+                Some(Value::String(p)) if crate::volume_profile::PERIODS.iter().any(|i| i.name() == p) => {
+                    self.extra.insert("period".into(), json!(p));
+                }
+                Some(Value::String(_)) | Some(Value::Null) => {
+                    self.extra.remove("period");
+                }
+                _ => {}
+            }
+        }
+        let merge = |extra: &mut Map<String, Value>, key: &str, patch: Option<&Value>| {
+            if let Some(o) = patch.and_then(Value::as_object) {
+                let mut cur = extra.get(key).and_then(Value::as_object).cloned().unwrap_or_default();
+                for (k, x) in o {
+                    cur.insert(k.clone(), x.clone());
+                }
+                extra.insert(key.into(), Value::Object(cur));
+            }
+        };
+        if matches!(kind, StudyKind::VpFixed | StudyKind::VpVisible) {
+            merge(&mut self.extra, "vp", v.get("vp"));
+        }
+        if kind == StudyKind::NetVolume {
+            merge(&mut self.extra, "nv", v.get("nv"));
+        }
     }
 
     pub fn reset(&mut self) {
         let kind = self.study.kind;
         self.study = Study::new(kind);
-        self.extra.remove("style");
+        for k in ["style", "period", "vp", "nv"] {
+            self.extra.remove(k);
+        }
+    }
+
+    /// Volume profile drawing options (Study.vpOptions).
+    pub fn vp_options(&self) -> crate::chart::VpOptions {
+        self.extra.get("vp").map(crate::chart::VpOptions::from_json).unwrap_or_default()
+    }
+
+    /// Net dollar volume options (Study.netVolumeOptions).
+    pub fn net_volume_options(&self) -> crate::net_volume::NetVolumeOptions {
+        self.extra.get("nv").map(crate::net_volume::NetVolumeOptions::from_json).unwrap_or_default()
+    }
+
+    /// A fixed profile's period on a chart of `chart` (Study.profilePeriod): the saved one, else the next timeframe up.
+    pub fn profile_period(&self, chart: crate::Interval) -> crate::Interval {
+        self.extra
+            .get("period")
+            .and_then(Value::as_str)
+            .and_then(crate::Interval::from_name)
+            .unwrap_or_else(|| crate::volume_profile::default_period(chart))
     }
 }
 

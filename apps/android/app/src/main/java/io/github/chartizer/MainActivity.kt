@@ -83,6 +83,14 @@ class ChartModel(dark: Boolean, val filesDir: File) {
     var interval by mutableStateOf("W")
     var studies by mutableStateOf(setOf<String>())
     var quotes by mutableStateOf(mapOf<String, Pair<Double, Double>>())
+    /** Live quotes (Stream.kt): each row's latest tick flash (up, when) and the flash look; names under the tickers. */
+    var flashes by mutableStateOf(mapOf<String, Pair<Boolean, Long>>())
+    var flashStyle by mutableStateOf(JSONObject())
+    var subtitles by mutableStateOf(mapOf<String, String>())
+    /** The scale switches as the core reports them (Session::command "scale"), refreshed with every redraw. */
+    var scale by mutableStateOf(JSONObject())
+    /** Demo data (generated bars): the extras of volume profiles and net volume come from the same source. */
+    var demoMode = false
     val intervals: List<String>
     val types: List<String>
     val studyList: List<Pair<String, String>>
@@ -152,7 +160,10 @@ class ChartModel(dark: Boolean, val filesDir: File) {
 
     fun refresh() {
         if (!lock.tryLock()) return
-        try { legend = Core.take(Core.lib.cz_chart_legend(handle)) ?: "" } finally { lock.unlock() }
+        try {
+            legend = Core.take(Core.lib.cz_chart_legend(handle)) ?: ""
+            Core.take(Core.lib.cz_chart_command(handle, """{"cmd":"scale"}"""))?.let { s -> if (s != scale.toString()) runCatching { JSONObject(s) }.getOrNull()?.let { scale = it } }
+        } finally { lock.unlock() }
         version++
     }
 
@@ -174,21 +185,39 @@ class ChartModel(dark: Boolean, val filesDir: File) {
         if (symbol != null || iv != null) followActive(demo, kotlinx.coroutines.MainScope())
     }
 
+    /** Fallback for rows the live stream (Stream.kt) has no quote for yet: fetched once, merged in. */
     suspend fun refreshQuotes() {
-        val syms = rows.filter { !it.section }.joinToString(",") { it.symbol }
+        val syms = rows.filter { !it.section && it.symbol !in quotes }.joinToString(",") { it.symbol }
+        if (syms.isEmpty()) return
         val json = withContext(Dispatchers.IO) { Core.take(Core.lib.cz_quotes(syms)) } ?: return
         val o = JSONObject(json)
-        quotes = o.keys().asSequence().associateWith { k -> o.getJSONArray(k).let { it.getDouble(0) to it.getDouble(1) } }
+        quotes = quotes + o.keys().asSequence().associateWith { k -> o.getJSONArray(k).let { it.getDouble(0) to it.getDouble(1) } }
     }
 
-    fun chooseStudies(s: Set<String>) {
+    /** `extras` false: the bars aren't loaded yet (cz_chart_load fetches the extras with them). */
+    fun chooseStudies(s: Set<String>, extras: Boolean = true) {
         edit { Core.lib.cz_chart_set_studies(it, s.joinToString(",")) }
         afterSettingsChange()
+        if (extras) loadExtrasLater()
     }
 
     fun toggleStudy(short: String, on: Boolean) {
         edit { Core.lib.cz_chart_toggle_study(it, short, if (on) 1 else 0) }
         afterSettingsChange()
+        if (on) loadExtrasLater()
+    }
+
+    /** What volume profiles and net dollar volume need beside the bars (finer bars, venue sums), fetched off the UI
+     *  thread when something is missing (after adding one or changing its options), then redrawn. */
+    fun loadExtrasLater() {
+        val needs = cmd("needsExtras")?.let { s -> runCatching { JSONObject(s).optBoolean("needs") }.getOrElse { s.trim() == "true" } } ?: return
+        if (!needs || loading) return
+        val demo = demoMode
+        val h = handle
+        kotlinx.coroutines.MainScope().launch {
+            withContext(Dispatchers.IO) { lock.withLock { Core.take(Core.lib.cz_chart_command(h, JSONObject().put("cmd", "loadExtras").put("demo", demo).toString())) } }
+            afterSettingsChange()
+        }
     }
 
     private val settingsFile = File(filesDir, "chart.json")
@@ -255,6 +284,10 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    // The live quotes poll fast while the app is in front, slowly behind (Stream.kt).
+    override fun onResume() { super.onResume(); appForeground.value = true }
+    override fun onPause() { super.onPause(); appForeground.value = false }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -263,11 +296,12 @@ fun App(model: ChartModel, extra: (String) -> String?) {
     val scope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(when (extra("tab")) { "watchlist" -> 0; "settings" -> 2; else -> 1 }) }
     val demo = extra("demo") != null
+    model.demoMode = demo
     LaunchedEffect(Unit) {
         // Debug hook: watchlist_ops, a JSON array of watchlist edits applied at start (CI screenshots).
         extra("watchlist_ops")?.let { ops -> val a = org.json.JSONArray(ops); for (i in 0 until a.length()) model.editList(a.getJSONObject(i)) }
         model.loadSettings(extra("settings"))
-        extra("studies")?.let { s -> model.chooseStudies(s.split(",").map { it.trim().uppercase() }.toSet()) }
+        extra("studies")?.let { s -> model.chooseStudies(s.split(",").map { it.trim().uppercase() }.toSet(), extras = false) }
         extra("hover")?.split(",")?.mapNotNull { it.trim().toDoubleOrNull() }?.takeIf { it.size == 2 }?.let {
             Core.lib.cz_chart_hover(model.handle, it[0], it[1])
         }
@@ -278,10 +312,15 @@ fun App(model: ChartModel, extra: (String) -> String?) {
         if (extra("draw_demo") != null) { kotlinx.coroutines.delay(600); model.cmd("demoDrawings"); model.afterSettingsChange() }
         if (model.error != null && extra("demo_fallback") != null) model.load(null, null, true)
         model.restoreGrid(extra("grid"), demo, this, extra("grid_sizes"))
+        // Debug hook: scale=invert,log,percent,noauto,stretch (the price axis dragged 120 points), after the load.
+        extra("scale")?.let { model.applyScaleHook(it, demo, this) }
     }
+    // Live quotes and tick flashes (Stream.kt); the one-shot fetch fills in rows the stream hasn't quoted yet.
+    // Debug hook: flash=SYMBOL keeps that watchlist row's flash lit.
+    StreamEffect(model, demo, extra("flash"))
     LaunchedEffect(Unit) {
         if (demo) return@LaunchedEffect
-        while (true) { model.refreshQuotes(); delay(30_000) }
+        while (true) { delay(15_000); model.refreshQuotes(); delay(45_000) }
     }
     // Settings sync through a picked folder (Sync.kt). Debug hook: sync_demo=1.
     SyncEffect(model, extra("sync_demo") != null)
@@ -315,8 +354,8 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     var studySheet by remember { mutableStateOf(false) }
     var drawing by remember { mutableStateOf(drawDemo) }
     var settingsPage by remember { mutableIntStateOf(when (popup) { "studies" -> 0; "averages" -> 1; else -> -1 }) }
-    var log by remember { mutableStateOf(false) }
-    var pct by remember { mutableStateOf(false) }
+    // Debug hook: popup=timeframes opens the timeframe picker.
+    var tfPicker by remember { mutableStateOf(popup == "timeframes") }
     var compareDialog by remember { mutableStateOf(popup == "compare") }
     var eventCard by remember { mutableStateOf<JSONObject?>(null) }
     // Debug hooks: demo (or the events extra) generated events; events=card the latest earnings card.
@@ -338,7 +377,6 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     var portfolios by remember { mutableStateOf(popup == "portfolios") }
     var options by remember { mutableStateOf(popup?.startsWith("options") == true) }
     val accent = MaterialTheme.colorScheme.primary
-    LaunchedEffect(model.compares) { pct = model.compares.optBoolean("percent", pct) }
     val density = LocalDensity.current.density
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
@@ -383,12 +421,12 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                 }
             },
         )
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            model.intervals.forEach { iv ->
-                FilterChip(selected = model.interval == iv, onClick = { scope.launch { model.load(null, iv, demo) } }, label = { Text(iv) })
-            }
-            FilterChip(selected = log, onClick = { log = !log; model.edit { Core.lib.cz_chart_set_scale(it, if (log) 1 else 0, if (pct) 1 else 0) } }, label = { Text("log") })
-            FilterChip(selected = pct, onClick = { pct = !pct; model.edit { Core.lib.cz_chart_set_scale(it, if (log) 1 else 0, if (pct) 1 else 0) } }, label = { Text("%") })
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            // The starred timeframes, then the picker with every timeframe (Timeframes.kt).
+            TimeframeChips(model, onPick = { iv -> scope.launch { model.load(null, iv, demo) } }, onMore = { tfPicker = true })
+            VerticalDivider(Modifier.height(24.dp).padding(horizontal = 2.dp))
+            // % log invert ETH auto (ScaleControls).
+            ScaleChips(model, demo)
         }
         Text(model.legend, style = MaterialTheme.typography.bodySmall, maxLines = 1,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
@@ -403,7 +441,15 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                         .pointerInput(Unit) { chartGestures(model, demo) }
                         .pointerInput(Unit) {
                             detectTapGestures(
-                                onDoubleTap = { p -> if (model.dividerEven(p.x / density, p.y / density)) return@detectTapGestures; if (model.drawState.isNull("tool") || !model.drawState.has("tool")) model.edit { Core.lib.cz_chart_reset_view(it) } },
+                                onDoubleTap = { p ->
+                                    if (model.dividerEven(p.x / density, p.y / density)) return@detectTapGestures
+                                    // On the price axis: back to auto-fit.
+                                    val (_, ax, ay) = model.cellAt(p.x / density, p.y / density)
+                                    if (model.cmd("scaleDragBegin", "x" to ax, "y" to ay)?.let { JSONObject(it).optBoolean("axis") } == true) {
+                                        model.cmd("scaleDragEnd"); model.cmd("resetScale"); model.afterSettingsChange()
+                                        return@detectTapGestures
+                                    }
+                                    if (model.drawState.isNull("tool") || !model.drawState.has("tool")) model.edit { Core.lib.cz_chart_reset_view(it) } },
                                 onTap = { p ->
                                     val (_, lx, ly) = model.cellAt(p.x / density, p.y / density)
                                     if (!model.drawState.has("tool") || model.drawState.isNull("tool")) {
@@ -470,6 +516,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
         }
     }
     if (settingsPage >= 0) ChartSettingsSheet(model, settingsPage) { settingsPage = -1 }
+    if (tfPicker) TimeframeSheet(model, onPick = { iv -> tfPicker = false; scope.launch { model.load(null, iv, demo) } }) { tfPicker = false }
     if (gridSheet) GridSheet(model, demo) { gridSheet = false }
     // Debug hook: popup=financials, financials-overview | -estimates | -dividends | -statements, financials-annual.
     // Debug hook: popup=options, or options:<preset name>.

@@ -101,7 +101,7 @@ fn read(name: &str) -> Option<String> {
 }
 
 /// Reads synced files back in after a pass brought changes from another device (Store.reloadSynced).
-fn reload(state: &Shared, ui: &Rc<Ui>, names: &[String]) {
+pub(crate) fn reload(state: &Shared, ui: &Rc<Ui>, names: &[String]) {
     if names.is_empty() {
         return;
     }
@@ -127,6 +127,7 @@ fn reload(state: &Shared, ui: &Rc<Ui>, names: &[String]) {
         if let Some(v) = read("prefs.json").and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
             crate::prefs::apply_all(state, &v);
             crate::prefs::apply_appearance(state);
+            crate::prefs::refresh_dependents(state, ui);
         }
     }
     if has("chart.json") {

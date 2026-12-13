@@ -218,8 +218,7 @@ public sealed partial class MainWindow
     private void SyncHeader()
     {
         syncingHeader = true;
-        var iv = Native.Interval(chart);
-        if (IntervalBox.Items.Contains(iv)) IntervalBox.SelectedItem = iv;
+        BuildIntervalChips();
         var type = (string?)CommandOn(chart, new { cmd = "layout" })?["chartStyle"]?["type"];
         var ti = TypeBox.Items.IndexOf(type);
         if (ti >= 0) TypeBox.SelectedIndex = ti;
@@ -487,6 +486,7 @@ public sealed partial class MainWindow
         SaveChartSettings();
         var missing = Cmd(new { cmd = "compares" })?["missing"]?.AsArray().Count ?? 0;
         if (before != (Native.Symbol(chart), Native.Interval(chart)) || missing > 0) Load(null, null);
+        else LoadExtras();
         SyncHeader();
     }
 }

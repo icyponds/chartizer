@@ -24,6 +24,8 @@ pub fn save(state: &Shared) {
 fn cmd(state: &Shared, ui: &Rc<Ui>, v: Value) -> Value {
     let out = state.borrow_mut().s.command(&v);
     save(state);
+    // A profile's period or net volume's venues may need data the chart doesn't have yet.
+    crate::extras::load_active(state, ui);
     ui.area.queue_draw();
     out
 }
@@ -123,6 +125,8 @@ fn fill_studies_into(state: &Shared, ui: &Rc<Ui>, page: &adw::PreferencesPage, g
                 g.add(&row);
             }
             style_rows(state, ui, &id, &st, &g);
+            profile_rows(state, ui, &id, &st, &g);
+            net_volume_rows(state, ui, &id, &st, &g);
             {
                 let (state, ui, id, page2, groups2) = (state.clone(), ui.clone(), id.clone(), page.clone(), groups.clone());
                 reset.connect_clicked(move |_| {
@@ -244,6 +248,159 @@ fn style_rows(state: &Shared, ui: &Rc<Ui>, id: &str, st: &Value, g: &adw::Prefer
         fill.connect_active_notify(move |r| send(json!({"levelFill": r.is_active()})));
         g.add(&fill);
     }
+}
+
+/// Volume profiles: the fixed period (or automatic) and the drawing options (VPOptions).
+fn profile_rows(state: &Shared, ui: &Rc<Ui>, id: &str, st: &Value, g: &adw::PreferencesGroup) {
+    let send = {
+        let (state, ui, id) = (state.clone(), ui.clone(), id.to_string());
+        Rc::new(move |mut v: Value| {
+            v["cmd"] = json!("updateStudy");
+            v["id"] = json!(id);
+            cmd(&state, &ui, v);
+        })
+    };
+    if let Some(periods) = st["periods"].as_array() {
+        let mut names = vec![String::new()];
+        let mut titles = vec!["Automatic".to_string()];
+        for p in periods {
+            names.push(p["name"].as_str().unwrap_or("").to_string());
+            titles.push(p["title"].as_str().unwrap_or("").to_string());
+        }
+        let cur = st["period"].as_str().and_then(|c| names.iter().position(|n| n == c)).map(|i| titles[i].clone());
+        let send = send.clone();
+        g.add(&combo("Period", titles.clone(), Some(cur.as_deref().unwrap_or("Automatic")), move |t| {
+            let k = titles.iter().position(|x| x == t).unwrap_or(0);
+            send(json!({"period": names[k]}));
+        }));
+    }
+    let vp = &st["vp"];
+    if !vp.is_object() {
+        return;
+    }
+    let styles = vec!["Filled".to_string(), "Outline".to_string(), "Filled and outline".to_string()];
+    let ids = ["filled", "outline", "both"];
+    let cur_style = vp["style"].as_str().unwrap_or(if vp["outline"] == true { "both" } else { "filled" });
+    let cur = ids.iter().position(|s| *s == cur_style).map(|i| styles[i].clone());
+    {
+        let (send, styles2) = (send.clone(), styles.clone());
+        g.add(&combo("Style", styles, cur.as_deref(), move |t| {
+            let k = styles2.iter().position(|x| x == t).unwrap_or(0);
+            send(json!({"vp": {"style": ids[k]}}));
+        }));
+    }
+    let width = adw::SpinRow::builder().title("Outline width").digits(1).adjustment(&gtk::Adjustment::new(vp["outlineWidth"].as_f64().unwrap_or(1.0), 0.5, 4.0, 0.5, 1.0, 0.0)).build();
+    {
+        let send = send.clone();
+        width.connect_value_notify(move |r| send(json!({"vp": {"outlineWidth": r.value()}})));
+    }
+    g.add(&width);
+    let fixed = st["periods"].is_array();
+    let mut switches = vec![
+        ("left", "Bars on the left"),
+        ("split", "Split up and down volume"),
+        ("poc", "Point of control"),
+        ("valueArea", "Value area"),
+        ("extendPOC", "Extend point of control"),
+        ("labels", "Labels"),
+    ];
+    if fixed {
+        switches.extend([("extendVA", "Extend value area"), ("priorLevels", "Previous period high and low"), ("openLines", "Period open lines"), ("stats", "Stats")]);
+    }
+    for (key, title) in switches {
+        let row = adw::SwitchRow::builder().title(title).active(vp[key].as_bool().unwrap_or(false)).build();
+        let send = send.clone();
+        row.connect_active_notify(move |r| send(json!({"vp": {key: r.is_active()}})));
+        g.add(&row);
+    }
+}
+
+/// Net dollar volume: the mode, which venues count, the outlier filter, and the venues' note as the group's caption.
+fn net_volume_rows(state: &Shared, ui: &Rc<Ui>, id: &str, st: &Value, g: &adw::PreferencesGroup) {
+    let nv = &st["nv"];
+    if !nv.is_object() {
+        return;
+    }
+    let send = {
+        let (state, ui, id) = (state.clone(), ui.clone(), id.to_string());
+        Rc::new(move |mut v: Value| {
+            v["cmd"] = json!("updateStudy");
+            v["id"] = json!(id);
+            cmd(&state, &ui, v);
+        })
+    };
+    let modes: Vec<(String, String)> = st["nvModes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| match m {
+            Value::Array(a) => (a.first().and_then(Value::as_str).unwrap_or("").to_string(), a.get(1).and_then(Value::as_str).unwrap_or("").to_string()),
+            _ => (m["name"].as_str().unwrap_or("").to_string(), m["title"].as_str().unwrap_or("").to_string()),
+        })
+        .collect();
+    if !modes.is_empty() {
+        let titles: Vec<String> = modes.iter().map(|m| m.1.clone()).collect();
+        let cur = modes.iter().find(|m| Some(m.0.as_str()) == nv["mode"].as_str()).map(|m| m.1.clone());
+        let send = send.clone();
+        g.add(&combo("Mode", titles, cur.as_deref(), move |t| {
+            if let Some(m) = modes.iter().find(|m| m.1 == t) {
+                send(json!({"nv": {"mode": m.0}}));
+            }
+        }));
+    }
+    for (key, title, subtitle) in [
+        ("allVenues", "All venues", "Sum the coin's volume across exchanges"),
+        ("perps", "Include perpetual futures", ""),
+        ("dropOutliers", "Drop outliers", "Leave out a venue's bar far above the others (wash trading)"),
+    ] {
+        let row = adw::SwitchRow::builder().title(title).subtitle(subtitle).active(nv[key].as_bool().unwrap_or(false)).build();
+        let send = send.clone();
+        row.connect_active_notify(move |r| send(json!({"nv": {key: r.is_active()}})));
+        g.add(&row);
+    }
+    let data = state.borrow_mut().s.command(&json!({"cmd":"netVolume","id":id}));
+    let note = data["note"].as_str().map(String::from).unwrap_or_else(|| if data["loaded"] == true { String::new() } else { "Loading venue data…".into() });
+    if !note.is_empty() {
+        g.set_description(Some(&note));
+    }
+    // Each venue counted or left out by hand, with a switch to leave it out (or back in).
+    let excluded: Vec<String> = strings(&nv["excluded"]);
+    let mut venues: Vec<String> = vec![];
+    for r in data["venues"].as_array().into_iter().flatten() {
+        for v in r["counted"].as_array().into_iter().flatten().chain(r["leftOut"].as_array().into_iter().flatten()) {
+            if let Some(v) = v.as_str() {
+                if !venues.iter().any(|x| x == v) {
+                    venues.push(v.to_string());
+                }
+            }
+        }
+    }
+    for v in &excluded {
+        if !venues.contains(v) {
+            venues.push(v.clone());
+        }
+    }
+    if venues.is_empty() {
+        return;
+    }
+    let row = adw::ExpanderRow::builder().title("Venues").subtitle(format!("{} counted", venues.iter().filter(|v| !excluded.contains(v)).count())).build();
+    let excluded = Rc::new(std::cell::RefCell::new(excluded));
+    for v in venues {
+        let sw = adw::SwitchRow::builder().title(&v).active(!excluded.borrow().contains(&v)).build();
+        let (send, excluded) = (send.clone(), excluded.clone());
+        sw.connect_active_notify(move |r| {
+            {
+                let mut e = excluded.borrow_mut();
+                e.retain(|x| x != &v);
+                if !r.is_active() {
+                    e.push(v.clone());
+                }
+            }
+            send(json!({"nv": {"excluded": *excluded.borrow()}}));
+        });
+        row.add_row(&sw);
+    }
+    g.add(&row);
 }
 
 fn fill_averages(state: &Shared, ui: &Rc<Ui>, page: &adw::PreferencesPage) {

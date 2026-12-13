@@ -9,7 +9,11 @@
 //! in place: `"chart"` (save chart.json, redraw, refresh the header), `"prefs"` (save prefs.json, apply the appearance,
 //! give every chart the same prefs), `"reload"` (fetch bars: the symbol or timeframe changed, or compares are
 //! missing), `"watchlists"` / `"layouts"` / `"portfolios"` (the new files' text), `"applyLayout"` (a layout the shell
-//! applies through its own path, grid included).
+//! applies through its own path, grid included), `"extras"` (load what volume profiles / net dollar volume need:
+//! `chartizer_ffi::load_extras` or the `loadExtras` chart command), `"themes"` (themes.json's new text), `"sync"`
+//! (`{"enabled"}` after set_sync_enabled, `{"reload":[files]}` after sync_now: re-read them), `"grid"` (`{"preset"}`,
+//! `{"select": index}` or `{"sync"}`, applied through the shell's grid). `state` may also carry `"localDir"` (the
+//! settings folder, for the sync tools) and `"grid": {"preset","sync"}` (the window's grid, for the grid tools).
 //!
 //! Kinds: `session` commands need the live chart and run on the UI thread; `data` commands only read the network (or
 //! demo data) and the shells run them off the UI thread without a chart; `shell` commands (screenshot, open_panel) are
@@ -108,6 +112,95 @@ fn cmd(name: &'static str, kind: Kind, mutates: bool, summary: &str, params: Vec
 
 const PANELS: [&str; 5] = ["financials", "futures_curve", "options", "portfolios", "settings"];
 
+/// Volume profile options an agent can set (Control.swift profileParams).
+fn profile_params() -> Vec<Param> {
+    vec![
+        opt("period", "string", "Volume Profile (Fixed Period): one profile per this timeframe (15m, 30m, 1h, 4h, D, W, M, 3M, 6M, 12M) or 'auto' (next timeframe up from the chart's)"),
+        opt("placement", "string", "Volume profiles: rows grow from the left or right edge").choices(["left", "right"]),
+        opt("split_up_down", "boolean", "Volume profiles: up and down volume in two colors"),
+        opt("poc", "boolean", "Volume profiles: point of control line"),
+        opt("value_area_lines", "boolean", "Volume profiles: VAH / VAL lines"),
+        opt("extend_poc", "boolean", "Fixed period profiles: extend each POC until price returns to it"),
+        opt("style", "string", "Volume profiles: filled rows, outline only (no fill), or outline and fill").choices(["filled", "outline", "both"]),
+        opt("outline_width", "number", "Volume profiles: outline width in points (0.5–4)"),
+        opt("labels", "boolean", "Volume profiles: price labels"),
+        opt("extend_value_area", "boolean", "Fixed period profiles: extend VAH / VAL until price returns to them"),
+        opt("prior_levels", "boolean", "Fixed period profiles: previous period's high and low across each period, labelled on the price axis (pDH / pDL, pWH…)"),
+        opt("open_lines", "boolean", "Fixed period profiles: a dotted line where each period opens"),
+        opt("stats", "boolean", "Fixed period profiles: volume and high–low range under each profile"),
+    ]
+}
+
+/// Net dollar volume options (PortfolioCommands.netVolumeParams).
+fn nv_params() -> Vec<Param> {
+    vec![
+        opt("mode", "string", "Net Dollar Volume: net (long − short), gross, or one line per holding").choices(["net", "gross", "holdings"]),
+        opt("all_venues", "boolean", "Net Dollar Volume, crypto: add up every venue (Coinbase, Kraken, Binance, OKX)"),
+        opt("perps", "boolean", "Net Dollar Volume, crypto: include perpetuals"),
+        opt("filter_outliers", "boolean", "Net Dollar Volume, crypto: drop a venue's bar whose volume per unit of range is an outlier vs the other venues (wash trading)"),
+        opt("exclude_venues", "array", "Net Dollar Volume, crypto: venues to leave out").items("string"),
+    ]
+}
+
+fn color_keys_doc() -> String {
+    let keys: Vec<&str> = theme::COLOR_KEYS.iter().map(|k| k.0).collect();
+    format!("Color keys: {}, ma1…ma8, series1…series15; values are hex (#RRGGBB or #RRGGBBAA).", keys.join(", "))
+}
+
+/// The `vp` / `period` / `nv` part of an indicator update from an agent's parameters (None when it set none).
+fn profile_nv_update(kind: StudyKind, a: &Args) -> Value {
+    let mut upd = json!({});
+    if matches!(kind, StudyKind::VpFixed | StudyKind::VpVisible) {
+        let mut vp = Map::new();
+        if let Some(p) = a.str("placement") {
+            vp.insert("left".into(), json!(p == "left"));
+        }
+        for (k, key) in [("split_up_down", "split"), ("poc", "poc"), ("value_area_lines", "valueArea"), ("extend_poc", "extendPOC"), ("labels", "labels"), ("extend_value_area", "extendVA"), ("prior_levels", "priorLevels"), ("open_lines", "openLines"), ("stats", "stats")] {
+            if let Some(b) = a.bool(k) {
+                vp.insert(key.into(), json!(b));
+            }
+        }
+        if let Some(st) = a.str("style").filter(|s| ["filled", "outline", "both"].contains(&s.as_str())) {
+            vp.insert("outline".into(), json!(st != "filled"));
+            vp.insert("style".into(), json!(st));
+        }
+        if let Some(w) = a.f64("outline_width") {
+            vp.insert("outlineWidth".into(), json!(w.clamp(0.5, 4.0)));
+        }
+        if !vp.is_empty() {
+            upd["vp"] = Value::Object(vp);
+        }
+        if kind == StudyKind::VpFixed {
+            if let Some(p) = a.str("period") {
+                upd["period"] = if p == "auto" { Value::Null } else { json!(parse_interval(&p).map(|i| i.name()).unwrap_or("")) };
+            }
+        }
+    }
+    if kind == StudyKind::NetVolume {
+        let nv = nv_options_patch(a);
+        if !nv.is_empty() {
+            upd["nv"] = Value::Object(nv);
+        }
+    }
+    upd
+}
+
+fn nv_options_patch(a: &Args) -> Map<String, Value> {
+    let mut nv = Map::new();
+    if let Some(m) = a.str("mode").filter(|m| ["net", "gross", "holdings"].contains(&m.as_str())) {
+        nv.insert("mode".into(), json!(m));
+    }
+    for (k, key) in [("all_venues", "allVenues"), ("perps", "perps"), ("filter_outliers", "dropOutliers")] {
+        if let Some(b) = a.bool(k) {
+            nv.insert(key.into(), json!(b));
+        }
+    }
+    if let Some(x) = a.0["exclude_venues"].as_array() {
+        nv.insert("excluded".into(), json!(x.iter().filter_map(|v| v.as_str().map(str::to_uppercase)).collect::<Vec<_>>()));
+    }
+    nv
+}
+
 /// Every command the desktop ports serve.
 pub fn registry() -> Vec<Command> {
     use Kind::*;
@@ -150,7 +243,12 @@ pub fn registry() -> Vec<Command> {
         cmd("set_chart_style", Session, true, "Candle/line colors and sizes. Pass only the fields to change; 'reset': true restores defaults.", vec![opt("style", "object", "Fields of chart_style from get_state, e.g. {\"upBody\":\"#26A69A\",\"thickness\":0.6}"), opt("reset", "boolean", "Back to the default style (keeps the chart type)")]),
         cmd("set_toggles", Session, true, "Scale and session switches; pass only those to change.", vec![opt("log", "boolean", "Log scale"), opt("percent", "boolean", "Percent scale"), opt("invert", "boolean", "Inverted scale"), opt("auto", "boolean", "Auto-fit the price scale"), opt("eth", "boolean", "Show extended hours (US stocks)")]),
         // Indicators
-        cmd("add_indicator", Session, true, "Add an indicator from the library (see list_indicator_types). Returns it with its id.", vec![req("name", "string", "e.g. 'RSI', 'Bollinger Bands', 'VWAP', 'MACD'"), opt("params", "object", "Parameter values by name, e.g. {\"Length\": 7}"), opt("color", "string", "Hex color")]),
+        cmd("add_indicator", Session, true, "Add an indicator from the library (see list_indicator_types). Returns it with its id.", {
+            let mut p = vec![req("name", "string", "e.g. 'RSI', 'Bollinger Bands', 'VWAP', 'MACD', 'Volume Profile (Visible Range)', 'Net Dollar Volume'"), opt("params", "object", "Parameter values by name, e.g. {\"Length\": 7}"), opt("color", "string", "Hex color")];
+            p.extend(profile_params());
+            p.extend(nv_params());
+            p
+        }),
         cmd("update_indicator", Session, true, "Change an indicator's parameters, color, style or visibility.", vec![
             req("id", "string", "Indicator id (or its name)"),
             opt("params", "object", "Parameter values by name"),
@@ -165,7 +263,11 @@ pub fn registry() -> Vec<Command> {
             opt("levels", "array", "Guide levels, e.g. [20, 50, 80]").items("number"),
             opt("show_levels", "boolean", "Show the guide levels"),
             opt("level_fill", "boolean", "Shade between the outer levels"),
-        ]),
+        ]
+        .into_iter()
+        .chain(profile_params())
+        .chain(nv_params())
+        .collect()),
         cmd("remove_indicator", Session, true, "Remove an indicator (by id or name). 'all': true removes every indicator.", vec![opt("id", "string", "Indicator id or name"), opt("all", "boolean", "Remove all")]),
         cmd("set_moving_averages", Session, true, &format!("Replace the moving averages: list of {{kind: {}, length, color, source (close, open, high, low, hl2, hlc3, ohlc4), offset, width, dashed}}. Empty list removes all. 'reset': true restores the shipped set.", ma_kinds.join("|")), vec![opt("averages", "array", "The moving averages").items("object"), opt("reset", "boolean", "Back to the shipped set")]),
         cmd("add_compare", Session, true, "Overlay another symbol for comparison (switches to % scale).", vec![req("symbol", "string", "Symbol or formula")]),
@@ -182,7 +284,7 @@ pub fn registry() -> Vec<Command> {
         cmd("get_appearance", Session, false, "Light / dark mode and the themes used in each.", vec![]),
         cmd("set_appearance", Session, true, "Set light / dark: mode system, light or dark; and the theme used in light mode and in dark mode.", vec![opt("mode", "string", "Appearance").choices(["system", "light", "dark"]), opt("light_theme", "string", "Theme id for light mode"), opt("dark_theme", "string", "Theme id for dark mode")]),
         cmd("set_theme", Session, true, "Use a theme: a family id sets both variants, a theme id the variant of its kind (light or dark).", vec![req("theme", "string", "Theme or family id (see list_themes)")]),
-        cmd("set_preferences", Session, true, "Change settings: right_margin (bars, 0-50), extended_hours, show_local_time, ext_hours_color (hex or empty), ext_hours_opacity (0-100), flash_ticks.", vec![opt("right_margin", "integer", "Empty bars after the last one"), opt("extended_hours", "boolean", "Pre- and post-market bars"), opt("show_local_time", "boolean", "Also show this computer's time"), opt("ext_hours_color", "string", "Extended hours shading color"), opt("ext_hours_opacity", "number", "Extended hours shading opacity"), opt("flash_ticks", "boolean", "Flash price changes")]),
+        cmd("set_preferences", Session, true, "Change settings: right_margin (bars, 0-50), extended_hours, show_local_time, ext_hours_color (hex or empty), ext_hours_opacity (0-100), flash_ticks, favorite_timeframes (starred, shown as chips), show_futures_names.", vec![opt("right_margin", "integer", "Empty bars after the last one"), opt("extended_hours", "boolean", "Pre- and post-market bars"), opt("show_local_time", "boolean", "Also show this computer's time"), opt("ext_hours_color", "string", "Extended hours shading color"), opt("ext_hours_opacity", "number", "Extended hours shading opacity"), opt("flash_ticks", "boolean", "Flash watchlist prices green or red on each tick"), opt("favorite_timeframes", "array", "Starred timeframes, shown beside the picker").items("string"), opt("show_futures_names", "boolean", "Name line under futures symbols in the watchlist (\"Corn · Dec 2026\")")]),
         cmd("reset_to_defaults", Session, true, "Settings back to the shipped defaults (appearance, themes, time zone, margins, extended hours).", vec![]),
         // Layouts
         cmd("list_layouts", Session, false, "Saved layouts and the current one.", vec![]),
@@ -240,6 +342,34 @@ pub fn registry() -> Vec<Command> {
             opt("days_forward", "number", "Value the 'now' curve this many days ahead"),
             opt("iv_change", "number", "Relative IV change, e.g. -0.2"),
         ]),
+        // Scale, visibility, timeframes, names
+        cmd("get_price_scale", Session, false, "The price axis: auto-fit on or off, and with it off the stretch (range height relative to the auto-fitted range: 2 = twice the span, flatter candles; 0.5 = taller) and shift (middle moved by that fraction of the fitted span).", vec![]),
+        cmd("set_price_scale", Session, true, "Stretch or squeeze the price axis, as dragging it does. auto: true fits prices again (like double-clicking the axis). stretch (0.05-20; >1 squeezes candles, <1 stretches them) and shift turn auto off.", vec![opt("auto", "boolean", "Fit prices automatically"), opt("stretch", "number", "Range height / fitted height"), opt("shift", "number", "Middle shift, fraction of the fitted height (up is positive)")]),
+        cmd("set_visibility", Session, true, "Show or hide a series: 'volume', 'ma' (all moving averages), 'ma:<id>', 'st:<indicator id>', 'cmp:<symbol>'.", vec![req("key", "string", "Series key"), req("visible", "boolean", "Show (true) or hide (false)")]),
+        cmd("get_timeframes", Session, false, "Timeframes in the picker by group, with the starred ones (shown as chips beside it) and the current one.", vec![]),
+        cmd("describe_symbol", Data, false, "What a symbol is: name, exchange, kind and, for futures, the contract month (ZC1! front month, ZC2! 2nd month, ZCZ6 Dec 2026).", vec![req("symbol", "string", "Symbol")]),
+        // Volume profiles, net dollar volume
+        cmd("get_volume_profile", Session, false, "Rows, POC, value area high / low of a volume profile indicator on the chart. Fixed period: the latest profiles; visible range: the bars in view.", vec![req("id", "string", "Volume profile indicator id or name"), opt("count", "integer", "Fixed period: how many of the latest profiles (default 1)"), opt("rows", "boolean", "Include every row's up / down volume (default true)")]),
+        cmd("get_net_volume", Data, false, "Net Dollar Volume of a symbol or portfolio per bar: dollar volume (volume × typical price), for a portfolio signed by side (long − short) and gross; crypto summed across venues with the wash-trade outlier filter, reporting which venues were counted or filtered.", {
+            let mut p = vec![sym(), opt("timeframe", "string", "Defaults to the chart's"), opt("count", "integer", "Latest bars (default 30)")];
+            p.extend(nv_params());
+            p
+        }),
+        // Custom themes
+        cmd("get_theme", Session, false, &format!("A custom theme's colors (light and dark). {}", color_keys_doc()), vec![req("theme", "string", "Custom theme id or name")]),
+        cmd("create_theme", Session, true, &format!("Make a custom theme (light and dark variants) from a built-in or custom family, optionally with colors set, and pick it. {}", color_keys_doc()), vec![opt("name", "string", "Name (default: My theme)"), opt("from", "string", "Family to start from (default: the current one)"), opt("light", "object", "Colors for the light variant, {key: hex}"), opt("dark", "object", "Colors for the dark variant, {key: hex}")]),
+        cmd("update_theme", Session, true, &format!("Change a custom theme: rename it, set colors in either variant, monospaced labels. Charts using it update at once. {}", color_keys_doc()), vec![req("theme", "string", "Custom theme id or name"), opt("name", "string", "New name"), opt("light", "object", "Colors for the light variant, {key: hex}"), opt("dark", "object", "Colors for the dark variant, {key: hex}"), opt("monospaced", "boolean", "Monospaced numbers and labels")]),
+        cmd("delete_theme", Session, true, "Delete a custom theme; charts using it go back to Paper.", vec![req("theme", "string", "Custom theme id or name")]),
+        cmd("export_theme", Session, false, "A custom theme as JSON text, the same as the editor's Export… file (import_theme reads it back).", vec![req("theme", "string", "Custom theme id or name")]),
+        cmd("import_theme", Session, true, "Add a theme from exported JSON ({name, light: {key: hex}, dark: {key: hex}}); missing colors come from Paper. Picks it.", vec![req("json", "string", "The theme's JSON text")]),
+        // Sync through a folder
+        cmd("sync_status", Session, false, "Folder sync: on or off, the folder, last sync, what changed last, errors, and the files that sync.", vec![]),
+        cmd("sync_now", Session, true, "Sync with the folder now (when sync is on). Returns what moved.", vec![]),
+        cmd("set_sync_enabled", Session, true, "Turn sync of watchlists, layouts, strategies and settings through the picked folder on or off (default off). The first sync merges this device's files with the folder's; nothing is dropped.", vec![req("enabled", "boolean", "On or off")]),
+        // Chart grid
+        cmd("set_grid", Session, true, "How many charts the window shows. Either rows and columns (up to 32 charts), or 'groups': charts per row, e.g. [1,2] = one on top, two below; with 'columns': true the groups are columns, e.g. [1,2] = one big left, two stacked right.", vec![opt("rows", "integer", "Rows"), opt("cols", "integer", "Columns"), opt("groups", "array", "Charts per row (or column)").items("integer"), opt("columns", "boolean", "Groups are columns")]),
+        cmd("select_chart", Session, true, "Make a chart of the grid the active one (the one other tools change). Charts are numbered left to right, top to bottom, from 1.", vec![req("chart", "integer", "Chart number")]),
+        cmd("set_chart_sync", Session, true, "What the charts of the window share: symbol, timeframe, crosshair, time range.", vec![opt("symbol", "boolean", "Same symbol"), opt("timeframe", "boolean", "Same timeframe"), opt("crosshair", "boolean", "Crosshair"), opt("time", "boolean", "Scroll and zoom together")]),
         cmd("undo", Session, false, "Undo the last change made by an AI agent.", vec![]),
     ];
     c.sort_by_key(|x| x.name);
@@ -294,10 +424,18 @@ pub fn snapshot(s: &Session) -> Value {
         "options": {"log": o.log, "percent": o.percent, "inverted": o.inverted, "auto": o.auto_scale},
         "prefs": s.prefs.to_json(),
         "view": {"count": s.chart.visible_count, "offset": s.chart.right_offset},
+        "range": s.chart.manual_range.map(|r| json!([r.0, r.1])),
+        // Custom themes (themes.json), so theme edits undo too.
+        "themes": if theme::custom_loaded() { json!(theme::custom().to_json()) } else { Value::Null },
     })
 }
 
 pub fn restore(s: &mut Session, v: &Value) {
+    if let Some(t) = v["themes"].as_str() {
+        if theme::custom().to_json() != t {
+            theme::set_custom(theme::CustomThemes::parse(t));
+        }
+    }
     if let Some(sym) = v["symbol"].as_str() {
         s.symbol = sym.to_string();
     }
@@ -320,6 +458,7 @@ pub fn restore(s: &mut Session, v: &Value) {
         s.chart.visible_count = c;
         s.chart.right_offset = off;
     }
+    s.chart.manual_range = v["range"].as_array().and_then(|r| Some((r.first()?.as_f64()?, r.get(1)?.as_f64()?)));
     if v["settings"].is_object() {
         s.apply_settings(&v["settings"]);
     } else {
@@ -369,6 +508,10 @@ impl<'a> Ctx<'a> {
     }
     fn reload(&mut self) {
         self.changes.insert("reload".into(), json!(true));
+    }
+    /// The chart's studies need data beside the bars (volume profiles, net dollar volume): the shell loads it.
+    fn extras(&mut self) {
+        self.changes.insert("extras".into(), json!(true));
     }
     fn symbol(&self, a: &Args) -> String {
         a.str("symbol")
@@ -561,9 +704,14 @@ fn undo(ctx: &mut Ctx) -> Value {
     };
     let s = ctx.s.as_deref_mut().expect("session checked");
     let (sym, iv) = (s.symbol.clone(), s.interval);
+    let themes_before = theme::custom().to_json();
     restore(s, &snap.chart);
+    let themes_after = theme::custom().to_json();
     let reload = s.symbol != sym || s.interval != iv || !s.missing_compares().is_empty();
     let mut ch = json!({"chart": true, "prefs": true, "reload": reload});
+    if themes_after != themes_before {
+        ch["themes"] = json!(themes_after);
+    }
     for k in ["watchlists", "layouts", "portfolios"] {
         if snap.files[k] != files_of(ctx.state)[k] {
             ch[k] = snap.files[k].clone();
@@ -716,11 +864,19 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             if let Some(c) = a.str("color") {
                 upd["color"] = json!(c);
             }
+            if let Some(o) = profile_nv_update(k, a).as_object() {
+                for (key, v) in o {
+                    upd[key] = v.clone();
+                }
+            }
             if upd.as_object().is_some_and(|o| !o.is_empty()) {
                 s.update_study(&id, &upd);
             }
             let info = study_info(s, &id);
             ctx.chart_changed();
+            if matches!(k, StudyKind::VpFixed | StudyKind::VpVisible | StudyKind::NetVolume) {
+                ctx.extras();
+            }
             Ok(info)
         }
         "update_indicator" => {
@@ -769,11 +925,19 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             if let Some(b) = a.bool("level_fill") {
                 upd["levelFill"] = json!(b);
             }
+            if let Some(o) = profile_nv_update(kind, a).as_object() {
+                for (key, v) in o {
+                    upd[key] = v.clone();
+                }
+            }
             if upd.as_object().is_some_and(|o| !o.is_empty()) {
                 s.update_study(&id, &upd);
             }
             let info = study_info(s, &id);
             ctx.chart_changed();
+            if matches!(kind, StudyKind::VpFixed | StudyKind::VpVisible | StudyKind::NetVolume) {
+                ctx.extras();
+            }
             Ok(info)
         }
         "remove_indicator" => {
@@ -965,7 +1129,10 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
                     p[key] = json!(v);
                 }
             }
-            for (k, key) in [("extended_hours", "chart.eth"), ("show_local_time", "chart.showLocalTime"), ("flash_ticks", "flashTicks")] {
+            if let Some(f) = a.0["favorite_timeframes"].as_array() {
+                p["tf.favorites"] = json!(f.iter().filter_map(|x| x.as_str().and_then(parse_interval)).map(|i| i.name()).collect::<Vec<_>>());
+            }
+            for (k, key) in [("extended_hours", "chart.eth"), ("show_local_time", "chart.showLocalTime"), ("flash_ticks", "flashTicks"), ("show_futures_names", "watchlist.futuresNames")] {
                 if let Some(v) = a.bool(k) {
                     p[key] = json!(v);
                 }
@@ -1003,6 +1170,65 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             ctx.reload();
             Ok(v)
         }
+        "get_price_scale" | "set_price_scale" | "set_visibility" | "get_timeframes" | "get_volume_profile" => chart_extra(ctx, name, a),
+        "describe_symbol" => {
+            let sym = a.need("symbol")?.trim().to_uppercase();
+            if !ctx.demo && chartizer_core::names::describe(&sym, chartizer_core::names::now()).is_none() {
+                let _ = chartizer_data::quote(&sym); // fetches the name with the quote
+            }
+            Ok(describe(&sym))
+        }
+        "get_net_volume" => {
+            let sym = ctx.symbol(a);
+            let iv = match a.str("timeframe") {
+                Some(t) => parse_interval(&t).ok_or_else(|| format!("Unknown timeframe {t}"))?,
+                None => ctx.interval(),
+            };
+            let mut o = chartizer_core::net_volume::NetVolumeOptions::default();
+            let patch = Value::Object(nv_options_patch(a));
+            if patch.as_object().is_some_and(|m| !m.is_empty()) {
+                let mut cur = o.to_json();
+                for (k, v) in patch.as_object().unwrap() {
+                    cur[k] = v.clone();
+                }
+                o = chartizer_core::net_volume::NetVolumeOptions::from_json(&cur);
+            }
+            let d = if ctx.demo {
+                let mut d = chartizer_core::net_volume::NetVolumeData::default();
+                for b in session::demo_bars(200, 42, iv) {
+                    let t = chartizer_core::expr::bucket(b.time, iv, chrono_tz::America::New_York).to_bits();
+                    let x = chartizer_core::net_volume::dollars(&b);
+                    d.net.insert(t, x);
+                    d.gross.insert(t, x);
+                }
+                d
+            } else {
+                chartizer_data::extras::net_volume(&sym, iv, &o)
+            };
+            let n = a.f64("count").map(|c| c.max(1.0) as usize).unwrap_or(30);
+            let mut times: Vec<u64> = d.gross.keys().copied().collect();
+            times.sort_by(|x, y| f64::from_bits(*x).total_cmp(&f64::from_bits(*y)));
+            let times = &times[times.len().saturating_sub(n)..];
+            let r1 = |v: f64| (v * 10.0).round() / 10.0;
+            let note = d.note();
+            Ok(json!({
+                "symbol": sym,
+                "timeframe": iv.name(),
+                "options": o.to_json(),
+                "bars": times.iter().map(|t| json!({
+                    "time": iso(f64::from_bits(*t)),
+                    "net": r1(d.net.get(t).copied().unwrap_or(0.0)),
+                    "gross": r1(d.gross.get(t).copied().unwrap_or(0.0)),
+                    "by_holding": d.holdings.iter().map(|(n, s)| (n.clone(), json!(r1(s.get(t).copied().unwrap_or(0.0))))).collect::<Map<_, _>>(),
+                })).collect::<Vec<_>>(),
+                "venues": d.to_json()["venues"].clone(),
+                "note": note.as_ref().map(|x| x.0.clone()),
+                "detail": note.map(|x| x.1),
+            }))
+        }
+        "get_theme" | "create_theme" | "update_theme" | "delete_theme" | "export_theme" | "import_theme" => theme_cmd(ctx, name, a),
+        "sync_status" | "sync_now" | "set_sync_enabled" => sync_cmd(ctx, name, a),
+        "set_grid" | "select_chart" | "set_chart_sync" => grid_cmd(ctx, name, a),
         "list_layouts" => Ok(ctx.layouts().menu()),
         "load_layout" => {
             let n = a.need("name")?;
@@ -1658,3 +1884,292 @@ mod tests {
     }
 }
 
+
+// MARK: - Scale, visibility, timeframes, profiles
+
+/// The auto-fitted price range of the chart as drawn now.
+fn fitted_range(s: &mut Session) -> Option<(f64, f64)> {
+    let (auto, manual) = (s.chart.options.auto_scale, s.chart.manual_range);
+    s.chart.options.auto_scale = true;
+    let plot = s.chart.plot_rect(s.size.0, s.size.1);
+    let r = s.chart.frame(plot).map(|f| (f.lo, f.hi));
+    s.chart.options.auto_scale = auto;
+    s.chart.manual_range = manual;
+    r
+}
+
+fn price_scale_json(s: &mut Session) -> Value {
+    let fit = fitted_range(s);
+    let (stretch, shift) = match (s.chart.options.auto_scale, s.chart.manual_range, fit) {
+        (false, Some((lo, hi)), Some((a, b))) if b > a => {
+            let h = b - a;
+            (json!((hi - lo) / h), json!(((hi + lo) / 2.0 - (a + b) / 2.0) / h))
+        }
+        _ => (Value::Null, Value::Null),
+    };
+    json!({"auto": s.chart.options.auto_scale, "stretch": stretch, "shift": shift})
+}
+
+fn chart_extra(ctx: &mut Ctx, name: &str, a: &Args) -> R {
+    match name {
+        "get_price_scale" => Ok(price_scale_json(ctx.s()?)),
+        "set_price_scale" => {
+            let s = ctx.s()?;
+            if a.bool("auto") == Some(true) {
+                s.set_auto_scale(true);
+            } else if let Some(k) = a.f64("stretch") {
+                let fit = fitted_range(s).ok_or("No bars on the chart yet")?;
+                let ps = chartizer_core::theme::PriceScale { stretch: k.clamp(0.05, 20.0), shift: a.f64("shift").unwrap_or(0.0) };
+                s.chart.manual_range = Some(ps.apply(fit.0, fit.1));
+                s.chart.options.auto_scale = false;
+            } else if a.bool("auto") == Some(false) {
+                s.set_auto_scale(false);
+            } else {
+                return Err("Give auto: true, or a stretch".into());
+            }
+            let r = price_scale_json(s);
+            ctx.chart_changed();
+            Ok(r)
+        }
+        "set_visibility" => {
+            let k = a.need("key")?;
+            let v = a.bool("visible").unwrap_or(true);
+            let s = ctx.s()?;
+            if !(k == "volume" || k == "ma" || k.starts_with("ma:") || k.starts_with("st:") || k.starts_with("cmp:")) {
+                return Err(format!("Unknown series {k}: use volume, ma, ma:<id>, st:<indicator id> or cmp:<symbol>"));
+            }
+            s.prefs.set_hidden(&k, !v);
+            s.recompute();
+            ctx.prefs_changed();
+            ctx.chart_changed();
+            Ok(json!({"key": k, "visible": v}))
+        }
+        "get_timeframes" => Ok(ctx.s()?.timeframes_json()),
+        "get_volume_profile" => {
+            let s = ctx.s()?;
+            let id = find_study(s, &a.need("id")?)?;
+            let kind = s.studies.iter().find(|x| x.id == id).map(|x| x.study.kind);
+            if !matches!(kind, Some(StudyKind::VpFixed | StudyKind::VpVisible)) {
+                return Err(format!("{} is not a volume profile", kind.map(|k| k.name()).unwrap_or("?")));
+            }
+            if s.chart.bars.is_empty() {
+                return Err("No bars on the chart yet".into());
+            }
+            let mut v = s.volume_profile_json(Some(&id));
+            let mut one = v.as_array_mut().and_then(|x| x.pop()).unwrap_or(Value::Null);
+            let count = a.f64("count").map(|c| c.max(1.0) as usize).unwrap_or(1);
+            let rows = a.bool("rows").unwrap_or(true);
+            if let Some(ps) = one["profiles"].as_array_mut() {
+                let keep = ps.len().saturating_sub(count);
+                ps.drain(..keep);
+                for p in ps.iter_mut() {
+                    for k in ["start", "end"] {
+                        if let Some(t) = p[k].as_f64() {
+                            p[k] = json!(iso(t));
+                        }
+                    }
+                    if !rows {
+                        if let Some(o) = p.as_object_mut() {
+                            o.remove("rows");
+                        }
+                    }
+                }
+            }
+            Ok(one)
+        }
+        _ => Err(format!("Unknown command {name}")),
+    }
+}
+
+/// Name, exchange, kind and (futures) contract month of a symbol (Control.swift describe).
+fn describe(sym: &str) -> Value {
+    use chartizer_core::names;
+    let now = names::now();
+    let mut out = json!({"symbol": sym, "display": chartizer_core::symbols::display(sym), "kind": chartizer_core::search::instrument_kind(sym, now)});
+    if let Some((n, e, m)) = names::describe(sym, now) {
+        out["name"] = json!(n);
+        out["exchange"] = json!(e);
+        out["contract_month"] = json!(m);
+    }
+    if let Some(f) = names::futures(sym, now) {
+        out["futures_root"] = json!(f.root);
+        out["contract_month"] = json!(f.month.clone().unwrap_or_else(|| "front month".into()));
+        out["futures_name"] = json!(f.label());
+        out["data_symbol"] = json!(chartizer_core::symbols::yahoo(sym, now));
+    }
+    out
+}
+
+// MARK: - Custom themes
+
+fn theme_info(t: &chartizer_core::theme::CustomTheme) -> Value {
+    json!({"id": t.id, "name": t.name, "light": t.light.colors(), "dark": t.dark.colors(), "monospaced": t.light.monospaced})
+}
+
+fn theme_cmd(ctx: &mut Ctx, name: &str, a: &Args) -> R {
+    use chartizer_core::theme::{custom, edit_custom};
+    let find = |a: &Args| -> Result<String, String> {
+        let k = a.need("theme")?;
+        custom().theme(&k).map(|t| t.id.clone()).ok_or_else(|| format!("No custom theme {k}; list_themes shows them (custom: true)"))
+    };
+    let colors = |v: &Value| v.as_object().cloned().unwrap_or_default();
+    let r = match name {
+        "get_theme" => return Ok(theme_info(custom().theme(&find(a)?).ok_or("No such theme")?)),
+        "export_theme" => return custom().export(&find(a)?).map(Value::String).ok_or_else(|| "No such theme".into()),
+        "create_theme" => {
+            let from = a.str("from").unwrap_or_else(|| {
+                let s = ctx.s.as_ref().map(|s| s.prefs.light_theme.clone()).unwrap_or_default();
+                theme::families().iter().find(|f| f.light == s).map(|f| f.id.clone()).unwrap_or_else(|| "paper".into())
+            });
+            let t = edit_custom(|c| c.create(&a.str("name").unwrap_or_else(|| "My theme".into()), &from));
+            let mut ignored = vec![];
+            for (dark, k) in [(false, "light"), (true, "dark")] {
+                let m = colors(&a.0[k]);
+                if !m.is_empty() {
+                    if let Err(e) = edit_custom(|c| c.set_colors(&t.id, dark, &m)) {
+                        ignored.push(e);
+                    }
+                }
+            }
+            let t = custom().theme(&t.id).cloned().ok_or("Theme lost")?;
+            pick_theme(ctx, &t)?;
+            let mut out = theme_info(&t);
+            if !ignored.is_empty() {
+                out["ignored"] = json!(ignored);
+            }
+            out
+        }
+        "update_theme" => {
+            let id = find(a)?;
+            if let Some(n) = a.str("name").filter(|n| !n.trim().is_empty()) {
+                edit_custom(|c| c.rename(&id, &n));
+            }
+            let mut ignored = vec![];
+            for (dark, k) in [(false, "light"), (true, "dark")] {
+                let m = colors(&a.0[k]);
+                if !m.is_empty() {
+                    if let Err(e) = edit_custom(|c| c.set_colors(&id, dark, &m)) {
+                        ignored.push(e);
+                    }
+                }
+            }
+            if let Some(m) = a.bool("monospaced") {
+                edit_custom(|c| {
+                    c.set_monospaced(&id, false, m);
+                    c.set_monospaced(&id, true, m)
+                });
+            }
+            let mut out = theme_info(custom().theme(&id).ok_or("No such theme")?);
+            if !ignored.is_empty() {
+                out["ignored"] = json!(ignored);
+            }
+            out
+        }
+        "delete_theme" => {
+            let id = find(a)?;
+            edit_custom(|c| c.delete(&id));
+            json!(theme::all_families_json().iter().filter_map(|f| f["name"].as_str().map(str::to_string)).collect::<Vec<_>>())
+        }
+        "import_theme" => {
+            let t = edit_custom(|c| c.import(&a.need("json")?))?;
+            pick_theme(ctx, &t)?;
+            theme_info(&t)
+        }
+        _ => return Err(format!("Unknown command {name}")),
+    };
+    // The chart re-reads its theme (a deleted one falls back to Paper); the shell saves themes.json.
+    if let Ok(s) = ctx.s() {
+        s.apply_prefs(&json!({}));
+    }
+    ctx.changes.insert("themes".into(), json!(custom().to_json()));
+    ctx.prefs_changed();
+    ctx.chart_changed();
+    Ok(r)
+}
+
+/// Uses a custom theme for both modes (as picking its family in the style settings).
+fn pick_theme(ctx: &mut Ctx, t: &chartizer_core::theme::CustomTheme) -> Result<(), String> {
+    let s = ctx.s()?;
+    s.apply_prefs(&json!({"lightTheme": t.light.id, "darkTheme": t.dark.id}));
+    Ok(())
+}
+
+// MARK: - Sync
+
+fn sync_cmd(ctx: &mut Ctx, name: &str, a: &Args) -> R {
+    let dir = ctx.state["localDir"].as_str().filter(|d| !d.is_empty()).ok_or("The app didn't say where its settings live")?.to_string();
+    let r = match name {
+        "sync_status" => crate::sync_call::call(&json!({"fn": "syncStatus", "localDir": dir})),
+        "set_sync_enabled" => {
+            let on = a.bool("enabled").ok_or("Give enabled: true or false")?;
+            let st = crate::sync_call::call(&json!({"fn": "syncSet", "localDir": dir, "enabled": on}));
+            ctx.changes.insert("sync".into(), json!({"enabled": on}));
+            st
+        }
+        "sync_now" => {
+            let st = crate::sync_call::call(&json!({"fn": "syncStatus", "localDir": dir}));
+            if st["enabled"] != json!(true) {
+                return Err("Sync is off (set_sync_enabled)".into());
+            }
+            if st["folder"].is_null() {
+                return Err("No sync folder picked yet (Settings > Sync)".into());
+            }
+            let r = crate::sync_call::call(&json!({"fn": "syncNow", "localDir": dir}));
+            // Files another device changed: the shell reads them again.
+            ctx.changes.insert("sync".into(), json!({"reload": r["reload"].clone()}));
+            r
+        }
+        _ => return Err(format!("Unknown command {name}")),
+    };
+    if r["error"].is_string() && r["state"] == "error" {
+        return Err(r["error"].as_str().unwrap_or("Sync failed").to_string());
+    }
+    Ok(r)
+}
+
+// MARK: - Chart grid (the shell applies it through its own grid path)
+
+fn grid_cmd(ctx: &mut Ctx, name: &str, a: &Args) -> R {
+    use chartizer_core::layouts::{GridPreset, MAX_CELLS};
+    let grid = &ctx.state["grid"];
+    let cur = GridPreset::from_json(&grid["preset"]).unwrap_or_else(GridPreset::single);
+    match name {
+        "set_grid" => {
+            let p = if let Some(g) = a.0["groups"].as_array().filter(|g| !g.is_empty()) {
+                let groups: Vec<usize> = g.iter().map(|x| x.as_f64().unwrap_or(1.0).max(1.0) as usize).collect();
+                GridPreset::new(&groups, a.bool("columns").unwrap_or(false))
+            } else {
+                let rows = a.f64("rows").unwrap_or(1.0).max(1.0) as usize;
+                let cols = a.f64("cols").unwrap_or(1.0).max(1.0) as usize;
+                GridPreset::custom(rows, cols)
+            };
+            if p.count() > MAX_CELLS {
+                return Err(format!("Up to {MAX_CELLS} charts"));
+            }
+            ctx.changes.insert("grid".into(), json!({"preset": p.to_json()}));
+            Ok(json!({"grid": p.name(), "charts": p.count(), "preset": p.to_json()}))
+        }
+        "select_chart" => {
+            let n = a.f64("chart").ok_or("Give chart (a number from 1)")? as usize;
+            if n < 1 || n > cur.count() {
+                return Err(format!("No chart {n}; the window has {}", cur.count()));
+            }
+            ctx.changes.insert("grid".into(), json!({"select": n - 1}));
+            Ok(json!({"grid": cur.name(), "charts": cur.count(), "active": n}))
+        }
+        "set_chart_sync" => {
+            let mut y = grid["sync"].clone();
+            if !y.is_object() {
+                y = json!({"symbol": false, "interval": false, "crosshair": true, "time": false});
+            }
+            for (k, key) in [("symbol", "symbol"), ("timeframe", "interval"), ("crosshair", "crosshair"), ("time", "time")] {
+                if let Some(b) = a.bool(k) {
+                    y[key] = json!(b);
+                }
+            }
+            ctx.changes.insert("grid".into(), json!({"sync": y.clone()}));
+            Ok(json!({"grid": cur.name(), "sync": y}))
+        }
+        _ => Err(format!("Unknown command {name}")),
+    }
+}
