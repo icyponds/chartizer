@@ -1,0 +1,4 @@
+module ChartizerFFI {
+    header "chartizer_ffi.h"
+    export *
+}

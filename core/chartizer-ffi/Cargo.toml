@@ -13,3 +13,5 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 chartizer-core = { path = "../chartizer-core" }
 chartizer-data = { path = "../chartizer-data" }
 serde_json = "1"
+base64 = "0.22"
+chrono-tz = { version = "0.10", default-features = false }

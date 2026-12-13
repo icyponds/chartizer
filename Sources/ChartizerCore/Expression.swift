@@ -35,6 +35,9 @@ indirect enum Expr {
 
     /// Parses an expression; returns nil for a plain single ticker (so normal symbols take the fast path).
     static func parse(_ text: String) -> Expr? {
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.parse(text) { return r }
+        #endif
         var p = Parser(Array(text.uppercased()))
         guard let e = p.expr(), p.atEnd else { return nil }
         if case .sym = e { return nil }
@@ -119,7 +122,10 @@ struct ExpressionProvider {
 
     /// The formula's bars at each time every leaf has (`series`: each leaf's bars by bucketed time).
     static func combine(_ e: Expr, series: [String: [Date: Bar]], times: Set<Date>) -> [Bar] {
-        times.sorted().compactMap { t in
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.combine(e, series: series, times: times) { return r }
+        #endif
+        return times.sorted().compactMap { t in
             func val(_ kp: KeyPath<Bar, Double>) -> Double? { e.eval { series[$0]?[t]?[keyPath: kp] } }
             guard let o = val(\.open), let h = val(\.high), let l = val(\.low), let c = val(\.close) else { return nil }
             return Bar(time: t, open: o, high: max(o, h, l, c), low: min(o, h, l, c), close: c, volume: 0)

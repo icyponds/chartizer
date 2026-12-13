@@ -138,8 +138,10 @@ dependencies = [
 name = "chartizer-ffi"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "chartizer-core",
  "chartizer-data",
+ "chrono-tz",
  "serde_json",
 ]
 

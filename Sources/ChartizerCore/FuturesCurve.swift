@@ -95,6 +95,9 @@ struct CurveStructure {
     let up: Int, down: Int, flat: Int
 
     init(_ prices: [Double]) {
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.curveStructure(prices) { label = r.label; up = r.up; down = r.down; flat = r.flat; return }
+        #endif
         let p = Array(prices.prefix(12))
         var up = 0, down = 0, flat = 0
         for (a, b) in zip(p, p.dropFirst()) {

@@ -81,6 +81,9 @@ enum VolumeProfile {
 
     /// One profile from the bars between `from` and `to` (nil: every bar).
     static func build(_ bars: ArraySlice<Bar>, rows n: Int, valueArea: Double, from: Date? = nil, to: Date? = nil) -> VPProfile? {
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.profile(bars, rows: n, valueArea: valueArea, from: from, to: to) { return r }
+        #endif
         let bs = bars.filter { b in (from.map { b.time >= $0 } ?? true) && (to.map { b.time < $0 } ?? true) && b.volume > 0 }
         guard let lo = bs.map(\.low).min(), let hi = bs.map(\.high).max(), hi > lo, n > 0 else { return nil }
         let step = (hi - lo) / Double(n)
@@ -168,6 +171,10 @@ enum VolumeProfile {
     static func fixed(chart: [Bar], fine: [Bar]?, chartInterval: Interval, period: Interval, rows: Int, valueArea: Double,
                       utc: Bool) -> [VPProfile] {
         guard !chart.isEmpty else { return [] }
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.profiles(chart: chart, fine: fine, chartInterval: chartInterval, period: period, rows: rows,
+                                                       valueArea: valueArea, utc: utc) { return r }
+        #endif
         let p = span(period) < span(chartInterval) ? chartInterval : period
         let fineStart = fine?.first?.time ?? .distantFuture
         var out: [VPProfile] = []

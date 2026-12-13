@@ -17,6 +17,7 @@ pub mod control;
 mod crypto_call;
 mod grid_call;
 mod sync_call;
+mod swift_call;
 
 fn s(p: *const c_char) -> String {
     if p.is_null() {
@@ -393,6 +394,8 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
         "controlInfo" => control::info(v["command"].as_str().unwrap_or("")),
         // Settings sync through a picked folder: see `sync_call`.
         f if f.starts_with("sync") => sync_call::call(v),
+        // The Mac and iOS apps built with CHARTIZER_RUST_CORE=1 (swift_call.rs).
+        f if f.starts_with("swift.") => swift_call::call(v),
         // Settings > Data sources (broker market data; secrets stay in the shell's secure store): see `broker_call`.
         f if f.starts_with("broker") => broker_call::call(v),
         // Custom themes: see `themes_call`.
@@ -787,4 +790,23 @@ fn themes_call(v: &serde_json::Value) -> serde_json::Value {
         },
         other => json!({"error": format!("unknown fn {other}")}),
     }
+}
+
+/// OptionMath for the Swift apps (built with CHARTIZER_RUST_CORE=1), without text in between: `op` 0 price, 1 greeks
+/// (delta, gamma, theta, vega, rho into `out[0..5]`), 2 implied volatility (`x` the price; returns 0 when there is none),
+/// 3 ncdf(`s`), 4 npdf(`s`), 5 years(expiry `s`, from `k`). `x` is the volatility for 0 and 1. Returns 1, or -1 for an
+/// unknown op.
+#[no_mangle]
+pub extern "C" fn cz_option_math(op: i32, call: i32, s: f64, k: f64, t: f64, r: f64, q: f64, x: f64, out: *mut f64) -> i32 {
+    if out.is_null() {
+        return -1;
+    }
+    let (rc, o) = std::panic::catch_unwind(|| {
+        let mut o = [0.0; 5];
+        (swift_call::option_math(op, call != 0, [s, k, t, r, q, x, 0.0], &mut o), o)
+    })
+    .unwrap_or((-1, [0.0; 5]));
+    let dst = unsafe { std::slice::from_raw_parts_mut(out, 5) };
+    dst.copy_from_slice(&o);
+    rc
 }

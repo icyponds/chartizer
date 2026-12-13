@@ -71,6 +71,9 @@ func isCloseOnly(_ bars: [Bar], symbol: String) -> Bool {
 /// Heikin-Ashi bars: averaged candles that smooth out noise. Used for drawing only; the price axis and
 /// last-price label keep the real close.
 func heikinAshi(_ b: [Bar]) -> [Bar] {
+    #if RUST_CORE
+    if RustCore.enabled, let r = RustCore.heikinAshi(b) { return r }
+    #endif
     var out: [Bar] = []
     out.reserveCapacity(b.count)
     for (i, x) in b.enumerated() {

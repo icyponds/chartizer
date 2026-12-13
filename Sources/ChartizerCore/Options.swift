@@ -29,10 +29,23 @@ struct OptionGreeks: Codable, Hashable, Sendable {
 
 /// Black-Scholes-Merton. Black-76 on a forward F is the same formula with spot = F and yield = rate.
 enum OptionMath {
-    static func ncdf(_ x: Double) -> Double { 0.5 * erfc(-x / 2.squareRoot()) }
-    static func npdf(_ x: Double) -> Double { exp(-x * x / 2) / (2 * Double.pi).squareRoot() }
+    static func ncdf(_ x: Double) -> Double {
+        #if RUST_CORE
+        if RustCore.enabled, let v = RustCore.scalar(3, x) { return v }
+        #endif
+        return 0.5 * erfc(-x / 2.squareRoot())
+    }
+    static func npdf(_ x: Double) -> Double {
+        #if RUST_CORE
+        if RustCore.enabled, let v = RustCore.scalar(4, x) { return v }
+        #endif
+        return exp(-x * x / 2) / (2 * Double.pi).squareRoot()
+    }
 
     static func price(_ right: OptionRight, s: Double, k: Double, t: Double, r: Double, q: Double, vol: Double) -> Double {
+        #if RUST_CORE
+        if RustCore.enabled, let v = RustCore.price(right, s: s, k: k, t: t, r: r, q: q, vol: vol) { return v }
+        #endif
         guard t > 0, vol > 0, s > 0, k > 0 else { return intrinsic(right, s: s, k: k) }
         let sq = vol * t.squareRoot()
         let d1 = (log(s / k) + (r - q + vol * vol / 2) * t) / sq, d2 = d1 - sq
@@ -45,6 +58,9 @@ enum OptionMath {
     }
 
     static func greeks(_ right: OptionRight, s: Double, k: Double, t: Double, r: Double, q: Double, vol: Double) -> OptionGreeks {
+        #if RUST_CORE
+        if RustCore.enabled, let g = RustCore.greeks(right, s: s, k: k, t: t, r: r, q: q, vol: vol) { return g }
+        #endif
         guard t > 0, vol > 0, s > 0, k > 0 else {
             let itm = right == .call ? s > k : s < k
             return OptionGreeks(delta: itm ? (right == .call ? 1 : -1) : 0)
@@ -69,6 +85,9 @@ enum OptionMath {
 
     /// Volatility that gives `target` (nil when the price is outside what any volatility gives).
     static func impliedVol(_ right: OptionRight, price target: Double, s: Double, k: Double, t: Double, r: Double, q: Double) -> Double? {
+        #if RUST_CORE
+        if RustCore.enabled, let v = RustCore.impliedVol(right, price: target, s: s, k: k, t: t, r: r, q: q) { return v }
+        #endif
         guard t > 0, target > 0, s > 0, k > 0 else { return nil }
         var lo = 0.001, hi = 6.0
         let pLo = price(right, s: s, k: k, t: t, r: r, q: q, vol: lo), pHi = price(right, s: s, k: k, t: t, r: r, q: q, vol: hi)
@@ -410,6 +429,9 @@ extension OptionStrategy {
     /// P&L curves at the first expiry and on `date`, max profit / loss, breakevens and the chance of a profit at
     /// expiry (log-normal at the legs' average volatility).
     func analyze(spot: Double, date: Date = Date(), ivShift: Double = 0, range: ClosedRange<Double>? = nil, points: Int = 241) -> StrategyAnalysis {
+        #if RUST_CORE
+        if RustCore.enabled, let a = RustCore.analyze(self, spot: spot, date: date, ivShift: ivShift, range: range, points: points) { return a }
+        #endif
         let exp = firstExpiry ?? date.addingTimeInterval(30 * 86400)
         let strikes = legs.filter { $0.kind != .underlying }.map(\.strike)
         let lo0 = min(strikes.min() ?? spot, spot), hi0 = max(strikes.max() ?? spot, spot)

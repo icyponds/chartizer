@@ -140,7 +140,11 @@ enum PortfolioEngine {
     struct State: Sendable { var shares: [Double]; var cash: Double; var paid: [Double]; var geoBase: [Double]; var period: Int }
 
     /// `resume`: given the first time every holding has a price, the state to start from (nil: buy at the start).
-    static func build(_ p: Portfolio, _ input: Input, interval: Interval, resume: ((Date) -> State?)? = nil) -> PortfolioResult {
+    /// `daily`: the daily series `resume` reads with resumeState (the Rust core takes the series instead of the closure).
+    static func build(_ p: Portfolio, _ input: Input, interval: Interval, resume: ((Date) -> State?)? = nil, daily: PortfolioResult? = nil) -> PortfolioResult {
+        #if RUST_CORE
+        if RustCore.enabled, resume == nil || daily != nil, let r = RustCore.portfolio(p, input, interval: interval, daily: daily) { return r }
+        #endif
         let n = p.holdings.count
         var out = PortfolioResult(interval: interval)
         guard n > 0, input.bars.count == n else { return out }
@@ -255,11 +259,14 @@ enum PortfolioEngine {
         }
         let daily = try await run(p, interval: .d1, leaf: leaf, events: events)
         if !interval.isIntraday { return longer(daily, interval: interval) }
-        return try await load(p, interval: interval, leaf: leaf, events: events) { t in resumeState(daily, at: t) }
+        return try await load(p, interval: interval, leaf: leaf, events: events, daily: daily) { t in resumeState(daily, at: t) }
     }
 
     /// Weekly and longer: the daily series resampled, each period's weights those after its last day.
     static func longer(_ daily: PortfolioResult, interval: Interval) -> PortfolioResult {
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.longer(daily, interval: interval) { return r }
+        #endif
         var r = daily
         r.interval = interval
         r.bars = resample(daily.bars, to: interval)
@@ -279,7 +286,7 @@ enum PortfolioEngine {
     }
 
     private static func load(_ p: Portfolio, interval: Interval, leaf: DataProvider, events: @escaping @Sendable (String) async -> [ChartEvent],
-                             resume: ((Date) -> State?)? = nil) async throws -> PortfolioResult {
+                             daily: PortfolioResult? = nil, resume: ((Date) -> State?)? = nil) async throws -> PortfolioResult {
         let n = p.holdings.count
         var bars = [[Bar]](repeating: [], count: n), fx = [[Bar]?](repeating: nil, count: n), divs = [[ChartEvent]](repeating: [], count: n)
         try await withThrowingTaskGroup(of: (Int, [Bar], [Bar]?, [ChartEvent]).self) { g in
@@ -309,7 +316,7 @@ enum PortfolioEngine {
             }
             for try await (k, b, f, d) in g { bars[k] = b; fx[k] = f; divs[k] = d }
         }
-        return build(p, Input(bars: bars, fx: fx, dividends: divs), interval: interval, resume: resume)
+        return build(p, Input(bars: bars, fx: fx, dividends: divs), interval: interval, resume: resume, daily: daily)
     }
 
     /// Value now and at the previous close, from live quotes and the shares the series ended with.

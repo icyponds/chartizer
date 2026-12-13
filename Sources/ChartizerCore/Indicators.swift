@@ -288,6 +288,10 @@ enum TA {
 extension Study {
     /// `utcSessions`: 24-hour markets (crypto) start a new VWAP session at 00:00 UTC instead of New York midnight.
     func compute(_ bars: [Bar], intraday: Bool, utcSessions: Bool = false) -> StudyOutput {
+        #if RUST_CORE
+        if RustCore.enabled, kind != .vpVisible, kind != .vpFixed,
+           let o = RustCore.study(self, bars, intraday: intraday, utc: utcSessions) { return o }
+        #endif
         // The price it reads (Close unless changed, for the indicators that take a source).
         let src: PriceSource = kind.defaultSource == nil ? .close : (source ?? .close)
         let c = src.values(bars), h = bars.map(\.high), l = bars.map(\.low), v = bars.map(\.volume)

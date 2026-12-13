@@ -94,6 +94,9 @@ struct FuturesInfo: Equatable {
     /// The Yahoo ticker of a dated contract (ZCZ6 → ZCZ26.CBT) or of the Nth nearest contract (CL2! → CLG27.NYM);
     /// nil for front months (Yahoo's ZC=F) and for exchanges Yahoo doesn't carry.
     static func yahooContract(_ raw: String, now: Date = Date()) -> String? {
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.optString("yahooContract", raw, now: now) { return r }
+        #endif
         guard let f = of(raw), let sfx = yahooSuffix[f.exchange] else { return nil }
         if let (m, y) = f.contract {
             return "\(f.root)\(monthLetters[m - 1])\(String(format: "%02d", y % 100)).\(sfx)"
@@ -145,6 +148,9 @@ struct FuturesInfo: Equatable {
 extension SymbolMap {
     /// Contract multiplier of a future (dollars per point of its quoted price); 1 when unknown.
     static func futuresMultiplier(_ s: String) -> Double {
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.num(RustCore.symbol("multiplier", s)) { return r }
+        #endif
         let m: [String: Double] = [
             "ES": 50, "MES": 5, "NQ": 20, "MNQ": 2, "YM": 5, "MYM": 0.5, "RTY": 50, "M2K": 5, "EMD": 100, "NKD": 5,
             "CL": 1000, "MCL": 100, "QM": 500, "BZ": 1000, "NG": 10000, "QG": 2500, "RB": 42000, "HO": 42000,

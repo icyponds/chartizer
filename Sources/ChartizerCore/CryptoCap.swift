@@ -27,6 +27,9 @@ enum CapSeries: String, CaseIterable {
 
     /// "CRYPTOCAP:TOTAL", "CRYPTOCAP:BTC.D", or the bare dominance / TOTAL names.
     static func of(_ raw: String) -> CapSeries? {
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.optString("cap", raw) { return r.flatMap(CapSeries.init(rawValue:)) }
+        #endif
         let u = raw.uppercased().trimmingCharacters(in: .whitespaces)
         if u.hasPrefix("CRYPTOCAP:") { return CapSeries(rawValue: String(u.dropFirst(10))) }
         if let s = CapSeries(rawValue: u), s.isDominance || [.total, .total2, .total3].contains(s) { return s }

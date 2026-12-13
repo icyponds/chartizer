@@ -26,16 +26,21 @@ private let session: URLSession = {
 }()
 
 private func getJSON(_ url: URL, headers: [String: String] = [:]) async throws -> [String: Any] {
+    let data = try await getData(url, headers: headers)
+    guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        throw DataError.badResponse("Unexpected response")
+    }
+    return obj
+}
+
+private func getData(_ url: URL, headers: [String: String] = [:]) async throws -> Data {
     var req = URLRequest(url: url)
     for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
     let (data, resp) = try await session.data(for: req)
     if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
         throw DataError.badResponse("HTTP \(http.statusCode) from \(url.host ?? "")")
     }
-    guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-        throw DataError.badResponse("Unexpected response")
-    }
-    return obj
+    return data
 }
 
 private func num(_ any: Any?) -> Double? {
@@ -58,6 +63,16 @@ struct YahooProvider: DataProvider {
     private let headers = ["User-Agent": "Mozilla/5.0 (Macintosh)"]
 
     private func chart(_ symbol: String, range: String, interval: String, events: String? = nil, prePost: Bool = false) async throws -> [String: Any] {
+        let obj = try await getJSON(chartURL(symbol, range: range, interval: interval, events: events, prePost: prePost), headers: headers)
+        guard let chart = obj["chart"] as? [String: Any],
+              let result = (chart["result"] as? [[String: Any]])?.first else {
+            let msg = ((obj["chart"] as? [String: Any])?["error"] as? [String: Any])?["description"] as? String
+            throw DataError.badResponse(msg ?? "No data for \(symbol)")
+        }
+        return result
+    }
+
+    private func chartURL(_ symbol: String, range: String, interval: String, events: String? = nil, prePost: Bool = false) -> URL {
         var c = URLComponents(string: "https://query1.finance.yahoo.com/v8/finance/chart/")!
         c.path += SymbolMap.yahoo(symbol)
         // Yahoo silently downsamples range=max (e.g. 1wk comes back as ~3-month bars), so full history is
@@ -70,13 +85,7 @@ struct YahooProvider: DataProvider {
         }
         c.queryItems! += [.init(name: "interval", value: interval), .init(name: "includePrePost", value: prePost ? "true" : "false")]
         if let events { c.queryItems!.append(.init(name: "events", value: events)) }
-        let obj = try await getJSON(c.url!, headers: headers)
-        guard let chart = obj["chart"] as? [String: Any],
-              let result = (chart["result"] as? [[String: Any]])?.first else {
-            let msg = ((obj["chart"] as? [String: Any])?["error"] as? [String: Any])?["description"] as? String
-            throw DataError.badResponse(msg ?? "No data for \(symbol)")
-        }
-        return result
+        return c.url!
     }
 
     func bars(symbol: String, interval: Interval) async throws -> [Bar] {
@@ -98,8 +107,24 @@ struct YahooProvider: DataProvider {
         }
         // Extended hours (pre/post-market) on intraday charts unless the "ETH" toggle is off.
         let eth = interval.isIntraday && (LocalPrefs.shared.object(forKey: "chart.eth") as? Bool ?? true)
+        #if RUST_CORE
+        // The response read by the Rust core (chartizer-data's Yahoo parser); the request stays here (URLSession).
+        if RustCore.enabled, RustCore.dataFeeds {
+            let body = try await getData(chartURL(symbol, range: range, interval: iv, prePost: eth), headers: headers)
+            if let r = RustCore.yahooBars(body, symbol: symbol, fxFix: iv == "1d" && SymbolMap.yahoo(symbol).hasSuffix("=X")) {
+                let (out, currency) = try r.get()
+                SymbolNames.shared.noteCurrency(symbol, currency)
+                return resample(out, to: interval)
+            }
+        }
+        #endif
         let r = try await chart(symbol, range: range, interval: iv, prePost: eth)
         SymbolNames.shared.noteCurrency(symbol, (r["meta"] as? [String: Any])?["currency"] as? String)
+        return resample(Self.parseBars(r, fxFix: iv == "1d" && SymbolMap.yahoo(symbol).hasSuffix("=X")), to: interval)
+    }
+
+    /// Bars from a chart result (`chart.result[0]`): rows with a missing price are skipped. `fxFix`: daily FX bars.
+    static func parseBars(_ r: [String: Any], fxFix: Bool) -> [Bar] {
         let ts = r["timestamp"] as? [Any] ?? []
         guard let q = ((r["indicators"] as? [String: Any])?["quote"] as? [[String: Any]])?.first else { return [] }
         let o = q["open"] as? [Any] ?? [], h = q["high"] as? [Any] ?? [], l = q["low"] as? [Any] ?? []
@@ -112,10 +137,10 @@ struct YahooProvider: DataProvider {
             out.append(Bar(time: Date(timeIntervalSince1970: t), open: oo, high: hh, low: ll, close: cc,
                            volume: i < v.count ? (num(v[i]) ?? 0) : 0))
         }
-        if iv == "1d" && SymbolMap.yahoo(symbol).hasSuffix("=X") {
+        if fxFix {
             out = Self.fixFXDailyCloses(out, last: num((r["meta"] as? [String: Any])?["regularMarketPrice"]))
         }
-        return resample(out, to: interval)
+        return out
     }
 
     /// Yahoo's daily FX bars carry the day's open as their close (every candle a doji, all the way back); the open,
@@ -526,6 +551,9 @@ actor SECEarnings {
 
 enum BarCleaner {
     static func clean(_ input: [Bar], despike: Bool, snapshots: Bool = false) -> [Bar] {
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.clean(input, despike: despike, snapshots: snapshots) { return r }
+        #endif
         var b = input.filter { $0.open.isFinite && $0.high.isFinite && $0.low.isFinite && $0.close.isFinite }
         if zip(b, b.dropFirst()).contains(where: { $0.time >= $1.time }) {
             var seen = Set<Date>()

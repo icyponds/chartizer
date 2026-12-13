@@ -380,6 +380,9 @@ actor FinancialsProvider {
         f.timeZone = TimeZone(identifier: "UTC"); return f
     }()
     static func key(_ d: Date) -> String {
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.finKey(d) { return r }
+        #endif
         // Fiscal periods end on slightly different days (e.g. Sep 28 vs Sep 30); key by the nearest month end.
         var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
         let shifted = d.addingTimeInterval(86400 * 7)
@@ -414,6 +417,9 @@ extension Financials {
 }
 
 func quarterLabel(_ end: Date) -> String {
+    #if RUST_CORE
+    if RustCore.enabled, let r = RustCore.quarterLabel(end) { return r }
+    #endif
     // Fiscal quarters end on or near a month end (e.g. Sep 26 for "September"); bucket by that month.
     let k = FinancialsProvider.key(end)                  // "2026-09"
     let y = Int(k.prefix(4)) ?? 0, m = Int(k.suffix(2)) ?? 1

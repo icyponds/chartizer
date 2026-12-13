@@ -47,6 +47,9 @@ extension SymbolMap {
     /// US-listed stock or ETF on Yahoo (has pre/post-market sessions), as opposed to futures, indices, FX, crypto, bonds.
     /// A company (stock/ETF on Yahoo) that can have earnings, i.e. not an index, future, FX pair, crypto, bond, macro series or formula.
     static func hasFinancials(_ raw: String) -> Bool {
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.flag("hasFinancials", raw) { return r }
+        #endif
         guard cryptoProduct(raw) == nil, CapSeries.of(raw) == nil, cnbcSymbol(raw) == nil, fredSeries(raw) == nil, dvolCurrency(raw) == nil,
               Expr.parse(raw) == nil, !raw.hasSuffix("!"), FuturesInfo.of(raw) == nil else { return false }
         let y = yahoo(raw)
@@ -54,6 +57,9 @@ extension SymbolMap {
     }
 
     static func hasExtendedSession(_ raw: String) -> Bool {
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.flag("hasExtended", raw) { return r }
+        #endif
         guard cryptoProduct(raw) == nil, CapSeries.of(raw) == nil, cnbcSymbol(raw) == nil, fredSeries(raw) == nil, dvolCurrency(raw) == nil,
               Expr.parse(raw) == nil else { return false }
         let y = yahoo(raw)
@@ -118,6 +124,9 @@ enum Interval: String, CaseIterable, Identifiable, Codable {
 /// Bars from a series of snapshots (a value at each time, no ranges): each sample becomes a bar that opens at the
 /// previous sample and closes at its own, so resampled candles show the real move instead of flat dots.
 func candlesFromSamples(_ pts: [(Date, Double)]) -> [Bar] {
+    #if RUST_CORE
+    if RustCore.enabled, let r = RustCore.candlesFromSamples(pts) { return r }
+    #endif
     var out: [Bar] = []
     out.reserveCapacity(pts.count)
     var prev: Double?
@@ -133,6 +142,9 @@ func candlesFromSamples(_ pts: [(Date, Double)]) -> [Bar] {
 /// (09:30 for US stocks, 00:00 UTC for crypto). Safe to apply to bars already at the target size.
 func resample(_ bars: [Bar], to interval: Interval, timeZone: TimeZone = TimeZone(identifier: "America/New_York")!) -> [Bar] {
     guard bars.count > 1 else { return bars }
+    #if RUST_CORE
+    if RustCore.enabled, let r = RustCore.resample(bars, to: interval, timeZone: timeZone) { return r }
+    #endif
     var cal = Calendar(identifier: .gregorian)
     cal.timeZone = timeZone
     var iso = Calendar(identifier: .iso8601)
@@ -231,6 +243,9 @@ func ema(_ values: [Double], _ n: Int) -> [Double] {
 /// Combines consecutive bars into groups of `size` (used to make 1h bars from 15m bars).
 func aggregate(_ bars: [Bar], size: Int) -> [Bar] {
     guard size > 1 else { return bars }
+    #if RUST_CORE
+    if RustCore.enabled, let r = RustCore.aggregate(bars, size: size) { return r }
+    #endif
     var out: [Bar] = []
     out.reserveCapacity(bars.count / size + 1)
     var i = 0
@@ -335,12 +350,18 @@ enum SymbolMap {
     /// "BASE-QUOTE" (stablecoins shown as USD) if the symbol is crypto, else nil. Where it's fetched from is
     /// CryptoDirectory.resolve's job.
     static func cryptoProduct(_ raw: String) -> String? {
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.optString("cryptoProduct", raw) { return r }
+        #endif
         guard let (_, b, q) = cryptoParts(raw) else { return nil }
         return "\(b)-\(q == "USDT" || q == "USDC" ? "USD" : q)"
     }
 
     /// Yahoo ticker for a stock / ETF / index symbol.
     static func yahoo(_ raw: String) -> String {
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.string("yahoo", raw) { return r }
+        #endif
         let parts = raw.uppercased().split(separator: ":")
         let exch = parts.count > 1 ? String(parts[0]) : ""
         var sym = String(parts.last ?? "")
@@ -395,6 +416,9 @@ enum SymbolMap {
     ]
 
     static func fredSeries(_ raw: String) -> String? {
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.optString("fred", raw) { return r }
+        #endif
         let parts = raw.uppercased().split(separator: ":")
         if parts.count == 2, parts[0] == "FRED" || parts[0] == "ECONOMICS" { return String(parts[1]) }
         return parts.count == 1 ? fredAlias[String(parts[0])] : nil
@@ -407,6 +431,9 @@ enum SymbolMap {
         "US07Y": "US7Y", "US7Y": "US7Y", "US10Y": "US10Y", "TNX": "US10Y", "US20Y": "US20Y", "US30Y": "US30Y",
     ]
     static func cnbcSymbol(_ raw: String) -> String? {
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.optString("cnbc", raw) { return r }
+        #endif
         let parts = raw.uppercased().split(separator: ":")
         let exch = parts.count > 1 ? String(parts[0]) : ""
         guard ["", "TVC", "CNBC", "BONDS"].contains(exch), let sym = parts.last.map(String.init) else { return nil }
@@ -418,6 +445,9 @@ enum SymbolMap {
 
     /// Deribit volatility index currency for DVOL symbols.
     static func dvolCurrency(_ raw: String) -> String? {
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.optString("dvol", raw) { return r }
+        #endif
         let u = raw.uppercased()
         if u == "DERIBIT:DVOL" || u == "DVOL" { return "BTC" }
         if u == "DERIBIT:ETHDVOL" || u == "ETHDVOL" { return "ETH" }
@@ -426,12 +456,18 @@ enum SymbolMap {
 
     /// Symbols with no free data source yet (computed crypto market caps, China 10Y).
     static func unsupported(_ raw: String) -> Bool {
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.flag("unsupported", raw) { return r }
+        #endif
         let u = raw.uppercased()
         return u.hasPrefix("CRYPTOCAP:") && CapSeries.of(u) == nil
     }
 
     /// Short name for display.
     static func display(_ raw: String) -> String {
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.string("display", raw) { return r }
+        #endif
         guard raw.contains(":") else { return raw }
         if raw.uppercased().hasPrefix(Portfolio.geoPrefix) { return String(raw.dropFirst(Portfolio.geoPrefix.count)) + " (geometric)" }
         // Strip every exchange prefix, so "FRED:SOFR - FRED:IORB" shows as "SOFR - IORB".

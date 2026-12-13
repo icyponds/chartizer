@@ -38,6 +38,9 @@ extension MovingAverage.Kind {
     /// The average of `x` over `n` bars (`volume` only for VWMA). SMA and EMA are the chart's long-standing ones.
     func compute(_ x: [Double], _ n: Int, volume: [Double] = []) -> [Double] {
         let n = max(1, n)
+        #if RUST_CORE
+        if RustCore.enabled, let r = RustCore.movingAverage(self, x, n, volume: volume) { return r }
+        #endif
         switch self {
         case .sma: return TA.sma(x, n)
         case .ema: return TA.ema(x, n)
