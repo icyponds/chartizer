@@ -104,7 +104,7 @@ public sealed partial class MainWindow : Window
             var narrow = e.NewSize.Width < 1300;
             StudiesButton.Content = narrow ? "ƒx" : "Indicators";
             CompareButton.Content = narrow ? "vs" : "Compare";
-            LayoutButton.Content = narrow ? new FontIcon { Glyph = "\uE74E", FontSize = 14 } : "Layout";
+            LayoutButton.Content = narrow ? new FontIcon { Glyph = "\uE81E", FontSize = 14 } : "Layout";
         };
         BuildDrawTools();
         BuildCompare();

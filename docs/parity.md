@@ -114,7 +114,8 @@ Enforce new platforms: no
 | Compare symbols, formulas | ✓ | ✓ | ✓ | 2026-12-13 CI | Formulas as chart symbols or compares; compares switch to % and are saved; legend chips with remove |
 | Symbol search: built-ins, watchlists, Yahoo (every instrument type, exchange and flag), add to watchlist or compare from a hit | ✓ | ✓ | ✓ | 2026-12-13 CI | The crypto exchange directory (Kraken / Binance / OKX pairs) not yet |
 | Drawing tools, magnet | ✓ | ✓ | ✓ | 2026-12-13 CI | All 11 tools, select / drag / delete / color, saved per symbol |
-| Events (E / D), financials, options chain and strategies, futures curves, portfolios | — | — | — | | Core math is ported; UI not yet |
+| Events: E / D bubbles (beat / miss colors, stacking, next earnings), hover title, card on click or tap | ✓ | ✓ | ✓ | 2026-12-13 CI | Dividends from Yahoo, report dates from SEC (with the contact email from settings, as on the Mac); the card's financials lines come with the financials row |
+| Financials, options chain and strategies, futures curves, portfolios | — | — | — | | Core math is ported; UI not yet |
 | Multi-chart grid (all 23 presets, symbol / timeframe follow), saved layouts (save, save as, rename, delete, include symbol) | ✓ | ✓ | ✓ | 2026-12-13 CI | layouts.json in the Swift shape; no dragging the dividers or crosshair sync across charts yet |
 | Settings and reset to defaults, sync | — | — | — | | |
 | AI control (MCP server) | — | — | — | | Mac-only today (iOS has none either); the Linux and Windows apps could host it later |
