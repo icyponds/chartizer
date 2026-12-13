@@ -1872,12 +1872,12 @@ struct ChartView: View {
             }
             m += [.action("Settings…") { studySettings = st.id },
                   .action(studyVisible(st) ? "Hide" : "Show") { onToggleHidden(key) }]
-            if paneEditable, layerKeys.contains(key) { m.append(visualOrderEntry(key)) }
+            if paneEditable, layerKeys.contains(key) { m += [visualOrderEntry(key), arrangeEntry(marking: key)] }
             m.append(.action("Remove \(st.kind.short)", icon: "trash", destructive: true) { removeStudySafely(st.id) })
             return m
         }
         // Right-click (long-press on the phone): visual order, for what's drawn on the price chart.
-        if paneEditable, layerKeys.contains(key) { m.append(visualOrderEntry(key)) }
+        if paneEditable, layerKeys.contains(key) { m += [visualOrderEntry(key), arrangeEntry(marking: key)] }
         if paneEditable, key.hasPrefix("cmp:") || key == "volume" {
             m.append(.action(key == "volume" ? "Hide" : "Remove", icon: key == "volume" ? "eye.slash" : "trash", destructive: true) { removeSeries(key) })
         }
@@ -1891,9 +1891,13 @@ struct ChartView: View {
         var m: [MenuEntry] = []
         if let s = selected { m.append(.action("Delete drawing") { onDeleteDrawing(s); selected = nil }) }
         let inPlot = hover.map { ref.plot.contains($0) } ?? true
-        if paneEditable {
-            if selected != nil { m.append(visualOrderEntry("drawings")) }
-            else if inPlot { m.append(visualOrderEntry("price")) }
+        if paneEditable, inPlot || selected != nil {
+            // What's under the pointer (the same hit test as a click), else the price.
+            var target = "price"
+            if selected != nil { target = "drawings" }
+            else if let h = hover, let f = frame(ref.plot), let k = seriesHit(h, f) { target = k.hasPrefix("ma:") ? "ma" : k }
+            m.append(visualOrderEntry(target))
+            m.append(arrangeEntry(marking: target))
         }
         m.append(.action("Reset chart view") { resetView() })
         if paneEditable, let h = hover, let f = frame(ref.plot), ref.plot.contains(h), !bars.isEmpty {
@@ -1910,6 +1914,33 @@ struct ChartView: View {
         return m
     }
 
+    /// Everything on the price chart, front to back, grouped like the legend (the averages as one row, each indicator
+    /// its own row), each with its moves; the item that was right-clicked is marked.
+    private func arrangeEntry(marking target: String) -> MenuEntry {
+        let order = Array(store.resolvedLayers.reversed())
+        var rows: [MenuEntry] = order.map { key in
+            let title = (key == target ? "✓ " : "") + layerTitle(key)
+            return .submenu(title, moves(key))
+        }
+        if !store.layerOrder.isEmpty { rows += [.divider, .action("Reset order") { store.layerOrder = [] }] }
+        return .submenu(Platform.isMac ? "Arrange all (front to back)" : "Arrange all, front to back", rows)
+    }
+
+    /// A layer's name as the legend shows it: "8 MAs", "VWAP Session", "Compare MSFT".
+    private func layerTitle(_ key: String) -> String {
+        if key == "ma" { return "\(averages.count) MAs" }
+        if key.hasPrefix("st:"), let st = studies.first(where: { "st:\($0.id)" == key }) { return st.title }
+        return Layers.title(key, studies: store.studies)
+    }
+
+    private func moves(_ key: String) -> [MenuEntry] {
+        LayerMove.allCases.map { mv in
+            .action(mv.title, icon: mv.icon, enabled: Layers.canMove(store.layerOrder, key: key, mv, present: store.presentLayers, studies: store.studies)) {
+                store.moveLayer(key, mv)
+            }
+        }
+    }
+
     /// "Visual order: <item>" with the four moves (and Reset order).
     private func visualOrderEntry(_ key: String) -> MenuEntry {
         var items: [MenuEntry] = LayerMove.allCases.map { mv in
@@ -1918,7 +1949,7 @@ struct ChartView: View {
             }
         }
         if !store.layerOrder.isEmpty { items += [.divider, .action("Reset order") { store.layerOrder = [] }] }
-        return .submenu(Platform.isMac ? "Visual order: \(Layers.title(key, studies: store.studies))" : "Visual order", items)
+        return .submenu("Visual order: \(layerTitle(key))", items)
     }
 
     /// Mac: notes when a menu opens and closes (see ChartRef.menuOpen).

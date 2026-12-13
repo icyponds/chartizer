@@ -16,7 +16,7 @@ extension View {
         #if os(macOS)
         overlay(RightClickCatcher(items: items))
         #else
-        contextMenu { MenuEntryViews(entries: items()) }
+        contextMenu { MenuEntryViews(entries: items(), depth: 0) }
         #endif
     }
 }
@@ -24,6 +24,7 @@ extension View {
 #if os(iOS)
 private struct MenuEntryViews: View {
     let entries: [MenuEntry]
+    let depth: Int
     var body: some View {
         ForEach(Array(entries.enumerated()), id: \.offset) { _, e in
             switch e {
@@ -32,7 +33,13 @@ private struct MenuEntryViews: View {
                     if let icon { Label(t, systemImage: icon) } else { Text(t) }
                 }
                 .disabled(!enabled)
-            case let .submenu(t, sub): Section(t) { MenuEntryViews(entries: sub) }
+            case let .submenu(t, sub):
+                // A flat group at the top reads best as a section; nested groups as submenus.
+                if depth == 0, !sub.contains(where: { if case .submenu = $0 { return true }; return false }) {
+                    Section(t) { MenuEntryViews(entries: sub, depth: depth + 1) }
+                } else {
+                    Menu(t) { MenuEntryViews(entries: sub, depth: depth + 1) }
+                }
             case .divider: Divider()
             }
         }

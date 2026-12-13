@@ -49,9 +49,10 @@ extended-hours stock data, financials and futures curves, all from free data sou
 - Click a line on the chart (a moving average, an indicator, a compare), a volume bar, a volume profile or an
   indicator pane, or its legend line, to select it: it's drawn bolder and its legend line is outlined. Delete removes it
   (volume is hidden), Esc deselects, ⌘Z brings it back. On iPhone tap it, then Remove
-- Visual order: right-click a legend line or the chart (long-press on iPhone) → Visual order → Bring to front /
-  Bring forward / Send backward / Send to back, for price, volume, the moving averages, each overlay indicator or
-  compare, and drawings. Saved with the chart and its layouts (`get_visual_order`, `set_visual_order`)
+- Visual order: right-click what you want to move (a line, the volume, a profile, a legend line; long-press on
+  iPhone) → Visual order: <it> → Bring to front / Bring forward / Send backward / Send to back. Nothing under the
+  pointer means the price. "Arrange all" lists everything on the price chart front to back, grouped like the legend
+  (the moving averages as one row, each indicator its own row), each with the same moves. Saved with the chart and its layouts (`get_visual_order`, `set_visual_order`)
 - The price chart is a pane like the indicator panes: move any pane up or down (legend arrows or right-click), RSI
   can sit above the chart; drag a divider to resize
 - Drawing tools with magnet mode (the magnet in the tool capsule, or hold ⌘: points snap to the high, low, open or
