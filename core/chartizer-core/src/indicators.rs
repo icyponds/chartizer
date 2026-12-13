@@ -322,6 +322,110 @@ pub struct StudyOutput {
 pub struct StudyStyle {
     pub source: Option<PriceSource>,
     pub ma_type: Option<MaKind>,
+    pub offset: Option<i64>,
+    pub precision: Option<usize>,
+    /// One output line's look, by line name ("Upper", "Signal"…).
+    pub lines: std::collections::BTreeMap<String, LineOverride>,
+    pub levels: Option<Vec<f64>>,
+    pub show_levels: Option<bool>,
+    pub level_fill: Option<bool>,
+}
+
+/// IndicatorStyle.swift `LineStyle`: what a person changed on one output line.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LineOverride {
+    pub color: Option<String>,
+    pub width: Option<f64>,
+    pub dashed: Option<bool>,
+    pub hidden: Option<bool>,
+}
+
+impl StudyStyle {
+    pub fn is_empty(&self) -> bool {
+        *self == StudyStyle::default()
+    }
+}
+
+impl StudyKind {
+    /// Takes an offset (overlays drawn on price, and the plain averages).
+    pub fn takes_offset(self) -> bool {
+        matches!(self, Bb | Keltner | Donchian | Envelope | Wma | Hma | Vwma | Dema | Tema)
+    }
+
+    /// Whole-number inputs (lengths); the rest are multipliers or percentages.
+    pub fn is_integer(self, param: usize) -> bool {
+        let Some(p) = self.params().get(param) else { return true };
+        let n = p.0.to_lowercase();
+        !(n.contains("mult") || n.contains("stddev") || n.contains("percent") || n.contains("factor") || n.contains("start")
+            || n.contains("increment") || n == "max" || n.contains("deviations") || n.contains('×') || n.contains("width"))
+    }
+}
+
+impl Study {
+    /// The settings a person can change, applied to the computed lines (Study.styled). Returns the output, the
+    /// precision for its pane labels and whether to shade between the guide levels.
+    pub fn styled(&self, out: StudyOutput) -> (StudyOutput, Option<usize>, Option<bool>) {
+        let Some(st) = self.style.as_ref().filter(|s| !s.is_empty()) else { return (out, None, None) };
+        let mut o = out;
+        if let Some(k) = st.offset.filter(|k| *k != 0) {
+            for l in &mut o.lines {
+                l.values = crate::chart::shifted(&l.values, k);
+            }
+        }
+        for l in &mut o.lines {
+            let Some(ls) = st.lines.get(&l.name) else { continue };
+            if let Some(c) = &ls.color {
+                l.color = c.clone();
+                l.colors = None;
+            }
+            if let Some(w) = ls.width {
+                l.width = w;
+            }
+            if let Some(d) = ls.dashed {
+                if matches!(l.style, LineStyle::Line | LineStyle::Dashed) {
+                    l.style = if d { LineStyle::Dashed } else { LineStyle::Line };
+                }
+            }
+            if ls.hidden == Some(true) {
+                l.hidden = true;
+            }
+        }
+        if let Some(lv) = &st.levels {
+            let mut v = lv.clone();
+            v.sort_by(f64::total_cmp);
+            o.levels = v;
+        }
+        if st.show_levels == Some(false) {
+            o.levels.clear();
+        }
+        (o, st.precision, st.level_fill)
+    }
+
+    /// Inputs within sense: lengths at least 1 (and whole), other inputs positive; style values clamped.
+    pub fn validate(&mut self) {
+        let kind = self.kind;
+        for (k, v) in self.params.iter_mut().enumerate() {
+            if !v.is_finite() {
+                *v = kind.params().get(k).map(|p| p.1).unwrap_or(1.0);
+            }
+            *v = if kind.is_integer(k) { v.round().clamp(1.0, 5000.0) } else { v.max(0.0001) };
+        }
+        if let Some(st) = &mut self.style {
+            if let Some(o) = st.offset {
+                st.offset = if o == 0 { None } else { Some(o.clamp(-500, 500)) };
+            }
+            if let Some(p) = st.precision {
+                st.precision = Some(p.min(8));
+            }
+            if let Some(lv) = &mut st.levels {
+                lv.retain(|x| x.is_finite());
+                lv.sort_by(f64::total_cmp);
+            }
+            if st.is_empty() {
+                self.style = None;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

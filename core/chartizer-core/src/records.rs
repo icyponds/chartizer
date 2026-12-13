@@ -2,7 +2,7 @@
 //! settings files and synced layouts read the same on every platform. Fields this port doesn't use yet are kept
 //! as they were (`extra`), so a round trip through another platform loses nothing.
 
-use crate::indicators::{MaKind, PriceSource, Study, StudyKind, StudyStyle};
+use crate::indicators::{LineOverride, MaKind, PriceSource, Study, StudyKind, StudyStyle};
 use serde_json::{json, Map, Value};
 
 /// A study with its id and the saved fields the Rust side doesn't model yet.
@@ -32,12 +32,11 @@ impl StudyRecord {
         }
         let mut extra = Map::new();
         if let Some(st) = v.get("style").and_then(Value::as_object) {
-            let source = st.get("source").and_then(Value::as_str).and_then(PriceSource::from_name);
-            let ma_type = st.get("maType").and_then(Value::as_str).and_then(MaKind::from_name);
-            if source.is_some() || ma_type.is_some() {
-                study.style = Some(StudyStyle { source, ma_type });
+            let style = style_from_json(st);
+            if !style.is_empty() {
+                study.style = Some(style);
             }
-            let rest: Map<String, Value> = st.iter().filter(|(k, _)| *k != "source" && *k != "maType").map(|(k, v)| (k.clone(), v.clone())).collect();
+            let rest: Map<String, Value> = st.iter().filter(|(k, _)| !STYLE_KEYS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
             if !rest.is_empty() {
                 extra.insert("style".into(), Value::Object(rest));
             }
@@ -73,12 +72,7 @@ impl StudyRecord {
         }
         let mut style = self.extra.get("style").and_then(Value::as_object).cloned().unwrap_or_default();
         if let Some(st) = &self.study.style {
-            if let Some(s) = st.source {
-                style.insert("source".into(), json!(s.name()));
-            }
-            if let Some(m) = st.ma_type {
-                style.insert("maType".into(), json!(m.name()));
-            }
+            style_to_json(st, &mut style);
         }
         if !style.is_empty() {
             o.insert("style".into(), Value::Object(style));
@@ -91,26 +85,48 @@ impl StudyRecord {
         Value::Object(o)
     }
 
-    /// What a settings sheet shows: inputs with their names, color, source and MA type where the kind takes them.
-    pub fn describe(&self) -> Value {
+    /// What a settings sheet shows: inputs, color, and the style options this kind takes, with the output lines'
+    /// names and looks (computed on `bars`) and its guide levels.
+    pub fn describe(&self, bars: &[crate::Bar], intraday: bool) -> Value {
         let k = self.study.kind;
+        let st = self.study.style.clone().unwrap_or_default();
+        let shipped = Study { style: None, ..self.study.clone() }.compute(bars, intraday);
+        let (styled, _, _) = self.study.styled(shipped.clone());
+        let lines: Vec<Value> = styled
+            .lines
+            .iter()
+            .map(|l| {
+                json!({"name": l.name, "color": l.color, "width": l.width, "dashed": l.style == crate::indicators::LineStyle::Dashed,
+                       "dashable": matches!(l.style, crate::indicators::LineStyle::Line | crate::indicators::LineStyle::Dashed), "hidden": l.hidden})
+            })
+            .collect();
         json!({
             "id": self.id,
             "kind": k.name(),
             "short": k.short(),
             "overlay": k.overlay(),
             "color": self.study.color,
-            "params": k.params().iter().enumerate().map(|(i, (name, def))| json!({"name": name, "value": self.study.p(i), "default": def})).collect::<Vec<_>>(),
-            "source": k.default_source().map(|d| self.study.style.as_ref().and_then(|s| s.source).unwrap_or(d).name()),
+            "params": k.params().iter().enumerate().map(|(i, (name, def))| json!({"name": name, "value": self.study.p(i), "default": def, "integer": k.is_integer(i)})).collect::<Vec<_>>(),
+            "source": k.default_source().map(|d| st.source.unwrap_or(d).name()),
             "sources": k.default_source().map(|_| PriceSource::ALL.iter().map(|s| s.name()).collect::<Vec<_>>()),
+            "maType": self.study.ma_type().map(|m| m.name()),
+            "maTypes": k.default_ma().map(|_| MaKind::ALL.iter().map(|m| m.name()).collect::<Vec<_>>()),
+            "offset": if k.takes_offset() { json!(st.offset.unwrap_or(0)) } else { Value::Null },
+            "precision": st.precision,
+            "lines": lines,
+            "levels": if k.overlay() { Value::Null } else { json!(st.levels.clone().unwrap_or(shipped.levels.clone())) },
+            "showLevels": st.show_levels.unwrap_or(true),
+            "levelFill": st.level_fill.unwrap_or(shipped.range.is_some()),
         })
     }
 
-    /// Applies a settings sheet's changes: `{"params":[…],"color":"#…","source":"close"}` (each optional).
+    /// Applies a settings sheet's changes (each optional): params, color, source, maType, offset, precision
+    /// (null: automatic), lines {name: {color, width, dashed, hidden}}, levels, showLevels, levelFill.
     pub fn update(&mut self, v: &Value) {
+        let kind = self.study.kind;
         if let Some(p) = v.get("params").and_then(Value::as_array) {
             let vals: Vec<f64> = p.iter().filter_map(Value::as_f64).collect();
-            if vals.len() == self.study.kind.params().len() {
+            if vals.len() == kind.params().len() {
                 self.study.params = vals;
             }
         }
@@ -119,18 +135,144 @@ impl StudyRecord {
                 self.study.color = c.to_string();
             }
         }
+        let mut st = self.study.style.clone().unwrap_or_default();
         if let Some(src) = v.get("source").and_then(Value::as_str).and_then(PriceSource::from_name) {
-            if self.study.kind.default_source().is_some() {
-                let ma = self.study.style.as_ref().and_then(|s| s.ma_type);
-                self.study.style = Some(StudyStyle { source: Some(src), ma_type: ma });
+            if kind.default_source().is_some() {
+                st.source = if Some(src) == kind.default_source() { None } else { Some(src) };
             }
         }
+        if let Some(m) = v.get("maType").and_then(Value::as_str).and_then(MaKind::from_name) {
+            if kind.default_ma().is_some() {
+                st.ma_type = if Some(m) == kind.default_ma() { None } else { Some(m) };
+            }
+        }
+        if let Some(o) = v.get("offset").and_then(Value::as_i64) {
+            if kind.takes_offset() {
+                st.offset = Some(o);
+            }
+        }
+        if let Some(p) = v.get("precision") {
+            st.precision = p.as_u64().map(|p| p as usize);
+        }
+        if let Some(ls) = v.get("lines").and_then(Value::as_object) {
+            for (name, l) in ls {
+                let e = st.lines.entry(name.clone()).or_default();
+                if let Some(c) = l.get("color").and_then(Value::as_str) {
+                    e.color = Some(c.to_string());
+                }
+                if let Some(w) = l.get("width").and_then(Value::as_f64) {
+                    e.width = Some(w.clamp(0.5, 6.0));
+                }
+                if let Some(d) = l.get("dashed").and_then(Value::as_bool) {
+                    e.dashed = Some(d);
+                }
+                if let Some(h) = l.get("hidden").and_then(Value::as_bool) {
+                    e.hidden = if h { Some(true) } else { None };
+                }
+            }
+        }
+        if let Some(lv) = v.get("levels").and_then(Value::as_array) {
+            st.levels = Some(lv.iter().filter_map(Value::as_f64).collect());
+        }
+        if let Some(b) = v.get("showLevels").and_then(Value::as_bool) {
+            st.show_levels = if b { None } else { Some(false) };
+        }
+        if let Some(b) = v.get("levelFill").and_then(Value::as_bool) {
+            st.level_fill = Some(b);
+        }
+        self.study.style = Some(st);
+        self.study.validate();
     }
 
     pub fn reset(&mut self) {
         let kind = self.study.kind;
         self.study = Study::new(kind);
         self.extra.remove("style");
+    }
+}
+
+const STYLE_KEYS: [&str; 8] = ["source", "maType", "offset", "precision", "lines", "levels", "showLevels", "levelFill"];
+
+fn style_from_json(st: &Map<String, Value>) -> StudyStyle {
+    let lines = st
+        .get("lines")
+        .and_then(Value::as_object)
+        .map(|m| {
+            m.iter()
+                .map(|(k, l)| {
+                    (
+                        k.clone(),
+                        LineOverride {
+                            color: l.get("color").and_then(Value::as_str).map(String::from),
+                            width: l.get("width").and_then(Value::as_f64),
+                            dashed: l.get("dashed").and_then(Value::as_bool),
+                            hidden: l.get("hidden").and_then(Value::as_bool),
+                        },
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    StudyStyle {
+        source: st.get("source").and_then(Value::as_str).and_then(PriceSource::from_name),
+        ma_type: st.get("maType").and_then(Value::as_str).and_then(MaKind::from_name),
+        offset: st.get("offset").and_then(Value::as_i64),
+        precision: st.get("precision").and_then(Value::as_u64).map(|p| p as usize),
+        lines,
+        levels: st.get("levels").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_f64).collect()),
+        show_levels: st.get("showLevels").and_then(Value::as_bool),
+        level_fill: st.get("levelFill").and_then(Value::as_bool),
+    }
+}
+
+fn style_to_json(st: &StudyStyle, o: &mut Map<String, Value>) {
+    for k in STYLE_KEYS {
+        o.remove(k);
+    }
+    if let Some(s) = st.source {
+        o.insert("source".into(), json!(s.name()));
+    }
+    if let Some(m) = st.ma_type {
+        o.insert("maType".into(), json!(m.name()));
+    }
+    if let Some(x) = st.offset {
+        o.insert("offset".into(), json!(x));
+    }
+    if let Some(x) = st.precision {
+        o.insert("precision".into(), json!(x));
+    }
+    let lines: Map<String, Value> = st
+        .lines
+        .iter()
+        .filter(|(_, l)| **l != LineOverride::default())
+        .map(|(k, l)| {
+            let mut m = Map::new();
+            if let Some(c) = &l.color {
+                m.insert("color".into(), json!(c));
+            }
+            if let Some(w) = l.width {
+                m.insert("width".into(), json!(w));
+            }
+            if let Some(d) = l.dashed {
+                m.insert("dashed".into(), json!(d));
+            }
+            if let Some(h) = l.hidden {
+                m.insert("hidden".into(), json!(h));
+            }
+            (k.clone(), Value::Object(m))
+        })
+        .collect();
+    if !lines.is_empty() {
+        o.insert("lines".into(), Value::Object(lines));
+    }
+    if let Some(x) = &st.levels {
+        o.insert("levels".into(), json!(x));
+    }
+    if let Some(x) = st.show_levels {
+        o.insert("showLevels".into(), json!(x));
+    }
+    if let Some(x) = st.level_fill {
+        o.insert("levelFill".into(), json!(x));
     }
 }
 

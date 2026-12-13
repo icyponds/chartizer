@@ -289,7 +289,15 @@ impl Session {
 
     /// The indicators on the chart, described for settings sheets.
     pub fn studies_json(&self) -> Value {
-        Value::Array(self.studies.iter().map(StudyRecord::describe).collect())
+        let intraday = self.interval.is_intraday();
+        let sample: Vec<Bar>;
+        let bars = if self.chart.bars.len() >= 50 {
+            &self.chart.bars[..]
+        } else {
+            sample = demo_bars(120, 1, self.interval);
+            &sample[..]
+        };
+        Value::Array(self.studies.iter().map(|s| s.describe(bars, intraday)).collect())
     }
 
     /// Moving averages, in the Swift app's shape.
@@ -499,12 +507,12 @@ impl Session {
         let n_panes = self.studies.iter().filter(|s| !s.study.kind.overlay()).count();
         for r in &self.studies {
             let s = &r.study;
-            let out = s.compute(bars, intraday);
+            let (out, precision, level_fill) = s.styled(s.compute(bars, intraday));
             if s.kind.overlay() {
                 overlays.push(out);
             } else {
                 let h = r.pane_height.or(old.get(panes.len()).copied()).unwrap_or_else(|| Chart::default_pane_height(self.size.1.max(400.0), n_panes));
-                panes.push(Pane { out, color: s.color.clone(), height: h, scale: 1.0, precision: None, level_fill: None });
+                panes.push(Pane { out, color: s.color.clone(), height: h, scale: 1.0, precision, level_fill });
             }
         }
         self.chart.overlays = overlays;

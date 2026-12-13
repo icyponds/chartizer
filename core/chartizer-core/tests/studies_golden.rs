@@ -14,7 +14,7 @@ fn studies_match_swift() {
         let source = c.get("source").and_then(|s| s.as_str()).map(|s| PriceSource::from_name(s).unwrap());
         let ma_type = c.get("ma_type").and_then(|s| s.as_str()).map(|s| MaKind::from_name(s).unwrap());
         if source.is_some() || ma_type.is_some() {
-            st.style = Some(StudyStyle { source, ma_type });
+            st.style = Some(StudyStyle { source, ma_type, ..Default::default() });
         }
         let series = c["series"].as_str().unwrap();
         let bars = bars(&g["series"][series]);
