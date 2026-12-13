@@ -234,6 +234,11 @@ struct ChartView: View {
         let _ = activeTool != nil ? MagnetState.shared.active : false
         let _ = ThemeState.shared.id
         let _ = ThemeState.shared.revision
+        observersB(observersA(chartContent))
+    }
+
+    // The body is split in pieces so older compilers (Xcode 26) type-check it in time.
+    private var chartContent: some View {
         GeometryReader { geo in
             let paneHs = paneHeights(geo.size.height - timeAxisHeight)
             let plot = CGRect(x: 0, y: paneHs.prefix(panesAbove).reduce(0, +), width: max(geo.size.width - axisWidth, 10),
@@ -320,31 +325,11 @@ struct ChartView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("chart")
         }
-        .onAppear {
-            // Debug hook for window captures: CHARTIZER_POPOVER=ma opens the moving-average settings, or an indicator's
-            // short name (RSI, MACD…) opens its settings, a few seconds after launch.
-            if let p = ProcessInfo.processInfo.environment["CHARTIZER_POPOVER"] {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
-                    #if os(macOS)
-                    // In a window of its own, which window captures can find (a popover of a hidden copy isn't drawn).
-                    let content: AnyView = p == "style" ? AnyView(ChartStyleSettings())
-                        : p == "timezone" ? AnyView(TimeZonePicker(symbol: symbol).frame(width: 340, height: 440))
-                        : p == "grid" ? AnyView(GridPanel(windowID: store.liveWindow))
-                        : p == "ma" ? AnyView(ScrollView { MovingAverageEditor() }.frame(height: 620))
-                        : studies.first { $0.kind.short.lowercased() == p.lowercased() }.map { AnyView(StudySettings(id: $0.id)) } ?? AnyView(Text("No \(p)"))
-                    let w = NSWindow(contentViewController: NSHostingController(rootView: content.environment(store)))
-                    w.title = "Settings preview"; w.isReleasedWhenClosed = false; w.orderFront(nil)
-                    debugPreviewWindows.append(w)
-                    #else
-                    if p == "ma" { showMASettings = true } else { studySettings = studies.first { $0.kind.short.lowercased() == p.lowercased() }?.id }
-                    #endif
-                }
-            }
-            recompute(); installScrollMonitor(); watchMenus()
-            restoreZoom()
-            // The plot's width is known after the first layout.
-            DispatchQueue.main.async { restoreZoom() }
-        }
+        .onAppear { appeared() }
+    }
+
+    private func observersA<V: View>(_ v: V) -> some View {
+        v
         .task {
             // Phones without a saved zoom: start at about 5 points per bar rather than the Mac's 150 bars.
             guard !Platform.isMac, savedZoom == nil, legacyBars == nil else { return }
@@ -367,6 +352,10 @@ struct ChartView: View {
                 if !Task.isCancelled, ref.plotWidth > 1 { onZoomChange?(Double(ref.plotWidth) / v) }
             }
         }
+    }
+
+    private func observersB<V: View>(_ v: V) -> some View {
+        v
         .onChange(of: rightOffset) { _, _ in reportView() }
         .onChange(of: syncView) { _, v in applyView(v) }
         .onChange(of: store.panRequest) { _, r in
@@ -1448,6 +1437,40 @@ struct ChartView: View {
 
     /// Earnings data for marker colors and the upcoming-earnings marker. Only for symbols that have E/D events
     /// (stocks); FinancialsProvider caches per symbol.
+    private func appeared() {
+        // Debug hook for window captures: CHARTIZER_POPOVER=ma opens the moving-average settings, or an indicator's
+        // short name (RSI, MACD…) opens its settings, a few seconds after launch.
+        if let p = ProcessInfo.processInfo.environment["CHARTIZER_POPOVER"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                #if os(macOS)
+                // In a window of its own, which window captures can find (a popover of a hidden copy isn't drawn).
+                let content: AnyView
+                switch p {
+                case "style": content = AnyView(ChartStyleSettings())
+                case "timezone": content = AnyView(TimeZonePicker(symbol: symbol).frame(width: 340, height: 440))
+                case "grid": content = AnyView(GridPanel(windowID: store.liveWindow))
+                case "ma": content = AnyView(ScrollView { MovingAverageEditor() }.frame(height: 620))
+                default:
+                    if let st = studies.first(where: { $0.kind.short.lowercased() == p.lowercased() }) {
+                        content = AnyView(StudySettings(id: st.id))
+                    } else {
+                        content = AnyView(Text("No \(p)"))
+                    }
+                }
+                let w = NSWindow(contentViewController: NSHostingController(rootView: content.environment(store)))
+                w.title = "Settings preview"; w.isReleasedWhenClosed = false; w.orderFront(nil)
+                debugPreviewWindows.append(w)
+                #else
+                if p == "ma" { showMASettings = true } else { studySettings = studies.first { $0.kind.short.lowercased() == p.lowercased() }?.id }
+                #endif
+            }
+        }
+        recompute(); installScrollMonitor(); watchMenus()
+        restoreZoom()
+        // The plot's width is known after the first layout.
+        DispatchQueue.main.async { restoreZoom() }
+    }
+
     private func tearDown() {
         ref.menuObservers.forEach { NotificationCenter.default.removeObserver($0) }; ref.menuObservers = []
         #if os(macOS)
