@@ -138,7 +138,7 @@ Status at the start (port/rust-core): the Swift app calls Rust in 13 files (~60 
 
 Done: the Swift copies are gone and the Rust core is required (no `CHARTIZER_RUST_CORE=0` build). Kept for later
 steps: ChartTimeZone short / abbr / second (Foundation zone names and DST), SymbolNames' cache and builtInName
-(search, step 4), IndicatorDefaults (prefs, step 3), and the Swift fallbacks behind `CHARTIZER_RUST_CORE_OFF` for
+(search, step 4: builtInName moved), IndicatorDefaults (prefs, step 3), and the Swift fallbacks behind `CHARTIZER_RUST_CORE_OFF` for
 Expr.parse / combine, VolumeProfile.build / fixed, PortfolioEngine, financials key / quarterLabel, CurveStructure and
 the Yahoo parse (step 9). FuturesInfo month names are now always English (they used the device locale).
 
@@ -190,7 +190,15 @@ hash order, a different order each launch. The other platforms now write the Mac
   the Mac needs (`sync::overlay`); their own extra key (`magnet`) is kept beside them. DateField stays native (below).
 
 ### 4. View logic already in the core
-- [ ] Financials (fin_view, parsing, SEC facts, quarters), options chain / builder (options_view, presets, option_chain), futures curve (curve_view, CurveSpec), search, event markers, net volume
+- [x] Search (search.rs, core/chartizer-ffi/src/swift_search.rs): ExchangeName, instrumentKind, builtInName (memoized
+  per symbol: SymbolNames.describe asks on every redraw), the built-in table, the instant search and the full search's
+  assembly (built-ins, the continuous future, the watchlists, crypto pairs, Yahoo's search answer read as
+  `JSONSerialization` reads it). Swift keeps the fetches (Yahoo chart / search, the crypto directory) and the
+  watchlist symbols' names (SymbolNames' cache, legend labels), passed in. Checked against the recorded Swift answers
+  (RustCoreSearchTests, fixtures/rust-core/testSearch.json: ~22,000 inputs, malformed answers included). Found on the
+  way: the futures-name month cut (`,Feb-2027`) ran on bridged NSStrings, where ICU's `$` also matches before one final
+  line terminator, while the typed query's `CL1!` test ran on a Swift String, where it doesn't; the core does both.
+- [ ] Financials (fin_view, parsing, SEC facts, quarters), options chain / builder (options_view, presets, option_chain), futures curve (curve_view, CurveSpec), event markers, net volume
 
 ### 5. Feeds onto chartizer-data
 - [ ] Port what's missing first: FRED, CNBC and DVOL fetches, crypto market cap (CMC / Gecko), WTIRoll, Hyperliquid (markets, bars, contexts, perp stats), IndexCFD choice / freshness, FeedDelay, DataValidation

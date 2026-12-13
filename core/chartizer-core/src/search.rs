@@ -333,13 +333,7 @@ pub fn parse_yahoo_search(v: &Value, now: Now) -> Vec<SearchHit> {
         let mut name = q["shortname"].as_str().or(q["longname"].as_str()).unwrap_or("").to_string();
         // "Micro Gold Futures,Feb-2027": the continuous 1! symbol has no fixed month; drop it.
         if kind == "futures" {
-            if let Some(i) = name.rfind(',') {
-                let tail = name[i + 1..].trim();
-                let b = tail.as_bytes();
-                if b.len() >= 6 && b[0].is_ascii_uppercase() && b[1].is_ascii_lowercase() && b[2].is_ascii_lowercase() && b[3] == b'-' && b[4..].iter().all(u8::is_ascii_digit) {
-                    name.truncate(i);
-                }
-            }
+            strip_contract_month(&mut name);
         }
         let exchange = exchange_name(s, q["exchange"].as_str(), q["exchDisp"].as_str(), now);
         add_hit(&mut out, SearchHit { symbol: sym, name, exchange, kind });
@@ -366,4 +360,189 @@ pub fn crypto_hits(pairs: &[crate::crypto::Pair]) -> Vec<SearchHit> {
             kind: if p.perp { "perp" } else { "crypto" }.into(),
         })
         .collect()
+}
+
+/// Drops a trailing contract month (",Feb-2027", ", Dec-26") from a futures name, as Swift's
+/// `,\s*[A-Z][a-z]{2}-\d{2,4}$` did on the names `JSONSerialization` read (NSStrings, so ICU's rules: `$` also
+/// matches before one final line terminator, which stays).
+pub fn strip_contract_month(name: &mut String) {
+    let body_end = name.len() - final_terminator(name).len();
+    let c: Vec<(usize, char)> = name[..body_end].char_indices().collect();
+    let digits = c.iter().rev().take_while(|(_, ch)| decimal_digit(*ch)).count().min(5);
+    if !(2..=4).contains(&digits) || c.len() < digits + 4 {
+        return;
+    }
+    let m = c.len() - digits;
+    let (u, l1, l2, dash) = (c[m - 4].1, c[m - 3].1, c[m - 2].1, c[m - 1].1);
+    if dash != '-' || !u.is_ascii_uppercase() || !l1.is_ascii_lowercase() || !l2.is_ascii_lowercase() {
+        return;
+    }
+    let mut i = m - 4;
+    while i > 0 && icu_space(c[i - 1].1) {
+        i -= 1;
+    }
+    if i > 0 && c[i - 1].1 == ',' {
+        name.replace_range(c[i - 1].0..body_end, "");
+    }
+}
+
+/// ICU's `\s` (White_Space).
+fn icu_space(c: char) -> bool {
+    c.is_whitespace()
+}
+
+/// The line terminator at the end of `s` that ICU's `$` may stand before ("\r\n", "\n", "\r", …), or "".
+fn final_terminator(s: &str) -> &str {
+    if s.ends_with("\r\n") {
+        return &s[s.len() - 2..];
+    }
+    match s.chars().last() {
+        Some(c @ ('\n' | '\u{b}' | '\u{c}' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}')) => &s[s.len() - c.len_utf8()..],
+        _ => "",
+    }
+}
+
+/// ICU's `\d` (Unicode decimal digits, Nd): each script's run of ten.
+fn decimal_digit(c: char) -> bool {
+    const ZEROS: &[u32] = &[
+        0x30, 0x660, 0x6F0, 0x7C0, 0x966, 0x9E6, 0xA66, 0xAE6, 0xB66, 0xBE6, 0xC66, 0xCE6, 0xD66, 0xDE6, 0xE50, 0xED0, 0xF20, 0x1040, 0x1090,
+        0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90, 0x1B50, 0x1BB0, 0x1C40, 0x1C50, 0xA620, 0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50,
+        0xABF0, 0xFF10, 0x104A0, 0x10D30, 0x11066, 0x110F0, 0x11136, 0x111D0, 0x112F0, 0x11450, 0x114D0, 0x11650, 0x116C0, 0x11730,
+        0x118E0, 0x11950, 0x11C50, 0x11D50, 0x11DA0, 0x16A60, 0x16AC0, 0x16B50, 0x1E140, 0x1E2F0, 0x1E950, 0x1FBF0,
+    ];
+    let u = c as u32;
+    ZEROS.iter().any(|z| (*z..z + 10).contains(&u)) || (0x1D7CE..=0x1D7FF).contains(&u)
+}
+
+// MARK: - The Mac and iOS search, step by step (Store.swift searchSymbols)
+
+/// Swift's `trimmingCharacters(in: .whitespaces)`: tabs and space separators (Zs) at both ends; newlines stay.
+pub fn trim_spaces(s: &str) -> &str {
+    let sp = |c: char| matches!(c, '\t' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}');
+    s.trim_matches(sp)
+}
+
+/// Swift's `hasPrefix`, by Characters (a prefix that ends inside a Character doesn't count).
+fn has_prefix(s: &str, p: &str) -> bool {
+    if !s.starts_with(p) {
+        return false;
+    }
+    if p.is_empty() || s.len() == p.len() {
+        return true;
+    }
+    let next = s[p.len()..].chars().next().unwrap();
+    let last = p.chars().last().unwrap();
+    !(crate::swift_json::extends(next) || last == '\u{200D}' || (last == '\r' && next == '\n'))
+}
+
+fn builtin_matches(sym: &str, name: &str, words: &str, lq: &str) -> bool {
+    let disp = symbols::display(sym).to_lowercase();
+    has_prefix(&disp, lq)
+        || has_prefix(&sym.to_lowercase(), lq)
+        || (crate::swift_json::characters(lq).len() >= 2 && (name.to_lowercase().contains(lq) || words.contains(lq)))
+}
+
+/// What a typed query matches without the network: the built-in instruments (as hits), the watchlist symbols whose
+/// display starts with it (in order, repeats kept: the caller names them), and the continuous future to look up
+/// (root + 1!/2! that no built-in matched).
+pub struct Matches {
+    pub builtin: Vec<SearchHit>,
+    pub watchlist: Vec<SearchHit>,
+    pub continuous: Option<String>,
+}
+
+pub fn matches(q: &str, watchlist: &[String], now: Now) -> Matches {
+    let raw = trim_spaces(q);
+    if raw.is_empty() {
+        return Matches { builtin: vec![], watchlist: vec![], continuous: None };
+    }
+    let lq = raw.to_lowercase();
+    let mut builtin: Vec<SearchHit> = vec![];
+    for (sym, name, kind, words) in BUILT_IN {
+        if builtin_matches(sym, name, words, &lq) && !builtin.iter().any(|h| h.symbol == *sym) {
+            builtin.push(SearchHit { symbol: sym.to_string(), name: name.to_string(), exchange: exchange_name(sym, None, None, now), kind: kind.to_string() });
+        }
+    }
+    let wl = watchlist
+        .iter()
+        .filter(|s| !s.starts_with("###") && has_prefix(&symbols::display(s).to_lowercase(), &lq))
+        .map(|s| SearchHit { symbol: s.clone(), name: String::new(), exchange: exchange_name(s, None, None, now), kind: instrument_kind(s, now).into() })
+        .collect();
+    let uq = raw.to_uppercase();
+    let continuous = (swift_continuous(&uq) && !builtin.iter().any(|h| h.symbol == uq)).then_some(uq);
+    Matches { builtin, watchlist: wl, continuous }
+}
+
+/// `^[A-Z0-9]{1,4}[12]!$` on the typed query (a Swift String, whose `$` is the very end).
+fn swift_continuous(uq: &str) -> bool {
+    let Some(root) = uq.strip_suffix("1!").or_else(|| uq.strip_suffix("2!")) else { return false };
+    (1..=4).contains(&root.len()) && root.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+}
+
+/// The instant results: built-ins, then the named watchlist symbols, each symbol once.
+pub fn local(builtin: Vec<SearchHit>, watchlist: Vec<SearchHit>) -> Vec<SearchHit> {
+    let mut out: Vec<SearchHit> = vec![];
+    for h in builtin.into_iter().chain(watchlist) {
+        if !out.iter().any(|e| e.symbol == h.symbol) {
+            out.push(h);
+        }
+    }
+    out
+}
+
+/// A crypto directory pair as a hit: "BTC / US Dollar" on "🌐 Kraken", perpetuals as "perp".
+pub fn crypto_hit(symbol: &str, base: &str, quote: &str, perp: bool, venue_title: &str) -> SearchHit {
+    SearchHit {
+        symbol: symbol.to_string(),
+        name: format!("{} / {}{}", base, if quote == "USD" { "US Dollar" } else { quote }, if perp { " perpetual" } else { "" }),
+        exchange: format!("🌐 {venue_title}"),
+        kind: if perp { "perp" } else { "crypto" }.into(),
+    }
+}
+
+/// Yahoo's chart answer for a continuous future as its hit: its short name (else "CL continuous futures") and the
+/// exchange it names. None when the answer has no result.
+pub fn continuous_hit(uq: &str, chart: &Value, now: Now) -> Option<SearchHit> {
+    let res = chart.get("chart")?.as_object()?.get("result")?.as_array()?;
+    if !res.iter().all(Value::is_object) {
+        return None;
+    }
+    let meta = res.first()?.get("meta").filter(|m| m.is_object());
+    let field = |k: &str| meta.and_then(|m| m[k].as_str());
+    let root: String = { let mut c: Vec<char> = uq.chars().collect(); c.truncate(c.len().saturating_sub(2)); c.into_iter().collect() };
+    let name = field("shortName").map(str::to_string).unwrap_or_else(|| format!("{root} continuous futures"));
+    Some(SearchHit { symbol: uq.to_string(), name, exchange: exchange_name(uq, field("exchangeName"), None, now), kind: "futures".into() })
+}
+
+/// Yahoo's search answer as hits in its order, repeats kept; None when it has no list of quotes (as Swift's
+/// `as? [[String: Any]]` gave none when one entry isn't an object).
+pub fn yahoo_hits(v: &Value, now: Now) -> Option<Vec<SearchHit>> {
+    let quotes = v.as_object()?.get("quotes")?.as_array()?;
+    if !quotes.iter().all(Value::is_object) {
+        return None;
+    }
+    let mut out = vec![];
+    for q in quotes {
+        let one = parse_yahoo_search(&json!({ "quotes": [q] }), now);
+        out.extend(one);
+    }
+    Some(out)
+}
+
+/// The full search from what was fetched, in Swift's order: built-ins, the continuous future in front, the named
+/// watchlist symbols, crypto, then Yahoo's hits (a hit without a name takes a later one's).
+pub fn assemble(builtin: Vec<SearchHit>, continuous: Option<SearchHit>, watchlist: Vec<SearchHit>, crypto: Vec<SearchHit>, yahoo: Vec<SearchHit>) -> Vec<SearchHit> {
+    let mut out: Vec<SearchHit> = vec![];
+    for h in builtin {
+        add_hit(&mut out, h);
+    }
+    if let Some(c) = continuous {
+        if !out.iter().any(|h| h.symbol == c.symbol) {
+            out.insert(0, c);
+        }
+    }
+    for h in watchlist.into_iter().chain(crypto).chain(yahoo) {
+        add_hit(&mut out, h);
+    }
+    out
 }

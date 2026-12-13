@@ -195,6 +195,25 @@ extension RustCore {
 
     // MARK: Futures
 
+    // MARK: Search
+
+    private static let builtInLock = NSLock()
+    nonisolated(unsafe) private static var builtInMemo: [String: String?] = [:]
+
+    /// A built-in instrument's name (search.rs); kept per symbol, as SymbolNames.describe asks on every redraw.
+    static func builtInName(_ s: String) -> String? {
+        builtInLock.lock()
+        let hit = builtInMemo[s]
+        builtInLock.unlock()
+        if let hit { return hit }
+        guard let r = optString("builtInName", ["s": s]) else { return nil }
+        builtInLock.lock()
+        if builtInMemo.count >= 4096 { builtInMemo.removeAll(keepingCapacity: true) }
+        builtInMemo[s] = r
+        builtInLock.unlock()
+        return r
+    }
+
     private static let futuresLock = NSLock()
     nonisolated(unsafe) private static var futuresMemo: [String: FuturesInfo?] = [:]
     nonisolated(unsafe) private static var futuresYear = 0

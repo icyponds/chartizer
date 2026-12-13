@@ -1,0 +1,38 @@
+{
+  "areas" : {
+    "search.assemble" : {
+      "h" : "7497b95cb7cd0e4e",
+      "n" : 3168
+    },
+    "search.assembleCont" : {
+      "h" : "11a12d020280121",
+      "n" : 2376
+    },
+    "search.builtInName" : {
+      "h" : "20ef30e50f52564c",
+      "n" : 485
+    },
+    "search.continuous" : {
+      "h" : "2e4c6451124636f6",
+      "n" : 44
+    },
+    "search.exchange" : {
+      "h" : "47f2698aec88da5c",
+      "n" : 15520
+    },
+    "search.kind" : {
+      "h" : "24ceb329fe4b7f89",
+      "n" : 485
+    },
+    "search.local" : {
+      "h" : "608e4975abe4b96",
+      "n" : 88
+    },
+    "search.localNoNames" : {
+      "h" : "11a048633f2851bc",
+      "n" : 88
+    }
+  },
+  "now" : 1797190358,
+  "zone" : "America\/New_York"
+}
