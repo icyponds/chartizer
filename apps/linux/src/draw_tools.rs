@@ -1,0 +1,167 @@
+//! The drawing tools: a floating toolbar over the chart's left edge (favorites, more tools, magnet, color and
+//! delete for the selected drawing), as on the Mac. Placing, selecting and dragging go through the core.
+
+use crate::{settings, Shared, Ui};
+use adw::prelude::*;
+use gtk::{gdk, glib};
+use serde_json::{json, Value};
+use std::rc::Rc;
+
+/// A 16 × 16 glyph from the core's icon polygons, filled with the widget's foreground color.
+fn glyph(path: &str) -> gtk::DrawingArea {
+    let polys: Vec<Vec<(f64, f64)>> = path
+        .split('Z')
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| {
+            p.split(['M', 'L'])
+                .filter_map(|xy| {
+                    let mut it = xy.trim().split(',');
+                    Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+                })
+                .collect()
+        })
+        .collect();
+    let a = gtk::DrawingArea::builder().content_width(16).content_height(16).build();
+    a.set_draw_func(move |a, cr, _, _| {
+        let c = a.color();
+        cr.set_source_rgba(c.red() as f64, c.green() as f64, c.blue() as f64, c.alpha() as f64);
+        for p in &polys {
+            for (i, (x, y)) in p.iter().enumerate() {
+                if i == 0 {
+                    cr.move_to(*x, *y)
+                } else {
+                    cr.line_to(*x, *y)
+                }
+            }
+            cr.close_path();
+        }
+        let _ = cr.fill();
+    });
+    a
+}
+
+pub struct Tools {
+    pub widget: gtk::Box,
+    pub refresh: Rc<dyn Fn()>,
+}
+
+pub fn build(state: &Shared, ui: &Rc<Ui>) -> Tools {
+    let (tools, icons) = {
+        let mut st = state.borrow_mut();
+        (st.s.command(&json!({"cmd":"tools"})), st.s.command(&json!({"cmd":"icons"})))
+    };
+    let tools = tools.as_array().cloned().unwrap_or_default();
+    let bar = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).css_classes(["toolbar", "osd", "drawing-tools"]).halign(gtk::Align::Start).valign(gtk::Align::Center).margin_start(8).build();
+    let buttons: Rc<Vec<(String, gtk::ToggleButton)>> = Rc::new(
+        tools
+            .iter()
+            .filter(|t| t["favorite"].as_bool() == Some(true))
+            .map(|t| {
+                let name = t["name"].as_str().unwrap_or_default().to_string();
+                let b = gtk::ToggleButton::builder().child(&glyph(t["icon"].as_str().unwrap_or(""))).tooltip_text(&name).css_classes(["flat"]).build();
+                (name, b)
+            })
+            .collect(),
+    );
+    let set_tool = {
+        let (state, ui) = (state.clone(), ui.clone());
+        Rc::new(move |tool: Option<String>| {
+            state.borrow_mut().s.command(&json!({"cmd":"setTool","tool":tool}));
+            ui.area.queue_draw();
+            ui.area.grab_focus();
+        })
+    };
+    // Guards re-entry while refresh() sets the toggles.
+    let syncing = Rc::new(std::cell::Cell::new(false));
+    for (name, b) in buttons.iter() {
+        let (set_tool, name, syncing, refresh_later) = (set_tool.clone(), name.clone(), syncing.clone(), ());
+        let _ = refresh_later;
+        b.connect_toggled(move |b| {
+            if syncing.get() {
+                return;
+            }
+            set_tool(if b.is_active() { Some(name.clone()) } else { None });
+        });
+        bar.append(b);
+    }
+    // More tools.
+    let more_menu = gtk::gio::Menu::new();
+    for t in tools.iter().filter(|t| t["favorite"].as_bool() != Some(true)) {
+        let name = t["name"].as_str().unwrap_or_default();
+        let item = gtk::gio::MenuItem::new(Some(name), None);
+        item.set_action_and_target_value(Some("win.draw-tool"), Some(&name.to_variant()));
+        more_menu.append_item(&item);
+    }
+    let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("More drawing tools").menu_model(&more_menu).css_classes(["flat"]).direction(gtk::ArrowType::Right).build();
+    bar.append(&more);
+    {
+        let a = gtk::gio::SimpleAction::new("draw-tool", Some(glib::VariantTy::STRING));
+        let set_tool = set_tool.clone();
+        a.connect_activate(move |_, v| set_tool(v.and_then(|v| v.get::<String>())));
+        ui.window.add_action(&a);
+    }
+    bar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let magnet = gtk::ToggleButton::builder()
+        .child(&glyph(icons["magnet"].as_str().unwrap_or("")))
+        .tooltip_text("Magnet: snap points to the nearest high, low, open or close")
+        .css_classes(["flat"])
+        .build();
+    {
+        let (state, syncing) = (state.clone(), syncing.clone());
+        magnet.connect_toggled(move |b| {
+            if syncing.get() {
+                return;
+            }
+            state.borrow_mut().s.command(&json!({"cmd":"magnet","on":b.is_active()}));
+            settings::save(&state);
+        });
+    }
+    bar.append(&magnet);
+    // The selected drawing: its color, and delete.
+    let color = gtk::ColorDialogButton::builder().dialog(&gtk::ColorDialog::builder().with_alpha(false).build()).tooltip_text("Drawing color").visible(false).build();
+    {
+        let (state, ui, syncing) = (state.clone(), ui.clone(), syncing.clone());
+        color.connect_rgba_notify(move |b| {
+            if syncing.get() {
+                return;
+            }
+            let c = b.rgba();
+            let hex = format!("#{:02X}{:02X}{:02X}", (c.red() * 255.0).round() as u8, (c.green() * 255.0).round() as u8, (c.blue() * 255.0).round() as u8);
+            state.borrow_mut().s.command(&json!({"cmd":"setDrawingColor","color":hex}));
+            settings::save(&state);
+            ui.area.queue_draw();
+        });
+    }
+    bar.append(&color);
+    let delete = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text("Delete drawing (Delete)").css_classes(["flat"]).visible(false).build();
+    bar.append(&delete);
+    let refresh: Rc<dyn Fn()> = {
+        let (state, buttons, magnet, color, delete, syncing) = (state.clone(), buttons.clone(), magnet.clone(), color.clone(), delete.clone(), syncing.clone());
+        Rc::new(move || {
+            let ds: Value = state.borrow_mut().s.command(&json!({"cmd":"drawState"}));
+            syncing.set(true);
+            for (name, b) in buttons.iter() {
+                b.set_active(ds["tool"].as_str() == Some(name.as_str()));
+            }
+            magnet.set_active(ds["magnet"].as_bool().unwrap_or(false));
+            let sel = ds["selected"].is_string();
+            color.set_visible(sel);
+            delete.set_visible(sel);
+            if let Some(c) = ds["color"].as_str().and_then(|c| gdk::RGBA::parse(&c[..7.min(c.len())]).ok()) {
+                color.set_rgba(&c);
+            }
+            syncing.set(false);
+        })
+    };
+    {
+        let (state, ui, refresh) = (state.clone(), ui.clone(), refresh.clone());
+        delete.connect_clicked(move |_| {
+            state.borrow_mut().s.command(&json!({"cmd":"deleteSelected"}));
+            settings::save(&state);
+            refresh();
+            ui.area.queue_draw();
+        });
+    }
+    refresh();
+    Tools { widget: bar, refresh }
+}

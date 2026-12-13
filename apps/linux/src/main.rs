@@ -5,6 +5,7 @@
 //! CHARTIZER_DEMO=1 (generated bars, no network), CHARTIZER_SCREENSHOT=<file.png> (saves the window once the chart
 //! has loaded, then quits), CHARTIZER_HOVER=x,y (a crosshair for screenshots), CHARTIZER_DARK=1.
 
+mod draw_tools;
 mod lists;
 mod paint;
 mod settings;
@@ -22,11 +23,14 @@ use gtk::{gdk, gio, glib};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use serde_json::json;
 use std::rc::Rc;
 
 const APP_ID: &str = "io.github.chartizer.Chartizer";
 
 pub(crate) struct State {
+    /// A drag is moving a drawing (not panning).
+    drag_drawing: bool,
     s: Session,
     lists: WatchlistFile,
     quotes: HashMap<String, Quote>,
@@ -80,6 +84,8 @@ pub(crate) struct Ui {
     toast: adw::ToastOverlay,
     window: adw::ApplicationWindow,
     list_button: gtk::MenuButton,
+    /// Syncs the drawing toolbar with the core (set once the toolbar exists).
+    refresh_tools: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
 fn load(state: &Shared, ui: &Rc<Ui>) {
@@ -115,6 +121,17 @@ fn load(state: &Shared, ui: &Rc<Ui>) {
         ui.legend.set_text(&st.s.legend());
         drop(st);
         ui.area.queue_draw();
+        // Debug hook: CHARTIZER_DRAW_DEMO places one of each favorite drawing tool (CI screenshots).
+        if env("CHARTIZER_DRAW_DEMO").is_some() {
+            let (state, ui) = (state.clone(), ui.clone());
+            glib::timeout_add_local_once(std::time::Duration::from_millis(800), move || {
+                state.borrow_mut().s.command(&json!({"cmd":"demoDrawings"}));
+                if let Some(f) = ui.refresh_tools.borrow().as_ref() {
+                    f();
+                }
+                ui.area.queue_draw();
+            });
+        }
         if let Some(path) = env("CHARTIZER_SCREENSHOT") {
             let ui2 = ui.clone();
             glib::timeout_add_local_once(std::time::Duration::from_millis(2500), move || screenshot(&ui2, &path));
@@ -205,7 +222,7 @@ fn build(app: &adw::Application) {
         s.interval = i;
     }
     let interval = s.interval;
-    let state: Shared = Rc::new(RefCell::new(State { s, lists: load_lists(), quotes: HashMap::new(), loading: 0, drag_last: 0.0 }));
+    let state: Shared = Rc::new(RefCell::new(State { s, lists: load_lists(), quotes: HashMap::new(), loading: 0, drag_last: 0.0, drag_drawing: false }));
     settings::load(&state);
     if let Some(st) = env("CHARTIZER_STUDIES") {
         state.borrow_mut().s.set_studies(&st);
@@ -286,7 +303,7 @@ fn build(app: &adw::Application) {
     bp.add_setter(&split, "collapsed", Some(&true.to_value()));
     window.add_breakpoint(bp);
 
-    let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone() });
+    let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone(), refresh_tools: RefCell::new(None) });
     lists::install_actions(&state, &ui);
     lists::rebuild_menu(&state, &ui);
     add_button.set_popover(Some(&lists::add_popover(&state, &ui)));
@@ -322,21 +339,45 @@ fn build(app: &adw::Application) {
     }
 
     // Interactions: drag pans, scroll zooms (sideways scroll pans), the pointer shows the crosshair.
+    let tools = draw_tools::build(&state, &ui);
+    overlay.add_overlay(&tools.widget);
+    let refresh_tools = tools.refresh.clone();
+    *ui.refresh_tools.borrow_mut() = Some(refresh_tools.clone());
     let drag = gtk::GestureDrag::new();
     {
         let state = state.clone();
-        drag.connect_drag_begin(move |_, _, _| state.borrow_mut().drag_last = 0.0);
+        drag.connect_drag_begin(move |_, x, y| {
+            let mut st = state.borrow_mut();
+            st.drag_last = 0.0;
+            st.drag_drawing = st.s.drag_begin(x, y, false);
+        });
     }
     {
         let (state, ui) = (state.clone(), ui.clone());
-        drag.connect_drag_update(move |_, dx, _| {
+        drag.connect_drag_update(move |g, dx, dy| {
             let mut st = state.borrow_mut();
-            let step = dx - st.drag_last;
-            st.drag_last = dx;
-            let pw = st.s.size.0 - AXIS_WIDTH;
-            st.s.chart.pan(step, pw);
+            if st.drag_drawing {
+                if let Some((x0, y0)) = g.start_point() {
+                    st.s.drag_to(x0 + dx, y0 + dy);
+                }
+            } else {
+                let step = dx - st.drag_last;
+                st.drag_last = dx;
+                let pw = st.s.size.0 - AXIS_WIDTH;
+                st.s.chart.pan(step, pw);
+            }
             drop(st);
             ui.area.queue_draw();
+        });
+    }
+    {
+        let state = state.clone();
+        drag.connect_drag_end(move |_, _, _| {
+            let was = std::mem::replace(&mut state.borrow_mut().drag_drawing, false);
+            if was {
+                state.borrow_mut().s.drag_end();
+                settings::save(&state);
+            }
         });
     }
     area.add_controller(drag);
@@ -383,9 +424,23 @@ fn build(app: &adw::Application) {
     area.add_controller(motion);
     let click = gtk::GestureClick::new();
     {
+        let (state, ui, refresh_tools) = (state.clone(), ui.clone(), refresh_tools.clone());
+        click.connect_released(move |_, n, x, y| {
+            if n == 1 {
+                ui.area.grab_focus();
+                let r = state.borrow_mut().s.tap(x, y, false);
+                if r["placed"].as_bool() == Some(true) {
+                    settings::save(&state);
+                }
+                refresh_tools();
+                ui.area.queue_draw();
+            }
+        });
+    }
+    {
         let (state, ui) = (state.clone(), ui.clone());
         click.connect_pressed(move |_, n, _, _| {
-            if n == 2 {
+            if n == 2 && state.borrow().s.chart.active_tool.is_none() {
                 let mut st = state.borrow_mut();
                 st.s.reset_view();
                 drop(st);
@@ -394,6 +449,24 @@ fn build(app: &adw::Application) {
         });
     }
     area.add_controller(click);
+    // Escape stops placing a drawing; Delete removes the selected one.
+    let keys = gtk::EventControllerKey::new();
+    {
+        let (state, ui, refresh_tools) = (state.clone(), ui.clone(), refresh_tools.clone());
+        keys.connect_key_pressed(move |_, key, _, _| {
+            let cmd = match key {
+                gdk::Key::Escape => json!({"cmd":"setTool","tool":null}),
+                gdk::Key::Delete | gdk::Key::BackSpace => json!({"cmd":"deleteSelected"}),
+                _ => return glib::Propagation::Proceed,
+            };
+            state.borrow_mut().s.command(&cmd);
+            settings::save(&state);
+            refresh_tools();
+            ui.area.queue_draw();
+            glib::Propagation::Stop
+        });
+    }
+    area.add_controller(keys);
 
     // Header controls.
     {

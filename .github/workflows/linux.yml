@@ -39,6 +39,8 @@ jobs:
           run btc-daily-studies CHARTIZER_SYMBOL=COINBASE:BTCUSD CHARTIZER_INTERVAL=D CHARTIZER_STUDIES=BB,RSI,MACD
           run aapl-hourly-dark CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=1h CHARTIZER_DARK=1 CHARTIZER_STUDIES=VWAP,RSI
           run demo-offline CHARTIZER_DEMO=1 CHARTIZER_STUDIES=BB,RSI
+          run drawings CHARTIZER_DEMO=1 CHARTIZER_DRAW_DEMO=1 CHARTIZER_HOVER=900,300
+          run drawings-dark CHARTIZER_DEMO=1 CHARTIZER_DRAW_DEMO=1 CHARTIZER_DARK=1
           # Menus and popovers are separate surfaces: capture the whole X screen for those.
           sudo apt-get install -y --no-install-recommends imagemagick >/dev/null
           screen() { name=$1; shift; Xvfb :77 -screen 0 1440x900x24 & xv=$!; sleep 1

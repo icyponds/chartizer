@@ -427,6 +427,32 @@ impl Session {
                 }
                 json!({})
             }
+            // Debug hook for screenshots: one of each favorite tool, placed by position on the current chart, the
+            // trend line selected.
+            "demoDrawings" => {
+                let (w, h) = self.size;
+                let at = |fx: f64, fy: f64| (fx * (w - 70.0), fy * (h - 30.0));
+                let plan: [(DrawingTool, &[(f64, f64)]); 7] = [
+                    (DrawingTool::TrendLine, &[(0.08, 0.70), (0.33, 0.45)]),
+                    (DrawingTool::ParallelChannel, &[(0.38, 0.58), (0.62, 0.42), (0.62, 0.52)]),
+                    (DrawingTool::PriceRange, &[(0.66, 0.60), (0.80, 0.40)]),
+                    (DrawingTool::LongPosition, &[(0.83, 0.50), (0.90, 0.40)]),
+                    (DrawingTool::FibRetracement, &[(0.12, 0.20), (0.30, 0.34)]),
+                    (DrawingTool::HorizontalRay, &[(0.50, 0.26)]),
+                    (DrawingTool::Rectangle, &[(0.43, 0.70), (0.54, 0.80)]),
+                ];
+                for (tool, pts) in plan {
+                    self.chart.active_tool = Some(tool);
+                    self.chart.pending.clear();
+                    for (fx, fy) in pts {
+                        let (x, y) = at(*fx, *fy);
+                        self.tap(x, y, false);
+                    }
+                }
+                let (x, y) = at(0.205, 0.575);
+                self.tap(x, y, false);
+                json!({"count": self.chart.drawings.len()})
+            }
             "drawings" => {
                 self.sync_drawings();
                 Value::Array(self.chart.drawings.iter().map(Drawing::to_json).collect())
