@@ -124,24 +124,12 @@ private final class VenueSocket {
         if !removed.isEmpty { subscribe(Array(removed), on: false) }
     }
 
+    /// Subscribe / unsubscribe messages from chartizer-data (stream.rs: 50 markets a message, as Binance and OKX cap
+    /// arguments; one per market on Hyperliquid).
     private func subscribe(_ ids: [String], on: Bool) {
-        // Keep messages modest (Binance/OKX cap arguments per request).
-        for chunk in stride(from: 0, to: ids.count, by: 50).map({ Array(ids[$0..<min($0 + 50, ids.count)]) }) {
-            switch venue {
-            case .coinbase:
-                send(["type": on ? "subscribe" : "unsubscribe", "product_ids": chunk, "channels": ["ticker", "heartbeat"]])
-            case .kraken:
-                send(["method": on ? "subscribe" : "unsubscribe", "params": ["channel": "trade", "symbol": chunk, "snapshot": false] as [String: Any]])
-            case .binance:
-                nextID += 1
-                send(["method": on ? "SUBSCRIBE" : "UNSUBSCRIBE", "params": chunk.map { "\($0)@trade" }, "id": nextID])
-            case .okx:
-                send(["op": on ? "subscribe" : "unsubscribe", "args": chunk.map { ["channel": "trades", "instId": $0] }])
-            case .hyperliquid:
-                // One subscription per market ("HYPE" perp, "@107" spot).
-                for id in chunk { send(["method": on ? "subscribe" : "unsubscribe", "subscription": ["type": "trades", "coin": id]]) }
-            }
-        }
+        guard let task, let r = RustCore.call("streamSubscribe", ["venue": venue.rawValue, "ids": ids, "on": on, "nextID": nextID]) else { return }
+        nextID = (r["nextID"] as? Int) ?? nextID
+        for m in (r["messages"] as? [String]) ?? [] { task.send(.string(m)) { _ in } }
     }
 
     private func connect() {
@@ -191,49 +179,14 @@ private final class VenueSocket {
         }
     }
 
-    private static let iso: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
-    }()
-
-    private func num(_ a: Any?) -> Double? {
-        if let s = a as? String { return Double(s) }
-        if let n = a as? NSNumber { return n.doubleValue }
-        return nil
-    }
-
-    private func emit(_ ws: String, _ price: Double?, _ size: Double?, _ time: Date?) {
-        guard let price, price > 0 else { return }
-        onTick?("\(venue.rawValue):\(ws)", .init(price: price, size: size ?? 0, time: time ?? Date()))
-    }
-
+    /// A message's trades, read by chartizer-data (stream.rs parse_trades); a trade without its own time takes now.
     private func handle(_ s: String) {
         if s == "pong" { return }
-        guard let o = (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] else { return }
-        switch venue {
-        case .coinbase:
-            guard o["type"] as? String == "ticker", let p = o["product_id"] as? String else { return }
-            emit(p, num(o["price"]), num(o["last_size"]), (o["time"] as? String).flatMap { Self.iso.date(from: $0) })
-        case .kraken:
-            guard o["channel"] as? String == "trade", let rows = o["data"] as? [[String: Any]] else { return }
-            for r in rows {
-                guard let sym = r["symbol"] as? String else { continue }
-                emit(sym, num(r["price"]), num(r["qty"]), (r["timestamp"] as? String).flatMap { Self.iso.date(from: $0) })
-            }
-        case .binance:
-            guard o["e"] as? String == "trade", let sym = (o["s"] as? String)?.lowercased() else { return }
-            emit(sym, num(o["p"]), num(o["q"]), num(o["T"]).map { Date(timeIntervalSince1970: $0 / 1000) })
-        case .okx:
-            guard let rows = o["data"] as? [[String: Any]] else { return }
-            for r in rows {
-                guard let id = r["instId"] as? String else { continue }
-                emit(id, num(r["px"]), num(r["sz"]), num(r["ts"]).map { Date(timeIntervalSince1970: $0 / 1000) })
-            }
-        case .hyperliquid:
-            guard o["channel"] as? String == "trades", let rows = o["data"] as? [[String: Any]] else { return }
-            for r in rows {
-                guard let id = r["coin"] as? String else { continue }
-                emit(id, num(r["px"]), num(r["sz"]), num(r["time"]).map { Date(timeIntervalSince1970: $0 / 1000) })
-            }
+        guard let r = RustCore.call("streamTrades", ["venue": venue.rawValue, "text": s]), let rows = r["trades"] as? [[Any]] else { return }
+        for t in rows {
+            guard t.count == 4, let id = t[0] as? String, let price = RustCore.num(t[1]) else { continue }
+            let time = RustCore.num(t[3]).map { Date(timeIntervalSince1970: $0) } ?? Date()
+            onTick?("\(venue.rawValue):\(id)", .init(price: price, size: RustCore.num(t[2]) ?? 0, time: time))
         }
     }
 }

@@ -643,22 +643,19 @@ final class Store {
     /// row agree with each other; the chart's bars are reloaded meanwhile, so a real move shows from the exchange's
     /// own candles. Rejections are logged (CHARTIZER_TICKLOG=1 or Console).
     func acceptPrice(_ s: String, _ p: Double) -> Bool {
-        guard p.isFinite, p > 0 else { return false }
         let ref = (s == barsSymbol ? bars.last?.close : nil) ?? quotes[s]?.price
-        guard let ref, ref > 0 else { return true }
-        let limit = CryptoDirectory.shared.resolve(s) != nil || SymbolMap.cryptoProduct(s) != nil ? 0.20 : 0.12
-        if abs(p / ref - 1) <= limit { suspectTicks[s] = nil; return true }
-        var held = suspectTicks[s] ?? []
-        if let first = held.first, abs(p / first - 1) > 0.02 { held = [] }
-        held.append(p)
-        suspectTicks[s] = held
-        FileHandle.standardError.write("[ticks] \(s): held back \(p) (reference \(ref), \(held.count) in a row)\n".data(using: .utf8)!)
-        if s == barsSymbol, Date().timeIntervalSince(lastHealReload) > 60 {
-            lastHealReload = Date()
-            Task { await loadBars() }
+        let crypto = CryptoDirectory.shared.resolve(s) != nil || SymbolMap.cryptoProduct(s) != nil
+        // The rule is chartizer-data's (stream.rs tick_guard); the held-back prices and the reload stay here.
+        guard let g = RustCore.tickGuard(p, reference: ref, crypto: crypto, held: suspectTicks[s] ?? []) else { return p.isFinite && p > 0 }
+        suspectTicks[s] = g.held.isEmpty ? nil : g.held
+        if g.outOfLine {
+            FileHandle.standardError.write("[ticks] \(s): held back \(p) (reference \(ref ?? 0), \(g.ok ? 3 : g.held.count) in a row)\n".data(using: .utf8)!)
+            if s == barsSymbol, Date().timeIntervalSince(lastHealReload) > 60 {
+                lastHealReload = Date()
+                Task { await loadBars() }
+            }
         }
-        if held.count >= 3 { suspectTicks[s] = nil; return true }
-        return false
+        return g.ok
     }
 
     /// Moves the newest bar with the latest quote so the chart ticks between full reloads.

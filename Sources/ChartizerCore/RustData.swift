@@ -134,3 +134,14 @@ enum RustData {
         return out
     }
 }
+
+extension RustCore {
+    /// The bad-tick guard's decision for one price (chartizer-data stream.rs `tick_guard`): take it or not, whether it
+    /// was out of line, and the prices held back after it.
+    static func tickGuard(_ p: Double, reference: Double?, crypto: Bool, held: [Double]) -> (ok: Bool, outOfLine: Bool, held: [Double])? {
+        var a: [String: Any] = ["p": hex(p), "crypto": crypto, "held": held.map(hex)]
+        if let reference { a["ref"] = hex(reference) }
+        guard let r = call("tickGuard", a), let ok = r["ok"] as? Bool, let out = r["out"] as? Bool else { return nil }
+        return (ok, out, ((r["held"] as? [Any]) ?? []).compactMap { RustCore.num($0) })
+    }
+}

@@ -71,59 +71,101 @@ pub fn subscribe_messages(v: Venue, ids: &[String], on: bool, next_id: &mut u64)
         .collect()
 }
 
-fn num(v: &Value) -> Option<f64> {
-    match v {
-        Value::String(s) => s.parse().ok(),
-        Value::Number(n) => n.as_f64(),
-        _ => None,
-    }
+/// One trade from a websocket message: the market id as subscribed, price, size and the trade's own time (seconds
+/// since 1970; None when the message has none, so it takes the time it arrived).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trade {
+    pub id: String,
+    pub price: f64,
+    pub size: f64,
+    pub time: Option<f64>,
 }
 
-/// Trades in one websocket message: (market id as subscribed, price, size).
-pub fn parse_ticks(v: Venue, text: &str) -> Vec<(String, f64, f64)> {
+/// The trades in one websocket message, read as CryptoStream.swift read them (JSONSerialization, numbers from strings
+/// or numbers, ISO times with fractional seconds, millisecond times); trades without a positive price are dropped.
+pub fn parse_trades(v: Venue, text: &str) -> Vec<Trade> {
+    use crate::net::{iso8601_ms, objects, swift_num};
     if text == "pong" {
         return vec![];
     }
-    let Ok(o) = serde_json::from_str::<Value>(text) else { return vec![] };
+    let Some(o) = crate::net::json(text.as_bytes()) else { return vec![] };
+    let Some(o) = o.as_object() else { return vec![] };
     let mut out = vec![];
-    let mut push = |id: Option<&str>, p: Option<f64>, sz: Option<f64>| {
-        if let (Some(id), Some(p)) = (id, p.filter(|p| p.is_finite() && *p > 0.0)) {
-            out.push((id.to_string(), p, sz.unwrap_or(0.0)));
+    let mut emit = |id: &str, p: Option<f64>, sz: Option<f64>, t: Option<f64>| {
+        if let Some(p) = p.filter(|p| *p > 0.0) {
+            out.push(Trade { id: id.to_string(), price: p, size: sz.unwrap_or(0.0), time: t });
         }
     };
+    let n = |r: &serde_json::Map<String, Value>, k: &str| r.get(k).and_then(swift_num);
+    let s = |r: &serde_json::Map<String, Value>, k: &str| r.get(k).and_then(Value::as_str).map(str::to_string);
+    let iso = |r: &serde_json::Map<String, Value>, k: &str| r.get(k).and_then(Value::as_str).and_then(iso8601_ms);
+    let ms = |r: &serde_json::Map<String, Value>, k: &str| r.get(k).and_then(swift_num).map(|t| t / 1000.0);
+    let rows = |k: &str| o.get(k).and_then(objects).unwrap_or_default();
     match v {
         Venue::Coinbase => {
-            if o["type"] == "ticker" {
-                push(o["product_id"].as_str(), num(&o["price"]), num(&o["last_size"]));
+            if let (Some("ticker"), Some(id)) = (s(o, "type").as_deref(), s(o, "product_id")) {
+                emit(&id, n(o, "price"), n(o, "last_size"), iso(o, "time"));
             }
         }
-        Venue::Kraken => {
-            if o["channel"] == "trade" {
-                for r in o["data"].as_array().into_iter().flatten() {
-                    push(r["symbol"].as_str(), num(&r["price"]), num(&r["qty"]));
+        Venue::Kraken if s(o, "channel").as_deref() == Some("trade") => {
+            for r in rows("data") {
+                if let Some(id) = s(r, "symbol") {
+                    emit(&id, n(r, "price"), n(r, "qty"), iso(r, "timestamp"));
                 }
             }
         }
         Venue::Binance => {
-            if o["e"] == "trade" {
-                let s = o["s"].as_str().map(str::to_lowercase);
-                push(s.as_deref(), num(&o["p"]), num(&o["q"]));
+            if let (Some("trade"), Some(id)) = (s(o, "e").as_deref(), s(o, "s")) {
+                emit(&id.to_lowercase(), n(o, "p"), n(o, "q"), ms(o, "T"));
             }
         }
         Venue::Okx => {
-            for r in o["data"].as_array().into_iter().flatten() {
-                push(r["instId"].as_str(), num(&r["px"]), num(&r["sz"]));
-            }
-        }
-        Venue::Hyperliquid => {
-            if o["channel"] == "trades" {
-                for r in o["data"].as_array().into_iter().flatten() {
-                    push(r["coin"].as_str(), num(&r["px"]), num(&r["sz"]));
+            for r in rows("data") {
+                if let Some(id) = s(r, "instId") {
+                    emit(&id, n(r, "px"), n(r, "sz"), ms(r, "ts"));
                 }
             }
         }
+        Venue::Hyperliquid if s(o, "channel").as_deref() == Some("trades") => {
+            for r in rows("data") {
+                if let Some(id) = s(r, "coin") {
+                    emit(&id, n(r, "px"), n(r, "sz"), ms(r, "time"));
+                }
+            }
+        }
+        _ => {}
     }
     out
+}
+
+/// Trades in one websocket message: (market id as subscribed, price, size); finite prices only.
+pub fn parse_ticks(v: Venue, text: &str) -> Vec<(String, f64, f64)> {
+    parse_trades(v, text).into_iter().filter(|t| t.price.is_finite()).map(|t| (t.id, t.price, t.size)).collect()
+}
+
+/// The bad-tick guard (Store.acceptPrice): a price more than 20 % (crypto) or 12 % (everything else) away from the
+/// reference (the chart's last close, or the last accepted price) is held back until three in a row agree with each
+/// other within 2 %. `held`: the prices held back so far for this symbol, updated. Returns whether to take the price
+/// and whether it was out of line (the shell logs that and reloads the chart's bars).
+pub fn tick_guard(p: f64, reference: Option<f64>, crypto: bool, held: &mut Vec<f64>) -> (bool, bool) {
+    if !p.is_finite() || p <= 0.0 {
+        return (false, false);
+    }
+    let Some(r) = reference.filter(|r| *r > 0.0) else { return (true, false) };
+    let limit = if crypto { 0.20 } else { 0.12 };
+    if (p / r - 1.0).abs() <= limit {
+        held.clear();
+        return (true, false);
+    }
+    if held.first().is_some_and(|f| (p / f - 1.0).abs() > 0.02) {
+        held.clear();
+    }
+    held.push(p);
+    if held.len() >= 3 {
+        held.clear();
+        return (true, true);
+    }
+    (false, true)
 }
 
 /// Quotes, the bad-tick guard and pending flashes (no network; the threads below feed it).
@@ -146,25 +188,14 @@ impl Board {
     /// Store.acceptPrice: a price more than 20 % (crypto) or 12 % away from the last accepted one is held back until
     /// three in a row agree with each other.
     pub fn accept(&mut self, symbol: &str, p: f64) -> bool {
-        if !p.is_finite() || p <= 0.0 {
-            return false;
+        let reference = self.quotes.get(symbol).map(|q| q.price);
+        let crypto = chartizer_core::symbols::crypto_product(symbol).is_some();
+        let mut held = self.suspect.remove(symbol).unwrap_or_default();
+        let (ok, _) = tick_guard(p, reference, crypto, &mut held);
+        if !held.is_empty() {
+            self.suspect.insert(symbol.to_string(), held);
         }
-        let Some(r) = self.quotes.get(symbol).map(|q| q.price).filter(|r| *r > 0.0) else { return true };
-        let limit = if chartizer_core::symbols::crypto_product(symbol).is_some() { 0.20 } else { 0.12 };
-        if (p / r - 1.0).abs() <= limit {
-            self.suspect.remove(symbol);
-            return true;
-        }
-        let held = self.suspect.entry(symbol.to_string()).or_default();
-        if held.first().is_some_and(|f| (p / f - 1.0).abs() > 0.02) {
-            held.clear();
-        }
-        held.push(p);
-        if held.len() >= 3 {
-            self.suspect.remove(symbol);
-            return true;
-        }
-        false
+        ok
     }
 
     /// A new quote: a changed price flashes (at most once per `MIN_GAP_MS`).

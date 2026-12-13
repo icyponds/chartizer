@@ -1,0 +1,44 @@
+{
+"COINBASE": [
+"{\"type\":\"ticker\",\"sequence\":1,\"product_id\":\"BTC-USD\",\"price\":\"97000.12\",\"last_size\":\"0.0015\",\"time\":\"2026-12-13T21:15:03.123456Z\"}",
+"{\"type\":\"ticker\",\"product_id\":\"ETH-USD\",\"price\":\"3500\",\"last_size\":\"2\",\"time\":\"2026-12-13T21:15:03Z\"}",
+"{\"type\":\"ticker\",\"product_id\":\"SOL-USD\",\"price\":0,\"last_size\":\"1\",\"time\":\"2026-12-13T21:15:03.5Z\"}",
+"{\"type\":\"ticker\",\"product_id\":\"DOGE-USD\",\"price\":\"0.31\",\"time\":\"2026-12-13T21:15:03.5+01:00\"}",
+"{\"type\":\"heartbeat\",\"product_id\":\"BTC-USD\",\"time\":\"2026-12-13T21:15:03.1Z\"}",
+"{\"type\":\"ticker\",\"product_id\":7,\"price\":\"1\"}",
+"pong",
+"not json",
+"[1,2]",
+"{\"type\":\"ticker\",\"product_id\":\"X-USD\",\"price\":true,\"last_size\":\"abc\"}",
+"{\"type\":\"ticker\",\"product_id\":\"Y-USD\",\"price\":\" 5\",\"last_size\":\"1e2\"}"
+],
+"KRAKEN": [
+"{\"channel\":\"trade\",\"type\":\"update\",\"data\":[{\"symbol\":\"BTC/USD\",\"side\":\"buy\",\"price\":97001.5,\"qty\":0.01,\"ord_type\":\"market\",\"trade_id\":1,\"timestamp\":\"2026-12-13T21:15:03.123456Z\"},{\"symbol\":\"ETH/USD\",\"price\":3501,\"qty\":1.5,\"timestamp\":\"2026-12-13T21:15:04.000Z\"}]}",
+"{\"channel\":\"trade\",\"data\":[{\"symbol\":\"BTC/USD\",\"price\":1,\"qty\":1},\"bad\"]}",
+"{\"channel\":\"heartbeat\"}",
+"{\"channel\":\"trade\",\"data\":[{\"price\":5,\"qty\":1,\"symbol\":null}]}",
+"{\"channel\":\"trade\",\"data\":[{\"symbol\":\"KAS/USD\",\"price\":\"0.1\",\"qty\":\"10\",\"timestamp\":\"2026-02-30T10:00:00.1Z\"}]}"
+],
+"BINANCE": [
+"{\"e\":\"trade\",\"E\":1797200000000,\"s\":\"BTCUSDT\",\"t\":1,\"p\":\"97002.00000000\",\"q\":\"0.00100000\",\"T\":1797200000123,\"m\":true,\"M\":true}",
+"{\"e\":\"trade\",\"s\":\"ETHBTC\",\"p\":\"0.036\",\"q\":\"1\",\"T\":\"1797200000999\"}",
+"{\"e\":\"aggTrade\",\"s\":\"BTCUSDT\",\"p\":\"1\",\"q\":\"1\",\"T\":1}",
+"{\"result\":null,\"id\":2}",
+"{\"e\":\"trade\",\"s\":\"SOLUSDT\",\"p\":\"-1\",\"q\":\"1\",\"T\":1797200000000}",
+"{\"e\":\"trade\",\"s\":\"\u00c9THUSDT\",\"p\":\"2\",\"q\":\"1\"}"
+],
+"OKX": [
+"{\"arg\":{\"channel\":\"trades\",\"instId\":\"BTC-USDT\"},\"data\":[{\"instId\":\"BTC-USDT\",\"tradeId\":\"1\",\"px\":\"97003.1\",\"sz\":\"0.02\",\"side\":\"buy\",\"ts\":\"1797200000456\"}]}",
+"{\"event\":\"subscribe\",\"arg\":{\"channel\":\"trades\",\"instId\":\"BTC-USDT\"}}",
+"{\"arg\":{},\"data\":[{\"instId\":\"BTC-USDT-SWAP\",\"px\":\"97010\",\"sz\":\"3\",\"ts\":1797200000457},{\"instId\":\"ETH-USDT\",\"px\":\"x\",\"sz\":\"1\",\"ts\":\"1\"}]}",
+"{\"data\":[{\"instId\":\"A\",\"px\":\"1\"},7]}",
+"{\"data\":\"nope\"}"
+],
+"HYPERLIQUID": [
+"{\"channel\":\"trades\",\"data\":[{\"coin\":\"HYPE\",\"side\":\"B\",\"px\":\"28.123\",\"sz\":\"10.5\",\"time\":1797200000789,\"hash\":\"0x0\",\"tid\":1}]}",
+"{\"channel\":\"trades\",\"data\":[{\"coin\":\"@107\",\"px\":\"28.1\",\"sz\":\"1\",\"time\":1797200000790},{\"coin\":\"BTC\",\"px\":\"97004\",\"sz\":\"0.1\"}]}",
+"{\"channel\":\"subscriptionResponse\",\"data\":{\"method\":\"subscribe\"}}",
+"{\"channel\":\"pong\"}",
+"{\"channel\":\"trades\",\"data\":[{\"coin\":\"xyz:XYZ100\",\"px\":\"21000.5\",\"sz\":\"0.01\",\"time\":\"1797200000791\"}]}"
+]
+}
