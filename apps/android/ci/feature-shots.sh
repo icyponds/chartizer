@@ -5,11 +5,12 @@ APP=io.github.chartizer
 OUT=apps/android/shots
 shot() { # name, extras…
   local name=$1; shift
-  adb shell pm clear $APP >/dev/null
-  adb shell am start -W -n $APP/.MainActivity --es demo 1 "$@" >/dev/null
+  echo "shot $name"
+  timeout 30 adb shell pm clear $APP >/dev/null
+  timeout 40 adb shell am start -W -n $APP/.MainActivity --es demo 1 "$@" >/dev/null || echo "  start timed out"
   sleep 8
-  adb exec-out screencap -p > "$OUT/$name.png"
-  adb shell am force-stop $APP
+  timeout 30 adb exec-out screencap -p > "$OUT/$name.png" || echo "  screencap timed out"
+  timeout 30 adb shell am force-stop $APP
 }
 q() { printf "'%s'" "$1"; } # quoted for the device's shell
 
