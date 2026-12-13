@@ -886,8 +886,66 @@ enum AppCommands {
             ChartTheme.families.map { f in
                 ["family": f.id, "name": f.name, "light": f.light.id, "dark": f.dark.id,
                  "picked_light": s.lightTheme == f.light.id, "picked_dark": s.darkTheme == f.dark.id,
-                 "showing": s.chartTheme == f.light.id || s.chartTheme == f.dark.id] as [String: Any]
+                 "showing": s.chartTheme == f.light.id || s.chartTheme == f.dark.id, "custom": f.isCustom] as [String: Any]
             }
+        })
+        let colorKeysDoc = "Color keys: " + CustomTheme.colorKeys.map(\.key).joined(separator: ", ") + ", ma1…ma8, series1…series15. Values are hex (#RRGGBB)."
+        func themeInfo(_ t: CustomTheme) -> [String: Any] {
+            ["id": t.id, "name": t.name, "light": CustomTheme.colors(of: t.light), "dark": CustomTheme.colors(of: t.dark),
+             "monospaced": t.light.monospaced]
+        }
+        func customTheme(_ a: CommandArgs) throws -> CustomTheme {
+            let k = try a.string("theme")
+            guard let t = CustomThemes.shared.theme(k) else { throw ControlError("No custom theme \(k); list_themes shows them (custom: true)") }
+            return t
+        }
+        c.append(AppCommand(name: "create_theme", summary: "Make a custom theme (light and dark variants) from a built-in or custom family, optionally with colors set, and pick it. " + colorKeysDoc,
+                   params: [.opt("name", .string, "Name (default: My theme)"),
+                            .opt("from", .string, "Family to start from (default: the current one)"),
+                            .opt("light", .object, "Colors for the light variant, {key: hex}"),
+                            .opt("dark", .object, "Colors for the dark variant, {key: hex}")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            var t = s.createCustomTheme(name: a.optString("name") ?? "My theme", from: a.optString("from"))
+            var unknown = CustomTheme.apply((a.object("light") as? [String: String]) ?? [:], to: &t.light)
+            unknown += CustomTheme.apply((a.object("dark") as? [String: String]) ?? [:], to: &t.dark)
+            CustomThemes.shared.update(t)
+            var out = themeInfo(CustomThemes.shared.theme(t.id) ?? t)
+            if !unknown.isEmpty { out["ignored"] = unknown }
+            return out
+        })
+        c.append(AppCommand(name: "get_theme", summary: "A custom theme's colors (light and dark). " + colorKeysDoc,
+                   params: [.req("theme", .string, "Custom theme id or name")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+            themeInfo(try customTheme(a))
+        })
+        c.append(AppCommand(name: "update_theme", summary: "Change a custom theme: rename it, set colors in either variant, monospaced labels. Charts using it update at once. " + colorKeysDoc,
+                   params: [.req("theme", .string, "Custom theme id or name"), .opt("name", .string, "New name"),
+                            .opt("light", .object, "Colors for the light variant, {key: hex}"),
+                            .opt("dark", .object, "Colors for the dark variant, {key: hex}"),
+                            .opt("monospaced", .boolean, "Monospaced numbers and labels")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            var t = try customTheme(a)
+            if let n = a.optString("name"), !n.isEmpty { t.name = n }
+            var unknown = CustomTheme.apply((a.object("light") as? [String: String]) ?? [:], to: &t.light)
+            unknown += CustomTheme.apply((a.object("dark") as? [String: String]) ?? [:], to: &t.dark)
+            if let m = a.bool("monospaced") { t.light.monospaced = m; t.dark.monospaced = m }
+            CustomThemes.shared.update(t)
+            var out = themeInfo(CustomThemes.shared.theme(t.id) ?? t)
+            if !unknown.isEmpty { out["ignored"] = unknown }
+            return out
+        })
+        c.append(AppCommand(name: "delete_theme", summary: "Delete a custom theme; charts using it go back to Paper.",
+                   params: [.req("theme", .string, "Custom theme id or name")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let t = try customTheme(a)
+            s.deleteCustomTheme(t.id)
+            return CustomThemes.shared.families.map(\.name)
+        })
+        c.append(AppCommand(name: "export_theme", summary: "A custom theme as JSON text, the same as the editor's Export… file (import_theme reads it back).",
+                   params: [.req("theme", .string, "Custom theme id or name")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+            String(decoding: CustomThemes.shared.export(try customTheme(a)), as: UTF8.self)
+        })
+        c.append(AppCommand(name: "import_theme", summary: "Add a theme from exported JSON ({name, light: {key: hex}, dark: {key: hex}}); missing colors come from Paper. Picks it.",
+                   params: [.req("json", .string, "The theme's JSON text")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let t = try CustomThemes.shared.importTheme(Data(try a.string("json").utf8))
+            s.pickFamily(t.id)
+            return themeInfo(t)
         })
         c.append(AppCommand(name: "get_time_zone", summary: "Time zone of the chart's times (axis and crosshair, intraday): the setting (exchange, utc, local or a zone id), the zone it means for the current symbol, and recent picks.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
             timeZoneInfo(s)

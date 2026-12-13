@@ -23,10 +23,10 @@ enum Palette {
     static let movingAverages = ["#7FE85A", "#EE8E3C", "#80EFF2", "#8E8E8E", "#3A8A26", "#DD3333", "#14147F", "#111111"]
 }
 
-struct ChartTheme: Identifiable, Sendable {
-    let id: String
-    let name: String
-    let dark: Bool
+struct ChartTheme: Identifiable, Sendable, Codable, Equatable {
+    var id: String
+    var name: String
+    var dark: Bool
     /// The family's id: every family has a light and a dark variant (ThemeFamily).
     var family: String { dark ? (id.hasSuffix("-dark") ? String(id.dropLast(5)) : id) : (id.hasSuffix("-light") ? String(id.dropLast(6)) : id) }
     var monospaced = false
@@ -34,21 +34,21 @@ struct ChartTheme: Identifiable, Sendable {
     var sessionTint: String { dark ? "#C9BBA8" : "#8A7A66" }
 
     // Chrome
-    let background: String, text: String, axis: String, separator: String, guide: String, tag: String, hover: String
+    var background: String, text: String, axis: String, separator: String, guide: String, tag: String, hover: String
     // Price
-    let upBody: String, downBody: String, upBorder: String, downBorder: String, upWick: String, downWick: String
-    let line: String
-    let up: String, down: String
+    var upBody: String, downBody: String, upBorder: String, downBorder: String, upWick: String, downWick: String
+    var line: String
+    var up: String, down: String
     // Volume (and other histograms)
-    let volUp: String, volDown: String, volOpacity: Double
-    let histUpSoft: String, histDownSoft: String
+    var volUp: String, volDown: String, volOpacity: Double
+    var histUpSoft: String, histDownSoft: String
     // Change text in legends (+1.2% / −0.8%)
-    let changeUp: String, changeDown: String
+    var changeUp: String, changeDown: String
     // Series colors, in Palette.series order, and the 8 moving averages
-    let series: [String]
-    let movingAverages: [String]
+    var series: [String]
+    var movingAverages: [String]
     // Volume profile
-    let profileUp: String, profileDown: String, profileOutline: String, poc: String, valueArea: String
+    var profileUp: String, profileDown: String, profileOutline: String, poc: String, valueArea: String
 
     /// This theme's color for a Paper color; any other color (the user's own) passes through.
     func resolve(_ hex: String) -> String {
@@ -281,10 +281,13 @@ struct ChartTheme: Identifiable, Sendable {
         movingAverages: ["#00B36E", "#E8761F", "#0094C8", "#9C88C6", "#5CB81F", "#E0284B", "#8A3FD6", "#2A1A45"],
         profileUp: "#0AAEB3", profileDown: "#E0218A", profileOutline: "#B8A6DC", poc: "#E8761F", valueArea: "#8A3FD6")
 
-    static let all: [ChartTheme] = [.paper, .paperDark, .classic, .classicDark, .midnightLight, .midnight, .terminalLight, .terminal,
+    /// Built-in themes and the user's own (CustomThemes), light and dark variants.
+    static var all: [ChartTheme] { builtIn + CustomThemes.shared.families.flatMap { [$0.light, $0.dark] } }
+    static let builtIn: [ChartTheme] = [.paper, .paperDark, .classic, .classicDark, .midnightLight, .midnight, .terminalLight, .terminal,
                                     .solar, .solarDark, .ocean, .oceanDark, .contrast, .contrastDark, .synthwaveLight, .synthwave]
     /// Families, each with a light and a dark variant, in the order the picker shows them.
-    static let families: [ThemeFamily] = [
+    static var families: [ThemeFamily] { builtInFamilies + CustomThemes.shared.families.map(\.family) }
+    static let builtInFamilies: [ThemeFamily] = [
         ThemeFamily(id: "paper", name: "Paper", light: .paper, dark: .paperDark),
         ThemeFamily(id: "classic", name: "Classic", light: .classic, dark: .classicDark),
         ThemeFamily(id: "midnight", name: "Midnight", light: .midnightLight, dark: .midnight),
@@ -309,6 +312,147 @@ struct ThemeFamily: Identifiable, Sendable {
     let name: String
     let light: ChartTheme
     let dark: ChartTheme
+    var isCustom: Bool { id.hasPrefix(CustomThemes.prefix) }
+}
+
+// MARK: - Custom themes
+
+/// A theme the user made: a light and a dark variant, started from a built-in or another custom theme.
+struct CustomTheme: Codable, Identifiable, Equatable, Sendable {
+    var id: String
+    var name: String
+    var light: ChartTheme
+    var dark: ChartTheme
+    var family: ThemeFamily { ThemeFamily(id: id, name: name, light: light, dark: dark) }
+
+    /// Variant ids follow the family id (<id>-light, <id>-dark) so ChartTheme.family finds the family.
+    mutating func normalize() {
+        light.id = id + "-light"; light.dark = false; light.name = name + " Light"
+        dark.id = id + "-dark"; dark.dark = true; dark.name = name + " Dark"
+    }
+
+    /// Editable colors, by key (also the MCP and export keys).
+    static let colorKeys: [(key: String, title: String, group: String, path: WritableKeyPath<ChartTheme, String>)] = [
+        ("background", "Background", "Chart", \.background), ("text", "Text", "Chart", \.text),
+        ("axis", "Grid lines", "Chart", \.axis), ("separator", "Pane dividers", "Chart", \.separator),
+        ("guide", "Crosshair and guides", "Chart", \.guide), ("tag", "Price tags", "Chart", \.tag), ("hover", "Hover", "Chart", \.hover),
+        ("upBody", "Up candle body", "Candles", \.upBody), ("downBody", "Down candle body", "Candles", \.downBody),
+        ("upBorder", "Up candle border", "Candles", \.upBorder), ("downBorder", "Down candle border", "Candles", \.downBorder),
+        ("upWick", "Up wick", "Candles", \.upWick), ("downWick", "Down wick", "Candles", \.downWick),
+        ("line", "Line chart", "Candles", \.line), ("up", "Up (signals, bars)", "Candles", \.up), ("down", "Down (signals, bars)", "Candles", \.down),
+        ("volUp", "Volume up", "Volume", \.volUp), ("volDown", "Volume down", "Volume", \.volDown),
+        ("histUpSoft", "Histogram up, faded", "Volume", \.histUpSoft), ("histDownSoft", "Histogram down, faded", "Volume", \.histDownSoft),
+        ("changeUp", "Change up (legend)", "Volume", \.changeUp), ("changeDown", "Change down (legend)", "Volume", \.changeDown),
+        ("profileUp", "Profile up", "Volume profile", \.profileUp), ("profileDown", "Profile down", "Volume profile", \.profileDown),
+        ("profileOutline", "Profile outline", "Volume profile", \.profileOutline), ("poc", "Point of control", "Volume profile", \.poc),
+        ("valueArea", "Value area", "Volume profile", \.valueArea),
+    ]
+
+    /// Sets colors by key ("background", "ma1"…"ma8", "series1"…"series15"); returns the keys it didn't know.
+    static func apply(_ colors: [String: String], to t: inout ChartTheme) -> [String] {
+        var unknown: [String] = []
+        for (k, v) in colors {
+            guard let hex = Color.normalizedHex(v) else { unknown.append(k); continue }
+            if let e = colorKeys.first(where: { $0.key.lowercased() == k.lowercased() }) { t[keyPath: e.path] = hex }
+            else if k.lowercased().hasPrefix("ma"), let i = Int(k.dropFirst(2)), (1...8).contains(i) {
+                if t.movingAverages.count < 8 { t.movingAverages += Array(repeating: "#888888", count: 8 - t.movingAverages.count) }
+                t.movingAverages[i - 1] = hex
+            } else if k.lowercased().hasPrefix("series"), let i = Int(k.dropFirst(6)), (1...15).contains(i) {
+                if t.series.count < 15 { t.series += Palette.series.suffix(15 - t.series.count) }
+                t.series[i - 1] = hex
+            } else { unknown.append(k) }
+        }
+        return unknown
+    }
+
+    static func colors(of t: ChartTheme) -> [String: String] {
+        var d: [String: String] = [:]
+        for e in colorKeys { d[e.key] = t[keyPath: e.path] }
+        for (i, c) in t.movingAverages.enumerated() { d["ma\(i + 1)"] = c }
+        for (i, c) in t.series.enumerated() { d["series\(i + 1)"] = c }
+        return d
+    }
+}
+
+/// The user's custom themes, in themes.json beside the watchlists (syncs like them; Reset to defaults keeps them).
+@Observable final class CustomThemes: @unchecked Sendable {
+    nonisolated(unsafe) static let shared = CustomThemes()
+    static let prefix = "custom-"
+    static var url: URL { LocalWatchlists.url.deletingLastPathComponent().appendingPathComponent("themes.json") }
+
+    private(set) var families: [CustomTheme] = []
+
+    private init() { families = Self.load() }
+
+    static func load() -> [CustomTheme] {
+        guard let d = try? Data(contentsOf: url) else { return [] }
+        return (try? JSONDecoder().decode([CustomTheme].self, from: d)) ?? []
+    }
+    func reload() { let f = Self.load(); if f != families { families = f; ThemeState.shared.revision += 1 } }
+    func set(_ f: [CustomTheme]) {
+        families = f
+        ThemeState.shared.revision += 1
+        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let d = try? enc.encode(f) else { return }
+        try? FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? d.write(to: Self.url, options: .atomic)
+    }
+
+    func theme(_ id: String) -> CustomTheme? {
+        let k = id.lowercased()
+        return families.first { $0.id == k || $0.name.lowercased() == k || $0.light.id == k || $0.dark.id == k }
+    }
+
+    /// A unique name: "My theme", "My theme 2"…
+    func uniqueName(_ base: String) -> String {
+        var n = base, k = 2
+        let builtIn = Set(ChartTheme.builtInFamilies.map { $0.name.lowercased() })
+        while families.contains(where: { $0.name.lowercased() == n.lowercased() }) || builtIn.contains(n.lowercased()) { n = "\(base) \(k)"; k += 1 }
+        return n
+    }
+
+    /// A new theme copying a family's two variants.
+    @discardableResult func create(name: String, from base: ThemeFamily) -> CustomTheme {
+        var t = CustomTheme(id: Self.prefix + UUID().uuidString.prefix(8).lowercased(), name: uniqueName(name), light: base.light, dark: base.dark)
+        t.light.monospaced = base.light.monospaced; t.dark.monospaced = base.dark.monospaced
+        t.normalize()
+        set(families + [t])
+        return t
+    }
+
+    func update(_ t: CustomTheme) {
+        var t = t; t.normalize()
+        guard let i = families.firstIndex(where: { $0.id == t.id }) else { return }
+        var f = families; f[i] = t; set(f)
+    }
+
+    func delete(_ id: String) { set(families.filter { $0.id != id }) }
+
+    // Export / import: one theme as JSON ({"name", "light": {colors}, "dark": {colors}, "chartizerTheme": 1}).
+    func export(_ t: CustomTheme) -> Data {
+        let o: [String: Any] = ["chartizerTheme": 1, "name": t.name,
+                                "light": CustomTheme.colors(of: t.light), "dark": CustomTheme.colors(of: t.dark),
+                                "monospaced": t.light.monospaced]
+        return (try? JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys])) ?? Data()
+    }
+
+    /// Reads an exported theme; missing colors come from Paper. Returns the new theme.
+    func importTheme(_ data: Data) throws -> CustomTheme {
+        guard let o = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let light = o["light"] as? [String: String], let dark = o["dark"] as? [String: String] else {
+            throw ThemeImportError()
+        }
+        var t = create(name: (o["name"] as? String) ?? "Imported theme", from: ChartTheme.builtInFamilies[0])
+        _ = CustomTheme.apply(light, to: &t.light)
+        _ = CustomTheme.apply(dark, to: &t.dark)
+        if let m = o["monospaced"] as? Bool { t.light.monospaced = m; t.dark.monospaced = m }
+        update(t)
+        return t
+    }
+}
+
+struct ThemeImportError: LocalizedError {
+    var errorDescription: String? { "That file isn't a Chartizer theme (it needs \"light\" and \"dark\" color sets)." }
 }
 
 private extension Array {
@@ -319,7 +463,9 @@ private extension Array {
 @Observable final class ThemeState: @unchecked Sendable {
     nonisolated(unsafe) static let shared = ThemeState()
     var id: String = Defaults.chartTheme
-    var current: ChartTheme { ChartTheme.named(id) ?? .paper }
+    /// Bumped when a custom theme's colors change, so charts redraw although the theme id stays the same.
+    var revision = 0
+    var current: ChartTheme { _ = revision; return ChartTheme.named(id) ?? .paper }
     /// The system is in dark mode (read by SystemAppearance).
     var systemDark = SystemAppearance.isDark
     /// Match system is on: the app's windows follow the system rather than being forced light or dark.
@@ -425,7 +571,19 @@ struct ThemePreview: View {
 struct ThemePicker: View {
     @Environment(Store.self) private var store
     var columns = 2
+    @StateVar private var editing: String? = ProcessInfo.processInfo.environment["CHARTIZER_THEME_EDIT"]
+    @StateVar private var importing = false
+    @StateVar private var importError: String?
+
     var body: some View {
+        if let e = editing {
+            ThemeEditor(id: e) { editing = nil }
+        } else {
+            grid
+        }
+    }
+
+    private var grid: some View {
         VStack(alignment: .leading, spacing: 8) {
             Picker("Appearance", selection: Binding(get: { store.appearance }, set: { store.appearance = $0 })) {
                 ForEach(AppearanceMode.allCases) { Text($0.title).tag($0) }
@@ -462,13 +620,58 @@ struct ThemePicker: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .overlay(alignment: .topTrailing) {
+                        // Custom themes: a pencil opens the editor.
+                        if f.isCustom {
+                            Button { store.pickFamily(f.id); editing = f.id } label: {
+                                Image(systemName: "pencil.circle.fill").font(.system(size: 16)).symbolRenderingMode(.palette)
+                                    .foregroundStyle(.white, Color.accentColor)
+                            }
+                            .buttonStyle(.plain).padding(3).help("Edit \(f.name)")
+                        }
+                    }
+                    .contextMenu {
+                        if f.isCustom {
+                            Button("Edit…") { store.pickFamily(f.id); editing = f.id }
+                            Button("Duplicate") { editing = store.createCustomTheme(name: f.name, from: f.id).id }
+                            Button("Delete", role: .destructive) { store.deleteCustomTheme(f.id) }
+                        } else {
+                            Button("Customize a copy…") { editing = store.createCustomTheme(name: f.name + " custom", from: f.id).id }
+                        }
+                    }
                     .accessibilityLabel("\(f.name) theme")
                     .accessibilityAddTraits(picked ? .isSelected : [])
                 }
+                // New theme: a copy of the current one, opened in the editor.
+                Button { editing = store.createCustomTheme().id } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                            .frame(height: 56)
+                            .overlay(Image(systemName: "plus").font(.title3).foregroundStyle(.secondary))
+                        Text("New theme").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Start a theme of your own from the current one")
             }
-            Button("Reset colors to theme") { store.resetColorsToTheme() }
-                .font(.caption)
-                .help("Candle, moving average and indicator colors you picked go back to the theme's")
+            HStack {
+                Button("Reset colors to theme") { store.resetColorsToTheme() }
+                    .help("Candle, moving average and indicator colors you picked go back to the theme's")
+                Spacer()
+                Button("Import theme…") { importing = true }
+            }
+            .font(.caption)
+            if let importError { Text(importError).font(.caption).foregroundStyle(.red) }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { r in
+            guard case .success(let u) = r else { return }
+            let ok = u.startAccessingSecurityScopedResource(); defer { if ok { u.stopAccessingSecurityScopedResource() } }
+            do {
+                let t = try CustomThemes.shared.importTheme(try Data(contentsOf: u))
+                importError = nil
+                store.pickFamily(t.id)
+            } catch { importError = error.localizedDescription }
         }
     }
 }

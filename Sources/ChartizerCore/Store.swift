@@ -293,6 +293,22 @@ final class Store {
         let id = showsDark ? darkTheme : lightTheme
         if chartTheme != id { chartTheme = id }
     }
+    /// A custom theme was deleted (here, by sync or undo): its variants fall back to Paper's.
+    func dropMissingCustomThemes() {
+        if ChartTheme.named(lightTheme) == nil { lightTheme = ChartTheme.paper.id }
+        if ChartTheme.named(darkTheme) == nil { darkTheme = ChartTheme.paperDark.id }
+    }
+    /// New custom theme from a family (default: the current one), picked at once.
+    @discardableResult func createCustomTheme(name: String = "My theme", from base: String? = nil) -> CustomTheme {
+        let fam = base.flatMap(ChartTheme.family) ?? ChartTheme.family(chartTheme) ?? ChartTheme.builtInFamilies[0]
+        let t = CustomThemes.shared.create(name: name, from: fam)
+        pickFamily(t.id)
+        return t
+    }
+    func deleteCustomTheme(_ id: String) {
+        CustomThemes.shared.delete(id)
+        dropMissingCustomThemes()
+    }
     /// A theme family: its light and its dark variant.
     func pickFamily(_ id: String) {
         guard let f = ChartTheme.family(id) else { return }

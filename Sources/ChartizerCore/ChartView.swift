@@ -233,6 +233,7 @@ struct ChartView: View {
         // The placing preview redraws when magnet mode turns on or off (⌘ pressed without moving the mouse).
         let _ = activeTool != nil ? MagnetState.shared.active : false
         let _ = ThemeState.shared.id
+        let _ = ThemeState.shared.revision
         GeometryReader { geo in
             let paneHs = paneHeights(geo.size.height - timeAxisHeight)
             let plot = CGRect(x: 0, y: paneHs.prefix(panesAbove).reduce(0, +), width: max(geo.size.width - axisWidth, 10),

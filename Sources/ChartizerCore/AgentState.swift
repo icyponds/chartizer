@@ -27,6 +27,7 @@ struct AgentSnapshot {
     /// Crypto data source picked per symbol (Feed menu).
     var cryptoFeeds: [String: String]? = nil
     var indexFeeds: [String: String]? = nil
+    var customThemes: [CustomTheme]? = nil
     var magnetMode: Bool? = nil
     /// Brokerage data sources: order and the ones switched off.
     var dataSources: ([BrokerID], Set<BrokerID>)? = nil
@@ -60,6 +61,7 @@ extension Store {
                                        portfolios: portfolios,
                                        general: (LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks), showFuturesNames, CloudSync.shared.enabled))
         snap.indexFeeds = (LocalPrefs.shared.object(forKey: "index.feeds") as? [String: String]) ?? [:]
+        snap.customThemes = CustomThemes.shared.families
         return snap
     }
 
@@ -126,6 +128,10 @@ extension Store {
         selectedListID = s.selectedList
         options.strategy = s.strategy
         if zoomBars != s.zoomBars { zoomBars = s.zoomBars; priceScaleVersion += 1 }
+        if let t = s.customThemes, t != CustomThemes.shared.families {
+            CustomThemes.shared.set(t)
+            dropMissingCustomThemes()
+        }
         if let f = s.indexFeeds, f != ((LocalPrefs.shared.object(forKey: "index.feeds") as? [String: String]) ?? [:]) {
             LocalPrefs.shared.set(f.isEmpty ? nil : f, forKey: "index.feeds")
             for sym in Set(f.keys).union(Set(watchlists.flatMap(\.symbols).map { $0.uppercased() })) where IndexCFD.family(sym) != nil {
