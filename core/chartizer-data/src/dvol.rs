@@ -64,5 +64,5 @@ pub fn quote(symbol: &str) -> Option<Quote> {
     let b = candles(cur, "1D", 86_400.0 * 3.0).ok()?;
     let last = *b.last()?;
     let live = candles(cur, "60", 600.0).ok().and_then(|x| x.last().map(|l| l.close)).unwrap_or(last.close);
-    Some(Quote { price: live, previous_close: if b.len() > 1 { b[b.len() - 2].close } else { last.open } })
+    Some(Quote { price: live, previous_close: if b.len() > 1 { b[b.len() - 2].close } else { last.open }, ..Default::default() })
 }

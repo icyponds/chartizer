@@ -1,0 +1,441 @@
+//! The Mac and iPhone apps' brokers (Brokers.swift and friends are thin wrappers over this): the core builds every
+//! request and reads every answer (`chartizer_data::broker`), the shell sends the requests with URLSession.
+//!
+//! HTTP: the shell registers one C callback (`cz_broker_set_http`) that takes a request as JSON
+//! (`{"call","method","url","headers":[[name, value]…],"body"?}`) and answers `{"status","body"}` or `{"error"}` as a
+//! string allocated with `malloc` (the core frees it). The core's broker calls run synchronously, so the shell makes them
+//! on a queue of its own (never Swift's cooperative pool) and answers each request from URLSession there. `call` is the
+//! shell's id for the transport of this call (tests swap in a recording one).
+//!
+//! Secrets: the credential (`{"key": "value"…}`) comes from the Keychain with each call and is used for that call only;
+//! nothing here writes it anywhere, puts it in an answer or an error, or logs it. Short-lived access tokens (Schwab,
+//! tastytrade) and IBKR's conids live in memory (`TOKENS`), as `AccessTokens` did.
+//!
+//! Functions (through `cz_swift_call`, "swift." prefix): `brokerQuotes`, `brokerBars`, `brokerChain`, `brokerSearch`
+//! (`{"broker","credential","call","now", …}` → the result, or `{"brokerError":{"kind","text"}}`), `brokerDxlinkPlan`
+//! (tastytrade's quote token → the websocket address and the messages to send), `brokerDxlinkBars` (the FEED_DATA
+//! messages received → bars), `brokerForget` (drop a broker's in-memory tokens), `brokerUsable`, `brokerSymbol`,
+//! `brokerInfo` (titles, texts, capabilities). Read-only market data only.
+
+use crate::swift_call::{enc_bars, hex, opt_hex};
+use chartizer_core::option_chain::{OptionChain, OptionContract};
+use chartizer_core::Interval;
+use chartizer_data::broker::http::{Req, Resp, Transport};
+use chartizer_data::broker::{self, etrade, tastytrade, BrokerError, BrokerId, Creds, Ctx, Tokens};
+use serde_json::{json, Value};
+use std::ffi::{c_char, c_void, CStr, CString};
+use std::sync::{Arc, Mutex, OnceLock};
+
+pub type HttpCallback = extern "C" fn(*const c_char) -> *mut c_char;
+
+static HTTP: Mutex<Option<HttpCallback>> = Mutex::new(None);
+static TOKENS: OnceLock<Arc<Tokens>> = OnceLock::new();
+
+extern "C" {
+    fn free(p: *mut c_void);
+}
+
+/// The shell's HTTP sender (NULL to forget it).
+#[no_mangle]
+pub extern "C" fn cz_broker_set_http(cb: Option<HttpCallback>) {
+    if let Ok(mut h) = HTTP.lock() {
+        *h = cb;
+    }
+}
+
+fn tokens() -> Arc<Tokens> {
+    TOKENS.get_or_init(|| Arc::new(Tokens::default())).clone()
+}
+
+/// Requests through the shell's callback.
+struct Shell {
+    call: Value,
+}
+
+impl Transport for Shell {
+    fn send(&self, r: &Req) -> Result<Resp, String> {
+        let cb = HTTP.lock().ok().and_then(|h| *h).ok_or("no HTTP sender")?;
+        let mut o = json!({"call": self.call, "method": r.method, "url": r.url,
+                           "headers": r.headers.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>()});
+        if let Some(b) = &r.body {
+            o["body"] = json!(b);
+        }
+        let text = CString::new(o.to_string()).map_err(|_| "request")?;
+        let p = cb(text.as_ptr());
+        if p.is_null() {
+            return Err("no answer".into());
+        }
+        // SAFETY: the shell returns a NUL-terminated string from malloc, ours to free.
+        let answer = unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
+        unsafe { free(p as *mut c_void) };
+        let a: Value = serde_json::from_str(&answer).map_err(|_| "answer")?;
+        if let Some(e) = a["error"].as_str() {
+            return Err(e.to_string());
+        }
+        Ok(Resp { status: a["status"].as_u64().unwrap_or(0) as u16, body: a["body"].as_str().unwrap_or("").to_string() })
+    }
+}
+
+fn creds(v: &Value) -> Creds {
+    let mut c = Creds::default();
+    if let Some(o) = v["credential"].as_object() {
+        for (k, x) in o {
+            if let Some(s) = x.as_str() {
+                c.set(k, s);
+            }
+        }
+    }
+    c
+}
+
+fn now_of(v: &Value) -> f64 {
+    v["now"].as_f64().unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0))
+}
+
+fn err(e: &BrokerError) -> Value {
+    let (kind, text) = match e {
+        BrokerError::Unsupported => ("unsupported", String::new()),
+        BrokerError::NotConnected => ("notConnected", String::new()),
+        BrokerError::Auth(s) => ("auth", s.clone()),
+        BrokerError::Http(c, s) => return json!({"brokerError": {"kind": "http", "code": c, "text": s}}),
+        BrokerError::Bad(s) => ("bad", s.clone()),
+        BrokerError::Network(s) => ("network", s.clone()),
+    };
+    json!({"brokerError": {"kind": kind, "text": text}})
+}
+
+fn contract(c: &OptionContract) -> Value {
+    json!({"id": c.id, "right": c.right.code(), "strike": hex(c.strike), "expiry": hex(c.expiry), "bid": opt_hex(c.bid),
+           "ask": opt_hex(c.ask), "last": opt_hex(c.last), "change": opt_hex(c.change), "volume": c.volume,
+           "openInterest": c.open_interest, "sourceIV": opt_hex(c.source_iv)})
+}
+
+pub fn chain_json(c: &OptionChain) -> Value {
+    json!({"symbol": c.symbol, "underlying": hex(c.underlying), "expiries": c.expiries.iter().map(|x| hex(*x)).collect::<Vec<_>>(),
+           "expiry": hex(c.expiry), "calls": c.calls.iter().map(contract).collect::<Vec<_>>(),
+           "puts": c.puts.iter().map(contract).collect::<Vec<_>>(), "source": c.source, "multiplier": hex(c.multiplier)})
+}
+
+fn with_saved(ctx: &Ctx, mut out: Value) -> Value {
+    // E*TRADE: the last use to save in the credential (the shell writes it to the Keychain).
+    if let Some(t) = ctx.tokens.get(etrade::SAVE_LAST_USE, ctx.now) {
+        ctx.tokens.clear_prefix(etrade::SAVE_LAST_USE);
+        out["saveLastUse"] = json!(t);
+    }
+    out
+}
+
+pub fn call(f: &str, v: &Value) -> Result<Value, String> {
+    call_with(f, v, Arc::new(Shell { call: v["call"].clone() }))
+}
+
+/// Sign-in steps (the shell saves what they answer in the Keychain and opens / reads the browser pages itself).
+fn sign_in(f: &str, v: &Value, c: &Ctx) -> Result<Value, BrokerError> {
+    let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    let http = c.http.as_ref();
+    Ok(match f {
+        "brokerEtradeStart" => {
+            let (ck, cs, sandbox) = (s("consumerKey"), s("consumerSecret"), v["sandbox"].as_bool().unwrap_or(false));
+            let (t, sec) = etrade::request_token(http, &ck, &cs, sandbox, c.now)?;
+            let ok = !t.is_empty() && !sec.is_empty();
+            if !ok {
+                return Err(BrokerError::Auth("E*TRADE didn't accept the consumer key and secret".into()));
+            }
+            json!({"requestToken": t, "requestSecret": sec, "authorizeUrl": etrade::authorize_url(&ck, &t)})
+        }
+        "brokerEtradeFinish" => {
+            let g = |k: &str| c.creds.get(k).map(String::from);
+            let (Some(ck), Some(cs), Some(rt), Some(rs)) = (g("consumerKey"), g("consumerSecret"), g("requestToken"), g("requestSecret")) else {
+                return Err(BrokerError::Auth("Start the E*TRADE sign-in first".into()));
+            };
+            let verifier = s("verifier");
+            let (t, sec) = etrade::access_token(http, &ck, &cs, c.creds.get("sandbox") == Some("1"), &rt, &rs, verifier.trim(), c.now)?;
+            json!({"token": t, "tokenSecret": sec, "tokenDay": etrade::et_day(c.now), "lastUse": (c.now as i64).to_string(),
+                   "until": etrade::next_midnight_et(c.now)})
+        }
+        "brokerSchwabFinish" => {
+            let Some(code) = broker::schwab::pasted_code(&s("pasted")) else {
+                return Err(BrokerError::Auth("Paste the whole address the browser ended on (https://127.0.0.1/?code=…)".into()));
+            };
+            let p = broker::schwab::exchange_code(http, &s("appKey"), &s("appSecret"), &code, None)?;
+            c.tokens.set_token(broker::schwab::ACCESS_KEY, &p.access, p.expires_in, c.now);
+            json!({"refreshToken": p.refresh, "refreshIssued": (c.now as i64).to_string(), "until": c.now + 7.0 * 86400.0})
+        }
+        "brokerTastyConnect" => {
+            let (cs, rt) = (s("clientSecret").trim().to_string(), s("refreshToken").trim().to_string());
+            if cs.is_empty() || rt.is_empty() {
+                return Err(BrokerError::Auth("Enter both values".into()));
+            }
+            c.tokens.clear_prefix("tastytrade:");
+            let c2 = Ctx { creds: Creds::default().with("clientSecret", cs.clone()).with("refreshToken", rt.clone()), ..c.clone() };
+            tastytrade::access_token(&c2)?;
+            json!({"credential": {"clientSecret": cs, "refreshToken": rt}})
+        }
+        _ => {
+            broker::ibkr::check_sign_in(c)?;
+            json!({"ok": true})
+        }
+    })
+}
+
+/// `call` with a given transport (tests replay recorded answers).
+pub fn call_with(f: &str, v: &Value, http: Arc<dyn Transport>) -> Result<Value, String> {
+    let ctx = |v: &Value| Ctx { http: http.clone(), creds: creds(v), tokens: tokens(), now: now_of(v) };
+    if matches!(f, "brokerEtradeStart" | "brokerEtradeFinish" | "brokerSchwabFinish" | "brokerTastyConnect" | "brokerIbkrCheck") {
+        return Ok(sign_in(f, v, &ctx(v)).unwrap_or_else(|e| err(&e)));
+    }
+    let b = || v["broker"].as_str().and_then(BrokerId::from_id).ok_or_else(|| "broker".to_string());
+    let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    Ok(match f {
+        "brokerQuotes" => {
+            let c = ctx(v);
+            let syms: Vec<String> = v["symbols"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+            match broker::quotes(b()?, &c, &syms) {
+                Ok(q) => with_saved(&c, json!({"quotes": q.iter().map(|(k, q)| (k.clone(), json!({"p": hex(q.price), "c": hex(q.previous_close),
+                    "x": opt_hex(q.ext), "xl": q.ext_label}))).collect::<serde_json::Map<_, _>>()})),
+                Err(e) => with_saved(&c, err(&e)),
+            }
+        }
+        "brokerBars" => {
+            let c = ctx(v);
+            let i = Interval::from_name(&s("interval")).ok_or("interval")?;
+            match broker::chart_bars(b()?, &c, &s("symbol"), i) {
+                Ok(x) => json!({"bars": enc_bars(&x)}),
+                Err(e) => err(&e),
+            }
+        }
+        "brokerChain" => {
+            let c = ctx(v);
+            match broker::option_chain(b()?, &c, &s("underlying"), &s("chartSymbol"), v["expiry"].as_f64(), v["rate"].as_f64().unwrap_or(0.0)) {
+                Ok(x) => with_saved(&c, json!({"chain": chain_json(&x)})),
+                Err(e) => with_saved(&c, err(&e)),
+            }
+        }
+        "brokerSearch" => {
+            let c = ctx(v);
+            match broker::search(b()?, &c, &s("query")) {
+                Ok(h) => with_saved(&c, json!({"hits": h.iter().map(|x| json!([x.symbol, x.name, x.exchange, x.kind])).collect::<Vec<_>>()})),
+                Err(e) => with_saved(&c, err(&e)),
+            }
+        }
+        "brokerDxlinkPlan" => {
+            let c = ctx(v);
+            let i = Interval::from_name(&s("interval")).ok_or("interval")?;
+            match tastytrade::dxlink_plan(&c, &s("symbol"), i) {
+                Ok((url, msgs)) => json!({"url": url, "messages": msgs.iter().map(|m| m.to_string()).collect::<Vec<_>>()}),
+                Err(e) => err(&e),
+            }
+        }
+        "brokerDxlinkBars" => {
+            let i = Interval::from_name(&s("interval")).ok_or("interval")?;
+            let texts: Vec<String> = v["messages"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+            json!({"bars": enc_bars(&tastytrade::dxlink_bars(&texts, i))})
+        }
+        "brokerForget" => {
+            // `prefix`: only those values (tests: IBKR's conids but not its keep-alive time).
+            match v["prefix"].as_str() {
+                Some(p) => tokens().clear_prefix(p),
+                None => tokens().clear_prefix(&format!("{}:", b()?.id())),
+            }
+            json!({"ok": true})
+        }
+        "brokerUsable" => json!({"usable": broker::usable(b()?, &creds(v))}),
+        "brokerSymbol" => {
+            let now = chartizer_core::futures::Now::new(v["now"].as_f64().unwrap_or(0.0), chrono_tz::America::New_York);
+            json!({"symbol": broker::broker_symbol(&s("symbol"), b()?, now)})
+        }
+        "brokerInfo" => json!({"brokers": BrokerId::ALL.iter().map(|b| json!({
+            "id": b.id(), "title": b.title(), "blurb": b.blurb_apple(), "steps": b.setup_steps_apple(), "url": b.setup_url(),
+            "capabilities": b.capabilities().iter().map(|c| c.id()).collect::<Vec<_>>(), "testedLive": b.tested_live()})).collect::<Vec<_>>()}),
+        _ => return Err(format!("unknown fn {f}")),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    extern "C" {
+        fn strdup(s: *const c_char) -> *mut c_char;
+    }
+
+    /// A shell that answers Tradier's quotes and refuses anything else (401), noting no secret anywhere.
+    extern "C" fn fake_http(req: *const c_char) -> *mut c_char {
+        let r: Value = serde_json::from_str(&unsafe { CStr::from_ptr(req) }.to_string_lossy()).unwrap();
+        let ok = r["url"].as_str().unwrap().contains("/markets/quotes") && r["call"] == json!(7);
+        let a = if ok {
+            json!({"status": 200, "body": r#"{"quotes":{"quote":{"symbol":"SPY","last":705.29,"prevclose":703.5}}}"#})
+        } else {
+            json!({"status": 401, "body": "nope"})
+        };
+        let s = CString::new(a.to_string()).unwrap();
+        unsafe { strdup(s.as_ptr()) }
+    }
+
+    #[test]
+    fn calls_go_through_the_shells_sender() {
+        cz_broker_set_http(Some(fake_http));
+        let v = json!({"broker": "tradier", "credential": {"token": "fake-token"}, "call": 7, "symbols": ["SPY"], "now": 1.797e9});
+        let r = call("brokerQuotes", &v).unwrap();
+        assert_eq!(crate::swift_call::num(&r["quotes"]["SPY"]["p"]).unwrap(), 705.29);
+        let r = call("brokerSearch", &v).unwrap();
+        assert_eq!(r["brokerError"]["kind"], "auth");
+        assert!(!r.to_string().contains("fake-token"), "no secret in an answer");
+        let r = call("brokerQuotes", &json!({"broker": "alpaca", "credential": {}, "call": 7, "symbols": ["SPY"]})).unwrap();
+        assert_eq!(r["brokerError"]["kind"], "notConnected");
+        assert_eq!(call("brokerUsable", &json!({"broker": "etrade", "credential": {"consumerKey": "a", "consumerSecret": "b", "token": "c"}})).unwrap()["usable"], true);
+    }
+
+    fn sha8(s: &str) -> String {
+        let d = ring_digest(s);
+        format!("<h:{}>", d[..4].iter().map(|b| format!("{b:02x}")).collect::<String>())
+    }
+
+    fn ring_digest(s: &str) -> Vec<u8> {
+        // SHA-256 through the data crate's dependency (no new one here).
+        chartizer_data::broker::oauth::sha256(s.as_bytes())
+    }
+
+    /// BrokerRecordTests' masking.
+    fn mask(k: &str, v: &str) -> String {
+        if k.eq_ignore_ascii_case("authorization") {
+            if let Some(rest) = v.strip_prefix("OAuth ") {
+                let parts: Vec<String> = rest
+                    .split(',')
+                    .map(|p| match p.split_once('=') {
+                        Some((k, _)) if ["oauth_nonce", "oauth_timestamp", "oauth_signature"].contains(&k) => format!("{k}=*"),
+                        Some((k, _)) if ["realm", "oauth_signature_method", "oauth_version"].contains(&k) => p.to_string(),
+                        Some((k, v)) => format!("{k}={}", sha8(v)),
+                        None => p.to_string(),
+                    })
+                    .collect();
+                return format!("OAuth {}", parts.join(","));
+            }
+            return match v.split_once(' ') {
+                Some((a, b)) => format!("{a} {}", sha8(b)),
+                None => sha8(v),
+            };
+        }
+        v.to_string()
+    }
+
+    fn mask_body(s: &str) -> String {
+        s.split('&')
+            .map(|p| match p.split_once('=') {
+                Some((k, v)) if ["refresh_token", "client_secret", "code", "access_token"].contains(&k) => format!("{k}={}", sha8(v)),
+                _ => p.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join("&")
+    }
+
+    fn describe(r: &Req) -> Value {
+        let mut h: Vec<(String, String)> = r.headers.iter().map(|(k, v)| (k.clone(), mask(k, v))).collect();
+        h.sort();
+        let mut o = json!({"method": r.method, "url": r.url, "headers": h.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>()});
+        if let Some(b) = &r.body {
+            o["body"] = json!(mask_body(b));
+        }
+        o
+    }
+
+    fn error_text(e: &Value) -> String {
+        let t = e["text"].as_str().unwrap_or("");
+        match e["kind"].as_str().unwrap_or("") {
+            "auth" => format!("auth: {t}"),
+            "http" => format!("http {}: {t}", e["code"]),
+            "bad" => format!("bad: {t}"),
+            "network" => "other".into(),
+            k => k.to_string(),
+        }
+    }
+
+    fn close(a: &Value, b: &Value) -> bool {
+        // Times read from the clock in Swift: within 2 s.
+        match (a.as_str().and_then(|s| s.parse::<f64>().ok()), b.as_str().and_then(|s| s.parse::<f64>().ok())) {
+            (Some(x), Some(y)) => (x - y).abs() <= 2.0,
+            _ => a == b,
+        }
+    }
+
+    /// The sign-in steps against the Swift flows' recorded requests and results (fixtures/brokers/swift-recorded.json,
+    /// "signIns"): what the shell saves comes from these answers.
+    #[test]
+    fn sign_in_steps_match_the_recorded_swift_flows() {
+        use chartizer_data::broker::http::Fake;
+        let p = format!("{}/../../Tests/ChartizerTests/fixtures/brokers/swift-recorded.json", env!("CARGO_MANIFEST_DIR"));
+        let rec: Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+        let mut diffs: Vec<String> = vec![];
+        let cases = rec["signIns"].as_array().unwrap();
+        assert_eq!(cases.len(), 21);
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let mut fake = Fake::new();
+            for r in c["routes"].as_array().unwrap() {
+                fake = fake.on(r[0].as_str().unwrap(), r[1].as_u64().unwrap() as u16, r[2].as_str().unwrap());
+            }
+            let fake = Arc::new(fake);
+            let a = &c["args"];
+            let stored = c["stored"]["broker.etrade"].clone();
+            let (f, v) = match c["flow"].as_str().unwrap() {
+                "etradeStart" => ("brokerEtradeStart", json!({"consumerKey": a["consumerKey"], "consumerSecret": a["consumerSecret"], "sandbox": a["sandbox"] == "1"})),
+                "etradeFinish" => ("brokerEtradeFinish", json!({"credential": stored, "verifier": a["verifier"]})),
+                "schwabFinish" => ("brokerSchwabFinish", json!({"appKey": a["appKey"], "appSecret": a["appSecret"], "pasted": a["pasted"]})),
+                "tastyConnect" => ("brokerTastyConnect", json!({"clientSecret": a["clientSecret"], "refreshToken": a["refreshToken"]})),
+                _ => ("brokerIbkrCheck", json!({"credential": {"gateway": a["gateway"]}})),
+            };
+            let mut v = v;
+            v["now"] = c["now"].clone();
+            tokens().clear_prefix("schwab:");
+            tokens().clear_prefix("tastytrade:");
+            let r = call_with(f, &v, fake.clone()).unwrap();
+            let got_reqs: Vec<Value> = fake.requests().iter().map(describe).collect();
+            if json!(got_reqs) != c["requests"] {
+                diffs.push(format!("{name} requests: swift {} | rust {}", c["requests"], json!(got_reqs)));
+            }
+            let want_err = c["error"].as_str().map(|e| if e.starts_with("other:") { "other".to_string() } else { e.to_string() });
+            let got_err = r.get("brokerError").map(error_text);
+            if want_err != got_err {
+                diffs.push(format!("{name} error: swift {want_err:?} | rust {got_err:?}"));
+            }
+            let after = &c["after"];
+            let check = |diffs: &mut Vec<String>, what: &str, want: &Value, got: &Value| {
+                if !close(want, got) {
+                    diffs.push(format!("{name} {what}: swift {want} | rust {got}"));
+                }
+            };
+            if got_err.is_none() {
+                match f {
+                    "brokerEtradeStart" => {
+                        check(&mut diffs, "url", &c["result"], &r["authorizeUrl"]);
+                        check(&mut diffs, "requestToken", &after["etrade"]["values"]["requestToken"], &r["requestToken"]);
+                        check(&mut diffs, "requestSecret", &after["etrade"]["values"]["requestSecret"], &r["requestSecret"]);
+                    }
+                    "brokerEtradeFinish" => {
+                        for k in ["token", "tokenSecret", "tokenDay", "lastUse"] {
+                            check(&mut diffs, k, &after["etrade"]["values"][k], &r[k]);
+                        }
+                    }
+                    "brokerSchwabFinish" => {
+                        for k in ["refreshToken", "refreshIssued"] {
+                            check(&mut diffs, k, &after["schwab"]["values"][k], &r[k]);
+                        }
+                        let at = tokens().get(broker::schwab::ACCESS_KEY, v["now"].as_f64().unwrap());
+                        check(&mut diffs, "access", &c["accessToken"], &json!(at));
+                    }
+                    "brokerTastyConnect" => {
+                        check(&mut diffs, "credential", &after["tastytrade"]["values"], &r["credential"]);
+                        let at = tokens().get("tastytrade:access", v["now"].as_f64().unwrap());
+                        check(&mut diffs, "access", &c["accessToken"], &json!(at));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for d in &diffs {
+            println!("{d}");
+        }
+        assert!(diffs.is_empty(), "{} differences: {:?}", diffs.len(), diffs.iter().take(8).collect::<Vec<_>>());
+    }
+
+}

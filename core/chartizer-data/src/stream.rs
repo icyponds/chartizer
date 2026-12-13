@@ -254,7 +254,7 @@ pub fn inject(symbol: &str, price: f64, previous_close: Option<f64>) {
             return;
         }
         let prev = previous_close.or_else(|| s.board.quotes.get(symbol).map(|q| q.previous_close)).unwrap_or(price);
-        s.board.set(symbol, Quote { price, previous_close: prev }, Instant::now());
+        s.board.set(symbol, Quote { price, previous_close: prev, ..Default::default() }, Instant::now());
     }
 }
 
@@ -365,7 +365,7 @@ fn record_tick(v: Venue, id: &str, price: f64) {
             continue;
         }
         let prev = s.board.quotes.get(&sym).map(|q| q.previous_close).unwrap_or(price);
-        s.board.set(&sym, Quote { price, previous_close: prev }, now);
+        s.board.set(&sym, Quote { price, previous_close: prev, ..Default::default() }, now);
         s.last_tick.insert(sym, now);
     }
 }

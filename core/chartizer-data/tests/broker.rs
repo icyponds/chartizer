@@ -116,7 +116,7 @@ fn symbol_mapping() {
 
 #[test]
 fn etrade_parsers() {
-    let q = etrade::parse_quotes(&fx("etrade_quote.json"));
+    let q = etrade::parse_quotes(&fx("etrade_quote.json"), NOW);
     assert_eq!(q.len(), 2);
     assert_eq!(q["AAPL"].price, 251.25);
     assert_eq!(q["AAPL"].previous_close, 248.5);
@@ -225,7 +225,7 @@ fn tradier_parsers_and_requests() {
     let q = tradier::quotes(&c, &["AAPL".into(), "SPY".into()]).unwrap();
     assert_eq!(q.len(), 2);
     let r = &f.requests()[0];
-    assert_eq!(r.url, "https://api.tradier.com/v1/markets/quotes?symbols=AAPL%2CSPY");
+    assert_eq!(r.url, "https://api.tradier.com/v1/markets/quotes?symbols=AAPL,SPY", "the query as URLComponents writes it");
     assert_eq!(r.header_value("Authorization"), Some("Bearer dummy-tradier-token"));
     // A refused token is a sign-in problem.
     let (c, _) = ctx(Fake::new().on("/markets/quotes", 401, "Invalid Access Token"), Creds::default().with("token", "dummy"));
@@ -270,17 +270,19 @@ fn tastytrade_parsers() {
     .into_iter()
     .collect();
     let e: Vec<f64> = n.iter().map(|x| x.0).collect();
-    let c = tastytrade::build_chain(&n[0].1, &rows, "AAPL", "AAPL", e.clone(), e[0], 0.04, NOW);
+    let quotes: std::collections::HashMap<String, chartizer_data::Quote> =
+        [("AAPL".to_string(), chartizer_data::Quote { price: 251.25, previous_close: 250.0, ..Default::default() })].into_iter().collect();
+    let c = tastytrade::build_chain(&n[0].1, &rows, &quotes, "AAPL", "AAPL", e.clone(), e[0], 0.04, NOW);
     assert_eq!(c.underlying, 251.25);
     assert_eq!(c.calls.len(), 2);
     assert_eq!(c.calls[1].id, "AAPL261218C00250000");
     assert_eq!(c.calls[1].bid, Some(5.1));
     assert_eq!(c.calls[1].open_interest, Some(8000));
     let s = tastytrade::parse_search(&fx("tastytrade_search.json"));
-    assert_eq!(s[0].symbol, "BRK/B");
+    assert_eq!(s[0].symbol, "BRK.B");
     let bars = tastytrade::dxlink::parse_compact(&fx("dxlink_feed.json")["data"]);
     assert_eq!(bars.len(), 2, "NaN prices are skipped");
-    assert_eq!(bars[1].volume, 0.0, "NaN volume is 0");
+    assert!(bars[1].volume.is_nan(), "a NaN volume stays NaN, as on the Mac (BarCleaner deals with it)");
     let m = tastytrade::dxlink::messages("dummy-quote-token", "AAPL{=1d}", 1.0);
     assert_eq!(m[1]["token"], "dummy-quote-token");
     assert_eq!(m[4]["add"][0]["fromTime"], 1000);
@@ -299,11 +301,11 @@ fn tastytrade_access_token_is_cached() {
     tastytrade::quotes(&c, &["AAPL".into()]).unwrap();
     let reqs = f.requests();
     assert_eq!(reqs.iter().filter(|r| r.url.contains("/oauth/token")).count(), 1);
-    assert_eq!(reqs[1].url, "https://api.tastyworks.com/market-data/by-type?equity=AAPL&future=%2FESZ6");
+    assert_eq!(reqs[1].url, "https://api.tastyworks.com/market-data/by-type?equity=AAPL&future=/ESZ6");
     let tok = &reqs[0];
     assert!(tok.body.as_deref().unwrap().contains("grant_type=refresh_token"));
     let (c, _) = ctx(Fake::new().on("/oauth/token", 400, r#"{"error": "invalid_grant"}"#), Creds::default().with("clientSecret", "x").with("refreshToken", "y"));
-    assert!(matches!(tastytrade::access_token(&c), Err(BrokerError::Auth(_))));
+    assert!(matches!(tastytrade::access_token(&c), Err(BrokerError::Http(400, _))), "the HTTP error itself, as on the Mac");
 }
 
 #[test]
@@ -338,7 +340,7 @@ fn etrade_sign_in_and_renewal() {
     let (c, f) = ctx(fake, Creds::default());
     let (t, s) = etrade::request_token(c.http.as_ref(), "dummy-ck", "dummy-cs", true, NOW).unwrap();
     assert_eq!((t.as_str(), s.as_str()), ("dummy-req+token", "dummy-req-secret"));
-    assert_eq!(etrade::authorize_url("dummy-ck", &t), "https://us.etrade.com/e/t/etws/authorize?key=dummy-ck&token=dummy-req%2Btoken");
+    assert_eq!(etrade::authorize_url("dummy-ck", &t), "https://us.etrade.com/e/t/etws/authorize?key=dummy-ck&token=dummy-req+token", "as URLComponents writes it (a follow-up: '+' may read as a space)");
     let r0 = &f.requests()[0];
     assert_eq!(r0.url, "https://apisb.etrade.com/oauth/request_token");
     assert!(r0.header_value("Authorization").unwrap().contains("oauth_callback=\"oob\""));
@@ -513,11 +515,24 @@ fn broker_modules_name_no_order_or_account_endpoints() {
         "/transfers", "/transfer", "/portfolio", "/preview",
     ];
     const ALLOWED: [&str; 1] = ["/iserver/accounts"];
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/broker");
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let dir = root.join("src/broker");
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    // The C ABI's broker calls and the Mac / iPhone shell's broker code (thin wrappers over this module).
+    let repo = root.join("../..");
+    for f in ["core/chartizer-ffi/src/swift_broker.rs", "core/chartizer-ffi/src/broker_call.rs", "Sources/ChartizerCore/Brokers.swift",
+              "Sources/ChartizerCore/TokenBrokers.swift", "Tests/ChartizerTests/BrokerRecordTests.swift", "Sources/ChartizerCore/OAuthBrokers.swift", "Sources/ChartizerCore/ETrade.swift",
+              "Sources/ChartizerCore/IBKRBroker.swift", "Sources/ChartizerCore/DataSourcesView.swift"] {
+        let p = repo.join(f);
+        if p.exists() {
+            files.push(p);
+        } else {
+            assert!(f.ends_with("TokenBrokers.swift"), "{f} is missing");
+        }
+    }
     let mut checked = 0;
-    for e in std::fs::read_dir(&dir).unwrap() {
-        let p = e.unwrap().path();
-        if p.extension().and_then(|x| x.to_str()) != Some("rs") {
+    for p in files {
+        if !matches!(p.extension().and_then(|x| x.to_str()), Some("rs" | "swift")) {
             continue;
         }
         let mut src = std::fs::read_to_string(&p).unwrap().to_lowercase();
@@ -533,5 +548,5 @@ fn broker_modules_name_no_order_or_account_endpoints() {
         }
         checked += 1;
     }
-    assert!(checked >= 8, "every broker module was read");
+    assert!(checked >= 12, "every broker module and shell file was read");
 }

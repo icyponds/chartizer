@@ -31,6 +31,7 @@ pub fn call(v: &Value) -> Value {
 
 fn dispatch(f: &str, v: &Value) -> R {
     match f {
+        f if f.starts_with("broker") => crate::swift_broker::call(f, v),
         "study" => study(v),
         "ma" => {
             let k = MaKind::from_name(st(&v["kind"])).ok_or("kind")?;

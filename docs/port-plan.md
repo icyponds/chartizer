@@ -242,6 +242,26 @@ hash order, a different order each launch. The other platforms now write the Mac
 
 ### 6. Brokers
 - [ ] All six adapters + OAuth1 signing + routing through broker_call; Keychain, the system-browser sign-in and the paste-back screen stay native. Read-only, with the no-order-endpoint test kept.
+  Progress: the Swift adapters' requests and answers are recorded (BrokerRecordTests, fixtures/brokers/swift-recorded.json:
+  53 cases over all six brokers, plus OAuth 1 headers, URLComponents' query encoding, DXLink candles, broker symbols,
+  texts); the core's adapters give the same on every case (core/chartizer-data/tests/broker_swift.rs, 0 differences).
+  The Mac is the reference for every platform: without an expiry asked for, a chain is the first expiry ahead (was about
+  a month out on Linux / Windows / Android); query strings are written as URLComponents writes them; E*TRADE's last use
+  lives in the credential (the shell saves it) and its quotes carry the after-hours price (`Quote.ext` / `ext_label`);
+  bars are resampled as each Swift adapter did (`broker::chart_bars`); tastytrade search symbols use "." ("BRK.B"); a
+  NaN DXLink volume stays NaN as on the Mac. Texts: `blurb_apple` / `setup_steps_apple` say "this Mac" / Terminal.
+  Switch-over: the Mac and iPhone run the core's adapters (core/chartizer-ffi/src/swift_broker.rs; `RustBrokerClient` in
+  Brokers.swift is the one adapter). The core builds every request and reads every answer, the sign-in steps included
+  (E*TRADE request / access token and its OAuth 1 signing, Schwab's pasted address and code exchange, tastytrade's
+  check, IBKR's sign-in check); Swift sends the requests with URLSession through one C callback (`cz_broker_set_http`,
+  answered on a queue of its own), keeps the Keychain (`BrokerSecrets.store`: a dictionary in tests), the browser
+  page, the paste-back screen and DXLink's websocket. The Swift adapters, OAuth1, AccessTokens and their parsers are
+  gone; BrokerRecordTests replays the recording through the wrappers (0 differences). Still in Swift: BrokerHub's order
+  / on-off / status / served-by record, BrokerFirstProvider's fallbacks and `label` (orchestration over Swift's prefs
+  and notifications; the core's `route_*` serve the other platforms).
+  Follow-ups (candidate fixes for every platform, kept as the Mac does for now): a NaN DXLink volume stays NaN (should
+  probably be 0); E*TRADE's authorize address leaves a "+" in the request token unencoded (URLComponents), which a
+  server may read as a space.
 
 ### 7. Chart onto the core session and draw list (largest, riskiest)
 - [ ] Port Layers (visual order) first

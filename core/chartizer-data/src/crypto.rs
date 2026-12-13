@@ -518,14 +518,14 @@ pub fn bars(symbol: &str, interval: Interval) -> Result<Vec<Bar>, DataError> {
 pub fn parse_kraken_ticker(v: &Value) -> Option<Quote> {
     let t = v["result"].as_object()?.values().next()?;
     let last = num(t["c"].get(0)?)?;
-    Some(Quote { price: last, previous_close: num(&t["o"]).unwrap_or(last) })
+    Some(Quote { price: last, previous_close: num(&t["o"]).unwrap_or(last), ..Default::default() })
 }
 
 /// OKX /market/ticker: last price and the 00:00 UTC open (`sodUtc0`).
 pub fn parse_okx_ticker(v: &Value) -> Option<Quote> {
     let d = v["data"].get(0)?;
     let last = num(&d["last"])?;
-    Some(Quote { price: last, previous_close: num(&d["sodUtc0"]).unwrap_or(last) })
+    Some(Quote { price: last, previous_close: num(&d["sodUtc0"]).unwrap_or(last), ..Default::default() })
 }
 
 /// The last price and the 00:00 UTC open (the usual daily change for crypto).
@@ -536,7 +536,7 @@ pub fn market_quote(p: &Pair) -> Result<Quote, DataError> {
         Venue::Kraken => parse_kraken_ticker(&get(&format!("{KRAKEN}/Ticker?pair={}", p.rest))?).ok_or_else(none),
         Venue::Binance => {
             let b = parse_binance_klines(&get(&format!("{BINANCE}/klines?symbol={}&interval=1d&limit=1", p.rest))?);
-            b.last().map(|k| Quote { price: k.close, previous_close: k.open }).ok_or_else(none)
+            b.last().map(|k| Quote { price: k.close, previous_close: k.open, ..Default::default() }).ok_or_else(none)
         }
         Venue::Okx => parse_okx_ticker(&get(&format!("{OKX}/market/ticker?instId={}", p.rest))?).ok_or_else(none),
     }

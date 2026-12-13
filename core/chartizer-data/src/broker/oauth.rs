@@ -17,6 +17,41 @@ pub fn encode(s: &str) -> String {
     out
 }
 
+/// A query item's name or value as Foundation's `URLComponents.queryItems` writes it (the Mac's request URLs): RFC 3986
+/// query characters stay, `&`, `=`, `#`, `%` and the rest are percent-encoded (UTF-8). Checked against URLComponents'
+/// own output (fixtures/brokers/swift-recorded.json, "queryItems").
+pub fn query_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'!' | b'$' | b'\'' | b'(' | b')' | b'*' | b'+'
+            | b',' | b';' | b':' | b'@' | b'/' | b'?' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// "?a=1&b=2" with the items in the order given (empty without items), encoded as `URLComponents` does.
+pub fn query_string<K: AsRef<str>, V: AsRef<str>>(q: &[(K, V)]) -> String {
+    if q.is_empty() {
+        return String::new();
+    }
+    "?".to_string() + &q.iter().map(|(k, v)| format!("{}={}", query_encode(k.as_ref()), query_encode(v.as_ref()))).collect::<Vec<_>>().join("&")
+}
+
+/// The same, sorted by name (stable: equal names keep their order), as the Swift adapters sorted their parameters.
+pub fn sorted_query(q: &[(&str, String)]) -> String {
+    let mut q = q.to_vec();
+    q.sort_by(|a, b| a.0.cmp(b.0));
+    query_string(&q)
+}
+
+/// SHA-256 of some bytes (tests mask secrets with it).
+pub fn sha256(b: &[u8]) -> Vec<u8> {
+    ring::digest::digest(&ring::digest::SHA256, b).as_ref().to_vec()
+}
+
 /// Percent-decoding ("+" stays "+": OAuth answers use %20).
 pub fn decode(s: &str) -> String {
     let b = s.as_bytes();
