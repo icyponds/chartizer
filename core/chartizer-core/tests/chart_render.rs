@@ -75,3 +75,24 @@ fn pan_and_zoom_stay_in_range() {
     ch.pan(-1e9, 800.0);
     assert!(ch.right_offset >= -ch.visible_count * 0.8 - 1e-9);
 }
+
+#[test]
+fn watchlist_file_round_trip() {
+    use chartizer_core::watchlist::*;
+    // As the Swift app writes it.
+    let swift = r####"{
+      "version" : 1,
+      "watchlists" : [ { "id" : "6F9619FF-8B86-4011-B42D-00C04FC964FF", "name" : "Main", "symbols" : [ "###STOCKS", "AAPL" ] } ],
+      "selectedListID" : "6F9619FF-8B86-4011-B42D-00C04FC964FF"
+    }"####;
+    let f = WatchlistFile::parse(swift).unwrap();
+    assert_eq!(f.watchlists[0].symbols[0], "###STOCKS");
+    assert_eq!(section(&f.watchlists[0].symbols[0]), Some("STOCKS"));
+    let back: serde_json::Value = serde_json::from_str(&f.to_json()).unwrap();
+    assert_eq!(back, serde_json::from_str::<serde_json::Value>(swift).unwrap());
+    assert!(WatchlistFile::parse(r#"{"watchlists": []}"#).is_none());
+    let id = uuid_from([0xAB; 16]);
+    assert_eq!(id.len(), 36);
+    assert_eq!(&id[14..15], "4");
+    assert_eq!(defaults(id).first().unwrap().symbols.len(), 23);
+}

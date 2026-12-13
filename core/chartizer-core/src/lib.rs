@@ -21,5 +21,6 @@ pub mod ta;
 pub mod theme;
 pub mod volume_profile;
 pub mod vwap;
+pub mod watchlist;
 
 pub use model::{Bar, Interval};

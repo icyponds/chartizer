@@ -4,9 +4,18 @@
 
 use crate::ta::{max2, min2, swift_max, swift_min};
 
-extern "C" {
-    // The platform's C library, as Swift's Foundation `erfc` is.
-    fn erfc(x: f64) -> f64;
+// On Apple platforms the system C library's erfc, the one Swift calls, so results match the Swift apps bit for bit.
+// Elsewhere a portable one (musl's, via the libm crate), so Linux, Windows and Android agree with each other.
+#[cfg(target_vendor = "apple")]
+fn erfc(x: f64) -> f64 {
+    extern "C" {
+        fn erfc(x: f64) -> f64;
+    }
+    unsafe { erfc(x) }
+}
+#[cfg(not(target_vendor = "apple"))]
+fn erfc(x: f64) -> f64 {
+    libm::erfc(x)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -57,7 +66,7 @@ impl std::ops::Mul<f64> for Greeks {
 }
 
 pub fn ncdf(x: f64) -> f64 {
-    0.5 * unsafe { erfc(-x / 2f64.sqrt()) }
+    0.5 * erfc(-x / 2f64.sqrt())
 }
 
 pub fn npdf(x: f64) -> f64 {

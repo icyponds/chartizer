@@ -21,4 +21,4 @@ jobs:
           workspaces: core
       - name: Test
         working-directory: core
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
