@@ -7,7 +7,11 @@ final class IndicatorStyleTests: XCTestCase {
     }
 
     func testEveryAverageKindComputes() {
-        let x = (0..<120).map { 100 + sin(Double($0) / 5) * 10 + Double($0) * 0.1 }
+        let x: [Double] = (0..<120).map { (i: Int) -> Double in
+            let d = Double(i)
+            let wave: Double = sin(d / 5) * 10
+            return 100 + wave + d * 0.1
+        }
         for k in MovingAverage.Kind.allCases {
             let v = k.compute(x, 20, volume: Array(repeating: 1, count: x.count))
             XCTAssertEqual(v.count, x.count, "\(k)")

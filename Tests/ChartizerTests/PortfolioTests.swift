@@ -56,7 +56,8 @@ final class PortfolioTests: XCTestCase {
         var i = input
         i.bars[1].remove(at: 1)
         let r = PortfolioEngine.build(portfolio(.never), i, interval: .d1)
-        XCTAssertEqual(r.bars[1].close, 500 + 720 + 20 * 20 - 500, accuracy: 1e-9)
+        let want: Double = 500 + 720 + 400 - 500   // 20 × 20 = 400
+        XCTAssertEqual(r.bars[1].close, want, accuracy: 1e-9)
     }
 
     func testDividendsPaidIntoCash() {

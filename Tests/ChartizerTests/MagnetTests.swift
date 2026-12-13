@@ -7,9 +7,10 @@ final class MagnetTests: XCTestCase {
     // A plot where index i is centred at x = 100 + 10 i and price p is drawn at y = 500 - p.
     private func fIndex(_ x: CGFloat) -> Double { Double((x - 100) / 10) }
     private func y(_ p: Double) -> CGFloat { CGFloat(500 - p) }
-    private let bars = (0..<5).map { i in
-        Bar(time: Date(timeIntervalSince1970: Double(i) * 86400), open: 100 + Double(i), high: 120 + Double(i),
-            low: 90 + Double(i), close: 110 + Double(i), volume: 0)
+    private let bars: [Bar] = (0..<5).map { (i: Int) -> Bar in
+        let d = Double(i)
+        let t = Date(timeIntervalSince1970: d * 86400)
+        return Bar(time: t, open: 100 + d, high: 120 + d, low: 90 + d, close: 110 + d, volume: 0)
     }
 
     /// The point placed for a pointer position, with magnet mode on.

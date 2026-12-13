@@ -20,10 +20,14 @@ final class VolumeProfileTests: XCTestCase {
     func testFixedPeriodsSplitByDay() {
         // Hourly bars over two New York days give two daily profiles.
         let start = 1_765_890_000.0   // a weekday, 13:00 UTC
-        let bars = (0..<30).map { bar(start + Double($0) * 3600, 100 + Double($0 % 5), 101 + Double($0 % 5), 10) }
+        let bars: [Bar] = (0..<30).map { (i: Int) -> Bar in
+            let lo: Double = 100 + Double(i % 5)
+            return bar(start + Double(i) * 3600, lo, lo + 1, 10)
+        }
         let ps = VolumeProfile.fixed(chart: bars, fine: nil, chartInterval: .h1, period: .d1, rows: 10, valueArea: 70, utc: false)
         XCTAssertEqual(ps.count, 2)
-        XCTAssertEqual(ps.map(\.total).reduce(0, +), 300, accuracy: 0.001)
+        let total: Double = ps.map { (p: VPProfile) -> Double in p.total }.reduce(0, +)
+        XCTAssertEqual(total, 300, accuracy: 0.001)
     }
 
     func testPeriodShorterThanChartIsPerBar() {

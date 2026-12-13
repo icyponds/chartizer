@@ -396,9 +396,13 @@ final class GoldenExportTests: XCTestCase {
             "ha": Self.bars(300, seed: 35, t0: 1_709_900_000, step: 3600),
             "hb": Self.bars(300, seed: 36, start: 30, t0: 1_709_900_000, step: 3600).enumerated().filter { $0.offset % 7 != 3 }.map(\.element),
         ]
-        let divs: [ChartEvent] = (0..<5).map { ChartEvent(time: Date(timeIntervalSince1970: t0 + Double(40 + $0 * 90) * 86_400), kind: .dividend, value: 0.5 + Double($0) * 0.1, estimate: nil) }
-            + [ChartEvent(time: Date(timeIntervalSince1970: t0 + 100 * 86_400), kind: .earnings, value: 3, estimate: 2.5),
-               ChartEvent(time: Date(timeIntervalSince1970: t0 + 130 * 86_400), kind: .dividend, value: nil, estimate: nil)]
+        let regular: [ChartEvent] = (0..<5).map { (k: Int) -> ChartEvent in
+            let day: Double = Double(40 + k * 90) * 86_400
+            return ChartEvent(time: Date(timeIntervalSince1970: t0 + day), kind: .dividend, value: 0.5 + Double(k) * 0.1, estimate: nil)
+        }
+        let earnings = ChartEvent(time: Date(timeIntervalSince1970: t0 + 100 * 86_400), kind: .earnings, value: 3, estimate: 2.5)
+        let unpaid = ChartEvent(time: Date(timeIntervalSince1970: t0 + 130 * 86_400), kind: .dividend, value: nil, estimate: nil)
+        let divs: [ChartEvent] = regular + [earnings, unpaid]
         func h(_ s: String, _ w: Double, short: Bool = false, cur: String? = nil) -> Holding { Holding(symbol: s, weight: w, short: short, currency: cur) }
         let specs: [(String, [Holding], Double, Double, Rebalance, Bool)] = [
             ("6040", [h("a", 60), h("b", 40)], t0, 10_000, .never, false),

@@ -31,8 +31,9 @@ enum UITestProbe {
                 var up = true
                 while true {
                     try? await Task.sleep(for: .milliseconds(600))
-                    let syms = Array((store.currentList?.symbols ?? []).filter { !Watchlist.isHeader($0) }.prefix(8))
-                        + [store.selectedSymbol].compactMap { $0 }
+                    let listed: [String] = (store.currentList?.symbols ?? []).filter { !Watchlist.isHeader($0) }
+                    var syms: [String] = Array(listed.prefix(8))
+                    if let s = store.selectedSymbol { syms.append(s) }
                     for s in Set(syms) {
                         guard let q = store.quotes[s] else { continue }
                         var n = Quote(price: q.price * (up ? 1.0005 : 0.9995), previousClose: q.previousClose)

@@ -105,7 +105,9 @@ struct ChartTypeMenu: View {
     @Environment(Store.self) private var store
     @StateVar private var showStyle = false
     private var forcedLine: Bool {
-        !store.chartStyle.type.usesLine && store.barsSymbol.map { isCloseOnly(store.bars, symbol: $0) } == true
+        if store.chartStyle.type.usesLine { return false }
+        guard let sym = store.barsSymbol else { return false }
+        return isCloseOnly(store.bars, symbol: sym)
     }
 
     var body: some View {
