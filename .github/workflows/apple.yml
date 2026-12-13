@@ -1,0 +1,52 @@
+name: Mac and iOS
+# Builds the Rust core for macOS and the iOS simulator, runs the Swift test suite with the Rust core and with it
+# switched off at run time, builds the iOS app for the simulator and runs the smoke test on a throwaway simulator.
+# No signing, no secrets.
+on:
+  push:
+    branches: [main, port/rust-core]
+    paths: ["Sources/**", "Tests/**", "ios/**", "core/**", "Package.swift", "build.sh", "build-ios.sh", "scripts/**", ".github/workflows/apple.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcodebuild -version
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+          brew install xcodegen
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - name: Rust core for Apple
+        run: scripts/build-rust-core.sh
+      - name: Swift tests (Rust core)
+        run: swift test
+      - name: Swift tests (Rust core switched off at run time)
+        run: CHARTIZER_RUST_CORE_OFF=1 swift test
+      - name: Definition of done
+        run: scripts/check-dod.sh
+      - name: Mac app
+        run: ./build.sh && ls -la dist
+      - name: iOS app (simulator)
+        run: ./build-ios.sh sim
+      - name: iOS smoke test
+        run: |
+          DT=$(xcrun simctl list devicetypes | grep -o '^iPhone [0-9]* Pro (' | tail -1 | sed 's/ ($//')
+          echo "Device type: $DT"
+          SKIP_BUILD=1 KEEP_SCREENS=ios-screens scripts/ios-smoke.sh "$DT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-screenshots
+          path: ios-screens
+          if-no-files-found: ignore
