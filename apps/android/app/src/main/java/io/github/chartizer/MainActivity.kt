@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.CandlestickChart
 import androidx.compose.material.icons.filled.Functions
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -143,8 +144,44 @@ class ChartModel(dark: Boolean, private val filesDir: File) {
     }
 
     fun chooseStudies(s: Set<String>) {
-        studies = s
         edit { Core.lib.cz_chart_set_studies(it, s.joinToString(",")) }
+        afterSettingsChange()
+    }
+
+    fun toggleStudy(short: String, on: Boolean) {
+        edit { Core.lib.cz_chart_toggle_study(it, short, if (on) 1 else 0) }
+        afterSettingsChange()
+    }
+
+    private val settingsFile = File(filesDir, "chart.json")
+    /** The indicators on the chart as the core describes them (Session::command "studies"). */
+    var studyInfo by mutableStateOf(org.json.JSONArray())
+    var averages by mutableStateOf(org.json.JSONArray())
+    var maKinds = listOf<String>()
+
+    /** A core command (Session::command); null while a load holds the chart. */
+    fun command(o: JSONObject): String? {
+        if (!lock.tryLock()) return null
+        return try { Core.take(Core.lib.cz_chart_command(handle, o.toString())) } finally { lock.unlock() }
+    }
+
+    fun cmd(name: String, vararg kv: Pair<String, Any?>): String? =
+        command(JSONObject().apply { put("cmd", name); kv.forEach { (k, v) -> put(k, v ?: JSONObject.NULL) } })
+
+    /** Saves chart.json and refreshes what the settings sheet and the indicator chips show. */
+    fun afterSettingsChange() {
+        cmd("settings")?.let { settingsFile.writeText(it) }
+        cmd("studies")?.let { studyInfo = org.json.JSONArray(it) }
+        cmd("averages")?.let { averages = org.json.JSONArray(it) }
+        studies = (0 until studyInfo.length()).map { studyInfo.getJSONObject(it).getString("short").uppercase() }.toSet()
+        refresh()
+    }
+
+    fun loadSettings(extra: String?) {
+        maKinds = cmd("maKinds")?.let { org.json.JSONArray(it) }?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList()
+        val saved = if (settingsFile.exists()) settingsFile.readText() else null
+        listOfNotNull(saved, extra).forEach { s -> runCatching { JSONObject(s) }.getOrNull()?.let { cmd("applySettings", "settings" to it) } }
+        afterSettingsChange()
     }
 }
 
@@ -180,6 +217,7 @@ fun App(model: ChartModel, extra: (String) -> String?) {
     LaunchedEffect(Unit) {
         // Debug hook: watchlist_ops, a JSON array of watchlist edits applied at start (CI screenshots).
         extra("watchlist_ops")?.let { ops -> val a = org.json.JSONArray(ops); for (i in 0 until a.length()) model.editList(a.getJSONObject(i)) }
+        model.loadSettings(extra("settings"))
         extra("studies")?.let { s -> model.chooseStudies(s.split(",").map { it.trim().uppercase() }.toSet()) }
         extra("hover")?.split(",")?.mapNotNull { it.trim().toDoubleOrNull() }?.takeIf { it.size == 2 }?.let {
             Core.lib.cz_chart_hover(model.handle, it[0], it[1])
@@ -201,18 +239,19 @@ fun App(model: ChartModel, extra: (String) -> String?) {
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             if (tab == 0) WatchlistScreen(model, extra("popup")) { sym -> tab = 1; scope.launch { model.load(sym, null, demo) } }
-            else ChartScreen(model, demo)
+            else ChartScreen(model, demo, extra("popup"))
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun ChartScreen(model: ChartModel, demo: Boolean) {
+fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var typeMenu by remember { mutableStateOf(false) }
     var studySheet by remember { mutableStateOf(false) }
+    var settingsPage by remember { mutableIntStateOf(when (popup) { "studies" -> 0; "averages" -> 1; else -> -1 }) }
     var log by remember { mutableStateOf(false) }
     var pct by remember { mutableStateOf(false) }
     val density = LocalDensity.current.density
@@ -239,6 +278,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean) {
                     }
                 }
                 IconButton(onClick = { studySheet = true }) { Icon(Icons.Filled.Functions, "Indicators") }
+                IconButton(onClick = { settingsPage = 1 }) { Icon(Icons.Filled.Tune, "Moving averages and indicator settings") }
             },
         )
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -293,14 +333,18 @@ fun ChartScreen(model: ChartModel, demo: Boolean) {
             }
         }
     }
+    if (settingsPage >= 0) ChartSettingsSheet(model, settingsPage) { settingsPage = -1 }
     if (studySheet) {
         ModalBottomSheet(onDismissRequest = { studySheet = false }) {
-            Text("Indicators", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Indicators", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                TextButton(onClick = { studySheet = false; settingsPage = 0 }) { Text("Settings") }
+            }
             FlowRow(Modifier.padding(horizontal = 16.dp).padding(bottom = 32.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 model.studyList.forEach { (short, name) ->
                     val on = short.uppercase() in model.studies
                     FilterChip(selected = on, onClick = {
-                        model.chooseStudies(if (on) model.studies - short.uppercase() else model.studies + short.uppercase())
+                        model.toggleStudy(short, !on)
                     }, label = { Text(name) })
                 }
             }
