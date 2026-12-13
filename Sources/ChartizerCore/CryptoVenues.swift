@@ -252,43 +252,10 @@ final class CryptoDirectory: @unchecked Sendable {
         return m
     }
 
-    /// Hyperliquid: spot pairs ("@107" is HYPE/USDC; wrapped coins such as UBTC count as BTC) and perpetuals
-    /// (USDC-margined, shown as USD).
+    /// Hyperliquid's spot pairs, perpetuals and the HIP-3 index perpetuals (chartizer-data hyperliquid.rs).
     private static func fetchHyperliquid() async -> [String: [String]] {
-        var m: [String: [String]] = [:]
-        if let o = await hlPost(["type": "spotMeta"]) as? [String: Any], let tokens = o["tokens"] as? [[String: Any]],
-           let uni = o["universe"] as? [[String: Any]] {
-            var names: [Int: String] = [:]
-            for t in tokens { if let i = t["index"] as? Int, let n = t["name"] as? String { names[i] = n } }
-            let unwrap = ["UBTC": "BTC", "UETH": "ETH", "USOL": "SOL", "UFART": "FARTCOIN", "UPUMP": "PUMP", "USDT0": "USDT"]
-            for u in uni {
-                guard let name = u["name"] as? String, let tk = u["tokens"] as? [Int], tk.count == 2,
-                      let b0 = names[tk[0]], let q0 = names[tk[1]] else { continue }
-                let b = unwrap[b0] ?? b0, q = unwrap[q0] ?? q0
-                // Every quote currency; where a wrapped and a native token give the same pair, the first (oldest) wins.
-                guard m["\(b)/\(q)"] == nil else { continue }
-                m["\(b)/\(q)"] = [name, name]
-            }
-        }
-        if let o = await hlPost(["type": "meta"]) as? [String: Any], let uni = o["universe"] as? [[String: Any]] {
-            for u in uni where (u["isDelisted"] as? Bool) != true {
-                guard let n = u["name"] as? String else { continue }
-                m["\(n)/USD.P"] = [n, n]
-            }
-        }
-        // Stock-index perpetuals from HIP-3 deployers (IndexCFD's sources), only these: listing every builder market
-        // would put TSLA, NVDA … perps in crypto search.
-        for (coin, base) in IndexCFD.hip3Perps { m["\(base)/USD.P"] = [coin, coin] }
-        return m
-    }
-
-    static func hlPost(_ body: [String: Any]) async -> Any? {
-        var req = URLRequest(url: URL(string: "https://api.hyperliquid.xyz/info")!, timeoutInterval: 30)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return try? JSONSerialization.jsonObject(with: d)
+        let m = (try? await RustData.call("hlMarkets", [:]))?["markets"] as? [String: String] ?? [:]
+        return m.mapValues { [$0, $0] }
     }
 }
 
@@ -358,21 +325,15 @@ struct MultiCryptoProvider: DataProvider {
         return resample(raw, to: interval, timeZone: Self.utc)
     }
 
-    /// Hyperliquid keeps the latest 5000 candles per interval.
+    /// Hyperliquid's latest 5000 candles (chartizer-data hyperliquid.rs).
     private func hyperliquidBars(_ p: CryptoPair, _ interval: Interval) async throws -> [Bar] {
-        let m = interval.isIntraday ? interval.base(from: [1, 5, 15, 60, 240]) : 1440
-        let name = [1: "1m", 5: "5m", 15: "15m", 60: "1h", 240: "4h", 1440: "1d"][m] ?? "1d"
-        let end = Int64(Date().timeIntervalSince1970 * 1000) + 60_000
-        let start = end - Int64(m) * 60_000 * 5000
-        guard let a = await CryptoDirectory.hlPost(["type": "candleSnapshot",
-                                                    "req": ["coin": p.rest, "interval": name, "startTime": start, "endTime": end]]) as? [[String: Any]] else {
-            throw DataError.badResponse("No data from Hyperliquid for \(p.label)")
-        }
-        return a.compactMap { k in
-            guard let t = num(k["t"]), let o = num(k["o"]), let h = num(k["h"]), let l = num(k["l"]), let c = num(k["c"]) else { return nil }
-            return Bar(time: Date(timeIntervalSince1970: t / 1000), open: o, high: h, low: l, close: c, volume: num(k["v"]) ?? 0)
-        }
+        var a = Self.hl(p)
+        a["interval"] = interval.rawValue
+        guard let b = RustCore.bars(try await RustData.call("hlBars", a)["bars"]) else { throw DataError.badResponse("Unexpected response") }
+        return b
     }
+
+    private static func hl(_ p: CryptoPair) -> [String: Any] { ["coin": p.rest, "base": p.base, "quote": p.quote, "perp": p.perp] }
 
     func quotes(symbols: [String]) async throws -> [String: Quote] {
         var byVenue: [CryptoVenue: [(String, CryptoPair)]] = [:]
@@ -410,9 +371,10 @@ struct MultiCryptoProvider: DataProvider {
                   let last = num(d["last"]) else { return nil }
             return Quote(price: last, previousClose: num(d["sodUtc0"]) ?? last)
         case .hyperliquid:
-            // Hyperliquid's daily change is over the last 24 hours.
-            guard let c = await HyperliquidContexts.shared.context(p), let last = num(c["midPx"]) ?? num(c["markPx"]) else { return nil }
-            return Quote(price: last, previousClose: num(c["prevDayPx"]) ?? last)
+            // Hyperliquid's daily change is over the last 24 hours (its market contexts, kept 5 seconds).
+            guard let a = (try? await RustData.call("hlQuote", Self.hl(p)))?["quote"] as? [Any], a.count == 2,
+                  let last = RustCore.num(a[0]), let prev = RustCore.num(a[1]) else { return nil }
+            return Quote(price: last, previousClose: prev)
         }
     }
 
@@ -421,9 +383,9 @@ struct MultiCryptoProvider: DataProvider {
         guard p.perp else { return nil }
         switch p.venue {
         case .hyperliquid:
-            guard let c = await HyperliquidContexts.shared.context(p) else { return nil }
-            let oi = (num(c["openInterest"]) ?? 0) * (num(c["markPx"]) ?? 0)
-            return ["funding_rate": num(c["funding"]) ?? 0, "funding_period": "1h", "open_interest_usd": oi, "mark": num(c["markPx"]) ?? 0]
+            guard let st = (try? await RustData.call("hlPerpStats", Self.hl(p)))?["stats"] as? [String: Any] else { return nil }
+            let n: (String) -> Double = { RustCore.num(st[$0]) ?? 0 }
+            return ["funding_rate": n("funding_rate"), "funding_period": "1h", "open_interest_usd": n("open_interest_usd"), "mark": n("mark")]
         case .okx:
             let f = ((try? await json("https://www.okx.com/api/v5/public/funding-rate?instId=\(p.rest)") as? [String: Any])?["data"] as? [[String: Any]])?.first
             let o = ((try? await json("https://www.okx.com/api/v5/public/open-interest?instId=\(p.rest)") as? [String: Any])?["data"] as? [[String: Any]])?.first
@@ -495,46 +457,6 @@ struct MultiCryptoProvider: DataProvider {
             out = page + out
             guard rows.count == 100, let last = rows.last?.first as? String else { break }
             after = last
-        }
-        return out
-    }
-}
-
-/// Hyperliquid's market contexts (price, 24h-ago price, funding, open interest), one request for every market,
-/// kept for 5 seconds.
-actor HyperliquidContexts {
-    static let shared = HyperliquidContexts()
-    private var perp: (Date, [String: [String: Any]])?
-    private var spot: (Date, [String: [String: Any]])?
-
-    func context(_ p: CryptoPair) async -> [String: Any]? {
-        if p.perp {
-            if perp == nil || Date().timeIntervalSince(perp!.0) > 5 {
-                var all = await load("metaAndAssetCtxs", key: "universe")
-                for dex in Set(IndexCFD.hip3Perps.map { String($0.0.split(separator: ":")[0]) }) {
-                    all.merge(await load("metaAndAssetCtxs", key: "universe", dex: dex)) { a, _ in a }
-                }
-                perp = (Date(), all)
-            }
-            return perp?.1[p.rest]
-        }
-        if spot == nil || Date().timeIntervalSince(spot!.0) > 5 { spot = (Date(), await load("spotMetaAndAssetCtxs", key: "universe")) }
-        return spot?.1[p.rest]
-    }
-
-    private func load(_ type: String, key: String, dex: String? = nil) async -> [String: [String: Any]] {
-        var body: [String: Any] = ["type": type]
-        if let dex { body["dex"] = dex }
-        guard let a = await CryptoDirectory.hlPost(body) as? [Any], a.count == 2,
-              let uni = (a[0] as? [String: Any])?[key] as? [[String: Any]], let ctx = a[1] as? [[String: Any]] else { return [:] }
-        var out: [String: [String: Any]] = [:]
-        // Spot contexts are a longer list than the spot universe, in another order, and name their market ("coin":
-        // "@107"): match on that. Pairing them by position gave HYPE/USDT the price of USDT0/USDC (1.00).
-        // Perp contexts carry no name and follow the universe's order.
-        if ctx.first?["coin"] != nil {
-            for c in ctx { if let n = c["coin"] as? String { out[n] = c } }
-        } else {
-            for (u, c) in zip(uni, ctx) { if let n = u["name"] as? String { out[n] = c } }
         }
         return out
     }

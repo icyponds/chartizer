@@ -58,6 +58,29 @@ extension RustDataTests {
 extension RustDataTests {
     /// The roll fix through the bridge: fewer than two bars come back as they went; the May 2020 expiry's -37
     /// settlement takes the second month's (live: EIA's table, cached in a scratch folder by the test run).
+    func testLiveCryptoCap() async throws {
+        try XCTSkipUnless(live, "CHARTIZER_LIVE=1 (with CHARTIZER_CACHE_DIR set: the series are cached on disk)")
+        let t = try await CryptoCapProvider.shared.bars(.total, interval: .d1)
+        XCTAssertGreaterThan(t.count, 4000)
+        let d = try await CryptoCapProvider.shared.bars(.btcD, interval: .m15)
+        XCTAssertGreaterThan(d.count, 1000)
+        let q = try await CryptoCapProvider.shared.quote(.usdtD)
+        XCTAssertGreaterThan(q.price, 1)
+    }
+
+    func testLiveHyperliquid() async throws {
+        try XCTSkipUnless(live, "CHARTIZER_LIVE=1 (with CHARTIZER_CACHE_DIR set: the market lists are cached on disk)")
+        let m = MultiCryptoProvider()
+        let b = try await m.bars(symbol: "HYPERLIQUID:BTCUSD.P", interval: .h1)
+        XCTAssertGreaterThan(b.count, 4000)
+        let q = try await m.quotes(symbols: ["HYPERLIQUID:BTCUSD.P", "HYPERLIQUID:HYPEUSDC", "HYPERLIQUID:XYZ100USD.P"])
+        XCTAssertEqual(q.count, 3)
+        let p = try XCTUnwrap(CryptoDirectory.shared.resolve("HYPERLIQUID:BTCUSD.P"))
+        let stats = await m.perpStats(p)
+        let st = try XCTUnwrap(stats)
+        XCTAssertGreaterThan(st["open_interest_usd"] as? Double ?? 0, 1e6)
+    }
+
     func testWTIFixShortInput() async {
         let one = [Bar(time: Date(timeIntervalSince1970: 1587355200), open: 18, high: 18, low: -40, close: -37.63, volume: 1)]
         let out = await WTIRoll.fix(one)

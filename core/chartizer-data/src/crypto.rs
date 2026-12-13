@@ -1,5 +1,5 @@
 //! Crypto from several exchanges' free public market data, no keys (CryptoVenues.swift, MultiCryptoProvider):
-//! Coinbase, Kraken, Binance (its public data mirror) and OKX. Each exchange's list of markets is downloaded once a
+//! Coinbase, Kraken, Binance (its public data mirror), OKX and Hyperliquid (hyperliquid.rs). Each exchange's list of markets is downloaded once a
 //! day (kept in a cache file) and routes a symbol to the exchange that lists it (`chartizer_core::crypto`). Daily and
 //! longer charts on a spot symbol's default feed are stitched: older bars from whichever exchange has the longest
 //! history go in front, when the two agree within 1% where they meet. A feed picked for a symbol (prefs.json
@@ -133,6 +133,7 @@ fn fetch_lists(old: Option<&Directory>) -> Directory {
                 parse_okx_instruments(&spot, &swap)
             }),
         ),
+        (Venue::Hyperliquid, std::thread::spawn(crate::hyperliquid::markets)),
     ];
     let mut d = Directory::default();
     for (v, h) in jobs {
@@ -457,6 +458,7 @@ pub fn market_bars(p: &Pair, interval: Interval) -> Result<Vec<Bar>, DataError> 
         Venue::Kraken => kraken_bars(p, interval)?,
         Venue::Binance => binance_bars(p, interval)?,
         Venue::Okx => okx_bars(p, interval)?,
+        Venue::Hyperliquid => crate::hyperliquid::bars(p, interval)?,
     };
     if raw.is_empty() {
         return Err(DataError::BadResponse(format!("No bars from {} for {}", p.venue.title(), p.label())));
@@ -488,7 +490,7 @@ pub fn stitch(main: &[Bar], older: &[Bar], interval: Interval) -> Option<Vec<Bar
 /// A crypto symbol's bars from the exchange that serves it (see the module notes).
 pub fn bars(symbol: &str, interval: Interval) -> Result<Vec<Bar>, DataError> {
     let Some(p) = pair(symbol) else {
-        return Err(DataError::BadResponse(format!("{} isn't listed on Coinbase, Kraken, Binance or OKX", chartizer_core::symbols::display(symbol))));
+        return Err(DataError::BadResponse(format!("{} isn't listed on Coinbase, Kraken, Binance, OKX or Hyperliquid", chartizer_core::symbols::display(symbol))));
     };
     let main = market_bars(&p, interval)?;
     let Some(first) = main.first().copied() else { return Ok(main) };
@@ -539,7 +541,31 @@ pub fn market_quote(p: &Pair) -> Result<Quote, DataError> {
             b.last().map(|k| Quote { price: k.close, previous_close: k.open, ..Default::default() }).ok_or_else(none)
         }
         Venue::Okx => parse_okx_ticker(&get(&format!("{OKX}/market/ticker?instId={}", p.rest))?).ok_or_else(none),
+        // Hyperliquid's daily change is over the last 24 hours.
+        Venue::Hyperliquid => crate::hyperliquid::quote(p),
     }
+}
+
+/// Funding and open interest of a perpetual (Hyperliquid: hourly funding; OKX: 8-hour); None for spot markets.
+pub fn market_perp_stats(p: &Pair) -> Option<Value> {
+    if !p.perp {
+        return None;
+    }
+    match p.venue {
+        Venue::Hyperliquid => crate::hyperliquid::context(p).map(|c| crate::hyperliquid::stats_from(&c)),
+        Venue::Okx => {
+            let f = get(&format!("{OKX}/public/funding-rate?instId={}", p.rest)).ok();
+            let o = get(&format!("{OKX}/public/open-interest?instId={}", p.rest)).ok();
+            let first = |v: &Option<Value>, k: &str| v.as_ref().and_then(|v| v["data"].get(0)).and_then(|d| num(&d[k])).unwrap_or(0.0);
+            Some(json!({"funding_rate": first(&f, "fundingRate"), "funding_period": "8h", "open_interest_usd": first(&o, "oiUsd")}))
+        }
+        _ => None,
+    }
+}
+
+/// A crypto symbol's perpetual stats (see `market_perp_stats`).
+pub fn perp_stats(symbol: &str) -> Option<Value> {
+    market_perp_stats(&pair(symbol)?)
 }
 
 pub fn quote(symbol: &str) -> Result<Quote, DataError> {

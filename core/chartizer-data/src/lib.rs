@@ -14,11 +14,13 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 pub mod broker;
+pub mod cap;
 pub mod cnbc;
 pub mod crypto;
 pub mod dvol;
 pub mod extras;
 pub mod fred;
+pub mod hyperliquid;
 pub mod index;
 pub mod net;
 pub mod portfolio;
@@ -200,6 +202,10 @@ fn leaf_bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar
     if let Some(e) = index::effective(symbol) {
         return leaf_bars(e, interval, extended);
     }
+    // Crypto market caps and dominance (cap.rs); spike repair except for the stablecoins' supply, whose jumps are real.
+    if let Some(c) = symbols::cap_series(symbol) {
+        return Ok(clean(&cap::bars(symbol, interval)?, !matches!(c, "USDT" | "USDC"), false));
+    }
     if symbols::crypto_product(symbol).is_some() {
         return crypto::bars(symbol, interval);
     }
@@ -257,6 +263,9 @@ fn quote_with(symbol: &str, brokers: bool) -> Result<Quote, DataError> {
     }
     if let Some(e) = index::effective(symbol) {
         return quote_with(e, brokers);
+    }
+    if symbols::cap_series(symbol).is_some() {
+        return cap::quote(symbol);
     }
     if symbols::crypto_product(symbol).is_some() {
         return crypto::quote(symbol);

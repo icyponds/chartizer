@@ -22,9 +22,36 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
         "dvolQuotes" => Ok(quotes(v, chartizer_data::dvol::quote)),
         "wtiFix" => crate::swift_call::dec_bars(&v["bars"]).map(|b| json!({ "bars": enc_bars(&chartizer_data::wti::fix(&b)) })),
         "cnbcBars" => bars(chartizer_data::cnbc::bars(st(&v["symbol"]), interval(&v["interval"]).ok()?)),
+        "capBars" => bars(chartizer_data::cap::bars(st(&v["symbol"]), interval(&v["interval"]).ok()?)),
+        "capQuotes" => Ok(quotes(v, |s| chartizer_data::cap::quote(s).ok())),
+        "hlMarkets" => Ok(json!({ "markets": chartizer_data::hyperliquid::markets() })),
+        "hlBars" => bars(chartizer_data::hyperliquid::bars(&hl_pair(v), interval(&v["interval"]).ok()?)),
+        "hlQuote" => Ok(match chartizer_data::hyperliquid::quote(&hl_pair(v)) {
+            Ok(q) => json!({ "quote": [hex(q.price), hex(q.previous_close)] }),
+            Err(_) => json!({}),
+        }),
+        "hlPerpStats" => Ok(match chartizer_data::hyperliquid::context(&hl_pair(v)) {
+            Some(c) => {
+                let s = chartizer_data::hyperliquid::stats_from(&c);
+                let h = |k: &str| hex(s[k].as_f64().unwrap_or(0.0));
+                json!({ "stats": { "funding_rate": h("funding_rate"), "open_interest_usd": h("open_interest_usd"), "mark": h("mark") } })
+            }
+            None => json!({}),
+        }),
         "cnbcQuotes" => Ok(batch(chartizer_data::cnbc::quotes(&symbols(v)))),
         _ => return None,
     })
+}
+
+/// A Hyperliquid market as Swift's CryptoPair sends it: `{"coin", "base", "quote", "perp"}`.
+fn hl_pair(v: &Value) -> chartizer_core::crypto::Pair {
+    chartizer_core::crypto::Pair {
+        venue: chartizer_core::crypto::Venue::Hyperliquid,
+        base: st(&v["base"]).to_string(),
+        quote: st(&v["quote"]).to_string(),
+        rest: st(&v["coin"]).to_string(),
+        perp: v["perp"].as_bool().unwrap_or(false),
+    }
 }
 
 /// `{"bars"}`, or `{"failed": message}` for the source's own error (Swift throws it as DataError.badResponse).

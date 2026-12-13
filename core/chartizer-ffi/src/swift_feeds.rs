@@ -5,6 +5,7 @@ use crate::swift_call::{num, st, zone, R};
 use chartizer_core::feeds::{self, FeedDelay};
 use chartizer_core::futures::Now;
 use chartizer_core::symbols::{self, IndexFamily, HIP3_PERPS, INDEX_FAMILIES};
+use chartizer_core::validate;
 use serde_json::{json, Value};
 
 pub fn dispatch(f: &str, v: &Value) -> Option<R> {
@@ -19,8 +20,27 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
         "indexKind" => Ok(json!({ "r": feeds::index_kind(st(&v["raw"]), v["choice"].as_str(), v["live"].as_bool().unwrap_or(false)).map(|k| k.name()) })),
         "indexTitle" => family(v).and_then(|f| Ok(json!({ "r": symbols::index_source_title(f, kind(v)?) }))),
         "indexFreshness" => family(v).and_then(|f| Ok(json!({ "r": feeds::index_freshness(f, kind(v)?, v["via"].as_str(), now(v)?) }))),
+        "validateList" => Ok(json!({
+            "symbols": validate::SYMBOLS.iter().map(|(f, s)| json!([f, s])).collect::<Vec<_>>(),
+            "intervals": validate::INTERVALS.iter().map(|i| i.name()).collect::<Vec<_>>(),
+        })),
+        "validateReport" => validate_report(v),
         _ => return None,
     })
+}
+
+/// The CHARTIZER_VALIDATE table: `rows` are `{"feed","symbol","interval","bars"}` or, for a failed fetch, `"error"`.
+fn validate_report(v: &Value) -> R {
+    let mut rows = vec![];
+    for r in v["rows"].as_array().into_iter().flatten() {
+        let iv = chartizer_core::Interval::from_name(st(&r["interval"])).ok_or("interval")?;
+        let (feed, sym) = (st(&r["feed"]), st(&r["symbol"]));
+        rows.push(match r["error"].as_str() {
+            Some(e) => validate::Row { error: Some(e.to_string()), ..validate::Row::new(feed, sym, iv) },
+            None => validate::check(feed, sym, iv, &crate::swift_call::dec_bars(&r["bars"])?),
+        });
+    }
+    Ok(json!({ "text": validate::table(&rows) }))
 }
 
 fn now(v: &Value) -> Result<Now, String> {
