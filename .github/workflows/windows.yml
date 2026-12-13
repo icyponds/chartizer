@@ -91,6 +91,7 @@ jobs:
           Desktop "financials-eps" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "financials" }
           Desktop "financials-overview" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "financials"; CHARTIZER_FIN_TAB = "overview" }
           Desktop "financials-annual-dark" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "financials"; CHARTIZER_FIN_ANNUAL = "1"; CHARTIZER_DARK = "1" }
+          Desktop "curve-crude" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SYMBOL = "CL1!"; CHARTIZER_POPUP = "curve"; CHARTIZER_CURVE_OVERLAYS = "1M,1Y" }
           Desktop "compare-flyout" @{ CHARTIZER_DEMO = "1"; CHARTIZER_COMPARE = "QQQ,AAPL/MSFT"; CHARTIZER_POPUP = "compare" }
           Get-ChildItem shots
           $crashes = Get-ChildItem shots -Filter *.crash.txt

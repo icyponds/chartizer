@@ -199,6 +199,7 @@ public sealed partial class MainWindow
             case "compare": CompareButton.Flyout?.ShowAt(CompareButton); break;
             case "grid": GridFlyout().ShowAt(GridButton); break;
             case "prefs": _ = OpenPrefs(); break;
+            case "curve": _ = OpenCurve(); break;
             case "financials": _ = OpenFinancials(Environment.GetEnvironmentVariable("CHARTIZER_FIN_TAB"), Environment.GetEnvironmentVariable("CHARTIZER_FIN_ANNUAL") is { Length: > 0 }); break;
             case "layouts": LayoutMenu().ShowAt(LayoutButton); break;
             case string r when r.StartsWith("row:") && int.TryParse(r[4..], out var i) && i < rows.Count:

@@ -48,6 +48,9 @@
                 <Button x:Name="FinancialsButton" Click="Financials_Click" ToolTipService.ToolTip="Financials (Ctrl+Shift+F)">
                     <FontIcon Glyph="&#xE9D2;" FontSize="14" />
                 </Button>
+                <Button x:Name="CurveButton" Click="Curve_Click" ToolTipService.ToolTip="Futures curve">
+                    <FontIcon Glyph="&#xE9D9;" FontSize="14" />
+                </Button>
                 <Button x:Name="PrefsButton" Click="MoreSettings_Click" ToolTipService.ToolTip="Settings (Ctrl+,)">
                     <FontIcon Glyph="&#xE713;" FontSize="14" />
                 </Button>

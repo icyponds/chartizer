@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material.icons.filled.CandlestickChart
 import androidx.compose.material.icons.filled.Functions
 import androidx.compose.material.icons.filled.Tune
@@ -281,14 +282,14 @@ fun App(model: ChartModel, extra: (String) -> String?) {
         Box(Modifier.padding(pad).fillMaxSize()) {
             if (tab == 0) WatchlistScreen(model, extra("popup")) { sym -> tab = 1; scope.launch { model.load(sym, null, demo) } }
             else if (tab == 2) SettingsScreen(model, demo, extra("popup") == "zones")
-            else ChartScreen(model, demo, extra("popup"), extra("draw_demo") != null, extra("search"), extra("events"))
+            else ChartScreen(model, demo, extra("popup"), extra("draw_demo") != null, extra("search"), extra("events"), extra("overlays"))
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDemo: Boolean = false, searchDemo: String? = null, eventsHook: String? = null) {
+fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDemo: Boolean = false, searchDemo: String? = null, eventsHook: String? = null, extraOverlays: String? = null) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf(searchDemo ?: "") }
     // The first search hit, which the keyboard's search key opens (else the text as typed).
@@ -316,6 +317,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     var moreMenu by remember { mutableStateOf(false) }
     var gridSheet by remember { mutableStateOf(popup == "grid") }
     var financials by remember { mutableStateOf(popup?.startsWith("financials") == true) }
+    var curve by remember { mutableStateOf(popup == "curve") }
     val accent = MaterialTheme.colorScheme.primary
     LaunchedEffect(model.compares) { pct = model.compares.optBoolean("percent", pct) }
     val density = LocalDensity.current.density
@@ -352,6 +354,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                         DropdownMenuItem(text = { Text("Compare…") }, leadingIcon = { Icon(Icons.Filled.CompareArrows, null) }, onClick = { moreMenu = false; compareDialog = true })
                         DropdownMenuItem(text = { Text("Charts…") }, leadingIcon = { Icon(Icons.Filled.GridView, null) }, onClick = { moreMenu = false; gridSheet = true })
                         DropdownMenuItem(text = { Text("Layouts") }, leadingIcon = { Icon(Icons.Filled.Dashboard, null) }, onClick = { moreMenu = false; layoutMenu = true })
+                        DropdownMenuItem(text = { Text("Futures curve") }, leadingIcon = { Icon(Icons.Filled.ShowChart, null) }, onClick = { moreMenu = false; curve = true })
                         DropdownMenuItem(text = { Text("Financials") }, leadingIcon = { Icon(Icons.Filled.BarChart, null) }, onClick = { moreMenu = false; financials = true })
                         DropdownMenuItem(text = { Text("Indicator and average settings") }, leadingIcon = { Icon(Icons.Filled.Tune, null) }, onClick = { moreMenu = false; settingsPage = 1 })
                     }
@@ -446,6 +449,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     if (settingsPage >= 0) ChartSettingsSheet(model, settingsPage) { settingsPage = -1 }
     if (gridSheet) GridSheet(model, demo) { gridSheet = false }
     // Debug hook: popup=financials, financials-overview, financials-annual.
+    if (curve) CurveSheet(model, demo, extraOverlays) { curve = false }
     if (financials) FinancialsSheet(model, demo, if (popup == "financials-overview") "overview" else null, popup == "financials-annual") { financials = false }
     if (studySheet) {
         ModalBottomSheet(onDismissRequest = { studySheet = false }) {
