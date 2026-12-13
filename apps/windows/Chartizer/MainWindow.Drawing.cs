@@ -109,10 +109,12 @@ public sealed partial class MainWindow
         if (selected)
         {
             var swatch = ColorButton((string?)ds["color"], c => { Cmd(new { cmd = "setDrawingColor", color = c }); SaveChartSettings(); Canvas.Invalidate(); });
-            drawColorButton.Content = swatch.Content;
-            drawColorButton.Flyout = swatch.Flyout;
+            // Move the swatch and its picker onto the toolbar's button (detached first: an element has one parent).
+            var (content, flyout) = (swatch.Content, swatch.Flyout);
             swatch.Content = null;
             swatch.Flyout = null;
+            drawColorButton.Content = content;
+            drawColorButton.Flyout = flyout;
         }
         syncingTools = false;
     }
