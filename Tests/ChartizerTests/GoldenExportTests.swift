@@ -278,4 +278,85 @@ final class GoldenExportTests: XCTestCase {
     static func exprLeaves(_ text: String) -> [String] {
         switch text { case "AAPL/COST": ["AAPL", "COST"]; case "(NVDA+AMD)/2": ["NVDA", "AMD"]; default: ["NVDA", "AMD"] }
     }
+
+    static func j(_ g: OptionGreeks) -> [String] { [f(g.delta), f(g.gamma), f(g.theta), f(g.vega), f(g.rho)] }
+    static func o(_ x: Double?) -> Any { x.map { f($0) } ?? NSNull() }
+
+    func testOptions() throws {
+        try XCTSkipIf(out == nil, "set GOLDEN_OUT to write goldens")
+        var pricing: [[String: Any]] = []
+        for right in OptionRight.allCases {
+            for s in [0.0, 50, 95, 100, 105, 250] {
+                for k in [0.0, 90, 100, 110] {
+                    for t in [0.0, 1.0 / 365, 0.1, 0.5, 2] {
+                        for (r, q) in [(0.0, 0.0), (0.04, 0.0), (0.05, 0.02), (0.04, 0.04)] {
+                            for vol in [0.0, 0.05, 0.25, 1.2] {
+                                let p = OptionMath.price(right, s: s, k: k, t: t, r: r, q: q, vol: vol)
+                                let g = OptionMath.greeks(right, s: s, k: k, t: t, r: r, q: q, vol: vol)
+                                let iv = OptionMath.impliedVol(right, price: p, s: s, k: k, t: t, r: r, q: q)
+                                let iv2 = OptionMath.impliedVol(right, price: p * 1.37 + 0.01, s: s, k: k, t: t, r: r, q: q)
+                                pricing.append(["right": right.rawValue, "x": [s, k, t, r, q, vol].map { Self.f($0) }, "price": Self.f(p),
+                                                "greeks": Self.j(g), "iv": Self.o(iv), "iv2": Self.o(iv2)])
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let ncdf = stride(from: -9.0, through: 9.0, by: 0.37).map { [Self.f($0), Self.f(OptionMath.ncdf($0)), Self.f(OptionMath.npdf($0))] }
+        let years = [(1_750_000_000.0, 1_750_000_000.0), (1_752_592_000, 1_750_000_000), (1_740_000_000, 1_750_000_000), (1_750_000_000.5, 1_749_999_999.25)]
+            .map { e, n in [Self.f(e), Self.f(n), Self.f(OptionMath.years(Date(timeIntervalSince1970: e), from: Date(timeIntervalSince1970: n)))] }
+        var views: [[String: Any]] = []
+        for (lo, hi, spot, pl, ph) in [(90.0, 110.0, 100.0, nil, nil), (99.9, 100.0, 100.0, -5.0, -4.8), (-50, 10, 5, 1.0, 100.0),
+                                       (0, 1e6, 100, nil, 3.0), (10, 9, 0, -1, 1)] as [(Double, Double, Double, Double?, Double?)] {
+            let v = PayoffView.clamped(lo, hi, spot: spot, pnlLo: pl, pnlHi: ph)
+            views.append(["in": [Self.f(lo), Self.f(hi), Self.f(spot), Self.o(pl), Self.o(ph)],
+                          "out": [Self.f(v.lo), Self.f(v.hi), Self.o(v.pnlLo), Self.o(v.pnlHi)]])
+        }
+        // Every preset at fixed strikes around 100, priced at entry; several models and dates.
+        let now = 1_750_000_000.0
+        var strategies: [[String: Any]] = []
+        for (pi, p) in StrategyPreset.allCases.enumerated() {
+            for variant in 0..<4 {
+                var st = OptionStrategy(symbol: "X")
+                st.model = variant == 2 ? .black76 : .bsm
+                st.yield = variant == 1 ? 0.015 : 0
+                st.multiplier = variant == 3 ? 50 : 100
+                let spot = variant == 3 ? 4000.0 : 100.0, step = spot * 0.05
+                for (li, l) in p.legs.enumerated() {
+                    let expiry = now + (l.3 ? 60 : 30) * 86400 + Double(variant) * 86400
+                    let k = spot + Double(l.2) * step
+                    let iv = 0.22 + Double((pi + li) % 5) * 0.03
+                    let t = OptionMath.years(Date(timeIntervalSince1970: expiry), from: Date(timeIntervalSince1970: now))
+                    let px = l.0.right.map { OptionMath.price($0, s: spot, k: k, t: t, r: st.rate, q: st.model == .black76 ? st.rate : st.yield, vol: iv) } ?? 0
+                    st.legs.append(OptionLeg(kind: l.0, quantity: l.1, strike: l.0 == .underlying ? spot : k,
+                                             expiry: Date(timeIntervalSince1970: expiry), price: px, iv: iv))
+                }
+                let date = now + Double(variant * 5) * 86400
+                let shift = variant == 1 ? 0.1 : variant == 2 ? -0.2 : 0
+                let range: ClosedRange<Double>? = variant == 3 ? spot * 0.8...spot * 1.2 : nil
+                let points = variant == 0 ? 241 : 61
+                let a = st.analyze(spot: spot * (variant == 2 ? 1.03 : 1), date: Date(timeIntervalSince1970: date), ivShift: shift, range: range, points: points)
+                strategies.append([
+                    "preset": p.rawValue, "variant": variant, "spot": Self.f(spot * (variant == 2 ? 1.03 : 1)), "date": Self.f(date),
+                    "shift": Self.f(shift), "range": range.map { [Self.f($0.lowerBound), Self.f($0.upperBound)] } ?? NSNull(), "points": points,
+                    "model": st.model.rawValue, "yield": Self.f(st.yield), "rate": Self.f(st.rate), "multiplier": Self.f(st.multiplier),
+                    "legs": st.legs.map { ["kind": $0.kind.rawValue, "q": $0.quantity, "k": Self.f($0.strike), "e": Self.f($0.expiry.timeIntervalSince1970),
+                                           "p": Self.f($0.price), "iv": Self.f($0.iv)] as [String: Any] },
+                    "cost": Self.f(a.cost), "max_profit": Self.o(a.maxProfit), "max_loss": Self.o(a.maxLoss), "breakevens": a.breakevens.map { Self.f($0) },
+                    "pop": Self.o(a.probProfit), "greeks": Self.j(a.greeks), "expiry": Self.o(a.expiry?.timeIntervalSince1970),
+                    "prices": a.prices.map { Self.f($0) }, "at_expiry": a.atExpiry.map { Self.f($0) }, "at_date": a.atDate.map { Self.f($0) },
+                ])
+            }
+        }
+        let presets = StrategyPreset.allCases.map { p -> [String: Any] in
+            ["name": p.rawValue, "group": p.group, "blurb": p.blurb, "icon": p.icon,
+             "legs": p.legs.map { [$0.0.rawValue, $0.1, $0.2, $0.3, $0.4 ?? NSNull()] as [Any] }]
+        }
+        let lookups = ["iron condor", "Iron_Condor", "iron-condor", "call", "put", "straddle", "short", "bull", "covered call", "jade", "nope", "",
+                       "broken wing butterfly", "STRIP", "long", "put calendar", "Short put (cash-secured)"]
+            .map { ["q": $0, "name": StrategyPreset.named($0)?.rawValue ?? NSNull()] as [String: Any] }
+        try write("options.json", ["pricing": pricing, "ncdf": ncdf, "years": years, "views": views, "strategies": strategies,
+                                   "presets": presets, "lookups": lookups])
+    }
 }

@@ -7,6 +7,8 @@ pub mod calendar;
 pub mod expr;
 pub mod indicators;
 pub mod model;
+pub mod options;
+pub mod presets;
 pub mod ta;
 pub mod volume_profile;
 pub mod vwap;
