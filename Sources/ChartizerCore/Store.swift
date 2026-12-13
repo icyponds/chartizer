@@ -999,6 +999,10 @@ enum ExchangeName {
         if SymbolMap.fredSeries(symbol) != nil { return "🇺🇸 FRED" }
         if SymbolMap.cnbcSymbol(symbol) != nil { return "🌐 Bonds (CNBC)" }
         let y = SymbolMap.yahoo(symbol)
+        // The exchange that lists the contract (CBOT, NYMEX, COMEX…), like a search hit carries.
+        if let f = FuturesInfo.of(symbol) ?? (y.hasSuffix("=F") ? FuturesInfo.of(String(y.dropLast(2)) + "1!") : nil) {
+            return "🇺🇸 " + f.exchange
+        }
         if y.hasSuffix("=F") || symbol.hasSuffix("!") { return "🇺🇸 Futures" + (display.map { " · \($0)" } ?? "") }
         if y.hasSuffix("=X") { return "🌐 FX" }
         if let dot = y.lastIndex(of: "."), let p = bySuffix[String(y[y.index(after: dot)...])] { return fmt(p) }
@@ -1167,7 +1171,12 @@ func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [Searc
         case "EQUITY": kind = "stock"
         default: kind = type.lowercased()
         }
-        add(SearchHit(symbol: sym, name: (q["shortname"] as? String) ?? (q["longname"] as? String) ?? "",
+        var name = (q["shortname"] as? String) ?? (q["longname"] as? String) ?? ""
+        // "Micro Gold Futures,Feb-2027": the continuous 1! symbol has no fixed month; drop it.
+        if kind == "futures", let r = name.range(of: #",\s*[A-Z][a-z]{2}-\d{4}$"#, options: .regularExpression) {
+            name.removeSubrange(r)
+        }
+        add(SearchHit(symbol: sym, name: name,
                       exchange: ExchangeName.of(s, code: q["exchange"] as? String, display: q["exchDisp"] as? String), kind: kind))
     }
     return out

@@ -194,6 +194,11 @@ final class SymbolNames: @unchecked Sendable {
             return (f.name + " Futures", f.exchange, f.month)
         }
         if let b = builtInName(symbol) { return (b, cached(symbol)?.exchange, nil) }
+        // Aliases of a continuous future (GOLD, USOIL → GC=F, CL=F): the contract's name, not Yahoo's "Gold Feb 27".
+        let y = SymbolMap.yahoo(symbol)
+        if y.hasSuffix("=F"), let f = FuturesInfo.of(String(y.dropLast(2)) + "1!") {
+            return (f.name + " Futures", f.exchange, nil)
+        }
         // Broker index names (NAS100, US500…): the index, and the source the app shows it from.
         if let f = IndexCFD.family(symbol) {
             let k = IndexCFD.choice(symbol) ?? IndexCFD.automatic(f)

@@ -636,19 +636,16 @@ struct MobileSettings: View {
     @StateVar private var confirmReset = false
     /// Bumped by Reset: the pages read their values again.
     @StateVar private var resets = 0
+    /// Debug: CHARTIZER_SETTINGS_PAGE=general|appearance|chart|data|sync opens that page.
+    @StateVar private var path: [SettingsSection] = ProcessInfo.processInfo.environment["CHARTIZER_SETTINGS_PAGE"]
+        .flatMap(SettingsSection.init(rawValue:)).map { [$0] } ?? []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 Section {
                     ForEach(SettingsSection.available) { s in
-                        NavigationLink {
-                            Form { SettingsSectionContent(section: s) }
-                                .keyboardDoneButton()
-                                .navigationTitle(s.title)
-                                .navigationBarTitleDisplayMode(.inline)
-                                .onAppear { store.settingsSection = s }
-                        } label: {
+                        NavigationLink(value: s) {
                             Label {
                                 Text(s.title)
                             } icon: {
@@ -666,6 +663,13 @@ struct MobileSettings: View {
             }
             .id(resets)
             .navigationTitle("Settings")
+            .navigationDestination(for: SettingsSection.self) { s in
+                Form { SettingsSectionContent(section: s) }
+                    .keyboardDoneButton()
+                    .navigationTitle(s.title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .onAppear { store.settingsSection = s }
+            }
             .confirmationDialog("Reset all settings to defaults?", isPresented: $confirmReset, titleVisibility: .visible) {
                 Button("Reset", role: .destructive) {
                     store.resetToDefaults()
