@@ -59,6 +59,9 @@ extended-hours stock data, financials and futures curves, all from free data sou
   future (live from a connected broker that carries it, otherwise Yahoo, 10 minutes late) or the cash index. They're
   different series (funding, basis), so a chart shows one and the label says which; automatic is futures with such a
   broker, else the perpetual, else the cash index. The same menu adds one source as its own watchlist row.
+- Dividends tab: dividends per share by quarter or by year (the current year marked YTD), special dividends flagged.
+  `get_financials` returns `dividends_by_quarter`, `dividends_by_year` and `special_dividends`. Estimates show every
+  period with a published consensus (about five quarters and four years of EPS, two of revenue) and never extrapolate.
 - Financials, Options and the futures curve: click the panel's title (company name ⌄) to switch to another symbol in
   place: type to search, or pick from the current watchlist. The chart follows. `open_panel` takes a `symbol`.
 - Symbol search: each result has + (add to the watchlist, into a section, or to another list; a check when it's

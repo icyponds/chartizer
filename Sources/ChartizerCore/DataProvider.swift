@@ -117,7 +117,8 @@ struct YahooProvider: DataProvider {
 
     /// Dividends (and earnings, where Yahoo includes them) for the D / E markers under the chart.
     func events(symbol: String) async throws -> [ChartEvent] {
-        let r = try await chart(symbol, range: "max", interval: "3mo", events: "div")
+        // Weekly bars: with 3-month bars Yahoo keeps only one dividend per bar (COST lost a year of payments).
+        let r = try await chart(symbol, range: "max", interval: "1wk", events: "div")
         guard let ev = r["events"] as? [String: Any] else { return [] }
         var out: [ChartEvent] = []
         for case let d as [String: Any] in Array((ev["dividends"] as? [String: Any] ?? [:]).values) {

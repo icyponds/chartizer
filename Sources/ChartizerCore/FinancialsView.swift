@@ -182,19 +182,28 @@ struct FinancialsView: View {
                         }
                     }
                 }
-                card("Dividends per share, by year") {
-                    let byYear = Dictionary(grouping: dividends) { utcYear($0.time) }
-                    let years = byYear.keys.sorted().suffix(12)
-                    let g = years.map { y in BarGroup(label: "\(y)", reported: byYear[y]!.compactMap(\.value).reduce(0, +), estimate: nil, forecast: false) }
-                    GroupedBarChart(groups: g, format: { String(format: "%.2f", $0) }, compactLabels: false).frame(height: 200)
-                }
+                // By quarter (of the ex-date) or by year, the current year marked YTD; the arrows go back in time.
+                MetricCard(title: "Dividends per share", bases: [], format: { String(format: "%.2f", $0) },
+                           groups: { annual, _ in Self.dividendGroups(dividends, annual: annual) },
+                           note: { _, _ in
+                               let sp = Self.specials(dividends)
+                               return sp.isEmpty ? "By ex-dividend date, adjusted for splits." :
+                                   "By ex-dividend date, adjusted for splits. Includes special dividends: " +
+                                   sp.suffix(3).map { "\(utcDay($0.time)) \(String(format: "%.2f", $0.value ?? 0))" }.joined(separator: ", ") + "."
+                           },
+                           surprise: { _, _ in false })
                 card("Recent dividends") {
                     Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 4) {
-                        GridRow { Text("Ex-date").foregroundStyle(.secondary); Text("Amount").foregroundStyle(.secondary) }
+                        GridRow { Text("Ex-date").foregroundStyle(.secondary); Text("Amount").foregroundStyle(.secondary); Text("") }
+                        let sp = Set(Self.specials(dividends).map(\.time))
                         ForEach(Array(dividends.suffix(8).reversed().enumerated()), id: \.offset) { _, d in
                             GridRow {
                                 Text(utcDay(d.time))
                                 Text(String(format: "%.4f", d.value ?? 0)).monospacedDigit()
+                                if sp.contains(d.time) {
+                                    Text("Special").font(.caption2.weight(.semibold)).foregroundStyle(.orange)
+                                        .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Color.orange.opacity(0.15)))
+                                } else { Text("") }
                             }
                         }
                     }
@@ -205,6 +214,41 @@ struct FinancialsView: View {
     }
 
     // MARK: helpers
+
+    /// Dividends summed by calendar quarter or year of the ex-date; the current year is labelled YTD.
+    static func dividendGroups(_ divs: [ChartEvent], annual: Bool, now: Date = Date()) -> [BarGroup] {
+        let cal = Calendar.utc
+        func key(_ d: Date) -> (Int, Int) { let c = cal.dateComponents([.year, .month], from: d); return (c.year!, annual ? 0 : (c.month! - 1) / 3 + 1) }
+        var sums: [String: Double] = [:], order: [(Int, Int)] = []
+        for d in divs {
+            let k = key(d.time), id = "\(k.0)-\(k.1)"
+            if sums[id] == nil { order.append(k) }
+            sums[id, default: 0] += d.value ?? 0
+        }
+        // Quarters with no payment between the first and last one show as zero (a skipped or cut dividend shows).
+        var keys = order.sorted { $0 < $1 }
+        if !annual, let f = keys.first, let l = keys.last {
+            keys = []
+            var (y, q) = f
+            while (y, q) <= l { keys.append((y, q)); q += 1; if q > 4 { q = 1; y += 1 } }
+        }
+        let thisYear = cal.component(.year, from: now)
+        return keys.map { k in
+            let label = annual ? (k.0 == thisYear ? "\(k.0) YTD" : "\(k.0)") : "Q\(k.1) '\(String(k.0).suffix(2))"
+            return BarGroup(label: label, reported: sums["\(k.0)-\(k.1)"] ?? 0, estimate: nil, forecast: false)
+        }
+    }
+
+    /// Payments more than twice the median of the eight around them: special dividends.
+    static func specials(_ divs: [ChartEvent]) -> [ChartEvent] {
+        let v = divs.map { $0.value ?? 0 }
+        return divs.indices.compactMap { i in
+            let w = v[max(0, i - 4)..<min(v.count, i + 5)].enumerated().filter { $0.offset != min(i, 4) }.map(\.element).sorted()
+            guard w.count >= 3 else { return nil }
+            let med = w[w.count / 2]
+            return med > 0 && v[i] > med * 2 ? divs[i] : nil
+        }
+    }
 
     private func sourceNote(_ f: Financials) -> String {
         f.fromSEC ? "Sources: SEC EDGAR filings (reported), Yahoo Finance (estimates, adjusted EPS, valuation)."
@@ -310,7 +354,8 @@ struct MetricCard: View {
 
     var body: some View {
         let all = groups(annual, basis)
-        let window = annual ? 7 : 10
+        // A phone fits fewer bars before the period labels overlap.
+        let window = Platform.isMac ? (annual ? 7 : 10) : (annual ? 5 : 6)
         let maxShift = max(0, all.count - window)
         let s = min(shift, maxShift)
         let visible = Array(all.dropLast(s).suffix(window))
@@ -327,9 +372,12 @@ struct MetricCard: View {
             if visible.isEmpty {
                 Text("No \(title.lowercased()) data").font(.callout).foregroundStyle(.secondary)
             } else {
-                legend
+                // Series without estimates (dividends) skip the legend and the Estimate row.
+                let hasEst = all.contains { $0.estimate != nil }
+                if hasEst { legend }
                 GroupedBarChart(groups: visible, format: format, compactLabels: false).frame(height: 210)
-                SurpriseTable(groups: visible, format: format, showSurprise: surprise(annual, basis)).frame(height: surprise(annual, basis) ? 60 : 42)
+                SurpriseTable(groups: visible, format: format, showSurprise: surprise(annual, basis), showEstimate: hasEst)
+                    .frame(height: hasEst ? (surprise(annual, basis) ? 60 : 42) : 20)
                 if let n = note(annual, basis) { Text(n).font(.caption).foregroundStyle(.secondary) }
             }
         }
@@ -360,6 +408,7 @@ struct SurpriseTable: View {
     let groups: [BarGroup]
     let format: (Double) -> String
     var showSurprise = true
+    var showEstimate = true
 
     var body: some View {
         GeometryReader { geo in
@@ -367,7 +416,7 @@ struct SurpriseTable: View {
             let slot = max(1, (geo.size.width - axisW) / CGFloat(max(groups.count, 1)))
             VStack(alignment: .leading, spacing: 4) {
                 row("Reported") { g in Text(g.reported.map(format) ?? "—").foregroundStyle(g.reported == nil ? .secondary : .primary) }
-                row("Estimate") { g in Text(g.estimate.map(format) ?? "—").foregroundStyle(.secondary) }
+                if showEstimate { row("Estimate") { g in Text(g.estimate.map(format) ?? "—").foregroundStyle(.secondary) } }
                 if showSurprise {
                     row("Surprise") { g in
                         if let s = g.surprise { Text(String(format: "%+.1f%%", s)).foregroundStyle(s >= 0 ? green : red) }
@@ -571,7 +620,14 @@ struct EstimatesTab: View {
     }
 
     private var footnote: String {
-        var s = "Consensus from Yahoo Finance; the free data covers the current and next \(annual ? "fiscal year" : "quarter") only, so later periods aren't shown."
+        // Every period with a published consensus, nothing extrapolated: the sources and the horizon they reach.
+        let periods = annual ? f.annual : f.quarterly
+        let n = periods.filter { $0.isEstimate && (metric == 1 ? $0.revEst?.avg : $0.epsEst?.avg) != nil }.count
+        let src = f.estimateSources.isEmpty ? "Yahoo Finance" : f.estimateSources.map { $0 == "Yahoo" ? "Yahoo Finance" : $0 }.joined(separator: " and ")
+        let unit = annual ? (n == 1 ? "fiscal year" : "fiscal years") : (n == 1 ? "quarter" : "quarters")
+        var s = n == 0 ? "No consensus published for this company." :
+            "Consensus from \(src): every \(annual ? "year" : "quarter") analysts have published (\(n) \(unit) ahead). Nothing is extrapolated."
+        if metric == 1 && n > 0 { s += " Free revenue consensus stops sooner than EPS." }
         if metric == 0 { s += annual ? " Actual annual EPS is GAAP from SEC filings; estimates are adjusted." : " Actual quarterly EPS is adjusted (as reported to analysts)." }
         return s
     }
