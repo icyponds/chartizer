@@ -971,6 +971,17 @@ final class RustCoreTests: XCTestCase {
             return t.sorted()[runs / 2]
         }
         let ma = MovingAverage(kind: .ema, length: 50, colorHex: "#000", offset: 2)
+        // 40 bubbles (earnings without their own numbers, dividends) over 40 quarters: one frame's markers.
+        var quarters: [FinPeriod] = [], markers: [EventMarkers.Item] = []
+        for k in 0..<40 {
+            var p = FinPeriod(key: "", end: Date(timeIntervalSince1970: 1.2e9 + Double(k) * 91 * 86400))
+            p.epsActual = 1
+            p.epsEst = Estimate(avg: 0.9)
+            quarters.append(p)
+            let kind: EventDetailView.Kind = k % 2 == 0 ? .earnings : .dividend
+            let t: Double = 1.2e9 + Double(k) * 91 * 86400 + 20 * 86400
+            markers.append(EventMarkers.Item(x: Double(k * 12), kind: kind, value: nil, estimate: nil, time: Date(timeIntervalSince1970: t)))
+        }
         let cases: [(String, Double, () -> Void)] = [
             ("heikinAshi", 0.110, { _ = heikinAshi(b) }),
             ("heikinAshi per frame", 0.107, { _ = HeikinAshiCache.bars(b) }),
@@ -984,6 +995,7 @@ final class RustCoreTests: XCTestCase {
             ("EMA 50 line", 0.040, { _ = ma.values(b) }),
             ("magnet ×1000", 0.015, { for i in 0..<1000 { _ = Magnet.snapPrice(b[i], pointerY: 50, y: { CGFloat($0) }) } }),
             ("zone ×100", 0.327, { for _ in 0..<100 { _ = ChartTimeZone.zone("exchange", symbol: "AAPL") } }),
+            ("marker layout ×100", 0.805, { for _ in 0..<100 { _ = EventMarkers.layout(markers, quarterly: quarters, plotMaxY: 500, r: 8) } }),
         ]
         var lines = [String](), slow = [String]()
         for (name, sw, f) in cases {

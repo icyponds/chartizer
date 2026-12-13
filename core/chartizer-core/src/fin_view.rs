@@ -509,6 +509,17 @@ pub fn estimates_parts(f: &Financials, revenue: bool, annual: bool, w: f64, dark
         row("Low", &|p| t(p.est.as_ref().and_then(|e| e.low))),
         row("# est.", &|p| p.est.as_ref().and_then(|e| e.count).map(|c| c.to_string())),
     ];
+    let note = estimates_footnote(f, revenue, annual);
+    let v = json!({
+        "metric": if revenue { "revenue" } else { "eps" }, "annual": annual, "points": points, "rows": rows,
+        "legend": [["Actual", BLUE, false], ["Average estimate", ORANGE, true], ["High", GREEN, false], ["Low", RED, false]],
+        "height": 260, "axisWidth": AXIS_W, "footnote": note, "empty": empty.then_some("No estimates available"),
+    });
+    (v, if empty { vec![] } else { fan_chart(&pts, fm, w, 260.0, dark, hover) })
+}
+
+/// The estimates card's footnote: the sources and how far their consensus reaches, nothing extrapolated.
+pub fn estimates_footnote(f: &Financials, revenue: bool, annual: bool) -> String {
     // Every period with a published consensus, nothing extrapolated: the sources and the horizon they reach.
     let periods = if annual { &f.annual } else { &f.quarterly };
     let n = periods.iter().filter(|p| p.is_estimate && (if revenue { p.rev_est.as_ref() } else { p.eps_est.as_ref() }).and_then(|e| e.avg).is_some()).count();
@@ -530,12 +541,7 @@ pub fn estimates_parts(f: &Financials, revenue: bool, annual: bool, w: f64, dark
     if !revenue {
         note += if annual { " Actual annual EPS is GAAP from SEC filings; estimates are adjusted." } else { " Actual quarterly EPS is adjusted (as reported to analysts)." };
     }
-    let v = json!({
-        "metric": if revenue { "revenue" } else { "eps" }, "annual": annual, "points": points, "rows": rows,
-        "legend": [["Actual", BLUE, false], ["Average estimate", ORANGE, true], ["High", GREEN, false], ["Low", RED, false]],
-        "height": 260, "axisWidth": AXIS_W, "footnote": note, "empty": empty.then_some("No estimates available"),
-    });
-    (v, if empty { vec![] } else { fan_chart(&pts, fm, w, 260.0, dark, hover) })
+    note
 }
 
 /// `estimates_parts` with the draw list serialized as "ops".
@@ -595,17 +601,22 @@ pub fn as_paid(divs: &[ChartEvent], splits: &[Split]) -> Vec<ChartEvent> {
 
 /// Payments more than twice the median of the eight around them: special dividends.
 pub fn specials(divs: &[ChartEvent]) -> Vec<ChartEvent> {
+    special_indices(divs).into_iter().map(|i| divs[i].clone()).collect()
+}
+
+/// The indices of `specials`.
+pub fn special_indices(divs: &[ChartEvent]) -> Vec<usize> {
     let v: Vec<f64> = divs.iter().map(|d| d.value.unwrap_or(0.0)).collect();
     (0..v.len())
-        .filter_map(|i| {
+        .filter(|&i| {
             let lo = i.saturating_sub(4);
             let mut w: Vec<f64> = v[lo..(i + 5).min(v.len())].iter().enumerate().filter(|(k, _)| *k != i.min(4)).map(|(_, x)| *x).collect();
             if w.len() < 3 {
-                return None;
+                return false;
             }
             w.sort_by(f64::total_cmp);
             let med = w[w.len() / 2];
-            (med > 0.0 && v[i] > med * 2.0).then(|| divs[i].clone())
+            med > 0.0 && v[i] > med * 2.0
         })
         .collect()
 }

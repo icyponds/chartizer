@@ -239,52 +239,35 @@ struct FinancialsView: View {
 
     // MARK: helpers
 
-    /// Dividends summed by calendar quarter or year of the ex-date; the current year is labelled YTD.
+    /// Dividends summed by calendar quarter or year of the ex-date; the current year is labelled YTD (fin_view.rs).
     static func dividendGroups(_ divs: [ChartEvent], annual: Bool, now: Date = Date()) -> [BarGroup] {
-        let cal = Calendar.utc
-        func key(_ d: Date) -> (Int, Int) { let c = cal.dateComponents([.year, .month], from: d); return (c.year!, annual ? 0 : (c.month! - 1) / 3 + 1) }
-        var sums: [String: Double] = [:], order: [(Int, Int)] = []
-        for d in divs {
-            let k = key(d.time), id = "\(k.0)-\(k.1)"
-            if sums[id] == nil { order.append(k) }
-            sums[id, default: 0] += d.value ?? 0
-        }
-        // Quarters with no payment between the first and last one show as zero (a skipped or cut dividend shows).
-        var keys = order.sorted { $0 < $1 }
-        if !annual, let f = keys.first, let l = keys.last {
-            keys = []
-            var (y, q) = f
-            while (y, q) <= l { keys.append((y, q)); q += 1; if q > 4 { q = 1; y += 1 } }
-        }
-        let thisYear = cal.component(.year, from: now)
-        return keys.map { k in
-            let label = annual ? (k.0 == thisYear ? "\(k.0) YTD" : "\(k.0)") : "Q\(k.1) '\(String(k.0).suffix(2))"
-            return BarGroup(label: label, reported: sums["\(k.0)-\(k.1)"] ?? 0, estimate: nil, forecast: false)
-        }
+        let a: [String: Any] = ["divs": encode(divs), "annual": annual, "t": RustCore.hex(now.timeIntervalSince1970)]
+        return BarGroup.list(RustCore.call("finDivGroups", a)?["r"])
     }
 
     /// Undoes the split adjustment: each payment times the factors of the splits after it.
     static func asPaid(_ divs: [ChartEvent], splits: [(date: Date, factor: Double, ratio: String)]) -> [ChartEvent] {
-        divs.map { d in
-            ChartEvent(time: d.time, kind: d.kind, value: (d.value ?? 0) * splits.filter { $0.date > d.time }.reduce(1) { $0 * $1.factor },
-                       estimate: d.estimate)
+        let sp = splits.flatMap { (s: (date: Date, factor: Double, ratio: String)) -> [Double] in [s.date.timeIntervalSince1970, s.factor] }
+        let paid = RustCore.dec(RustCore.call("finAsPaid", ["divs": encode(divs), "splits": RustCore.enc(sp)])?["r"]) ?? []
+        guard paid.count == divs.count else { return divs }
+        return zip(divs, paid).map { (d: ChartEvent, v: Double) -> ChartEvent in
+            ChartEvent(time: d.time, kind: d.kind, value: v, estimate: d.estimate)
         }
     }
 
     /// Payments more than twice the median of the eight around them: special dividends.
     static func specials(_ divs: [ChartEvent]) -> [ChartEvent] {
-        let v = divs.map { $0.value ?? 0 }
-        return divs.indices.compactMap { i in
-            let w = v[max(0, i - 4)..<min(v.count, i + 5)].enumerated().filter { $0.offset != min(i, 4) }.map(\.element).sorted()
-            guard w.count >= 3 else { return nil }
-            let med = w[w.count / 2]
-            return med > 0 && v[i] > med * 2 ? divs[i] : nil
-        }
+        let idx = (RustCore.call("finSpecials", ["divs": encode(divs)])?["r"] as? [Int]) ?? []
+        return idx.filter { $0 >= 0 && $0 < divs.count }.map { divs[$0] }
     }
 
-    private func sourceNote(_ f: Financials) -> String {
-        f.fromSEC ? "Sources: SEC EDGAR filings (reported), Yahoo Finance (estimates, adjusted EPS, valuation)."
-                  : "Source: Yahoo Finance. SEC filings weren't available for this company (e.g. non-US filer)."
+    private static func encode(_ divs: [ChartEvent]) -> String {
+        RustCore.enc(divs.flatMap { (d: ChartEvent) -> [Double] in [d.time.timeIntervalSince1970, d.value ?? 0] })
+    }
+
+    private func sourceNote(_ f: Financials) -> String { Self.sourceNote(f) }
+    static func sourceNote(_ f: Financials) -> String {
+        (RustCore.call("finSourceNote", ["fromSEC": f.fromSEC])?["r"] as? String) ?? ""
     }
     private func noData(_ what: String) -> some View {
         Text("No \(what) data").font(.callout).foregroundStyle(.secondary)
@@ -323,25 +306,20 @@ func utcYear(_ d: Date) -> Int {
 
 func eps(_ v: Double) -> String { String(format: abs(v) < 10 ? "%.2f" : "%.1f", v) }
 
-/// Period label: "Q3 '26" or "FY 2025".
-func periodLabel(_ end: Date, annual: Bool) -> String {
-    if annual {
-        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
-        let y = cal.component(.year, from: end.addingTimeInterval(-20 * 86400))
-        // A phone's columns are too narrow for "FY 2027" side by side.
-        return Platform.phoneIdiom ? "FY'\(String(y).suffix(2))" : "FY \(y)"
-    }
-    let q = quarterLabel(end)                     // "Q3 2026"
-    return q.replacingOccurrences(of: " 20", with: " '")
+/// Period label: "Q3 '26" or "FY 2025" ("FY'25" on a phone).
+func periodLabel(_ end: Date, annual: Bool, phone: Bool = Platform.phoneIdiom) -> String {
+    let a: [String: Any] = ["t": RustCore.hex(end.timeIntervalSince1970), "annual": annual, "phone": phone]
+    return (RustCore.call("finPeriodLabel", a)?["r"] as? String) ?? ""
 }
 
-/// Bar groups for a list of periods: (reported, estimate) per period, forecasts flagged.
-func groups(_ periods: [FinPeriod], annual: Bool, _ pick: (FinPeriod) -> (Double?, Double?)) -> [BarGroup] {
-    periods.sorted { $0.end < $1.end }.compactMap { p in
+/// Bar groups for a list of periods: (reported, estimate) per period, oldest first, forecasts flagged (fin_view.rs).
+func groups(_ periods: [FinPeriod], annual: Bool, phone: Bool = Platform.phoneIdiom, _ pick: (FinPeriod) -> (Double?, Double?)) -> [BarGroup] {
+    let ps = periods.map { (p: FinPeriod) -> [String: Any] in
         let (r, e) = pick(p)
-        guard r != nil || e != nil else { return nil }
-        return BarGroup(label: periodLabel(p.end, annual: annual), reported: p.isEstimate ? nil : r, estimate: e, forecast: p.isEstimate)
+        return ["end": RustCore.hex(p.end.timeIntervalSince1970), "isEstimate": p.isEstimate,
+                "r": r.map(RustCore.hex) ?? NSNull(), "e": e.map(RustCore.hex) ?? NSNull()]
     }
+    return BarGroup.list(RustCore.call("finGroups", ["periods": ps, "annual": annual, "phone": phone])?["r"])
 }
 
 // MARK: - Metric card: chart + Reported / Estimate / Surprise table, with period window and toggles
@@ -352,9 +330,15 @@ struct BarGroup: Identifiable {
     let reported: Double?
     let estimate: Double?
     let forecast: Bool
-    var surprise: Double? {
-        guard let r = reported, let e = estimate, e != 0 else { return nil }
-        return (r - e) / abs(e) * 100
+    /// (reported − estimate) / |estimate| in percent.
+    let surprise: Double?
+
+    /// The core's groups (swift_fin.rs: numbers as bit patterns).
+    static func list(_ v: Any?) -> [BarGroup] {
+        ((v as? [[String: Any]]) ?? []).map { (g: [String: Any]) -> BarGroup in
+            BarGroup(label: (g["label"] as? String) ?? "", reported: RustCore.num(g["reported"]), estimate: RustCore.num(g["estimate"]),
+                     forecast: (g["forecast"] as? Bool) ?? false, surprise: RustCore.num(g["surprise"]))
+        }
     }
 }
 
@@ -587,17 +571,11 @@ struct GroupedBarChart: View {
 struct AxisScale {
     let lo: Double, hi: Double, ticks: [Double]
     init(lo l: Double, hi h: Double, count: Int) {
-        let lo0 = l.isFinite ? l : 0
-        var hi0 = h.isFinite ? h : 1
-        if hi0 <= lo0 { hi0 = lo0 + 1 }
-        let raw = (hi0 - lo0) / Double(max(count, 1))
-        let mag = pow(10, floor(log10(raw)))
-        let step = [1, 2, 2.5, 5, 10].map { $0 * mag }.first { $0 >= raw } ?? 10 * mag
-        let a = floor(lo0 / step) * step, b = ceil(hi0 / step) * step
-        var t: [Double] = []
-        var v = a
-        while v <= b + step * 0.5, t.count < 20 { t.append(abs(v) < step * 1e-9 ? 0 : v); v += step }
-        lo = a; hi = max(b, a + step); ticks = t
+        let a: [String: Any] = ["lo": RustCore.hex(l), "hi": RustCore.hex(h), "count": count]
+        let r = RustCore.call("finAxis", a)
+        lo = RustCore.num(r?["lo"]) ?? 0
+        hi = RustCore.num(r?["hi"]) ?? 1
+        ticks = RustCore.dec(r?["ticks"]) ?? []
     }
 }
 
@@ -653,30 +631,30 @@ struct EstimatesTab: View {
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.05)))
     }
 
-    private var footnote: String {
-        // Every period with a published consensus, nothing extrapolated: the sources and the horizon they reach.
-        let periods = annual ? f.annual : f.quarterly
-        let n = periods.filter { $0.isEstimate && (metric == 1 ? $0.revEst?.avg : $0.epsEst?.avg) != nil }.count
-        let src = f.estimateSources.isEmpty ? "Yahoo Finance" : f.estimateSources.map { $0 == "Yahoo" ? "Yahoo Finance" : $0 }.joined(separator: " and ")
-        let unit = annual ? (n == 1 ? "fiscal year" : "fiscal years") : (n == 1 ? "quarter" : "quarters")
-        var s = n == 0 ? "No consensus published for this company." :
-            "Consensus from \(src): every \(annual ? "year" : "quarter") analysts have published (\(n) \(unit) ahead). Nothing is extrapolated."
-        if metric == 1 && n > 0 { s += " Free revenue consensus stops sooner than EPS." }
-        if metric == 0 { s += annual ? " Actual annual EPS is GAAP from SEC filings; estimates are adjusted." : " Actual quarterly EPS is adjusted (as reported to analysts)." }
-        return s
+    private var footnote: String { Self.footnote(f, revenue: metric == 1, annual: annual) }
+
+    private func points() -> [FanPoint] { Self.points(f, revenue: metric == 1, annual: annual) }
+
+    private static func fan(_ f: Financials, revenue: Bool, annual: Bool, phone: Bool) -> [String: Any]? {
+        RustCore.call("finFan", ["fin": RustFinancials.json(f), "revenue": revenue, "annual": annual, "phone": phone])
     }
 
-    private func points() -> [FanPoint] {
-        let periods = (annual ? f.annual : f.quarterly).sorted { $0.end < $1.end }
-        let actuals = periods.filter { !$0.isEstimate }.compactMap { p -> FanPoint? in
-            let v: Double? = metric == 1 ? p.revenue : (annual ? p.epsGAAP : (p.epsActual ?? nil))
-            return v.map { FanPoint(label: periodLabel(p.end, annual: annual), actual: $0, est: nil) }
+    /// Every period with a published consensus, nothing extrapolated: the sources and the horizon they reach.
+    static func footnote(_ f: Financials, revenue: Bool, annual: Bool) -> String {
+        (fan(f, revenue: revenue, annual: annual, phone: false)?["footnote"] as? String) ?? ""
+    }
+
+    /// The last reported values (6 quarters or 4 years), then every forecast period with a consensus (fin_view.rs).
+    static func points(_ f: Financials, revenue: Bool, annual: Bool, phone: Bool = Platform.phoneIdiom) -> [FanPoint] {
+        let pts = (fan(f, revenue: revenue, annual: annual, phone: phone)?["points"] as? [[String: Any]]) ?? []
+        return pts.map { (p: [String: Any]) -> FanPoint in
+            var est: Estimate?
+            if let e = p["est"] as? [String: Any] {
+                est = Estimate(avg: RustCore.num(e["avg"]), high: RustCore.num(e["high"]), low: RustCore.num(e["low"]),
+                               count: (e["count"] as? NSNumber)?.intValue)
+            }
+            return FanPoint(label: (p["label"] as? String) ?? "", actual: RustCore.num(p["actual"]), est: est)
         }
-        let est = periods.filter(\.isEstimate).compactMap { p -> FanPoint? in
-            let e = metric == 1 ? p.revEst : p.epsEst
-            return e?.avg == nil ? nil : FanPoint(label: periodLabel(p.end, annual: annual), actual: nil, est: e)
-        }
-        return Array(actuals.suffix(annual ? 4 : 6)) + est
     }
 
     private func slotRow(_ pts: [FanPoint], _ slot: CGFloat, _ t: String, _ v: @escaping (FanPoint) -> String?) -> some View {

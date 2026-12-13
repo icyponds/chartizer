@@ -203,14 +203,16 @@ actor FinancialsProvider {
 extension Financials {
     /// The reported quarter an earnings release on `date` belongs to: the latest period ending within ~100 days before it.
     func quarter(reportedOn date: Date) -> FinPeriod? {
-        quarterly.filter { !$0.isEstimate && $0.end < date && date.timeIntervalSince($0.end) <= 100 * 86400 }
-            .max { $0.end < $1.end }
+        let a: [String: Any] = ["fin": RustFinancials.json(self), "t": RustCore.hex(date.timeIntervalSince1970)]
+        return quarterAt(RustCore.call("finQuarterOf", a)?["r"])
     }
     /// Consensus for the upcoming report: the first estimate period ending within ~100 days before the next date.
     func upcomingQuarter() -> FinPeriod? {
-        guard let next = nextEarnings else { return quarterly.first { $0.isEstimate } }
-        return quarterly.filter { $0.isEstimate && $0.end < next.addingTimeInterval(86400 * 5) && next.timeIntervalSince($0.end) <= 100 * 86400 }
-            .max { $0.end < $1.end } ?? quarterly.first { $0.isEstimate }
+        quarterAt(RustCore.call("finUpcoming", ["fin": RustFinancials.json(self)])?["r"])
+    }
+    private func quarterAt(_ v: Any?) -> FinPeriod? {
+        guard let i = (v as? NSNumber)?.intValue, i >= 0, i < quarterly.count else { return nil }
+        return quarterly[i]
     }
 }
 
@@ -441,5 +443,33 @@ enum RustFinancials {
         f.releaseRevenue = RustCore.dec(d["releaseRevenue"]) ?? []
         f.estimateSources = (d["estimateSources"] as? [String]) ?? []
         return f
+    }
+
+    private static func opt(_ x: Double?) -> Any { x.map(RustCore.hex) ?? NSNull() }
+
+    private static func json(_ e: Estimate?) -> Any {
+        guard let e else { return NSNull() }
+        return ["avg": opt(e.avg), "high": opt(e.high), "low": opt(e.low), "count": e.count.map { (c: Int) -> Any in c } ?? NSNull()] as [String: Any]
+    }
+
+    static func json(_ p: FinPeriod) -> [String: Any] {
+        var d: [String: Any] = ["key": p.key, "end": RustCore.hex(p.end.timeIntervalSince1970), "isEstimate": p.isEstimate]
+        d["epsActual"] = opt(p.epsActual)
+        d["epsGAAP"] = opt(p.epsGAAP)
+        d["epsEst"] = json(p.epsEst)
+        d["revenue"] = opt(p.revenue)
+        d["revEst"] = json(p.revEst)
+        d["revenueFromRelease"] = p.revenueFromRelease
+        return d
+    }
+
+    /// The parts of the model the sheet's logic reads (swift_fin.rs `fin_from`).
+    static func json(_ f: Financials) -> [String: Any] {
+        var d: [String: Any] = ["fromSEC": f.fromSEC, "estimateSources": f.estimateSources]
+        d["quarterly"] = f.quarterly.map { (p: FinPeriod) -> [String: Any] in json(p) }
+        d["annual"] = f.annual.map { (p: FinPeriod) -> [String: Any] in json(p) }
+        d["releaseRevenue"] = RustCore.enc(f.releaseRevenue)
+        d["nextEarnings"] = opt(f.nextEarnings?.timeIntervalSince1970)
+        return d
     }
 }

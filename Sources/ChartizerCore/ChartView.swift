@@ -1511,50 +1511,33 @@ struct ChartView: View {
     /// E / D bubbles along the bottom of the plot. Bubbles that would overlap (same bar, or bars a few pixels apart
     /// at this zoom) stack upwards, each still centered on its own bar, so every one stays fully visible and clickable.
     private func markerSpots(_ f: Frame, _ plot: CGRect) -> [EventPop] {
-        let r = Self.markerR
-        var items: [EventPop] = []
+        var items: [EventMarkers.Item] = []
         for (i, evs) in eventIdx where i >= f.start && i < f.end {
             for e in evs {
                 let kind: EventDetailView.Kind = e.kind == .dividend ? .dividend : .earnings
-                items.append(EventPop(kind: kind, date: e.time, amount: e.value, anchor: CGPoint(x: f.x(i), y: 0), color: eventColor(e)))
+                items.append(EventMarkers.Item(x: Double(f.x(i)), kind: kind, value: e.value, estimate: e.estimate, time: e.time))
             }
         }
         if let next = fin?.nextEarnings, let last = bars.last, next > last.time {
             let x = f.x(index(of: next))
             if x > plot.minX, x < plot.maxX {
-                items.append(EventPop(kind: .upcoming, date: next, amount: nil, anchor: CGPoint(x: x, y: 0), color: Color(hex: T.guide)))
+                items.append(EventMarkers.Item(x: Double(x), kind: .upcoming, value: nil, estimate: nil, time: next))
             }
         }
-        // Left to right, earnings before dividends on the same bar; each takes the lowest row with room.
-        items.sort { (a: EventPop, b: EventPop) -> Bool in
-            if a.anchor.x != b.anchor.x { return a.anchor.x < b.anchor.x }
-            return a.kind != .dividend && b.kind == .dividend
+        let spots = EventMarkers.layout(items, quarterly: fin?.quarterly ?? [], plotMaxY: Double(plot.maxY), r: Double(Self.markerR))
+        return spots.map { (s: EventMarkers.Spot) -> EventPop in
+            let e = items[s.index]
+            return EventPop(kind: e.kind, date: e.time, amount: e.value, anchor: CGPoint(x: e.x, y: s.y), color: markerColor(s.tone))
         }
-        var rowsRight: [CGFloat] = []          // right edge of the last bubble in each row
-        let gap: CGFloat = 2
-        var out: [EventPop] = []
-        for e in items {
-            let left = e.anchor.x - r
-            var row = rowsRight.count
-            for (k, edge) in rowsRight.enumerated() where edge + gap <= left { row = k; break }
-            if row == rowsRight.count { rowsRight.append(0) }
-            rowsRight[row] = e.anchor.x + r
-            let y = plot.maxY - r - 3 - CGFloat(row) * (2 * r + gap)
-            out.append(EventPop(kind: e.kind, date: e.date, amount: e.amount, anchor: CGPoint(x: e.anchor.x, y: y), color: e.color))
-        }
-        return out
     }
 
-    /// Bubble color: dividends blue; earnings green on a beat, red on a miss, grey without an estimate.
-    private func eventColor(_ e: ChartEvent) -> Color {
-        switch e.kind {
-        case .dividend: return toolBlue
-        case .earnings:
-            if let a = e.value ?? fin?.quarter(reportedOn: e.time)?.eps,
-               let est = e.estimate ?? fin?.quarter(reportedOn: e.time)?.epsEst?.avg {
-                return a >= est ? tc(Palette.up) : tc(Palette.down)
-            }
-            return tc(Palette.gray)
+    private func markerColor(_ t: EventMarkers.Tone) -> Color {
+        switch t {
+        case .blue: return toolBlue
+        case .up: return tc(Palette.up)
+        case .down: return tc(Palette.down)
+        case .gray: return tc(Palette.gray)
+        case .guide: return Color(hex: T.guide)
         }
     }
 
@@ -1579,13 +1562,9 @@ struct ChartView: View {
     /// The bubble nearest the point (not the one drawn on top), within reach: the bubble, or a finger's width on a phone.
     private func marker(at p: CGPoint, _ f: Frame, _ plot: CGRect) -> EventPop? {
         let reach: CGFloat = Platform.isPhone ? 22 : Self.markerR + 2
-        var best: EventPop?
-        var bestD = CGFloat.infinity
-        for m in markerSpots(f, plot) {
-            let d = hypot(m.anchor.x - p.x, m.anchor.y - p.y)
-            if d <= reach, d < bestD { best = m; bestD = d }
-        }
-        return best
+        let spots = markerSpots(f, plot)
+        let pts = spots.map { (m: EventPop) -> (x: Double, y: Double) in (Double(m.anchor.x), Double(m.anchor.y)) }
+        return EventMarkers.hit(pts, (Double(p.x), Double(p.y)), reach: Double(reach)).map { spots[$0] }
     }
 
     private func drawEvents(_ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect) {
