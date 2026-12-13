@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CandlestickChart
 import androidx.compose.material.icons.filled.Functions
 import androidx.compose.material.icons.filled.Tune
@@ -314,6 +315,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     var layoutMenu by remember { mutableStateOf(popup == "layouts") }
     var moreMenu by remember { mutableStateOf(false) }
     var gridSheet by remember { mutableStateOf(popup == "grid") }
+    var financials by remember { mutableStateOf(popup?.startsWith("financials") == true) }
     val accent = MaterialTheme.colorScheme.primary
     LaunchedEffect(model.compares) { pct = model.compares.optBoolean("percent", pct) }
     val density = LocalDensity.current.density
@@ -350,6 +352,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                         DropdownMenuItem(text = { Text("Compare…") }, leadingIcon = { Icon(Icons.Filled.CompareArrows, null) }, onClick = { moreMenu = false; compareDialog = true })
                         DropdownMenuItem(text = { Text("Charts…") }, leadingIcon = { Icon(Icons.Filled.GridView, null) }, onClick = { moreMenu = false; gridSheet = true })
                         DropdownMenuItem(text = { Text("Layouts") }, leadingIcon = { Icon(Icons.Filled.Dashboard, null) }, onClick = { moreMenu = false; layoutMenu = true })
+                        DropdownMenuItem(text = { Text("Financials") }, leadingIcon = { Icon(Icons.Filled.BarChart, null) }, onClick = { moreMenu = false; financials = true })
                         DropdownMenuItem(text = { Text("Indicator and average settings") }, leadingIcon = { Icon(Icons.Filled.Tune, null) }, onClick = { moreMenu = false; settingsPage = 1 })
                     }
                     LayoutMenu(model, demo, layoutMenu) { layoutMenu = false }
@@ -442,6 +445,8 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     }
     if (settingsPage >= 0) ChartSettingsSheet(model, settingsPage) { settingsPage = -1 }
     if (gridSheet) GridSheet(model, demo) { gridSheet = false }
+    // Debug hook: popup=financials, financials-overview, financials-annual.
+    if (financials) FinancialsSheet(model, demo, if (popup == "financials-overview") "overview" else null, popup == "financials-annual") { financials = false }
     if (studySheet) {
         ModalBottomSheet(onDismissRequest = { studySheet = false }) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -67,7 +67,7 @@ fun SettingsScreen(model: ChartModel, demo: Boolean, startOnZones: Boolean = fal
                         selected = p.optString("appearance") == m.getString(0),
                         onClick = { model.setPref(JSONObject().put("appearance", m.getString(0))) },
                         shape = SegmentedButtonDefaults.itemShape(i, modes.length()),
-                    ) { Text(m.getString(1).replace("Always ", "").replace("Match ", "")) }
+                    ) { Text(m.getString(1).replace("Always ", "").replace("Match ", "").replaceFirstChar { it.uppercase() }) }
                 }
             }
         }
@@ -104,7 +104,7 @@ fun SettingsScreen(model: ChartModel, demo: Boolean, startOnZones: Boolean = fal
             ListItem(
                 headlineContent = { Text("Right margin: $m bars") },
                 supportingContent = {
-                    Slider(m.toFloat(), { model.setPref(JSONObject().put("chart.rightMargin", it.toInt())) }, valueRange = 0f..50f, steps = 49)
+                    Slider(m.toFloat(), { model.setPref(JSONObject().put("chart.rightMargin", Math.round(it))) }, valueRange = 0f..50f)
                 },
             )
         }
