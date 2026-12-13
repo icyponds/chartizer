@@ -243,22 +243,43 @@ impl PortfoliosFile {
 
     /// A unique name: "Portfolio", "Portfolio 2"…
     pub fn new_name(&self, base: &str) -> String {
-        let (mut n, mut k) = (base.to_string(), 2);
-        while self.name_taken(&n, None) {
-            n = format!("{base} {k}");
-            k += 1;
+        if !self.name_taken(base, None) {
+            return base.to_string();
         }
-        n
+        self.numbered(base, |b, k| format!("{b} {k}"))
     }
 
     /// The copy's name: "NAME copy", "NAME copy 2"…
     pub fn copy_name(&self, name: &str) -> String {
-        let (mut n, mut k) = (format!("{name} copy"), 2);
-        while self.name_taken(&n, None) {
-            n = format!("{name} copy {k}");
-            k += 1;
+        let first = format!("{name} copy");
+        if !self.name_taken(&first, None) {
+            return first;
         }
-        n
+        self.numbered(name, |b, k| format!("{b} copy {k}"))
+    }
+
+    /// The first free `make(base, k)` for k = 2, 3… A symbol keeps 24 characters, so for a long base every k past
+    /// some point gives the same symbol and the count alone never finds a free one (the app used to hang there).
+    /// Past a bound no real list reaches, the base loses characters from its end until a name is free.
+    fn numbered(&self, base: &str, make: impl Fn(&str, usize) -> String) -> String {
+        let bound = 1000 + 10 * self.portfolios.len();
+        for k in 2..bound {
+            let n = make(base, k);
+            if !self.name_taken(&n, None) {
+                return n;
+            }
+        }
+        let mut chars = crate::swift_json::characters(base);
+        loop {
+            chars.pop();
+            let b: String = chars.concat();
+            for k in 2..(self.portfolios.len() + 3) {
+                let n = make(b.trim_end(), k);
+                if !self.name_taken(&n, None) {
+                    return n;
+                }
+            }
+        }
     }
 
     /// Problems that keep a portfolio from being charted, with a clash of names (the editor's list).
@@ -652,5 +673,36 @@ impl PortfoliosFile {
             strict_portfolio(p)?;
         }
         Some(PortfoliosFile::parse(text))
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    fn book(names: &[&str]) -> PortfoliosFile {
+        PortfoliosFile { portfolios: names.iter().map(|n| SavedPortfolio::new(String::new(), n, 0.0)).collect() }
+    }
+
+    #[test]
+    fn short_names_count_up() {
+        let f = book(&["Portfolio", "Portfolio 2", "Growth copy"]);
+        assert_eq!(f.new_name("Portfolio"), "Portfolio 3");
+        assert_eq!(f.new_name("Income"), "Income");
+        assert_eq!(f.copy_name("Growth"), "Growth copy 2");
+    }
+
+    #[test]
+    fn long_names_finish() {
+        // The 24-character symbol cuts the number off, so every "… copy k" is the same symbol.
+        let long = "Very long portfolio name here";
+        let f = book(&[long]);
+        let c = f.copy_name(long);
+        assert!(!f.name_taken(&c, None), "{c}");
+        let g = book(&[long, &c]);
+        let c2 = g.copy_name(long);
+        assert!(!g.name_taken(&c2, None) && c2 != c, "{c2}");
+        let n = g.new_name(long);
+        assert!(!g.name_taken(&n, None), "{n}");
     }
 }

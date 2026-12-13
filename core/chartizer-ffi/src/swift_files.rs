@@ -20,7 +20,7 @@ const FNS: &[&str] = &[
     "wlLoad", "wlSave", "wlDefaults", "wlApply", "wlSections", "syncPlan", "syncMerge", "syncEqual", "syncExport", "syncImport", "syncFiles",
     "layoutsText", "layoutsApply", "sameSetup", "gridNormalized", "gridMoved", "gridEqual", "gridPresets", "gridName",
     "strategiesLoad", "strategiesText", "strategySave", "strategyDelete", "portfoliosLoad", "portfoliosText", "portfolioName",
-    "themesText", "themeUniqueName", "themeNormalize", "themeExport",
+    "themesText", "themeUniqueName", "themeNormalize", "themeExport", "themeBuiltins", "themeApply", "themeColors",
 ];
 
 fn known(f: &str) -> bool {
@@ -153,6 +153,30 @@ fn run(f: &str, v: &Value) -> R {
                            "monospaced": t["light"]["monospaced"]});
             Ok(json!({"text": chartizer_core::swift_json::serialization(&o)}))
         }
+        "themeBuiltins" => Ok(json!({"text": json!({
+            "themes": theme::builtin(),
+            "families": theme::families().iter().map(|f| json!({"id": f.id, "name": f.name, "light": f.light, "dark": f.dark})).collect::<Vec<_>>(),
+        }).to_string()})),
+        "themeApply" => {
+            let mut t = parsed(&v["theme"])?;
+            let pairs: Vec<(String, String)> = v["colors"].as_array().into_iter().flatten()
+                .filter_map(|p| Some((p[0].as_str()?.to_string(), p[1].as_str()?.to_string()))).collect();
+            let unknown = apply_colors(&mut t, &pairs);
+            Ok(json!({"theme": t.to_string(), "unknown": unknown}))
+        }
+        "themeColors" => {
+            let t = parsed(&v["theme"])?;
+            let mut m = serde_json::Map::new();
+            for (k, _, _) in theme::COLOR_KEYS {
+                m.insert(k.to_string(), t[k].clone());
+            }
+            for (key, p) in [("movingAverages", "ma"), ("series", "series")] {
+                for (i, x) in t[key].as_array().into_iter().flatten().enumerate() {
+                    m.insert(format!("{p}{}", i + 1), x.clone());
+                }
+            }
+            Ok(json!({"colors": m}))
+        }
         other => Err(format!("unknown fn swift.{other}")),
     }
 }
@@ -185,4 +209,48 @@ fn strategies(v: &Value) -> Result<Vec<stg::SavedStrategy>, String> {
 
 fn to_list(l: &[stg::SavedStrategy]) -> String {
     Value::Array(l.iter().map(stg::SavedStrategy::to_value).collect()).to_string()
+}
+
+/// Swift's `Int(_:)` on text: an optional sign, then ASCII digits.
+fn swift_int(s: &str) -> Option<i64> {
+    let d = s.strip_prefix('+').or_else(|| s.strip_prefix('-')).unwrap_or(s);
+    if d.is_empty() || !d.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
+}
+
+/// CustomTheme.apply(_:to:) on a ChartTheme as Swift encodes it, in the order Swift's dictionary gave the colors:
+/// sets colors by key ("background", "ma1"…"ma8", "series1"…"series15"); returns the keys it didn't take.
+fn apply_colors(t: &mut Value, colors: &[(String, String)]) -> Vec<String> {
+    let mut unknown = vec![];
+    for (k, v) in colors {
+        let Some(hex) = theme::normalized_hex(v) else {
+            unknown.push(k.clone());
+            continue;
+        };
+        let lk = k.to_lowercase();
+        let after = |n: usize| chartizer_core::swift_json::characters(k).into_iter().skip(n).collect::<String>();
+        let index = |p: &str, n: usize| if lk.starts_with(p) { swift_int(&after(p.len())).filter(|i| (1..=n as i64).contains(i)) } else { None };
+        if let Some((key, _, _)) = theme::COLOR_KEYS.iter().find(|(key, _, _)| key.to_lowercase() == lk) {
+            t[*key] = json!(hex);
+        } else if let Some(i) = index("ma", 8) {
+            let mut l = strings(&t["movingAverages"]);
+            while l.len() < 8 {
+                l.push("#888888".into());
+            }
+            l[i as usize - 1] = hex;
+            t["movingAverages"] = json!(l);
+        } else if let Some(i) = index("series", 15) {
+            let mut l = strings(&t["series"]);
+            while l.len() < 15 {
+                l.push(theme::palette::SERIES[l.len()].into());
+            }
+            l[i as usize - 1] = hex;
+            t["series"] = json!(l);
+        } else {
+            unknown.push(k.clone());
+        }
+    }
+    unknown
 }

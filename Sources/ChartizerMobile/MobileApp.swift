@@ -82,60 +82,7 @@ struct WatchlistsTab: View {
             ScrollViewReader { rows in
             List {
                 if store.watchlists.count > 1 { listStrip.listRowInsets(EdgeInsets()).listRowSeparator(.hidden) }
-                ForEach(visible, id: \.1) { _, sym in
-                    if Watchlist.isHeader(sym) {
-                        let sec = String(sym.dropFirst(3))
-                        Button { store.toggleCollapsed(sec) } label: {
-                            HStack {
-                                Image(systemName: store.isCollapsed(sec) ? "chevron.right" : "chevron.down").font(.caption2.weight(.bold))
-                                Text(sec).font(.caption.weight(.semibold))
-                                Spacer()
-                            }
-                            .foregroundStyle(.secondary)
-                        }
-                        .listRowBackground(Color.secondary.opacity(0.06))
-                        .contextMenu {
-                            Button { name = sec; renamingSection = sec } label: { Label("Rename section", systemImage: "pencil") }
-                            Button { store.editCurrentList { $0.removeSection(sec) } } label: { Label("Remove section, keep tickers", systemImage: "rectangle.badge.minus") }
-                            Button(role: .destructive) { store.editCurrentList { $0.deleteSectionAndTickers(sec) } } label: {
-                                Label("Delete section and tickers", systemImage: "trash")
-                            }
-                        }
-                    } else {
-                        Button { store.selectedSymbol = sym; openChart() } label: { MobileWatchRow(symbol: sym, cell: store.cell(sym)) }
-                            .buttonStyle(.plain)
-                            .id(sym)
-                            // The app's soft selected highlight, as on the Mac.
-                            .listRowBackground(Capsule().fill(store.selectedSymbol == sym ? Color.accentColor.opacity(0.22) : .clear)
-                                .padding(.horizontal, 6).padding(.vertical, 2))
-                            .swipeActions {
-                                if store.currentList?.isPortfolios != true {
-                                    Button(role: .destructive) { store.removeSymbol(sym) } label: { Label("Remove", systemImage: "trash") }
-                                }
-                            }
-                            .contextMenu {
-                                Button { store.selectedSymbol = sym; openChart() } label: { Label("Open chart", systemImage: "chart.xyaxis.line") }
-                                Button { store.addCompare(sym) } label: { Label("Compare with current chart", systemImage: "plus.forwardslash.minus") }
-                                if store.currentList?.isPortfolios == true {
-                                    // The Portfolios list follows the saved portfolios: they're edited in their panel.
-                                    Button { store.selectedSymbol = sym; openChart(); store.panelRequest = PanelRequest(name: "portfolio") } label: {
-                                        Label("Edit portfolio…", systemImage: "briefcase")
-                                    }
-                                } else if let l = store.currentList, !l.sections.isEmpty {
-                                    let here = l.section(of: sym)
-                                    Menu {
-                                        if here != nil { Button("No section (top)") { store.editCurrentList { $0.move(sym, toSection: nil) } } }
-                                        ForEach(l.sections.filter { $0 != here }, id: \.self) { sec in
-                                            Button(sec) { store.editCurrentList { $0.move(sym, toSection: sec) } }
-                                        }
-                                    } label: { Label("Move to section", systemImage: "arrow.right.square") }
-                                }
-                                if store.currentList?.isPortfolios != true {
-                                    Button(role: .destructive) { store.removeSymbol(sym) } label: { Label("Remove", systemImage: "trash") }
-                                }
-                            }
-                    }
-                }
+                ForEach(visible, id: \.1) { _, sym in row(sym) }
                 .onMove { from, to in
                     let src = IndexSet(from.map { visible[$0].0 })
                     let dst = to < visible.count ? visible[to].0 : all.count
@@ -157,43 +104,26 @@ struct WatchlistsTab: View {
             }
             .refreshable { await store.refreshQuotes() }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) { listPicker }
-                ToolbarItem(placement: .topBarLeading) { EditButton() }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        UndoRedoItems()
-                        Button { name = ""; newSection = true } label: { Label("Add section", systemImage: "rectangle.split.1x2") }
-                        Button { name = ""; newList = true } label: { Label("New watchlist", systemImage: "plus.rectangle.on.rectangle") }
-                        if let l = store.currentList {
-                            Button { name = l.name; renameList = true } label: { Label("Rename \(l.name)", systemImage: "pencil") }
-                        }
-                        if let l = store.currentList, store.watchlists.count > 1 {
-                            Button(role: .destructive) { store.deleteList(l.id) } label: { Label("Delete \(l.name)", systemImage: "trash") }
-                        }
-                    } label: { Image(systemName: "ellipsis.circle") }
+            .toolbar { menuItems }
+            .modifier(ListAlerts(store: store, name: $name, newList: $newList, renameList: $renameList, newSection: $newSection, renamingSection: $renamingSection))
+        }
+    }
+
+    @ToolbarContentBuilder private var menuItems: some ToolbarContent {
+        ToolbarItem(placement: .principal) { listPicker }
+        ToolbarItem(placement: .topBarLeading) { EditButton() }
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                UndoRedoItems()
+                Button { name = ""; newSection = true } label: { Label("Add section", systemImage: "rectangle.split.1x2") }
+                Button { name = ""; newList = true } label: { Label("New watchlist", systemImage: "plus.rectangle.on.rectangle") }
+                if let l = store.currentList {
+                    Button { name = l.name; renameList = true } label: { Label("Rename \(l.name)", systemImage: "pencil") }
                 }
-            }
-            .alert("New watchlist", isPresented: $newList) {
-                TextField("Name", text: $name)
-                Button("Create") { if !name.isEmpty { store.addList(name) } }
-                Button("Cancel", role: .cancel) {}
-            }
-            .alert("Rename watchlist", isPresented: $renameList) {
-                TextField("Name", text: $name)
-                Button("Rename") { if !name.isEmpty, let id = store.currentList?.id { store.renameList(id, to: name) } }
-                Button("Cancel", role: .cancel) {}
-            }
-            .alert("Rename section", isPresented: Binding(get: { renamingSection != nil }, set: { if !$0 { renamingSection = nil } })) {
-                TextField("Name", text: $name)
-                Button("Rename") { if let old = renamingSection, !name.isEmpty { store.editCurrentList { $0.renameSection(old, to: name) } } }
-                Button("Cancel", role: .cancel) {}
-            }
-            .alert("New section", isPresented: $newSection) {
-                TextField("Name", text: $name)
-                Button("Add") { if !name.isEmpty { store.editCurrentList { $0.symbols.append(Watchlist.header(name)) } } }
-                Button("Cancel", role: .cancel) {}
-            }
+                if let l = store.currentList, store.watchlists.count > 1 {
+                    Button(role: .destructive) { store.deleteList(l.id) } label: { Label("Delete \(l.name)", systemImage: "trash") }
+                }
+            } label: { Image(systemName: "ellipsis.circle") }
         }
     }
 
@@ -235,6 +165,106 @@ struct WatchlistsTab: View {
             }
             .foregroundStyle(.primary)
         }
+    }
+
+    @ViewBuilder private func row(_ sym: String) -> some View {
+        if Watchlist.isHeader(sym) {
+            sectionRow(String(sym.dropFirst(3)))
+        } else {
+            symbolRow(sym)
+        }
+    }
+
+    /// A section header: tap to fold it; long-press to rename or remove it.
+    private func sectionRow(_ sec: String) -> some View {
+        Button { store.toggleCollapsed(sec) } label: {
+            HStack {
+                Image(systemName: store.isCollapsed(sec) ? "chevron.right" : "chevron.down").font(.caption2.weight(.bold))
+                Text(sec).font(.caption.weight(.semibold))
+                Spacer()
+            }
+            .foregroundStyle(.secondary)
+        }
+        .listRowBackground(Color.secondary.opacity(0.06))
+        .contextMenu {
+            Button { name = sec; renamingSection = sec } label: { Label("Rename section", systemImage: "pencil") }
+            Button { store.editCurrentList { $0.removeSection(sec) } } label: { Label("Remove section, keep tickers", systemImage: "rectangle.badge.minus") }
+            Button(role: .destructive) { store.editCurrentList { $0.deleteSectionAndTickers(sec) } } label: {
+                Label("Delete section and tickers", systemImage: "trash")
+            }
+        }
+    }
+
+    /// A symbol's row: opens its chart; swipe to remove; long-press for its menu.
+    private func symbolRow(_ sym: String) -> some View {
+        Button { store.selectedSymbol = sym; openChart() } label: { MobileWatchRow(symbol: sym, cell: store.cell(sym)) }
+            .buttonStyle(.plain)
+            .id(sym)
+            // The app's soft selected highlight, as on the Mac.
+            .listRowBackground(Capsule().fill(store.selectedSymbol == sym ? Color.accentColor.opacity(0.22) : .clear)
+                .padding(.horizontal, 6).padding(.vertical, 2))
+            .swipeActions {
+                if store.currentList?.isPortfolios != true {
+                    Button(role: .destructive) { store.removeSymbol(sym) } label: { Label("Remove", systemImage: "trash") }
+                }
+            }
+            .contextMenu { rowMenu(sym) }
+    }
+
+    @ViewBuilder private func rowMenu(_ sym: String) -> some View {
+        Button { store.selectedSymbol = sym; openChart() } label: { Label("Open chart", systemImage: "chart.xyaxis.line") }
+        Button { store.addCompare(sym) } label: { Label("Compare with current chart", systemImage: "plus.forwardslash.minus") }
+        if store.currentList?.isPortfolios == true {
+            // The Portfolios list follows the saved portfolios: they're edited in their panel.
+            Button { store.selectedSymbol = sym; openChart(); store.panelRequest = PanelRequest(name: "portfolio") } label: {
+                Label("Edit portfolio…", systemImage: "briefcase")
+            }
+        } else if let l = store.currentList, !l.sections.isEmpty {
+            let here = l.section(of: sym)
+            Menu {
+                if here != nil { Button("No section (top)") { store.editCurrentList { $0.move(sym, toSection: nil) } } }
+                ForEach(l.sections.filter { $0 != here }, id: \.self) { sec in
+                    Button(sec) { store.editCurrentList { $0.move(sym, toSection: sec) } }
+                }
+            } label: { Label("Move to section", systemImage: "arrow.right.square") }
+        }
+        if store.currentList?.isPortfolios != true {
+            Button(role: .destructive) { store.removeSymbol(sym) } label: { Label("Remove", systemImage: "trash") }
+        }
+    }
+}
+
+/// The watchlist tab's name prompts: new / rename watchlist, rename / new section.
+private struct ListAlerts: ViewModifier {
+    let store: Store
+    @Binding var name: String
+    @Binding var newList: Bool
+    @Binding var renameList: Bool
+    @Binding var newSection: Bool
+    @Binding var renamingSection: String?
+
+    func body(content: Content) -> some View {
+        content
+        .alert("New watchlist", isPresented: $newList) {
+            TextField("Name", text: $name)
+            Button("Create") { if !name.isEmpty { store.addList(name) } }
+            Button("Cancel", role: .cancel) {}
+    }
+    .alert("Rename watchlist", isPresented: $renameList) {
+        TextField("Name", text: $name)
+        Button("Rename") { if !name.isEmpty, let id = store.currentList?.id { store.renameList(id, to: name) } }
+        Button("Cancel", role: .cancel) {}
+    }
+    .alert("Rename section", isPresented: Binding(get: { renamingSection != nil }, set: { if !$0 { renamingSection = nil } })) {
+        TextField("Name", text: $name)
+        Button("Rename") { if let old = renamingSection, !name.isEmpty { store.editCurrentList { $0.renameSection(old, to: name) } } }
+        Button("Cancel", role: .cancel) {}
+    }
+    .alert("New section", isPresented: $newSection) {
+        TextField("Name", text: $name)
+        Button("Add") { if !name.isEmpty { store.editCurrentList { $0.symbols.append(Watchlist.header(name)) } } }
+        Button("Cancel", role: .cancel) {}
+    }
     }
 }
 

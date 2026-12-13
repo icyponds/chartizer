@@ -12,7 +12,7 @@ final class CustomThemeTests: XCTestCase {
     }
 
     func testVariantIdsFollowTheFamily() {
-        var c = CustomTheme(id: "custom-abc", name: "Forest", light: .paper, dark: .midnight)
+        var c = CustomTheme(id: "custom-abc", name: "Forest", light: .paper, dark: ChartTheme.named("midnight")!)
         c.normalize()
         XCTAssertEqual(c.light.id, "custom-abc-light")
         XCTAssertEqual(c.dark.id, "custom-abc-dark")
@@ -22,7 +22,7 @@ final class CustomThemeTests: XCTestCase {
     }
 
     func testColorsRoundTrip() {
-        let d = CustomTheme.colors(of: .midnight)
+        let d = CustomTheme.colors(of: ChartTheme.named("midnight")!)
         var t = ChartTheme.paper
         _ = CustomTheme.apply(d, to: &t)
         XCTAssertEqual(CustomTheme.colors(of: t), d)

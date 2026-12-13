@@ -4,7 +4,7 @@
 # Usage: scripts/ios-smoke.sh [device type, default "iPhone 18 Pro"]
 cd "$(dirname "$0")/.." || exit 1
 set -e
-[ "$SKIP_BUILD" = 1 ] || ./build-ios.sh sim >/dev/null 2>&1 || true
+[ "$SKIP_BUILD" = 1 ] || ./build-ios.sh sim >/dev/null 2>&1 || { echo "FAIL: the iOS simulator app did not build (./build-ios.sh sim)"; exit 1; }
 APP=dist/Chartizer-iOS-sim.app; BID=io.github.icypools.chartizer
 [ -d "$APP" ] || { echo "No $APP"; exit 1; }
 RT=$(xcrun simctl list runtimes | grep -o 'com.apple.CoreSimulator.SimRuntime.iOS-[0-9-]*' | tail -1)

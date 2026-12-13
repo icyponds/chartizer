@@ -521,6 +521,50 @@ enum FilesCases {
     }
 }
 
+/// Built-in themes and theme colors by key, through the app's API (the Swift answers were recorded before the Rust core
+/// took them over).
+enum ThemeCases {
+    static func text<T: Encodable>(_ v: T) -> String {
+        let e = JSONEncoder(); e.outputFormatting = [.sortedKeys]
+        return String(decoding: (try? e.encode(v)) ?? Data(), as: UTF8.self)
+    }
+
+    static func target(_ key: String) -> String {
+        let k = key.lowercased()
+        for p in ["series", "ma"] where k.hasPrefix(p) {
+            if let i = Int(key.dropFirst(p.count)) { return "\(p)\(i)" }
+        }
+        return k
+    }
+
+    static func answers() -> [String: String] {
+        var out: [String: String] = [:]
+        out["builtIn"] = text(ChartTheme.builtIn)
+        out["families"] = ChartTheme.builtInFamilies.map { "\($0.id)|\($0.name)|\(text($0.light))|\(text($0.dark))" }.joined(separator: "\n")
+        out["named"] = ["paper", "PAPER", "Classic Dark", "midnight-light", "ocean", "x"].map { ChartTheme.named($0)?.id ?? "-" }.joined(separator: "|")
+        let keys = CustomTheme.colorKeys.map(\.key) + (1...9).map { "ma\($0)" } + (0...16).map { "series\($0)" }
+            + ["MA3", "Series2", "ma+2", "ma02", "ma-1", "series", "ma", "nope", "Background", "UPBODY", "ma１", "séries1", ""]
+        let values = ["#123456", "abc", " #a1B2c3 ", "#12345", "red", "", "#GGGGGG", "\t#FfF", "１２３"]
+        var r = SeededRNG(20261213)
+        for k in 0..<300 {
+            var t = ChartTheme.builtIn.randomElement(using: &r)!
+            if Bool.random(using: &r) { t.series = Array(t.series.prefix(Int.random(in: 0...15, using: &r))) }
+            if Bool.random(using: &r) { t.movingAverages = Array(t.movingAverages.prefix(Int.random(in: 0...8, using: &r))) }
+            var colors: [String: String] = [:]
+            var targets = Set<String>()
+            for _ in 0..<Int.random(in: 0...12, using: &r) {
+                let key = keys.randomElement(using: &r)!
+                // One key per color: Swift's dictionary order would decide between "ma3" and "MA3".
+                guard targets.insert(target(key)).inserted else { continue }
+                colors[key] = values.randomElement(using: &r)!
+            }
+            let unknown = CustomTheme.apply(colors, to: &t)
+            out["apply.\(k)"] = text(t) + "\n" + unknown.sorted().joined(separator: "|") + "\n" + text(CustomTheme.colors(of: t))
+        }
+        return out
+    }
+}
+
 final class FileModelTests: XCTestCase {
     func check(_ area: String, _ answers: [String: String]) {
         guard let rec = FileFixtures.load(area) else { return XCTFail("no recorded Swift answers for \(area)") }
@@ -533,4 +577,22 @@ final class FileModelTests: XCTestCase {
     func testLayouts() { check("layouts", LayoutCases.answers(RustLayouts())) }
     func testFiles() { check("files", FilesCases.answers(RustFiles())) }
     func testSync() { check("sync", SyncCases.answers(RustSync())) }
+    func testThemes() {
+        if ProcessInfo.processInfo.environment["RECORD_FILE_MODELS"] == "themes" { FileFixtures.save("themes", ThemeCases.answers().mapValues(FileFixtures.fnv)) }
+        check("themes", ThemeCases.answers())
+    }
+
+    /// A long name's symbol (24 characters) cut off the number, so "… copy k" never became free and the app hung.
+    func testLongPortfolioNamesFinish() {
+        let long = "Very long portfolio name here"
+        var list = [Portfolio(name: long)]
+        for _ in 0..<3 {
+            let copy = PortfoliosFile.name(long, copyOf: long, among: list)
+            XCTAssertFalse(list.contains { $0.symbol == Portfolio(name: copy).symbol }, copy)
+            list.append(Portfolio(name: copy))
+        }
+        let fresh = PortfoliosFile.name(long, among: list)
+        XCTAssertFalse(list.contains { $0.symbol == Portfolio(name: fresh).symbol }, fresh)
+        XCTAssertEqual(PortfoliosFile.name("Growth", copyOf: "Growth", among: [Portfolio(name: "Growth"), Portfolio(name: "Growth copy")]), "Growth copy 2")
+    }
 }

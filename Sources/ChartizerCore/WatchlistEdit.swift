@@ -5,6 +5,8 @@ import SwiftUI
 
 extension Watchlist {
     static func isHeader(_ s: String) -> Bool { s.hasPrefix("###") }
+    /// A section's header row ("###NAME"), as the iOS "New section" prompt appends it.
+    static func header(_ name: String) -> String { "###" + name.trimmingCharacters(in: .whitespaces).uppercased() }
 
     var sections: [String] { RustCore.call("wlSections", ["symbols": symbols])?["sections"] as? [String] ?? [] }
 

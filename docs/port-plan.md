@@ -145,17 +145,19 @@ the Yahoo parse (step 9). FuturesInfo month names are now always English (they u
 ### 2. File models through existing core families
 - [x] Watchlists + edits + LocalWatchlists (watchlist.rs)
 - [x] Layouts + grid math (layouts.rs, grid_call); WindowsFile and multi-window state stay shell-side
-- [ ] Portfolios file + editor + PortfolioBook (portfolios.rs, portfolio data): the file and new / copy names done;
-  the editor (PortfolioView) and PortfolioBook still Swift
+- [ ] Portfolios file + editor + PortfolioBook (portfolios.rs, portfolio data): the file and new / copy names done
+  (a long name whose 24-character symbol cut off the number made the copy-name loop spin forever: the core now
+  shortens the base past a bound no real list reaches); the editor (PortfolioView) and PortfolioBook still Swift
 - [ ] Themes: built-ins, custom themes, import / export (theme.rs); appearance observer stays native: themes.json's
-  text, unique names, normalize and export done; built-ins, resolve / apply, colors / apply-colors and import still Swift
+  text, unique names, normalize, export, the built-ins (decoded from the core's themes.json) and colors / apply-colors
+  done; resolve / apply (hot: per drawn color) and the import / create / update glue still Swift
 - [x] Sync merge (sync.rs); bookmarks, NSFileCoordinator and the iCloud container stay native
 - [x] Option strategies file (strategies.rs)
 
 Done so far: the files' text comes from the core (`chartizer_core::swift_json`: Foundation's `JSONEncoder` and
 `JSONSerialization` output byte for byte, including JSONSerialization's `%.17g` numbers and its key order), Swift only
 reads and writes the bytes (FileModels.swift, swift_files.rs). FileModelTests checks every answer against the Swift
-code's, recorded before it was deleted (Tests/ChartizerTests/fixtures/file-models: watchlists, layouts, sync, files).
+code's, recorded before it was deleted (Tests/ChartizerTests/fixtures/file-models: watchlists, layouts, sync, files, themes).
 watchlists.json is now written with sorted keys: Swift's encoder without `.sortedKeys` wrote them in its per-process
 hash order, a different order each launch. The other platforms now write the Mac's bytes too (watchlists, sync merges).
 

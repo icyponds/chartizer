@@ -111,5 +111,6 @@ against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each 
 - Saved files (watchlists, layouts, portfolios, strategies, custom themes) and the sync merge are modelled in the core:
   Swift reads / writes the bytes and keeps typed mirrors (FileModels.swift, core/chartizer-ffi/src/swift_files.rs);
   `chartizer_core::swift_json` writes Foundation's exact JSON. FileModelTests compares with the recorded Swift answers.
+  The built-in themes are the core's (core/golden/themes.json, decoded by `BuiltInThemes`): edit them there.
 - `docs/parity.md` has a Linux / Windows / Android table. check-dod enforces it once it says
   `Enforce new platforms: yes` (set when every row is ✓); until then it checks only the Mac / iOS table.
