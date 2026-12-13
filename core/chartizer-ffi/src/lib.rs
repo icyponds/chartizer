@@ -83,13 +83,14 @@ pub extern "C" fn cz_chart_load(h: *mut Session, symbol: *const c_char, interval
         }
         // A new symbol's earnings and dividends load alongside its bars.
         let events = (demo == 0 && c.events_symbol != c.symbol).then(|| {
-            let (sym, contact) = (c.symbol.clone(), sec_contact());
+            let contact = if c.prefs.sec_contact.is_empty() { sec_contact() } else { c.prefs.sec_contact.clone() };
+            let sym = c.symbol.clone();
             std::thread::spawn(move || chartizer_data::events(&sym, &contact))
         });
         let bars = if demo != 0 {
             Ok(session::demo_bars(600, 42, c.interval))
         } else {
-            chartizer_data::bars(&c.symbol, c.interval, session::defaults::EXTENDED_HOURS)
+            chartizer_data::bars(&c.symbol, c.interval, c.prefs.extended_hours)
         };
         if let Some(ev) = events {
             let sym = c.symbol.clone();
@@ -199,6 +200,7 @@ static SEC_CONTACT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new
 
 fn load_compares(c: &mut Session, demo: bool) {
     let iv = c.interval;
+    let eth = c.prefs.extended_hours;
     let missing = c.missing_compares();
     let handles: Vec<_> = missing
         .into_iter()
@@ -208,7 +210,7 @@ fn load_compares(c: &mut Session, demo: bool) {
                 let b = if demo {
                     Ok(session::demo_bars(600, 43 + k as u64, iv))
                 } else {
-                    chartizer_data::bars(&sym, iv, session::defaults::EXTENDED_HOURS)
+                    chartizer_data::bars(&sym, iv, eth)
                 };
                 (sym, b)
             })
@@ -224,7 +226,8 @@ fn load_compares(c: &mut Session, demo: bool) {
 /// Stateless helpers as JSON in, JSON out, so new ones don't grow the ABI: `{"fn":"gridPresets"}`,
 /// `{"fn":"gridFrames","preset","w","h","gap","outer","inner"}`, `{"fn":"layoutsMenu","file"}`,
 /// `{"fn":"layoutsApply","file","op"}` (the new file text, or null when nothing changed), `{"fn":"layoutGet","file","id"}`,
-/// `{"fn":"sameSetup","a","b"}`. `file` is layouts.json's text.
+/// `{"fn":"sameSetup","a","b"}`, `{"fn":"financials","symbol","reportedOn"?}` (`Financials::to_json`, or
+/// `{"error"}`; blocks). `file` is layouts.json's text.
 #[no_mangle]
 pub extern "C" fn cz_call(json: *const c_char) -> *mut c_char {
     use chartizer_core::layouts::{same_setup, GridPreset, LayoutFile};
@@ -259,6 +262,18 @@ pub extern "C" fn cz_call(json: *const c_char) -> *mut c_char {
         }
         "layoutGet" => file().get(v["id"].as_str().unwrap_or("")).cloned().unwrap_or(Value::Null),
         "sameSetup" => json!(same_setup(&v["a"], &v["b"])),
+        // Blocks (network). `reportedOn` (unix seconds, optional): adds "reportedQuarter", the key of the quarter an
+        // earnings release on that date reports (the E marker's popover).
+        "financials" => match chartizer_data::financials(v["symbol"].as_str().unwrap_or("").trim(), &sec_contact()) {
+            Ok(f) => {
+                let mut j = f.to_json();
+                if let Some(t) = v["reportedOn"].as_f64() {
+                    j["reportedQuarter"] = json!(f.quarter_reported_on(t).map(|p| p.key.clone()));
+                }
+                j
+            }
+            Err(e) => json!({"error": e.to_string()}),
+        },
         other => json!({"error": format!("unknown fn {other}")}),
     };
     out(r.to_string())

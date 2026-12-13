@@ -7,7 +7,7 @@ description = "Market data feeds for the Chartizer apps on Linux, Windows and An
 
 [dependencies]
 chartizer-core = { path = "../chartizer-core" }
-ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+ureq = { version = "2", default-features = false, features = ["tls", "json", "cookies"] }
 serde_json = "1"
 chrono-tz = { version = "0.10", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

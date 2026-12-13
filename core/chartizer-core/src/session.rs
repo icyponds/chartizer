@@ -76,6 +76,10 @@ pub struct Session {
     /// Earnings and dividends of `events_symbol` (Store.events), and its next earnings date.
     pub events: Vec<crate::events::ChartEvent>,
     pub events_symbol: String,
+    /// The Settings window's choices (appearance, themes, time zone, right margin, extended hours, …).
+    pub prefs: crate::prefs::Prefs,
+    /// The system's light / dark mode, as the shell last reported it.
+    pub system_dark: bool,
 }
 
 /// Compare line colors, in order (ChartView.swift compareColors).
@@ -117,11 +121,68 @@ impl Session {
             percent_from_compare: false,
             events: vec![],
             events_symbol: String::new(),
+            prefs: Default::default(),
+            system_dark: dark,
         }
     }
 
+    /// The system's mode changed (or is first reported): the chart takes the theme the appearance setting picks.
     pub fn set_dark(&mut self, dark: bool) {
-        self.chart.theme = theme::named(if dark { defaults::DARK_THEME } else { defaults::LIGHT_THEME }).clone();
+        self.system_dark = dark;
+        self.apply_theme();
+    }
+
+    /// Whether the app shows dark (appearance setting over the system's mode).
+    pub fn is_dark(&self) -> bool {
+        self.prefs.is_dark(self.system_dark)
+    }
+
+    fn apply_theme(&mut self) {
+        self.chart.theme = theme::named(self.prefs.theme_id(self.system_dark)).clone();
+    }
+
+    /// The chart's time zone for the current symbol.
+    fn apply_time_zone(&mut self) {
+        self.chart.tz = crate::timezones::zone(&self.prefs.time_zone, &self.symbol);
+    }
+
+    /// Applies a prefs object (the keys present); the shells save `prefs_json` to prefs.json.
+    pub fn apply_prefs(&mut self, v: &Value) {
+        let margin = self.prefs.right_margin;
+        self.prefs.apply(v);
+        self.apply_theme();
+        self.apply_time_zone();
+        if self.prefs.right_margin != margin && self.chart.right_offset == -(margin as f64) {
+            self.chart.right_offset = -(self.prefs.right_margin as f64);
+        }
+    }
+
+    fn prefs_view(&self) -> Value {
+        let mut p = self.prefs.to_json();
+        p["dark"] = json!(self.is_dark());
+        p["timeZoneTitle"] = json!(crate::timezones::title(&self.prefs.time_zone, &self.symbol));
+        p
+    }
+
+    /// The pickers' choices: theme families, and time zones (Exchange, UTC, Local, recent ones, then all or a search).
+    fn choices(&self, v: &Value) -> Value {
+        use crate::timezones as tz;
+        let fams: Vec<Value> = theme::families()
+            .iter()
+            .map(|f| json!({"id": f.id, "name": f.name, "light": f.light, "dark": f.dark}))
+            .collect();
+        let themes: Vec<Value> = theme::builtin().iter().map(|t| json!({"id": t.id, "name": t.name, "dark": t.dark, "background": t.background, "up": t.up_body, "down": t.down_body, "line": t.line})).collect();
+        let q = v["query"].as_str().unwrap_or("");
+        let mut zones: Vec<Value> = vec![];
+        if q.is_empty() {
+            for s in [tz::EXCHANGE, tz::UTC, tz::LOCAL].iter().map(|s| s.to_string()).chain(self.prefs.time_zone_recents.iter().cloned()) {
+                zones.push(json!({"id": s, "title": tz::title(&s, &self.symbol), "recent": ![tz::EXCHANGE, tz::UTC, tz::LOCAL].contains(&s.as_str())}));
+            }
+        }
+        for id in tz::search(q) {
+            zones.push(json!({"id": id, "title": tz::title(&id, &self.symbol)}));
+        }
+        json!({"families": fams, "themes": themes, "timeZones": zones, "appearances": [["system", "Match system"], ["light", "Always light"], ["dark", "Always dark"]]})
     }
 
     pub fn set_type(&mut self, t: ChartType) {
@@ -249,6 +310,7 @@ impl Session {
             self.compare_bars.clear();
             self.compare_interval = Some(self.interval);
         }
+        self.apply_time_zone();
         if self.events_symbol != self.symbol {
             self.events.clear();
             self.chart.next_earnings = None;
@@ -262,7 +324,7 @@ impl Session {
 
     pub fn reset_view(&mut self) {
         self.chart.visible_count = defaults::VISIBLE_BARS;
-        self.chart.right_offset = -defaults::RIGHT_MARGIN;
+        self.chart.right_offset = -(self.prefs.right_margin as f64);
         self.chart.manual_range = None;
     }
 
@@ -479,6 +541,25 @@ impl Session {
                 self.tap(x, y, false);
                 json!({"count": self.chart.drawings.len()})
             }
+            "prefs" => self.prefs_view(),
+            "applyPrefs" => {
+                self.apply_prefs(&v["prefs"]);
+                if let Some(z) = v["prefs"]["chart.timeZone"].as_str() {
+                    self.prefs.time_zone_recents = crate::timezones::note_recent(&self.prefs.time_zone_recents, z);
+                }
+                self.prefs_view()
+            }
+            // Everything in the Settings window back to the shipped defaults (the SEC contact is kept, as on the Mac it
+            // lives with the data sources).
+            "resetPrefs" => {
+                let contact = std::mem::take(&mut self.prefs.sec_contact);
+                self.prefs = crate::prefs::Prefs { sec_contact: contact, ..Default::default() };
+                self.apply_theme();
+                self.apply_time_zone();
+                self.reset_view();
+                self.prefs_view()
+            }
+            "choices" => self.choices(v),
             "events" => self.events_json(),
             "setEvents" => {
                 let evs = v["events"].as_array().map(|a| a.iter().filter_map(crate::events::ChartEvent::from_json).collect()).unwrap_or_default();
@@ -572,7 +653,7 @@ impl Session {
             "percentScale": o.percent,
             "inverted": o.inverted,
             "autoScale": o.auto_scale,
-            "extendedHours": defaults::EXTENDED_HOURS,
+            "extendedHours": self.prefs.extended_hours,
         });
         if include_symbol {
             l["symbol"] = json!(self.symbol);

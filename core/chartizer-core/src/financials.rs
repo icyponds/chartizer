@@ -1,0 +1,636 @@
+//! Financials and earnings data (Financials.swift): the model, the parsers for each free source and the logic that
+//! merges them. No network here; `chartizer-data` fetches and calls these.
+//!
+//! Sources (all free):
+//!  - Yahoo fundamentals-timeseries: reported revenue and GAAP diluted EPS, quarterly and annual.
+//!  - Yahoo quoteSummary: market cap, P/E, dividends, analyst EPS / revenue estimates for this and next quarter and
+//!    year, adjusted EPS actual vs. estimate for the last 4 quarters, and revenue from the latest earnings releases.
+//!  - Nasdaq analyst forecasts: consensus EPS for the next ~5 quarters and 2 fiscal years.
+//!  - SEC EDGAR company facts (XBRL from 10-Q / 10-K): up to ~12 years of revenue, GAAP EPS and income lines.
+//!
+//! Dates are unix seconds (UTC).
+
+use chrono::{Datelike, NaiveDate, TimeZone, Utc};
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+
+const DAY: f64 = 86_400.0;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Estimate {
+    pub avg: Option<f64>,
+    pub high: Option<f64>,
+    pub low: Option<f64>,
+    pub count: Option<i64>,
+}
+
+impl Estimate {
+    pub fn avg(v: f64) -> Estimate {
+        Estimate { avg: Some(v), ..Default::default() }
+    }
+    pub fn to_json(&self) -> Value {
+        json!({"avg": self.avg, "high": self.high, "low": self.low, "count": self.count})
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FinPeriod {
+    /// "yyyy-MM" of the period end (`key`).
+    pub key: String,
+    pub end: f64,
+    pub is_estimate: bool,
+    /// Adjusted EPS, as analysts report it.
+    pub eps_actual: Option<f64>,
+    /// GAAP diluted EPS from filings.
+    pub eps_gaap: Option<f64>,
+    pub eps_est: Option<Estimate>,
+    pub revenue: Option<f64>,
+    pub rev_est: Option<Estimate>,
+    /// Revenue taken from the earnings release because the quarterly filing isn't out yet.
+    pub revenue_from_release: bool,
+}
+
+impl FinPeriod {
+    pub fn new(end: f64) -> FinPeriod {
+        FinPeriod { key: key(end), end, ..Default::default() }
+    }
+    pub fn estimate(end: f64) -> FinPeriod {
+        FinPeriod { is_estimate: true, ..FinPeriod::new(end) }
+    }
+    pub fn eps(&self) -> Option<f64> {
+        self.eps_actual.or(self.eps_gaap)
+    }
+    pub fn to_json(&self, annual: bool) -> Value {
+        json!({
+            "key": self.key,
+            "end": secs(self.end),
+            "label": if annual { fiscal_year_label(self.end) } else { quarter_label(self.end) },
+            "isEstimate": self.is_estimate,
+            "epsActual": self.eps_actual,
+            "epsGAAP": self.eps_gaap,
+            "eps": self.eps(),
+            "epsEst": self.eps_est.as_ref().map(Estimate::to_json),
+            "revenue": self.revenue,
+            "revEst": self.rev_est.as_ref().map(Estimate::to_json),
+            "revenueFromRelease": self.revenue_from_release,
+        })
+    }
+}
+
+/// (period end, value) pairs, oldest first.
+pub type Points = Vec<(f64, f64)>;
+
+/// Series by name ("quarterlyTotalRevenue", "annualNetIncome", …): (period end, value), oldest first.
+pub type Series = BTreeMap<String, Points>;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Financials {
+    pub name: Option<String>,
+    pub currency: Option<String>,
+    pub market_cap: Option<f64>,
+    pub trailing_pe: Option<f64>,
+    pub forward_pe: Option<f64>,
+    pub trailing_eps: Option<f64>,
+    pub forward_eps: Option<f64>,
+    pub next_earnings: Option<f64>,
+    pub next_earnings_is_estimate: bool,
+    /// Fraction, e.g. 0.0052.
+    pub dividend_yield: Option<f64>,
+    /// Annual amount per share.
+    pub dividend_rate: Option<f64>,
+    pub ex_dividend_date: Option<f64>,
+    pub dividend_pay_date: Option<f64>,
+    /// Fraction of earnings paid as dividends.
+    pub payout_ratio: Option<f64>,
+    pub quarterly: Vec<FinPeriod>,
+    pub annual: Vec<FinPeriod>,
+    /// Reported line items by series name, oldest first.
+    pub statements: Series,
+    pub from_sec: bool,
+    /// Revenue per quarter from Yahoo's earnings module (latest releases), oldest first.
+    pub release_revenue: Vec<f64>,
+    /// Where forward estimates came from ("Yahoo", "Nasdaq").
+    pub estimate_sources: Vec<String>,
+}
+
+fn secs(t: f64) -> i64 {
+    t.round() as i64
+}
+
+impl Financials {
+    /// The reported quarter an earnings release on `date` belongs to: the latest period ending within ~100 days before it.
+    pub fn quarter_reported_on(&self, date: f64) -> Option<&FinPeriod> {
+        latest(self.quarterly.iter().filter(|p| !p.is_estimate && p.end < date && date - p.end <= 100.0 * DAY))
+    }
+
+    /// Consensus for the upcoming report: the first estimate period ending within ~100 days before the next date.
+    pub fn upcoming_quarter(&self) -> Option<&FinPeriod> {
+        let first = || self.quarterly.iter().find(|p| p.is_estimate);
+        let Some(next) = self.next_earnings else { return first() };
+        latest(self.quarterly.iter().filter(|p| p.is_estimate && p.end < next + 5.0 * DAY && next - p.end <= 100.0 * DAY))
+            .or_else(first)
+    }
+
+    /// Everything the financials sheet shows, as one JSON object (camelCase keys, dates as unix seconds).
+    /// `statements` is `{"quarterlyTotalRevenue": [{"date", "value"}, …], …}`; `upcomingQuarter` is the key of
+    /// `upcoming_quarter()`.
+    pub fn to_json(&self) -> Value {
+        let date = |t: Option<f64>| t.map(secs);
+        let statements: Map<String, Value> = self
+            .statements
+            .iter()
+            .map(|(k, v)| (k.clone(), Value::Array(v.iter().map(|(d, x)| json!({"date": secs(*d), "value": x})).collect())))
+            .collect();
+        json!({
+            "name": self.name,
+            "currency": self.currency,
+            "marketCap": self.market_cap,
+            "trailingPE": self.trailing_pe,
+            "forwardPE": self.forward_pe,
+            "trailingEPS": self.trailing_eps,
+            "forwardEPS": self.forward_eps,
+            "nextEarnings": date(self.next_earnings),
+            "nextEarningsIsEstimate": self.next_earnings_is_estimate,
+            "dividendYield": self.dividend_yield,
+            "dividendRate": self.dividend_rate,
+            "exDividendDate": date(self.ex_dividend_date),
+            "dividendPayDate": date(self.dividend_pay_date),
+            "payoutRatio": self.payout_ratio,
+            "quarterly": self.quarterly.iter().map(|p| p.to_json(false)).collect::<Vec<_>>(),
+            "annual": self.annual.iter().map(|p| p.to_json(true)).collect::<Vec<_>>(),
+            "statements": statements,
+            "fromSEC": self.from_sec,
+            "releaseRevenue": self.release_revenue,
+            "estimateSources": self.estimate_sources,
+            "upcomingQuarter": self.upcoming_quarter().map(|p| p.key.clone()),
+        })
+    }
+}
+
+/// The first of the periods with the greatest end (as Swift's `max(by:)`).
+fn latest<'a>(it: impl Iterator<Item = &'a FinPeriod>) -> Option<&'a FinPeriod> {
+    it.fold(None, |best: Option<&FinPeriod>, p| match best {
+        Some(b) if p.end <= b.end => Some(b),
+        _ => Some(p),
+    })
+}
+
+// MARK: dates and labels
+
+fn ymd(t: f64) -> (i32, u32) {
+    let d = Utc.timestamp_opt(t.floor() as i64, 0).single().unwrap_or_default();
+    (d.year(), d.month())
+}
+
+/// "yyyy-MM-dd" (UTC) to unix seconds.
+pub fn parse_ymd(s: &str) -> Option<f64> {
+    let d = NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()?;
+    Some(d.and_hms_opt(0, 0, 0)?.and_utc().timestamp() as f64)
+}
+
+/// The period key "yyyy-MM". Fiscal periods end on slightly different days (e.g. Sep 28 vs Sep 30); key by the
+/// nearest month end: the month before the one a week later.
+pub fn key(t: f64) -> String {
+    let (y, m) = ymd(t + 7.0 * DAY);
+    let (y, m) = if m == 1 { (y - 1, 12) } else { (y, m - 1) };
+    format!("{y:04}-{m:02}")
+}
+
+/// "Q3 2025": the calendar quarter of the month the period ends in (by `key`).
+pub fn quarter_label(end: f64) -> String {
+    let k = key(end);
+    let y: i32 = k[..4].parse().unwrap_or(0);
+    let m: i32 = k[5..].parse().unwrap_or(1);
+    format!("Q{} {y}", (m - 1) / 3 + 1)
+}
+
+/// "FY 2025": the year 20 days before the fiscal year's end (FinancialsView's `periodLabel`, desktop form).
+pub fn fiscal_year_label(end: f64) -> String {
+    format!("FY {}", ymd(end - 20.0 * DAY).0)
+}
+
+// MARK: JSON helpers
+
+/// A number, or a numeric string.
+pub fn num(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.parse().ok(),
+        Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+        _ => None,
+    }
+}
+
+/// Yahoo wraps numbers as {"raw": 1.23, "fmt": "1.23"}; accept either that or a bare number.
+fn raw(d: &Value, key: &str) -> Option<f64> {
+    let v = d.get(key)?;
+    if v.is_object() {
+        return num(&v["raw"]);
+    }
+    num(v)
+}
+
+fn array(v: &Value) -> &[Value] {
+    v.as_array().map(Vec::as_slice).unwrap_or(&[])
+}
+
+// MARK: Yahoo quoteSummary
+
+/// `quoteSummary.result[0]` (modules price, summaryDetail, defaultKeyStatistics, earningsTrend, earningsHistory,
+/// calendarEvents, earnings) to the summary fields, the last 4 reported quarters and the forward estimates.
+pub fn parse_summary(r: &Value) -> Financials {
+    let mut f = Financials::default();
+    let price = &r["price"];
+    let sd = &r["summaryDetail"];
+    let ks = &r["defaultKeyStatistics"];
+    let s = |v: &Value| v.as_str().map(str::to_string);
+    f.name = s(&price["longName"]).or_else(|| s(&price["shortName"]));
+    f.currency = s(&price["financialCurrency"]).or_else(|| s(&price["currency"]));
+    f.market_cap = raw(price, "marketCap").or_else(|| raw(sd, "marketCap"));
+    f.trailing_pe = raw(sd, "trailingPE");
+    f.forward_pe = raw(sd, "forwardPE").or_else(|| raw(ks, "forwardPE"));
+    f.trailing_eps = raw(ks, "trailingEps");
+    f.forward_eps = raw(ks, "forwardEps");
+    let cal = &r["calendarEvents"];
+    let ce = &cal["earnings"];
+    if ce.is_object() {
+        if let Some(t) = array(&ce["earningsDate"]).first().and_then(|e| num(&e["raw"])) {
+            f.next_earnings = Some(t);
+            f.next_earnings_is_estimate = ce["isEarningsDateEstimate"].as_bool().unwrap_or(false);
+        }
+    }
+    f.ex_dividend_date = raw(cal, "exDividendDate");
+    f.dividend_pay_date = raw(cal, "dividendDate");
+    f.dividend_yield = raw(sd, "dividendYield").or_else(|| raw(sd, "trailingAnnualDividendYield"));
+    f.dividend_rate = raw(sd, "dividendRate").or_else(|| raw(sd, "trailingAnnualDividendRate"));
+    f.payout_ratio = raw(sd, "payoutRatio");
+
+    // Last 4 quarters: adjusted EPS actual vs. consensus.
+    for h in array(&r["earningsHistory"]["history"]).iter().filter(|h| h.is_object()) {
+        let Some(t) = raw(h, "quarter") else { continue };
+        let mut p = FinPeriod::new(t);
+        p.eps_actual = raw(h, "epsActual");
+        p.eps_est = raw(h, "epsEstimate").map(Estimate::avg);
+        f.quarterly.push(p);
+    }
+
+    // Revenue in the latest earnings releases (last 4 quarters, oldest first).
+    f.release_revenue = array(&r["earnings"]["financialsChart"]["quarterly"]).iter().filter_map(|q| raw(q, "revenue")).collect();
+
+    // Forward estimates: this/next quarter (0q, +1q) and this/next fiscal year (0y, +1y).
+    let est = |d: &Value| {
+        let e = Estimate { avg: raw(d, "avg"), high: raw(d, "high"), low: raw(d, "low"), count: raw(d, "numberOfAnalysts").map(|c| c as i64) };
+        e.avg.is_some().then_some(e)
+    };
+    for t in array(&r["earningsTrend"]["trend"]).iter().filter(|t| t.is_object()) {
+        let (Some(period), Some(end)) = (t["period"].as_str(), t["endDate"].as_str().and_then(parse_ymd)) else { continue };
+        let mut p = FinPeriod::estimate(end);
+        p.eps_est = est(&t["earningsEstimate"]);
+        p.rev_est = est(&t["revenueEstimate"]);
+        if period.ends_with('q') {
+            f.quarterly.push(p);
+        } else if period.ends_with('y') {
+            f.annual.push(p);
+        }
+    }
+    f
+}
+
+// MARK: Yahoo fundamentals-timeseries
+
+/// The series types asked of Yahoo's fundamentals-timeseries.
+pub const TIMESERIES_TYPES: [&str; 4] = ["quarterlyDilutedEPS", "quarterlyTotalRevenue", "annualDilutedEPS", "annualTotalRevenue"];
+
+/// A fundamentals-timeseries response to series by type: (asOfDate, reportedValue.raw), in the order given.
+pub fn parse_timeseries(o: &Value) -> Series {
+    let mut out = Series::new();
+    for r in array(&o["timeseries"]["result"]) {
+        let Some(ty) = r["meta"]["type"][0].as_str() else { continue };
+        let Some(rows) = r[ty].as_array() else { continue };
+        let pts = rows
+            .iter()
+            .filter_map(|row| Some((parse_ymd(row["asOfDate"].as_str()?)?, num(&row["reportedValue"]["raw"])?)))
+            .collect();
+        out.insert(ty.to_string(), pts);
+    }
+    out
+}
+
+// MARK: Nasdaq forecasts
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Forecast {
+    pub end: f64,
+    pub annual: bool,
+    pub est: Estimate,
+}
+
+/// Whether Nasdaq's forecast endpoint can be asked about this Yahoo symbol (plain US tickers).
+pub fn nasdaq_symbol_ok(sym: &str) -> bool {
+    !sym.is_empty() && !sym.contains(['.', '^', '=', '-'])
+}
+
+/// Nasdaq's `analyst/{sym}/earnings-forecast` response: quarterly and yearly consensus EPS, each period ending on the
+/// last day of its "fiscalEnd" month ("Dec 2025").
+pub fn parse_nasdaq(o: &Value) -> Vec<Forecast> {
+    let data = &o["data"];
+    if !data.is_object() {
+        return vec![];
+    }
+    let mut out = vec![];
+    for (k, annual) in [("quarterlyForecast", false), ("yearlyForecast", true)] {
+        for row in array(&data[k]["rows"]) {
+            let (Some(label), Some(avg)) = (row["fiscalEnd"].as_str(), num(&row["consensusEPSForecast"])) else { continue };
+            let Some(end) = month_end(label) else { continue };
+            let est = Estimate { avg: Some(avg), high: num(&row["highEPSForecast"]), low: num(&row["lowEPSForecast"]), count: num(&row["noOfEstimates"]).map(|c| c as i64) };
+            out.push(Forecast { end, annual, est });
+        }
+    }
+    out
+}
+
+/// "Dec 2025" → 2025-12-31 00:00 UTC.
+fn month_end(label: &str) -> Option<f64> {
+    let s = format!("1 {}", label.trim());
+    let start = NaiveDate::parse_from_str(&s, "%d %b %Y").or_else(|_| NaiveDate::parse_from_str(&s, "%d %B %Y")).ok()?;
+    let next = if start.month() == 12 { NaiveDate::from_ymd_opt(start.year() + 1, 1, 1)? } else { NaiveDate::from_ymd_opt(start.year(), start.month() + 1, 1)? };
+    let end = next.pred_opt()?;
+    Some(end.and_hms_opt(0, 0, 0)?.and_utc().timestamp() as f64)
+}
+
+// MARK: SEC company facts
+
+/// (series suffix, unit, us-gaap tags in order of preference).
+pub const SEC_METRICS: [(&str, &str, &[&str]); 5] = [
+    (
+        "TotalRevenue",
+        "USD",
+        &["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet", "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueGoodsNet"],
+    ),
+    ("DilutedEPS", "USD/shares", &["EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted"]),
+    ("GrossProfit", "USD", &["GrossProfit"]),
+    ("OperatingIncome", "USD", &["OperatingIncomeLoss"]),
+    ("NetIncome", "USD", &["NetIncomeLoss", "ProfitLoss"]),
+];
+
+#[derive(Clone, Debug)]
+struct Row {
+    start: f64,
+    end: f64,
+    val: f64,
+    filed: String,
+}
+
+/// SEC companyfacts JSON to quarterly and annual series ("quarterlyTotalRevenue", "annualDilutedEPS", …): 3-month facts
+/// are quarters, 12-month facts years (the last ~12 years before `now`); Q4, not filed on its own, is the fiscal year
+/// minus Q1–Q3.
+pub fn parse_sec_facts(o: &Value, now: f64) -> Series {
+    let facts = &o["facts"]["us-gaap"];
+    let mut out = Series::new();
+    if !facts.is_object() {
+        return out;
+    }
+    for (k, unit, tags) in SEC_METRICS {
+        let (q, a) = sec_split(&sec_rows(facts, tags, unit), now);
+        if !q.is_empty() {
+            out.insert(format!("quarterly{k}"), q);
+        }
+        if !a.is_empty() {
+            out.insert(format!("annual{k}"), a);
+        }
+    }
+    out
+}
+
+/// All duration facts from 10-Q / 10-K filings for the tags; earlier tags win for the same period, the latest filing
+/// (restatements) within a tag.
+fn sec_rows(facts: &Value, tags: &[&str], unit: &str) -> Vec<Row> {
+    let mut by_period: BTreeMap<(i64, i64), Row> = BTreeMap::new();
+    for tag in tags {
+        let Some(list) = facts[*tag]["units"][unit].as_array() else { continue };
+        let mut mine: BTreeMap<(i64, i64), Row> = BTreeMap::new();
+        for r in list {
+            let Some(form) = r["form"].as_str() else { continue };
+            if !(form.starts_with("10-Q") || form.starts_with("10-K")) {
+                continue;
+            }
+            let (Some(s), Some(e), Some(v)) =
+                (r["start"].as_str().and_then(parse_ymd), r["end"].as_str().and_then(parse_ymd), num(&r["val"]))
+            else {
+                continue;
+            };
+            let filed = r["filed"].as_str().unwrap_or("").to_string();
+            let k = ((s / DAY) as i64, (e / DAY) as i64);
+            if mine.get(&k).is_some_and(|old| old.filed >= filed) {
+                continue;
+            }
+            mine.insert(k, Row { start: s, end: e, val: v, filed });
+        }
+        for (k, r) in mine {
+            by_period.entry(k).or_insert(r);
+        }
+    }
+    by_period.into_values().collect()
+}
+
+/// 3-month rows → quarterly, 12-month rows → annual (last ~12 years), plus derived Q4s.
+fn sec_split(rows: &[Row], now: f64) -> (Points, Points) {
+    let cutoff = now - 12.0 * 366.0 * DAY;
+    let days = |r: &Row| (r.end - r.start) / DAY;
+    let dedupe = |rs: Vec<&Row>| -> Vec<Row> {
+        // Same week = same period; the latest filing wins.
+        let mut m: BTreeMap<i64, Row> = BTreeMap::new();
+        for r in rs {
+            let k = (r.end / DAY / 7.0) as i64;
+            if m.get(&k).is_some_and(|o| o.filed >= r.filed) {
+                continue;
+            }
+            m.insert(k, r.clone());
+        }
+        let mut v: Vec<Row> = m.into_values().collect();
+        v.sort_by(|a, b| a.end.total_cmp(&b.end));
+        v
+    };
+    let mut q = dedupe(rows.iter().filter(|r| (80.0..=100.0).contains(&days(r)) && r.end > cutoff).collect());
+    let a = dedupe(rows.iter().filter(|r| (350.0..=380.0).contains(&days(r)) && r.end > cutoff).collect());
+    for y in &a {
+        if q.iter().any(|r| (r.end - y.end).abs() < 10.0 * DAY) {
+            continue;
+        }
+        let in_year: Vec<&Row> = q.iter().filter(|r| r.end > y.start + 20.0 * DAY && r.end < y.end - 20.0 * DAY).collect();
+        if in_year.len() != 3 {
+            continue;
+        }
+        let start = in_year[2].end;
+        let val = y.val - in_year.iter().fold(0.0, |s, r| s + r.val);
+        q.push(Row { start, end: y.end, val, filed: y.filed.clone() });
+    }
+    q.sort_by(|a, b| a.end.total_cmp(&b.end));
+    (q.iter().map(|r| (r.end, r.val)).collect(), a.iter().map(|r| (r.end, r.val)).collect())
+}
+
+// MARK: merge, releases and forecasts
+
+/// Folds the reported series (Yahoo timeseries or SEC) into the summary's periods: one period per key, GAAP EPS and
+/// revenue added, a period with an actual number counted as reported. Annual adjusted EPS is the sum of the fiscal
+/// year's 4 adjusted quarters when all are known.
+pub fn merge(f: &mut Financials, ts: &Series) {
+    fn fold(list: &mut Vec<FinPeriod>, eps: Option<&Points>, rev: Option<&Points>) {
+        let mut by_key: BTreeMap<String, FinPeriod> = BTreeMap::new();
+        for p in list.drain(..) {
+            match by_key.get_mut(&p.key) {
+                Some(q) => {
+                    q.eps_actual = q.eps_actual.or(p.eps_actual);
+                    if let Some(e) = p.eps_est {
+                        if q.eps_est.as_ref().and_then(|x| x.high).is_none() {
+                            q.eps_est = Some(e);
+                        }
+                    }
+                    q.rev_est = q.rev_est.take().or(p.rev_est);
+                    q.is_estimate = q.is_estimate && p.is_estimate;
+                }
+                None => {
+                    by_key.insert(p.key.clone(), p);
+                }
+            }
+        }
+        for &(d, v) in eps.map(Vec::as_slice).unwrap_or(&[]) {
+            let p = by_key.entry(key(d)).or_insert_with(|| FinPeriod::new(d));
+            p.eps_gaap = Some(v);
+            p.is_estimate = false;
+        }
+        for &(d, v) in rev.map(Vec::as_slice).unwrap_or(&[]) {
+            let p = by_key.entry(key(d)).or_insert_with(|| FinPeriod::new(d));
+            p.revenue = Some(v);
+            p.is_estimate = false;
+        }
+        // A period with an actual number is reported, even if an estimate also exists for it.
+        for p in by_key.values_mut() {
+            if p.eps_actual.is_some() || p.revenue.is_some() {
+                p.is_estimate = false;
+            }
+        }
+        *list = by_key.into_values().collect();
+        list.sort_by(|a, b| a.end.total_cmp(&b.end));
+    }
+    fold(&mut f.quarterly, ts.get("quarterlyDilutedEPS"), ts.get("quarterlyTotalRevenue"));
+    fold(&mut f.annual, ts.get("annualDilutedEPS"), ts.get("annualTotalRevenue"));
+    for i in 0..f.annual.len() {
+        if f.annual[i].eps_actual.is_some() {
+            continue;
+        }
+        let end = f.annual[i].end;
+        let qs: Vec<&FinPeriod> = f.quarterly.iter().filter(|q| q.end <= end + 5.0 * DAY && q.end > end - 360.0 * DAY).collect();
+        let adj: Vec<f64> = qs.iter().filter_map(|q| q.eps_actual).collect();
+        if qs.len() == 4 && adj.len() == 4 {
+            f.annual[i].eps_actual = Some(adj.iter().fold(0.0, |s, x| s + x));
+        }
+    }
+}
+
+/// Quarters reported in an earnings release but not yet filed: revenue from the release. The release's quarters line
+/// up with the latest reported quarters; that is only trusted when the quarters both sources have agree within 1%.
+/// A fiscal year whose 4 quarters are then all known but whose annual report isn't filed gets their sum.
+pub fn fill_from_releases(f: &mut Financials) {
+    let rel = f.release_revenue.clone();
+    if rel.is_empty() {
+        return;
+    }
+    let mut reported: Vec<usize> = (0..f.quarterly.len()).filter(|&i| !f.quarterly[i].is_estimate).collect();
+    reported.sort_by(|&a, &b| f.quarterly[a].end.total_cmp(&f.quarterly[b].end));
+    if reported.len() < rel.len() {
+        return;
+    }
+    let tail = &reported[reported.len() - rel.len()..];
+    let mut matches = 0;
+    for (&i, &v) in tail.iter().zip(&rel) {
+        if let Some(known) = f.quarterly[i].revenue {
+            if (known - v).abs() > 0.01 * known.abs() {
+                return;
+            }
+            matches += 1;
+        }
+    }
+    if matches == 0 {
+        return;
+    }
+    for (&i, &v) in tail.iter().zip(&rel) {
+        if f.quarterly[i].revenue.is_none() {
+            f.quarterly[i].revenue = Some(v);
+            f.quarterly[i].revenue_from_release = true;
+        }
+    }
+    for i in 0..f.annual.len() {
+        if f.annual[i].revenue.is_some() {
+            continue;
+        }
+        let end = f.annual[i].end;
+        let qs: Vec<&FinPeriod> = f.quarterly.iter().filter(|q| !q.is_estimate && q.end <= end + 5.0 * DAY && q.end > end - 360.0 * DAY).collect();
+        let revs: Vec<f64> = qs.iter().filter_map(|q| q.revenue).collect();
+        if qs.len() != 4 || revs.len() != 4 || !qs.iter().any(|q| q.revenue_from_release) {
+            continue;
+        }
+        f.annual[i].revenue = Some(revs.iter().fold(0.0, |s, x| s + x));
+        f.annual[i].revenue_from_release = true;
+        f.annual[i].is_estimate = false;
+    }
+}
+
+/// Nasdaq's forecasts: fills estimate periods Yahoo has no EPS estimate for and adds the later ones, but only for
+/// the kind (quarterly / annual) where Nasdaq agrees with Yahoo within 8% on the periods both have (sources sometimes
+/// count EPS differently: GAAP vs adjusted, or a shifted fiscal year). Records the estimate sources.
+pub fn add_forecasts(f: &mut Financials, list: &[Forecast]) {
+    if f.quarterly.iter().any(|p| p.is_estimate) || f.annual.iter().any(|p| p.is_estimate) {
+        f.estimate_sources.push("Yahoo".into());
+    }
+    let agrees = |periods: &[FinPeriod], annual: bool| {
+        list.iter().filter(|fc| fc.annual == annual).all(|fc| {
+            let k = key(fc.end);
+            let y = periods.iter().find(|p| p.key == k && p.is_estimate).and_then(|p| p.eps_est.as_ref()).and_then(|e| e.avg);
+            match (y, fc.est.avg) {
+                (Some(y), Some(n)) => (y - n).abs() <= 0.08 * y.abs().max(n.abs()).max(0.05),
+                _ => true,
+            }
+        })
+    };
+    let (ok_q, ok_y) = (agrees(&f.quarterly, false), agrees(&f.annual, true));
+    let mut used = false;
+    for fc in list.iter().filter(|fc| if fc.annual { ok_y } else { ok_q }) {
+        let k = key(fc.end);
+        let periods = if fc.annual { &mut f.annual } else { &mut f.quarterly };
+        if let Some(p) = periods.iter_mut().find(|p| p.key == k) {
+            if p.is_estimate && p.eps_est.is_none() {
+                p.eps_est = Some(fc.est.clone());
+                used = true;
+            }
+        } else if !periods.iter().any(|p| !p.is_estimate && p.end >= fc.end) {
+            periods.push(FinPeriod { eps_est: Some(fc.est.clone()), ..FinPeriod::estimate(fc.end) });
+            used = true;
+        }
+    }
+    if used {
+        f.estimate_sources.push("Nasdaq".into());
+        f.quarterly.sort_by(|a, b| a.end.total_cmp(&b.end));
+        f.annual.sort_by(|a, b| a.end.total_cmp(&b.end));
+    }
+}
+
+/// The steps after fetching, in the Swift order: SEC series replace Yahoo's timeseries where present, the statements
+/// keep every series, then merge, release revenue and forecasts. `None` when there is nothing at all.
+pub fn assemble(summary: Option<Financials>, mut ts: Series, sec: Series, forecasts: &[Forecast]) -> Option<Financials> {
+    let mut f = summary.unwrap_or_default();
+    f.from_sec = !sec.is_empty();
+    for (k, v) in sec {
+        if !v.is_empty() {
+            ts.insert(k, v);
+        }
+    }
+    f.statements = ts.clone();
+    if ts.is_empty() && f.market_cap.is_none() {
+        return None;
+    }
+    merge(&mut f, &ts);
+    fill_from_releases(&mut f);
+    add_forecasts(&mut f, forecasts);
+    Some(f)
+}

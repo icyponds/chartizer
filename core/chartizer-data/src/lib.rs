@@ -480,3 +480,171 @@ fn sec_earnings(symbol: &str, contact: &str) -> Vec<chartizer_core::events::Char
     }
     out
 }
+
+// MARK: Financials (FinancialsProvider)
+
+const SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
+
+/// The anonymous Yahoo session: an agent keeping the fc.yahoo.com cookie in memory, and the crumb that goes with it.
+struct YahooSession {
+    agent: ureq::Agent,
+    crumb: Option<String>,
+}
+
+fn yahoo_session() -> &'static std::sync::Mutex<YahooSession> {
+    use std::sync::{Mutex, OnceLock};
+    static S: OnceLock<Mutex<YahooSession>> = OnceLock::new();
+    S.get_or_init(|| {
+        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent(SAFARI_UA).build();
+        Mutex::new(YahooSession { agent, crumb: None })
+    })
+}
+
+fn session_agent() -> ureq::Agent {
+    yahoo_session().lock().map(|s| s.agent.clone()).unwrap_or_else(|e| e.into_inner().agent.clone())
+}
+
+fn agent_json(a: &ureq::Agent, url: &str) -> Result<Value, DataError> {
+    let r = a.get(url).call().map_err(|e| match e {
+        ureq::Error::Status(code, _) => DataError::BadResponse(format!("HTTP {code} from {}", host(url))),
+        e => DataError::Network(e.to_string()),
+    })?;
+    r.into_json::<Value>().map_err(|e| DataError::BadResponse(e.to_string()))
+}
+
+fn host(url: &str) -> &str {
+    url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or("Yahoo")
+}
+
+/// The session crumb, fetched anonymously (fc.yahoo.com sets the cookie, getcrumb returns the crumb for it).
+fn yahoo_crumb(force: bool) -> Result<String, DataError> {
+    let mut s = yahoo_session().lock().map_err(|_| DataError::BadResponse("Yahoo session unavailable".into()))?;
+    if let (Some(c), false) = (&s.crumb, force) {
+        return Ok(c.clone());
+    }
+    if force {
+        // A new session: fresh cookies.
+        s.agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent(SAFARI_UA).build();
+    }
+    let _ = s.agent.get("https://fc.yahoo.com").call(); // answers 404, but sets the session cookie
+    let (code, body) = match s.agent.get("https://query1.finance.yahoo.com/v1/test/getcrumb").call() {
+        Ok(r) => (r.status(), r.into_string().unwrap_or_default()),
+        Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
+        Err(e) => return Err(DataError::Network(e.to_string())),
+    };
+    let c = body.trim().to_string();
+    if code != 200 || c.is_empty() || c.contains('<') {
+        return Err(DataError::BadResponse(format!("Yahoo refused the session (HTTP {code})")));
+    }
+    s.crumb = Some(c.clone());
+    Ok(c)
+}
+
+/// A Yahoo API call with the session crumb appended to `url` (which already has a query), retried once with a new
+/// session.
+pub fn yahoo_crumb_json(url: &str) -> Result<Value, DataError> {
+    let mut last = DataError::BadResponse("Yahoo request failed".into());
+    for attempt in 0..2 {
+        let r = yahoo_crumb(attempt > 0).and_then(|c| agent_json(&session_agent(), &format!("{url}&crumb={}", encode(&c))));
+        match r {
+            Ok(v) => return Ok(v),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+fn fin_timeseries(sym: &str) -> Result<chartizer_core::financials::Series, DataError> {
+    use chartizer_core::financials::{parse_timeseries, TIMESERIES_TYPES};
+    let url = format!(
+        "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{s}?symbol={s}&type={}&period1=493590046&period2={}",
+        TIMESERIES_TYPES.join(","),
+        now().t as i64,
+        s = encode(sym)
+    );
+    // No session needed; its own agent so it doesn't wait for the crumb.
+    let a = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent(SAFARI_UA).build();
+    Ok(parse_timeseries(&agent_json(&a, &url)?))
+}
+
+fn fin_summary(sym: &str) -> Result<chartizer_core::financials::Financials, DataError> {
+    let url = format!(
+        "https://query2.finance.yahoo.com/v10/finance/quoteSummary/{}?modules=price,summaryDetail,defaultKeyStatistics,earningsTrend,earningsHistory,calendarEvents,earnings",
+        encode(sym)
+    );
+    let v = yahoo_crumb_json(&url)?;
+    let r = &v["quoteSummary"]["result"][0];
+    if !r.is_object() {
+        return Err(DataError::BadResponse(format!("No summary for {sym}")));
+    }
+    Ok(chartizer_core::financials::parse_summary(r))
+}
+
+fn nasdaq_forecasts(sym: &str) -> Vec<chartizer_core::financials::Forecast> {
+    use chartizer_core::financials::{nasdaq_symbol_ok, parse_nasdaq};
+    if !nasdaq_symbol_ok(sym) {
+        return vec![];
+    }
+    let url = format!("https://api.nasdaq.com/api/analyst/{}/earnings-forecast", encode(sym));
+    let a = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent(SAFARI_UA).build();
+    match a.get(&url).set("Accept", "application/json").call() {
+        Ok(r) => r.into_json::<Value>().map(|v| parse_nasdaq(&v)).unwrap_or_default(),
+        Err(_) => vec![],
+    }
+}
+
+/// SEC filings' series for a company (empty without a CIK, e.g. without a contact email SEC refuses the ticker list).
+/// Parsed series are kept in memory per CIK.
+fn sec_series(symbol: &str, contact: &str) -> chartizer_core::financials::Series {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static MEM: OnceLock<Mutex<HashMap<u64, chartizer_core::financials::Series>>> = OnceLock::new();
+    if !symbols::has_financials(symbol, now()) {
+        return Default::default();
+    }
+    let ticker = symbols::yahoo(symbol, now()).to_uppercase();
+    let Some(cik) = sec_cik(&ticker, contact) else { return Default::default() };
+    let mem = MEM.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(m) = mem.lock().ok().and_then(|g| g.get(&cik).cloned()) {
+        return m;
+    }
+    let Some(v) = sec_get(&format!("https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010}.json"), contact) else { return Default::default() };
+    let out = chartizer_core::financials::parse_sec_facts(&v, now().t);
+    if let Ok(mut g) = mem.lock() {
+        g.insert(cik, out.clone());
+    }
+    out
+}
+
+/// A company's financials (FinancialsProvider.load): Yahoo timeseries and quoteSummary, SEC filings and Nasdaq
+/// forecasts fetched in parallel and merged; cached in memory for 30 minutes. `sec_contact`: the email the person gave
+/// for SEC (sent to SEC only); without it SEC contributes nothing.
+pub fn financials(symbol: &str, sec_contact: &str) -> Result<chartizer_core::financials::Financials, DataError> {
+    use chartizer_core::financials::{assemble, Financials};
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, (f64, Financials)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let sym = symbols::yahoo(symbol, now());
+    if let Some((t, f)) = cache.lock().ok().and_then(|g| g.get(&sym).cloned()) {
+        if now().t - t < 30.0 * 60.0 {
+            return Ok(f);
+        }
+    }
+    let (s1, s2, s3) = (sym.clone(), sym.clone(), sym.clone());
+    let (raw, contact) = (symbol.to_string(), sec_contact.to_string());
+    let series = std::thread::spawn(move || fin_timeseries(&s1));
+    let summary = std::thread::spawn(move || fin_summary(&s2));
+    let filings = std::thread::spawn(move || sec_series(&raw, &contact));
+    let forecasts = std::thread::spawn(move || nasdaq_forecasts(&s3));
+    let ts = series.join().ok().and_then(Result::ok).unwrap_or_default();
+    let summary = summary.join().ok().and_then(Result::ok);
+    let sec = filings.join().unwrap_or_default();
+    let forecasts = forecasts.join().unwrap_or_default();
+    let f = assemble(summary, ts, sec, &forecasts)
+        .ok_or_else(|| DataError::BadResponse(format!("No financial data for {}", symbols::display(symbol))))?;
+    if let Ok(mut g) = cache.lock() {
+        g.insert(sym, (now().t, f.clone()));
+    }
+    Ok(f)
+}

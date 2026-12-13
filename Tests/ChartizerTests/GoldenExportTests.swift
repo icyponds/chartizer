@@ -545,4 +545,28 @@ final class GoldenExportTests: XCTestCase {
                                  "scale": [[1.0, 0.0], [1.5, 0.1], [0.5, -0.3]].map { ps in
                                      let r = PriceScale(stretch: ps[0], shift: ps[1]).apply((lo: 90, hi: 110)); return [Self.f(r.lo), Self.f(r.hi)] }])
     }
+
+    /// Financials.swift: period keys and labels, and which quarter an earnings date reports / is upcoming.
+    func testFinancials() throws {
+        try XCTSkipIf(out == nil, "set GOLDEN_OUT to write goldens")
+        let t0 = 1_672_531_200.0                     // 2023-01-01 UTC
+        let dates = (0..<500).map { t0 + Double($0) * 86_400 * 2.5 }
+        let labels = dates.map { t -> [String: Any] in
+            let d = Date(timeIntervalSince1970: t)
+            return ["t": Self.f(t), "key": FinancialsProvider.key(d), "quarter": quarterLabel(d), "fy": periodLabel(d, annual: true)]
+        }
+        var f = Financials()
+        let ends = ["2025-03-29", "2025-06-28", "2025-09-27", "2025-12-27", "2026-03-28", "2026-06-27"]
+        for (i, e) in ends.enumerated() {
+            let end = FinancialsProvider.ymd.date(from: e)!
+            f.quarterly.append(FinPeriod(key: FinancialsProvider.key(end), end: end, isEstimate: i >= 3))
+        }
+        let probes = (0..<160).map { t0 + 86_400 * 800 + Double($0) * 86_400 * 3 }
+        let reported = probes.map { t -> Any in f.quarter(reportedOn: Date(timeIntervalSince1970: t))?.key ?? NSNull() }
+        let upcoming = probes.map { t -> Any in
+            var g = f; g.nextEarnings = Date(timeIntervalSince1970: t)
+            return g.upcomingQuarter()?.key ?? NSNull()
+        }
+        try write("financials.json", ["labels": labels, "ends": ends, "probes": Self.j(probes), "reported": reported, "upcoming": upcoming])
+    }
 }
