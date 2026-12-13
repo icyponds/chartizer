@@ -173,7 +173,8 @@ final class NetVolumeService: @unchecked Sendable {
         for m in data.values { times.formUnion(m.keys) }
         var sum: [Date: Double] = [:], dropped: [String: Int] = [:]
         for t in times {
-            let here = data.compactMap { v, m in m[t].map { (v, $0) } }
+            // In venue order, so the sum comes out the same on every run.
+            let here = data.compactMap { v, m in m[t].map { (v, $0) } }.sorted { $0.0 < $1.0 }
             var drop = Set<String>()
             if dropOutliers, here.count >= 3 {
                 let x = here.filter { $0.1.dv > 0 }.map { ($0.0, log($0.1.dv) - log(max($0.1.range, 1e-4))) }

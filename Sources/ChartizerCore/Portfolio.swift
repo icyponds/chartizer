@@ -254,23 +254,28 @@ enum PortfolioEngine {
             return r
         }
         let daily = try await run(p, interval: .d1, leaf: leaf, events: events)
-        if !interval.isIntraday {
-            var r = daily
-            r.interval = interval
-            r.bars = resample(daily.bars, to: interval)
-            r.geometric = resample(daily.geometric, to: interval)
-            // Each period's weights: those after its last day.
-            r.weights = r.bars.indices.map { i in
-                let end = i + 1 < r.bars.count ? r.bars[i + 1].time : .distantFuture
-                return daily.bars.lastIndex { $0.time < end }.map { daily.weights[$0] } ?? []
-            }
-            r.states = []
-            return r
+        if !interval.isIntraday { return longer(daily, interval: interval) }
+        return try await load(p, interval: interval, leaf: leaf, events: events) { t in resumeState(daily, at: t) }
+    }
+
+    /// Weekly and longer: the daily series resampled, each period's weights those after its last day.
+    static func longer(_ daily: PortfolioResult, interval: Interval) -> PortfolioResult {
+        var r = daily
+        r.interval = interval
+        r.bars = resample(daily.bars, to: interval)
+        r.geometric = resample(daily.geometric, to: interval)
+        r.weights = r.bars.indices.map { i in
+            let end = i + 1 < r.bars.count ? r.bars[i + 1].time : .distantFuture
+            return daily.bars.lastIndex { $0.time < end }.map { daily.weights[$0] } ?? []
         }
-        return try await load(p, interval: interval, leaf: leaf, events: events) { t in
-            let day = bucket(t, .d1)
-            return daily.bars.lastIndex { bucket($0.time, .d1) < day }.map { daily.states[$0] }
-        }
+        r.states = []
+        return r
+    }
+
+    /// Intraday: where the daily series stood the day before `t`.
+    static func resumeState(_ daily: PortfolioResult, at t: Date) -> State? {
+        let day = bucket(t, .d1)
+        return daily.bars.lastIndex { bucket($0.time, .d1) < day }.map { daily.states[$0] }
     }
 
     private static func load(_ p: Portfolio, interval: Interval, leaf: DataProvider, events: @escaping @Sendable (String) async -> [ChartEvent],

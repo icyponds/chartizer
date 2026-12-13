@@ -359,4 +359,104 @@ final class GoldenExportTests: XCTestCase {
         try write("options.json", ["pricing": pricing, "ncdf": ncdf, "years": years, "views": views, "strategies": strategies,
                                    "presets": presets, "lookups": lookups])
     }
+
+    static func j(_ r: PortfolioResult) -> [String: Any] {
+        ["bars": j(r.bars), "geometric": j(r.geometric), "weights": r.weights.map { j($0) }, "pnl": j(r.pnl), "cash": f(r.cash),
+         "started_at": o(r.startedAt?.timeIntervalSince1970), "rebalances": r.rebalances.map { f($0.timeIntervalSince1970) },
+         "shares": j(r.shares), "fx_rates": j(r.fxRates),
+         "states": r.states.map { ["shares": j($0.shares), "cash": f($0.cash), "paid": j($0.paid), "geo_base": j($0.geoBase), "period": $0.period] as [String: Any] }]
+    }
+
+    func testPortfoliosAndNetVolume() throws {
+        try XCTSkipIf(out == nil, "set GOLDEN_OUT to write goldens")
+        // Daily matching is by date in the device's zone: pin it to New York for the goldens.
+        let savedTZ = NSTimeZone.default
+        NSTimeZone.default = TimeZone(identifier: "America/New_York")!
+        defer { NSTimeZone.default = savedTZ }
+        var ny = Calendar(identifier: .gregorian); ny.timeZone = TimeZone(identifier: "America/New_York")!
+        let t0 = 1_700_000_000.0
+        let inputs: [String: [Bar]] = [
+            "a": Self.bars(400, seed: 31, start: 100, t0: t0),
+            "b": Self.bars(400, seed: 32, start: 50, t0: t0 + 3600).filter { !ny.isDateInWeekend($0.time) },
+            "c": Self.bars(380, seed: 33, start: 20, t0: t0 + 20 * 86_400 - 5 * 3600),
+            "fx": Self.bars(400, seed: 34, start: 1.1, t0: t0 - 2 * 3600).map { Bar(time: $0.time, open: $0.open / 100 + 1.05, high: $0.high / 100 + 1.05, low: $0.low / 100 + 1.05, close: $0.close / 100 + 1.05, volume: 0) },
+            "ha": Self.bars(300, seed: 35, t0: 1_709_900_000, step: 3600),
+            "hb": Self.bars(300, seed: 36, start: 30, t0: 1_709_900_000, step: 3600).enumerated().filter { $0.offset % 7 != 3 }.map(\.element),
+        ]
+        let divs: [ChartEvent] = (0..<5).map { ChartEvent(time: Date(timeIntervalSince1970: t0 + Double(40 + $0 * 90) * 86_400), kind: .dividend, value: 0.5 + Double($0) * 0.1, estimate: nil) }
+            + [ChartEvent(time: Date(timeIntervalSince1970: t0 + 100 * 86_400), kind: .earnings, value: 3, estimate: 2.5),
+               ChartEvent(time: Date(timeIntervalSince1970: t0 + 130 * 86_400), kind: .dividend, value: nil, estimate: nil)]
+        func h(_ s: String, _ w: Double, short: Bool = false, cur: String? = nil) -> Holding { Holding(symbol: s, weight: w, short: short, currency: cur) }
+        let specs: [(String, [Holding], Double, Double, Rebalance, Bool)] = [
+            ("6040", [h("a", 60), h("b", 40)], t0, 10_000, .never, false),
+            ("ls", [h("a", 80), h("c", 30, short: true)], t0 + 50 * 86_400, 25_000, .monthly, false),
+            ("fx3", [h("a", 30), h("b", 30), h("c", 20, cur: "EUR")], t0 + 20 * 86_400, 10_000, .quarterly, true),
+            ("yearly", [h("a", 50), h("c", 50, short: true)], t0 - 100 * 86_400, 1_000, .yearly, true),
+            ("empty", [], t0, 10_000, .never, false),
+            ("late", [h("a", 100)], t0 + 900 * 86_400, 10_000, .never, false),
+        ]
+        var cases: [[String: Any]] = []
+        for (name, hs, start, value, reb, div) in specs {
+            let p = Portfolio(name: name, holdings: hs, start: Date(timeIntervalSince1970: start), startValue: value, rebalance: reb, dividends: div)
+            let input = PortfolioEngine.Input(bars: hs.map { inputs[$0.symbol]! }, fx: hs.map { $0.currency == nil ? nil : inputs["fx"]! },
+                                              dividends: hs.map { $0.symbol == "a" || $0.symbol == "c" ? divs : [] })
+            let daily = PortfolioEngine.build(p, input, interval: .d1)
+            var c: [String: Any] = ["name": name, "holdings": hs.map { ["symbol": $0.symbol, "weight": Self.f($0.weight), "short": $0.short, "currency": $0.currency ?? NSNull()] as [String: Any] },
+                                    "start": Self.f(start), "start_value": Self.f(value), "rebalance": reb.rawValue, "dividends": div,
+                                    "d1": Self.j(daily)]
+            for iv in [Interval.w1, .mo1, .mo3] { c[iv.rawValue] = Self.j(PortfolioEngine.longer(daily, interval: iv)) }
+            cases.append(c)
+        }
+        // Intraday continuing the daily series.
+        let hp = Portfolio(name: "Hourly", holdings: [h("ha", 70), h("hb", 20, short: true)], start: Date(timeIntervalSince1970: 1_709_900_000), startValue: 10_000, rebalance: .monthly)
+        let hd = [inputs["ha"]!, inputs["hb"]!].map { resample($0, to: .d1) }
+        let daily = PortfolioEngine.build(hp, .init(bars: hd, fx: [nil, nil], dividends: [[], []]), interval: .d1)
+        let hourly = PortfolioEngine.build(hp, .init(bars: [inputs["ha"]!, inputs["hb"]!], fx: [nil, nil], dividends: [[], []]), interval: .h1) {
+            PortfolioEngine.resumeState(daily, at: $0)
+        }
+        let names = ["My Portfolio", "  60/40 ", "ÄÖü-ß", "a_b", "___", "", "Ünïcødé 123 long name that goes on and on", "x-y+z"]
+            .map { ["name": $0, "symbol": Portfolio.symbolName($0)] }
+        let problemCases: [[String: Any]] = [
+            Portfolio(name: "", holdings: []), Portfolio(name: "ok", holdings: [h("SPY", 60), h("QQQ", 50)]),
+            Portfolio(name: "ok", holdings: [h(" ", 10), h("PF:X", 10), h("SPY/QQQ", 10), h("T", 0)], startValue: 0),
+            Portfolio(name: "fine", holdings: [h("SPY", 100), h("TLT", 40, short: true)]),
+        ].map { p in ["name": p.name, "holdings": p.holdings.map { ["symbol": $0.symbol, "weight": Self.f($0.weight), "short": $0.short] as [String: Any] },
+                      "start_value": Self.f(p.startValue), "problems": p.problems, "cash_weight": Self.f(p.cashWeight)] }
+        let majors = ["GBp", "GBX", "ZAc", "ZAX", "ILA", "usd", "EUR", "gbp"].map { r -> [String: Any] in let (c, k) = Currencies.major(r); return ["raw": r, "cur": c, "scale": Self.f(k)] }
+
+        // Net volume.
+        func m(_ d: [Date: Double]) -> [[String]] { d.sorted { $0.key < $1.key }.map { [Self.f($0.key.timeIntervalSince1970), Self.f($0.value)] } }
+        let legA = Dictionary(inputs["a"]!.map { (ExpressionProvider.bucket($0.time, .d1), NetVolumeService.dollars($0)) }, uniquingKeysWith: { _, x in x })
+        let legC = Dictionary(inputs["c"]!.map { (ExpressionProvider.bucket($0.time, .d1), NetVolumeService.dollars($0)) }, uniquingKeysWith: { _, x in x })
+        let (net, gross) = NetVolumeService.combine([legA, legC], signs: [1, -1])
+        let converted = NetVolumeService.convert(legC, fx: Array(inputs["fx"]!.dropFirst(30)), interval: .d1)
+        var rs: UInt64 = 99
+        func r() -> Double { rs = rs &* 6364136223846793005 &+ 1442695040888963407; return Double(rs >> 11) / Double(1 << 53) }
+        var venues: [String: [Date: (dv: Double, range: Double)]] = [:]
+        for (vi, v) in ["Coinbase", "Kraken", "Binance", "OKX", "Hyperliquid", "Bitstamp"].enumerated() {
+            var mm: [Date: (dv: Double, range: Double)] = [:]
+            for i in 0..<200 where (i + vi) % 11 != 0 {
+                let t = Date(timeIntervalSince1970: 1_710_000_000 + Double(i) * 3600)
+                var dv = 1e6 * (0.5 + r()) * Double(vi + 1)
+                if v == "Binance" && i % 5 == 0 { dv *= 400 }
+                if v == "OKX" && i % 17 == 0 { dv = 0 }
+                mm[t] = (dv, 0.002 + r() * 0.01 + (i % 23 == 0 ? -0.05 : 0))
+            }
+            venues[v] = mm
+        }
+        func venueSum(_ drop: Bool) -> [String: Any] {
+            let (sum, dropped) = NetVolumeService.filtered(venues, dropOutliers: drop)
+            return ["sum": m(sum), "dropped": dropped]
+        }
+        let medians = [[], [3.0], [1, 2], [5, 1, 3], [4, 1, 3, 2], [2, 2, 2, 9]].map { ["x": Self.j($0), "m": Self.f(NetVolumeService.median($0))] as [String: Any] }
+        try write("portfolio.json", [
+            "inputs": inputs.mapValues { Self.j($0) },
+            "dividends": divs.map { ["t": Self.f($0.time.timeIntervalSince1970), "kind": $0.kind == .dividend ? "dividend" : "earnings", "value": Self.o($0.value)] as [String: Any] },
+            "cases": cases, "hourly": ["daily": Self.j(daily), "h1": Self.j(hourly)], "names": names, "problems": problemCases, "majors": majors,
+            "periods": [1_704_067_199.0, 1_704_067_200, 1_711_929_600, 1_719_791_999, 1_735_707_600].map { t in
+                ["t": Self.f(t), "p": Rebalance.allCases.map { PortfolioEngine.period(Date(timeIntervalSince1970: t), $0) }] as [String: Any] },
+            "net_volume": ["net": m(net), "gross": m(gross), "converted": m(converted), "venues": venues.mapValues { mm in mm.sorted { $0.key < $1.key }.map { [Self.f($0.key.timeIntervalSince1970), Self.f($0.value.dv), Self.f($0.value.range)] } },
+                           "filtered": venueSum(true), "unfiltered": venueSum(false), "medians": medians],
+        ])
+    }
 }
