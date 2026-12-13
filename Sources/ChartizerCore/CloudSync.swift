@@ -341,6 +341,7 @@ extension Store {
         if names.contains("watchlists.json"), let w = LocalWatchlists.load() {
             if watchlists != w.lists { watchlists = w.lists }
             if let id = selectedListID, !w.lists.contains(where: { $0.id == id }) { selectedListID = w.lists.first?.id }
+            syncPortfoliosList()
         }
         if names.contains("layouts.json") { loadLayouts() }
         if names.contains("strategies.json") { options.saved = StrategiesFile.load() }

@@ -410,6 +410,10 @@ struct WatchlistView: View {
                                                       bottom: 3, trailing: watchInset))
                             .contextMenu {
                                 Button("Compare with current chart") { store.addCompare(sym) }
+                                if store.currentList?.isPortfolios == true {
+                                    // The Portfolios list follows the saved portfolios: they're edited in their panel.
+                                    Button("Edit portfolio…") { store.selectedSymbol = sym; store.panelRequest = PanelRequest(name: "portfolio") }
+                                } else {
                                 let sections = store.currentList?.sections ?? []
                                 if !sections.isEmpty {
                                     Menu("Move to section") {
@@ -424,6 +428,7 @@ struct WatchlistView: View {
                                 Button("Add section above…") { sectionEdit = SectionEdit(old: nil, before: sym) }
                                 Divider()
                                 Button("Remove \(SymbolMap.display(sym))") { store.removeSymbol(sym) }
+                                }
                             }
                     }
                 }
@@ -444,11 +449,15 @@ struct WatchlistView: View {
             }
             .contextMenu {
                 // Right-click on empty space in the list (rows have their own menu).
+                if store.currentList?.isPortfolios == true {
+                    Button("New portfolio…") { store.panelRequest = PanelRequest(name: "portfolio") }
+                } else {
                 Button("Add symbol…") { store.searchForCompare = false; store.searchText = ""; store.showSearch = true }
                 Button("Add section…") { sectionEdit = SectionEdit(old: nil) }
                 Divider()
                 Button("New watchlist…") { listNameEdit = ListNameEdit(list: nil, name: "") }
                 if let l = store.currentList { Button("Rename list…") { listNameEdit = ListNameEdit(list: l.id, name: l.name) } }
+                }
             }
             .onDeleteCommand { if let s = store.selectedSymbol { store.removeSymbol(s) } }
         }

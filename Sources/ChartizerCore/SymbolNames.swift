@@ -170,6 +170,20 @@ final class SymbolNames: @unchecked Sendable {
         lock.lock(); names[symbol.uppercased()] = (n, exchange); lock.unlock()
     }
 
+    /// The currency a symbol trades in, as the quote said ("USD", "EUR", "GBp" for pence).
+    private var currencies: [String: String] = [:]
+    func noteCurrency(_ symbol: String, _ cur: String?) {
+        guard let c = cur?.trimmingCharacters(in: .whitespaces), !c.isEmpty else { return }
+        lock.lock(); currencies[symbol.uppercased()] = c; lock.unlock()
+    }
+    /// What a symbol is priced in: crypto from its quote currency (stablecoins count as USD), else what its quotes
+    /// said, nil when not known yet.
+    func currency(_ symbol: String) -> String? {
+        if let i = Instrument.parse(symbol), i.assetClass == .crypto { return ["USDT", "USDC", "USD", nil].contains(i.currency) ? "USD" : i.currency }
+        lock.lock(); defer { lock.unlock() }
+        return currencies[symbol.uppercased()]
+    }
+
     private func cached(_ s: String) -> (name: String, exchange: String?)? {
         lock.lock(); defer { lock.unlock() }; return names[s.uppercased()]
     }

@@ -149,6 +149,7 @@ final class Store {
             watchlists = local.lists
             if let id = local.selected, local.lists.contains(where: { $0.id == id }) { selectedListID = id }
         }
+        syncPortfoliosList()
         loadUIState()
         loadLayouts()
         loadGrid()
@@ -614,14 +615,14 @@ final class Store {
     func addSymbol(_ raw: String) {
         let s = raw.trimmingCharacters(in: .whitespaces).uppercased().replacingOccurrences(of: " ", with: "")
         guard !s.isEmpty, let i = watchlists.firstIndex(where: { $0.id == currentList?.id }),
-              !watchlists[i].symbols.contains(s) else { return }
+              !watchlists[i].symbols.contains(s), !watchlists[i].isPortfolios else { return }
         watchlists[i].symbols.append(s)
         selectedSymbol = s
         Task { await refreshQuotes() }
     }
 
     func removeSymbol(_ s: String) {
-        guard let i = watchlists.firstIndex(where: { $0.id == currentList?.id }) else { return }
+        guard let i = watchlists.firstIndex(where: { $0.id == currentList?.id }), !watchlists[i].isPortfolios else { return }
         watchlists[i].symbols.removeAll { $0 == s }
     }
 
@@ -831,7 +832,7 @@ final class Store {
     }
 
     func moveSymbols(from: IndexSet, to: Int) {
-        guard let i = watchlists.firstIndex(where: { $0.id == currentList?.id }) else { return }
+        guard let i = watchlists.firstIndex(where: { $0.id == currentList?.id }), !watchlists[i].isPortfolios else { return }
         watchlists[i].symbols.move(fromOffsets: from, toOffset: to)
     }
 
@@ -851,18 +852,18 @@ final class Store {
 
     func renameList(_ id: UUID, to name: String) {
         let n = name.trimmingCharacters(in: .whitespaces)
-        guard !n.isEmpty, let i = watchlists.firstIndex(where: { $0.id == id }) else { return }
+        guard !n.isEmpty, let i = watchlists.firstIndex(where: { $0.id == id }), !watchlists[i].isPortfolios else { return }
         watchlists[i].name = n
     }
 
     func deleteList(_ id: UUID) {
-        guard watchlists.count > 1 else { return }
+        guard watchlists.count > 1, id != Watchlist.portfoliosID else { return }
         watchlists.removeAll { $0.id == id }
         if currentList == nil || selectedListID == id { selectedListID = watchlists.first?.id }
     }
 
     func deleteCurrentList() {
-        guard watchlists.count > 1, let id = currentList?.id else { return }
+        guard watchlists.count > 1, let id = currentList?.id, id != Watchlist.portfoliosID else { return }
         watchlists.removeAll { $0.id == id }
         selectedListID = watchlists.first?.id
     }

@@ -178,6 +178,11 @@ struct Watchlist: Codable, Identifiable, Hashable {
     var id = UUID()
     var name: String
     var symbols: [String]
+
+    /// The "Portfolios" list: every saved portfolio, kept up to date by the app (one fixed id, so synced devices
+    /// share it). Read-only in the watchlist; portfolios are edited in the Portfolios panel.
+    static let portfoliosID = UUID(uuidString: "0F0F0F0F-0000-4000-8000-00000000F0F0")!
+    var isPortfolios: Bool { id == Self.portfoliosID }
 }
 
 struct MovingAverage: Codable, Identifiable, Hashable {

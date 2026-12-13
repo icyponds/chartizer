@@ -17,8 +17,12 @@ enum PortfolioCommands {
             "id": p.id.uuidString, "name": p.name, "symbol": p.symbol, "geometric_symbol": p.geoSymbol,
             "start": day.string(from: p.start), "start_value": p.startValue, "base_currency": p.base,
             "rebalance": p.rebalance.rawValue, "dividends": p.dividends,
-            "holdings": p.holdings.map { h in
-                ["symbol": h.symbol, "weight": h.weight, "side": h.short ? "short" : "long", "currency": h.currency ?? p.base] as [String: Any]
+            "holdings": p.holdings.enumerated().map { k, h in
+                var d: [String: Any] = ["symbol": h.symbol, "weight": h.weight, "side": h.short ? "short" : "long",
+                                        "currency": h.currency ?? SymbolNames.shared.currency(h.symbol) ?? "unknown until quoted",
+                                        "currency_source": h.currency == nil ? "quotes" : "set"]
+                if let r = PortfolioBook.shared.result(p.id), r.fxRates.indices.contains(k) { d["fx_rate_to_base"] = r.fxRates[k] }
+                return d
             },
             "long_percent": p.longWeight, "short_percent": p.shortWeight, "cash_percent": p.cashWeight,
         ]
@@ -95,7 +99,7 @@ enum PortfolioCommands {
             s.portfolios.map(info)
         })
         let fields: [CommandParam] = [
-            .opt("holdings", .array, "Holdings: [{symbol, weight (percent of the starting value), side: long|short, currency (if not the base)}]; a negative weight is a short", items: .object),
+            .opt("holdings", .array, "Holdings: [{symbol, weight (percent of the starting value), side: long|short, currency (only to override what its quotes say)}]; a negative weight is a short", items: .object),
             .opt("start", .string, "Bought on (YYYY-MM-DD)"), .opt("start_value", .number, "Starting value (default 10000)"),
             .opt("base_currency", .string, "Base currency (default USD)"),
             .opt("rebalance", .string, "Back to the target weights", choices: Rebalance.allCases.map(\.rawValue)),

@@ -58,8 +58,11 @@ extended-hours stock data, financials and futures curves, all from free data sou
   weights drift; optional monthly / quarterly / yearly rebalancing, dividends paid into cash, holdings in other
   currencies converted at each bar's FX rate, and markets with different calendars forward-filled. A short's proceeds
   are held as cash. `PFGEO:NAME` is the weighted geometric-mean index of the same holdings, to compare against. Candle
-  highs and lows are bounds (every holding at its extreme at once). The Portfolio button (briefcase) edits them and
-  shows how the weights drifted and each holding's P&L
+  highs and lows are bounds (every holding at its extreme at once). The Portfolio button (briefcase) lists the saved
+  portfolios with their return (double-click to chart one), edits them, and shows how the weights drifted and each
+  holding's P&L; Open Chart saves and charts. Each holding's currency comes from its quotes (pence and other minor
+  units included), with a per-holding override. Saved portfolios also appear in an automatic, read-only
+  **Portfolios** watchlist (right-click → Edit portfolio…)
 - Net Dollar Volume indicator: volume × typical price, so assets add up; for a portfolio, long minus short (or gross,
   or one line per holding). Crypto can be summed across every venue Chartizer reads (Coinbase, Kraken, Binance, OKX,
   Hyperliquid; perpetuals optional), with a wash-trading filter that drops a venue's bar when its volume per unit of

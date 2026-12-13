@@ -285,8 +285,18 @@ enum PortfolioEngine {
                     catch { throw DataError.badResponse("No data for \(h.symbol) in \(p.name): \(error)") }
                     if b.isEmpty { throw DataError.badResponse("No data for \(h.symbol) in \(p.name)") }
                     var f: [Bar]? = nil
-                    if let cur = h.currency?.uppercased(), !cur.isEmpty, cur != p.base.uppercased() {
-                        f = try? await leaf.bars(symbol: "FX:\(cur)\(p.base.uppercased())", interval: interval.isIntraday ? interval : .d1)
+                    // The holding's currency: as set, else what its quotes say it trades in.
+                    var raw = h.currency.flatMap { $0.isEmpty ? nil : $0 } ?? SymbolNames.shared.currency(h.symbol)
+                    if raw == nil { _ = try? await leaf.quotes(symbols: [h.symbol]); raw = SymbolNames.shared.currency(h.symbol) }
+                    if let raw {
+                        let (cur, scale) = Currencies.major(raw)
+                        if cur != p.base.uppercased() {
+                            f = try? await leaf.bars(symbol: "FX:\(cur)\(p.base.uppercased())", interval: interval.isIntraday ? interval : .d1)
+                            if scale != 1 { f = f?.map { Bar(time: $0.time, open: $0.open * scale, high: $0.high * scale, low: $0.low * scale, close: $0.close * scale, volume: $0.volume) } }
+                        } else if scale != 1 {
+                            // Pence (GBp) in a GBP portfolio: a constant rate of 0.01.
+                            f = b.map { Bar(time: $0.time, open: scale, high: scale, low: scale, close: scale, volume: 0) }
+                        }
                     }
                     let d = p.dividends ? await events(h.symbol) : []
                     return (k, b, f, d)
@@ -358,6 +368,40 @@ extension Store {
             }
             touched = true
         }
+        syncPortfoliosList()
         if touched || portfolios.count != old.count { Task { await reloadAll() } }
+    }
+
+    /// Keeps the "Portfolios" watchlist equal to the saved portfolios: there once one exists, gone when none is left.
+    func syncPortfoliosList() {
+        let syms = portfolios.map(\.symbol)
+        if let i = watchlists.firstIndex(where: \.isPortfolios) {
+            if syms.isEmpty {
+                if watchlists.count > 1 {
+                    watchlists.remove(at: i)
+                    if selectedListID == Watchlist.portfoliosID { selectedListID = watchlists.first?.id }
+                }
+            } else if watchlists[i].symbols != syms || watchlists[i].name != "Portfolios" {
+                watchlists[i].symbols = syms; watchlists[i].name = "Portfolios"
+            }
+        } else if !syms.isEmpty {
+            watchlists.append(Watchlist(id: Watchlist.portfoliosID, name: "Portfolios", symbols: syms))
+        }
+    }
+}
+
+/// Currencies a portfolio can be based in, and the minor units some exchanges quote in.
+enum Currencies {
+    static let common = ["USD", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD", "HKD", "SGD", "CNY", "SEK", "NOK", "DKK",
+                         "KRW", "INR", "TWD", "BRL", "MXN", "ZAR", "ILS", "PLN", "TRY"]
+    static func name(_ code: String) -> String { Locale.current.localizedString(forCurrencyCode: code) ?? code }
+    /// A quote currency as a major currency and the factor from the quoted unit: GBp (pence) → GBP × 0.01.
+    static func major(_ raw: String) -> (String, Double) {
+        switch raw {
+        case "GBp", "GBX": ("GBP", 0.01)
+        case "ZAc", "ZAX": ("ZAR", 0.01)
+        case "ILA": ("ILS", 0.01)
+        default: (raw.uppercased(), 1)
+        }
     }
 }

@@ -99,6 +99,7 @@ struct YahooProvider: DataProvider {
         // Extended hours (pre/post-market) on intraday charts unless the "ETH" toggle is off.
         let eth = interval.isIntraday && (LocalPrefs.shared.object(forKey: "chart.eth") as? Bool ?? true)
         let r = try await chart(symbol, range: range, interval: iv, prePost: eth)
+        SymbolNames.shared.noteCurrency(symbol, (r["meta"] as? [String: Any])?["currency"] as? String)
         let ts = r["timestamp"] as? [Any] ?? []
         guard let q = ((r["indicators"] as? [String: Any])?["quote"] as? [[String: Any]])?.first else { return [] }
         let o = q["open"] as? [Any] ?? [], h = q["high"] as? [Any] ?? [], l = q["low"] as? [Any] ?? []
@@ -144,6 +145,7 @@ struct YahooProvider: DataProvider {
                     let prev = num(meta["chartPreviousClose"]) ?? num(meta["previousClose"]) ?? price
                     SymbolNames.shared.note(s, name: (meta["longName"] as? String) ?? (meta["shortName"] as? String),
                                             exchange: meta["fullExchangeName"] as? String)
+                    SymbolNames.shared.noteCurrency(s, meta["currency"] as? String)
                     var q = Quote(price: price, previousClose: prev)
                     // Latest pre/post-market trade: the last 15m bar outside the regular session.
                     if ext, let ts = r["timestamp"] as? [Any], let lastT = ts.last.flatMap(num),

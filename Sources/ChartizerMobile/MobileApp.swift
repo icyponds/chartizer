@@ -105,12 +105,19 @@ struct WatchlistsTab: View {
                             .buttonStyle(.plain)
                             .listRowBackground(store.selectedSymbol == sym ? Color.accentColor.opacity(0.08) : nil)
                             .swipeActions {
-                                Button(role: .destructive) { store.removeSymbol(sym) } label: { Label("Remove", systemImage: "trash") }
+                                if store.currentList?.isPortfolios != true {
+                                    Button(role: .destructive) { store.removeSymbol(sym) } label: { Label("Remove", systemImage: "trash") }
+                                }
                             }
                             .contextMenu {
                                 Button { store.selectedSymbol = sym; openChart() } label: { Label("Open chart", systemImage: "chart.xyaxis.line") }
                                 Button { store.addCompare(sym) } label: { Label("Compare with current chart", systemImage: "plus.forwardslash.minus") }
-                                if let l = store.currentList, !l.sections.isEmpty {
+                                if store.currentList?.isPortfolios == true {
+                                    // The Portfolios list follows the saved portfolios: they're edited in their panel.
+                                    Button { store.selectedSymbol = sym; openChart(); store.panelRequest = PanelRequest(name: "portfolio") } label: {
+                                        Label("Edit portfolio…", systemImage: "briefcase")
+                                    }
+                                } else if let l = store.currentList, !l.sections.isEmpty {
                                     let here = l.section(of: sym)
                                     Menu {
                                         if here != nil { Button("No section (top)") { store.editCurrentList { $0.move(sym, toSection: nil) } } }
@@ -119,7 +126,9 @@ struct WatchlistsTab: View {
                                         }
                                     } label: { Label("Move to section", systemImage: "arrow.right.square") }
                                 }
-                                Button(role: .destructive) { store.removeSymbol(sym) } label: { Label("Remove", systemImage: "trash") }
+                                if store.currentList?.isPortfolios != true {
+                                    Button(role: .destructive) { store.removeSymbol(sym) } label: { Label("Remove", systemImage: "trash") }
+                                }
                             }
                     }
                 }
