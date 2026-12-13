@@ -38,9 +38,32 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
             }
             None => json!({}),
         }),
+        "events" => Ok(events(&chartizer_data::events(st(&v["symbol"]), st(&v["contact"])))),
+        "yahooEvents" => Ok(events(&chartizer_data::yahoo_events(st(&v["symbol"])))),
+        "splits" => Ok(json!({ "splits": chartizer_data::splits(st(&v["symbol"])).iter().map(|s| json!([hex(s.date), hex(s.factor), s.ratio])).collect::<Vec<_>>() })),
+        "yahooQuotes" => Ok(yahoo_quotes(&symbols(v))),
         "cnbcQuotes" => Ok(batch(chartizer_data::cnbc::quotes(&symbols(v)))),
         _ => return None,
     })
+}
+
+/// Yahoo quotes fetched side by side: `{"quotes": {symbol: {"price", "prev", "ext"?, "extLabel"?, "name"?, "exchange"?,
+/// "currency"?}}}` (numbers as bit patterns); symbols that fail are left out.
+fn yahoo_quotes(syms: &[String]) -> Value {
+    let handles: Vec<_> = syms.iter().cloned().map(|s| std::thread::spawn(move || (chartizer_data::yahoo_quote_meta(&s).ok(), s))).collect();
+    let mut out = Map::new();
+    for h in handles {
+        let Ok((Some((q, m)), s)) = h.join() else { continue };
+        out.insert(s, json!({ "price": hex(q.price), "prev": hex(q.previous_close), "ext": q.ext.map(hex), "extLabel": q.ext_label,
+                              "name": m.name, "exchange": m.exchange, "currency": m.currency }));
+    }
+    json!({ "quotes": out })
+}
+
+/// `{"events": [[kind, time, value, estimate]]}` (numbers as bit patterns, null when missing).
+fn events(e: &[chartizer_core::events::ChartEvent]) -> Value {
+    let kind = |k| if k == chartizer_core::events::EventKind::Dividend { "dividend" } else { "earnings" };
+    json!({ "events": e.iter().map(|e| json!([kind(e.kind), hex(e.time), e.value.map(hex), e.estimate.map(hex)])).collect::<Vec<_>>() })
 }
 
 /// A Hyperliquid market as Swift's CryptoPair sends it: `{"coin", "base", "quote", "perp"}`.

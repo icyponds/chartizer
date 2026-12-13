@@ -73,15 +73,15 @@ fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).user_agent("Mozilla/5.0").build()
 }
 
+/// A GET read as JSON, through `net::send` (the app's URLSession on the Mac and iPhone). A non-200 answer is Yahoo's
+/// own error text when it gives one, else "HTTP <code> from <host>".
 fn get_json(url: &str) -> Result<Value, DataError> {
-    let r = agent().get(url).call().map_err(|e| match e {
-        ureq::Error::Status(code, resp) => {
-            let body = resp.into_string().unwrap_or_default();
-            DataError::BadResponse(yahoo_error(&body).unwrap_or_else(|| format!("HTTP {code}")))
-        }
-        e => DataError::Network(e.to_string()),
-    })?;
-    r.into_json::<Value>().map_err(|e| DataError::BadResponse(e.to_string()))
+    let (code, body) = net::send(&net::Request { method: "GET", url, headers: &[("User-Agent", "Mozilla/5.0 (Macintosh)")], body: None, timeout: 20 })?;
+    if code != 200 {
+        let text = String::from_utf8_lossy(&body);
+        return Err(DataError::BadResponse(yahoo_error(&text).unwrap_or_else(|| format!("HTTP {code} from {}", host(url)))));
+    }
+    serde_json::from_slice::<Value>(&body).map_err(|_| DataError::BadResponse("Unexpected response".into()))
 }
 
 fn yahoo_error(body: &str) -> Option<String> {
@@ -338,7 +338,9 @@ fn formula_bars(e: &chartizer_core::expr::Expr, interval: Interval, extended: bo
     Ok(chartizer_core::expr::combine(e, &series, &ts))
 }
 
-fn yahoo_bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
+/// A symbol's Yahoo bars for a timeframe as Yahoo sent them (daily FX closes repaired), with the currency; not yet
+/// resampled or cleaned (the Mac and iPhone apps do that themselves).
+pub fn yahoo_raw(symbol: &str, interval: Interval, extended: bool) -> Result<(Vec<Bar>, Option<String>), DataError> {
     let (range, iv) = yahoo_request(interval);
     let r = chart(symbol, range, iv, interval.is_intraday() && extended)?;
     note_currency(symbol, &r["meta"]);
@@ -346,18 +348,59 @@ fn yahoo_bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Ba
     if iv == "1d" && symbols::yahoo(symbol, now()).ends_with("=X") {
         out = fix_fx_daily_closes(&out, num(&r["meta"]["regularMarketPrice"]));
     }
+    Ok((out, r["meta"]["currency"].as_str().map(String::from)))
+}
+
+fn yahoo_bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
+    let (out, _) = yahoo_raw(symbol, interval, extended)?;
     // As in the Mac app: resampled, then cleaned (spike repair; intraday zero-volume prints pulled into line).
     let out = resample(&out, interval, chrono_tz::America::New_York);
     Ok(clean(&out, true, interval.is_intraday()))
 }
 
+/// What a Yahoo quote answer says besides the price: the name, the exchange and the currency (for the watchlist
+/// subtitles and the legend).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QuoteMeta {
+    pub name: Option<String>,
+    pub exchange: Option<String>,
+    pub currency: Option<String>,
+}
+
+/// A Yahoo chart result (`chart.result[0]`) to a quote: the regular price and the previous close, and with `ext`
+/// (a US stock or ETF, asked for 15-minute bars with pre/post-market) the latest pre- or post-market trade.
+pub fn parse_yahoo_quote(r: &Value, ext: bool) -> Option<(Quote, QuoteMeta)> {
+    let meta = r.get("meta")?.as_object()?;
+    let n = |k: &str| meta.get(k).and_then(net::swift_num);
+    let s = |k: &str| meta.get(k).and_then(Value::as_str).map(String::from);
+    let price = n("regularMarketPrice")?;
+    let prev = n("chartPreviousClose").or_else(|| n("previousClose")).unwrap_or(price);
+    let mut q = Quote { price, previous_close: prev, ..Default::default() };
+    if ext {
+        let last_t = r["timestamp"].as_array().and_then(|a| a.last()).and_then(net::swift_num);
+        let closes = r["indicators"]["quote"].as_array().and_then(|a| net::objects(&Value::Array(a.clone())).and_then(|o| o.first().and_then(|q| q.get("close").cloned())));
+        let last_c = closes.as_ref().and_then(Value::as_array).and_then(|c| c.iter().rev().find_map(net::swift_num));
+        if let (Some(t), Some(c)) = (last_t, last_c) {
+            match symbols::UsSession::of(t) {
+                symbols::UsSession::Pre => (q.ext, q.ext_label) = (Some(c), Some("pre")),
+                symbols::UsSession::Post => (q.ext, q.ext_label) = (Some(c), Some("post")),
+                _ => {}
+            }
+        }
+    }
+    Some((q, QuoteMeta { name: s("longName").or_else(|| s("shortName")), exchange: s("fullExchangeName"), currency: s("currency") }))
+}
+
+/// A symbol's Yahoo quote (with its pre/post-market trade for US stocks and ETFs) and what the answer says about it.
+pub fn yahoo_quote_meta(symbol: &str) -> Result<(Quote, QuoteMeta), DataError> {
+    let ext = symbols::has_extended_session(symbol, now());
+    let r = if ext { chart(symbol, "1d", "15m", true)? } else { chart(symbol, "1d", "1d", false)? };
+    note_currency(symbol, &r["meta"]);
+    parse_yahoo_quote(&r, ext).ok_or_else(|| DataError::BadResponse(format!("No price for {symbol}")))
+}
+
 fn yahoo_quote(symbol: &str) -> Result<Quote, DataError> {
-    let r = chart(symbol, "1d", "1d", false)?;
-    let m = &r["meta"];
-    note_currency(symbol, m);
-    let price = num(&m["regularMarketPrice"]).ok_or_else(|| DataError::BadResponse(format!("No price for {symbol}")))?;
-    let prev = num(&m["chartPreviousClose"]).or_else(|| num(&m["previousClose"])).unwrap_or(price);
-    Ok(Quote { price, previous_close: prev, ..Default::default() })
+    yahoo_quote_meta(symbol).map(|(q, _)| q)
 }
 
 /// Quotes for many symbols, fetched in parallel; symbols that fail are left out. A portfolio ("PF:NAME") is valued
@@ -574,8 +617,17 @@ pub fn search(q: &str, watchlist: &[String], online: bool) -> Vec<chartizer_core
 /// Dividends from Yahoo and earnings report dates from SEC EDGAR (8-K item 2.02), oldest first. Only for symbols Yahoo
 /// charts (not crypto, formulas or portfolios). `contact`: the email the person gave for SEC, which serves only
 /// clients that identify themselves; sent to SEC only.
+/// The D / E markers under a chart: Yahoo's dividends (and earnings, where it has them) and SEC 8-K item 2.02
+/// filings (earnings releases), oldest first. Only for symbols Yahoo serves (RoutedProvider.events): not formulas,
+/// portfolios, crypto, market caps or the CNBC / FRED / DVOL series. `contact`: the email SEC asks clients to send.
 pub fn events(symbol: &str, contact: &str) -> Vec<chartizer_core::events::ChartEvent> {
-    if chartizer_core::expr::Expr::parse(symbol).is_some() || symbols::crypto_product(symbol).is_some() || chartizer_core::portfolio::Portfolio::is_portfolio(symbol) {
+    let other_source = symbols::cap_series(symbol).is_some()
+        || symbols::crypto_product(symbol).is_some()
+        || symbols::cnbc_symbol(symbol).is_some()
+        || symbols::fred_series(symbol).is_some()
+        || symbols::dvol_currency(symbol).is_some()
+        || symbols::unsupported(symbol);
+    if other_source || chartizer_core::expr::Expr::parse(symbol).is_some() || chartizer_core::portfolio::Portfolio::is_portfolio(symbol) {
         return vec![];
     }
     let (sym, c) = (symbol.to_string(), contact.to_string());
@@ -586,28 +638,39 @@ pub fn events(symbol: &str, contact: &str) -> Vec<chartizer_core::events::ChartE
     out
 }
 
-fn yahoo_events(symbol: &str) -> Vec<chartizer_core::events::ChartEvent> {
+/// A Yahoo chart result's (`chart.result[0]`, asked with `events=div`) dividends and earnings, oldest first.
+pub fn parse_yahoo_events(r: &Value) -> Vec<chartizer_core::events::ChartEvent> {
     use chartizer_core::events::{ChartEvent, EventKind};
-    // Weekly bars: with 3-month bars Yahoo keeps only one dividend per bar.
-    let Ok(r) = chart_with(symbol, "max", "1wk", false, "&events=div") else { return vec![] };
     let mut out = vec![];
     if let Some(d) = r["events"]["dividends"].as_object() {
         for v in d.values() {
-            if let Some(t) = num(&v["date"]) {
-                out.push(ChartEvent { time: t, kind: EventKind::Dividend, value: num(&v["amount"]), estimate: None });
+            if let Some(t) = net::swift_num(&v["date"]) {
+                out.push(ChartEvent { time: t, kind: EventKind::Dividend, value: net::swift_num(&v["amount"]), estimate: None });
             }
         }
     }
     if let Some(d) = r["events"]["earnings"].as_object() {
         for v in d.values() {
-            if let Some(t) = num(&v["date"]) {
-                let value = num(&v["epsActual"]).or_else(|| num(&v["actual"]));
-                let estimate = num(&v["epsEstimate"]).or_else(|| num(&v["estimate"]));
+            if let Some(t) = net::swift_num(&v["date"]) {
+                let value = net::swift_num(&v["epsActual"]).or_else(|| net::swift_num(&v["actual"]));
+                let estimate = net::swift_num(&v["epsEstimate"]).or_else(|| net::swift_num(&v["estimate"]));
                 out.push(ChartEvent { time: t, kind: EventKind::Earnings, value, estimate });
             }
         }
     }
+    out.sort_by(|a, b| a.time.total_cmp(&b.time));
     out
+}
+
+/// Yahoo's dividends and earnings for a symbol (no SEC), oldest first.
+pub fn yahoo_events(symbol: &str) -> Vec<chartizer_core::events::ChartEvent> {
+    // Weekly bars: with 3-month bars Yahoo keeps only one dividend per bar.
+    chart_with(symbol, "max", "1wk", false, "&events=div").map(|r| parse_yahoo_events(&r)).unwrap_or_default()
+}
+
+/// Share splits, oldest first (the Financials window and describe_symbol): the dividends call's splits.
+pub fn splits(symbol: &str) -> Vec<chartizer_core::financials::Split> {
+    dividends(symbol).1
 }
 
 /// Dividends (amount > 0) and splits for the Financials window's Dividends tab, oldest first: one weekly Yahoo chart
@@ -639,51 +702,64 @@ pub fn dividends(symbol: &str) -> (Vec<chartizer_core::events::ChartEvent>, Vec<
 
 fn sec_get(url: &str, contact: &str) -> Option<Value> {
     let ua = if contact.trim().is_empty() { "Chartizer personal charting app".to_string() } else { format!("Chartizer {}", contact.trim()) };
-    let a = ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).user_agent(&ua).build();
-    a.get(url).set("Accept", "application/json").call().ok()?.into_json().ok()
+    net::json(&net::get(url, &[("User-Agent", &ua), ("Accept", "application/json")], 20).ok()?)
 }
 
-/// SEC Central Index Keys by ticker (company_tickers.json, loaded once).
+/// SEC's company_tickers.json: upper-cased ticker → Central Index Key.
+pub fn parse_sec_tickers(v: &Value) -> HashMap<String, u64> {
+    v.as_object()
+        .into_iter()
+        .flat_map(|o| o.values())
+        .filter_map(|e| Some((e.get("ticker")?.as_str()?.to_uppercase(), net::swift_num(e.get("cik_str")?)? as u64)))
+        .collect()
+}
+
+/// A company's submissions file to its earnings releases (8-K filings with item 2.02), at midnight New York on the
+/// filing day, oldest first. Nothing when the recent filings' columns aren't all text.
+pub fn parse_sec_earnings(v: &Value) -> Vec<chartizer_core::events::ChartEvent> {
+    use chartizer_core::events::{ChartEvent, EventKind};
+    let r = &v["filings"]["recent"];
+    let col = |k: &str| -> Option<Vec<&str>> { r[k].as_array()?.iter().map(Value::as_str).collect() };
+    let (Some(forms), Some(items), Some(dates)) = (col("form"), col("items"), col("filingDate")) else { return vec![] };
+    let mut out: Vec<ChartEvent> = (0..forms.len().min(items.len()).min(dates.len()))
+        .filter(|&i| forms[i] == "8-K" && items[i].contains("2.02"))
+        .filter_map(|i| net::ny_day(dates[i]))
+        .map(|t| ChartEvent { time: t, kind: EventKind::Earnings, value: None, estimate: None })
+        .collect();
+    out.sort_by(|a, b| a.time.total_cmp(&b.time));
+    out
+}
+
+/// SEC Central Index Keys by ticker (company_tickers.json, loaded once; asked again after a failure).
 fn sec_cik(ticker: &str, contact: &str) -> Option<u64> {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
     static CIK: OnceLock<Mutex<Option<HashMap<String, u64>>>> = OnceLock::new();
     let m = CIK.get_or_init(|| Mutex::new(None));
     let mut g = m.lock().ok()?;
     if g.is_none() {
-        let v = sec_get("https://www.sec.gov/files/company_tickers.json", contact)?;
-        let map = v
-            .as_object()?
-            .values()
-            .filter_map(|e| Some((e["ticker"].as_str()?.to_uppercase(), num(&e["cik_str"])? as u64)))
-            .collect();
-        *g = Some(map);
+        *g = Some(parse_sec_tickers(&sec_get("https://www.sec.gov/files/company_tickers.json", contact)?));
     }
     let map = g.as_ref()?;
     map.get(ticker).or_else(|| map.get(&ticker.replace('-', "."))).copied()
 }
 
+/// A symbol's earnings releases from SEC, kept for the session once read.
 fn sec_earnings(symbol: &str, contact: &str) -> Vec<chartizer_core::events::ChartEvent> {
-    use chartizer_core::events::{ChartEvent, EventKind};
-    use chrono::TimeZone;
-    let ticker = symbols::yahoo(symbol, now());
+    use chartizer_core::events::ChartEvent;
+    static CACHE: OnceLock<Mutex<HashMap<String, Vec<ChartEvent>>>> = OnceLock::new();
+    let ticker = symbols::yahoo(symbol, now()).to_uppercase();
+    // Indices, FX and foreign listings have no SEC filings (BRK.B and the like do).
     if ticker.contains('=') || ticker.contains('^') || ticker.contains('.') && !ticker.ends_with(".B") && !ticker.ends_with(".A") {
         return vec![];
     }
-    let Some(id) = sec_cik(&ticker.to_uppercase(), contact) else { return vec![] };
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(c) = cache.lock().ok().and_then(|g| g.get(&ticker).cloned()) {
+        return c;
+    }
+    let Some(id) = sec_cik(&ticker, contact) else { return vec![] };
     let Some(v) = sec_get(&format!("https://data.sec.gov/submissions/CIK{id:010}.json"), contact) else { return vec![] };
-    let r = &v["filings"]["recent"];
-    let (Some(forms), Some(items), Some(dates)) = (r["form"].as_array(), r["items"].as_array(), r["filingDate"].as_array()) else { return vec![] };
-    let ny = chrono_tz::America::New_York;
-    let mut out = vec![];
-    for i in 0..forms.len().min(items.len()).min(dates.len()) {
-        if forms[i].as_str() != Some("8-K") || !items[i].as_str().unwrap_or("").contains("2.02") {
-            continue;
-        }
-        let Some(d) = dates[i].as_str().and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()) else { continue };
-        if let Some(t) = ny.from_local_datetime(&d.and_hms_opt(0, 0, 0).unwrap()).earliest() {
-            out.push(ChartEvent { time: t.timestamp() as f64, kind: EventKind::Earnings, value: None, estimate: None });
-        }
+    let out = parse_sec_earnings(&v);
+    if let Ok(mut g) = cache.lock() {
+        g.insert(ticker, out.clone());
     }
     out
 }
