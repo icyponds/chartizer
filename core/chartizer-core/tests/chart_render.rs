@@ -96,3 +96,20 @@ fn watchlist_file_round_trip() {
     assert_eq!(&id[14..15], "4");
     assert_eq!(defaults(id).first().unwrap().symbols.len(), 23);
 }
+
+#[test]
+fn session_and_ops_json() {
+    use chartizer_core::session::*;
+    let mut s = Session::new(false);
+    s.set_bars(demo_bars(400, 7, chartizer_core::Interval::D1));
+    s.set_studies("BB, rsi,MACD,nope");
+    assert_eq!(s.studies.len(), 3);
+    assert_eq!((s.chart.overlays.len(), s.chart.panes.len(), s.chart.averages.len()), (1, 2, 8));
+    s.toggle_study(StudyKind::Rsi, false);
+    assert_eq!(s.chart.panes.len(), 1);
+    assert!(s.legend().starts_with("SPY  ·  W    O "));
+    let ops = s.render(900.0, 600.0);
+    let v: serde_json::Value = serde_json::from_str(&ops_json(&ops)).unwrap();
+    assert_eq!(v.as_array().unwrap().len(), ops.len());
+    assert!(v.as_array().unwrap().iter().any(|o| o["k"] == "t"));
+}

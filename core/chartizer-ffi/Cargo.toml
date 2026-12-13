@@ -1,0 +1,15 @@
+[package]
+name = "chartizer-ffi"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "C ABI over the Chartizer core and data feeds, for the Windows (C#) and Android (Kotlin) shells."
+
+[lib]
+name = "chartizer"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+chartizer-core = { path = "../chartizer-core" }
+chartizer-data = { path = "../chartizer-data" }
+serde_json = "1"

@@ -15,6 +15,7 @@ pub mod net_volume;
 pub mod options;
 pub mod portfolio;
 pub mod presets;
+pub mod session;
 pub mod symbols;
 pub mod sync;
 pub mod ta;

@@ -1,0 +1,248 @@
+//! C ABI for the shells that aren't written in Rust (Windows: C#, Android: Kotlin). A chart is an opaque handle;
+//! strings cross as UTF-8, and every string returned must be released with `cz_free`. Data calls block: call them
+//! off the UI thread. Handles aren't thread-safe; the shells serialize access to each one.
+//!
+//! JSON shapes: the draw list is `session::ops_json`; quotes are `{"SPY":[price, previousClose], …}`.
+
+use chartizer_core::indicators::StudyKind;
+use chartizer_core::session::{self, Session};
+use chartizer_core::theme::ChartType;
+use chartizer_core::watchlist::{self, WatchlistFile};
+use chartizer_core::Interval;
+use std::ffi::{c_char, CStr, CString};
+
+fn s(p: *const c_char) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+}
+
+fn out(v: String) -> *mut c_char {
+    CString::new(v.replace('\0', "")).map(CString::into_raw).unwrap_or(std::ptr::null_mut())
+}
+
+fn with<R>(h: *mut Session, f: impl FnOnce(&mut Session) -> R) -> Option<R> {
+    if h.is_null() {
+        return None;
+    }
+    Some(f(unsafe { &mut *h }))
+}
+
+#[no_mangle]
+pub extern "C" fn cz_free(p: *mut c_char) {
+    if !p.is_null() {
+        drop(unsafe { CString::from_raw(p) });
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn cz_version() -> *mut c_char {
+    out(env!("CARGO_PKG_VERSION").into())
+}
+
+#[no_mangle]
+pub extern "C" fn cz_chart_new(dark: bool) -> *mut Session {
+    Box::into_raw(Box::new(Session::new(dark)))
+}
+
+#[no_mangle]
+pub extern "C" fn cz_chart_free(h: *mut Session) {
+    if !h.is_null() {
+        drop(unsafe { Box::from_raw(h) });
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn cz_chart_set_dark(h: *mut Session, dark: bool) {
+    with(h, |c| c.set_dark(dark));
+}
+
+#[no_mangle]
+pub extern "C" fn cz_chart_symbol(h: *mut Session) -> *mut c_char {
+    out(with(h, |c| c.symbol.clone()).unwrap_or_default())
+}
+
+#[no_mangle]
+pub extern "C" fn cz_chart_interval(h: *mut Session) -> *mut c_char {
+    out(with(h, |c| c.interval.name().to_string()).unwrap_or_default())
+}
+
+/// Fetches and shows `symbol` at `interval` ("D", "1h", …; empty keeps the current one). Blocks. Returns null on
+/// success, else an error message (to free). `demo`: generated bars instead of the network.
+#[no_mangle]
+pub extern "C" fn cz_chart_load(h: *mut Session, symbol: *const c_char, interval: *const c_char, demo: bool) -> *mut c_char {
+    let (sym, iv) = (s(symbol).trim().to_uppercase(), s(interval));
+    let r = with(h, |c| {
+        if !sym.is_empty() {
+            c.symbol = sym.clone();
+        }
+        if let Some(i) = Interval::from_name(&iv) {
+            c.interval = i;
+        }
+        let bars = if demo {
+            Ok(session::demo_bars(600, 42, c.interval))
+        } else {
+            chartizer_data::bars(&c.symbol, c.interval, session::defaults::EXTENDED_HOURS)
+        };
+        match bars {
+            Ok(b) if !b.is_empty() => {
+                c.set_bars(b);
+                None
+            }
+            Ok(_) => Some(format!("No data for {}", chartizer_core::symbols::display(&c.symbol))),
+            Err(e) => Some(format!("{}: {e}", chartizer_core::symbols::display(&c.symbol))),
+        }
+    });
+    match r.flatten() {
+        None => std::ptr::null_mut(),
+        Some(e) => out(e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn cz_chart_set_type(h: *mut Session, index: u32) {
+    with(h, |c| {
+        if let Some(t) = ChartType::ALL.get(index as usize) {
+            c.set_type(*t)
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn cz_chart_set_studies(h: *mut Session, shorts: *const c_char) {
+    let v = s(shorts);
+    with(h, |c| c.set_studies(&v));
+}
+
+#[no_mangle]
+pub extern "C" fn cz_chart_toggle_study(h: *mut Session, short: *const c_char, on: bool) {
+    let v = s(short);
+    with(h, |c| {
+        if let Some(k) = StudyKind::ALL.iter().find(|k| k.short() == v) {
+            c.toggle_study(*k, on)
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn cz_chart_set_scale(h: *mut Session, log: bool, percent: bool) {
+    with(h, |c| {
+        c.chart.options.log = log;
+        c.chart.options.percent = percent;
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn cz_chart_pan(h: *mut Session, dx: f64) {
+    with(h, |c| {
+        let pw = c.size.0 - chartizer_core::chart::AXIS_WIDTH;
+        c.chart.pan(dx, pw)
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn cz_chart_zoom(h: *mut Session, factor: f64) {
+    with(h, |c| {
+        let pw = c.size.0 - chartizer_core::chart::AXIS_WIDTH;
+        c.chart.zoom(factor, pw)
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn cz_chart_reset_view(h: *mut Session) {
+    with(h, |c| c.reset_view());
+}
+
+/// The crosshair at (x, y); negative x hides it.
+#[no_mangle]
+pub extern "C" fn cz_chart_hover(h: *mut Session, x: f64, y: f64) {
+    with(h, |c| c.chart.hover = if x < 0.0 { None } else { Some((x, y)) });
+}
+
+#[no_mangle]
+pub extern "C" fn cz_chart_legend(h: *mut Session) -> *mut c_char {
+    out(with(h, |c| c.legend()).unwrap_or_default())
+}
+
+/// The draw list for a `width` × `height` chart (points), as JSON.
+#[no_mangle]
+pub extern "C" fn cz_chart_render(h: *mut Session, width: f64, height: f64) -> *mut c_char {
+    out(with(h, |c| session::ops_json(&c.render(width, height))).unwrap_or_else(|| "[]".into()))
+}
+
+/// Picker contents as JSON: `{"intervals":[…],"types":[…],"studies":[[short,name],…]}`.
+#[no_mangle]
+pub extern "C" fn cz_catalog() -> *mut c_char {
+    let v = serde_json::json!({
+        "intervals": session::PICKER_INTERVALS.iter().map(|i| i.name()).collect::<Vec<_>>(),
+        "types": ChartType::ALL.iter().map(|t| t.name()).collect::<Vec<_>>(),
+        "studies": session::pickable_studies().map(|k| [k.short(), k.name()]).collect::<Vec<_>>(),
+    });
+    out(v.to_string())
+}
+
+/// Quotes for comma-separated symbols, fetched in parallel. Blocks.
+#[no_mangle]
+pub extern "C" fn cz_quotes(symbols: *const c_char) -> *mut c_char {
+    let syms: Vec<String> = s(symbols).split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+    let mut m = serde_json::Map::new();
+    for (k, q) in chartizer_data::quotes(&syms) {
+        m.insert(k, serde_json::json!([q.price, q.previous_close]));
+    }
+    out(serde_json::Value::Object(m).to_string())
+}
+
+/// The display name of a symbol ("COINBASE:BTCUSD" → "BTCUSD").
+#[no_mangle]
+pub extern "C" fn cz_display(symbol: *const c_char) -> *mut c_char {
+    out(chartizer_core::symbols::display(&s(symbol)))
+}
+
+/// A price formatted as the apps show it.
+#[no_mangle]
+pub extern "C" fn cz_format_price(v: f64) -> *mut c_char {
+    out(chartizer_core::format::fmt(v))
+}
+
+/// watchlists.json as stored (`json`, may be empty or invalid), or the first-run lists. `seed`: 16 random bytes
+/// for a new list's id, as 32 hex digits.
+#[no_mangle]
+pub extern "C" fn cz_watchlists(json: *const c_char, seed: *const c_char) -> *mut c_char {
+    if let Some(f) = WatchlistFile::parse(&s(json)) {
+        return out(f.to_json());
+    }
+    let hex = s(seed);
+    let mut b = [0u8; 16];
+    for (i, x) in b.iter_mut().enumerate() {
+        *x = hex.get(i * 2..i * 2 + 2).and_then(|h| u8::from_str_radix(h, 16).ok()).unwrap_or((i * 37) as u8);
+    }
+    let id = watchlist::uuid_from(b);
+    out(WatchlistFile { version: 1, watchlists: watchlist::defaults(id.clone()), selected_list_id: Some(id) }.to_json())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip() {
+        let h = cz_chart_new(false);
+        let iv = CString::new("D").unwrap();
+        let sym = CString::new("spy").unwrap();
+        assert!(cz_chart_load(h, sym.as_ptr(), iv.as_ptr(), true).is_null());
+        let st = CString::new("BB,RSI").unwrap();
+        cz_chart_set_studies(h, st.as_ptr());
+        let r = cz_chart_render(h, 800.0, 500.0);
+        let json = unsafe { CStr::from_ptr(r) }.to_str().unwrap().to_string();
+        cz_free(r);
+        assert!(json.starts_with("[{\"k\":\"f\""));
+        let l = cz_chart_legend(h);
+        assert!(unsafe { CStr::from_ptr(l) }.to_str().unwrap().starts_with("SPY  ·  D"));
+        cz_free(l);
+        let w = cz_watchlists(std::ptr::null(), std::ptr::null());
+        assert!(unsafe { CStr::from_ptr(w) }.to_str().unwrap().contains("###INDICES"));
+        cz_free(w);
+        cz_chart_free(h);
+    }
+}

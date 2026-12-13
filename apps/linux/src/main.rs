@@ -8,13 +8,13 @@
 mod paint;
 
 use adw::prelude::*;
-use chartizer_core::chart::{moving_average, Chart, Pane, SeriesLine, AXIS_WIDTH};
-use chartizer_core::format::{fmt, fmt_change};
-use chartizer_core::indicators::{MaKind, PriceSource, Study, StudyKind};
+use chartizer_core::chart::AXIS_WIDTH;
+use chartizer_core::format::fmt;
+use chartizer_core::session::{self, demo_bars, Session, PICKER_INTERVALS as INTERVALS};
 use chartizer_core::symbols::display;
-use chartizer_core::theme::{self, ChartType};
+use chartizer_core::theme::ChartType;
 use chartizer_core::watchlist::{self, WatchlistFile};
-use chartizer_core::{Bar, Interval};
+use chartizer_core::Interval;
 use chartizer_data::Quote;
 use gtk::{gdk, gio, glib};
 use std::cell::RefCell;
@@ -24,42 +24,10 @@ use std::rc::Rc;
 
 const APP_ID: &str = "io.github.chartizer.Chartizer";
 
-/// Shipped moving averages (Defaults.swift): EMA 20/50/100/200, SMA 20/50/100/200.
-const AVERAGES: [(MaKind, usize, &str); 8] = [
-    (MaKind::Ema, 20, "#7FE85A"),
-    (MaKind::Ema, 50, "#EE8E3C"),
-    (MaKind::Ema, 100, "#80EFF2"),
-    (MaKind::Ema, 200, "#8E8E8E"),
-    (MaKind::Sma, 20, "#3A8A26"),
-    (MaKind::Sma, 50, "#DD3333"),
-    (MaKind::Sma, 100, "#14147F"),
-    (MaKind::Sma, 200, "#111111"),
-];
-
-/// Timeframes in the picker.
-const INTERVALS: [Interval; 12] = [
-    Interval::M1,
-    Interval::M5,
-    Interval::M15,
-    Interval::M30,
-    Interval::H1,
-    Interval::H4,
-    Interval::D1,
-    Interval::W1,
-    Interval::Mo1,
-    Interval::Mo3,
-    Interval::Mo6,
-    Interval::Mo12,
-];
-
 struct State {
-    chart: Chart,
-    symbol: String,
-    interval: Interval,
-    studies: Vec<Study>,
+    s: Session,
     lists: WatchlistFile,
     quotes: HashMap<String, Quote>,
-    size: (f64, f64),
     loading: u64,
     drag_last: f64,
 }
@@ -99,81 +67,8 @@ fn save_lists(f: &WatchlistFile) {
     let _ = std::fs::write(d.join("watchlists.json"), f.to_json());
 }
 
-fn demo_bars(n: usize, seed: u64, interval: Interval) -> Vec<Bar> {
-    let mut s = seed;
-    let mut r = move || {
-        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (s >> 11) as f64 / (1u64 << 53) as f64
-    };
-    let step = interval.minutes().map(|m| m as f64 * 60.0).unwrap_or(86_400.0);
-    let t0 = 1_760_000_000.0 - n as f64 * step;
-    let mut c = 100.0;
-    (0..n)
-        .map(|i| {
-            let o = c * (1.0 + (r() - 0.5) * 0.004);
-            c = f64::max(1.0, o * (1.0 + (r() - 0.48) * 0.03));
-            let h = o.max(c) * (1.0 + r() * 0.01);
-            let l = o.min(c) * (1.0 - r() * 0.01);
-            Bar { time: t0 + i as f64 * step, open: o, high: h, low: l, close: c, volume: (1e6 * (0.5 + r())).round() }
-        })
-        .collect()
-}
-
-/// Moving averages and indicators on the current bars.
-fn recompute(st: &mut State) {
-    let bars = st.chart.bars.clone();
-    let intraday = st.interval.is_intraday();
-    st.chart.averages = AVERAGES
-        .iter()
-        .map(|(k, n, c)| SeriesLine {
-            name: format!("{} {n}", k.name()),
-            values: moving_average(&bars, *k, *n, PriceSource::Close, 0),
-            color: c.to_string(),
-            width: 1.2,
-            dashed: false,
-        })
-        .collect();
-    st.chart.overlays.clear();
-    let old: Vec<f64> = st.chart.panes.iter().map(|p| p.height).collect();
-    st.chart.panes.clear();
-    for s in &st.studies {
-        let out = s.compute(&bars, intraday);
-        if s.kind.overlay() {
-            st.chart.overlays.push(out);
-        } else {
-            let k = st.chart.panes.len();
-            let h = old.get(k).copied().unwrap_or_else(|| Chart::default_pane_height(st.size.1.max(400.0), st.studies.len()));
-            st.chart.panes.push(Pane { out, color: s.color.clone(), height: h, scale: 1.0, precision: None, level_fill: None });
-        }
-    }
-}
-
-fn legend_text(st: &State) -> String {
-    let b = &st.chart.bars;
-    if b.is_empty() {
-        return format!("{}  ·  {}", display(&st.symbol), st.interval.name());
-    }
-    let i = st.chart.bar_at(st.chart.hover.map(|h| h.0), st.size.0, st.size.1).unwrap_or(b.len() - 1);
-    let x = b[i];
-    let prev = if i > 0 { b[i - 1].close } else { x.open };
-    let ch = x.close - prev;
-    let pc = if prev != 0.0 { ch / prev * 100.0 } else { 0.0 };
-    format!(
-        "{}  ·  {}    O {}  H {}  L {}  C {}   {} ({:+.2}%)",
-        display(&st.symbol),
-        st.interval.name(),
-        fmt(x.open),
-        fmt(x.high),
-        fmt(x.low),
-        fmt(x.close),
-        fmt_change(ch, x.close),
-        pc
-    )
-}
-
 fn apply_theme(st: &mut State) {
-    let dark = adw::StyleManager::default().is_dark();
-    st.chart.theme = theme::named(if dark { "paper-dark" } else { "paper" }).clone();
+    st.s.set_dark(adw::StyleManager::default().is_dark());
 }
 
 struct Ui {
@@ -188,7 +83,7 @@ fn load(state: &Shared, ui: &Rc<Ui>) {
     let (symbol, interval, token) = {
         let mut st = state.borrow_mut();
         st.loading += 1;
-        (st.symbol.clone(), st.interval, st.loading)
+        (st.s.symbol.clone(), st.s.interval, st.loading)
     };
     ui.legend.set_text(&format!("{}  ·  {}   loading…", display(&symbol), interval.name()));
     let (state, ui) = (state.clone(), ui.clone());
@@ -202,26 +97,19 @@ fn load(state: &Shared, ui: &Rc<Ui>) {
         }
         match res {
             Ok(Ok(bars)) if !bars.is_empty() => {
-                st.chart.bars = bars;
-                st.chart.interval = interval;
-                let close_only = chartizer_core::theme::is_close_only(&st.chart.bars, chartizer_core::symbols::crypto_product(&symbol).is_some());
-                st.chart.close_only = close_only;
-                st.chart.right_offset = -6.0;
-                st.chart.manual_range = None;
-                recompute(&mut st);
+                st.s.set_bars(bars);
             }
             Ok(Ok(_)) => ui.toast.add_toast(adw::Toast::new(&format!("No data for {}", display(&symbol)))),
             Ok(Err(e)) => {
                 ui.toast.add_toast(adw::Toast::new(&format!("{}: {e}", display(&symbol))));
                 // Offline or blocked: show generated bars so the chart is never blank in a screenshot.
                 if env("CHARTIZER_SCREENSHOT").is_some() {
-                    st.chart.bars = demo_bars(600, 42, interval);
-                    recompute(&mut st);
+                    st.s.set_bars(demo_bars(600, 42, interval));
                 }
             }
             Err(_) => {}
         }
-        ui.legend.set_text(&legend_text(&st));
+        ui.legend.set_text(&st.s.legend());
         drop(st);
         ui.area.queue_draw();
         if let Some(path) = env("CHARTIZER_SCREENSHOT") {
@@ -276,7 +164,7 @@ fn fill_list(state: &Shared, ui: &Rc<Ui>) {
         ui.list.remove(&row);
     }
     let st = state.borrow();
-    let dark = st.chart.theme.dark;
+    let dark = st.s.chart.theme.dark;
     for s in &current_list(&st).symbols {
         if let Some(sec) = watchlist::section(s) {
             let l = gtk::Label::builder().label(sec).xalign(0.0).css_classes(["caption-heading", "dim-label"]).margin_top(10).margin_start(12).build();
@@ -304,23 +192,18 @@ fn fill_list(state: &Shared, ui: &Rc<Ui>) {
 }
 
 fn build(app: &adw::Application) {
-    let mut chart = Chart::new(theme::named("paper").clone());
-    chart.visible_count = 150.0;
-    let interval = env("CHARTIZER_INTERVAL").and_then(|s| Interval::from_name(&s)).unwrap_or(Interval::W1);
-    let studies: Vec<Study> = env("CHARTIZER_STUDIES")
-        .map(|s| s.split(',').filter_map(|k| StudyKind::ALL.iter().find(|x| x.short().eq_ignore_ascii_case(k.trim()))).map(|k| Study::new(*k)).collect())
-        .unwrap_or_default();
-    let state: Shared = Rc::new(RefCell::new(State {
-        chart,
-        symbol: env("CHARTIZER_SYMBOL").unwrap_or_else(|| "SPY".into()),
-        interval,
-        studies,
-        lists: load_lists(),
-        quotes: HashMap::new(),
-        size: (1000.0, 700.0),
-        loading: 0,
-        drag_last: 0.0,
-    }));
+    let mut s = Session::new(false);
+    if let Some(sym) = env("CHARTIZER_SYMBOL") {
+        s.symbol = sym;
+    }
+    if let Some(i) = env("CHARTIZER_INTERVAL").and_then(|s| Interval::from_name(&s)) {
+        s.interval = i;
+    }
+    if let Some(st) = env("CHARTIZER_STUDIES") {
+        s.set_studies(&st);
+    }
+    let interval = s.interval;
+    let state: Shared = Rc::new(RefCell::new(State { s, lists: load_lists(), quotes: HashMap::new(), loading: 0, drag_last: 0.0 }));
     if env("CHARTIZER_DARK").is_some() {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
     }
@@ -332,8 +215,7 @@ fn build(app: &adw::Application) {
         let state = state.clone();
         area.set_draw_func(move |_, cr, w, h| {
             let mut st = state.borrow_mut();
-            st.size = (w as f64, h as f64);
-            let ops = st.chart.render(w as f64, h as f64);
+            let ops = st.s.render(w as f64, h as f64);
             paint::paint(cr, &ops);
         });
     }
@@ -392,19 +274,14 @@ fn build(app: &adw::Application) {
     let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone() });
 
     // Indicators popover: one switch per indicator.
-    for kind in StudyKind::ALL.iter().copied().filter(|k| !matches!(k, StudyKind::VpVisible | StudyKind::VpFixed | StudyKind::NetVolume)) {
-        let on = state.borrow().studies.iter().any(|s| s.kind == kind);
+    for kind in session::pickable_studies() {
+        let on = state.borrow().s.studies.iter().any(|s| s.kind == kind);
         let cb = gtk::CheckButton::builder().label(kind.name()).active(on).margin_start(10).margin_end(10).build();
         let (state, ui) = (state.clone(), ui.clone());
         cb.connect_toggled(move |b| {
             {
                 let mut st = state.borrow_mut();
-                if b.is_active() {
-                    st.studies.push(Study::new(kind));
-                } else {
-                    st.studies.retain(|s| s.kind != kind);
-                }
-                recompute(&mut st);
+                st.s.toggle_study(kind, b.is_active());
             }
             ui.area.queue_draw();
         });
@@ -423,8 +300,8 @@ fn build(app: &adw::Application) {
             let mut st = state.borrow_mut();
             let step = dx - st.drag_last;
             st.drag_last = dx;
-            let pw = st.size.0 - AXIS_WIDTH;
-            st.chart.pan(step, pw);
+            let pw = st.s.size.0 - AXIS_WIDTH;
+            st.s.chart.pan(step, pw);
             drop(st);
             ui.area.queue_draw();
         });
@@ -435,13 +312,13 @@ fn build(app: &adw::Application) {
         let (state, ui) = (state.clone(), ui.clone());
         scroll.connect_scroll(move |c, dx, dy| {
             let mut st = state.borrow_mut();
-            let pw = st.size.0 - AXIS_WIDTH;
+            let pw = st.s.size.0 - AXIS_WIDTH;
             let precise = c.unit() == gdk::ScrollUnit::Surface;
             if dx.abs() > dy.abs() {
-                let per_bar = (pw / st.chart.visible_count).max(0.5);
-                st.chart.pan(-dx * if precise { 1.0 } else { 40.0 } / per_bar * per_bar, pw);
+                let per_bar = (pw / st.s.chart.visible_count).max(0.5);
+                st.s.chart.pan(-dx * if precise { 1.0 } else { 40.0 } / per_bar * per_bar, pw);
             } else {
-                st.chart.zoom(1.0 + dy * if precise { 0.01 } else { 0.1 }, pw);
+                st.s.chart.zoom(1.0 + dy * if precise { 0.01 } else { 0.1 }, pw);
             }
             drop(st);
             ui.area.queue_draw();
@@ -454,8 +331,8 @@ fn build(app: &adw::Application) {
         let (state, ui) = (state.clone(), ui.clone());
         motion.connect_motion(move |_, x, y| {
             let mut st = state.borrow_mut();
-            st.chart.hover = Some((x, y));
-            ui.legend.set_text(&legend_text(&st));
+            st.s.chart.hover = Some((x, y));
+            ui.legend.set_text(&st.s.legend());
             drop(st);
             ui.area.queue_draw();
         });
@@ -464,8 +341,8 @@ fn build(app: &adw::Application) {
         let (state, ui) = (state.clone(), ui.clone());
         motion.connect_leave(move |_| {
             let mut st = state.borrow_mut();
-            st.chart.hover = None;
-            ui.legend.set_text(&legend_text(&st));
+            st.s.chart.hover = None;
+            ui.legend.set_text(&st.s.legend());
             drop(st);
             ui.area.queue_draw();
         });
@@ -477,9 +354,7 @@ fn build(app: &adw::Application) {
         click.connect_pressed(move |_, n, _, _| {
             if n == 2 {
                 let mut st = state.borrow_mut();
-                st.chart.visible_count = 150.0;
-                st.chart.right_offset = -6.0;
-                st.chart.manual_range = None;
+                st.s.reset_view();
                 drop(st);
                 ui.area.queue_draw();
             }
@@ -495,7 +370,7 @@ fn build(app: &adw::Application) {
             if s.is_empty() {
                 return;
             }
-            state.borrow_mut().symbol = s;
+            state.borrow_mut().s.symbol = s;
             e.set_text("");
             load(&state, &ui);
         });
@@ -503,28 +378,28 @@ fn build(app: &adw::Application) {
     {
         let (state, ui) = (state.clone(), ui.clone());
         iv_drop.connect_selected_notify(move |d| {
-            state.borrow_mut().interval = INTERVALS[d.selected() as usize];
+            state.borrow_mut().s.interval = INTERVALS[d.selected() as usize];
             load(&state, &ui);
         });
     }
     {
         let (state, ui) = (state.clone(), ui.clone());
         type_drop.connect_selected_notify(move |d| {
-            state.borrow_mut().chart.style.kind = ChartType::ALL[d.selected() as usize];
+            state.borrow_mut().s.chart.style.kind = ChartType::ALL[d.selected() as usize];
             ui.area.queue_draw();
         });
     }
     {
         let (state, ui) = (state.clone(), ui.clone());
         log_btn.connect_toggled(move |b| {
-            state.borrow_mut().chart.options.log = b.is_active();
+            state.borrow_mut().s.chart.options.log = b.is_active();
             ui.area.queue_draw();
         });
     }
     {
         let (state, ui) = (state.clone(), ui.clone());
         pct_btn.connect_toggled(move |b| {
-            state.borrow_mut().chart.options.percent = b.is_active();
+            state.borrow_mut().s.chart.options.percent = b.is_active();
             ui.area.queue_draw();
         });
     }
@@ -535,7 +410,7 @@ fn build(app: &adw::Application) {
             if s.is_empty() {
                 return;
             }
-            state.borrow_mut().symbol = s;
+            state.borrow_mut().s.symbol = s;
             load(&state, &ui);
         });
     }
@@ -552,7 +427,7 @@ fn build(app: &adw::Application) {
     if let Some(h) = env("CHARTIZER_HOVER") {
         let v: Vec<f64> = h.split(',').filter_map(|x| x.trim().parse().ok()).collect();
         if v.len() == 2 {
-            state.borrow_mut().chart.hover = Some((v[0], v[1]));
+            state.borrow_mut().s.chart.hover = Some((v[0], v[1]));
         }
     }
     save_lists(&state.borrow().lists);
