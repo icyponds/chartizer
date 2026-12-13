@@ -3,7 +3,10 @@
 
 use crate::chart::{moving_average, Chart, Pane, SeriesLine};
 use crate::format::{fmt, fmt_change};
-use crate::indicators::{MaKind, PriceSource, Study, StudyKind};
+use crate::indicators::{MaKind, PriceSource, StudyKind};
+use crate::records::{MovingAverage, StudyRecord};
+use crate::watchlist::new_id;
+use serde_json::{json, Value};
 use crate::symbols::{crypto_product, display};
 use crate::theme::{self, is_close_only, ChartType};
 use crate::{Bar, Interval};
@@ -55,7 +58,8 @@ pub struct Session {
     pub chart: Chart,
     pub symbol: String,
     pub interval: Interval,
-    pub studies: Vec<Study>,
+    pub studies: Vec<StudyRecord>,
+    pub averages: Vec<MovingAverage>,
     /// Last size rendered, for hit testing and pane heights.
     pub size: (f64, f64),
 }
@@ -71,7 +75,14 @@ impl Session {
         let mut chart = Chart::new(theme::named(if dark { defaults::DARK_THEME } else { defaults::LIGHT_THEME }).clone());
         chart.visible_count = defaults::VISIBLE_BARS;
         chart.right_offset = -defaults::RIGHT_MARGIN;
-        Session { chart, symbol: defaults::SYMBOL.into(), interval: defaults::INTERVAL, studies: vec![], size: (1000.0, 700.0) }
+        Session {
+            chart,
+            symbol: defaults::SYMBOL.into(),
+            interval: defaults::INTERVAL,
+            studies: vec![],
+            averages: MovingAverage::defaults(|_| new_id()),
+            size: (1000.0, 700.0),
+        }
     }
 
     pub fn set_dark(&mut self, dark: bool) {
@@ -99,11 +110,11 @@ impl Session {
 
     pub fn toggle_study(&mut self, kind: StudyKind, on: bool) {
         if on {
-            if !self.studies.iter().any(|s| s.kind == kind) {
-                self.studies.push(Study::new(kind));
+            if !self.studies.iter().any(|s| s.study.kind == kind) {
+                self.studies.push(StudyRecord::new(kind, new_id()));
             }
         } else {
-            self.studies.retain(|s| s.kind != kind);
+            self.studies.retain(|s| s.study.kind != kind);
         }
         self.recompute();
     }
@@ -113,8 +124,130 @@ impl Session {
         self.studies = shorts
             .split(',')
             .filter_map(|k| StudyKind::ALL.iter().find(|x| x.short().eq_ignore_ascii_case(k.trim())))
-            .map(|k| Study::new(*k))
+            .map(|k| StudyRecord::new(*k, new_id()))
             .collect();
+        self.recompute();
+    }
+
+    /// Adds an indicator (several of a kind are allowed, as in the Mac app); returns its id.
+    pub fn add_study(&mut self, kind: StudyKind) -> String {
+        let r = StudyRecord::new(kind, new_id());
+        let id = r.id.clone();
+        self.studies.push(r);
+        self.recompute();
+        id
+    }
+
+    pub fn remove_study(&mut self, id: &str) {
+        self.studies.retain(|s| s.id != id);
+        self.recompute();
+    }
+
+    /// Settings sheet changes for one indicator (see `StudyRecord::update`); `{"reset":true}` goes back to defaults.
+    pub fn update_study(&mut self, id: &str, v: &Value) {
+        if let Some(r) = self.studies.iter_mut().find(|s| s.id == id) {
+            if v.get("reset").and_then(Value::as_bool) == Some(true) {
+                r.reset();
+            } else {
+                r.update(v);
+            }
+        }
+        self.recompute();
+    }
+
+    /// The indicators on the chart, described for settings sheets.
+    pub fn studies_json(&self) -> Value {
+        Value::Array(self.studies.iter().map(StudyRecord::describe).collect())
+    }
+
+    /// Moving averages, in the Swift app's shape.
+    pub fn averages_json(&self) -> Value {
+        Value::Array(self.averages.iter().map(MovingAverage::to_json).collect())
+    }
+
+    /// Replaces the moving averages (an editor's whole list); invalid entries are skipped, missing ids are made.
+    pub fn set_averages(&mut self, v: &Value) {
+        if let Some(a) = v.as_array() {
+            self.averages = a
+                .iter()
+                .filter_map(MovingAverage::from_json)
+                .filter(|m| (1..=2000).contains(&m.length))
+                .map(|mut m| {
+                    if m.id.is_empty() {
+                        m.id = new_id();
+                    }
+                    m
+                })
+                .collect();
+            self.recompute();
+        }
+    }
+
+    pub fn reset_averages(&mut self) {
+        self.averages = MovingAverage::defaults(|_| new_id());
+        self.recompute();
+    }
+
+    /// One command from a shell, as JSON `{"cmd": …, …}`; returns the JSON answer (`{"error": …}` when unknown).
+    /// Commands: studies, addStudy {kind}, removeStudy {id}, updateStudy {id, params?, color?, source?, reset?},
+    /// averages, setAverages {averages}, resetAverages, maKinds, settings, applySettings {settings}.
+    pub fn command(&mut self, v: &Value) -> Value {
+        let id = v.get("id").and_then(Value::as_str).unwrap_or_default();
+        match v.get("cmd").and_then(Value::as_str).unwrap_or_default() {
+            "studies" => self.studies_json(),
+            "addStudy" => match v.get("kind").and_then(Value::as_str).and_then(|k| {
+                StudyKind::from_name(k).or_else(|| StudyKind::ALL.iter().copied().find(|x| x.short().eq_ignore_ascii_case(k)))
+            }) {
+                Some(k) => json!({"id": self.add_study(k)}),
+                None => json!({"error": "unknown indicator"}),
+            },
+            "removeStudy" => {
+                self.remove_study(id);
+                self.studies_json()
+            }
+            "updateStudy" => {
+                self.update_study(id, v);
+                self.studies_json()
+            }
+            "averages" => self.averages_json(),
+            "setAverages" => {
+                self.set_averages(v.get("averages").unwrap_or(&Value::Null));
+                self.averages_json()
+            }
+            "resetAverages" => {
+                self.reset_averages();
+                self.averages_json()
+            }
+            "maKinds" => json!(MaKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>()),
+            "settings" => self.settings_json(),
+            "applySettings" => {
+                self.apply_settings(v.get("settings").unwrap_or(&Value::Null));
+                self.settings_json()
+            }
+            other => json!({"error": format!("unknown command {other}")}),
+        }
+    }
+
+    /// What the shells save: `{"studies": […], "movingAverages": […]}` in the Swift app's shapes.
+    pub fn settings_json(&self) -> Value {
+        json!({
+            "studies": self.studies.iter().map(StudyRecord::to_json).collect::<Vec<_>>(),
+            "movingAverages": self.averages_json(),
+        })
+    }
+
+    pub fn apply_settings(&mut self, v: &Value) {
+        if let Some(a) = v.get("studies").and_then(Value::as_array) {
+            self.studies = a.iter().filter_map(StudyRecord::from_json).collect();
+            for s in &mut self.studies {
+                if s.id.is_empty() {
+                    s.id = new_id();
+                }
+            }
+        }
+        if let Some(m) = v.get("movingAverages") {
+            self.set_averages(m);
+        }
         self.recompute();
     }
 
@@ -122,26 +255,28 @@ impl Session {
     pub fn recompute(&mut self) {
         let bars = &self.chart.bars;
         let intraday = self.interval.is_intraday();
-        self.chart.averages = defaults::MOVING_AVERAGES
+        self.chart.averages = self
+            .averages
             .iter()
-            .map(|(k, n, c)| SeriesLine {
-                name: format!("{} {n}", k.name()),
-                values: moving_average(bars, *k, *n, PriceSource::Close, 0),
-                color: c.to_string(),
-                width: 1.2,
-                dashed: false,
+            .map(|m| SeriesLine {
+                name: m.label(),
+                values: moving_average(bars, m.kind, m.length, m.source.unwrap_or(PriceSource::Close), m.offset.unwrap_or(0)),
+                color: m.color.clone(),
+                width: m.width.unwrap_or(1.2),
+                dashed: m.dashed.unwrap_or(false),
             })
             .collect();
         let old: Vec<f64> = self.chart.panes.iter().map(|p| p.height).collect();
         let mut overlays = vec![];
         let mut panes = vec![];
-        let n_panes = self.studies.iter().filter(|s| !s.kind.overlay()).count();
-        for s in &self.studies {
+        let n_panes = self.studies.iter().filter(|s| !s.study.kind.overlay()).count();
+        for r in &self.studies {
+            let s = &r.study;
             let out = s.compute(bars, intraday);
             if s.kind.overlay() {
                 overlays.push(out);
             } else {
-                let h = old.get(panes.len()).copied().unwrap_or_else(|| Chart::default_pane_height(self.size.1.max(400.0), n_panes));
+                let h = r.pane_height.or(old.get(panes.len()).copied()).unwrap_or_else(|| Chart::default_pane_height(self.size.1.max(400.0), n_panes));
                 panes.push(Pane { out, color: s.color.clone(), height: h, scale: 1.0, precision: None, level_fill: None });
             }
         }

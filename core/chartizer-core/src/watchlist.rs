@@ -42,6 +42,21 @@ pub fn defaults(id: String) -> Vec<Watchlist> {
     vec![Watchlist { id, name: "Watchlist".into(), symbols: s.iter().map(|x| x.to_string()).collect() }]
 }
 
+/// A fresh random id (upper-case UUID) for lists, indicators and moving averages.
+pub fn new_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let mut b = [0u8; 16];
+    for (k, chunk) in b.chunks_mut(8).enumerate() {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u64(N.fetch_add(1, Ordering::Relaxed) ^ (k as u64) << 32);
+        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+        chunk.copy_from_slice(&h.finish().to_le_bytes());
+    }
+    uuid_from(b)
+}
+
 /// A random (version 4) UUID in Swift's upper-case form, from `bytes` of randomness.
 pub fn uuid_from(bytes: [u8; 16]) -> String {
     let mut b = bytes;

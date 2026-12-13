@@ -7,6 +7,7 @@
 
 mod lists;
 mod paint;
+mod settings;
 
 use adw::prelude::*;
 use chartizer_core::chart::AXIS_WIDTH;
@@ -39,7 +40,7 @@ fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
-fn config_dir() -> PathBuf {
+pub(crate) fn config_dir() -> PathBuf {
     glib::user_config_dir().join("chartizer")
 }
 
@@ -203,11 +204,16 @@ fn build(app: &adw::Application) {
     if let Some(i) = env("CHARTIZER_INTERVAL").and_then(|s| Interval::from_name(&s)) {
         s.interval = i;
     }
-    if let Some(st) = env("CHARTIZER_STUDIES") {
-        s.set_studies(&st);
-    }
     let interval = s.interval;
     let state: Shared = Rc::new(RefCell::new(State { s, lists: load_lists(), quotes: HashMap::new(), loading: 0, drag_last: 0.0 }));
+    settings::load(&state);
+    if let Some(st) = env("CHARTIZER_STUDIES") {
+        state.borrow_mut().s.set_studies(&st);
+    }
+    // Debug hook: CHARTIZER_SETTINGS, a JSON object for Session::apply_settings (CI screenshots).
+    if let Some(v) = env("CHARTIZER_SETTINGS").and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok()) {
+        state.borrow_mut().s.apply_settings(&v);
+    }
     if env("CHARTIZER_DARK").is_some() {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
     }
@@ -264,6 +270,8 @@ fn build(app: &adw::Application) {
     header.pack_start(&iv_drop);
     header.pack_start(&type_drop);
     header.pack_start(&ind_btn);
+    let settings_btn = gtk::Button::builder().icon_name("document-properties-symbolic").tooltip_text("Indicator and moving average settings").build();
+    header.pack_start(&settings_btn);
     header.pack_end(&pct_btn);
     header.pack_end(&log_btn);
     let content = adw::ToolbarView::new();
@@ -283,9 +291,23 @@ fn build(app: &adw::Application) {
     lists::rebuild_menu(&state, &ui);
     add_button.set_popover(Some(&lists::add_popover(&state, &ui)));
 
-    // Indicators popover: one switch per indicator.
+    {
+        let (state, ui) = (state.clone(), ui.clone());
+        settings_btn.connect_clicked(move |_| settings::open(&state, &ui, "studies"));
+    }
+    // Indicators popover: one switch per indicator; "Settings…" opens their inputs.
+    let ind_settings = gtk::Button::builder().label("Settings…").css_classes(["flat"]).margin_start(6).margin_end(6).build();
+    {
+        let (state, ui, pop) = (state.clone(), ui.clone(), ind_pop.clone());
+        ind_settings.connect_clicked(move |_| {
+            pop.popdown();
+            settings::open(&state, &ui, "studies");
+        });
+    }
+    ind_box.append(&ind_settings);
+    ind_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     for kind in session::pickable_studies() {
-        let on = state.borrow().s.studies.iter().any(|s| s.kind == kind);
+        let on = state.borrow().s.studies.iter().any(|s| s.study.kind == kind);
         let cb = gtk::CheckButton::builder().label(kind.name()).active(on).margin_start(10).margin_end(10).build();
         let (state, ui) = (state.clone(), ui.clone());
         cb.connect_toggled(move |b| {
@@ -293,6 +315,7 @@ fn build(app: &adw::Application) {
                 let mut st = state.borrow_mut();
                 st.s.toggle_study(kind, b.is_active());
             }
+            settings::save(&state);
             ui.area.queue_draw();
         });
         ind_box.append(&cb);
@@ -455,6 +478,7 @@ fn build(app: &adw::Application) {
         let (state, ui, add_button) = (state.clone(), ui.clone(), add_button.clone());
         glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || match p.as_str() {
             "lists" => ui.list_button.popup(),
+            "studies" | "averages" => settings::open(&state, &ui, &p),
             "add" => add_button.popup(),
             r if r.starts_with("row:") => {
                 if let Ok(i) = r[4..].parse::<usize>() {

@@ -156,6 +156,21 @@ pub enum PriceSource {
 }
 
 impl PriceSource {
+    pub const ALL: [PriceSource; 7] = [Self::Close, Self::Open, Self::High, Self::Low, Self::Hl2, Self::Hlc3, Self::Ohlc4];
+
+    /// Swift's raw value.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Close => "close",
+            Self::Open => "open",
+            Self::High => "high",
+            Self::Low => "low",
+            Self::Hl2 => "hl2",
+            Self::Hlc3 => "hlc3",
+            Self::Ohlc4 => "ohlc4",
+        }
+    }
+
     pub fn from_name(s: &str) -> Option<Self> {
         Some(match s {
             "close" => Self::Close,

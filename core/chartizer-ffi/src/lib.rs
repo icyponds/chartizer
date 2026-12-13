@@ -166,6 +166,14 @@ pub extern "C" fn cz_chart_legend(h: *mut Session) -> *mut c_char {
     out(with(h, |c| c.legend()).unwrap_or_default())
 }
 
+/// A JSON command for the chart (`Session::command`: indicators, their settings, moving averages, saved settings);
+/// returns the JSON answer.
+#[no_mangle]
+pub extern "C" fn cz_chart_command(h: *mut Session, json: *const c_char) -> *mut c_char {
+    let v = serde_json::from_str::<serde_json::Value>(&s(json)).unwrap_or_default();
+    out(with(h, |c| c.command(&v).to_string()).unwrap_or_else(|| r#"{"error":"busy"}"#.into()))
+}
+
 /// The draw list for a `width` × `height` chart (points), as JSON.
 #[no_mangle]
 pub extern "C" fn cz_chart_render(h: *mut Session, width: f64, height: f64) -> *mut c_char {

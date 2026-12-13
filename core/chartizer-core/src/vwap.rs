@@ -18,6 +18,18 @@ pub struct VwapOptions {
     pub fill: bool,
 }
 
+impl VwapOptions {
+    /// Swift's VWAPOptions Codable shape: `{"anchor": …?, "bands": [Bool], "fill": Bool}`.
+    pub fn from_json(v: &serde_json::Value) -> Result<VwapOptions, ()> {
+        let o = v.as_object().ok_or(())?;
+        Ok(VwapOptions {
+            anchor: o.get("anchor").and_then(|a| a.as_str()).map(String::from),
+            bands: o.get("bands").and_then(|b| b.as_array()).map(|a| a.iter().map(|x| x.as_bool().unwrap_or(false)).collect()).unwrap_or(vec![true, true, false]),
+            fill: o.get("fill").and_then(|f| f.as_bool()).unwrap_or(true),
+        })
+    }
+}
+
 impl Default for VwapOptions {
     fn default() -> Self {
         VwapOptions { anchor: None, bands: vec![true, true, false], fill: true }
