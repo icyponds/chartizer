@@ -50,7 +50,7 @@ public sealed partial class MainWindow
         {
             rows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var n = new TextBlock { Text = name, Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"] };
-            var v = new TextBlock { Text = value, HorizontalAlignment = HorizontalAlignment.Right, FontFeatures = "tnum" };
+            var v = new TextBlock { Text = value, HorizontalAlignment = HorizontalAlignment.Right, FontFamily = new FontFamily("Segoe UI Variable Text") };
             if (color is { } c) v.Foreground = new SolidColorBrush(c);
             Grid.SetRow(n, rows.RowDefinitions.Count - 1);
             Grid.SetRow(v, rows.RowDefinitions.Count - 1);
