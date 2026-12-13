@@ -312,9 +312,74 @@ pub extern "C" fn cz_call(json: *const c_char) -> *mut c_char {
                 Err(e) => json!({"error": e.to_string()}),
             }
         }
+        // The Options window: see `options_view_call`. Blocks (network) unless "demo".
+        "optionsView" => options_view_call(&v),
         other => json!({"error": format!("unknown fn {other}")}),
     };
     out(r.to_string())
+}
+
+/// `{"fn":"optionsView","symbol","expiry"?,"demo"?,"w","h","dark","strategy"?,"ivShift"?,"date"?,"daysForward"?,
+/// "hover"?,"columns"?,"strikes"?,"allStrikes"?,"twoSidedOnly"?}`.
+/// `expiry`: unix seconds or "YYYY-MM-DD" (nearest listed; none: the one about a month out). `strategy`:
+/// `{"preset":"Iron condor","width"?:1}` or `{"name"?,"legs":[{"kind":"C"|"P"|"U","quantity","strike","expiry"?,
+/// "price"?,"iv"?}]}`, plus an optional `"view":{"lo","hi","pnlLo"?,"pnlHi"?}` (payoff zoom). `date`: unix seconds of
+/// the "on date" curve (or `daysForward` from now; default today). `hover`: x in points over the payoff chart.
+/// Answer: `{"chain","columnsCatalog","presets","strategy","payoff"}` where `payoff` is the stats with `"ops"` (the
+/// draw list, `session::ops_json`) or null without legs; `{"error"}` when the chain didn't load.
+fn options_view_call(v: &serde_json::Value) -> serde_json::Value {
+    use chartizer_core::option_chain::{self as oc, OptionChain};
+    use chartizer_core::options::PayoffView;
+    use chartizer_core::options_view as ov;
+    use serde_json::{json, Value};
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+    let demo = v["demo"].as_bool() == Some(true);
+    let sym = v["symbol"].as_str().unwrap_or("").trim().to_string();
+    let expiry = oc::num(&v["expiry"]).filter(|t| *t > 1e8).or_else(|| v["expiry"].as_str().and_then(oc::parse_day));
+    let load = |e: Option<f64>| -> Result<OptionChain, String> {
+        if demo {
+            Ok(ov::demo(&sym, e, now))
+        } else {
+            chartizer_data::options(&sym, e).map_err(|e| e.to_string())
+        }
+    };
+    let chain = match load(expiry) {
+        Ok(c) => c,
+        Err(e) => return json!({"error": e, "presets": ov::presets_json(), "columnsCatalog": ov::columns_catalog()}),
+    };
+    let st = &v["strategy"];
+    let mut strategy = if let Some(p) = st["preset"].as_str().and_then(chartizer_core::presets::named) {
+        let next = ov::later_expiry(p, &chain).and_then(|e| load(Some(e)).ok());
+        Some(ov::build_preset(p, &chain, next.as_ref(), st["width"].as_i64().unwrap_or(1).max(1), now))
+    } else if st["legs"].is_array() {
+        Some(ov::strategy_from_legs(&st["legs"], &chain, st["name"].as_str(), now))
+    } else {
+        None
+    };
+    if let (Some(s), Some(lo), Some(hi)) = (strategy.as_mut(), st["view"]["lo"].as_f64(), st["view"]["hi"].as_f64()) {
+        s.view = Some(PayoffView::clamped(lo, hi, chain.underlying, st["view"]["pnlLo"].as_f64(), st["view"]["pnlHi"].as_f64()));
+    }
+    let mut opts = ov::ChainOptions::default();
+    if let Some(c) = v["columns"].as_array() {
+        opts.columns = c.iter().filter_map(|x| x.as_str().map(String::from)).collect();
+    }
+    opts.strikes = v["strikes"].as_u64().map(|n| n.clamp(3, 60) as usize).unwrap_or(opts.strikes);
+    opts.all_strikes = v["allStrikes"].as_bool().unwrap_or(opts.all_strikes);
+    opts.two_sided_only = v["twoSidedOnly"].as_bool().unwrap_or(opts.two_sided_only);
+    let date = v["date"].as_f64().or_else(|| v["daysForward"].as_f64().map(|d| now + d * 86400.0)).unwrap_or(now).max(now);
+    let payoff = strategy.as_ref().filter(|s| !s.legs.is_empty() && chain.underlying > 0.0).map(|s| {
+        let (w, h) = (v["w"].as_f64().unwrap_or(400.0), v["h"].as_f64().unwrap_or(250.0));
+        let (mut stats, ops) = ov::payoff(s, chain.underlying, now, date, v["ivShift"].as_f64().unwrap_or(0.0).clamp(-0.5, 0.5), w, h, v["dark"].as_bool().unwrap_or(false), v["hover"].as_f64());
+        stats["ops"] = json!(session::ops_json(&ops));
+        stats
+    });
+    json!({
+        "chain": ov::chain(&chain, &opts, strategy.as_ref(), now),
+        "columnsCatalog": ov::columns_catalog(),
+        "presets": ov::presets_json(),
+        "strategy": strategy.as_ref().map(ov::strategy_json).unwrap_or(Value::Null),
+        "payoff": payoff.unwrap_or(Value::Null),
+    })
 }
 
 /// Symbol search: `[{"symbol","display","name","exchange","kind"}, …]`. `watchlist`: a JSON array of the watchlists'
@@ -435,5 +500,31 @@ mod tests {
         cz_free(w2);
         cz_free(w);
         cz_chart_free(h);
+    }
+
+    #[test]
+    fn options_view() {
+        let call = |req: serde_json::Value| -> serde_json::Value {
+            let q = CString::new(req.to_string()).unwrap();
+            let r = cz_call(q.as_ptr());
+            let v = serde_json::from_str(unsafe { CStr::from_ptr(r) }.to_str().unwrap()).unwrap();
+            cz_free(r);
+            v
+        };
+        let v = call(serde_json::json!({"fn": "optionsView", "symbol": "SPY", "demo": true, "w": 420, "h": 250, "dark": true,
+            "strategy": {"preset": "Call calendar"}, "daysForward": 5, "ivShift": 0.1}));
+        assert!(v["error"].is_null(), "{v}");
+        assert_eq!(v["chain"]["rows"].as_array().unwrap().len(), 31);
+        assert_eq!(v["strategy"]["legs"].as_array().unwrap().len(), 2);
+        assert_ne!(v["strategy"]["legs"][0]["expiry"], v["strategy"]["legs"][1]["expiry"]);
+        assert!(v["payoff"]["ops"].as_str().unwrap().starts_with('['));
+        assert_eq!(v["payoff"]["daysForward"], 5.0);
+        let e = v["chain"]["expiries"][3]["day"].as_str().unwrap().to_string();
+        let v = call(serde_json::json!({"fn": "optionsView", "symbol": "SPY", "demo": true, "expiry": e,
+            "strategy": {"legs": [{"kind": "P", "quantity": -1}], "view": {"lo": 500, "hi": 650}}}));
+        assert_eq!(v["chain"]["expiry"]["day"], e);
+        assert_eq!(v["payoff"]["priceRange"][0], 500.0);
+        let v = call(serde_json::json!({"fn": "optionsView", "symbol": "SPY", "demo": true}));
+        assert!(v["payoff"].is_null() && v["presets"].is_array());
     }
 }

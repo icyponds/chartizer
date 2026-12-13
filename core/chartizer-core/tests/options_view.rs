@@ -1,0 +1,321 @@
+use chartizer_core::chart::Op;
+use chartizer_core::futures::Now;
+use chartizer_core::option_chain::{self as oc, OptionVenue};
+use chartizer_core::options::{LegKind, OptionModel, OptionRight};
+use chartizer_core::options_view::{self as ov, ChainOptions};
+use chartizer_core::presets;
+use serde_json::json;
+
+// 2026-12-13 15:00 UTC, a Sunday.
+const NOW: f64 = 1_797_174_000.0;
+
+fn texts(ops: &[Op]) -> Vec<String> {
+    ops.iter().filter_map(|o| if let Op::Text { text, .. } = o { Some(text.clone()) } else { None }).collect()
+}
+
+#[test]
+fn demo_chain_is_realistic() {
+    let c = ov::demo("SPY", None, NOW);
+    assert!(c.expiries.len() >= 10, "{} expiries", c.expiries.len());
+    assert!(c.expiries.windows(2).all(|w| w[0] < w[1]));
+    assert!(c.expiries.iter().all(|e| oc::time_label(*e) == "16:00"));
+    // Opens on the expiry nearest a month out.
+    let d = (c.expiry - NOW) / 86400.0;
+    assert!((20.0..45.0).contains(&d), "{d} days");
+    assert!(c.calls.len() > 40 && c.calls.len() == c.puts.len());
+    // IV recovered from the mids is close to the smile the quotes were built from, and greeks are there.
+    let k = c.atm_strike().unwrap();
+    let call = c.call(k).unwrap();
+    assert!((call.iv.unwrap() - call.source_iv.unwrap()).abs() < 0.01, "{:?} vs {:?}", call.iv, call.source_iv);
+    let g = call.greeks.unwrap();
+    assert!((0.4..0.65).contains(&g.delta) && g.gamma > 0.0 && g.theta < 0.0 && g.vega > 0.0);
+    assert!(c.put(k).unwrap().greeks.unwrap().delta < 0.0);
+    // Skew: OTM puts richer than OTM calls.
+    let lo = c.puts.iter().find(|p| p.strike <= c.underlying * 0.9).unwrap().iv.unwrap();
+    let hi = c.calls.iter().rev().find(|p| p.strike >= c.underlying * 1.1).unwrap().iv.unwrap();
+    assert!(lo > hi, "{lo} {hi}");
+    let atm_iv = c.atm_iv().unwrap();
+    assert!((0.1..0.25).contains(&atm_iv), "{atm_iv}");
+    // A chosen expiry picks the nearest listed one.
+    let far = ov::demo("SPY", Some(c.expiries[c.expiries.len() - 1] + 3.0 * 86400.0), NOW);
+    assert_eq!(far.expiry, *c.expiries.last().unwrap());
+}
+
+#[test]
+fn chain_json_rows() {
+    let c = ov::demo("SPY", None, NOW);
+    let v = ov::chain(&c, &ChainOptions::default(), None, NOW);
+    let rows = v["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 31, "±15 strikes");
+    let atm = v["atmIndex"].as_u64().unwrap() as usize;
+    assert_eq!(atm, 15);
+    assert_eq!(rows[atm]["atm"], true);
+    assert_eq!(rows[atm]["strike"].as_f64(), c.atm_strike());
+    // The spot line sits between the last strike below and the first above.
+    let spot = v["spotIndex"].as_u64().unwrap() as usize;
+    assert!(rows[spot - 1]["strike"].as_f64().unwrap() < c.underlying && rows[spot]["strike"].as_f64().unwrap() >= c.underlying);
+    assert_eq!(rows[0]["callItm"], true);
+    assert_eq!(rows[0]["putItm"], false);
+    assert_eq!(rows[30]["putItm"], true);
+    let cell = &rows[atm]["call"];
+    assert!(cell["text"]["iv"].as_str().unwrap().ends_with('%'));
+    assert_eq!(cell["text"]["bid"].as_str().unwrap(), format!("{:.2}", cell["bid"].as_f64().unwrap()));
+    let cols: Vec<&str> = v["columns"].as_array().unwrap().iter().map(|c| c["key"].as_str().unwrap()).collect();
+    assert_eq!(cols, ov::DEFAULT_COLUMNS);
+    assert_eq!(v["expiries"].as_array().unwrap().iter().filter(|e| e["selected"] == true).count(), 1);
+    assert!(v["expiry"]["label"].as_str().unwrap().contains(" '2"));
+    assert_eq!(v["title"], "SPY options");
+    // All strikes, and columns without data dropped.
+    let mut c2 = c.clone();
+    c2.calls.iter_mut().chain(c2.puts.iter_mut()).for_each(|q| q.volume = None);
+    let v2 = ov::chain(&c2, &ChainOptions { all_strikes: true, ..Default::default() }, None, NOW);
+    assert_eq!(v2["rows"].as_array().unwrap().len(), c.strikes().len());
+    assert!(!v2["columns"].as_array().unwrap().iter().any(|c| c["key"] == "volume"));
+}
+
+#[test]
+fn chain_two_sided_and_strategy_marks() {
+    let mut c = ov::demo("SPY", None, NOW);
+    // A strike listed with a call only is hidden while enough two-sided strikes remain.
+    let k = c.calls.last().unwrap().strike;
+    c.puts.retain(|p| p.strike != k);
+    let all = ov::chain(&c, &ChainOptions { all_strikes: true, ..Default::default() }, None, NOW);
+    assert!(!all["rows"].as_array().unwrap().iter().any(|r| r["strike"].as_f64() == Some(k)));
+    let one = ov::chain(&c, &ChainOptions { all_strikes: true, two_sided_only: false, ..Default::default() }, None, NOW);
+    let last = one["rows"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["strike"].as_f64(), Some(k));
+    assert!(last["put"].is_null());
+    let s = ov::build_preset(presets::named("Long straddle").unwrap(), &c, None, 1, NOW);
+    let v = ov::chain(&c, &ChainOptions::default(), Some(&s), NOW);
+    let row = &v["rows"][v["atmIndex"].as_u64().unwrap() as usize];
+    assert_eq!(row["call"]["inStrategy"], true);
+    assert_eq!(row["put"]["inStrategy"], true);
+}
+
+#[test]
+fn every_preset_builds() {
+    let c = ov::demo("SPY", None, NOW);
+    for p in presets::PRESETS {
+        let next = ov::later_expiry(p, &c).map(|e| ov::demo("SPY", Some(e), NOW));
+        let s = ov::build_preset(p, &c, next.as_ref(), 1, NOW);
+        assert_eq!(s.legs.len(), p.legs.len(), "{}", p.name);
+        assert!(s.legs.iter().all(|l| l.price > 0.0), "{}", p.name);
+        let a = s.analyze(c.underlying, NOW, 0.0, None, 241);
+        assert_eq!(a.prices.len(), 241);
+        if p.legs.iter().any(|l| l.3) {
+            assert!(s.legs.iter().any(|l| l.expiry > c.expiry), "{} uses a later expiry", p.name);
+        }
+    }
+}
+
+#[test]
+fn preset_shapes() {
+    let c = ov::demo("SPY", None, NOW);
+    let build = |n: &str| ov::build_preset(presets::named(n).unwrap(), &c, None, 1, NOW);
+    let atm = c.atm_strike().unwrap();
+
+    let lc = build("Long call");
+    assert_eq!(lc.legs[0].strike, atm);
+    assert_eq!(lc.legs[0].price, c.call(atm).unwrap().ask.unwrap(), "bought at the ask");
+    let a = lc.analyze(c.underlying, NOW, 0.0, None, 241);
+    assert!(a.max_profit.is_none(), "unlimited");
+    assert!((a.max_loss.unwrap() + a.cost).abs() < 1e-6);
+    assert_eq!(a.breakevens.len(), 1);
+
+    let ic = build("Iron condor");
+    let ks: Vec<f64> = ic.legs.iter().map(|l| l.strike).collect();
+    assert!(ks.windows(2).all(|w| w[0] < w[1]), "{ks:?}");
+    // The short strikes are near the 20 delta.
+    let short_call = ic.legs.iter().find(|l| l.kind == LegKind::Call && l.quantity < 0).unwrap();
+    let d = c.call(short_call.strike).unwrap().greeks.unwrap().delta;
+    assert!((d - 0.20).abs() < 0.03, "{d}");
+    let a = ic.analyze(c.underlying, NOW, 0.0, None, 241);
+    assert!(a.cost < 0.0, "credit");
+    assert!(a.max_profit.is_some() && a.max_loss.is_some());
+    assert_eq!(a.breakevens.len(), 2);
+
+    let cc = build("Covered call");
+    assert_eq!(cc.legs[0].kind, LegKind::Underlying);
+    assert_eq!(cc.legs[0].quantity, 100);
+    assert_eq!(cc.legs[0].strike, c.underlying);
+
+    let st = build("Long straddle");
+    let v = ov::strategy_json(&st);
+    assert_eq!(v["legs"][0]["kind"], "C");
+    assert_eq!(v["legs"][1]["kindName"], "Put");
+    assert_eq!(v["legs"][0]["quantityText"], "+1");
+    // Without the later chain, a calendar's back leg is priced by the model 28 days out.
+    let cal = build("Call calendar");
+    assert_eq!(cal.legs[1].expiry, c.expiry + 28.0 * 86400.0);
+}
+
+#[test]
+fn legs_from_json() {
+    let c = ov::demo("SPY", None, NOW);
+    let atm = c.atm_strike().unwrap();
+    let legs = json!([
+        {"kind": "C", "quantity": 1, "strike": atm},
+        {"kind": "call", "qty": -1, "strike": atm + 20.0, "price": 1.5, "iv": 0.2},
+        {"kind": "P", "quantity": 1, "strike": atm, "expiry": oc::day(c.expiries[c.expiries.len() - 1])},
+        {"kind": "U", "quantity": 100},
+    ]);
+    let s = ov::strategy_from_legs(&legs, &c, Some("Mine"), NOW);
+    assert_eq!(s.name, "Mine");
+    assert_eq!(s.legs.len(), 4);
+    assert_eq!(s.legs[0].price, c.call(atm).unwrap().ask.unwrap());
+    assert_eq!((s.legs[1].price, s.legs[1].iv), (1.5, 0.2));
+    assert!(oc::same_day(s.legs[2].expiry, *c.expiries.last().unwrap()));
+    assert!(s.legs[2].price > c.put(atm).unwrap().mid().unwrap(), "a later put costs more");
+    assert_eq!(s.legs[3].strike, c.underlying);
+    assert_eq!(s.multiplier, 100.0);
+}
+
+#[test]
+fn payoff_stats_and_draw_list() {
+    let c = ov::demo("SPY", None, NOW);
+    let s = ov::build_preset(presets::named("Long straddle").unwrap(), &c, None, 1, NOW);
+    let (v, ops) = ov::payoff(&s, c.underlying, NOW, NOW, 0.0, 420.0, 250.0, false, Some(200.0));
+    assert_eq!(v["costLabel"], "Net debit");
+    assert!(v["costText"].as_str().unwrap().starts_with('$'));
+    assert_eq!(v["maxProfitText"], "Unlimited");
+    assert!(v["maxLossText"].as_str().unwrap().starts_with("−$"));
+    assert_eq!(v["breakevens"].as_array().unwrap().len(), 2);
+    let be: Vec<f64> = v["breakevens"].as_array().unwrap().iter().map(|b| b.as_f64().unwrap()).collect();
+    assert!(be[0] < c.underlying && be[1] > c.underlying);
+    assert_eq!(v["dateLabel"], "Today");
+    assert!(v["maxDays"].as_i64().unwrap() > 20);
+    assert!(v["probProfit"].as_f64().unwrap() > 0.1 && v["probProfit"].as_f64().unwrap() < 0.7);
+    assert!(v["note"].as_str().unwrap().contains("Black-Scholes at 4.00%"));
+    assert_eq!(v["rows"].as_array().unwrap().len(), 9);
+    let t = texts(&ops);
+    assert!(t.iter().any(|x| x == "At expiry") && t.iter().any(|x| x == "On date"));
+    assert!(t.iter().any(|x| x.contains("expiry ") && x.contains("date ")), "hover readout");
+    assert!(t.iter().any(|x| x.starts_with('−')), "negative P&L labels");
+    let strokes = ops.iter().filter(|o| matches!(o, Op::Stroke { .. })).count();
+    assert!(strokes > 6);
+    let dots = ops.iter().filter(|o| matches!(o, Op::Fill { path, .. } if matches!(path.first(), Some(chartizer_core::chart::Seg::Ellipse(_))))).count();
+    assert_eq!(dots, 2, "breakeven dots");
+    // Clip balanced.
+    assert_eq!(ops.iter().filter(|o| matches!(o, Op::Clip(_))).count(), ops.iter().filter(|o| matches!(o, Op::Unclip)).count());
+
+    // Later date and IV shift move the "on date" curve; the credit spread reports a credit.
+    let (v2, _) = ov::payoff(&s, c.underlying, NOW, NOW + 10.0 * 86400.0, 0.2, 420.0, 250.0, true, None);
+    assert_eq!(v2["daysForward"], 10.0);
+    assert_eq!(v2["ivShiftText"], "+20%");
+    assert_ne!(v2["dateLabel"], "Today");
+    let bp = ov::build_preset(presets::named("Bull put spread (credit)").unwrap(), &c, None, 1, NOW);
+    let (v3, _) = ov::payoff(&bp, c.underlying, NOW, NOW, 0.0, 420.0, 250.0, false, None);
+    assert_eq!(v3["costLabel"], "Net credit");
+    assert!(v3["maxProfit"].as_f64().unwrap() > 0.0 && v3["maxLoss"].as_f64().unwrap() < 0.0);
+}
+
+#[test]
+fn presets_menu() {
+    let v = ov::presets_json();
+    let groups = v.as_array().unwrap();
+    assert_eq!(groups.len(), presets::GROUPS.len());
+    let n: usize = groups.iter().map(|g| g["presets"].as_array().unwrap().len()).sum();
+    assert_eq!(n, presets::PRESETS.len());
+    assert_eq!(groups[0]["presets"][0]["name"], "Long call");
+}
+
+#[test]
+fn formatting() {
+    assert_eq!(ov::money(Some(-1234.6)), "−$1235");
+    assert_eq!(ov::money(Some(12.345)), "$12.35");
+    assert_eq!(ov::money(Some(250_000.0)), "$250.0K");
+    assert_eq!(ov::money(None), "Unlimited");
+    assert_eq!(ov::nice_step(23.0), 25.0);
+    assert_eq!(ov::nice_step(0.3), 0.5);
+    assert_eq!(oc::label(oc::parse_day("2027-01-08").unwrap()), "Jan 8 '27");
+    assert_eq!(oc::dte(oc::parse_day("2027-01-08").unwrap(), oc::parse_day("2026-12-12").unwrap() - 3600.0 * 10.0), 27);
+}
+
+#[test]
+fn venues() {
+    let now = Now::new(NOW, chrono_tz::America::New_York);
+    assert_eq!(OptionVenue::of("SPY", now), OptionVenue::Yahoo("SPY".into()));
+    assert_eq!(OptionVenue::of("SPX", now), OptionVenue::Yahoo("^SPX".into()));
+    assert_eq!(OptionVenue::of("^GSPC", now), OptionVenue::Yahoo("^SPX".into()));
+    assert_eq!(OptionVenue::of("BTC-USD", now), OptionVenue::Deribit("BTC".into()));
+    assert_eq!(OptionVenue::of("COINBASE:ETHUSD", now), OptionVenue::Deribit("ETH".into()));
+    assert_eq!(OptionVenue::of("BINANCE:BTCUSDT", now), OptionVenue::Deribit("BTC".into()));
+    assert_eq!(OptionVenue::of("SOL-USD", now), OptionVenue::None);
+    assert_eq!(OptionVenue::of("ES1!", now), OptionVenue::Futures("ES1!".into()));
+    assert_eq!(OptionVenue::of("AAPL/MSFT", now), OptionVenue::None);
+}
+
+#[test]
+fn parses_yahoo_options() {
+    // Trimmed from a v7 answer: two expiries (00:00 UTC), one with quotes; one strike as {"raw": …}.
+    let v = json!({"optionChain": {"result": [{
+        "underlyingSymbol": "AAPL",
+        "expirationDates": [1766016000, 1768435200],
+        "strikes": [190.0, 200.0, 210.0],
+        "quote": {"regularMarketPrice": 201.5, "regularMarketTime": 1765569600, "dividendYield": 0.5, "currency": "USD"},
+        "options": [{
+            "expirationDate": 1766016000,
+            "calls": [
+                {"contractSymbol": "AAPL251218C00210000", "strike": 210.0, "bid": 0.9, "ask": 1.0, "lastPrice": 0.95, "change": -0.1, "volume": 1200, "openInterest": 5400, "impliedVolatility": 0.24},
+                {"contractSymbol": "AAPL251218C00200000", "strike": {"raw": 200.0, "fmt": "200.00"}, "bid": 3.9, "ask": 4.1, "lastPrice": 4.0, "volume": 3100, "openInterest": 9000, "impliedVolatility": 0.25}
+            ],
+            "puts": [
+                {"contractSymbol": "AAPL251218P00200000", "strike": 200.0, "bid": 2.3, "ask": 2.5, "lastPrice": 2.4, "impliedVolatility": 0.26},
+                {"contractSymbol": "AAPL251218P00190000", "strike": 190.0, "bid": 0.0, "ask": 0.4, "lastPrice": 0.3}
+            ]
+        }]
+    }], "error": null}});
+    let mut c = oc::parse_yahoo(&v, "AAPL", 0.04, 0.0).unwrap();
+    assert_eq!(c.expiries.len(), 2);
+    assert_eq!(oc::day(c.expiry), "2025-12-18");
+    assert_eq!(oc::time_label(c.expiry), "16:00");
+    assert_eq!(c.underlying, 201.5);
+    assert!((c.yield_ - 0.005).abs() < 1e-12);
+    assert_eq!(c.model, OptionModel::Bsm);
+    assert_eq!(c.multiplier, 100.0);
+    assert_eq!(c.calls.iter().map(|q| q.strike).collect::<Vec<_>>(), vec![200.0, 210.0], "sorted");
+    assert_eq!(c.strikes(), vec![190.0, 200.0, 210.0]);
+    assert_eq!(c.put(190.0).unwrap().mid(), Some(0.3), "one-sided: the last trade under the ask");
+    assert_eq!(c.call(200.0).unwrap().volume, Some(3100));
+    c.price(1_765_569_600.0);
+    let call = c.call(200.0).unwrap();
+    assert!(call.iv.unwrap() > 0.05 && call.iv.unwrap() < 1.0);
+    assert!(call.greeks.is_some() && call.theo.is_some());
+    assert_eq!(c.atm_strike(), Some(200.0));
+    assert!(oc::parse_yahoo(&json!({"optionChain": {"result": []}}), "XYZ", 0.04, 0.0).is_err());
+}
+
+#[test]
+fn parses_deribit_book_summary() {
+    assert_eq!(oc::parse_deribit_name("BTC-26DEC26-100000-C").map(|x| (oc::day(x.0), x.1, x.2)), Some(("2026-12-26".into(), 100000.0, OptionRight::Call)));
+    assert!(oc::parse_deribit_name("BTC-PERPETUAL").is_none());
+    let row = |n: &str, bid: f64, ask: f64, fwd: f64| json!({
+        "instrument_name": n, "bid_price": bid, "ask_price": ask, "mark_price": (bid + ask) / 2.0, "last": null,
+        "mark_iv": 52.5, "volume": 12.4, "open_interest": 340.6, "underlying_price": fwd, "estimated_delivery_price": 100000.0,
+    });
+    let rows = vec![
+        row("BTC-1JAN27-100000-C", 0.03, 0.032, 100500.0),
+        row("BTC-1JAN27-100000-P", 0.025, 0.027, 100500.0),
+        row("BTC-1JAN27-110000-C", 0.008, 0.0095, 100500.0),
+        row("BTC-26MAR27-100000-C", 0.08, 0.083, 102000.0),
+        row("BTC-12DEC26-100000-C", 0.0, 0.0001, 100000.0), // expired
+        json!({"instrument_name": "BTC-PERPETUAL"}),
+    ];
+    let c = oc::parse_deribit(&rows, "BTC-USD", "BTC", None, NOW).unwrap();
+    assert_eq!(c.expiries.len(), 2);
+    assert_eq!(oc::day(c.expiry), "2027-01-01");
+    assert_eq!(c.underlying, 100500.0, "the expiry's forward");
+    assert_eq!(c.model, OptionModel::Black76);
+    assert_eq!(c.multiplier, 1.0);
+    assert_eq!(c.calls.len(), 2);
+    let q = c.call(100000.0).unwrap();
+    assert!((q.bid.unwrap() - 3000.0).abs() < 1e-6, "coins to dollars");
+    assert_eq!((q.volume, q.open_interest), (Some(12), Some(341)));
+    assert_eq!(q.source_iv, Some(0.525));
+    assert!((q.last.unwrap() - 3100.0).abs() < 1e-6, "mark when no last trade");
+    // The expiry nearest a requested time.
+    let later = oc::parse_deribit(&rows, "BTC-USD", "BTC", Some(oc::parse_day("2027-03-20").unwrap()), NOW).unwrap();
+    assert_eq!(oc::day(later.expiry), "2027-03-26");
+    assert_eq!(later.underlying, 102000.0);
+    assert!(oc::parse_deribit(&rows[4..], "BTC-USD", "BTC", None, NOW).is_err());
+}

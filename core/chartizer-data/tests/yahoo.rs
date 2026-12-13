@@ -59,3 +59,20 @@ fn live_btc() {
     assert!(b.len() > 2000, "{}", b.len());
     assert!(quote("COINBASE:ETHUSD").unwrap().price > 0.0);
 }
+
+/// Live: `cargo test -p chartizer-data -- --ignored live_options`.
+#[test]
+#[ignore]
+fn live_options_spy() {
+    let c = options("SPY", None).unwrap();
+    assert!(c.underlying > 0.0 && c.expiries.len() > 5 && !c.calls.is_empty(), "{c:?}");
+    assert!(c.atm_iv().is_some_and(|v| v > 0.03 && v < 1.5));
+}
+
+#[test]
+#[ignore]
+fn live_options_btc() {
+    let c = options("BTC-USD", None).unwrap();
+    assert!(c.underlying > 1000.0 && c.multiplier == 1.0 && !c.puts.is_empty());
+    assert!(c.atm_iv().is_some());
+}

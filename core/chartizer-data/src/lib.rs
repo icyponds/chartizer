@@ -648,3 +648,102 @@ pub fn financials(symbol: &str, sec_contact: &str) -> Result<chartizer_core::fin
     }
     Ok(f)
 }
+
+// MARK: Options (OptionsProvider)
+
+/// Annual risk-free rate: the 13-week T-bill (^IRX), else 4%. Kept for an hour.
+pub fn risk_free_rate() -> f64 {
+    use std::sync::Mutex;
+    static MEM: Mutex<Option<(f64, f64)>> = Mutex::new(None);
+    if let Some((t, r)) = MEM.lock().ok().and_then(|g| *g) {
+        if now().t - t < 3600.0 {
+            return r;
+        }
+    }
+    let r = match quote("^IRX") {
+        Ok(q) if q.price > 0.0 && q.price < 20.0 => q.price / 100.0,
+        _ => chartizer_core::options::DEFAULT_RATE,
+    };
+    if let Ok(mut g) = MEM.lock() {
+        *g = Some((now().t, r));
+    }
+    r
+}
+
+fn yahoo_options(symbol: &str, ticker: &str, expiry: Option<f64>, rate: f64) -> Result<chartizer_core::option_chain::OptionChain, DataError> {
+    use chartizer_core::option_chain::{parse_yahoo, utc_day};
+    // Yahoo dates an expiry at 00:00 UTC of its day. The crumb goes after a query, so there always is one.
+    let q = expiry.map(|e| format!("date={}", utc_day(e) as i64)).unwrap_or_else(|| "straddle=false".into());
+    let url = format!("https://query2.finance.yahoo.com/v7/finance/options/{}?{q}", encode(ticker));
+    let v = yahoo_crumb_json(&url)?;
+    parse_yahoo(&v, symbol, rate, now().t).map_err(DataError::BadResponse)
+}
+
+fn deribit_rows(cur: &str) -> Result<Vec<Value>, DataError> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static MEM: OnceLock<Mutex<HashMap<String, (f64, Vec<Value>)>>> = OnceLock::new();
+    let mem = MEM.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some((t, r)) = mem.lock().ok().and_then(|g| g.get(cur).cloned()) {
+        if now().t - t < 30.0 {
+            return Ok(r);
+        }
+    }
+    let v = get_json(&format!("https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency={cur}&kind=option"))
+        .map_err(|_| DataError::BadResponse("Deribit options didn't load".into()))?;
+    let rows = v["result"].as_array().cloned().ok_or_else(|| DataError::BadResponse("Deribit options didn't load".into()))?;
+    if let Ok(mut g) = mem.lock() {
+        g.insert(cur.to_string(), (now().t, rows.clone()));
+    }
+    Ok(rows)
+}
+
+/// The options chain of `symbol` for the expiry nearest `expiry` (unix seconds), priced (IV, greeks, theoretical
+/// value from the mids). Without an expiry: the one nearest a month out, as the Options window opens. Stocks, ETFs and
+/// indices from Yahoo (crumb session; ^GSPC as ^SPX), BTC and ETH from Deribit. Cached for 60 seconds. Blocks.
+pub fn options(symbol: &str, expiry: Option<f64>) -> Result<chartizer_core::option_chain::OptionChain, DataError> {
+    use chartizer_core::option_chain::{nearest_expiry, parse_deribit, OptionChain, OptionVenue};
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, (f64, OptionChain)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = format!("{symbol}|{}", expiry.map(|e| e as i64).unwrap_or(0));
+    if let Some((t, c)) = cache.lock().ok().and_then(|g| g.get(&key).cloned()) {
+        if now().t - t < 60.0 {
+            return Ok(c);
+        }
+    }
+    let n = now().t;
+    let mut c = match OptionVenue::of(symbol, now()) {
+        OptionVenue::Yahoo(y) => {
+            let rate = risk_free_rate();
+            let mut c = yahoo_options(symbol, &y, expiry, rate)?;
+            if expiry.is_none() {
+                if let Some(target) = nearest_expiry(&c.expiries, n, chartizer_core::options_view::DEFAULT_DAYS).filter(|t| *t != c.expiry) {
+                    c = yahoo_options(symbol, &y, Some(target), rate)?;
+                }
+            }
+            c
+        }
+        OptionVenue::Deribit(cur) => {
+            let rows = deribit_rows(&cur)?;
+            let first = parse_deribit(&rows, symbol, &cur, expiry, n).map_err(DataError::BadResponse)?;
+            match expiry {
+                Some(_) => first,
+                None => {
+                    let target = nearest_expiry(&first.expiries, n, chartizer_core::options_view::DEFAULT_DAYS);
+                    parse_deribit(&rows, symbol, &cur, target, n).map_err(DataError::BadResponse)?
+                }
+            }
+        }
+        OptionVenue::Futures(_) => {
+            return Err(DataError::BadResponse("No free source has futures options chains. Use Strategy to price legs from a volatility you set.".into()))
+        }
+        OptionVenue::None => return Err(DataError::BadResponse(format!("{} has no listed options", symbols::display(symbol)))),
+    };
+    c.price(n);
+    if let Ok(mut g) = cache.lock() {
+        g.insert(key, (n, c.clone()));
+    }
+    Ok(c)
+}
