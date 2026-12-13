@@ -6,7 +6,7 @@ import Foundation
 enum Defaults {
     static let symbol = "SPY"
     /// Brokerage data sources, first to last (each used only once connected).
-    static let dataSources = ["etrade", "tastytrade", "schwab", "tradier", "alpaca"]
+    static let dataSources = ["etrade", "tastytrade", "schwab", "tradier", "alpaca", "ibkr"]
     static let interval: Interval = .w1
     static var movingAverages: [MovingAverage] {
         [MovingAverage(kind: .ema, length: 20, colorHex: "#7FE85A"),

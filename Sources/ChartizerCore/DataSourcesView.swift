@@ -13,8 +13,9 @@ struct DataSourcesSettings: View {
             Text("Data sources").font(.headline)
             Text("Connected brokers serve quotes, charts and option chains for stocks, ETFs and indices, first to last; Yahoo fills in whatever they don't have. Read-only: Chartizer never places orders. Keys and sign-ins stay in this device's Keychain.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            ForEach(Array(hub.order.enumerated()), id: \.element) { i, b in
-                BrokerRow(broker: b, index: i, count: hub.order.count, expanded: open == b) { open = open == b ? nil : b }
+            let shown = hub.order.filter { BrokerID.available.contains($0) }
+            ForEach(Array(shown.enumerated()), id: \.element) { i, b in
+                BrokerRow(broker: b, index: i, count: shown.count, expanded: open == b) { open = open == b ? nil : b }
             }
             Button("Reset order") { hub.order = BrokerID.allCases; hub.disabled = [] }
                 .font(.caption).buttonStyle(.borderless)
@@ -29,6 +30,8 @@ private struct BrokerRow: View {
     let count: Int
     let expanded: Bool
     let toggle: () -> Void
+    @StateVar private var showHelp = false
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         let hub = BrokerHub.shared
@@ -44,6 +47,9 @@ private struct BrokerRow: View {
                     Text(status.label).font(.caption)
                         .foregroundStyle(status.isConnected ? Color(hex: "#089981") : (status == .notSetUp ? .secondary : Color(hex: "#F23645")))
                 }
+                Button { showHelp = true } label: { Image(systemName: "info.circle") }
+                    .tip("How to get \(broker.title) API access")
+                    .popover(isPresented: $showHelp, arrowEdge: .trailing) { help }
                 Spacer()
                 Button { move(-1) } label: { Image(systemName: "chevron.up") }.disabled(index == 0).tip("Use before the one above")
                 Button { move(1) } label: { Image(systemName: "chevron.down") }.disabled(index == count - 1).tip("Use after the one below")
@@ -55,8 +61,11 @@ private struct BrokerRow: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(broker.blurb).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if !broker.testedLive {
-                        Text("Not yet tried with a live \(broker.title) account: tell Claude if anything looks off.")
-                            .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 4) {
+                            Text("Not yet tested with a live account.")
+                            Link("Report issues on GitHub", destination: URL(string: "https://github.com/icypools/chartizer/issues")!)
+                        }
+                        .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                     }
                     BrokerSetup(broker: broker)
                     if status != .notSetUp {
@@ -69,11 +78,35 @@ private struct BrokerRow: View {
         .padding(.vertical, 3)
     }
 
+    /// The ⓘ popover: how to get API access, step by step.
+    private var help: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Connect \(broker.title)").font(.headline)
+            ForEach(Array(broker.setupSteps.enumerated()), id: \.offset) { k, step in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(k + 1).").monospacedDigit().foregroundStyle(.secondary)
+                    Text(step).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Button("Open \(broker.title)'s developer page") { openURL(broker.setupURL) }
+            Text("Market data only: Chartizer never places orders. Keys stay in this device's Keychain.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.callout)
+        .padding(14)
+        .frame(width: 340)
+        #if os(iOS)
+        .presentationCompactAdaptation(.popover)
+        #endif
+    }
+
+    /// Moves within the full order (brokers this device can't use keep their place).
     private func move(_ d: Int) {
         var o = BrokerHub.shared.order
+        let shown = o.filter { BrokerID.available.contains($0) }
         let j = index + d
-        guard o.indices.contains(j) else { return }
-        o.swapAt(index, j)
+        guard shown.indices.contains(j), let a = o.firstIndex(of: shown[index]), let b = o.firstIndex(of: shown[j]) else { return }
+        o.swapAt(a, b)
         BrokerHub.shared.order = o
     }
 }
@@ -128,6 +161,19 @@ private struct BrokerSetup: View {
                     var c = BrokerCredentials(); c["token"] = a.trimmingCharacters(in: .whitespacesAndNewlines); c.save(.tradier)
                     BrokerHub.shared.setStatus(.tradier, .connected(until: nil)); message = "Saved."
                 }.disabled(a.isEmpty)
+            case .ibkr:
+                TextField("Gateway address", text: $a, prompt: Text(IBKRClient.defaultGateway))
+                Button("Connect") {
+                    run {
+                        var c = BrokerCredentials(); c["gateway"] = a.isEmpty ? IBKRClient.defaultGateway : a.trimmingCharacters(in: .whitespaces)
+                        #if os(macOS)
+                        guard let client = IBKRClient(credentials: c, transport: URLSessionTransport()) else { return "Enter the gateway's address." }
+                        try await client.checkSignIn()
+                        #endif
+                        c.save(.ibkr); BrokerHub.shared.setStatus(.ibkr, .connected(until: nil))
+                        return "Connected to the gateway. Keep it running while you use Chartizer."
+                    }
+                }.disabled(busy)
             case .alpaca:
                 TextField("API key ID", text: $a)
                 SecureField("Secret key", text: $b)

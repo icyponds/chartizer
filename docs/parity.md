@@ -58,6 +58,8 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 | Volume profiles (visible range, fixed period) | ✓ | not yet | Same settings, edited from the Indicators sheet |
 | VWAP: anchors (period, bars in view, date), ±σ bands, several at once | ✓ | not yet | Same anchors and bands, edited from the Indicators sheet. Right-click "Anchor VWAP here" is Mac-only (no hover on touch): pick a date in the editor |
 | Brokerage data sources (E*TRADE, tastytrade, Schwab, Tradier, Alpaca), order, fallback to Yahoo | ✓ | not yet | Same Data sources section in Settings; sign-ins are per device (Keychain, not synced) |
+| Broker setup help (ⓘ on each broker) | ✓ | not yet | Same popover |
+| Interactive Brokers through the Client Portal Gateway | Mac-only | — | IBKR's gateway runs on the Mac and is reached at localhost; the iPhone can't reach it |
 | Rounded tick flash (toolbar price, watchlist prices) | ✓ | not yet | Same |
 | Panels close with × at top left (and Esc / click outside on Mac, swipe on iOS) | ✓ | not yet | Same header on both |
 | Chart themes (8 families, each light and dark), whole-chart palette | ✓ | 2026-12-12 sim | Chart style sheet; Settings → Display for mixing |

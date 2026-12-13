@@ -9,8 +9,17 @@ import CryptoKit
 // Keys and tokens live only in the Keychain (one item per broker), never in settings files or the repository.
 
 enum BrokerID: String, CaseIterable, Codable, Sendable, Identifiable {
-    case etrade, tastytrade, schwab, tradier, alpaca
+    case etrade, tastytrade, schwab, tradier, alpaca, ibkr
     var id: String { rawValue }
+
+    /// The brokers this device can use: IBKR's gateway runs on a Mac, so the iPhone has the others.
+    static var available: [BrokerID] {
+        #if os(iOS)
+        allCases.filter { $0 != .ibkr }
+        #else
+        allCases
+        #endif
+    }
 
     var title: String {
         switch self {
@@ -19,6 +28,7 @@ enum BrokerID: String, CaseIterable, Codable, Sendable, Identifiable {
         case .schwab: "Schwab"
         case .tradier: "Tradier"
         case .alpaca: "Alpaca"
+        case .ibkr: "Interactive Brokers"
         }
     }
 
@@ -29,6 +39,7 @@ enum BrokerID: String, CaseIterable, Codable, Sendable, Identifiable {
         case .schwab: SchwabTranslator()
         case .tradier: TradierTranslator()
         case .alpaca: AlpacaTranslator()
+        case .ibkr: IBKRTranslator()
         }
     }
 
@@ -37,7 +48,7 @@ enum BrokerID: String, CaseIterable, Codable, Sendable, Identifiable {
         switch self {
         case .etrade: [.quotes, .options, .search]          // no candle history: charts come from Yahoo
         case .tastytrade, .schwab, .tradier: [.quotes, .bars, .options, .search]
-        case .alpaca: [.quotes, .bars]
+        case .alpaca, .ibkr: [.quotes, .bars]
         }
     }
 
@@ -49,6 +60,59 @@ enum BrokerID: String, CaseIterable, Codable, Sendable, Identifiable {
         case .schwab: "Real-time quotes, long chart history, options. Schwab asks you to sign in again every 7 days."
         case .tradier: "Real-time quotes, chart history and options with a Tradier brokerage account's API token."
         case .alpaca: "Free account: IEX real-time quotes (about 2–3 % of volume) and history; full market data is a paid plan."
+        case .ibkr: "Quotes and chart history through IBKR's Client Portal Gateway, running on this Mac (IBKR Pro, with your market-data subscriptions)."
+        }
+    }
+
+    /// How to get access, step by step (the ⓘ next to each broker).
+    var setupSteps: [String] {
+        switch self {
+        case .etrade: [
+            "Sign in at E*TRADE's developer site and request a consumer key and secret (a sandbox key comes first; ask for a production key to see real data).",
+            "On etrade.com, accept the real-time market data agreement (otherwise quotes are delayed).",
+            "Paste the key and secret here (tick Sandbox for sandbox keys), click Sign in, approve on E*TRADE's page and paste the code it shows.",
+            "Sign in again each day: E*TRADE ends the session at midnight Eastern.",
+        ]
+        case .tastytrade: [
+            "On my.tastytrade.com, open your profile's API page and turn on API access (needs a funded account).",
+            "Create an OAuth application for personal use with the read scope, and copy its client secret.",
+            "Click Create Grant to get a refresh token.",
+            "Paste the client secret and the refresh token here and click Connect. It stays connected until you revoke the grant.",
+        ]
+        case .schwab: [
+            "Register at Schwab's developer portal with your Schwab login and create an app with the Market Data product; set its callback URL to https://127.0.0.1.",
+            "Wait until the app's status is Ready For Use (Schwab reviews it, usually within a few days).",
+            "Paste the app key and secret here, click Sign in, approve in Schwab's page, then copy the address the browser ends on (it fails to load; that's expected) and paste it.",
+            "Sign in again every 7 days: Schwab's refresh token lasts a week.",
+        ]
+        case .tradier: [
+            "Open a Tradier brokerage account (the free sandbox has delayed data only).",
+            "In Tradier's dashboard, open Settings → API Access and copy the account's access token.",
+            "Paste it here and click Connect. The token doesn't expire until you regenerate it.",
+        ]
+        case .alpaca: [
+            "Sign up at Alpaca (a free paper-trading account is enough for market data).",
+            "In the dashboard, generate API keys and copy the key ID and the secret (shown once).",
+            "Paste both here. Tick Paid plan only with Alpaca's paid market-data plan (full SIP feed); the free plan is IEX.",
+        ]
+        case .ibkr: [
+            "Have an IBKR Pro account with the market-data subscriptions you want (data follows your IBKR subscriptions).",
+            "Download IBKR's Client Portal Gateway (needs Java), unzip it and start it in Terminal: bin/run.sh root/conf.yaml",
+            "Open https://localhost:5000 in your browser, accept the certificate warning, and sign in with your IBKR login (and two-factor).",
+            "Click Connect here. If the gateway signs out (after IBKR's nightly reset or a sign-in elsewhere), sign in again in the browser.",
+        ]
+        }
+    }
+
+    /// Where to start (opened in the browser).
+    var setupURL: URL {
+        switch self {
+        case .etrade: URL(string: "https://developer.etrade.com/getting-started")!
+        case .tastytrade: URL(string: "https://developer.tastytrade.com")!
+        case .schwab: URL(string: "https://developer.schwab.com")!
+        case .tradier: URL(string: "https://dash.tradier.com/settings/api")!
+        case .alpaca: URL(string: "https://app.alpaca.markets")!
+        case .ibkr: URL(string: "https://www.interactivebrokers.com/campus/ibkr-api-page/cpapi-v1/")!
         }
     }
 
@@ -285,6 +349,12 @@ final class BrokerHub: @unchecked Sendable {
         case .schwab: return SchwabClient(credentials: c, transport: transport)
         case .tradier: return TradierClient(credentials: c, transport: transport)
         case .alpaca: return AlpacaClient(credentials: c, transport: transport)
+        case .ibkr:
+            #if os(iOS)
+            return nil
+            #else
+            return IBKRClient(credentials: c, transport: transport)
+            #endif
         }
     }
 
@@ -329,6 +399,8 @@ final class BrokerHub: @unchecked Sendable {
     /// The broker's symbol for a Chartizer symbol, or nil when it doesn't carry it.
     static func brokerSymbol(_ s: String, _ b: BrokerID) -> String? {
         guard let i = Instrument.parse(s) else { return nil }
+        // IBKR: the adapter looks up the conid itself; US stocks, ETFs and indices only.
+        if b == .ibkr { return [.equity, .index].contains(i.assetClass) && Instrument.homeVenues.contains(i.venue ?? "US") ? s : nil }
         return b.translator.symbol(for: i)
     }
 }

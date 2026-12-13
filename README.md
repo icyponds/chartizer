@@ -153,7 +153,7 @@ Connect the brokerage accounts you have in **Settings → Data sources** (Mac an
 each kind of data (quotes, chart history, option chains, symbol search) comes from the first connected broker, in the
 order you set, that offers it and carries the symbol; Yahoo fills in the rest, and the chart says which source served
 what ("E*TRADE quotes · Yahoo history"). Market data only: Chartizer never calls an order or account endpoint. Keys and
-sign-ins are kept in this device's Keychain, never in settings files, iCloud sync or the repository. None of the five has
+sign-ins are kept in this device's Keychain, never in settings files, iCloud sync or the repository. None of them has
 been tried with a live account yet; each is built from its API reference and tested against recorded responses.
 
 | Broker | Quotes | Chart history | Options | Sign-in |
@@ -163,6 +163,7 @@ been tried with a live account yet; each is built from its API reference and tes
 | Schwab | real-time | yes, 20 years daily | chains | your app key and secret, then a browser sign-in; again every 7 days |
 | Tradier | real-time | yes | chains with greeks | API access token |
 | Alpaca | IEX on the free plan (SIP if you pay) | yes | — | API key ID and secret |
+| Interactive Brokers (Mac) | your IBKR subscriptions | yes | — (Yahoo) | IBKR's Client Portal Gateway running on the Mac, signed in at https://localhost:5000 in the browser |
 
 **Connecting E*TRADE**
 
@@ -184,7 +185,10 @@ been tried with a live account yet; each is built from its API reference and tes
 then *Create Grant* for a refresh token. Schwab: developer.schwab.com → create an app (Market Data Production) with
 callback `https://127.0.0.1`; when it's "Ready For Use", enter its key and secret, sign in, and paste the address the
 browser ends on (`https://127.0.0.1/?code=…`, which doesn't load: that's expected). Tradier: Settings → API Access →
-token. Alpaca: dashboard → API keys.
+token. Alpaca: dashboard → API keys. Interactive Brokers (IBKR Pro): download IBKR's Client Portal Gateway (needs
+Java), start it with `bin/run.sh root/conf.yaml`, sign in at https://localhost:5000 in your browser (accept the
+certificate warning), then press Connect in Chartizer; its self-signed certificate is trusted for localhost only. Mac
+only, since the gateway runs on the Mac. Each broker's ⓘ in Settings shows these steps.
 
 ## AI control (MCP)
 
