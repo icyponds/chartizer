@@ -155,10 +155,10 @@ struct ChartStyleSettings: View {
                     Text("Up").font(.caption).foregroundStyle(.secondary)
                     Text("Down").font(.caption).foregroundStyle(.secondary)
                 }
-                GridRow { Toggle("Body", isOn: flag(\.showBody)); picker(\.upBody); picker(\.downBody) }
-                GridRow { Toggle("Border", isOn: flag(\.showBorder)); picker(\.upBorder); picker(\.downBorder) }
-                GridRow { Toggle("Wick", isOn: flag(\.showWick)); picker(\.upWick); picker(\.downWick) }
-                GridRow { Text("Bars, baseline"); picker(\.upColor).disabled(store.chartStyle.monoBars); picker(\.downColor).disabled(store.chartStyle.monoBars) }
+                GridRow { partToggle("Body", flag(\.showBody)); picker(\.upBody); picker(\.downBody) }
+                GridRow { partToggle("Border", flag(\.showBorder)); picker(\.upBorder); picker(\.downBorder) }
+                GridRow { partToggle("Wick", flag(\.showWick)); picker(\.upWick); picker(\.downWick) }
+                GridRow { Text("Bars, baseline").lineLimit(1).fixedSize(); picker(\.upColor).disabled(store.chartStyle.monoBars); picker(\.downColor).disabled(store.chartStyle.monoBars) }
                 GridRow { Text(""); Toggle("Black and white", isOn: flag(\.monoBars)).gridCellColumns(2) }
                 GridRow {
                     Text("Line")
@@ -188,13 +188,28 @@ struct ChartStyleSettings: View {
     }
 }
 
+/// A candle part's on/off: a checkbox on the Mac; on iOS the name and a switch, the name on one line
+/// ("Border" broke into "Bor-der" next to the wide iOS switch).
+@ViewBuilder private func partToggle(_ title: String, _ on: Binding<Bool>) -> some View {
+    #if os(macOS)
+    Toggle(title, isOn: on)
+    #else
+    HStack(spacing: 8) {
+        Text(title).lineLimit(1).fixedSize()
+        Spacer(minLength: 4)
+        Toggle(title, isOn: on).labelsHidden()
+    }
+    #endif
+}
+
 private struct LabeledSlider: View {
     let title: String
     @Binding var value: Double
     let range: ClosedRange<Double>
     var body: some View {
         HStack {
-            Text(title).frame(width: 100, alignment: .leading)
+            // One line always: "Bar thickness" wrapped in the phone's 100 pt column.
+            Text(title).lineLimit(1).fixedSize().frame(minWidth: 100, alignment: .leading)
             Slider(value: $value, in: range)
             Text(String(format: "%.0f%%", value * 100)).monospacedDigit().frame(width: 40, alignment: .trailing)
         }

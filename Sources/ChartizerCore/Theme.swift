@@ -614,7 +614,8 @@ struct ThemePicker: View {
                             .clipShape(RoundedRectangle(cornerRadius: 6))
                             .overlay(RoundedRectangle(cornerRadius: 6)
                                 .strokeBorder(picked ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: picked ? 2 : 1))
-                            Text(f.name).font(.caption).lineLimit(1).truncationMode(.tail)
+                            Text(f.name).font(.caption).lineLimit(2, reservesSpace: false).multilineTextAlignment(.leading)
+                                .minimumScaleFactor(0.85).fixedSize(horizontal: false, vertical: true)
                                 .foregroundStyle(picked ? Color.accentColor : Color.primary)
                         }
                         .contentShape(Rectangle())
