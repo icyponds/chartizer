@@ -85,3 +85,29 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 | Scale switches (% log ETH auto) as floating glass capsules | ✓ | 2026-12-12 sim | Same shared control (ScaleControls); invert stays in the ⋯ menu |
 | Symbol search as a floating glass panel (like Spotlight) | ✓ | 2026-12-12 sim | Search tab |
 | Glass buttons (Done, Save, Close; option legs) | ✓ | 2026-12-12 sim | Same shared views |
+
+## New platforms (port in progress, branch port/rust-core)
+
+The Linux (GTK 4 / libadwaita), Windows (WinUI 3 / Mica) and Android (Compose / Material 3) apps run on the Rust core
+in `core/` (see docs/port-plan.md). `✓` done, `◐` partly, `—` not built yet. "Verified" is the date of the CI run whose
+screenshots showed it (workflows `linux.yml`, `windows.yml`, `android.yml`; artifacts `*-screenshots`). This table
+isn't part of the iOS definition-of-done check; a feature reaches parity on a platform when its cell is `✓`.
+
+| Feature | Linux | Windows | Android | Verified | Notes |
+|---|---|---|---|---|---|
+| Core logic: indicators, VWAP, profiles, bars, formulas, options math, portfolios, sync merge, symbols | ✓ | ✓ | ✓ | 2026-12-13 CI | Shared Rust core; bit-identical to Swift on Apple, within 1e-9 elsewhere (goldens in core/golden) |
+| Data: Yahoo (stocks, ETFs, indices, futures, FX, rates) and Coinbase (crypto) | ✓ | ✓ | ✓ | 2026-12-13 CI | chartizer-data; brokers, FRED, CNBC, Kraken / Binance / OKX not yet |
+| Watchlist: shared watchlists.json, sections, live quotes and change | ◐ | ◐ | ◐ | 2026-12-13 CI | Shows the selected list; no editing, list switching or tick flash yet |
+| Chart: all 13 chart types, volume, last-price tag | ✓ | ✓ | ✓ | 2026-12-13 CI | Draw list from the core, painted with Cairo / Win2D / Android canvas |
+| Pan, zoom, reset, crosshair and OHLC legend | ✓ | ✓ | ✓ | 2026-12-13 CI | Drag / wheel; touch: drag, pinch, long-press crosshair |
+| Timeframes | ◐ | ◐ | ◐ | 2026-12-13 CI | 12 in the picker; no starred chips or custom ones |
+| Log and % scale | ✓ | ✓ | ✓ | 2026-12-13 CI | Invert, auto-scale toggle and ETH toggle not yet |
+| Indicators: add and remove, panes | ◐ | ◐ | ◐ | 2026-12-13 CI | All but the volume profiles and net dollar volume; no per-indicator settings yet |
+| Moving averages (shipped set) | ◐ | ◐ | ◐ | 2026-12-13 CI | Defaults.swift's eight; not configurable yet |
+| Light / dark, chart themes | ◐ | ◐ | ◐ | 2026-12-13 CI | Follows the system with Paper / Paper Dark; other themes and the theme editor not yet |
+| Compare symbols, formulas | — | — | — | | |
+| Drawing tools | — | — | — | | |
+| Events (E / D), financials, options chain and strategies, futures curves, portfolios | — | — | — | | Core math is ported; UI not yet |
+| Multi-chart grid, layouts | — | — | — | | |
+| Settings and reset to defaults, sync | — | — | — | | |
+| AI control (MCP server) | — | — | — | | Mac-only today (iOS has none either); the Linux and Windows apps could host it later |
