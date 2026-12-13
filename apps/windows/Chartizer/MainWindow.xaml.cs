@@ -57,8 +57,8 @@ public sealed partial class MainWindow : Window
         SetTitleBar(TitleBar);
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1440, 900));
 
-        chart = Native.cz_chart_new(IsDark);
-        Root.ActualThemeChanged += (_, _) => { Native.cz_chart_set_dark(chart, IsDark); Canvas.Invalidate(); FillQuotes(null); };
+        chart = Native.cz_chart_new(IsDark ? 1 : 0);
+        Root.ActualThemeChanged += (_, _) => { Native.cz_chart_set_dark(chart, IsDark ? 1 : 0); Canvas.Invalidate(); FillQuotes(null); };
 
         using (var cat = JsonDocument.Parse(Native.Catalog()))
         {
@@ -73,7 +73,7 @@ public sealed partial class MainWindow : Window
         foreach (var (shortName, name) in studies)
         {
             var item = new ToggleMenuFlyoutItem { Text = name, IsChecked = on.Contains(shortName.ToUpperInvariant()) };
-            item.Click += (_, _) => { lock (chartLock) Native.cz_chart_toggle_study(chart, shortName, item.IsChecked); Canvas.Invalidate(); };
+            item.Click += (_, _) => { lock (chartLock) Native.cz_chart_toggle_study(chart, shortName, item.IsChecked ? 1 : 0); Canvas.Invalidate(); };
             StudiesMenu.Items.Add(item);
         }
         TypeBox.SelectedIndex = 1;
@@ -281,7 +281,7 @@ public sealed partial class MainWindow : Window
 
     private void Scale_Click(object sender, RoutedEventArgs e)
     {
-        lock (chartLock) Native.cz_chart_set_scale(chart, LogButton.IsChecked == true, PercentButton.IsChecked == true);
+        lock (chartLock) Native.cz_chart_set_scale(chart, LogButton.IsChecked == true ? 1 : 0, PercentButton.IsChecked == true ? 1 : 0);
         Canvas.Invalidate();
     }
 

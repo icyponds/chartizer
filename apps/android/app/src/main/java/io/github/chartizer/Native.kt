@@ -8,14 +8,14 @@ import com.sun.jna.Pointer
 @Suppress("FunctionName")
 interface CoreLib : Library {
     fun cz_free(p: Pointer?)
-    fun cz_chart_new(dark: Boolean): Pointer
+    fun cz_chart_new(dark: Int): Pointer
     fun cz_chart_free(h: Pointer)
-    fun cz_chart_set_dark(h: Pointer, dark: Boolean)
-    fun cz_chart_load(h: Pointer, symbol: String, interval: String, demo: Boolean): Pointer?
+    fun cz_chart_set_dark(h: Pointer, dark: Int)
+    fun cz_chart_load(h: Pointer, symbol: String, interval: String, demo: Int): Pointer?
     fun cz_chart_set_type(h: Pointer, index: Int)
     fun cz_chart_set_studies(h: Pointer, shorts: String)
-    fun cz_chart_toggle_study(h: Pointer, short: String, on: Boolean)
-    fun cz_chart_set_scale(h: Pointer, log: Boolean, percent: Boolean)
+    fun cz_chart_toggle_study(h: Pointer, short: String, on: Int)
+    fun cz_chart_set_scale(h: Pointer, log: Int, percent: Int)
     fun cz_chart_pan(h: Pointer, dx: Double)
     fun cz_chart_zoom(h: Pointer, factor: Double)
     fun cz_chart_reset_view(h: Pointer)

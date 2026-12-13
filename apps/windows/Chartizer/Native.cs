@@ -8,17 +8,17 @@ internal static partial class Native
     private const string Lib = "chartizer_ffi";
 
     [LibraryImport(Lib)] private static partial void cz_free(IntPtr p);
-    [LibraryImport(Lib)] internal static partial IntPtr cz_chart_new([MarshalAs(UnmanagedType.U1)] bool dark);
+    [LibraryImport(Lib)] internal static partial IntPtr cz_chart_new(int dark);
     [LibraryImport(Lib)] internal static partial void cz_chart_free(IntPtr h);
-    [LibraryImport(Lib)] internal static partial void cz_chart_set_dark(IntPtr h, [MarshalAs(UnmanagedType.U1)] bool dark);
+    [LibraryImport(Lib)] internal static partial void cz_chart_set_dark(IntPtr h, int dark);
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
-    private static partial IntPtr cz_chart_load(IntPtr h, string symbol, string interval, [MarshalAs(UnmanagedType.U1)] bool demo);
+    private static partial IntPtr cz_chart_load(IntPtr h, string symbol, string interval, int demo);
     [LibraryImport(Lib)] internal static partial void cz_chart_set_type(IntPtr h, uint index);
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)] internal static partial void cz_chart_set_studies(IntPtr h, string shorts);
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial void cz_chart_toggle_study(IntPtr h, string shortName, [MarshalAs(UnmanagedType.U1)] bool on);
+    internal static partial void cz_chart_toggle_study(IntPtr h, string shortName, int on);
     [LibraryImport(Lib)]
-    internal static partial void cz_chart_set_scale(IntPtr h, [MarshalAs(UnmanagedType.U1)] bool log, [MarshalAs(UnmanagedType.U1)] bool percent);
+    internal static partial void cz_chart_set_scale(IntPtr h, int log, int percent);
     [LibraryImport(Lib)] internal static partial void cz_chart_pan(IntPtr h, double dx);
     [LibraryImport(Lib)] internal static partial void cz_chart_zoom(IntPtr h, double factor);
     [LibraryImport(Lib)] internal static partial void cz_chart_reset_view(IntPtr h);
@@ -41,7 +41,7 @@ internal static partial class Native
         return s;
     }
 
-    internal static string? Load(IntPtr h, string symbol, string interval, bool demo) => Take(cz_chart_load(h, symbol, interval, demo));
+    internal static string? Load(IntPtr h, string symbol, string interval, bool demo) => Take(cz_chart_load(h, symbol, interval, demo ? 1 : 0));
     internal static string Legend(IntPtr h) => Take(cz_chart_legend(h)) ?? "";
     internal static string Symbol(IntPtr h) => Take(cz_chart_symbol(h)) ?? "";
     internal static string Interval(IntPtr h) => Take(cz_chart_interval(h)) ?? "";

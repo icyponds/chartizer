@@ -52,7 +52,7 @@ data class Row(val symbol: String, val name: String, val section: Boolean)
 
 /** One chart (a core session handle) and the app's state around it. */
 class ChartModel(dark: Boolean, private val filesDir: File) {
-    val handle = Core.lib.cz_chart_new(dark)
+    val handle = Core.lib.cz_chart_new(if (dark) 1 else 0)
     val lock = Mutex()
     var version by mutableIntStateOf(0)
     var legend by mutableStateOf("")
@@ -105,7 +105,7 @@ class ChartModel(dark: Boolean, private val filesDir: File) {
     suspend fun load(symbol: String?, iv: String?, demo: Boolean) {
         loading = true
         if (iv != null) interval = iv
-        val err = withContext(Dispatchers.IO) { lock.withLock { Core.take(Core.lib.cz_chart_load(handle, symbol ?: "", iv ?: "", demo)) } }
+        val err = withContext(Dispatchers.IO) { lock.withLock { Core.take(Core.lib.cz_chart_load(handle, symbol ?: "", iv ?: "", if (demo) 1 else 0)) } }
         error = err
         loading = false
         refresh()
@@ -253,8 +253,8 @@ fun ChartScreen(model: ChartModel, demo: Boolean) {
             model.intervals.forEach { iv ->
                 FilterChip(selected = model.interval == iv, onClick = { scope.launch { model.load(null, iv, demo) } }, label = { Text(iv) })
             }
-            FilterChip(selected = log, onClick = { log = !log; model.edit { Core.lib.cz_chart_set_scale(it, log, pct) } }, label = { Text("log") })
-            FilterChip(selected = pct, onClick = { pct = !pct; model.edit { Core.lib.cz_chart_set_scale(it, log, pct) } }, label = { Text("%") })
+            FilterChip(selected = log, onClick = { log = !log; model.edit { Core.lib.cz_chart_set_scale(it, if (log) 1 else 0, if (pct) 1 else 0) } }, label = { Text("log") })
+            FilterChip(selected = pct, onClick = { pct = !pct; model.edit { Core.lib.cz_chart_set_scale(it, if (log) 1 else 0, if (pct) 1 else 0) } }, label = { Text("%") })
         }
         Text(model.legend, style = MaterialTheme.typography.bodySmall, maxLines = 1,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
@@ -288,7 +288,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean) {
                     val h = size.height / density
                     val json = if (model.lock.tryLock()) {
                         try {
-                            Core.lib.cz_chart_set_dark(model.handle, model.dark)
+                            Core.lib.cz_chart_set_dark(model.handle, if (model.dark) 1 else 0)
                             Core.take(Core.lib.cz_chart_render(model.handle, w.toDouble(), h.toDouble()))
                         } finally { model.lock.unlock() }
                     } else null

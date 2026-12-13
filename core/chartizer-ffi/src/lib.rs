@@ -2,6 +2,7 @@
 //! strings cross as UTF-8, and every string returned must be released with `cz_free`. Data calls block: call them
 //! off the UI thread. Handles aren't thread-safe; the shells serialize access to each one.
 //!
+//! Flags are ints (0 / 1), not C `bool`, so every caller's marshaling (P/Invoke, JNA) agrees on their size.
 //! JSON shapes: the draw list is `session::ops_json`; quotes are `{"SPY":[price, previousClose], …}`.
 
 use chartizer_core::indicators::StudyKind;
@@ -42,8 +43,8 @@ pub extern "C" fn cz_version() -> *mut c_char {
 }
 
 #[no_mangle]
-pub extern "C" fn cz_chart_new(dark: bool) -> *mut Session {
-    Box::into_raw(Box::new(Session::new(dark)))
+pub extern "C" fn cz_chart_new(dark: i32) -> *mut Session {
+    Box::into_raw(Box::new(Session::new(dark != 0)))
 }
 
 #[no_mangle]
@@ -54,8 +55,8 @@ pub extern "C" fn cz_chart_free(h: *mut Session) {
 }
 
 #[no_mangle]
-pub extern "C" fn cz_chart_set_dark(h: *mut Session, dark: bool) {
-    with(h, |c| c.set_dark(dark));
+pub extern "C" fn cz_chart_set_dark(h: *mut Session, dark: i32) {
+    with(h, |c| c.set_dark(dark != 0));
 }
 
 #[no_mangle]
@@ -71,7 +72,7 @@ pub extern "C" fn cz_chart_interval(h: *mut Session) -> *mut c_char {
 /// Fetches and shows `symbol` at `interval` ("D", "1h", …; empty keeps the current one). Blocks. Returns null on
 /// success, else an error message (to free). `demo`: generated bars instead of the network.
 #[no_mangle]
-pub extern "C" fn cz_chart_load(h: *mut Session, symbol: *const c_char, interval: *const c_char, demo: bool) -> *mut c_char {
+pub extern "C" fn cz_chart_load(h: *mut Session, symbol: *const c_char, interval: *const c_char, demo: i32) -> *mut c_char {
     let (sym, iv) = (s(symbol).trim().to_uppercase(), s(interval));
     let r = with(h, |c| {
         if !sym.is_empty() {
@@ -80,7 +81,7 @@ pub extern "C" fn cz_chart_load(h: *mut Session, symbol: *const c_char, interval
         if let Some(i) = Interval::from_name(&iv) {
             c.interval = i;
         }
-        let bars = if demo {
+        let bars = if demo != 0 {
             Ok(session::demo_bars(600, 42, c.interval))
         } else {
             chartizer_data::bars(&c.symbol, c.interval, session::defaults::EXTENDED_HOURS)
@@ -116,20 +117,20 @@ pub extern "C" fn cz_chart_set_studies(h: *mut Session, shorts: *const c_char) {
 }
 
 #[no_mangle]
-pub extern "C" fn cz_chart_toggle_study(h: *mut Session, short: *const c_char, on: bool) {
+pub extern "C" fn cz_chart_toggle_study(h: *mut Session, short: *const c_char, on: i32) {
     let v = s(short);
     with(h, |c| {
         if let Some(k) = StudyKind::ALL.iter().find(|k| k.short() == v) {
-            c.toggle_study(*k, on)
+            c.toggle_study(*k, on != 0)
         }
     });
 }
 
 #[no_mangle]
-pub extern "C" fn cz_chart_set_scale(h: *mut Session, log: bool, percent: bool) {
+pub extern "C" fn cz_chart_set_scale(h: *mut Session, log: i32, percent: i32) {
     with(h, |c| {
-        c.chart.options.log = log;
-        c.chart.options.percent = percent;
+        c.chart.options.log = log != 0;
+        c.chart.options.percent = percent != 0;
     });
 }
 
@@ -227,10 +228,10 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let h = cz_chart_new(false);
+        let h = cz_chart_new(0);
         let iv = CString::new("D").unwrap();
         let sym = CString::new("spy").unwrap();
-        assert!(cz_chart_load(h, sym.as_ptr(), iv.as_ptr(), true).is_null());
+        assert!(cz_chart_load(h, sym.as_ptr(), iv.as_ptr(), 1).is_null());
         let st = CString::new("BB,RSI").unwrap();
         cz_chart_set_studies(h, st.as_ptr());
         let r = cz_chart_render(h, 800.0, 500.0);
