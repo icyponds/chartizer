@@ -22,6 +22,7 @@ pub mod fred;
 pub mod net;
 pub mod portfolio;
 pub mod stream;
+pub mod wti;
 pub use portfolio::set_portfolios;
 
 #[derive(Debug)]
@@ -212,6 +213,12 @@ fn leaf_bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar
     // A connected broker first (Settings > Data sources), Yahoo for the rest.
     if let Some(b) = broker::route_bars(symbol, interval) {
         return Ok(clean(&b, true, interval.is_intraday()));
+    }
+    // CL=F's daily and longer charts with the dislocated expiry days taken from the second month (wti.rs).
+    if !interval.is_intraday() && wti::applies(symbol) {
+        let fixed = wti::fix(&yahoo_bars(symbol, Interval::D1, extended)?);
+        let out = if interval == Interval::D1 { fixed } else { resample(&fixed, interval, chrono_tz::America::New_York) };
+        return Ok(clean(&out, true, false));
     }
     let out = yahoo_bars(symbol, interval, extended);
     if out.is_ok() {

@@ -54,3 +54,24 @@ extension RustDataTests {
         XCTAssertGreaterThan(q["DERIBIT:DVOL"]?.price ?? 0, 0)
     }
 }
+
+extension RustDataTests {
+    /// The roll fix through the bridge: fewer than two bars come back as they went; the May 2020 expiry's -37
+    /// settlement takes the second month's (live: EIA's table, cached in a scratch folder by the test run).
+    func testWTIFixShortInput() async {
+        let one = [Bar(time: Date(timeIntervalSince1970: 1587355200), open: 18, high: 18, low: -40, close: -37.63, volume: 1)]
+        let out = await WTIRoll.fix(one)
+        XCTAssertEqual(out.map(\.close), [-37.63])
+        XCTAssertTrue(WTIRoll.applies("CL=F"))
+        XCTAssertFalse(WTIRoll.applies("CL1!") && WTIRoll.applies("AAPL"))
+    }
+
+    func testLiveWTIFix() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["CHARTIZER_LIVE"] == "1", "CHARTIZER_LIVE=1")
+        let t0 = Date(timeIntervalSince1970: 1587268800), t1 = Date(timeIntervalSince1970: 1587355200)   // Apr 19 and 20, 2020
+        let b = [Bar(time: t0, open: 18, high: 18.5, low: 17, close: 18.27, volume: 1), Bar(time: t1, open: 17.7, high: 17.9, low: -40.3, close: -37.63, volume: 1)]
+        let out = await WTIRoll.fix(b)
+        XCTAssertGreaterThan(out[1].close, 0)
+        XCTAssertEqual(out[1].open, 18.27)
+    }
+}

@@ -530,7 +530,7 @@ struct RoutedProvider: DataProvider {
         case .yahoo:
             if WTIRoll.applies(symbol), !interval.isIntraday {
                 let daily = try await stocks.bars(symbol: symbol, interval: .d1)
-                let fixed = await WTIRoll.shared.fix(daily)
+                let fixed = await WTIRoll.fix(daily)
                 return interval == .d1 ? fixed : resample(fixed, to: interval)
             }
             return try await stocks.bars(symbol: symbol, interval: interval)
@@ -626,84 +626,14 @@ struct CNBCProvider: DataProvider {
 // MARK: - WTI roll fix
 
 /// Yahoo's CL=F is the raw front month, so on the expiring contract's last days it shows things like the May 2020
-/// contract's −37 settlement, which a rolled USOIL/CL1! series never shows. On roll days where the front month
-/// dislocates from the second month, use the second month's settlement (EIA "Cushing, OK Crude Oil Future Contract 2",
-/// free, daily since 1985).
-actor WTIRoll {
-    static let shared = WTIRoll()
-    private var c2: [String: Double]?
-    private var fetched = Date.distantPast
-
+/// contract's −37 settlement; those days take the second month's settlement (EIA, daily since 1985): chartizer-data's
+/// wti.rs, which keeps EIA's table a day in Platform.cacheDir (eia-rclc2.json).
+enum WTIRoll {
     static func applies(_ symbol: String) -> Bool { SymbolMap.yahoo(symbol) == "CL=F" }
 
-    private static let dayKey: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "America/New_York")
-        f.dateFormat = "yyyy-MM-dd"; return f
-    }()
-
-    private func contract2() async -> [String: Double] {
-        if let c2, Date().timeIntervalSince(fetched) < 86400 { return c2 }
-        let cache = Platform.cacheDir.appendingPathComponent("eia-rclc2.json")
-        if c2 == nil, let d = try? Data(contentsOf: cache), let m = try? JSONDecoder().decode([String: Double].self, from: d) {
-            c2 = m
-            if let a = try? FileManager.default.attributesOfItem(atPath: cache.path)[.modificationDate] as? Date { fetched = a }
-            if Date().timeIntervalSince(fetched) < 86400 { return m }
-        }
-        var req = URLRequest(url: URL(string: "https://www.eia.gov/dnav/pet/hist/RCLC2D.htm")!, timeoutInterval: 20)
-        req.setValue("Mozilla/5.0 (Macintosh)", forHTTPHeaderField: "User-Agent")
-        guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 else { return c2 ?? [:] }
-        let html = String(decoding: d, as: UTF8.self)
-        // Rows: "2020 Apr-20 to Apr-24" then five cells Mon…Fri (blank on holidays).
-        var out: [String: Double] = [:]
-        let mon = DateFormatter(); mon.locale = Locale(identifier: "en_US_POSIX"); mon.timeZone = TimeZone(identifier: "America/New_York")
-        mon.dateFormat = "yyyy MMM-d"
-        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "America/New_York")!
-        let rowRe = try! NSRegularExpression(pattern: #"(\d{4} \w{3}-\s?\d+) to[^<]*</td>((?:\s*<td class='B3'>[^<]*</td>){5})"#)
-        let cellRe = try! NSRegularExpression(pattern: #"<td class='B3'>([^<]*)</td>"#)
-        let ns = html as NSString
-        for m in rowRe.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
-            let label = ns.substring(with: m.range(at: 1)).replacingOccurrences(of: "- ", with: "-")
-            guard let monday = mon.date(from: label) else { continue }
-            let cellsStr = ns.substring(with: m.range(at: 2))
-            for (k, c) in cellRe.matches(in: cellsStr, range: NSRange(location: 0, length: (cellsStr as NSString).length)).enumerated() {
-                let v = (cellsStr as NSString).substring(with: c.range(at: 1)).trimmingCharacters(in: .whitespaces)
-                if let x = Double(v), let day = cal.date(byAdding: .day, value: k, to: monday) { out[Self.dayKey.string(from: day)] = x }
-            }
-        }
-        guard out.count > 1000 else { return c2 ?? [:] }
-        c2 = out; fetched = Date()
-        try? FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let d = try? JSONEncoder().encode(out) { try? d.write(to: cache, options: .atomic) }
-        return out
-    }
-
     /// Daily bars in, daily bars out.
-    func fix(_ bars: [Bar]) async -> [Bar] {
-        let c2 = await contract2()
-        guard !c2.isEmpty, bars.count > 1 else { return bars }
-        var out = bars
-        for i in 1..<out.count {
-            let b = out[i]
-            guard let s = c2[Self.dayKey.string(from: b.time)], s > 0, Self.nearExpiry(b.time) else { continue }
-            // A normal front/second spread is a few %; only a dislocated expiry gets replaced.
-            guard b.close <= 0 || abs(b.close - s) / s > 0.06 || b.low <= 0 else { continue }
-            let open = out[i - 1].close
-            out[i] = Bar(time: b.time, open: open, high: max(open, s), low: min(open, s), close: s, volume: b.volume)
-        }
-        return out
-    }
-
-    /// Within the last 3 business days before CL's expiry (3 business days before the 25th of the prior month).
-    static func nearExpiry(_ d: Date) -> Bool {
-        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "America/New_York")!
-        let c = cal.dateComponents([.year, .month], from: d)
-        guard var anchor = cal.date(from: DateComponents(year: c.year, month: c.month, day: 25)) else { return false }
-        func isBiz(_ x: Date) -> Bool { !cal.isDateInWeekend(x) }
-        while !isBiz(anchor) { anchor = cal.date(byAdding: .day, value: -1, to: anchor)! }
-        var exp = anchor, n = 0
-        while n < 3 { exp = cal.date(byAdding: .day, value: -1, to: exp)!; if isBiz(exp) { n += 1 } }
-        let day = cal.startOfDay(for: d)
-        guard let from = cal.date(byAdding: .day, value: -4, to: exp) else { return false }
-        return day >= from && day <= exp
+    static func fix(_ bars: [Bar]) async -> [Bar] {
+        guard bars.count > 1, let r = try? await RustData.call("wtiFix", ["bars": RustCore.enc(bars)]), let b = RustCore.bars(r["bars"]) else { return bars }
+        return b
     }
 }
