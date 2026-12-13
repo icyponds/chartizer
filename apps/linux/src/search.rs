@@ -68,11 +68,12 @@ pub fn install(state: &Shared, ui: &Rc<Ui>, entry: &gtk::SearchEntry) {
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
     body.append(&scroll);
     body.append(&status);
-    let pop = gtk::Popover::builder().child(&body).autohide(true).has_arrow(false).build();
+    // Not autohide: typing stays in the field while the results show (as a completion list does); it closes on
+    // Escape, on a choice, when the field is cleared or loses focus.
+    let pop = gtk::Popover::builder().child(&body).autohide(false).has_arrow(false).build();
     pop.set_parent(entry);
     pop.set_position(gtk::PositionType::Bottom);
-    // Typing stays in the field while the results show.
-    pop.set_can_focus(false);
+    pop.set_halign(gtk::Align::Start);
     let hits: Rc<RefCell<Vec<SearchHit>>> = Rc::default();
     let token = Rc::new(Cell::new(0u64));
     let show: Rc<dyn Fn(Vec<SearchHit>, bool)> = {
@@ -96,12 +97,18 @@ pub fn install(state: &Shared, ui: &Rc<Ui>, entry: &gtk::SearchEntry) {
             if !pop.is_visible() {
                 pop.popup();
             }
+            if crate::env("CHARTIZER_SEARCH").is_some() {
+                eprintln!("search: {} hits, done {done}, popover visible {}", hits.borrow().len(), pop.is_visible());
+            }
         })
     };
     {
         let (state, show, token, pop) = (state.clone(), show.clone(), token.clone(), pop.clone());
         entry.connect_search_changed(move |e| {
             let q = e.text().trim().to_string();
+            if crate::env("CHARTIZER_SEARCH").is_some() {
+                eprintln!("search: changed to {q:?}");
+            }
             token.set(token.get() + 1);
             if q.is_empty() {
                 pop.popdown();
@@ -169,4 +176,18 @@ pub fn install(state: &Shared, ui: &Rc<Ui>, entry: &gtk::SearchEntry) {
         let pop = pop.clone();
         entry.connect_stop_search(move |_| pop.popdown());
     }
+    let focus = gtk::EventControllerFocus::new();
+    {
+        let (pop, token) = (pop.clone(), token.clone());
+        focus.connect_leave(move |_| {
+            // Leaving for one of the popover's own buttons keeps it: those close it themselves.
+            let (pop, token, t) = (pop.clone(), token.clone(), token.get());
+            glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || {
+                if token.get() == t && !pop.has_focus() && pop.focus_child().is_none() {
+                    pop.popdown();
+                }
+            });
+        });
+    }
+    entry.add_controller(focus);
 }
