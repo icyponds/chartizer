@@ -39,3 +39,23 @@ fn live_spy() {
     let q = quote("SPY").unwrap();
     assert!(q.price > 0.0);
 }
+
+#[test]
+fn coinbase_rows() {
+    let rows: Vec<serde_json::Value> = serde_json::from_str("[[200,9,12,10,11,5],[100,8,11,9,10,4],[200,9,12,10,11,5]]").unwrap();
+    let b = coinbase::parse(&rows);
+    assert_eq!(b.len(), 2);
+    assert_eq!((b[0].time, b[0].open, b[0].high, b[0].low, b[0].close, b[0].volume), (100.0, 9.0, 11.0, 8.0, 10.0, 4.0));
+    assert_eq!(coinbase::plan(Interval::M3), (60, 7));
+    assert_eq!(coinbase::plan(Interval::H4), (3600, 15));
+    assert_eq!(coinbase::plan(Interval::H12), (21600, 12));
+    assert_eq!(coinbase::plan(Interval::W1), (86400, 14));
+}
+
+#[test]
+#[ignore]
+fn live_btc() {
+    let b = bars("COINBASE:BTCUSD", Interval::D1, false).unwrap();
+    assert!(b.len() > 2000, "{}", b.len());
+    assert!(quote("COINBASE:ETHUSD").unwrap().price > 0.0);
+}

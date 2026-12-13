@@ -92,6 +92,7 @@ name = "chartizer-data"
 version = "0.1.0"
 dependencies = [
  "chartizer-core",
+ "chrono",
  "chrono-tz",
  "serde_json",
  "ureq",

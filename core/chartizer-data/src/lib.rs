@@ -159,20 +159,36 @@ fn encode(s: &str) -> String {
         .collect()
 }
 
-/// A symbol's bars for a timeframe, cleaned and resampled. `extended`: pre- and post-market bars on intraday charts.
+/// A symbol's bars for a timeframe, cleaned and resampled: crypto from Coinbase, everything else from Yahoo.
+/// `extended`: pre- and post-market bars on intraday charts.
 pub fn bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
+    if let Some(product) = symbols::crypto_product(symbol) {
+        return coinbase::bars(&product, interval);
+    }
+    yahoo_bars(symbol, interval, extended)
+}
+
+/// The latest price and previous close (crypto: change since 00:00 UTC, as in the Mac app).
+pub fn quote(symbol: &str) -> Result<Quote, DataError> {
+    if let Some(product) = symbols::crypto_product(symbol) {
+        return coinbase::quote(&product);
+    }
+    yahoo_quote(symbol)
+}
+
+fn yahoo_bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
     let (range, iv) = yahoo_request(interval);
     let r = chart(symbol, range, iv, interval.is_intraday() && extended)?;
     let mut out = parse_yahoo_bars(&r);
     if iv == "1d" && symbols::yahoo(symbol, now()).ends_with("=X") {
         out = fix_fx_daily_closes(&out, num(&r["meta"]["regularMarketPrice"]));
     }
-    let out = clean(&out, true, interval.is_intraday());
-    Ok(resample(&out, interval, chrono_tz::America::New_York))
+    // As in the Mac app: resampled, then cleaned (spike repair; intraday zero-volume prints pulled into line).
+    let out = resample(&out, interval, chrono_tz::America::New_York);
+    Ok(clean(&out, true, interval.is_intraday()))
 }
 
-/// The latest price and previous close.
-pub fn quote(symbol: &str) -> Result<Quote, DataError> {
+fn yahoo_quote(symbol: &str) -> Result<Quote, DataError> {
     let r = chart(symbol, "1d", "1d", false)?;
     let m = &r["meta"];
     let price = num(&m["regularMarketPrice"]).ok_or_else(|| DataError::BadResponse(format!("No price for {symbol}")))?;
@@ -188,4 +204,113 @@ pub fn quotes(syms: &[String]) -> Vec<(String, Quote)> {
         .map(|s| std::thread::spawn(move || quote(&s).ok().map(|q| (s, q))))
         .collect();
     handles.into_iter().filter_map(|h| h.join().ok().flatten()).collect()
+}
+
+/// Coinbase Exchange public candles and stats (no account needed).
+pub mod coinbase {
+    use super::*;
+    use chrono::{TimeZone, Utc};
+
+    const BASE: &str = "https://api.exchange.coinbase.com";
+
+    fn get(url: &str) -> Result<Value, DataError> {
+        for attempt in 0..3 {
+            match agent().get(url).set("Accept", "application/json").call() {
+                Ok(r) => return r.into_json::<Value>().map_err(|e| DataError::BadResponse(e.to_string())),
+                Err(_) if attempt < 2 => std::thread::sleep(Duration::from_millis(400 * (attempt + 1))),
+                Err(e) => return Err(DataError::Network(e.to_string())),
+            }
+        }
+        unreachable!()
+    }
+
+    fn iso(t: f64) -> String {
+        Utc.timestamp_opt(t as i64, 0).single().map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_default()
+    }
+
+    /// Granularity in seconds and how many 300-candle pages to load, for a timeframe.
+    pub fn plan(interval: Interval) -> (i64, usize) {
+        let gran = match interval.minutes() {
+            Some(m) => [1, 5, 15, 60, 360].into_iter().filter(|s| m % s == 0).max().unwrap_or(1) * 60,
+            None => 86_400,
+        };
+        let pages = match gran {
+            60 => 7,
+            300 | 900 => 10,
+            3600 => 15,
+            21_600 => 12,
+            _ => 14,
+        };
+        (gran, pages)
+    }
+
+    /// Rows `[time, low, high, open, close, volume]` (newest first, possibly overlapping) to bars.
+    pub fn parse(rows: &[Value]) -> Vec<Bar> {
+        let mut out: Vec<Bar> = rows
+            .iter()
+            .filter_map(|r| {
+                let a: Vec<f64> = r.as_array()?.iter().filter_map(num).collect();
+                (a.len() >= 6).then(|| Bar { time: a[0], open: a[3], high: a[2], low: a[1], close: a[4], volume: a[5] })
+            })
+            .collect();
+        out.sort_by(|a, b| a.time.total_cmp(&b.time));
+        out.dedup_by(|b, a| a.time == b.time);
+        out
+    }
+
+    pub fn bars(product: &str, interval: Interval) -> Result<Vec<Bar>, DataError> {
+        let (gran, pages) = plan(interval);
+        let mut end = now().t.floor();
+        let mut urls = vec![];
+        for _ in 0..pages {
+            let start = end - (gran * 300) as f64;
+            urls.push(format!("{BASE}/products/{product}/candles?granularity={gran}&start={}&end={}", iso(start), iso(end)));
+            end = start;
+        }
+        // Three pages at a time (Coinbase limits bursts), newest first; history stops at the first page that fails
+        // or comes back empty, so there's never a hole in the middle.
+        let mut rows: Vec<Value> = vec![];
+        'fetch: for (k, batch) in urls.chunks(3).enumerate() {
+            let got: Vec<Result<Value, DataError>> = batch
+                .iter()
+                .cloned()
+                .map(|u| std::thread::spawn(move || get(&u)))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|_| Err(DataError::Network("thread".into()))))
+                .collect();
+            for (j, page) in got.into_iter().enumerate() {
+                let first = k == 0 && j == 0;
+                match page {
+                    Ok(Value::Array(a)) if !a.is_empty() => rows.extend(a),
+                    Ok(Value::Array(_)) if !first => break 'fetch,
+                    Ok(v) if first => {
+                        let msg = v["message"].as_str().unwrap_or("Coinbase returned no candles").to_string();
+                        return Err(DataError::BadResponse(msg));
+                    }
+                    Err(e) if first => return Err(e),
+                    _ => break 'fetch,
+                }
+            }
+        }
+        Ok(clean(&resample(&parse(&rows), interval, chrono_tz::UTC), false, false))
+    }
+
+    pub fn quote(product: &str) -> Result<Quote, DataError> {
+        let stats = get(&format!("{BASE}/products/{product}/stats"))?;
+        let last = num(&stats["last"]).ok_or_else(|| DataError::BadResponse(format!("No price for {product}")))?;
+        let mut open = num(&stats["open"]).unwrap_or(last);
+        // The daily change is measured from today's 00:00 UTC open.
+        let today = (now().t / 86_400.0).floor() * 86_400.0;
+        if let Ok(Value::Array(a)) = get(&format!("{BASE}/products/{product}/candles?granularity=86400")) {
+            if let Some(first) = a.first().and_then(|f| f.as_array()) {
+                if let (Some(t), Some(o)) = (first.first().and_then(num), first.get(3).and_then(num)) {
+                    if t >= today {
+                        open = o;
+                    }
+                }
+            }
+        }
+        Ok(Quote { price: last, previous_close: open })
+    }
 }

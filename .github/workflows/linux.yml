@@ -28,6 +28,7 @@ jobs:
           GSK_RENDERER: cairo
           GDK_BACKEND: x11
           NO_AT_BRIDGE: "1"
+          GTK_A11Y: none
         run: |
           mkdir -p shots
           run() { name=$1; shift; env "$@" CHARTIZER_SCREENSHOT=$PWD/shots/$name.png timeout 90 xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session ./target/release/chartizer || true; }

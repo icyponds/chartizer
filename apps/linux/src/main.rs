@@ -172,7 +172,7 @@ fn legend_text(st: &State) -> String {
 }
 
 fn apply_theme(st: &mut State) {
-    let dark = env("CHARTIZER_DARK").is_some() || adw::StyleManager::default().is_dark();
+    let dark = adw::StyleManager::default().is_dark();
     st.chart.theme = theme::named(if dark { "paper-dark" } else { "paper" }).clone();
 }
 
@@ -321,6 +321,9 @@ fn build(app: &adw::Application) {
         loading: 0,
         drag_last: 0.0,
     }));
+    if env("CHARTIZER_DARK").is_some() {
+        adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
+    }
     apply_theme(&mut state.borrow_mut());
 
     // Chart.
@@ -363,7 +366,7 @@ fn build(app: &adw::Application) {
     ind_box.set_margin_bottom(6);
     let ind_scroll = gtk::ScrolledWindow::builder().child(&ind_box).min_content_height(420).min_content_width(260).build();
     let ind_pop = gtk::Popover::builder().child(&ind_scroll).build();
-    let ind_btn = gtk::MenuButton::builder().icon_name("view-list-bullet-symbolic").popover(&ind_pop).tooltip_text("Indicators").build();
+    let ind_btn = gtk::MenuButton::builder().label("Indicators").popover(&ind_pop).tooltip_text("Indicators").build();
     let log_btn = gtk::ToggleButton::builder().label("log").tooltip_text("Log scale").build();
     let pct_btn = gtk::ToggleButton::builder().label("%").tooltip_text("Percent scale").build();
 
@@ -381,7 +384,7 @@ fn build(app: &adw::Application) {
     toast.set_child(Some(&content));
 
     let split = adw::OverlaySplitView::builder().sidebar(&side).content(&toast).min_sidebar_width(240.0).max_sidebar_width(320.0).build();
-    let window = adw::ApplicationWindow::builder().application(app).title("Chartizer").default_width(1360).default_height(860).content(&split).build();
+    let window = adw::ApplicationWindow::builder().application(app).title("Chartizer").default_width(1360).default_height(860).width_request(360).height_request(400).content(&split).build();
     let bp = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 760sp").unwrap());
     bp.add_setter(&split, "collapsed", Some(&true.to_value()));
     window.add_breakpoint(bp);
