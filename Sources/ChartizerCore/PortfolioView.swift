@@ -16,15 +16,10 @@ struct PortfolioView: View {
         NavigationStack {
             content
                 .navigationTitle("Portfolios").navigationBarTitleDisplayMode(.inline)
-                .scrollDismissesKeyboard(.interactively)
+                .keyboardDoneButton()
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                     ToolbarItem(placement: .primaryAction) { newButton }
-                    // The number pad has no return key.
-                    ToolbarItemGroup(placement: .keyboard) {
-                        Spacer()
-                        Button("Done") { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
-                    }
                 }
         }
         #else

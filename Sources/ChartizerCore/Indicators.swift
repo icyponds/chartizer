@@ -539,6 +539,53 @@ struct IndicatorPicker: View {
         return StudyKind.allCases.filter { $0.rawValue.lowercased().contains(q) || $0.short.lowercased().contains(q) || $0.keywords.contains(q) }
     }
 
+    #if os(iOS)
+    @Environment(\.dismiss) private var dismiss
+
+    /// The phone: a full-height list with search, what's on the chart (tap to edit, swipe to remove), then the library.
+    var body: some View {
+        List {
+            if query.isEmpty {
+                Section("On the chart") {
+                    ForEach(store.studies) { st in
+                        NavigationLink {
+                            StudySettings(id: st.id).frame(maxWidth: .infinity)
+                                .navigationTitle(st.title).navigationBarTitleDisplayMode(.inline)
+                        } label: { LabeledContent(st.title, value: st.kind.overlay ? "price chart" : "pane") }
+                        .swipeActions { Button("Remove", role: .destructive) { removeAfterEditing { store.removeStudy(st.id) } } }
+                    }
+                    NavigationLink {
+                        MovingAverageEditor(isHidden: { store.hiddenSeries.contains("ma:\($0)") }, toggleHidden: { store.toggleHidden("ma:\($0)") })
+                            .navigationTitle("Moving averages").navigationBarTitleDisplayMode(.inline)
+                    } label: { LabeledContent("Moving averages", value: "\(store.movingAverages.count)") }
+                }
+            }
+            phoneSection("On the price chart", matches.filter(\.overlay))
+            phoneSection("Below the chart", matches.filter { !$0.overlay })
+        }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search indicators")
+        .navigationTitle("Indicators").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+    }
+
+    @ViewBuilder private func phoneSection(_ title: String, _ kinds: [StudyKind]) -> some View {
+        if !kinds.isEmpty {
+            Section(title) {
+                ForEach(kinds) { k in
+                    Button { store.addStudy(k) } label: {
+                        HStack {
+                            Text(k.rawValue).foregroundStyle(.primary)
+                            Spacer()
+                            let n = store.studies.filter { $0.kind == k }.count
+                            if n > 0 { Text(n == 1 ? "added" : "\(n) added").font(.caption).foregroundStyle(.secondary) }
+                            Image(systemName: "plus.circle").foregroundStyle(.tint)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #else
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             TextField("Search indicators", text: $query).textFieldStyle(.roundedBorder)
@@ -582,6 +629,7 @@ struct IndicatorPicker: View {
         }
         .frame(width: 320)
     }
+    #endif
 
     @ViewBuilder private func section(_ title: String, _ kinds: [StudyKind]) -> some View {
         if !kinds.isEmpty {

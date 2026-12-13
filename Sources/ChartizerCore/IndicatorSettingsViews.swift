@@ -12,7 +12,15 @@ struct MovingAverageEditor: View {
 
     var body: some View {
         #if os(iOS)
-        // The phone: a form, one section per average.
+        phoneForm.keyboardDoneButton()
+        #else
+        macBody
+        #endif
+    }
+
+    #if os(iOS)
+    // The phone: a form, one section per average.
+    private var phoneForm: some View {
         Form {
             ForEach(Array(store.movingAverages.enumerated()), id: \.element.id) { k, ma in
                 Section {
@@ -53,7 +61,9 @@ struct MovingAverageEditor: View {
                 Text("Your default is used on new charts and when you reset.")
             }
         }
-        #else
+    }
+    #else
+    private var macBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Moving averages").font(.headline)
             if store.movingAverages.isEmpty {
@@ -69,8 +79,8 @@ struct MovingAverageEditor: View {
         }
         .padding(16)
         .frame(width: 470)
-        #endif
     }
+    #endif
 
     private func binding<T>(_ id: UUID, _ kp: WritableKeyPath<MovingAverage, T>) -> Binding<T> {
         Binding(get: { store.movingAverages.first { $0.id == id }?[keyPath: kp] ?? MovingAverage(kind: .sma, length: 1, colorHex: "")[keyPath: kp] },
@@ -166,7 +176,7 @@ struct StudySettings: View {
 
     var body: some View {
         #if os(iOS)
-        phoneBody
+        phoneBody.keyboardDoneButton()
         #else
         macBody
         #endif

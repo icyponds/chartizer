@@ -1165,6 +1165,7 @@ struct ChartView: View {
     private func paneLabel(_ v: Double, _ precision: Int? = nil) -> String {
         if let p = precision { return String(format: "%.\(p)f", v) }
         let a = abs(v)
+        if a == 0 { return "0" }
         if a >= 1e5 { return (v < 0 ? "-" : "") + compact(a) }
         if a >= 100 { return String(format: "%.0f", v) }
         if a >= 1 { return String(format: "%.2f", v) }

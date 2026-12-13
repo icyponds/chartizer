@@ -254,3 +254,20 @@ struct MenuChoice: View {
         }
     }
 }
+
+extension View {
+    /// iPhone number pads have no return key: a Done button above the keyboard ends the edit, and scrolling dismisses it.
+    func keyboardDoneButton() -> some View {
+        #if os(iOS)
+        self.scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+                }
+            }
+        #else
+        self
+        #endif
+    }
+}

@@ -15,7 +15,12 @@ struct FinancialsView: View {
     @StateVar private var dividends: [ChartEvent] = []
 
     enum Tab: String, CaseIterable { case overview = "Overview", earnings = "Earnings", estimates = "Estimates",
-                                       dividends = "Dividends", statements = "Statements" }
+                                       dividends = "Dividends", statements = "Statements"
+        var phoneTitle: String {
+            switch self { case .overview: "Overview"; case .earnings: "EPS"; case .estimates: "Estimates"; case .dividends: "Dividends"; case .statements: "Income" }
+        }
+    }
+
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -27,13 +32,15 @@ struct FinancialsView: View {
                 Spacer()
             }
             if let data {
-                let picker = Picker("", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+                #if os(macOS)
+                Picker("", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                     .onChange(of: tab) { _, t in LocalPrefs.shared.set(t.rawValue, forKey: "fin.tab") }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
-                #if os(macOS)
-                picker
                 #else
-                ScrollView(.horizontal, showsIndicators: false) { picker }
+                // All five fit the phone's width with short names (a scrolling strip hid Statements).
+                Picker("", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.phoneTitle).tag($0) } }
+                    .onChange(of: tab) { _, t in LocalPrefs.shared.set(t.rawValue, forKey: "fin.tab") }
+                    .pickerStyle(.segmented).labelsHidden()
                 #endif
                 ScrollView {
                     Group {

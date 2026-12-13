@@ -130,6 +130,12 @@ struct WatchlistsTab: View {
                 }
             }
             .listStyle(.plain)
+            .overlay {
+                if all.isEmpty {
+                    ContentUnavailableView("No symbols yet", systemImage: "list.bullet",
+                                           description: Text("Find a symbol in Search, then add it to \(store.currentList?.name ?? "this list")."))
+                }
+            }
             .refreshable { await store.refreshQuotes() }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

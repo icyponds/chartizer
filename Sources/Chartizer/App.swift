@@ -434,6 +434,12 @@ struct WatchlistView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .overlay {
+                if all.isEmpty {
+                    ContentUnavailableView("No symbols yet", systemImage: "list.bullet",
+                                           description: Text("Search for a symbol (or just start typing), then add it to \(store.currentList?.name ?? "this list")."))
+                }
+            }
             .contextMenu {
                 // Right-click on empty space in the list (rows have their own menu).
                 Button("Add symbol…") { store.searchForCompare = false; store.searchText = ""; store.showSearch = true }
