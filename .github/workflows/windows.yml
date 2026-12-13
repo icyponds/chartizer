@@ -51,6 +51,8 @@ jobs:
           Shot "spy-weekly" @{ CHARTIZER_SYMBOL = "SPY"; CHARTIZER_INTERVAL = "W"; CHARTIZER_HOVER = "700,300" }
           Shot "btc-daily-studies" @{ CHARTIZER_SYMBOL = "COINBASE:BTCUSD"; CHARTIZER_INTERVAL = "D"; CHARTIZER_STUDIES = "BB,RSI,MACD" }
           Shot "aapl-hourly-dark" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_DARK = "1"; CHARTIZER_STUDIES = "VWAP,RSI" }
+          Shot "drawings" @{ CHARTIZER_DEMO = "1"; CHARTIZER_DRAW_DEMO = "1"; CHARTIZER_HOVER = "900,300" }
+          Shot "drawings-dark" @{ CHARTIZER_DEMO = "1"; CHARTIZER_DRAW_DEMO = "1"; CHARTIZER_DARK = "1" }
           # Menus and flyouts are popups outside a XAML capture: take those from the desktop.
           function Desktop($name, $vars) {
             Remove-Item env:CHARTIZER_SCREENSHOT -ErrorAction SilentlyContinue

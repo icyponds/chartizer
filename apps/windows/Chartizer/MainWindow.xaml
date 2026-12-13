@@ -95,7 +95,7 @@
         <!-- The chart on a solid card. -->
         <Border x:Name="ChartCard" Grid.Row="1" Grid.Column="1" Margin="0,0,8,8" CornerRadius="8" BorderThickness="1"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource LayerFillColorDefaultBrush}">
-            <Grid>
+            <Grid x:Name="ChartGrid">
                 <win2d:CanvasControl x:Name="Canvas" Draw="Canvas_Draw"
                     PointerMoved="Canvas_PointerMoved" PointerExited="Canvas_PointerExited"
                     PointerPressed="Canvas_PointerPressed" PointerReleased="Canvas_PointerReleased"

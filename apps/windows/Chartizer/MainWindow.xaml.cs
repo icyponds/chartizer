@@ -93,6 +93,7 @@ public sealed partial class MainWindow : Window
         SyncStudiesMenu();
         TypeBox.SelectedIndex = 1;
 
+        BuildDrawTools();
         Watchlist.ItemsSource = rows;
         LoadWatchlist();
         ApplyDebugWatchlistOps();
@@ -200,6 +201,8 @@ public sealed partial class MainWindow : Window
 
     // MARK: Chart
 
+    private bool drawDemoDone;
+
     private async void Load(string? symbol, string? interval)
     {
         var token = ++loadToken;
@@ -218,6 +221,8 @@ public sealed partial class MainWindow : Window
         else Error.IsOpen = false;
         Legend.Text = Native.Legend(chart);
         Canvas.Invalidate();
+        RefreshDrawTools();
+        if (!drawDemoDone) { drawDemoDone = true; await Task.Delay(300); DrawDemoIfAsked(); }
         if (screenshot != null)
         {
             await Task.Delay(2500);
@@ -242,7 +247,9 @@ public sealed partial class MainWindow : Window
         if (!Monitor.TryEnter(chartLock)) return;
         try
         {
-            if (dragging)
+            if (dragging && Math.Abs(p.X - pressX) + Math.Abs(p.Y - pressY) > 3) moved = true;
+            if (dragging && drawingDrag) Cmd(new { cmd = "dragTo", x = p.X, y = p.Y });
+            else if (dragging)
             {
                 Native.cz_chart_pan(chart, p.X - dragX);
                 dragX = p.X;
@@ -256,26 +263,51 @@ public sealed partial class MainWindow : Window
 
     private void Canvas_PointerExited(object sender, PointerRoutedEventArgs e)
     {
-        dragging = false;
-        lock (chartLock)
+        if (!dragging)
         {
-            Native.cz_chart_hover(chart, -1, -1);
-            Legend.Text = Native.Legend(chart);
+            lock (chartLock)
+            {
+                Native.cz_chart_hover(chart, -1, -1);
+                Legend.Text = Native.Legend(chart);
+            }
+            Canvas.Invalidate();
         }
-        Canvas.Invalidate();
     }
+
+    private bool drawingDrag, moved;
+    private double pressX, pressY;
 
     private void Canvas_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
+        var p = e.GetCurrentPoint(Canvas);
+        if (!p.Properties.IsLeftButtonPressed && e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse) return;
         dragging = true;
-        dragX = e.GetCurrentPoint(Canvas).Position.X;
+        moved = false;
+        (pressX, pressY, dragX) = (p.Position.X, p.Position.Y, p.Position.X);
+        var touch = e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse;
+        drawingDrag = (bool?)Cmd(new { cmd = "dragBegin", x = pressX, y = pressY, touch })?["dragging"] == true;
         Canvas.CapturePointer(e.Pointer);
     }
 
     private void Canvas_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (!dragging) return;
         dragging = false;
         Canvas.ReleasePointerCapture(e.Pointer);
+        var touch = e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse;
+        if (drawingDrag)
+        {
+            Cmd(new { cmd = "dragEnd" });
+            drawingDrag = false;
+            if (moved) { SaveChartSettings(); return; }
+        }
+        if (!moved)
+        {
+            var r = Cmd(new { cmd = "tap", x = pressX, y = pressY, touch });
+            if ((bool?)r?["placed"] == true) SaveChartSettings();
+            RefreshDrawTools();
+        }
+        Canvas.Invalidate();
     }
 
     private void Canvas_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
@@ -293,6 +325,7 @@ public sealed partial class MainWindow : Window
 
     private void Canvas_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
+        if ((string?)Cmd(new { cmd = "drawState" })?["tool"] != null) return;
         lock (chartLock) Native.cz_chart_reset_view(chart);
         Canvas.Invalidate();
     }
