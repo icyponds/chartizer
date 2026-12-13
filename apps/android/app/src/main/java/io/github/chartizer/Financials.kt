@@ -28,7 +28,7 @@ import org.json.JSONObject
 // Earnings (EPS adjusted or GAAP, revenue; quarterly or annual, earlier / later, reported vs estimate with surprises).
 // The core fetches the data and draws the bar charts (cz_call finView).
 
-private fun hexColor(h: String) = Color(android.graphics.Color.parseColor(h))
+private fun finColor(h: String) = Color(android.graphics.Color.parseColor(h))
 
 private suspend fun finView(base: JSONObject, extra: JSONObject.() -> Unit): JSONObject? = withContext(Dispatchers.IO) {
     val o = JSONObject(base.toString()).apply(extra)
@@ -163,8 +163,8 @@ private fun MetricCard(base: JSONObject, which: String, startAnnual: Boolean) {
         }
         if (m != null && m.optBoolean("showEstimate")) {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("■ Reported", color = hexColor("#2962FF"), style = MaterialTheme.typography.labelSmall)
-                Text("■ Estimate", color = hexColor("#B2B5BE"), style = MaterialTheme.typography.labelSmall)
+                Text("■ Reported", color = finColor("#2962FF"), style = MaterialTheme.typography.labelSmall)
+                Text("■ Estimate", color = finColor("#B2B5BE"), style = MaterialTheme.typography.labelSmall)
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -183,7 +183,7 @@ private fun MetricCard(base: JSONObject, which: String, startAnnual: Boolean) {
                         val g = groups.getJSONObject(i)
                         val t = if (g.isNull(key)) "—" else g.getString(key)
                         val c = when {
-                            key == "surpriseText" && !g.isNull("surprise") -> hexColor(if (g.getDouble("surprise") >= 0) "#089981" else "#F23645")
+                            key == "surpriseText" && !g.isNull("surprise") -> finColor(if (g.getDouble("surprise") >= 0) "#089981" else "#F23645")
                             key == "reportedText" && !g.isNull(key) -> MaterialTheme.colorScheme.onSurface
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
