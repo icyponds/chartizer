@@ -101,13 +101,15 @@ Enforce new platforms: no
 |---|---|---|---|---|---|
 | Core logic: indicators, VWAP, profiles, bars, formulas, options math, portfolios, sync merge, symbols | ✓ | ✓ | ✓ | 2026-12-13 CI | Shared Rust core; bit-identical to Swift on Apple, within 1e-9 elsewhere (goldens in core/golden) |
 | Data: Yahoo (stocks, ETFs, indices, futures, FX, rates) and Coinbase (crypto) | ✓ | ✓ | ✓ | 2026-12-13 CI | chartizer-data; brokers, FRED, CNBC, Kraken / Binance / OKX not yet |
-| Watchlist: shared watchlists.json, sections, live quotes and change | ◐ | ◐ | ◐ | 2026-12-13 CI | Shows the selected list; no editing, list switching or tick flash yet |
+| Watchlist editing: add (to a section), remove, reorder, move to a section; sections; multiple lists | ✓ | ✓ | ✓ | 2026-12-13 CI | Core `WatchlistFile::apply`; menus: right-click / long-press, drag (Linux, Windows) or swipe (Android) |
+| Watchlist quotes: live price and change, tick flash | ◐ | ◐ | ◐ | 2026-12-13 CI | Price and change every 30 s; no tick flash or streaming yet |
 | Chart: all 13 chart types, volume, last-price tag | ✓ | ✓ | ✓ | 2026-12-13 CI | Draw list from the core, painted with Cairo / Win2D / Android canvas |
 | Pan, zoom, reset, crosshair and OHLC legend | ✓ | ✓ | ✓ | 2026-12-13 CI | Drag / wheel; touch: drag, pinch, long-press crosshair |
 | Timeframes | ◐ | ◐ | ◐ | 2026-12-13 CI | 12 in the picker; no starred chips or custom ones |
 | Log and % scale | ✓ | ✓ | ✓ | 2026-12-13 CI | Invert, auto-scale toggle and ETH toggle not yet |
-| Indicators: add and remove, panes | ◐ | ◐ | ◐ | 2026-12-13 CI | All but the volume profiles and net dollar volume; no per-indicator settings yet |
-| Moving averages (shipped set) | ◐ | ◐ | ◐ | 2026-12-13 CI | Defaults.swift's eight; not configurable yet |
+| Indicators: add and remove, panes | ◐ | ◐ | ◐ | 2026-12-13 CI | All but the volume profiles and net dollar volume |
+| Indicator settings: inputs, color, source, reset, remove | ◐ | ◐ | ◐ | 2026-12-13 CI | Saved as Swift's Study shape (chart.json); line styles, levels, precision, offset and MA type not yet |
+| Moving averages editor: type, length, color, add, remove, reset to defaults | ◐ | ◐ | ◐ | 2026-12-13 CI | Source, offset, width and dashed are kept from saved files but not editable yet |
 | Light / dark, chart themes | ◐ | ◐ | ◐ | 2026-12-13 CI | Follows the system with Paper / Paper Dark; other themes and the theme editor not yet |
 | Compare symbols, formulas | — | — | — | | |
 | Drawing tools | — | — | — | | |
