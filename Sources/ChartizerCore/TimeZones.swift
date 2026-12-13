@@ -87,7 +87,7 @@ enum ChartTimeZone {
     }
 
     /// Zones picked from the list lately, newest first (prefs "chart.timeZoneRecents").
-    static var recents: [String] { LocalPrefs.shared.stringArray(forKey: "chart.timeZoneRecents") ?? [] }
+    static var recents: [String] { LocalPrefs.shared.strings("chart.timeZoneRecents") }
     static func noteRecent(_ id: String) {
         guard let r = RustCore.noteRecent(recents, id), r != recents else { return }
         LocalPrefs.shared.set(r, forKey: "chart.timeZoneRecents")

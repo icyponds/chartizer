@@ -1,6 +1,11 @@
 //! Settings the person changes in the Settings window (Defaults.swift, Store.swift), each with its shipped default.
 //! Saved as flat keys in prefs.json with the Mac's names ("chart.timeZone", "chart.eth", …), and the appearance and
 //! themes as in the Mac's settings.json ("appearance", "lightTheme", "darkTheme").
+//!
+//! - `shipped()`: every shipped default of the apps (Defaults.swift reads them from here).
+//! - `KEYS`, `read`, `resolved`: every prefs.json key and how the Mac and iOS apps read it (Foundation's casts on
+//!   what `JSONSerialization` parsed, then the shipped default), so a shell gets each key's value in one call.
+//! - `parse_file`, `file_text`: prefs.json's text, byte for byte what the Swift app's `JSONSerialization` wrote.
 
 use serde_json::{json, Map, Value};
 
@@ -19,6 +24,312 @@ pub mod defaults {
     pub const SHOW_FUTURES_NAMES: bool = true;
     /// Starred timeframes (chips beside the picker), as Interval.defaultFavorites.
     pub const FAVORITE_INTERVALS: [&str; 10] = ["5m", "15m", "1h", "4h", "D", "W", "M", "3M", "6M", "12M"];
+    pub const SETTINGS_SECTION: &str = "general";
+    /// Brokerage data sources, first to last (each used only once connected).
+    pub const DATA_SOURCES: [&str; 6] = ["ibkr", "schwab", "etrade", "tastytrade", "tradier", "alpaca"];
+    /// Orders shipped by earlier versions: someone still on one of these never chose an order, so they get today's.
+    pub const FORMER_DATA_SOURCES: [&[&str]; 2] =
+        [&["etrade", "tastytrade", "schwab", "tradier", "alpaca", "ibkr"], &["etrade", "tastytrade", "schwab", "tradier", "alpaca"]];
+    pub const OPTION_RATE: f64 = 0.04;
+    pub const OPTION_STRIKES: i64 = 15;
+    pub const OPTION_ALL_STRIKES: bool = false;
+    pub const OPTION_TWO_SIDED_ONLY: bool = true;
+    pub const OPTION_STRATEGY_WIDTH: f64 = 430.0;
+    pub const OPTION_DAYS: f64 = 30.0;
+    pub const OPTION_COLUMNS: [&str; 9] = ["volume", "oi", "iv", "delta", "gamma", "theta", "vega", "bid", "ask"];
+    pub const OPTION_COLUMNS_PHONE: [&str; 3] = ["delta", "bid", "ask"];
+    pub const OPTION_COLUMNS_PHONE_GREEKS: [&str; 4] = ["gamma", "theta", "vega", "delta"];
+    pub const ICLOUD_SYNC: bool = false;
+    pub const AI_CONTROL: bool = false;
+    pub const MAGNET_MODE: bool = false;
+    pub const CHART_THEME: &str = "paper";
+    pub const TOOL_RAIL_COLLAPSED: bool = false;
+    pub const WATCHLIST_FRACTION: f64 = 0.24;
+    /// Symbol / Last / Chg% column widths of the watchlist.
+    pub const COL_WIDTHS: [f64; 3] = [130.0, 84.0, 66.0];
+    pub const FINANCIALS_TAB: &str = "Earnings";
+    pub const CURVE_OVERLAYS: &str = "1M";
+    pub const SHOW_WATCHLIST: bool = true;
+}
+
+/// Every shipped default of the Mac and iOS apps (Defaults.swift's names), one source for all of them.
+pub fn shipped() -> Value {
+    use defaults::*;
+    let mas: Vec<Value> = crate::session::defaults::MOVING_AVERAGES
+        .iter()
+        .map(|(k, n, c)| json!({"kind": k.name(), "length": n, "color": c}))
+        .collect();
+    let first = json!({
+        "symbol": crate::session::defaults::SYMBOL,
+        "dataSources": DATA_SOURCES,
+        "formerDataSources": FORMER_DATA_SOURCES,
+        "settingsSection": SETTINGS_SECTION,
+        "interval": crate::session::defaults::INTERVAL.name(),
+        "movingAverages": mas,
+        "locked": false, "logScale": false, "percentScale": false, "inverted": false, "autoScale": true,
+        "extendedHours": EXTENDED_HOURS,
+        "flashTicks": FLASH_TICKS,
+        "gridSync": {"symbol": false, "interval": false, "crosshair": true, "time": false},
+        "showWatchlist": SHOW_WATCHLIST,
+        "showFuturesNames": SHOW_FUTURES_NAMES,
+        "optionRate": OPTION_RATE,
+        "optionStrikes": OPTION_STRIKES,
+        "optionAllStrikes": OPTION_ALL_STRIKES,
+        "optionTwoSidedOnly": OPTION_TWO_SIDED_ONLY,
+        "optionStrategyWidth": OPTION_STRATEGY_WIDTH,
+        "iCloudSync": ICLOUD_SYNC,
+    });
+    let more = json!({
+        "optionColumnsPhone": OPTION_COLUMNS_PHONE,
+        "optionColumnsPhoneGreeks": OPTION_COLUMNS_PHONE_GREEKS,
+        "optionDays": OPTION_DAYS,
+        "optionColumns": OPTION_COLUMNS,
+        "aiControl": AI_CONTROL,
+        "magnetMode": MAGNET_MODE,
+        "chartTheme": CHART_THEME,
+        "appearance": APPEARANCE,
+        "lightTheme": LIGHT_THEME,
+        "darkTheme": DARK_THEME,
+        "toolRailCollapsed": TOOL_RAIL_COLLAPSED,
+        "extHoursColor": EXT_HOURS_COLOR,
+        "extHoursOpacity": EXT_HOURS_OPACITY,
+        "layerOrder": [],
+        "chartTimeZone": TIME_ZONE,
+        "showLocalTime": SHOW_LOCAL_TIME,
+        "rightMargin": RIGHT_MARGIN,
+        "portfolioStartValue": crate::portfolio::DEFAULT_START_VALUE,
+        "excludedVenues": [],
+        "watchlistFraction": WATCHLIST_FRACTION,
+        "favoriteIntervals": FAVORITE_INTERVALS,
+        "financialsTab": FINANCIALS_TAB,
+        "curveOverlays": CURVE_OVERLAYS,
+        "colWidths": COL_WIDTHS,
+    });
+    let mut out = first;
+    if let (Value::Object(a), Value::Object(b)) = (&mut out, more) {
+        a.extend(b);
+    }
+    out
+}
+
+/// How the Swift app reads a prefs.json key: Foundation's cast of what `JSONSerialization` parsed (`as? Bool`, `as? Int`,
+/// …), then the shipped default when the cast fails.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    /// `as? Bool`: true / false, or a number that is exactly 0 or 1.
+    Bool,
+    /// `as? Int`: a number (or true / false) that is a whole number in Int's range.
+    Int,
+    /// `as? Double`: a number (or true / false) a double holds exactly.
+    Double,
+    /// `(as? NSNumber)?.doubleValue`: any number, true / false.
+    Number,
+    /// `as? String`.
+    Str,
+    /// `as? String`, none (null) when missing.
+    OptStr,
+    /// `as? [String]`.
+    Strings,
+    /// `as? [String: String]`.
+    StrMap,
+    /// `as? [Double]` with exactly three widths.
+    Widths,
+    /// Timeframe names: every timeframe the list names, in the picker's order.
+    Favorites,
+    /// Data source order: an order an earlier version shipped is today's.
+    Sources,
+    /// Whether the key is there at all (any value, null included).
+    Present,
+}
+
+/// Every key the Mac and iOS apps keep in prefs.json.
+pub const KEYS: &[(&str, Kind)] = &[
+    ("aiControl", Kind::Bool),
+    ("chart.eth", Kind::Bool),
+    ("chart.extHoursColor", Kind::Str),
+    ("chart.extHoursOpacity", Kind::Number),
+    ("chart.hidden", Kind::Strings),
+    ("chart.layers", Kind::Strings),
+    ("chart.rightMargin", Kind::Int),
+    ("chart.showLocalTime", Kind::Bool),
+    ("chart.timeZone", Kind::Str),
+    ("chart.timeZoneRecents", Kind::Strings),
+    ("crypto.feeds", Kind::StrMap),
+    ("curve.overlays", Kind::Str),
+    ("data.sources", Kind::Sources),
+    ("data.sources.off", Kind::Strings),
+    ("draw.magnet", Kind::Bool),
+    ("draw.railCollapsed", Kind::Bool),
+    ("fin.tab", Kind::Str),
+    ("flashTicks", Kind::Bool),
+    ("index.feeds", Kind::StrMap),
+    ("indicator.defaults", Kind::StrMap),
+    ("indicator.movingAverages", Kind::OptStr),
+    ("options.allStrikes", Kind::Bool),
+    ("options.columns", Kind::Strings),
+    ("options.columns.phone", Kind::Strings),
+    ("options.strategyWidth", Kind::Double),
+    ("options.strikes", Kind::Int),
+    ("options.twoSided", Kind::Bool),
+    ("secContact", Kind::Str),
+    ("settings.section", Kind::Str),
+    ("sync.bookmark", Kind::OptStr),
+    ("sync.enabled", Kind::Bool),
+    ("tf.favorites", Kind::Favorites),
+    ("themes.families", Kind::Present),
+    ("watchlist.colWidths", Kind::Widths),
+    ("watchlist.collapsed", Kind::Strings),
+    ("watchlist.futuresNames", Kind::Bool),
+];
+
+pub fn kind(key: &str) -> Option<Kind> {
+    KEYS.iter().find(|(k, _)| *k == key).map(|(_, t)| *t)
+}
+
+/// A key's shipped default (null for one with none).
+pub fn default_of(key: &str) -> Value {
+    use defaults::*;
+    match key {
+        "aiControl" => json!(AI_CONTROL),
+        "chart.eth" => json!(EXTENDED_HOURS),
+        "chart.extHoursColor" => json!(EXT_HOURS_COLOR),
+        "chart.extHoursOpacity" => json!(EXT_HOURS_OPACITY),
+        "chart.rightMargin" => json!(RIGHT_MARGIN),
+        "chart.showLocalTime" => json!(SHOW_LOCAL_TIME),
+        "chart.timeZone" => json!(TIME_ZONE),
+        "curve.overlays" => json!(CURVE_OVERLAYS),
+        "data.sources" => json!(DATA_SOURCES),
+        "draw.magnet" => json!(MAGNET_MODE),
+        "draw.railCollapsed" => json!(TOOL_RAIL_COLLAPSED),
+        "fin.tab" => json!(FINANCIALS_TAB),
+        "flashTicks" => json!(FLASH_TICKS),
+        "options.allStrikes" => json!(OPTION_ALL_STRIKES),
+        "options.columns" => json!(OPTION_COLUMNS),
+        "options.columns.phone" => json!(OPTION_COLUMNS_PHONE),
+        "options.strategyWidth" => json!(OPTION_STRATEGY_WIDTH),
+        "options.strikes" => json!(OPTION_STRIKES),
+        "options.twoSided" => json!(OPTION_TWO_SIDED_ONLY),
+        "settings.section" => json!(SETTINGS_SECTION),
+        "sync.enabled" => json!(ICLOUD_SYNC),
+        "tf.favorites" => json!(FAVORITE_INTERVALS),
+        "watchlist.colWidths" => json!(COL_WIDTHS),
+        "watchlist.futuresNames" => json!(SHOW_FUTURES_NAMES),
+        _ => match kind(key) {
+            Some(Kind::Str) => json!(""),
+            Some(Kind::Strings) => json!([]),
+            Some(Kind::StrMap) => json!({}),
+            Some(Kind::Present) => json!(false),
+            _ => Value::Null,
+        },
+    }
+}
+
+/// Foundation's `as? Bool` on a parsed JSON value.
+pub fn cast_bool(v: &Value) -> Option<bool> {
+    match v {
+        Value::Bool(b) => Some(*b),
+        Value::Number(_) => match cast_double(v)? {
+            x if x == 0.0 => Some(false),
+            x if x == 1.0 => Some(true),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Foundation's `as? Int`.
+pub fn cast_int(v: &Value) -> Option<i64> {
+    match v {
+        Value::Bool(b) => Some(*b as i64),
+        Value::Number(n) => n.as_i64().or_else(|| {
+            let f = n.as_f64().filter(|_| n.is_f64())?;
+            (f.fract() == 0.0 && f >= -9.223372036854775808e18 && f < 9.223372036854775808e18).then_some(f as i64)
+        }),
+        _ => None,
+    }
+}
+
+/// Foundation's `as? Double`: only a value a double holds exactly.
+pub fn cast_double(v: &Value) -> Option<f64> {
+    match v {
+        Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                let f = i as f64;
+                (f < 9.223372036854775808e18 && f as i64 == i).then_some(f)
+            } else if let Some(u) = n.as_u64() {
+                let f = u as f64;
+                (f < 1.8446744073709552e19 && f as u64 == u).then_some(f)
+            } else {
+                n.as_f64()
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `(as? NSNumber)?.doubleValue`.
+pub fn cast_number(v: &Value) -> Option<f64> {
+    match v {
+        Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+        Value::Number(n) => n.as_f64(),
+        _ => None,
+    }
+}
+
+fn cast_strings(v: &Value) -> Option<Vec<String>> {
+    v.as_array()?.iter().map(|x| x.as_str().map(str::to_string)).collect()
+}
+
+/// A key as the app reads it from prefs.json's contents: the saved value if it has the key's type, else the default.
+pub fn read(map: &Map<String, Value>, key: &str) -> Value {
+    let Some(k) = kind(key) else { return map.get(key).cloned().unwrap_or(Value::Null) };
+    if k == Kind::Present {
+        return json!(map.contains_key(key));
+    }
+    let v = map.get(key).unwrap_or(&Value::Null);
+    let got: Option<Value> = match k {
+        Kind::Bool => cast_bool(v).map(Value::from),
+        Kind::Int => cast_int(v).map(Value::from),
+        Kind::Double => cast_double(v).map(Value::from),
+        Kind::Number => cast_number(v).map(Value::from),
+        Kind::Str | Kind::OptStr => v.as_str().map(Value::from),
+        Kind::Strings => cast_strings(v).map(Value::from),
+        Kind::StrMap => v.as_object().and_then(|o| o.iter().map(|(a, b)| Some((a.clone(), Value::from(b.as_str()?)))).collect::<Option<Map<_, _>>>()).map(Value::Object),
+        Kind::Widths => v.as_array().and_then(|a| a.iter().map(cast_double).collect::<Option<Vec<f64>>>()).filter(|w| w.len() == 3).map(Value::from),
+        Kind::Favorites => cast_strings(v).map(|names| {
+            let all: Vec<&str> = crate::Interval::ALL.iter().map(|i| i.name()).collect();
+            Value::from(all.into_iter().filter(|n| names.iter().any(|x| x == n)).collect::<Vec<_>>())
+        }),
+        Kind::Sources => cast_strings(v).map(|s| {
+            let former = defaults::FORMER_DATA_SOURCES.iter().any(|f| f.len() == s.len() && f.iter().zip(&s).all(|(a, b)| a == b));
+            if former { default_of(key) } else { Value::from(s) }
+        }),
+        Kind::Present => None,
+    };
+    got.unwrap_or_else(|| default_of(key))
+}
+
+/// Every known key as the app reads it (unknown keys as saved).
+pub fn resolved(map: &Map<String, Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    for (k, _) in KEYS {
+        out.insert(k.to_string(), read(map, k));
+    }
+    out
+}
+
+/// prefs.json's contents; None when the file is unreadable or not an object (the app then starts empty).
+pub fn parse_file(text: &str) -> Option<Map<String, Value>> {
+    match crate::swift_json::parse_serialization(text)? {
+        Value::Object(m) => Some(m),
+        _ => None,
+    }
+}
+
+/// prefs.json's text: `JSONSerialization` with `.prettyPrinted, .sortedKeys`, as the Swift app wrote it.
+pub fn file_text(map: &Map<String, Value>) -> String {
+    crate::swift_json::serialization(&Value::Object(map.clone()))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -182,7 +493,7 @@ impl Prefs {
                 m.insert(k, v);
             }
         }
-        serde_json::to_string_pretty(&Value::Object(m)).unwrap_or_default()
+        file_text(&m)
     }
 
     /// The theme to draw with when the system is (or isn't) dark.

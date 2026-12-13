@@ -179,7 +179,7 @@ struct FuturesCurveView: View {
     let symbol: String
     @Environment(\.dismiss) private var dismiss
     @StateVar private var contracts: [CurveContract]?
-    @StateVar private var overlays: Set<Overlay> = Set((ProcessInfo.processInfo.environment["CHARTIZER_CURVE_OVERLAYS"] ?? LocalPrefs.shared.string(forKey: "curve.overlays") ?? "1M")
+    @StateVar private var overlays: Set<Overlay> = Set((ProcessInfo.processInfo.environment["CHARTIZER_CURVE_OVERLAYS"] ?? LocalPrefs.shared.string("curve.overlays"))
         .split(separator: ",").compactMap { Overlay(rawValue: String($0)) })
     @StateVar private var hover: Int?
 

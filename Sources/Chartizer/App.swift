@@ -37,7 +37,7 @@ struct ChartizerApp: App {
                     if Bundle.main.bundleIdentifier == "local.chartizer" { NSApp.activate(ignoringOtherApps: true) }
                     ControlServer.shared.store = store
                     CloudSync.shared.start(store: store)
-                    ControlServer.shared.setEnabled(LocalPrefs.shared.bool("aiControl", default: Defaults.aiControl))
+                    ControlServer.shared.setEnabled(LocalPrefs.shared.bool("aiControl"))
                 }
         }
         defaultValue: { Store.mainWindowID }

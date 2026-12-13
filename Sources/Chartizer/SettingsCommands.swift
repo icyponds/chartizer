@@ -38,7 +38,7 @@ enum SettingsCommands {
 
     private static let entries: [Entry] = [
         Entry(section: .general, key: "flash_ticks", summary: "Flash prices green or red when they tick (true/false)",
-              get: { _ in LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks) },
+              get: { _ in LocalPrefs.shared.bool("flashTicks") },
               set: { _, a in LocalPrefs.shared.set(try bool(a), forKey: "flashTicks") }),
         Entry(section: .general, key: "show_futures_names", summary: "Name line under futures symbols in the watchlist (true/false)",
               get: { $0.showFuturesNames }, set: { s, a in s.showFuturesNames = try bool(a) }),
@@ -91,11 +91,11 @@ enum SettingsCommands {
               get: { _ in Dictionary(uniqueKeysWithValues: BrokerID.allCases.map { ($0.rawValue, BrokerHub.shared.status($0).label) }) },
               set: nil),
         Entry(section: .data, key: "sec_contact_set", summary: "Whether an email for SEC is filled in (read-only; the person types it)",
-              get: { _ in !(LocalPrefs.shared.string(forKey: "secContact") ?? "").isEmpty }, set: nil),
+              get: { _ in !LocalPrefs.shared.string("secContact").isEmpty }, set: nil),
         Entry(section: .sync, key: "icloud_sync", summary: "Sync via iCloud Drive (true/false)",
               get: { _ in CloudSync.shared.enabled }, set: { _, a in CloudSync.shared.setEnabled(try bool(a)) }),
         Entry(section: .ai, key: "ai_control", summary: "Allow AI control (read-only here: only the person turns it on or off)",
-              get: { _ in LocalPrefs.shared.bool("aiControl", default: Defaults.aiControl) }, set: nil),
+              get: { _ in LocalPrefs.shared.bool("aiControl") }, set: nil),
     ]
 
     private static func section(_ raw: String) throws -> SettingsSection {

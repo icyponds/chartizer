@@ -28,7 +28,7 @@ import SwiftUI
     private var timer: Timer?
     private var scopedURL: URL?
 
-    var enabled: Bool { LocalPrefs.shared.bool("sync.enabled", default: Defaults.iCloudSync) }
+    var enabled: Bool { LocalPrefs.shared.bool("sync.enabled") }
 
     /// The synced folder: CHARTIZER_SYNC_DIR (tests), the picked folder on iPhone, iCloud Drive/Chartizer on the Mac.
     /// Test copies (another bundle id) use "Chartizer (test copy)" so they never touch the real files.
@@ -83,7 +83,7 @@ import SwiftUI
     }
 
     private func resolveBookmark() -> URL? {
-        guard let s = LocalPrefs.shared.string(forKey: "sync.bookmark"), let d = Data(base64Encoded: s) else { return nil }
+        guard let s = LocalPrefs.shared.optionalString("sync.bookmark"), let d = Data(base64Encoded: s) else { return nil }
         var stale = false
         guard let u = try? URL(resolvingBookmarkData: d, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
         _ = u.startAccessingSecurityScopedResource()
@@ -266,18 +266,17 @@ extension Store {
         if names.contains("themes.json") { CustomThemes.shared.reload(); dropMissingCustomThemes() }
         if names.contains("prefs.json") {
             LocalPrefs.shared.reload()
-            let raw = LocalPrefs.shared.stringArray(forKey: "tf.favorites")
-            favoriteIntervals = raw.map { r in Interval.allCases.filter { r.contains($0.rawValue) } } ?? Defaults.favoriteIntervals
-            hiddenSeries = Set(LocalPrefs.shared.stringArray(forKey: "chart.hidden") ?? [])
-            let lo = LocalPrefs.shared.stringArray(forKey: "chart.layers") ?? Defaults.layerOrder
+            favoriteIntervals = LocalPrefs.shared.strings("tf.favorites").compactMap(Interval.init(rawValue:))
+            hiddenSeries = Set(LocalPrefs.shared.strings("chart.hidden"))
+            let lo = LocalPrefs.shared.strings("chart.layers")
             if lo != layerOrder { layerOrder = lo }
-            let tz = LocalPrefs.shared.string(forKey: "chart.timeZone") ?? Defaults.chartTimeZone
+            let tz = LocalPrefs.shared.string("chart.timeZone")
             if tz != chartTimeZone { chartTimeZone = tz }
-            let sl = LocalPrefs.shared.bool("chart.showLocalTime", default: Defaults.showLocalTime)
+            let sl = LocalPrefs.shared.bool("chart.showLocalTime")
             if sl != showLocalTime { showLocalTime = sl }
-            let rm = (LocalPrefs.shared.object(forKey: "chart.rightMargin") as? Int) ?? Defaults.rightMargin
+            let rm = LocalPrefs.shared.int("chart.rightMargin")
             if rm != rightMargin { rightMargin = rm }
-            collapsedSections = Set(LocalPrefs.shared.stringArray(forKey: "watchlist.collapsed") ?? [])
+            collapsedSections = Set(LocalPrefs.shared.strings("watchlist.collapsed"))
         }
         if names.contains("settings.json") { reloadSharedUIState() }
     }

@@ -1278,7 +1278,7 @@ enum AppCommands {
                 s.favoriteIntervals = f.compactMap(parseInterval)
                 LocalPrefs.shared.set(s.favoriteIntervals.map(\.rawValue), forKey: "tf.favorites")
             }
-            return ["flash_ticks": LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks), "favorite_timeframes": s.favoriteIntervals.map(\.rawValue),
+            return ["flash_ticks": LocalPrefs.shared.bool("flashTicks"), "favorite_timeframes": s.favoriteIntervals.map(\.rawValue),
                     "extended_hours_color": s.extHoursColor.isEmpty ? "theme" : s.extHoursColor, "extended_hours_opacity": s.extHoursOpacity]
         })
         c.append(AppCommand(name: "reset_to_defaults", summary: "Reset chart options, indicators, moving averages, timeframe and preferences to the shipped defaults (watchlists, drawings and layouts are kept).") { (s: Store, _: CommandArgs) async throws -> Any in

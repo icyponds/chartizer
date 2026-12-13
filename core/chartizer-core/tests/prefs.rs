@@ -58,3 +58,35 @@ fn session_follows_prefs() {
     let z = s.command(&json!({"cmd":"choices","query":"kolkata"}));
     assert_eq!(z["timeZones"][0]["id"], "Asia/Kolkata");
 }
+
+#[test]
+fn prefs_keys_read_as_the_mac_does() {
+    use chartizer_core::prefs::{self as p, Kind};
+    let m = |s: &str| p::parse_file(s).unwrap();
+    // Foundation's casts: `as? Bool` takes 0 / 1 only, `as? Int` whole numbers, `as? Double` exact values.
+    assert_eq!(p::read(&m(r#"{"flashTicks": 0}"#), "flashTicks"), json!(false));
+    assert_eq!(p::read(&m(r#"{"flashTicks": 2}"#), "flashTicks"), json!(true));
+    assert_eq!(p::read(&m(r#"{"chart.rightMargin": 6.0}"#), "chart.rightMargin"), json!(6));
+    assert_eq!(p::read(&m(r#"{"chart.rightMargin": 7.5}"#), "chart.rightMargin"), json!(6));
+    assert_eq!(p::read(&m(r#"{"chart.rightMargin": true}"#), "chart.rightMargin"), json!(1));
+    assert_eq!(p::read(&m(r#"{"options.strategyWidth": 9007199254740993}"#), "options.strategyWidth"), json!(430.0));
+    assert_eq!(p::read(&m(r#"{"watchlist.colWidths": [1, 2]}"#), "watchlist.colWidths"), json!([130.0, 84.0, 66.0]));
+    assert_eq!(p::read(&m(r#"{"tf.favorites": ["D", "5m", "x"]}"#), "tf.favorites"), json!(["5m", "D"]));
+    assert_eq!(p::read(&m(r#"{"data.sources": ["etrade","tastytrade","schwab","tradier","alpaca"]}"#), "data.sources"), json!(p::defaults::DATA_SOURCES));
+    assert_eq!(p::read(&m(r#"{"themes.families": null}"#), "themes.families"), json!(true));
+    assert_eq!(p::read(&m("{}"), "sync.bookmark"), json!(null));
+    assert!(p::parse_file("[]").is_none() && p::parse_file("not json").is_none());
+    // Every key has a default of its type, and shipped() agrees with the keys' defaults.
+    let s = p::shipped();
+    for (k, kind) in p::KEYS {
+        let d = p::default_of(k);
+        assert!(d.is_null() == (*kind == Kind::OptStr), "{k}");
+    }
+    assert_eq!(s["rightMargin"], p::default_of("chart.rightMargin"));
+    assert_eq!(s["favoriteIntervals"], p::default_of("tf.favorites"));
+    // The file as JSONSerialization writes it: sorted, two-space indents, %.17g doubles.
+    assert_eq!(p::file_text(&m(r#"{"b": 0.1, "a": [], "A": true}"#)), "{\n  \"a\" : [\n\n  ],\n  \"A\" : true,\n  \"b\" : 0.10000000000000001\n}");
+    // JSONSerialization's reading: a trailing comma is fine, a repeated key keeps its first value.
+    assert_eq!(p::read(&m(r#"{"flashTicks": false, "flashTicks": true,}"#), "flashTicks"), json!(false));
+    assert!(p::parse_file("{,}").is_none() && p::parse_file(r#"{"a":01}"#).is_none() && p::parse_file(r#"{"a":1e400}"#).is_none());
+}

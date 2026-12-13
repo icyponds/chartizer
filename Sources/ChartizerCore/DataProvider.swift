@@ -106,7 +106,7 @@ struct YahooProvider: DataProvider {
             }
         }
         // Extended hours (pre/post-market) on intraday charts unless the "ETH" toggle is off.
-        let eth = interval.isIntraday && (LocalPrefs.shared.object(forKey: "chart.eth") as? Bool ?? true)
+        let eth = interval.isIntraday && LocalPrefs.shared.bool("chart.eth")
         // The response read by the Rust core (chartizer-data's Yahoo parser); the request stays here (URLSession).
         if RustCore.enabled, RustCore.dataFeeds {
             let body = try await getData(chartURL(symbol, range: range, interval: iv, prePost: eth), headers: headers)
@@ -492,7 +492,7 @@ actor SECEarnings {
     // SEC only serves clients that identify themselves with a contact email. The person enters theirs in
     // Settings; it is sent to SEC only.
     private var headers: [String: String] {
-        let contact = LocalPrefs.shared.string(forKey: "secContact")?.trimmingCharacters(in: .whitespaces) ?? ""
+        let contact = LocalPrefs.shared.string("secContact").trimmingCharacters(in: .whitespaces)
         return ["User-Agent": contact.isEmpty ? "Chartizer personal charting app" : "Chartizer \(contact)",
                 "Accept": "application/json"]
     }

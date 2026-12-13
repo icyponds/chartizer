@@ -317,16 +317,14 @@ final class BrokerHub: @unchecked Sendable {
     // Order and on / off: prefs.json "data.sources" (synced with the other preferences), default Defaults.dataSources.
     var order: [BrokerID] {
         get {
-            var raw = (LocalPrefs.shared.object(forKey: "data.sources") as? [String]) ?? Defaults.dataSources
-            if Defaults.formerDataSources.contains(raw) { raw = Defaults.dataSources }
-            var o = raw.compactMap(BrokerID.init(rawValue:))
+            var o = LocalPrefs.shared.strings("data.sources").compactMap(BrokerID.init(rawValue:))
             for b in BrokerID.allCases where !o.contains(b) { o.append(b) }
             return o
         }
         set { LocalPrefs.shared.set(newValue.map(\.rawValue), forKey: "data.sources"); notify(config: true) }
     }
     var disabled: Set<BrokerID> {
-        get { Set(((LocalPrefs.shared.object(forKey: "data.sources.off") as? [String]) ?? []).compactMap(BrokerID.init(rawValue:))) }
+        get { Set(LocalPrefs.shared.strings("data.sources.off").compactMap(BrokerID.init(rawValue:))) }
         set { LocalPrefs.shared.set(newValue.isEmpty ? nil : newValue.map(\.rawValue).sorted(), forKey: "data.sources.off"); notify(config: true) }
     }
 

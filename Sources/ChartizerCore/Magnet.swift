@@ -8,13 +8,13 @@ import SwiftUI
     /// ⌘ is down (fed by the Mac app's modifier-key monitor).
     var held = false
     /// Switched on with the magnet button (or set_magnet_mode).
-    var mode: Bool = LocalPrefs.shared.bool("draw.magnet", default: Defaults.magnetMode) {
+    var mode: Bool = LocalPrefs.shared.bool("draw.magnet") {
         didSet { if mode != oldValue { LocalPrefs.shared.set(mode, forKey: "draw.magnet") } }
     }
     /// Snapping right now: the mode, flipped while ⌘ is held.
     var active: Bool { mode != held }
 
-    func reload() { let m = LocalPrefs.shared.bool("draw.magnet", default: Defaults.magnetMode); if m != mode { mode = m } }
+    func reload() { let m = LocalPrefs.shared.bool("draw.magnet"); if m != mode { mode = m } }
 }
 
 /// The rules are the Rust core's (drawings.rs).

@@ -83,7 +83,7 @@ fn dispatch(f: &str, v: &Value) -> R {
         "finKey" => Ok(json!({ "r": financials::key(num(&v["t"])?) })),
         "quarterLabel" => Ok(json!({ "r": financials::quarter_label(num(&v["t"])?) })),
         "yahooBars" => yahoo_bars(v),
-        other => crate::swift_pure::dispatch(other, v).or_else(|| crate::swift_files::dispatch(other, v)).unwrap_or_else(|| Err(format!("unknown fn swift.{other}"))),
+        other => crate::swift_pure::dispatch(other, v).or_else(|| crate::swift_files::dispatch(other, v)).or_else(|| crate::swift_prefs::dispatch(other, v)).unwrap_or_else(|| Err(format!("unknown fn swift.{other}"))),
     }
 }
 

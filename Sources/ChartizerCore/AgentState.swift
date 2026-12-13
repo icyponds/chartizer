@@ -56,13 +56,13 @@ extension Store {
                                        windows: { captureLiveCell(); return chartWindows }(),
                                        strategy: options.strategy, savedStrategies: options.saved, zoomBars: zoomBars,
                                        chainView: (options.columns, options.strikeCount, options.allStrikes),
-                                       cryptoFeeds: (LocalPrefs.shared.object(forKey: "crypto.feeds") as? [String: String]) ?? [:],
+                                       cryptoFeeds: LocalPrefs.shared.stringMap("crypto.feeds"),
                                        magnetMode: MagnetState.shared.mode,
                                        dataSources: (BrokerHub.shared.order, BrokerHub.shared.disabled), theme: (appearance, lightTheme, darkTheme),
                                        extHours: (extHoursColor, extHoursOpacity), timeZone: chartTimeZone, showLocalTime: showLocalTime, rightMargin: rightMargin,
                                        portfolios: portfolios,
-                                       general: (LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks), showFuturesNames, CloudSync.shared.enabled))
-        snap.indexFeeds = (LocalPrefs.shared.object(forKey: "index.feeds") as? [String: String]) ?? [:]
+                                       general: (LocalPrefs.shared.bool("flashTicks"), showFuturesNames, CloudSync.shared.enabled))
+        snap.indexFeeds = LocalPrefs.shared.stringMap("index.feeds")
         snap.customThemes = CustomThemes.shared.families
         snap.savedLayouts = (layouts, currentLayoutID)
         return snap
@@ -135,7 +135,7 @@ extension Store {
             CustomThemes.shared.set(t)
             dropMissingCustomThemes()
         }
-        if let f = s.indexFeeds, f != ((LocalPrefs.shared.object(forKey: "index.feeds") as? [String: String]) ?? [:]) {
+        if let f = s.indexFeeds, f != LocalPrefs.shared.stringMap("index.feeds") {
             LocalPrefs.shared.set(f.isEmpty ? nil : f, forKey: "index.feeds")
             for sym in Set(f.keys).union(Set(watchlists.flatMap(\.symbols).map { $0.uppercased() })) where IndexCFD.family(sym) != nil {
                 BarCache.shared.remove(symbol: sym)
@@ -143,7 +143,7 @@ extension Store {
             cryptoFeedVersion += 1
             updateCryptoSubscriptions()
         }
-        if let f = s.cryptoFeeds, f != ((LocalPrefs.shared.object(forKey: "crypto.feeds") as? [String: String]) ?? [:]) {
+        if let f = s.cryptoFeeds, f != (LocalPrefs.shared.stringMap("crypto.feeds")) {
             LocalPrefs.shared.set(f.isEmpty ? nil : f, forKey: "crypto.feeds")
             for sym in Set(f.keys).union(Set(watchlists.flatMap(\.symbols).map { $0.uppercased() })) where SymbolMap.cryptoProduct(sym) != nil {
                 BarCache.shared.remove(symbol: sym)
@@ -160,7 +160,7 @@ extension Store {
         if let v = s.showLocalTime, showLocalTime != v { showLocalTime = v }
         if let v = s.rightMargin, rightMargin != v { rightMargin = v }
         if let g = s.general {
-            if LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks) != g.flash { LocalPrefs.shared.set(g.flash, forKey: "flashTicks") }
+            if LocalPrefs.shared.bool("flashTicks") != g.flash { LocalPrefs.shared.set(g.flash, forKey: "flashTicks") }
             if showFuturesNames != g.futuresNames { showFuturesNames = g.futuresNames }
             if CloudSync.shared.enabled != g.sync { CloudSync.shared.setEnabled(g.sync) }
         }

@@ -19,7 +19,8 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
 
 ## Rules
 
-- Every setting gets one shipped default in `Sources/ChartizerCore/Defaults.swift`. What the user changes is saved locally in
+- Every setting gets one shipped default in `Sources/ChartizerCore/Defaults.swift`, whose values come from the Rust core
+  (`core/chartizer-core/src/prefs.rs`: `shipped`, and `KEYS` / `default_of` for prefs.json keys: add a new key there). What the user changes is saved locally in
   `~/Library/Application Support/Chartizer/` (settings.json, prefs.json, layouts.json, watchlists.json). Nothing
   user-specific (watchlists, layouts, keys, emails, paths) goes into the repository.
 - Offer a way back to the default ("Reset to defaults") for anything configurable.
@@ -113,5 +114,7 @@ against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each 
   `chartizer_core::swift_json` writes Foundation's exact JSON. FileModelTests compares with the recorded Swift answers.
   The built-in themes are the core's (core/golden/themes.json, decoded by `BuiltInThemes`): edit them there.
   The portfolio editor's logic and the "PF:" lookups are the core's too (`PortfolioEditor` in Portfolio.swift).
+  prefs.json too: the core knows every key, its type and default (prefs.rs), reads and writes the file
+  (swift_prefs.rs); `LocalPrefs` keeps the dictionary and file I/O, PrefsModelTests compares with the recorded Swift reads.
 - `docs/parity.md` has a Linux / Windows / Android table. check-dod enforces it once it says
   `Enforce new platforms: yes` (set when every row is ✓); until then it checks only the Mac / iOS table.

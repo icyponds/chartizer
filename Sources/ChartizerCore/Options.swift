@@ -600,24 +600,24 @@ final class OptionsState {
     var columns: [OptionColumn] {
         get {
             if Platform.isPhone, phoneGreeks { return Defaults.optionColumnsPhoneGreeks }
-            return (LocalPrefs.shared.object(forKey: Self.columnsKey) as? [String])?.compactMap(OptionColumn.init(rawValue:)) ?? Self.defaultColumns
+            return LocalPrefs.shared.strings(Self.columnsKey).compactMap(OptionColumn.init(rawValue:))
         }
         set { LocalPrefs.shared.set(newValue.map(\.rawValue), forKey: Self.columnsKey); colsVersion += 1 }
     }
     var strikeCount: Int {
-        get { _ = colsVersion; return (LocalPrefs.shared.object(forKey: "options.strikes") as? Int) ?? Defaults.optionStrikes }
+        get { _ = colsVersion; return LocalPrefs.shared.int("options.strikes") }
         set { LocalPrefs.shared.set(newValue, forKey: "options.strikes"); colsVersion += 1 }
     }
     var allStrikes: Bool {
-        get { _ = colsVersion; return (LocalPrefs.shared.object(forKey: "options.allStrikes") as? Bool) ?? Defaults.optionAllStrikes }
+        get { _ = colsVersion; return LocalPrefs.shared.bool("options.allStrikes") }
         set { LocalPrefs.shared.set(newValue, forKey: "options.allStrikes"); colsVersion += 1 }
     }
     var twoSidedOnly: Bool {
-        get { _ = colsVersion; return (LocalPrefs.shared.object(forKey: "options.twoSided") as? Bool) ?? Defaults.optionTwoSidedOnly }
+        get { _ = colsVersion; return LocalPrefs.shared.bool("options.twoSided") }
         set { LocalPrefs.shared.set(newValue, forKey: "options.twoSided"); colsVersion += 1 }
     }
     var strategyWidth: Double {
-        get { _ = colsVersion; return (LocalPrefs.shared.object(forKey: "options.strategyWidth") as? Double) ?? Defaults.optionStrategyWidth }
+        get { _ = colsVersion; return LocalPrefs.shared.double("options.strategyWidth") }
         set { LocalPrefs.shared.set(newValue, forKey: "options.strategyWidth"); colsVersion += 1 }
     }
     /// Increases with each chain request: an answer that arrives after a newer request is dropped.

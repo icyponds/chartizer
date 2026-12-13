@@ -50,9 +50,6 @@ enum Interval: String, CaseIterable, Identifiable, Codable {
     case d1 = "D", d2 = "2D", d3 = "3D", w1 = "W", w2 = "2W", mo1 = "M", mo3 = "3M", mo6 = "6M", mo12 = "12M"
     var id: String { rawValue }
 
-    /// Default starred timeframes (the default favorites).
-    static let defaultFavorites: [Interval] = [.m5, .m15, .h1, .h4, .d1, .w1, .mo1, .mo3, .mo6, .mo12]
-
     /// Groups for the timeframe picker, as a dropdown.
     static let groups: [(String, [Interval])] = [
         ("Minutes", [.m1, .m2, .m3, .m5, .m10, .m15, .m30, .m45]),

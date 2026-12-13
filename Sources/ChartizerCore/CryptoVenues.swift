@@ -97,10 +97,10 @@ final class CryptoDirectory: @unchecked Sendable {
     // MARK: Feed choice per symbol (prefs.json "crypto.feeds", synced)
 
     /// The market picked for a symbol in the Feed menu, if any (otherwise the default: its exchange, stitched).
-    func feed(for raw: String) -> String? { (LocalPrefs.shared.object(forKey: "crypto.feeds") as? [String: String])?[raw.uppercased()] }
+    func feed(for raw: String) -> String? { LocalPrefs.shared.stringMap("crypto.feeds")[raw.uppercased()] }
 
     func setFeed(_ feed: String?, for raw: String) {
-        var m = (LocalPrefs.shared.object(forKey: "crypto.feeds") as? [String: String]) ?? [:]
+        var m = LocalPrefs.shared.stringMap("crypto.feeds")
         m[raw.uppercased()] = feed?.uppercased()
         LocalPrefs.shared.set(m.isEmpty ? nil : m, forKey: "crypto.feeds")
     }

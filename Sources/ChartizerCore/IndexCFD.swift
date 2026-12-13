@@ -58,11 +58,11 @@ enum IndexCFD {
 
     /// The source picked for a symbol, nil = automatic.
     static func choice(_ raw: String) -> Kind? {
-        ((LocalPrefs.shared.object(forKey: "index.feeds") as? [String: String])?[raw.uppercased()]).flatMap(Kind.init(rawValue:))
+        LocalPrefs.shared.stringMap("index.feeds")[raw.uppercased()].flatMap(Kind.init(rawValue:))
     }
 
     static func setChoice(_ k: Kind?, for raw: String) {
-        var m = (LocalPrefs.shared.object(forKey: "index.feeds") as? [String: String]) ?? [:]
+        var m = LocalPrefs.shared.stringMap("index.feeds")
         m[raw.uppercased()] = k?.rawValue
         LocalPrefs.shared.set(m.isEmpty ? nil : m, forKey: "index.feeds")
     }

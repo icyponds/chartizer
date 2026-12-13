@@ -168,7 +168,16 @@ watchlists.json is now written with sorted keys: Swift's encoder without `.sorte
 hash order, a different order each launch. The other platforms now write the Mac's bytes too (watchlists, sync merges).
 
 ### 3. Preferences and settings
-- [ ] Extend prefs.rs from 10 to all ~28 keys (chart.layers, crypto.feeds, curve.overlays, data.sources, draw.*, fin.tab, index.feeds, options.*, settings.section, sync.*, themes.families, watchlist.*)
+- [x] Extend prefs.rs from 10 to all ~28 keys (chart.layers, crypto.feeds, curve.overlays, data.sources, draw.*, fin.tab, index.feeds, options.*, settings.section, sync.*, themes.families, watchlist.*):
+  all 36 keys the apps keep in prefs.json (`prefs::KEYS`), each read as the Swift call sites did (Foundation's
+  `as? Bool / Int / Double / [String] / [String: String]` on what `JSONSerialization` parsed, then the shipped default;
+  the favourites' picker order, the three column widths, the former data-source orders), the file read like
+  `JSONSerialization` (a trailing comma is fine, a repeated key keeps its first value) and written byte for byte
+  (swift_prefs.rs). Defaults.swift's values come from the core (`prefs::shipped`). LocalPrefs keeps the file I/O and the
+  saved dictionary; its typed accessors (`bool`, `int`, `double`, `string`, `strings`, `stringMap`, `doubles`) read the
+  core's `resolved` map. PrefsModelTests checks the answers on ~1,600 files against the recorded Swift ones
+  (fixtures/file-models/prefs.json) and every former Defaults.swift value. Other platforms' `Prefs::merge_into` now
+  writes the Mac's bytes too.
 - [ ] Store UIState (settings.json) onto session settings; DateField; FirstRun
 
 ### 4. View logic already in the core

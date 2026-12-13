@@ -51,9 +51,9 @@ enum SettingsSection: String, CaseIterable, Identifiable, Sendable {
 struct SettingsSectionContent: View {
     @Environment(Store.self) private var store
     let section: SettingsSection
-    @StateVar private var flashTicks = LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks)
-    @StateVar private var secContact = LocalPrefs.shared.string(forKey: "secContact") ?? ""
-    @StateVar private var aiControl = LocalPrefs.shared.bool("aiControl", default: Defaults.aiControl)
+    @StateVar private var flashTicks = LocalPrefs.shared.bool("flashTicks")
+    @StateVar private var secContact = LocalPrefs.shared.string("secContact")
+    @StateVar private var aiControl = LocalPrefs.shared.bool("aiControl")
 
     var body: some View {
         @Bindable var store = store

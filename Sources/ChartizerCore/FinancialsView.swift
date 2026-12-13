@@ -11,7 +11,7 @@ struct FinancialsView: View {
     @Environment(\.dismiss) private var dismiss
     @StateVar private var data: Financials?
     @StateVar private var error: String?
-    @StateVar private var tab: Tab = (ProcessInfo.processInfo.environment["CHARTIZER_FIN_TAB"] ?? LocalPrefs.shared.string(forKey: "fin.tab")).flatMap(Tab.init(rawValue:)) ?? .earnings
+    @StateVar private var tab: Tab = Tab(rawValue: ProcessInfo.processInfo.environment["CHARTIZER_FIN_TAB"] ?? LocalPrefs.shared.string("fin.tab")) ?? .earnings
     @StateVar private var dividends: [ChartEvent] = []
     @StateVar private var splits: [(date: Date, factor: Double, ratio: String)] = []
 

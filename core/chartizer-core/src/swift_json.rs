@@ -220,6 +220,150 @@ pub fn foundation_compare(a: &str, b: &str) -> Ordering {
     ea.cmp(&eb).then_with(|| ca.cmp(&cb)).then_with(|| za.cmp(&zb)).then_with(|| a.cmp(b))
 }
 
+/// JSON text read the way `JSONSerialization.jsonObject(with:)` reads it: a byte order mark and one trailing comma in an
+/// object or array are allowed, and of keys repeated in an object the first one counts. None where it fails.
+pub fn parse_serialization(text: &str) -> Option<Value> {
+    let t = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    let mut p = Parser { b: t.as_bytes(), s: t, i: 0 };
+    let v = p.value(0)?;
+    p.ws();
+    (p.i == p.b.len()).then_some(v)
+}
+
+struct Parser<'a> {
+    b: &'a [u8],
+    s: &'a str,
+    i: usize,
+}
+
+impl Parser<'_> {
+    fn ws(&mut self) {
+        while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\t' | b'\n' | b'\r') {
+            self.i += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<u8> {
+        self.ws();
+        self.b.get(self.i).copied()
+    }
+
+    fn value(&mut self, depth: usize) -> Option<Value> {
+        if depth > 512 {
+            return None;
+        }
+        match self.peek()? {
+            b'{' => {
+                self.i += 1;
+                let mut m = serde_json::Map::new();
+                if self.peek()? == b'}' {
+                    self.i += 1;
+                    return Some(Value::Object(m));
+                }
+                loop {
+                    if self.peek()? != b'"' {
+                        return None;
+                    }
+                    let k = self.string()?;
+                    if self.peek()? != b':' {
+                        return None;
+                    }
+                    self.i += 1;
+                    let v = self.value(depth + 1)?;
+                    m.entry(k).or_insert(v);
+                    match self.peek()? {
+                        b',' => {
+                            self.i += 1;
+                            if self.peek()? == b'}' {
+                                self.i += 1;
+                                return Some(Value::Object(m));
+                            }
+                        }
+                        b'}' => {
+                            self.i += 1;
+                            return Some(Value::Object(m));
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            b'[' => {
+                self.i += 1;
+                let mut a = Vec::new();
+                if self.peek()? == b']' {
+                    self.i += 1;
+                    return Some(Value::Array(a));
+                }
+                loop {
+                    a.push(self.value(depth + 1)?);
+                    match self.peek()? {
+                        b',' => {
+                            self.i += 1;
+                            if self.peek()? == b']' {
+                                self.i += 1;
+                                return Some(Value::Array(a));
+                            }
+                        }
+                        b']' => {
+                            self.i += 1;
+                            return Some(Value::Array(a));
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            b'"' => self.string().map(Value::String),
+            b't' => self.word("true", Value::Bool(true)),
+            b'f' => self.word("false", Value::Bool(false)),
+            b'n' => self.word("null", Value::Null),
+            _ => self.number(),
+        }
+    }
+
+    fn word(&mut self, w: &str, v: Value) -> Option<Value> {
+        self.s[self.i..].starts_with(w).then(|| {
+            self.i += w.len();
+            v
+        })
+    }
+
+    /// A string token, decoded by serde_json (escapes, surrogate pairs; raw control characters fail).
+    fn string(&mut self) -> Option<String> {
+        let start = self.i;
+        self.i += 1;
+        while self.i < self.b.len() {
+            match self.b[self.i] {
+                b'\\' => self.i += 2,
+                b'"' => {
+                    self.i += 1;
+                    return serde_json::from_str(&self.s[start..self.i]).ok();
+                }
+                _ => self.i += 1,
+            }
+        }
+        None
+    }
+
+    fn number(&mut self) -> Option<Value> {
+        let start = self.i;
+        while self.i < self.b.len() && matches!(self.b[self.i], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9') {
+            self.i += 1;
+        }
+        let tok = &self.s[start..self.i];
+        // serde_json checks the grammar (no leading zeros, "1.", ".5", "+1") and gives integers as i64 / u64.
+        match serde_json::from_str::<Value>(tok).ok()? {
+            Value::Number(n) => {
+                if n.as_f64().is_some_and(f64::is_finite) {
+                    Some(Value::Number(n))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

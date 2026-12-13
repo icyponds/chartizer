@@ -4,117 +4,155 @@ import Foundation
 /// ~/Library/Application Support/Chartizer/ (settings.json, prefs.json, layouts.json, watchlists.json),
 /// never in the repository. "Reset to defaults" goes back to these values.
 enum Defaults {
-    static let symbol = "SPY"
+    /// The values themselves come from the Rust core (core/chartizer-core/src/prefs.rs `shipped`), the one source for
+    /// every platform; PrefsModelTests checks them against the values this file held.
+    private static let core: [String: Any] = RustCore.call("prefsDefaults", [:]) ?? [:]
+    private static func b(_ k: String) -> Bool { core[k] as? Bool ?? false }
+    private static func i(_ k: String) -> Int { core[k] as? Int ?? 0 }
+    private static func n(_ k: String) -> Double { core[k] as? Double ?? 0 }
+    private static func s(_ k: String) -> String { core[k] as? String ?? "" }
+    private static func list(_ k: String) -> [String] { core[k] as? [String] ?? [] }
+    private static func columns(_ k: String) -> [OptionColumn] { list(k).compactMap(OptionColumn.init(rawValue:)) }
+
+    static let symbol = s("symbol")
     /// Brokerage data sources, first to last (each used only once connected).
-    static let dataSources = ["ibkr", "schwab", "etrade", "tastytrade", "tradier", "alpaca"]
+    static let dataSources = list("dataSources")
     /// Orders shipped by earlier versions: someone still on one of these never chose an order, so they get today's.
-    static let formerDataSources = [["etrade", "tastytrade", "schwab", "tradier", "alpaca", "ibkr"],
-                                    ["etrade", "tastytrade", "schwab", "tradier", "alpaca"]]
+    static let formerDataSources: [[String]] = core["formerDataSources"] as? [[String]] ?? []
     /// The Settings window opens on this section the first time (then on the last one shown).
-    static let settingsSection = "general"
-    static let interval: Interval = .w1
+    static let settingsSection = s("settingsSection")
+    static let interval: Interval = Interval(rawValue: s("interval")) ?? .w1
     static var movingAverages: [MovingAverage] {
-        [MovingAverage(kind: .ema, length: 20, colorHex: "#7FE85A"),
-         MovingAverage(kind: .ema, length: 50, colorHex: "#EE8E3C"),
-         MovingAverage(kind: .ema, length: 100, colorHex: "#80EFF2"),
-         MovingAverage(kind: .ema, length: 200, colorHex: "#8E8E8E"),
-         MovingAverage(kind: .sma, length: 20, colorHex: "#3A8A26"),
-         MovingAverage(kind: .sma, length: 50, colorHex: "#DD3333"),
-         MovingAverage(kind: .sma, length: 100, colorHex: "#14147F"),
-         MovingAverage(kind: .sma, length: 200, colorHex: "#111111")]
+        let raw = core["movingAverages"] as? [[String: Any]] ?? []
+        return raw.compactMap { (m: [String: Any]) -> MovingAverage? in
+            guard let k = (m["kind"] as? String).flatMap(MovingAverage.Kind.init(rawValue:)), let n = m["length"] as? Int,
+                  let c = m["color"] as? String else { return nil }
+            return MovingAverage(kind: k, length: n, colorHex: c)
+        }
     }
     static let studies: [Study] = []
     static let chartStyle = ChartStyle()
-    static let locked = false, logScale = false, percentScale = false, inverted = false, autoScale = true
-    static let extendedHours = true
-    static let flashTicks = true
+    static let locked = b("locked"), logScale = b("logScale"), percentScale = b("percentScale"), inverted = b("inverted")
+    static let autoScale = b("autoScale")
+    static let extendedHours = b("extendedHours")
+    static let flashTicks = b("flashTicks")
     /// Chart grid (Grid.swift): one chart per window. With several, all start on one shared timeframe and only the
     /// crosshair is synced; changing the timeframe of the active chart gives that chart its own timeframe
     /// (`interval: true` would change every chart instead).
-    static let gridSync = (symbol: false, interval: false, crosshair: true, time: false)
-    static let showWatchlist = true
+    static let gridSync: (symbol: Bool, interval: Bool, crosshair: Bool, time: Bool) = {
+        let g = core["gridSync"] as? [String: Bool] ?? [:]
+        return (g["symbol"] ?? false, g["interval"] ?? false, g["crosshair"] ?? false, g["time"] ?? false)
+    }()
+    static let showWatchlist = b("showWatchlist")
     /// Plain name under futures symbols in the watchlist ("Corn · Dec 2026").
-    static let showFuturesNames = true
+    static let showFuturesNames = b("showFuturesNames")
     /// Options (Options.swift): risk-free rate when the T-bill yield can't be loaded, strikes shown on each side
     /// of the money, and the chain's columns (each side; puts mirror calls).
-    static let optionRate = 0.04
-    static let optionStrikes = 15
+    static let optionRate = n("optionRate")
+    static let optionStrikes = i("optionStrikes")
     /// The chain shows every listed strike instead of ± optionStrikes around the money.
-    static let optionAllStrikes = false
+    static let optionAllStrikes = b("optionAllStrikes")
     /// Options chain: hide strikes listed on one side only (index weeklies list many calls-only / puts-only strikes).
-    static let optionTwoSidedOnly = true
+    static let optionTwoSidedOnly = b("optionTwoSidedOnly")
     /// Options panel (Mac): width of the strategy builder beside the chain.
-    static let optionStrategyWidth: Double = 430
+    static let optionStrategyWidth = n("optionStrategyWidth")
     /// Sync watchlists, layouts, strategies and settings through iCloud Drive (off until turned on in Settings).
-    static let iCloudSync = false
+    static let iCloudSync = b("iCloudSync")
     /// Chain columns on a phone, each side.
-    static let optionColumnsPhone: [OptionColumn] = [.delta, .bid, .ask]
+    static let optionColumnsPhone = columns("optionColumnsPhone")
     /// The phone's "Greeks" view of the chain, each side.
-    static let optionColumnsPhoneGreeks: [OptionColumn] = [.gamma, .theta, .vega, .delta]
+    static let optionColumnsPhoneGreeks = columns("optionColumnsPhoneGreeks")
     /// The chain opens on the expiry nearest this many days out.
-    static let optionDays = 30.0
-    static let optionColumns: [OptionColumn] = [.volume, .openInterest, .iv, .delta, .gamma, .theta, .vega, .bid, .ask]
+    static let optionDays = n("optionDays")
+    static let optionColumns = columns("optionColumns")
     /// Local AI control server for the chartizer-mcp bridge (Control.swift). Off until the user turns it on.
-    static let aiControl = false
+    static let aiControl = b("aiControl")
     /// Magnet mode for drawing (snap to high/low/open/close); ⌘ flips it while held.
-    static let magnetMode = false
+    static let magnetMode = b("magnetMode")
     /// Chart theme (Theme.swift): Paper is black and white candles on white.
-    static let chartTheme = "paper"
+    static let chartTheme = s("chartTheme")
     /// Appearance: follow the system's light / dark mode, with a chart theme for each.
-    static let appearance = AppearanceMode.system
-    static let lightTheme = "paper"
-    static let darkTheme = "paper-dark"
+    static let appearance = AppearanceMode(rawValue: s("appearance")) ?? .system
+    static let lightTheme = s("lightTheme")
+    static let darkTheme = s("darkTheme")
     /// The drawing-tools strip shown in full (not folded to one button).
-    static let toolRailCollapsed = false
+    static let toolRailCollapsed = b("toolRailCollapsed")
     /// Pre/post-market and overnight shading: "" = the theme's warm gray, else a hex color; opacity in percent
     /// (overnight is a little stronger).
-    static let extHoursColor = ""
-    static let extHoursOpacity = 8.0
+    static let extHoursColor = s("extHoursColor")
+    static let extHoursOpacity = n("extHoursOpacity")
     /// Visual order on the price chart (Layers.swift): empty is the shipped order.
-    static let layerOrder: [String] = []
+    static let layerOrder = list("layerOrder")
     /// Time zone of the chart's times: the symbol's exchange (crypto in UTC). See ChartTimeZone.
-    static let chartTimeZone = "exchange"
+    static let chartTimeZone = s("chartTimeZone")
     /// Also show this device's zone under the chart's on intraday time axes.
-    static let showLocalTime = true
+    static let showLocalTime = b("showLocalTime")
     /// Empty bars left between the last candle and the price axis when a chart opens or goes back to the latest bar.
-    static let rightMargin = 6
+    static let rightMargin = i("rightMargin")
     /// A new portfolio's starting value (base currency).
-    static let portfolioStartValue = 10_000.0
+    static let portfolioStartValue = n("portfolioStartValue")
     /// Net dollar volume: crypto venues left out by default (none: the outlier filter does the cleaning).
-    static let excludedVenues: [String] = []
+    static let excludedVenues = list("excludedVenues")
     /// Watchlist share of the window width until the user drags the divider.
-    static let watchlistFraction = 0.24
-    static var favoriteIntervals: [Interval] { Interval.defaultFavorites }
-    static let financialsTab = "Earnings"
-    static let curveOverlays = "1M"
+    static let watchlistFraction = n("watchlistFraction")
+    static var favoriteIntervals: [Interval] { list("favoriteIntervals").compactMap(Interval.init(rawValue:)) }
+    static let financialsTab = s("financialsTab")
+    static let curveOverlays = s("curveOverlays")
+    /// Watchlist Symbol / Last / Chg% column widths.
+    static let colWidths: [Double] = core["colWidths"] as? [Double] ?? []
 }
 
-/// Small app preferences (flash, favourites, column widths, popover tabs…) in prefs.json.
-/// Same calls as UserDefaults, so it can stand in for it.
+/// Small app preferences (flash, favourites, column widths, popover tabs…) in prefs.json. The Rust core knows every key
+/// (prefs.rs `KEYS`): it reads the file, gives each key's value as the app reads it (the saved value when it has the
+/// key's type, else the shipped default) and writes the file's text. This keeps the file I/O and the saved dictionary.
 final class LocalPrefs: @unchecked Sendable {
     static let shared = LocalPrefs()
     static var url: URL { LocalWatchlists.url.deletingLastPathComponent().appendingPathComponent("prefs.json") }
     private let lock = NSLock()
+    /// What is saved (unknown keys included, so another device's keys survive a sync).
     private var dict: [String: Any] = [:]
+    /// Every known key as read (prefs.rs `resolved`).
+    private var resolved: [String: Any] = [:]
+    /// nil: a store that never touches the disk (tests).
+    private let file: URL?
 
     private init() {
-        if let d = try? Data(contentsOf: Self.url), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
-            dict = o
-        } else {
-            // First run with this file: bring over what earlier versions kept in the app's preferences.
-            for k in ["chart.eth", "tf.favorites", "chart.hidden", "watchlist.collapsed", "watchlist.colWidths",
-                      "flashTicks", "aiControl", "secContact", "fin.tab", "curve.overlays"] {
-                if let v = UserDefaults.standard.object(forKey: k) { dict[k] = v }
-            }
-            if !dict.isEmpty { write() }
+        file = Self.url
+        if let d = try? Data(contentsOf: Self.url), load(String(decoding: d, as: UTF8.self)) { return }
+        // First run with this file: bring over what earlier versions kept in the app's preferences.
+        for k in ["chart.eth", "tf.favorites", "chart.hidden", "watchlist.collapsed", "watchlist.colWidths",
+                  "flashTicks", "aiControl", "secContact", "fin.tab", "curve.overlays"] {
+            if let v = UserDefaults.standard.object(forKey: k) { dict[k] = v }
         }
+        if dict.isEmpty { resolve() } else { write() }
     }
 
-    func object(forKey k: String) -> Any? { lock.lock(); defer { lock.unlock() }; return dict[k] }
-    func string(forKey k: String) -> String? { object(forKey: k) as? String }
-    func stringArray(forKey k: String) -> [String]? { object(forKey: k) as? [String] }
-    func array(forKey k: String) -> [Any]? { object(forKey: k) as? [Any] }
-    func bool(_ k: String, default d: Bool) -> Bool { object(forKey: k) as? Bool ?? d }
+    /// A store on prefs.json text that is never saved (tests).
+    init(text: String) {
+        file = nil
+        if !load(text) { resolve() }
+    }
+
+    /// Takes the file's contents; false when unreadable.
+    @discardableResult private func load(_ text: String) -> Bool {
+        guard let r = RustCore.call("prefsLoad", ["text": text]), let m = r["map"] as? [String: Any],
+              let res = r["resolved"] as? [String: Any] else { return false }
+        lock.lock(); dict = m; resolved = res; lock.unlock()
+        return true
+    }
+
+    private func value(_ k: String) -> Any? { lock.lock(); defer { lock.unlock() }; return resolved[k] }
+
+    // Each known key as the app reads it (prefs.rs `KEYS` gives the key's type and default).
+    func bool(_ k: String) -> Bool { value(k) as? Bool ?? false }
+    func int(_ k: String) -> Int { value(k) as? Int ?? 0 }
+    func double(_ k: String) -> Double { value(k) as? Double ?? 0 }
+    func string(_ k: String) -> String { value(k) as? String ?? "" }
+    /// A string key with no default (nil when not saved).
+    func optionalString(_ k: String) -> String? { value(k) as? String }
+    func strings(_ k: String) -> [String] { value(k) as? [String] ?? [] }
+    func stringMap(_ k: String) -> [String: String] { value(k) as? [String: String] ?? [:] }
+    func doubles(_ k: String) -> [Double] { value(k) as? [Double] ?? [] }
 
     func set(_ v: Any?, forKey k: String) {
         lock.lock(); dict[k] = v; lock.unlock()
@@ -123,22 +161,39 @@ final class LocalPrefs: @unchecked Sendable {
 
     /// Re-reads prefs.json (after a sync brought in another device's changes).
     func reload() {
-        guard let d = try? Data(contentsOf: Self.url), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
-        lock.lock(); dict = o; lock.unlock()
+        guard let f = file, let d = try? Data(contentsOf: f) else { return }
+        load(String(decoding: d, as: UTF8.self))
     }
 
     /// Forget every preference (back to Defaults).
     func reset() {
         lock.lock(); dict = [:]; lock.unlock()
-        try? FileManager.default.removeItem(at: Self.url)
+        resolve()
+        if let f = file { try? FileManager.default.removeItem(at: f) }
+    }
+
+    /// prefs.json's text for what is saved now (nil when it can't be written, e.g. a NaN).
+    func fileText() -> String? { save()?.text }
+
+    private func save() -> (text: String, resolved: [String: Any])? {
+        lock.lock(); let snapshot = dict; lock.unlock()
+        // A NaN or infinity can't be written (JSONSerialization would raise): nothing is saved, as before.
+        guard JSONSerialization.isValidJSONObject(snapshot), let r = RustCore.call("prefsSave", ["map": snapshot]), let t = r["text"] as? String,
+              let res = r["resolved"] as? [String: Any] else { return nil }
+        return (t, res)
+    }
+
+    private func resolve() {
+        guard let s = save() else { return }
+        lock.lock(); resolved = s.resolved; lock.unlock()
     }
 
     private func write() {
-        lock.lock(); let snapshot = dict; lock.unlock()
-        guard JSONSerialization.isValidJSONObject(snapshot),
-              let d = try? JSONSerialization.data(withJSONObject: snapshot, options: [.prettyPrinted, .sortedKeys]) else { return }
-        try? FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? d.write(to: Self.url, options: .atomic)
+        guard let s = save() else { return }
+        lock.lock(); resolved = s.resolved; lock.unlock()
+        guard let f = file else { return }
+        try? FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data(s.text.utf8).write(to: f, options: .atomic)
     }
 }
 

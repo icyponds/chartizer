@@ -169,7 +169,7 @@ struct ChartView: View {
     @StateVar private var zoomSave: Task<Void, Never>?
     @StateVar private var restoringZoom = false
     // Bars hidden past the right edge; negative leaves empty room after the last candle. Starts at the right margin.
-    @StateVar private var rightOffset: Double = -Double((LocalPrefs.shared.object(forKey: "chart.rightMargin") as? Int) ?? Defaults.rightMargin)
+    @StateVar private var rightOffset: Double = -Double(LocalPrefs.shared.int("chart.rightMargin"))
     @StateVar private var manualRange: (lo: Double, hi: Double)?   // fixed price range when auto is off
     @StateVar private var hover: CGPoint?
     @StateVar private var dragStart: (offset: Double, range: (lo: Double, hi: Double), axis: Bool)?

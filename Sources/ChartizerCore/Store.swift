@@ -58,20 +58,20 @@ final class Store {
     /// Options chain and strategy builder (Options.swift).
     @ObservationIgnored let options = OptionsState()
     /// Drawing tools folded to a single button (Mac).
-    var extHoursColor = LocalPrefs.shared.string(forKey: "chart.extHoursColor") ?? Defaults.extHoursColor {
+    var extHoursColor = LocalPrefs.shared.string("chart.extHoursColor") {
         didSet { LocalPrefs.shared.set(extHoursColor, forKey: "chart.extHoursColor") }
     }
-    var extHoursOpacity = (LocalPrefs.shared.object(forKey: "chart.extHoursOpacity") as? NSNumber)?.doubleValue ?? Defaults.extHoursOpacity {
+    var extHoursOpacity = LocalPrefs.shared.double("chart.extHoursOpacity") {
         didSet { LocalPrefs.shared.set(extHoursOpacity, forKey: "chart.extHoursOpacity") }
     }
-    var toolRailCollapsed = LocalPrefs.shared.bool("draw.railCollapsed", default: Defaults.toolRailCollapsed) {
+    var toolRailCollapsed = LocalPrefs.shared.bool("draw.railCollapsed") {
         didSet { LocalPrefs.shared.set(toolRailCollapsed, forKey: "draw.railCollapsed") }
     }
     /// The section the Settings window shows (Mac tabs, iPhone list); the last one is remembered on this device.
-    var settingsSection = SettingsSection(rawValue: LocalPrefs.shared.string(forKey: "settings.section") ?? "") ?? SettingsSection(rawValue: Defaults.settingsSection)! {
+    var settingsSection = SettingsSection(rawValue: LocalPrefs.shared.string("settings.section")) ?? SettingsSection(rawValue: Defaults.settingsSection)! {
         didSet { LocalPrefs.shared.set(settingsSection.rawValue, forKey: "settings.section") }
     }
-    var showFuturesNames = LocalPrefs.shared.bool("watchlist.futuresNames", default: Defaults.showFuturesNames) {
+    var showFuturesNames = LocalPrefs.shared.bool("watchlist.futuresNames") {
         didSet { LocalPrefs.shared.set(showFuturesNames, forKey: "watchlist.futuresNames") }
     }
     @ObservationIgnored var eventCardShown: String?
@@ -271,7 +271,7 @@ final class Store {
     var inverted = false { didSet { scheduleUISave() } }
     var autoScale = true { willSet { if newValue != autoScale { noteUserChange() } } didSet { scheduleUISave() } }
     /// Extended trading hours (pre/post-market) on intraday stock charts.
-    var extendedHours: Bool = LocalPrefs.shared.object(forKey: "chart.eth") as? Bool ?? Defaults.extendedHours {
+    var extendedHours: Bool = LocalPrefs.shared.bool("chart.eth") {
         didSet {
             guard oldValue != extendedHours else { return }
             LocalPrefs.shared.set(extendedHours, forKey: "chart.eth")
@@ -280,8 +280,7 @@ final class Store {
     }
     /// Starred timeframes shown in the top bar, saved in prefs.json "tf.favorites".
     var favoriteIntervals: [Interval] = {
-        let raw = LocalPrefs.shared.stringArray(forKey: "tf.favorites")
-        return raw.map { r in Interval.allCases.filter { r.contains($0.rawValue) } } ?? Defaults.favoriteIntervals
+        LocalPrefs.shared.strings("tf.favorites").compactMap(Interval.init(rawValue:))
     }()
     func toggleFavorite(_ iv: Interval) {
         var set = Set(favoriteIntervals)
@@ -375,8 +374,8 @@ final class Store {
         let l = u.lightTheme ?? old?.light.id ?? Defaults.lightTheme
         var d = u.darkTheme ?? old?.dark.id ?? Defaults.darkTheme
         // Paper with Midnight was the first default pair, before Paper had a dark variant: Paper Dark carries the look over.
-        if l == "paper", d == "midnight", LocalPrefs.shared.object(forKey: "themes.families") == nil { d = "paper-dark" }
-        if LocalPrefs.shared.object(forKey: "themes.families") == nil { LocalPrefs.shared.set(true, forKey: "themes.families") }
+        if l == "paper", d == "midnight", !LocalPrefs.shared.bool("themes.families") { d = "paper-dark" }
+        if !LocalPrefs.shared.bool("themes.families") { LocalPrefs.shared.set(true, forKey: "themes.families") }
         if lightTheme != l { lightTheme = l }
         if darkTheme != d { darkTheme = d }
         let m = u.appearance ?? Defaults.appearance
@@ -812,24 +811,24 @@ final class Store {
     }
 
     /// Empty bars past the last candle (0–50).
-    var rightMargin: Int = (LocalPrefs.shared.object(forKey: "chart.rightMargin") as? Int) ?? Defaults.rightMargin {
+    var rightMargin: Int = LocalPrefs.shared.int("chart.rightMargin") {
         willSet { if newValue != rightMargin { noteUserChange() } }
         didSet {
             if rightMargin != min(max(rightMargin, 0), 50) { rightMargin = min(max(rightMargin, 0), 50) }
             if oldValue != rightMargin { LocalPrefs.shared.set(rightMargin, forKey: "chart.rightMargin") }
         }
     }
-    var showLocalTime: Bool = LocalPrefs.shared.bool("chart.showLocalTime", default: Defaults.showLocalTime) {
+    var showLocalTime: Bool = LocalPrefs.shared.bool("chart.showLocalTime") {
         willSet { if newValue != showLocalTime { noteUserChange() } }
         didSet { if oldValue != showLocalTime { LocalPrefs.shared.set(showLocalTime, forKey: "chart.showLocalTime") } }
     }
-    var chartTimeZone: String = LocalPrefs.shared.string(forKey: "chart.timeZone") ?? Defaults.chartTimeZone {
+    var chartTimeZone: String = LocalPrefs.shared.string("chart.timeZone") {
         willSet { if newValue != chartTimeZone { noteUserChange() } }
         didSet { if oldValue != chartTimeZone { LocalPrefs.shared.set(chartTimeZone, forKey: "chart.timeZone") } }
     }
 
     /// Visual order on the price chart, back to front (Layers.swift), saved in prefs "chart.layers". Empty: shipped order.
-    var layerOrder: [String] = LocalPrefs.shared.stringArray(forKey: "chart.layers") ?? Defaults.layerOrder {
+    var layerOrder: [String] = LocalPrefs.shared.strings("chart.layers") {
         willSet { if newValue != layerOrder { noteUserChange() } }
         didSet { if oldValue != layerOrder { LocalPrefs.shared.set(layerOrder, forKey: "chart.layers") } }
     }
@@ -845,7 +844,7 @@ final class Store {
     }
 
     /// Hidden chart legend items (averages, volume, compares), saved in UserDefaults "chart.hidden".
-    var hiddenSeries: Set<String> = Set(LocalPrefs.shared.stringArray(forKey: "chart.hidden") ?? [])
+    var hiddenSeries: Set<String> = Set(LocalPrefs.shared.strings("chart.hidden"))
     func toggleHidden(_ key: String) {
         noteUserChange()
         if hiddenSeries.contains(key) { hiddenSeries.remove(key) } else { hiddenSeries.insert(key) }
@@ -853,7 +852,7 @@ final class Store {
     }
 
     /// Collapsed sections, keyed "<list id>|<section name>".
-    var collapsedSections: Set<String> = Set(LocalPrefs.shared.stringArray(forKey: "watchlist.collapsed") ?? [])
+    var collapsedSections: Set<String> = Set(LocalPrefs.shared.strings("watchlist.collapsed"))
     func isCollapsed(_ section: String) -> Bool { collapsedSections.contains("\(currentList?.id.uuidString ?? "")|\(section)") }
     func toggleCollapsed(_ section: String) {
         let k = "\(currentList?.id.uuidString ?? "")|\(section)"
@@ -862,11 +861,8 @@ final class Store {
     }
 
     /// Symbol / Last / Chg% column widths.
-    static let defaultColWidths: [CGFloat] = [130, 84, 66]
-    var colWidths: [CGFloat] = {
-        let a = (LocalPrefs.shared.array(forKey: "watchlist.colWidths") as? [Double])?.map { CGFloat($0) }
-        return a?.count == 3 ? a! : Store.defaultColWidths
-    }()
+    nonisolated static var defaultColWidths: [CGFloat] { Defaults.colWidths.map { CGFloat($0) } }
+    var colWidths: [CGFloat] = LocalPrefs.shared.doubles("watchlist.colWidths").map { CGFloat($0) }
     /// Watchlist panel width (measured by the view); the columns are fitted to it.
     var watchlistWidth: CGFloat = 280
     /// Saved divider position, or nil on first run (then the watchlist gets ~24% of the window).
@@ -1179,7 +1175,7 @@ final class QuoteCell {
 struct TickFlash: Equatable {
     var seq = 0
     var up = true
-    static var enabled: Bool { LocalPrefs.shared.object(forKey: "flashTicks") as? Bool ?? Defaults.flashTicks }
+    static var enabled: Bool { LocalPrefs.shared.bool("flashTicks") }
     var color: Color { up ? Color(hex: "#089981") : Color(hex: "#F23645") }
 }
 

@@ -116,8 +116,7 @@ enum IndicatorDefaults {
     static let studiesKey = "indicator.defaults", averagesKey = "indicator.movingAverages"
 
     static func template(_ kind: StudyKind) -> Study? {
-        guard let map = LocalPrefs.shared.object(forKey: studiesKey) as? [String: String],
-              let json = map[kind.rawValue], let d = json.data(using: .utf8) else { return nil }
+        guard let json = LocalPrefs.shared.stringMap(studiesKey)[kind.rawValue], let d = json.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode(Study.self, from: d)
     }
 
@@ -126,19 +125,19 @@ enum IndicatorDefaults {
         // A date anchor belongs to one chart, not to every new VWAP.
         if var v = t.vw, let a = v.anchor, a.hasPrefix("date:") { v.anchor = nil; t.vw = v }
         guard let d = try? JSONEncoder().encode(t), let json = String(data: d, encoding: .utf8) else { return }
-        var map = (LocalPrefs.shared.object(forKey: studiesKey) as? [String: String]) ?? [:]
+        var map = LocalPrefs.shared.stringMap(studiesKey)
         map[s.kind.rawValue] = json
         LocalPrefs.shared.set(map, forKey: studiesKey)
     }
 
     static func clear(_ kind: StudyKind) {
-        var map = (LocalPrefs.shared.object(forKey: studiesKey) as? [String: String]) ?? [:]
+        var map = LocalPrefs.shared.stringMap(studiesKey)
         map[kind.rawValue] = nil
         LocalPrefs.shared.set(map.isEmpty ? nil : map, forKey: studiesKey)
     }
 
     static var averages: [MovingAverage]? {
-        guard let json = LocalPrefs.shared.string(forKey: averagesKey), let d = json.data(using: .utf8) else { return nil }
+        guard let json = LocalPrefs.shared.optionalString(averagesKey), let d = json.data(using: .utf8) else { return nil }
         return try? JSONDecoder().decode([MovingAverage].self, from: d)
     }
 

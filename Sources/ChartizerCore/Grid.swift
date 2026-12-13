@@ -109,7 +109,7 @@ enum WindowsFile {
     private let limit = 80
 
     private func key(_ s: String, _ iv: Interval) -> String {
-        let eth = iv.isIntraday && (LocalPrefs.shared.object(forKey: "chart.eth") as? Bool ?? Defaults.extendedHours)
+        let eth = iv.isIntraday && LocalPrefs.shared.bool("chart.eth")
         return "\(s)|\(iv.rawValue)|\(eth)"
     }
 
