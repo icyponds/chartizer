@@ -12,6 +12,7 @@ pub mod financials;
 pub mod format;
 pub mod futures;
 pub mod indicators;
+pub mod curve_view;
 pub mod events;
 pub mod layouts;
 pub mod instrument;

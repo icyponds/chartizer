@@ -1,0 +1,249 @@
+//! What the futures curve window shows (FuturesCurveView): the summary (front month, M1–M2 and M1–M12 spreads, the
+//! curve's structure), today's curve with 1W / 1M / 3M / 1Y ago overlays as a draw list, the hovered contract's
+//! numbers, and the table.
+
+use crate::chart::{Anchor, Op, Rect, Rgba, Seg};
+use crate::fin_view::{axis_scale, GREEN, RED};
+use crate::format::fmt;
+use crate::futures::{CurveSpec, CurveStructure};
+use serde_json::{json, Value};
+
+pub const DAY: f64 = 86_400.0;
+const BLUE: &str = "#2962FF";
+
+/// One contract: its Yahoo ticker, contract month (UTC first of month), last price and about a year of daily closes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CurveContract {
+    pub symbol: String,
+    pub month: f64,
+    pub last: f64,
+    /// (time, close), oldest first.
+    pub closes: Vec<(f64, f64)>,
+}
+
+impl CurveContract {
+    pub fn close_on_or_before(&self, t: f64) -> Option<f64> {
+        self.closes.iter().rev().find(|(ct, _)| *ct <= t).map(|(_, c)| *c)
+    }
+
+    /// "Mar '27".
+    pub fn label(&self) -> String {
+        use chrono::TimeZone;
+        chrono::Utc.timestamp_opt(self.month as i64, 0).single().map(|d| d.format("%b '%y").to_string()).unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Overlay {
+    W1,
+    M1,
+    M3,
+    Y1,
+}
+
+impl Overlay {
+    pub const ALL: [Overlay; 4] = [Overlay::W1, Overlay::M1, Overlay::M3, Overlay::Y1];
+    pub fn id(self) -> &'static str {
+        match self {
+            Overlay::W1 => "1W",
+            Overlay::M1 => "1M",
+            Overlay::M3 => "3M",
+            Overlay::Y1 => "1Y",
+        }
+    }
+    pub fn from_id(s: &str) -> Option<Overlay> {
+        Overlay::ALL.into_iter().find(|o| o.id() == s)
+    }
+    pub fn days(self) -> f64 {
+        match self {
+            Overlay::W1 => 7.0,
+            Overlay::M1 => 30.0,
+            Overlay::M3 => 91.0,
+            Overlay::Y1 => 365.0,
+        }
+    }
+    pub fn color(self) -> &'static str {
+        match self {
+            Overlay::W1 => "#9598A1",
+            Overlay::M1 => "#9C27B0",
+            Overlay::M3 => "#00897B",
+            Overlay::Y1 => "#FF9800",
+        }
+    }
+    pub fn title(self) -> &'static str {
+        match self {
+            Overlay::W1 => "1 week ago",
+            Overlay::M1 => "1 month ago",
+            Overlay::M3 => "3 months ago",
+            Overlay::Y1 => "1 year ago",
+        }
+    }
+}
+
+/// The overlays as a comma list ("1M,1Y"), in their fixed order.
+pub fn parse_overlays(s: &str) -> Vec<Overlay> {
+    Overlay::ALL.into_iter().filter(|o| s.split(',').any(|p| p.trim() == o.id())).collect()
+}
+
+fn past(c: &CurveContract, o: Overlay, now: f64) -> Option<f64> {
+    c.close_on_or_before(now - o.days() * DAY)
+}
+
+fn signed(v: f64) -> String {
+    format!("{v:+.2}")
+}
+
+/// Summary tiles: [title, value, color hex or null, help].
+pub fn summary(cs: &[CurveContract]) -> Value {
+    if cs.len() < 2 {
+        return json!([]);
+    }
+    let (m1, m2) = (cs[0].last, cs[1].last);
+    let far = if cs.len() >= 12 { &cs[11] } else { &cs[cs.len() - 1] };
+    let (near, whole) = (m2 - m1, far.last - m1);
+    let shape = CurveStructure::new(&cs.iter().map(|c| c.last).collect::<Vec<_>>());
+    let col = |v: f64| if v >= 0.0 { GREEN } else { RED };
+    let farn = if cs.len() >= 12 { "M12".to_string() } else { format!("M{}", cs.len()) };
+    json!([
+        [format!("Front month ({})", cs[0].label()), fmt(m1), null, ""],
+        ["M1–M2 spread", signed(near), col(near), ""],
+        [format!("M1–{farn} spread ({})", far.label()), format!("{:+.2} ({:+.1}%)", whole, whole / m1 * 100.0), col(whole), ""],
+        ["Structure", shape.label, null, format!("Of the {} month-to-month steps (first 12 contracts): {} up, {} down, {} flat (within ±0.1%). Contango or backwardation when 75% of the moves agree.", shape.up + shape.down + shape.flat, shape.up, shape.down, shape.flat)],
+    ])
+}
+
+/// Left and right margins of the plot (labels need room under the first dot; the axis on the right).
+pub const PLOT_LEFT: f64 = 24.0;
+pub const AXIS_W: f64 = 64.0;
+
+/// The contract under x (nearest dot), if any.
+pub fn index_at(n: usize, w: f64, x: f64) -> Option<usize> {
+    if n == 0 {
+        return None;
+    }
+    let pw = (w - AXIS_W - PLOT_LEFT).max(10.0);
+    let step = if n > 1 { pw / (n - 1) as f64 } else { pw };
+    let i = ((x - PLOT_LEFT) / step).round();
+    (i >= 0.0 && (i as usize) < n).then_some(i as usize)
+}
+
+/// The curve chart: grid and value axis, overlays (older first) as dotted lines, today in blue, contract labels
+/// (thinned to fit), the hovered contract's guide and dot.
+pub fn chart(cs: &[CurveContract], overlays: &[Overlay], now: f64, w: f64, h: f64, dark: bool, hover: Option<usize>) -> Vec<Op> {
+    let secondary = Rgba::hex(if dark { "#9598A1" } else { "#787B86" });
+    let (top, bottom) = (10.0, 20.0);
+    let plot = Rect { x: PLOT_LEFT, y: top, w: (w - AXIS_W - PLOT_LEFT).max(10.0), h: (h - top - bottom).max(10.0) };
+    let mut vals: Vec<f64> = cs.iter().map(|c| c.last).collect();
+    for o in overlays {
+        vals.extend(cs.iter().filter_map(|c| past(c, *o, now)));
+    }
+    let (mn, mx) = (vals.iter().cloned().fold(f64::INFINITY, f64::min), vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max));
+    let (mn, mx) = if vals.is_empty() { (0.0, 1.0) } else { (mn, mx) };
+    let span = (mx - mn).max(mx * 0.002);
+    let (lo, hi, ticks) = axis_scale(mn - span * 0.08, mx + span * 0.08, 5);
+    let n = cs.len();
+    let step = if n > 1 { plot.w / (n - 1) as f64 } else { plot.w };
+    let y = |v: f64| plot.max_y() - (v - lo) / (hi - lo) * plot.h;
+    let x = |i: usize| plot.x + step * i as f64;
+    let mut ops = vec![];
+    for t in ticks.iter().filter(|t| **t >= lo && **t <= hi) {
+        ops.push(Op::Stroke { path: vec![Seg::Move(plot.x, y(*t)), Seg::Line(plot.max_x(), y(*t))], color: secondary.opacity(0.12), width: 1.0, dash: vec![] });
+        ops.push(Op::Text { text: fmt(*t), x: plot.max_x() + 8.0, y: y(*t), anchor: Anchor::Leading, size: 10.0, bold: false, mono: false, color: secondary });
+    }
+    let mut line = |pts: Vec<(f64, f64)>, color: Rgba, width: f64| {
+        if pts.len() < 2 {
+            return;
+        }
+        let mut p = vec![Seg::Move(pts[0].0, pts[0].1)];
+        p.extend(pts[1..].iter().map(|(a, b)| Seg::Line(*a, *b)));
+        ops.push(Op::Stroke { path: p, color, width, dash: vec![] });
+        ops.push(Op::Fill { path: pts.iter().map(|(a, b)| Seg::Ellipse(Rect { x: a - 3.0, y: b - 3.0, w: 6.0, h: 6.0 })).collect(), color });
+    };
+    for o in overlays.iter().rev() {
+        line((0..n).filter_map(|i| past(&cs[i], *o, now).map(|v| (x(i), y(v)))).collect(), Rgba::hex(o.color()).opacity(0.85), 1.5);
+    }
+    line((0..n).map(|i| (x(i), y(cs[i].last))).collect(), Rgba::hex(BLUE), 2.2);
+    let every = ((n as f64 * 44.0 / plot.w).ceil() as usize).max(1);
+    for i in (0..n).filter(|i| i % every == 0) {
+        ops.push(Op::Text { text: cs[i].label(), x: x(i), y: plot.max_y() + 11.0, anchor: Anchor::Center, size: 10.0, bold: false, mono: false, color: secondary });
+    }
+    if let Some(hv) = hover.filter(|hv| *hv < n) {
+        ops.push(Op::Stroke { path: vec![Seg::Move(x(hv), top), Seg::Line(x(hv), plot.max_y())], color: secondary.opacity(0.4), width: 1.0, dash: vec![3.0, 3.0] });
+        ops.push(Op::Fill { path: vec![Seg::Ellipse(Rect { x: x(hv) - 5.0, y: y(cs[hv].last) - 5.0, w: 10.0, h: 10.0 })], color: Rgba::hex(BLUE) });
+    }
+    ops
+}
+
+/// The hovered contract's numbers: title, then [text, color or null] lines.
+pub fn tip(c: &CurveContract, overlays: &[Overlay], now: f64) -> Value {
+    let mut lines = vec![json!([format!("Last  {}", fmt(c.last)), null])];
+    for o in overlays {
+        lines.push(match past(c, *o, now) {
+            Some(p) => {
+                let d = c.last - p;
+                json!([format!("vs {}  {:+.2} ({:+.1}%)", o.id(), d, d / p * 100.0), if d >= 0.0 { GREEN } else { RED }])
+            }
+            None => json!([format!("vs {}  n/a", o.id()), null]),
+        });
+    }
+    json!({"title": format!("{} · {}", c.label(), c.symbol), "lines": lines})
+}
+
+/// Table rows: contract, symbol, last, and vs 1W / 1M / 3M / 1Y as [text, color or null].
+pub fn table(cs: &[CurveContract], now: f64) -> Value {
+    let rows: Vec<Value> = cs
+        .iter()
+        .map(|c| {
+            let vs: Vec<Value> = Overlay::ALL
+                .iter()
+                .map(|o| match past(c, *o, now) {
+                    Some(p) => json!([format!("{:+.1}%", (c.last - p) / p * 100.0), if c.last >= p { GREEN } else { RED }]),
+                    None => json!(["—", null]),
+                })
+                .collect();
+            json!({"label": c.label(), "symbol": c.symbol, "last": fmt(c.last), "vs": vs})
+        })
+        .collect();
+    json!({"columns": ["Contract", "Symbol", "Last", "vs 1W", "vs 1M", "vs 3M", "vs 1Y"], "rows": rows})
+}
+
+pub const SOURCE: &str = "Source: Yahoo Finance contract prices (delayed). Past curves use each contract's own close on that date; contracts that have expired since aren't available, so older curves start at today's front month.";
+
+/// Everything the window shows, for shells that go through the C ABI.
+#[allow(clippy::too_many_arguments)]
+pub fn view(spec: Option<&CurveSpec>, cs: &[CurveContract], overlays: &[Overlay], now: f64, w: f64, h: f64, dark: bool, hover: Option<usize>) -> Value {
+    json!({
+        "title": spec.map(|s| format!("{} futures curve", s.name)),
+        "subtitle": spec.map(|s| format!("{} · {}", s.root, s.exchange)),
+        "count": cs.len(),
+        "summary": summary(cs),
+        "overlays": Overlay::ALL.iter().map(|o| json!({"id": o.id(), "title": o.title(), "color": o.color(), "on": overlays.contains(o)})).collect::<Vec<_>>(),
+        "ops": crate::session::ops_json(&chart(cs, overlays, now, w, h, dark, hover)),
+        "plotLeft": PLOT_LEFT, "axisWidth": AXIS_W,
+        "tip": hover.and_then(|i| cs.get(i)).map(|c| tip(c, overlays, now)),
+        "table": table(cs, now),
+        "source": SOURCE,
+        "empty": (cs.len() < 2).then_some("No contract prices available for this curve right now."),
+    })
+}
+
+/// A generated contango curve (crude-like, with a year of closes per contract) for offline screenshots.
+pub fn demo(spec: &CurveSpec, now: f64) -> Vec<CurveContract> {
+    spec.contracts(now)
+        .into_iter()
+        .take(spec.count)
+        .enumerate()
+        .map(|(i, (symbol, month))| {
+            let base = 64.0 + i as f64 * 0.42 - (i as f64 * 0.35).sin() * 0.6;
+            let closes = (0..400)
+                .map(|d| {
+                    let t = now - (399 - d) as f64 * DAY;
+                    let age = (399 - d) as f64;
+                    // Further back the curve sat higher and flatter.
+                    (t, base + age * 0.025 - age * 0.0009 * i as f64 + (age * 0.21).sin() * 0.8)
+                })
+                .collect::<Vec<_>>();
+            CurveContract { symbol, month, last: closes.last().unwrap().1, closes }
+        })
+        .collect()
+}
