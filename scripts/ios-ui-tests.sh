@@ -9,7 +9,12 @@ RT=$(xcrun simctl list runtimes | grep -o 'com.apple.CoreSimulator.SimRuntime.iO
 DEV=$(xcrun simctl create chartizer-uitests "${1:-iPhone 17 Pro}" "$RT")
 OUT=$(mktemp -d)
 DD=$(mktemp -d)
-cleanup() { xcrun simctl shutdown "$DEV" >/dev/null 2>&1; xcrun simctl delete "$DEV" >/dev/null 2>&1; rm -rf "$OUT" "$DD"; }
+# xcodebuild can leave the device shutting down for a while, and delete fails until it has: retry.
+cleanup() {
+  xcrun simctl shutdown "$DEV" >/dev/null 2>&1
+  for _ in 1 2 3 4 5 6 7 8 9 10; do xcrun simctl delete "$DEV" >/dev/null 2>&1 && break; sleep 3; done
+  rm -rf "$OUT" "$DD"
+}
 trap cleanup EXIT
 shift 2>/dev/null || true
 status=0
