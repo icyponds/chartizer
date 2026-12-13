@@ -112,7 +112,7 @@ Enforce new platforms: no
 | Moving averages editor: type, length, color, source, offset, width, dashed, add, remove, reset to defaults | ✓ | ✓ | ✓ | 2026-12-13 CI | |
 | Light / dark, chart themes | ◐ | ◐ | ◐ | 2026-12-13 CI | Follows the system with Paper / Paper Dark; other themes and the theme editor not yet |
 | Compare symbols, formulas | ✓ | ✓ | ✓ | 2026-12-13 CI | Formulas as chart symbols or compares; compares switch to % and are saved; legend chips with remove |
-| Drawing tools, magnet | ✓ | ✓ | ✓ | 2026-12-13 CI | All 11 tools, select / drag / delete / color, saved per symbol; no text notes, undo or the favorites editor yet |
+| Drawing tools, magnet | ✓ | ✓ | ✓ | 2026-12-13 CI | All 11 tools, select / drag / delete / color, saved per symbol |
 | Events (E / D), financials, options chain and strategies, futures curves, portfolios | — | — | — | | Core math is ported; UI not yet |
 | Multi-chart grid, layouts | — | — | — | | |
 | Settings and reset to defaults, sync | — | — | — | | |
