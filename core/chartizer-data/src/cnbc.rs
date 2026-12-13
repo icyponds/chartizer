@@ -43,7 +43,7 @@ pub fn parse_quotes(body: &[u8], pairs: &[(String, String)]) -> HashMap<String, 
     let mut by_sym: HashMap<String, Quote> = HashMap::new();
     for q in list {
         let (Some(s), Some(last)) = (q.get("symbol").and_then(|s| s.as_str()), pct(q.get("last"))) else { continue };
-        by_sym.insert(s.to_uppercase(), Quote { price: last, previous_close: pct(q.get("previous_day_closing")).unwrap_or(last) });
+        by_sym.insert(s.to_uppercase(), Quote { price: last, previous_close: pct(q.get("previous_day_closing")).unwrap_or(last), ..Default::default() });
     }
     for (s, cs) in pairs {
         if let Some(q) = by_sym.get(&cs.to_uppercase()) {

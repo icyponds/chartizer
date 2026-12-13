@@ -69,5 +69,5 @@ pub fn bars(symbol: &str, interval: Interval) -> Result<Vec<Bar>, DataError> {
 pub fn quote(symbol: &str) -> Option<Quote> {
     let b = series(&symbols::fred_series(symbol)?).ok()?;
     let last = b.last()?;
-    Some(Quote { price: last.close, previous_close: if b.len() > 1 { b[b.len() - 2].close } else { last.close } })
+    Some(Quote { price: last.close, previous_close: if b.len() > 1 { b[b.len() - 2].close } else { last.close }, ..Default::default() })
 }
