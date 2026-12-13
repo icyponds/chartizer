@@ -112,7 +112,21 @@ struct YahooProvider: DataProvider {
             out.append(Bar(time: Date(timeIntervalSince1970: t), open: oo, high: hh, low: ll, close: cc,
                            volume: i < v.count ? (num(v[i]) ?? 0) : 0))
         }
+        if iv == "1d" && SymbolMap.yahoo(symbol).hasSuffix("=X") {
+            out = Self.fixFXDailyCloses(out, last: num((r["meta"] as? [String: Any])?["regularMarketPrice"]))
+        }
         return resample(out, to: interval)
+    }
+
+    /// Yahoo's daily FX bars carry the day's open as their close (every candle a doji, all the way back); the open,
+    /// high and low are right. A day closes where the next one opens; the last day at the live price.
+    static func fixFXDailyCloses(_ bars: [Bar], last: Double?) -> [Bar] {
+        guard bars.count > 1 else { return bars }
+        return bars.indices.map { i in
+            let b = bars[i]
+            guard let c = i + 1 < bars.count ? bars[i + 1].open : last, c > 0 else { return b }
+            return Bar(time: b.time, open: b.open, high: max(b.high, c), low: min(b.low, c), close: c, volume: b.volume)
+        }
     }
 
     /// Dividends (and earnings, where Yahoo includes them) for the D / E markers under the chart.

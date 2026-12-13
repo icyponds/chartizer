@@ -79,6 +79,18 @@ struct Instrument: Hashable, Codable, Sendable {
             if let c = f.contract { i.contractMonth = c.month; i.contractYear = c.year } else { i.continuous = f.nth ?? 1 }
             return i
         }
+        // Market-cap series (CRYPTOCAP:TOTAL) are indices of the crypto market.
+        if CapSeries.of(u) != nil { return Instrument(assetClass: .index, root: body, venue: venue) }
+        // Aliases of a continuous future or an index (GOLD, USOIL → GC=F, CL=F; NAS100 → ^NDX): what they chart,
+        // so a broker is never asked for the stock that shares the ticker (GOLD on NYSE).
+        let y = SymbolMap.yahoo(u)
+        if y.hasSuffix("=F"), let f = FuturesInfo.of(String(y.dropLast(2)) + "1!") {
+            var i = Instrument(assetClass: .future, root: f.root, venue: f.exchange); i.continuous = 1
+            return i
+        }
+        if y.hasPrefix("^"), !body.hasPrefix("^"), !indexShortcuts.contains(body) {
+            return Instrument(assetClass: .index, root: String(y.dropFirst()), venue: venue)
+        }
         if body.count == 6, currencies.contains(String(body.prefix(3))), currencies.contains(String(body.suffix(3))),
            venue == nil || ["FX", "OANDA", "FX_IDC", "FOREXCOM"].contains(venue!) {
             return Instrument(assetClass: .fx, root: String(body.prefix(3)), venue: nil, currency: String(body.suffix(3)))
