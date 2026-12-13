@@ -177,13 +177,19 @@ struct FinancialsView: View {
                     ("Ex-dividend date", f.exDividendDate.map(utcDay)),
                     ("Payment date", f.dividendPayDate.map(utcDay)),
                 ]
-                HStack(spacing: 28) {
-                    ForEach(items, id: \.0) { item in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(item.0).font(.caption).foregroundStyle(.secondary)
-                            Text(item.1 ?? "—").font(.system(size: 15, weight: .semibold)).monospacedDigit()
-                        }
+                // A row on the Mac and iPad; on a phone a grid (five in a row wrapped "Ex-dividend date" over three lines).
+                let cell = { (item: (String, String?)) in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.0).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(item.1 ?? "—").font(.system(size: 15, weight: .semibold)).monospacedDigit().lineLimit(1)
                     }
+                }
+                if Platform.isPhone {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 108), spacing: 14, alignment: .leading)], alignment: .leading, spacing: 10) {
+                        ForEach(items, id: \.0) { cell($0) }
+                    }
+                } else {
+                    HStack(spacing: 28) { ForEach(items, id: \.0) { cell($0) } }
                 }
                 // By quarter (of the ex-date) or by year, the current year marked YTD; the arrows go back in time.
                 // Adjusted: per today's share. As paid: the amount per share on the day, before later splits

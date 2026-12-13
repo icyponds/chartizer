@@ -31,6 +31,9 @@ struct ChartizerApp: App {
                 .overlay(alignment: .bottom) { AgentToastView().environment(store) }
                 .onAppear {
                     // Test copies (another bundle id) open in the background and never take the keyboard from you.
+                    // The data check (CHARTIZER_VALIDATE) only prints: no AI-control socket (it would take over the running
+                    // app's) and no sync.
+                    if ProcessInfo.processInfo.environment["CHARTIZER_VALIDATE"] != nil { return }
                     if Bundle.main.bundleIdentifier == "local.chartizer" { NSApp.activate(ignoringOtherApps: true) }
                     ControlServer.shared.store = store
                     CloudSync.shared.start(store: store)

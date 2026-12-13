@@ -1181,7 +1181,7 @@ func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [Searc
         }
         var name = (q["shortname"] as? String) ?? (q["longname"] as? String) ?? ""
         // "Micro Gold Futures,Feb-2027": the continuous 1! symbol has no fixed month; drop it.
-        if kind == "futures", let r = name.range(of: #",\s*[A-Z][a-z]{2}-\d{4}$"#, options: .regularExpression) {
+        if kind == "futures", let r = name.range(of: #",\s*[A-Z][a-z]{2}-\d{2,4}$"#, options: .regularExpression) {
             name.removeSubrange(r)
         }
         add(SearchHit(symbol: sym, name: name,
