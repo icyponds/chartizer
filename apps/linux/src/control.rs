@@ -58,6 +58,7 @@ pub fn running() -> bool {
 /// At start: remembers the window for requests and starts the server when the setting (or CHARTIZER_MCP) is on.
 pub fn init(state: &Shared, ui: &Rc<Ui>) {
     CTX.with(|c| *c.borrow_mut() = Some((state.clone(), ui.clone())));
+    PAINTABLE.with(|p| *p.borrow_mut() = Some(gtk::WidgetPaintable::new(Some(&ui.window))));
     if saved() || env("CHARTIZER_MCP").is_some() {
         start();
     }
@@ -295,10 +296,15 @@ fn shell(ui: &Rc<Ui>, name: &str, args: &Value) -> Value {
     }
 }
 
+thread_local! {
+    /// Made once and kept: a WidgetPaintable only has content after the window has drawn a frame while it watched.
+    static PAINTABLE: std::cell::RefCell<Option<gtk::WidgetPaintable>> = const { std::cell::RefCell::new(None) };
+}
+
 fn window_png(ui: &Ui) -> Option<Vec<u8>> {
     let w = &ui.window;
     let (width, height) = (w.width() as f64, w.height() as f64);
-    let paintable = gtk::WidgetPaintable::new(Some(w));
+    let paintable = PAINTABLE.with(|p| p.borrow_mut().get_or_insert_with(|| gtk::WidgetPaintable::new(Some(w))).clone());
     let snap = gtk::Snapshot::new();
     paintable.snapshot(&snap, width, height);
     let node = snap.to_node()?;
