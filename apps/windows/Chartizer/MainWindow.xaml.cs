@@ -93,6 +93,11 @@ public sealed partial class MainWindow : Window
         LoadWatchlist();
         ApplyDebugWatchlistOps();
         if (Environment.GetEnvironmentVariable("CHARTIZER_POPUP") is { Length: > 0 })
+        {
+            // Desktop captures in CI: fill the (small) screen and stay above the runner's console.
+            if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op) { op.IsAlwaysOnTop = true; op.Maximize(); }
+        }
+        if (Environment.GetEnvironmentVariable("CHARTIZER_POPUP") is { Length: > 0 })
             Root.Loaded += async (_, _) => { await Task.Delay(1500); OpenDebugPopup(); };
 
         var hover = Env("CHARTIZER_HOVER", "").Split(',');

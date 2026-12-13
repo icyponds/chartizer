@@ -53,6 +53,7 @@ jobs:
           Shot "aapl-hourly-dark" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_DARK = "1"; CHARTIZER_STUDIES = "VWAP,RSI" }
           # Menus and flyouts are popups outside a XAML capture: take those from the desktop.
           function Desktop($name, $vars) {
+            Remove-Item env:CHARTIZER_SCREENSHOT -ErrorAction SilentlyContinue
             foreach ($k in $vars.Keys) { Set-Item "env:$k" $vars[$k] }
             $p = Start-Process $exe.FullName -PassThru
             Start-Sleep 12
