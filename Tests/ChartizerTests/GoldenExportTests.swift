@@ -184,4 +184,98 @@ final class GoldenExportTests: XCTestCase {
         try write("calendar.json", ["series": series.mapValues { Self.j($0) }, "starts": starts, "vwap": vwaps, "builds": builds,
                                     "fixed": fixed, "meta": meta])
     }
+
+    static func tree(_ e: Expr) -> String {
+        switch e {
+        case .num(let n): return f(n)
+        case .sym(let s): return s
+        case .unary(let c, let x): return "(\(c) \(tree(x)))"
+        case .bin(let c, let a, let b): return "(\(c) \(tree(a)) \(tree(b)))"
+        }
+    }
+
+    func testBarsAndFormulas() throws {
+        try XCTSkipIf(out == nil, "set GOLDEN_OUT to write goldens")
+        let cs = Self.calendarSeries
+        // Cleaning: unsorted, duplicate times, non-finite values, zero-volume spikes, snapshot (flat) bars.
+        var messy = Self.bars(120, seed: 21)
+        messy.swapAt(10, 11); messy.insert(messy[30], at: 31)
+        let b40 = messy[40]; messy[40] = Bar(time: b40.time, open: b40.open, high: b40.high, low: b40.low, close: b40.close * 30, volume: 0)
+        let b60 = messy[60]; messy[60] = Bar(time: b60.time, open: b60.open * 25, high: b60.high * 25, low: b60.low, close: b60.close, volume: 0)
+        let b70 = messy[70]; messy[70] = Bar(time: b70.time, open: .nan, high: b70.high, low: b70.low, close: b70.close, volume: 1)
+        let b80 = messy[80]; messy[80] = Bar(time: b80.time, open: b80.open, high: b80.high * 40, low: b80.low / 40, close: b80.close, volume: 0)
+        let b90 = messy[90]; messy[90] = Bar(time: b90.time, open: b90.open, high: b90.low, low: b90.high, close: b90.close, volume: 5)
+        let flat = Self.bars(60, seed: 22).map { Bar(time: $0.time, open: $0.close, high: $0.close, low: $0.close, close: $0.close, volume: 0) }
+        var cleans: [[String: Any]] = []
+        for (name, input) in [("messy", messy), ("flat", flat), ("short", Array(messy.prefix(15))), ("main", Self.bars(400, seed: 7))] {
+            for (despike, snapshots) in [(false, false), (true, false), (true, true), (false, true)] {
+                cleans.append(["input": name, "despike": despike, "snapshots": snapshots,
+                               "out": Self.j(BarCleaner.clean(input, despike: despike, snapshots: snapshots))])
+            }
+        }
+        // Resampling, in New York and UTC.
+        var resamples: [[String: Any]] = []
+        for (name, ivs) in [("m15", [Interval.m30, .m45, .h1, .h4, .d1]), ("hourly", [.h2, .h4, .h6, .h12, .d1, .d2, .w1]),
+                            ("daily", [.d1, .d2, .d3, .w1, .w2, .mo1, .mo3, .mo6, .mo12]), ("crypto", [.h4, .d1])] {
+            for iv in ivs {
+                for tz in ["America/New_York", "UTC"] {
+                    resamples.append(["series": name, "interval": iv.rawValue, "tz": tz,
+                                      "out": Self.j(resample(cs[name]!, to: iv, timeZone: TimeZone(identifier: tz)!))])
+                }
+            }
+        }
+        var samples: [(Date, Double)] = []
+        for k in 0..<30 {
+            let t = Date(timeIntervalSince1970: 1_700_000_000 + Double(k) * 60)
+            let v: Double = k % 7 == 3 ? .nan : 1.1 + Double(k % 5) * 0.001
+            samples.append((t, v))
+        }
+        let fromSamples = Self.j(candlesFromSamples(samples))
+        let aggregates = [1, 2, 3, 7].map { ["size": $0, "out": Self.j(aggregate(cs["hourly"]!, size: $0))] as [String: Any] }
+        // Formulas.
+        let texts = ["AAPL/COST", "(NVDA+AMD)/2", "SPY*2-QQQ", "aapl", "2330", "BTC-USD/ETH-USD", "BRK-B*2", "-SPY", "--SPY+1", "SPY/0",
+                     "SPY/(QQQ-QQQ)", "1/SPY", "SPY+", "(SPY", "SPY)", "  spy  /  qqq ", "ES1!/NQ1!", "^GSPC/^IXIC", "EURUSD=X*2",
+                     "COINBASE:BTCUSD/COINBASE:ETHUSD", "A-1", "A - B", "3.5*X", "1.2.3*X", "X*.5", "", "+", "SPY QQQ", "X_Y/Z", "A-B-C",
+                     "(A+B)*(C-D)/E", "2*3", "SPY*-1"]
+        let values: [String: Double] = ["AAPL": 200, "COST": 800, "NVDA": 130, "AMD": 110, "SPY": 600, "QQQ": 500, "BTC-USD": 60000,
+                                        "ETH-USD": 3000, "BRK-B": 450, "ES1!": 6000, "NQ1!": 21000, "^GSPC": 6000, "^IXIC": 19000,
+                                        "EURUSD=X": 1.08, "COINBASE:BTCUSD": 61000, "COINBASE:ETHUSD": 3100, "A": 3, "B": 5, "C": 7,
+                                        "D": 11, "E": 13, "X": 2, "X_Y": 9, "Z": 4]
+        var exprs: [[String: Any]] = []
+        for t in texts {
+            if let e = Expr.parse(t) {
+                exprs.append(["text": t, "tree": Self.tree(e), "symbols": e.symbols.sorted(),
+                              "value": e.eval { values[$0] }.map { Self.f($0) } ?? NSNull()])
+            } else { exprs.append(["text": t, "tree": NSNull()]) }
+        }
+        // Combining leaves (bucketed by day in New York, intraday as is).
+        var combos: [[String: Any]] = []
+        for (text, names, iv) in [("AAPL/COST", ["daily", "daily"], Interval.d1), ("(NVDA+AMD)/2", ["hourly", "crypto"], .h1),
+                                  ("NVDA*2-AMD", ["hourly", "crypto"], .d1)] {
+            let e = Expr.parse(text)!
+            let syms = Self.exprLeaves(text)
+            var series: [String: [Date: Bar]] = [:]
+            var times: Set<Date>?
+            for (k, sym) in syms.enumerated() {
+                var m: [Date: Bar] = [:]
+                let src = cs[names[k]]!.map { b in Bar(time: b.time, open: b.open * Double(k + 1), high: b.high * Double(k + 1),
+                                                                      low: b.low * Double(k + 1), close: b.close * Double(k + 1), volume: b.volume) }
+                for bar in (k == 1 ? Array(src.dropFirst(5)) : src) {
+                    m[ExpressionProvider.bucket(bar.time, iv, timeZone: TimeZone(identifier: "America/New_York")!)] = bar
+                }
+                series[sym] = m
+                times = times.map { $0.intersection(m.keys) } ?? Set(m.keys)
+            }
+            combos.append(["text": text, "series": names, "interval": iv.rawValue, "leaves": syms,
+                           "out": Self.j(ExpressionProvider.combine(e, series: series, times: times ?? []))])
+        }
+        try write("bars.json", ["messy": Self.j(messy), "flat": Self.j(flat), "series": cs.mapValues { Self.j($0) }, "cleans": cleans,
+                                "resamples": resamples, "samples": samples.map { [Self.f($0.0.timeIntervalSince1970), Self.f($0.1)] },
+                                "from_samples": fromSamples, "aggregates": aggregates, "exprs": exprs, "combos": combos])
+    }
+
+    /// The leaves of the combine cases, in a fixed order (Expr.symbols comes from a Set).
+    static func exprLeaves(_ text: String) -> [String] {
+        switch text { case "AAPL/COST": ["AAPL", "COST"]; case "(NVDA+AMD)/2": ["NVDA", "AMD"]; default: ["NVDA", "AMD"] }
+    }
 }

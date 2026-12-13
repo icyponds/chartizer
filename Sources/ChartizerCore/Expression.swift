@@ -114,7 +114,12 @@ struct ExpressionProvider {
                 times = times.map { $0.intersection(m.keys) } ?? Set(m.keys)
             }
         }
-        return (times ?? []).sorted().compactMap { t in
+        return Self.combine(e, series: series, times: times ?? [])
+    }
+
+    /// The formula's bars at each time every leaf has (`series`: each leaf's bars by bucketed time).
+    static func combine(_ e: Expr, series: [String: [Date: Bar]], times: Set<Date>) -> [Bar] {
+        times.sorted().compactMap { t in
             func val(_ kp: KeyPath<Bar, Double>) -> Double? { e.eval { series[$0]?[t]?[keyPath: kp] } }
             guard let o = val(\.open), let h = val(\.high), let l = val(\.low), let c = val(\.close) else { return nil }
             return Bar(time: t, open: o, high: max(o, h, l, c), low: min(o, h, l, c), close: c, volume: 0)
@@ -127,7 +132,10 @@ struct ExpressionProvider {
     }
 
     /// Daily and longer bars from different markets carry different clock times; match them by date.
-    static func bucket(_ t: Date, _ iv: Interval) -> Date {
-        iv.isIntraday ? t : Calendar(identifier: .gregorian).startOfDay(for: t.addingTimeInterval(6 * 3600))
+    /// (In the device's time zone.)
+    static func bucket(_ t: Date, _ iv: Interval, timeZone: TimeZone = .current) -> Date {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = timeZone
+        return iv.isIntraday ? t : cal.startOfDay(for: t.addingTimeInterval(6 * 3600))
     }
 }
