@@ -32,3 +32,25 @@ fn metric_cards_from_demo() {
     assert_eq!(o["stats"][0], serde_json::json!(["Market cap", "2.41T"]));
     assert!(o["next"]["lines"][0].as_str().unwrap().starts_with("EPS consensus"));
 }
+
+#[test]
+fn draw_list_json_round_trip() {
+    use chartizer_core::session::{ops_from_str, ops_json};
+    let f = fin_view::demo(1.765e9);
+    let g = fin_view::groups(&f.quarterly, false, false, |p| {
+        (p.eps_actual, p.eps_est.as_ref().and_then(|e| e.avg))
+    });
+    let ops = fin_view::bar_chart(
+        &g,
+        fin_view::Format::Eps,
+        700.0,
+        210.0,
+        true,
+        Some(2),
+        false,
+    );
+    let back = ops_from_str(&ops_json(&ops));
+    assert_eq!(back.len(), ops.len());
+    // Numbers are rounded to 0.01 and colors to 4 decimals on the way out: a second trip is exact.
+    assert_eq!(ops_json(&back), ops_json(&ops));
+}

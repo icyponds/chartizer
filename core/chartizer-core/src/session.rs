@@ -1035,3 +1035,104 @@ pub fn ops_json(ops: &[crate::chart::Op]) -> String {
     out.push(']');
     out
 }
+
+/// `ops_json` read back (for Rust shells that get a draw list through `cz_call`'s JSON). Unknown entries are skipped.
+pub fn ops_from_str(s: &str) -> Vec<crate::chart::Op> {
+    use crate::chart::{Anchor, Op, Rect, Rgba, Seg};
+    let Ok(Value::Array(a)) = serde_json::from_str::<Value>(s) else {
+        return vec![];
+    };
+    let f = |v: &Value| v.as_f64().unwrap_or(0.0);
+    let col = |v: &Value| Rgba {
+        r: f(&v[0]) as f32,
+        g: f(&v[1]) as f32,
+        b: f(&v[2]) as f32,
+        a: f(&v[3]) as f32,
+    };
+    let path = |v: &Value| {
+        let p: Vec<f64> = v
+            .as_array()
+            .map(|a| a.iter().map(f).collect())
+            .unwrap_or_default();
+        let mut out = vec![];
+        let mut i = 0;
+        while i < p.len() {
+            let r = |j: usize| Rect {
+                x: p[j],
+                y: p[j + 1],
+                w: p[j + 2],
+                h: p[j + 3],
+            };
+            match p[i] as i64 {
+                0 if i + 2 < p.len() => {
+                    out.push(Seg::Move(p[i + 1], p[i + 2]));
+                    i += 3
+                }
+                1 if i + 2 < p.len() => {
+                    out.push(Seg::Line(p[i + 1], p[i + 2]));
+                    i += 3
+                }
+                2 if i + 4 < p.len() => {
+                    out.push(Seg::Rect(r(i + 1)));
+                    i += 5
+                }
+                3 if i + 4 < p.len() => {
+                    out.push(Seg::Ellipse(r(i + 1)));
+                    i += 5
+                }
+                4 => {
+                    out.push(Seg::Close);
+                    i += 1
+                }
+                _ => break,
+            }
+        }
+        out
+    };
+    a.iter()
+        .filter_map(|o| {
+            Some(match o["k"].as_str()? {
+                "f" => Op::Fill {
+                    path: path(&o["p"]),
+                    color: col(&o["c"]),
+                },
+                "s" => Op::Stroke {
+                    path: path(&o["p"]),
+                    color: col(&o["c"]),
+                    width: f(&o["w"]),
+                    dash: o["d"]
+                        .as_array()
+                        .map(|d| d.iter().map(f).collect())
+                        .unwrap_or_default(),
+                },
+                "g" => Op::Gradient {
+                    path: path(&o["p"]),
+                    top: col(&o["t"]),
+                    bottom: col(&o["b"]),
+                    y0: f(&o["y0"]),
+                    y1: f(&o["y1"]),
+                },
+                "t" => Op::Text {
+                    text: o["s"].as_str().unwrap_or("").to_string(),
+                    x: f(&o["x"]),
+                    y: f(&o["y"]),
+                    anchor: if o["a"].as_i64() == Some(1) {
+                        Anchor::Center
+                    } else {
+                        Anchor::Leading
+                    },
+                    size: f(&o["z"]),
+                    bold: o["B"].as_bool().unwrap_or(o["B"].as_i64() == Some(1)),
+                    mono: o["m"].as_bool().unwrap_or(o["m"].as_i64() == Some(1)),
+                    color: col(&o["c"]),
+                },
+                "c" => match path(&o["r"]).first() {
+                    Some(Seg::Rect(r)) => Op::Clip(*r),
+                    _ => return None,
+                },
+                "u" => Op::Unclip,
+                _ => return None,
+            })
+        })
+        .collect()
+}

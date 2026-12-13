@@ -230,9 +230,14 @@ fn load_compares(c: &mut Session, demo: bool) {
 /// `{"error"}`; blocks). `file` is layouts.json's text.
 #[no_mangle]
 pub extern "C" fn cz_call(json: *const c_char) -> *mut c_char {
+    let v = serde_json::from_str::<serde_json::Value>(&s(json)).unwrap_or_default();
+    out(call(&v).to_string())
+}
+
+/// `cz_call` for Rust shells (the Linux app): the same functions on a parsed request.
+pub fn call(v: &serde_json::Value) -> serde_json::Value {
     use chartizer_core::layouts::{same_setup, GridPreset, LayoutFile};
     use serde_json::{json, Value};
-    let v = serde_json::from_str::<Value>(&s(json)).unwrap_or_default();
     let file = || LayoutFile::parse(v["file"].as_str().unwrap_or(""));
     let r = match v["fn"].as_str().unwrap_or("") {
         "setSecContact" => {
@@ -337,7 +342,7 @@ pub extern "C" fn cz_call(json: *const c_char) -> *mut c_char {
         "optionsView" => options_view_call(&v),
         other => json!({"error": format!("unknown fn {other}")}),
     };
-    out(r.to_string())
+    r
 }
 
 /// `{"fn":"optionsView","symbol","expiry"?,"demo"?,"w","h","dark","strategy"?,"ivShift"?,"date"?,"daysForward"?,

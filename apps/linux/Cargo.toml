@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 chartizer-core = { path = "../../core/chartizer-core" }
 chartizer-data = { path = "../../core/chartizer-data" }
+chartizer-ffi = { path = "../../core/chartizer-ffi" }
 gtk = { version = "0.9", package = "gtk4", features = ["v4_12"] }
 adw = { version = "0.7", package = "libadwaita", features = ["v1_5"] }
 pangocairo = "0.20"

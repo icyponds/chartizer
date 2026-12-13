@@ -8,6 +8,7 @@
 mod compare;
 mod events;
 mod curve;
+mod options;
 mod financials;
 mod grid;
 mod search;
@@ -346,6 +347,7 @@ fn build(app: &adw::Application) {
         let tools = gio::Menu::new();
         tools.append(Some("Financials"), Some("win.financials"));
         tools.append(Some("Futures curve"), Some("win.curve"));
+        tools.append(Some("Options"), Some("win.options"));
         menu.append_section(None, &tools);
         let general = gio::Menu::new();
         general.append(Some("Settings"), Some("win.settings"));
@@ -363,9 +365,14 @@ fn build(app: &adw::Application) {
         window.add_action(&act);
         app.set_accels_for_action("win.financials", &["<Control><Shift>f"]);
         let act = gio::SimpleAction::new("curve", None);
-        let (state, ui) = (state.clone(), ui.clone());
-        act.connect_activate(move |_, _| curve::open(&state, &ui));
+        let (st5, ui5) = (state.clone(), ui.clone());
+        act.connect_activate(move |_, _| curve::open(&st5, &ui5));
         window.add_action(&act);
+        let act = gio::SimpleAction::new("options", None);
+        let (st4, ui4) = (state.clone(), ui.clone());
+        act.connect_activate(move |_, _| options::open(&st4, &ui4));
+        window.add_action(&act);
+        app.set_accels_for_action("win.options", &["<Control><Shift>o"]);
     }
     header.pack_end(&layout_btn);
     header.pack_end(&grid_btn);
@@ -671,6 +678,7 @@ fn build(app: &adw::Application) {
             "prefs" => prefs::open(&state, &ui),
             "financials" => financials::open(&state, &ui),
             "curve" => curve::open(&state, &ui),
+            "options" => options::open(&state, &ui),
             r if r.starts_with("row:") => {
                 if let Ok(i) = r[4..].parse::<usize>() {
                     if let Some(row) = ui.list.row_at_index(i as i32) {

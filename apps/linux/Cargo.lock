@@ -108,11 +108,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "chartizer-ffi"
+version = "0.1.0"
+dependencies = [
+ "chartizer-core",
+ "chartizer-data",
+ "serde_json",
+]
+
+[[package]]
 name = "chartizer-gtk"
 version = "0.1.0"
 dependencies = [
  "chartizer-core",
  "chartizer-data",
+ "chartizer-ffi",
  "chrono-tz",
  "gtk4",
  "libadwaita",
