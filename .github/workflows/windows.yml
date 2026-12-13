@@ -46,6 +46,7 @@ jobs:
               $p.Kill()
             }
             Write-Host "$name exit code: $($p.ExitCode)"
+            if ($p.ExitCode -ne 0) { Write-Host "::error::$name exited with $($p.ExitCode)"; $script:failed = $true }
             foreach ($k in $vars.Keys) { Remove-Item "env:$k" }
           }
           Shot "spy-weekly" @{ CHARTIZER_SYMBOL = "SPY"; CHARTIZER_INTERVAL = "W"; CHARTIZER_HOVER = "700,300" }
@@ -87,9 +88,13 @@ jobs:
           Remove-Item "$env:APPDATA\Chartizer\layouts.json" -ErrorAction SilentlyContinue
           Desktop "events-card" @{ CHARTIZER_DEMO = "1"; CHARTIZER_EVENTS = "card" }
           Desktop "prefs" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "prefs" }
+          Desktop "financials-eps" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "financials" }
+          Desktop "financials-overview" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "financials"; CHARTIZER_FIN_TAB = "overview" }
+          Desktop "financials-annual-dark" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "financials"; CHARTIZER_FIN_ANNUAL = "1"; CHARTIZER_DARK = "1" }
           Desktop "compare-flyout" @{ CHARTIZER_DEMO = "1"; CHARTIZER_COMPARE = "QQQ,AAPL/MSFT"; CHARTIZER_POPUP = "compare" }
           Get-ChildItem shots
           $crashes = Get-ChildItem shots -Filter *.crash.txt
+          if ($script:failed) { exit 1 }
           if ($crashes) { $crashes | ForEach-Object { Write-Host "::error::$($_.Name)"; Get-Content $_.FullName | Select-Object -First 8 }; exit 1 }
           Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2} -MaxEvents 6 -ErrorAction SilentlyContinue | Format-List TimeCreated, ProviderName, Message | Out-String -Width 300 | Write-Host
       - uses: actions/upload-artifact@v4
