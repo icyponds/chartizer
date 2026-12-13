@@ -112,10 +112,11 @@ against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each 
   Package.swift stops with a message when it is missing. Most platform-neutral logic has no Swift copy left (bars,
   indicators, MAs, VWAP, symbol rules, instruments, time zones, futures names, option math and strategies, option chain
   parsing and pricing, the strategy builder (presets, legs) and the options view's logic (chain table, payoff chart numbers), formula values, magnet, symbol search, financials parsing and merging (Swift only fetches), the
-  financials sheet's logic, event marker layout, the brokers' requests and answers and their sign-in steps
+  financials sheet's logic, event marker layout, the futures curve's logic (which curve, contracts, the window's
+  numbers and texts; Swift fetches and draws), the brokers' requests and answers and their sign-in steps
   (swift_broker.rs: Swift sends them with URLSession through `cz_broker_set_http` and keeps the Keychain, the browser and
   the paste-back screen)): the Swift functions are thin wrappers. Only formula parsing / combining, volume profiles, the portfolio engine,
-  financials keys / quarter labels, the curve shape and the Yahoo parse keep Swift code, used with
+  financials keys / quarter labels and the Yahoo parse keep Swift code, used with
   `CHARTIZER_RUST_CORE_OFF=1` at run time (or when the Rust call fails); `CHARTIZER_RUST_DATA=0` for the Yahoo parse.
 - Hot paths are direct C calls (`core/chartizer-ffi/src/swift_fast.rs`: a `[Bar]`'s storage crosses as is, a chart's
   studies in one `cz_studies` call, symbols memoized, Heikin-Ashi cached per bar set in `HeikinAshiCache`); cold ones

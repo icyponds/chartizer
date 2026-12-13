@@ -139,8 +139,8 @@ Status at the start (port/rust-core): the Swift app calls Rust in 13 files (~60 
 Done: the Swift copies are gone and the Rust core is required (no `CHARTIZER_RUST_CORE=0` build). Kept for later
 steps: ChartTimeZone short / abbr / second (Foundation zone names and DST), SymbolNames' cache and builtInName
 (search, step 4: builtInName moved), IndicatorDefaults (prefs, step 3), and the Swift fallbacks behind `CHARTIZER_RUST_CORE_OFF` for
-Expr.parse / combine, VolumeProfile.build / fixed, PortfolioEngine, financials key / quarterLabel, CurveStructure and
-the Yahoo parse (step 9). FuturesInfo month names are now always English (they used the device locale).
+Expr.parse / combine, VolumeProfile.build / fixed, PortfolioEngine, financials key / quarterLabel and
+the Yahoo parse (step 9; CurveStructure's went with the futures curve in step 4). FuturesInfo month names are now always English (they used the device locale).
 
 ### 2. File models through existing core families
 - [x] Watchlists + edits + LocalWatchlists (watchlist.rs)
@@ -239,7 +239,15 @@ hash order, a different order each launch. The other platforms now write the Mac
   axis on every platform now labels 0 "0.00" as the Mac does. Checked against the recorded Swift answers
   (fixtures/rust-core/testOptionsView.json: ~17,000 results, 0 differences) and in test copies (the Options panel
   with a strategy and its payoff chart: 1 pixel of 3.3 million differs).
-- [ ] Futures curve (curve_view, CurveSpec), net volume
+- [x] Futures curve (curve_view.rs `model`, futures.rs `CurveSpec`): which curve a symbol charts (the table and
+  aliases), its contract months, their labels, the curve's shape, and what the window shows besides the drawing:
+  the summary tiles, each contract's past closes (1W / 1M / 3M / 1Y), the value axis for today plus the shown
+  overlays, the hover tips and the table cells (one call per contract set / overlays / minute, kept while hovering).
+  The MCP `get_futures_curve` reads the same model. Swift keeps the fetch (CurveProvider) and the drawing. The core's
+  own curve chart, summary, tip and table (the other platforms) now come from the same model, so their axis and
+  `String(format:)` texts match the Mac's. Checked against the recorded Swift answers
+  (fixtures/rust-core/testFuturesCurve.json: ~3,300 results, 0 differences).
+- [ ] Net volume
 
 ### 5. Feeds onto chartizer-data
 - [ ] Port what's missing first: FRED, CNBC and DVOL fetches, crypto market cap (CMC / Gecko), WTIRoll, Hyperliquid (markets, bars, contexts, perp stats), IndexCFD choice / freshness, FeedDelay, DataValidation

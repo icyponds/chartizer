@@ -524,8 +524,7 @@ final class RustCoreTests: XCTestCase {
             priceSets.append((0..<n).map { _ in p *= 1 + drift + (rnd() - 0.5) * noise; return p })
         }
         for p in priceSets {
-            check("curveStructure", "\(p.count)", swift: { let s = CurveStructure(p); return "\(s.label) \(s.up) \(s.down) \(s.flat)" },
-                  rust: { RustCore.curveStructure(p).map { "\($0.label) \($0.up) \($0.down) \($0.flat)" } }, ==)
+            check("curveStructure", "\(p.count)", rust: { RustCore.curveStructure(p).map { "\($0.label) \($0.up) \($0.down) \($0.flat)" } })
         }
         for i in 0..<500 {
             let d = Date(timeIntervalSince1970: 1_672_531_200 + Double(i) * 86_400 * 2.5)
