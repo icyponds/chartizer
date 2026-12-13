@@ -6,6 +6,7 @@
 //! has loaded, then quits), CHARTIZER_HOVER=x,y (a crosshair for screenshots), CHARTIZER_DARK=1.
 
 mod compare;
+mod search;
 mod draw_tools;
 mod lists;
 mod paint;
@@ -93,7 +94,7 @@ pub(crate) struct Ui {
     refresh_tools: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
-fn load(state: &Shared, ui: &Rc<Ui>) {
+pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
     let (symbol, interval, token) = {
         let mut st = state.borrow_mut();
         st.loading += 1;
@@ -274,7 +275,7 @@ fn build(app: &adw::Application) {
     side.set_content(Some(&scroller));
 
     // Header bar: symbol, timeframe, chart type, indicators.
-    let search = gtk::SearchEntry::builder().placeholder_text("Symbol").width_chars(14).build();
+    let search = gtk::SearchEntry::builder().placeholder_text("Symbol, name or formula").width_chars(20).search_delay(150).build();
     let iv_names: Vec<&str> = INTERVALS.iter().map(|i| i.name()).collect();
     let iv_drop = gtk::DropDown::from_strings(&iv_names);
     iv_drop.set_selected(INTERVALS.iter().position(|i| *i == interval).unwrap_or(7) as u32);
@@ -489,15 +490,7 @@ fn build(app: &adw::Application) {
     // Header controls.
     {
         let (state, ui) = (state.clone(), ui.clone());
-        search.connect_activate(move |e| {
-            let s = e.text().trim().to_uppercase();
-            if s.is_empty() {
-                return;
-            }
-            state.borrow_mut().s.symbol = s;
-            e.set_text("");
-            load(&state, &ui);
-        });
+        search::install(&state, &ui, &search);
     }
     {
         let (state, ui) = (state.clone(), ui.clone());
@@ -582,6 +575,14 @@ fn build(app: &adw::Application) {
                 }
             }
             _ => {}
+        });
+    }
+    // Debug hook: CHARTIZER_SEARCH=text types into the search field (CI screenshots).
+    if let Some(q) = env("CHARTIZER_SEARCH") {
+        let search = search.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
+            search.grab_focus();
+            search.set_text(&q);
         });
     }
     load(&state, &ui);

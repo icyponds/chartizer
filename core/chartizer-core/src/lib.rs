@@ -17,6 +17,7 @@ pub mod options;
 pub mod portfolio;
 pub mod presets;
 pub mod records;
+pub mod search;
 pub mod session;
 pub mod symbols;
 pub mod sync;

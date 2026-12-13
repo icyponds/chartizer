@@ -31,6 +31,7 @@ interface CoreLib : Library {
     fun cz_watchlists(json: String, seed: String): Pointer?
     fun cz_chart_command(h: Pointer, json: String): Pointer?
     fun cz_watchlist_apply(json: String, op: String): Pointer?
+    fun cz_search(query: String, watchlist: String, online: Int): Pointer?
     fun cz_uuid(seed: String): Pointer?
 }
 

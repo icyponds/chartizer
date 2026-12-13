@@ -205,6 +205,15 @@ fn load_compares(c: &mut Session, demo: bool) {
     }
 }
 
+/// Symbol search: `[{"symbol","display","name","exchange","kind"}, …]`. `watchlist`: a JSON array of the watchlists'
+/// symbols; `online` 0 gives the instant offline part only (no network), 1 adds Yahoo's search (blocks).
+#[no_mangle]
+pub extern "C" fn cz_search(query: *const c_char, watchlist: *const c_char, online: i32) -> *mut c_char {
+    let wl: Vec<String> = serde_json::from_str(&s(watchlist)).unwrap_or_default();
+    let hits = chartizer_data::search(&s(query), &wl, online != 0);
+    out(serde_json::Value::Array(hits.iter().map(|h| h.to_json()).collect()).to_string())
+}
+
 /// The draw list for a `width` × `height` chart (points), as JSON.
 #[no_mangle]
 pub extern "C" fn cz_chart_render(h: *mut Session, width: f64, height: f64) -> *mut c_char {

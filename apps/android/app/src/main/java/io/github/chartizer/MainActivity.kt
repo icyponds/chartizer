@@ -74,6 +74,15 @@ class ChartModel(dark: Boolean, private val filesDir: File) {
     var listId by mutableStateOf("")
     var listName by mutableStateOf("")
     private var watchlistJson = ""
+
+    /** Every watchlist's symbols, for search (a JSON array). */
+    fun allWatchlistSymbols(): String {
+        val all = JSONObject(watchlistJson).getJSONArray("watchlists")
+        val out = org.json.JSONArray()
+        val seen = HashSet<String>()
+        for (i in 0 until all.length()) all.getJSONObject(i).getJSONArray("symbols").let { a -> for (j in 0 until a.length()) if (seen.add(a.getString(j))) out.put(a.getString(j)) } }
+        return out.toString()
+    }
     private val watchlistFile = File(filesDir, "watchlists.json")
 
     init {
@@ -252,16 +261,18 @@ fun App(model: ChartModel, extra: (String) -> String?) {
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             if (tab == 0) WatchlistScreen(model, extra("popup")) { sym -> tab = 1; scope.launch { model.load(sym, null, demo) } }
-            else ChartScreen(model, demo, extra("popup"), extra("draw_demo") != null)
+            else ChartScreen(model, demo, extra("popup"), extra("draw_demo") != null, extra("search"))
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDemo: Boolean = false) {
+fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDemo: Boolean = false, searchDemo: String? = null) {
     val scope = rememberCoroutineScope()
-    var query by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf(searchDemo ?: "") }
+    // The first search hit, which the keyboard's search key opens (else the text as typed).
+    var firstHit by remember { mutableStateOf<String?>(null) }
     var typeMenu by remember { mutableStateOf(false) }
     var studySheet by remember { mutableStateOf(false) }
     var drawing by remember { mutableStateOf(drawDemo) }
@@ -277,9 +288,9 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
             title = {
                 OutlinedTextField(
                     value = query, onValueChange = { query = it }, singleLine = true,
-                    placeholder = { Text("Symbol") }, leadingIcon = { Icon(Icons.Filled.Search, null) },
+                    placeholder = { Text("Symbol, name or formula") }, leadingIcon = { Icon(Icons.Filled.Search, null) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { val s = query.trim(); if (s.isNotEmpty()) { query = ""; scope.launch { model.load(s, null, demo) } } }),
+                    keyboardActions = KeyboardActions(onSearch = { val s = firstHit ?: query.trim(); if (s.isNotEmpty()) { query = ""; scope.launch { model.load(s, null, demo) } } }),
                     shape = MaterialTheme.shapes.extraLarge,
                     modifier = Modifier.fillMaxWidth().padding(end = 8.dp).height(52.dp),
                 )
@@ -347,6 +358,10 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                 }
             }
             if (drawing) DrawingTools(model, Modifier.align(Alignment.CenterStart).padding(start = 6.dp))
+            if (query.isNotBlank()) SearchResults(model, query, demo, Modifier.align(Alignment.TopCenter), onFirst = { firstHit = it }) { sym ->
+                query = ""
+                if (sym != null) scope.launch { model.load(sym, null, demo) }
+            }
             if (model.loading) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
             model.error?.let { e ->
                 Snackbar(Modifier.align(Alignment.BottomCenter).padding(12.dp)) { Text(e) }

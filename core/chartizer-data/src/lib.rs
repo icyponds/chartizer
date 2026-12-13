@@ -353,3 +353,33 @@ pub mod coinbase {
         Ok(Quote { price: last, previous_close: open })
     }
 }
+
+/// Symbol search as on the Mac: built-in instruments and the watchlists' symbols first, a continuous future typed
+/// as root + 1!/2! when Yahoo knows it, then Yahoo's search of every instrument type. `online` false: the instant,
+/// offline part only.
+pub fn search(q: &str, watchlist: &[String], online: bool) -> Vec<chartizer_core::search::SearchHit> {
+    use chartizer_core::search::{add_hit, exchange_name, is_continuous_future, parse_yahoo_search, search_local, SearchHit};
+    let raw = q.trim();
+    let mut out = search_local(raw, watchlist, now());
+    if !online || raw.is_empty() {
+        return out;
+    }
+    let uq = raw.to_uppercase();
+    if is_continuous_future(&uq) && !out.iter().any(|h| h.symbol == uq) {
+        if let Ok(r) = chart(&uq, "5d", "1d", false) {
+            let meta = &r["meta"];
+            let name = meta["shortName"].as_str().map(str::to_string).unwrap_or_else(|| format!("{} continuous futures", &uq[..uq.len() - 2]));
+            out.insert(0, SearchHit { symbol: uq.clone(), name, exchange: exchange_name(&uq, meta["exchangeName"].as_str(), None, now()), kind: "futures".into() });
+        }
+    }
+    if chartizer_core::expr::Expr::parse(raw).is_some() {
+        return out;
+    }
+    let url = format!("https://query2.finance.yahoo.com/v1/finance/search?q={}&quotesCount=20&newsCount=0", encode(&raw.replace('!', "")));
+    if let Ok(v) = get_json(&url) {
+        for h in parse_yahoo_search(&v, now()) {
+            add_hit(&mut out, h);
+        }
+    }
+    out
+}

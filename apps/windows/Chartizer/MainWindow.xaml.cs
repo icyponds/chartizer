@@ -101,6 +101,7 @@ public sealed partial class MainWindow : Window
         };
         BuildDrawTools();
         BuildCompare();
+        BuildSearch();
         Watchlist.ItemsSource = rows;
         LoadWatchlist();
         ApplyDebugWatchlistOps();
@@ -342,9 +343,13 @@ public sealed partial class MainWindow : Window
 
     private void SymbolBox_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
-        var s = args.QueryText.Trim();
+        // A chosen hit, else the first one, else the text as typed (formulas too).
+        var s = args.ChosenSuggestion is Grid { Tag: Hit h } ? h.Symbol
+            : (sender.ItemsSource as List<Grid>)?.FirstOrDefault()?.Tag is Hit first ? first.Symbol : args.QueryText.Trim();
         if (s.Length == 0) return;
+        searchToken++;
         sender.Text = "";
+        sender.ItemsSource = null;
         Load(s, null);
     }
 
