@@ -69,7 +69,7 @@ struct PortfolioView: View {
     #if os(macOS)
     private var sidebar: some View {
         VStack(spacing: 0) {
-            List(selection: Binding(get: { selected }, set: { if let id = $0 { pick(id) } })) {
+            List {
                 Section("Portfolios") {
                     ForEach(store.portfolios) { p in
                         HStack(spacing: 6) {
@@ -84,13 +84,17 @@ struct PortfolioView: View {
                                 }
                                 Text(p.holdings.prefix(4).map { SymbolMap.display($0.symbol) }.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
-                            Button { chart(p) } label: { Image(systemName: "chart.xyaxis.line") }
-                                .buttonStyle(.borderless).help("Chart \(p.name)")
+                            Button { pick(p.id) } label: { Image(systemName: "pencil").frame(width: 22, height: 20).selectedHighlight(selected == p.id) }
+                                .buttonStyle(.borderless).help("Edit \(p.name)")
                         }
-                        .tag(p.id)
-                        .onTapGesture(count: 2) { chart(p) }
+                        // A click charts it (and closes the panel); the pencil opens it in the editor.
+                        .contentShape(Rectangle())
+                        .onTapGesture { chart(p) }
+                        .help("Chart \(p.name)")
+                        .listRowBackground(Capsule().fill(selected == p.id ? Color.accentColor.opacity(0.12) : .clear).padding(.horizontal, 6))
                         .contextMenu {
                             Button("Chart") { chart(p) }
+                            Button("Edit") { pick(p.id) }
                             Button("Duplicate") { duplicate(p) }
                             Button("Delete", role: .destructive) { pick(p.id); confirmDelete = true }
                         }
@@ -101,7 +105,7 @@ struct PortfolioView: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                Text("Click a portfolio to edit it; double-click or \(Image(systemName: "chart.xyaxis.line")) to chart it. Saved portfolios are also in the Portfolios watchlist.")
+                Text("Click a portfolio to chart it; \(Image(systemName: "pencil")) edits it. Saved portfolios are also in the Portfolios watchlist.")
                     .font(.caption).foregroundStyle(.secondary).padding(10)
             }
             .listStyle(.sidebar)
@@ -128,13 +132,6 @@ struct PortfolioView: View {
     /// The phone's title: the portfolio's name, a menu of the saved ones and New / Duplicate / Delete.
     private var portfolioMenu: some View {
         Menu {
-            Picker("Edit", selection: Binding(get: { selected }, set: { if let id = $0 { pick(id) } })) {
-                ForEach(store.portfolios) { Text($0.name).tag(Optional($0.id)) }
-            }
-            Menu {
-                ForEach(store.portfolios) { p in Button(p.name) { chart(p) } }
-            } label: { Label("Chart", systemImage: "chart.xyaxis.line") }
-            Divider()
             Button { newPortfolio() } label: { Label("New Portfolio", systemImage: "plus") }
             if let s = saved {
                 Button { duplicate(s) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
@@ -151,11 +148,47 @@ struct PortfolioView: View {
 
     // MARK: Editor
 
+    private var startTitle: String {
+        #if os(iOS)
+        saved == nil ? "New portfolio" : "Editing \(draft.name)"
+        #else
+        "Start"
+        #endif
+    }
+
     private var form: some View {
         Form {
-            Section("Start") {
+            #if os(iOS)
+            // As on the Mac: tap a saved portfolio to chart it, the pencil to edit it here.
+            if !store.portfolios.isEmpty {
+                Section {
+                    ForEach(store.portfolios) { p in
+                        HStack {
+                            Button { chart(p) } label: {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    HStack {
+                                        Text(p.name).foregroundStyle(.primary)
+                                        Spacer()
+                                        if let g = gain(p) {
+                                            Text(String(format: "%@%.1f%%", g >= 0 ? "+" : "", g)).font(.callout.monospacedDigit())
+                                                .foregroundStyle(g >= 0 ? Color(hex: Palette.up) : Color(hex: Palette.down))
+                                        }
+                                    }
+                                    Text(p.holdings.prefix(4).map { SymbolMap.display($0.symbol) }.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            Button { pick(p.id) } label: { Image(systemName: "pencil").frame(width: 34, height: 30).selectedHighlight(selected == p.id) }
+                                .buttonStyle(.borderless)
+                        }
+                    }
+                } header: { Text("Saved · tap to chart") }
+            }
+            #endif
+            Section(startTitle) {
                 TextField("Name", text: $draft.name)
-                DatePicker("Bought on", selection: $draft.start, in: ...Date(), displayedComponents: .date)
+                LabeledContent("Bought on") { DateField(date: $draft.start) }
                 LabeledContent("Starting value") {
                     TextField("", value: $draft.startValue, format: .number).multilineTextAlignment(.trailing)
                     #if os(iOS)

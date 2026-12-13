@@ -59,6 +59,9 @@ extended-hours stock data, financials and futures curves, all from free data sou
   future (live from a connected broker that carries it, otherwise Yahoo, 10 minutes late) or the cash index. They're
   different series (funding, basis), so a chart shows one and the label says which; automatic is futures with such a
   broker, else the perpetual, else the cash index. The same menu adds one source as its own watchlist row.
+- Dates are typed (1/15/2024, 2024-01-15, Jan 15 2024, 15 Jan 24, in your locale or ISO; ↑ / ↓ step a day), picked
+  from a calendar that opens on the field's month, or set from presets (start of the year, 1 / 3 / 5 / 10 years ago):
+  the portfolio start and the VWAP anchor.
 - Watchlist: the chart's symbol has the app's soft capsule highlight; clicking a row never scrolls the list, and a
   symbol picked elsewhere (typed, searched, from MCP) is scrolled into view only when it's off-screen; ↑ / ↓ step
   through the symbols. Removing a row from the keyboard takes ⌘⌫ (a plain Delete no longer does).
@@ -68,7 +71,7 @@ extended-hours stock data, financials and futures curves, all from free data sou
   currencies converted at each bar's FX rate, and markets with different calendars forward-filled. A short's proceeds
   are held as cash. `PFGEO:NAME` is the weighted geometric-mean index of the same holdings, to compare against. Candle
   highs and lows are bounds (every holding at its extreme at once). The Portfolio button (briefcase) lists the saved
-  portfolios with their return (double-click to chart one), edits them, and shows how the weights drifted and each
+  portfolios with their return (a click charts one, the pencil edits it), edits them, and shows how the weights drifted and each
   holding's P&L; Open Chart saves and charts. Each holding's currency comes from its quotes (pence and other minor
   units included), with a per-holding override. Saved portfolios also appear in an automatic, read-only
   **Portfolios** watchlist (right-click → Edit portfolio…)

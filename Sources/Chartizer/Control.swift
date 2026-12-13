@@ -1338,7 +1338,9 @@ enum AppCommands {
     guard let main = NSApp.windows.filter({ ($0.isVisible || $0.level.rawValue < 0) && $0.contentView != nil && $0.sheetParent == nil }).max(by: { $0.frame.width < $1.frame.width }) else { return nil }
     // An open panel (Financials, Options, curve) is what's on screen: capture it instead.
     // Otherwise the window's layer tree, which also holds the chart's canvas (cacheDisplay leaves it blank).
-    let w = main.attachedSheet ?? main
+    // A sheet attached to the window, else another window of the app in front of it (the portfolio panel).
+    let w = main.attachedSheet ?? NSApp.orderedWindows.first { $0 !== main && $0.contentView != nil && $0.frame.width > 300 && $0.frame.height > 200 }
+        ?? main
     // A sheet: render its layer tree (content and title bar), which keeps materials and layer-drawn text
     // that cacheDisplay drops; works while the screen is locked, unlike a window-server capture.
     guard let v = w.contentView?.superview ?? w.contentView, let layer = v.layer else { return nil }

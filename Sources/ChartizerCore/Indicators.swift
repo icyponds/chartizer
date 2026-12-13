@@ -690,9 +690,8 @@ struct VWAPSettings: View {
             }
             if case .date(let d) = anchor {
                 SettingRow("From") {
-                    DatePicker("", selection: Binding(get: { d }, set: { v in set { $0.anchor = VWAPAnchor.date(v).raw } }),
-                               displayedComponents: store.interval.isIntraday ? [.date, .hourAndMinute] : [.date])
-                        .labelsHidden()
+                    DateField(date: Binding(get: { d }, set: { v in set { $0.anchor = VWAPAnchor.date(v).raw } }),
+                              time: store.interval.isIntraday)
                 }
             }
             let bands = ForEach(0..<3, id: \.self) { k in
