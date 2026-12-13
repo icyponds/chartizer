@@ -223,8 +223,13 @@ hash order, a different order each launch. The other platforms now write the Mac
   greeks / theo of every contract, `OptionVenue.of` (the crypto directory's base first) and the expiry-day helpers
   (`closeOf`, `utcDay`). Checked against the recorded Swift answers (fixtures/rust-core/testOptionChains.json:
   ~11,800 results incl. ~570 malformed bodies, 0 differences).
-- [ ] Options builder (options_view, presets: StrategyPreset, apply preset / add legs / niceStep / realizedVol, the
-  view's strike lists, payoff range and zoom), futures curve (curve_view, CurveSpec), net volume
+- [x] Strategy builder (options_view.rs, presets.rs): the presets table (groups, views, blurbs, legs, `named`), legs
+  from the chain or the model (`LegEdit` keeps the Swift legs' ids), presets around the money on a chain or on round
+  futures strikes, the later expiry of calendars, moving a leg's strike, the − / + steps, "Add leg" at the money,
+  niceStep, realizedVol, round strikes. "Same expiry" is the device's calendar day. Checked against the recorded
+  Swift answers (fixtures/rust-core/testStrategyBuilder.json: ~18,000 results, 0 differences).
+- [ ] Options view (the chain table's columns / strikes / cells, fitScale, the payoff chart's range, ticks, zoom and
+  pan, compactMoney), futures curve (curve_view, CurveSpec), net volume
 
 ### 5. Feeds onto chartizer-data
 - [ ] Port what's missing first: FRED, CNBC and DVOL fetches, crypto market cap (CMC / Gecko), WTIRoll, Hyperliquid (markets, bars, contexts, perp stats), IndexCFD choice / freshness, FeedDelay, DataValidation

@@ -383,120 +383,55 @@ enum StrategyPreset: String, CaseIterable, Identifiable {
     case calendar = "Call calendar", putCalendar = "Put calendar", diagonal = "Call diagonal"
     var id: String { rawValue }
 
-    static let groups: [(String, [StrategyPreset])] = [
-        ("Single legs", [.longCall, .longPut, .shortCall, .shortPut]),
-        ("With shares", [.coveredCall, .protectivePut, .collar]),
-        ("Vertical spreads", [.bullCall, .bearPut, .bullPut, .bearCall]),
-        ("Volatility", [.straddle, .strangle, .shortStraddle, .shortStrangle, .strip, .strap]),
-        ("Butterflies and condors", [.ironCondor, .reverseIronCondor, .ironButterfly, .butterfly, .putButterfly, .brokenWing, .condor]),
-        ("Ratios", [.callRatio, .putRatio, .callBackspread, .putBackspread]),
-        ("Synthetics and combos", [.syntheticLong, .syntheticShort, .riskReversal, .jadeLizard]),
-        ("Time spreads", [.calendar, .putCalendar, .diagonal]),
-    ]
-    var group: String { Self.groups.first { $0.1.contains(self) }?.0 ?? "" }
+    /// The core's table (presets.rs), read once.
+    private struct Row { let group: String, view: String, blurb: String, legs: [(LegKind, Int, Int, Bool, Double?)] }
+    private static let table: (rows: [String: Row], order: [String], groups: [String]) = {
+        guard let r = RustCore.call("optPresets", [:]), let list = r["presets"] as? [[String: Any]] else { return ([:], [], []) }
+        var rows: [String: Row] = [:]
+        var order: [String] = []
+        for p in list {
+            guard let name = p["name"] as? String, let raw = p["legs"] as? [[Any]] else { continue }
+            let legs = raw.compactMap { (l: [Any]) -> (LegKind, Int, Int, Bool, Double?)? in
+                guard l.count == 5, let k = (l[0] as? String).flatMap(LegKind.init(rawValue:)), let q = l[1] as? Int, let off = l[2] as? Int,
+                      let later = l[3] as? Bool else { return nil }
+                return (k, q, off, later, RustCore.num(l[4]))
+            }
+            rows[name] = Row(group: (p["group"] as? String) ?? "", view: (p["view"] as? String) ?? "", blurb: (p["blurb"] as? String) ?? "", legs: legs)
+            order.append(name)
+        }
+        return (rows, order, (r["groups"] as? [String]) ?? [])
+    }()
+    private var row: Row? { Self.table.rows[rawValue] }
+
+    static let groups: [(String, [StrategyPreset])] = table.groups.map { g in
+        (g, table.order.compactMap { n in table.rows[n]?.group == g ? StrategyPreset(rawValue: n) : nil })
+    }
+    var group: String { row?.group ?? "" }
 
     /// Market view, for the menu icon.
     var icon: String {
-        switch self {
-        case .longCall, .shortPut, .coveredCall, .bullCall, .bullPut, .syntheticLong, .riskReversal, .callBackspread, .strap, .jadeLizard: "arrow.up.right"
-        case .longPut, .shortCall, .bearPut, .bearCall, .syntheticShort, .putBackspread, .strip: "arrow.down.right"
-        case .straddle, .strangle, .reverseIronCondor: "arrow.up.and.down"
-        case .shortStraddle, .shortStrangle, .ironCondor, .ironButterfly, .butterfly, .putButterfly, .brokenWing, .condor, .callRatio, .putRatio: "arrow.left.and.right"
-        case .protectivePut, .collar: "shield"
-        case .calendar, .putCalendar, .diagonal: "calendar"
+        switch row?.view {
+        case "Bullish": "arrow.up.right"
+        case "Bearish": "arrow.down.right"
+        case "BigMove": "arrow.up.and.down"
+        case "Range": "arrow.left.and.right"
+        case "Hedge": "shield"
+        default: "calendar"
         }
     }
 
     /// One line: what it is for.
-    var blurb: String {
-        switch self {
-        case .longCall: "Bullish; risk limited to the premium"
-        case .longPut: "Bearish; risk limited to the premium"
-        case .shortCall: "Bearish to flat; collects premium, unlimited risk"
-        case .shortPut: "Bullish to flat; collects premium, may buy the shares"
-        case .coveredCall: "Own the shares, sell an out-of-the-money call for income"
-        case .protectivePut: "Own the shares, buy a put as insurance"
-        case .collar: "Shares with a bought put paid for by a sold call"
-        case .bullCall: "Moderately bullish debit spread"
-        case .bearPut: "Moderately bearish debit spread"
-        case .bullPut: "Bullish credit spread below the price"
-        case .bearCall: "Bearish credit spread above the price"
-        case .straddle: "A big move either way; buys both at the money"
-        case .strangle: "A big move either way, cheaper than a straddle"
-        case .shortStraddle: "Price stays put; collects the most premium"
-        case .shortStrangle: "Price stays in a range; wider than a short straddle"
-        case .strip: "A big move, more likely down (2 puts, 1 call)"
-        case .strap: "A big move, more likely up (2 calls, 1 put)"
-        case .ironCondor: "Range-bound credit with limited risk"
-        case .reverseIronCondor: "A move out of the range, limited risk"
-        case .ironButterfly: "Pinned near the price, credit with limited risk"
-        case .butterfly: "Pinned near the middle strike, cheap debit"
-        case .putButterfly: "Same as a call butterfly, with puts"
-        case .brokenWing: "Butterfly with a wider upper wing: little or no risk below"
-        case .condor: "Range-bound debit spread with calls"
-        case .callRatio: "Mildly bullish; sells two calls for each one bought"
-        case .putRatio: "Mildly bearish; sells two puts for each one bought"
-        case .callBackspread: "Strongly bullish; buys two calls for each one sold"
-        case .putBackspread: "Strongly bearish; buys two puts for each one sold"
-        case .syntheticLong: "Acts like owning shares"
-        case .syntheticShort: "Acts like shorting shares"
-        case .riskReversal: "Bullish: sells a put to buy a call"
-        case .jadeLizard: "Short put plus a bear call spread; no risk above"
-        case .calendar: "Price stays near the strike; sells near, buys later"
-        case .putCalendar: "Same as a call calendar, with puts"
-        case .diagonal: "Calendar with a higher short strike: mildly bullish"
-        }
-    }
+    var blurb: String { row?.blurb ?? "" }
 
     /// Legs: kind, quantity, strike offset in strike steps from the money, use a later expiry, and the target delta
     /// (absolute) used to pick the strike instead of the offset when the chain has greeks and width is 1.
-    var legs: [(LegKind, Int, Int, Bool, Double?)] {
-        switch self {
-        case .longCall: [(.call, 1, 0, false, nil)]
-        case .longPut: [(.put, 1, 0, false, nil)]
-        case .shortCall: [(.call, -1, 2, false, 0.30)]
-        case .shortPut: [(.put, -1, -2, false, 0.30)]
-        case .coveredCall: [(.underlying, 100, 0, false, nil), (.call, -1, 2, false, 0.30)]
-        case .protectivePut: [(.underlying, 100, 0, false, nil), (.put, 1, -2, false, 0.30)]
-        case .collar: [(.underlying, 100, 0, false, nil), (.put, 1, -2, false, 0.25), (.call, -1, 2, false, 0.25)]
-        case .bullCall: [(.call, 1, 0, false, nil), (.call, -1, 3, false, 0.30)]
-        case .bearPut: [(.put, 1, 0, false, nil), (.put, -1, -3, false, 0.30)]
-        case .bullPut: [(.put, -1, -1, false, 0.30), (.put, 1, -4, false, 0.15)]
-        case .bearCall: [(.call, -1, 1, false, 0.30), (.call, 1, 4, false, 0.15)]
-        case .straddle: [(.call, 1, 0, false, nil), (.put, 1, 0, false, nil)]
-        case .strangle: [(.call, 1, 2, false, 0.25), (.put, 1, -2, false, 0.25)]
-        case .shortStraddle: [(.call, -1, 0, false, nil), (.put, -1, 0, false, nil)]
-        case .shortStrangle: [(.call, -1, 2, false, 0.20), (.put, -1, -2, false, 0.20)]
-        case .strip: [(.call, 1, 0, false, nil), (.put, 2, 0, false, nil)]
-        case .strap: [(.call, 2, 0, false, nil), (.put, 1, 0, false, nil)]
-        case .ironCondor: [(.put, 1, -5, false, 0.10), (.put, -1, -2, false, 0.20), (.call, -1, 2, false, 0.20), (.call, 1, 5, false, 0.10)]
-        case .reverseIronCondor: [(.put, -1, -5, false, 0.10), (.put, 1, -2, false, 0.25), (.call, 1, 2, false, 0.25), (.call, -1, 5, false, 0.10)]
-        case .ironButterfly: [(.put, 1, -3, false, 0.20), (.put, -1, 0, false, nil), (.call, -1, 0, false, nil), (.call, 1, 3, false, 0.20)]
-        case .butterfly: [(.call, 1, -2, false, nil), (.call, -2, 0, false, nil), (.call, 1, 2, false, nil)]
-        case .putButterfly: [(.put, 1, 2, false, nil), (.put, -2, 0, false, nil), (.put, 1, -2, false, nil)]
-        case .brokenWing: [(.call, 1, -2, false, nil), (.call, -2, 0, false, nil), (.call, 1, 4, false, nil)]
-        case .condor: [(.call, 1, -3, false, nil), (.call, -1, -1, false, nil), (.call, -1, 1, false, nil), (.call, 1, 3, false, nil)]
-        case .callRatio: [(.call, 1, 0, false, nil), (.call, -2, 3, false, 0.25)]
-        case .putRatio: [(.put, 1, 0, false, nil), (.put, -2, -3, false, 0.25)]
-        case .callBackspread: [(.call, -1, 0, false, nil), (.call, 2, 3, false, 0.25)]
-        case .putBackspread: [(.put, -1, 0, false, nil), (.put, 2, -3, false, 0.25)]
-        case .syntheticLong: [(.call, 1, 0, false, nil), (.put, -1, 0, false, nil)]
-        case .syntheticShort: [(.call, -1, 0, false, nil), (.put, 1, 0, false, nil)]
-        case .riskReversal: [(.put, -1, -2, false, 0.25), (.call, 1, 2, false, 0.25)]
-        case .jadeLizard: [(.put, -1, -2, false, 0.30), (.call, -1, 2, false, 0.30), (.call, 1, 4, false, 0.15)]
-        case .calendar: [(.call, -1, 0, false, nil), (.call, 1, 0, true, nil)]
-        case .putCalendar: [(.put, -1, 0, false, nil), (.put, 1, 0, true, nil)]
-        case .diagonal: [(.call, -1, 2, false, 0.30), (.call, 1, 0, true, nil)]
-        }
-    }
+    var legs: [(LegKind, Int, Int, Bool, Double?)] { row?.legs ?? [] }
     /// Without the target deltas (older callers).
     var shape: [(LegKind, Int, Int, Bool)] { legs.map { ($0.0, $0.1, $0.2, $0.3) } }
 
+    /// By name: exact ("Iron condor", "iron_condor"), then a prefix, then without "long " (presets.rs).
     static func named(_ s: String) -> StrategyPreset? {
-        let k = s.lowercased().replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")
-        func norm(_ x: String) -> String { x.lowercased().replacingOccurrences(of: "-", with: " ") }
-        return allCases.first { norm($0.rawValue) == k } ?? allCases.first { norm($0.rawValue).hasPrefix(k) }
-            ?? allCases.first { norm($0.rawValue).replacingOccurrences(of: "long ", with: "") == k }
+        (RustCore.call("optNamed", ["s": s])?["r"] as? String).flatMap(StrategyPreset.init(rawValue:))
     }
 }
 
@@ -678,29 +613,14 @@ extension Store {
     /// Adds a leg from the chain: buy at the ask, sell at the bid (the mid when that side is empty).
     func addOptionLeg(_ c: OptionContract, quantity: Int) {
         let o = options
-        let px = (quantity > 0 ? c.ask : c.bid).flatMap { $0 > 0 ? $0 : nil } ?? c.mid ?? c.theo ?? 0
-        if let i = o.strategy.legs.firstIndex(where: { $0.kind.right == c.right && $0.strike == c.strike && $0.expiry == c.expiry }) {
-            o.strategy.legs[i].quantity += quantity
-            if o.strategy.legs[i].quantity == 0 { o.strategy.legs.remove(at: i) }
-        } else {
-            o.strategy.legs.append(OptionLeg(kind: c.right == .call ? .call : .put, quantity: quantity, strike: c.strike, expiry: c.expiry,
-                                             price: px, iv: c.iv ?? c.sourceIV ?? o.defaultIV))
-        }
+        o.strategy.legs = StrategyBuild.addingOptionLeg(o.strategy.legs, c, quantity: quantity, defaultIV: o.defaultIV)
     }
 
     /// A leg priced by the model (futures, or a strike or expiry not in the loaded chain).
     func addTheoreticalLeg(_ kind: LegKind, quantity: Int, strike: Double, expiry: Date, iv: Double? = nil) {
         let o = options
-        if kind == .underlying {
-            o.strategy.legs.append(OptionLeg(kind: .underlying, quantity: quantity, strike: strike, expiry: expiry, price: strike, iv: 0)); return
-        }
-        if let c = o.chain, Calendar.current.isDate(c.expiry, inSameDayAs: expiry), let k = c.contract(kind.right!, strike), iv == nil {
-            addOptionLeg(k, quantity: quantity); return
-        }
-        let v = iv ?? o.defaultIV
-        let s = o.strategy
-        let px = OptionMath.price(kind.right!, s: o.spot, k: strike, t: OptionMath.years(expiry), r: s.rate, q: s.model == .black76 ? s.rate : s.yield, vol: v)
-        o.strategy.legs.append(OptionLeg(kind: kind, quantity: quantity, strike: strike, expiry: expiry, price: px, iv: v))
+        o.strategy.legs = StrategyBuild.addingTheoreticalLeg(o.strategy, chain: o.chain, kind, quantity: quantity, strike: strike,
+                                                             expiry: expiry, iv: iv, spot: o.spot, defaultIV: o.defaultIV, now: Date())
     }
 
     /// Builds a preset around the money of the loaded chain (or the futures price).
@@ -711,62 +631,18 @@ extension Store {
         s.model = o.strategy.model; s.multiplier = o.strategy.multiplier; s.rate = o.strategy.rate; s.yield = o.strategy.yield
         s.name = p.rawValue
         o.strategy = s
-        let strikes: [Double]
-        if let c = o.chain { strikes = c.strikes } else {
-            // Futures: strikes every ~1% around the price.
-            let step = Self.niceStep(o.spot * 0.01)
-            let atm = (o.spot / step).rounded() * step
-            strikes = (-20...20).map { atm + Double($0) * step }
-        }
-        guard !strikes.isEmpty, o.spot > 0 else { return }
-        let atmIdx = strikes.indices.min { abs(strikes[$0] - o.spot) < abs(strikes[$1] - o.spot) } ?? 0
-        var nextExpiry: Date?
-        if p.shape.contains(where: { $0.3 }), let c = o.chain, let i = c.expiries.firstIndex(of: c.expiry), i + 1 < c.expiries.count {
-            nextExpiry = c.expiries[min(i + 2, c.expiries.count - 1)]
-        }
-        let firstExpiry = o.chain?.expiry ?? Date().addingTimeInterval(30 * 86400)
         var nextChain: OptionChain?
-        if let ne = nextExpiry { nextChain = try? await OptionsProvider.shared.chain(sym, expiry: ne, rate: s.rate) }
-        for (kind, q, off, later, target) in p.legs {
-            var k = strikes[min(max(atmIdx + off * width, 0), strikes.count - 1)]
-            // Pick by delta when the chain has greeks (e.g. the 20-delta short strikes of a strangle), on the side
-            // the offset points to, keeping the leg off the money.
-            if width == 1, let target, let c = o.chain, let r = kind.right {
-                let side = (r == .call ? c.calls : c.puts).filter { off > 0 ? $0.strike > o.spot : $0.strike < o.spot }
-                if let best = side.filter({ $0.greeks != nil && ($0.bid ?? 0) + ($0.ask ?? 0) > 0 })
-                    .min(by: { abs(abs($0.greeks!.delta) - target) < abs(abs($1.greeks!.delta) - target) }) {
-                    k = best.strike
-                }
-            }
-            let mult = kind == .underlying ? q * Int(max(o.strategy.multiplier, 1)) / 100 : q
-            if kind == .underlying { addTheoreticalLeg(.underlying, quantity: mult, strike: o.spot, expiry: firstExpiry); continue }
-            if later, let nc = nextChain, let c = nc.contract(kind.right!, k) {
-                let px = (q > 0 ? c.ask : c.bid).flatMap { $0 > 0 ? $0 : nil } ?? c.mid ?? 0
-                o.strategy.legs.append(OptionLeg(kind: kind, quantity: q, strike: k, expiry: nc.expiry, price: px, iv: c.iv ?? o.defaultIV))
-            } else if later {
-                addTheoreticalLeg(kind, quantity: q, strike: k, expiry: firstExpiry.addingTimeInterval(28 * 86400))
-            } else {
-                addTheoreticalLeg(kind, quantity: q, strike: k, expiry: firstExpiry)
-            }
+        if let c = o.chain, let ne = StrategyBuild.laterExpiry(p, c) {
+            nextChain = try? await OptionsProvider.shared.chain(sym, expiry: ne, rate: s.rate)
         }
+        o.strategy.legs = StrategyBuild.presetLegs(p, s, chain: o.chain, next: nextChain, spot: o.spot, defaultIV: o.defaultIV,
+                                                   width: width, now: Date())
     }
 
     /// Annualized volatility of the last 30 daily closes (the volatility futures legs start from).
-    static func realizedVol(_ bars: [Bar]) -> Double? {
-        let c = bars.suffix(31).map(\.close).filter { $0 > 0 }
-        guard c.count > 10 else { return nil }
-        let r = zip(c.dropFirst(), c).map { log($0 / $1) }
-        let m = r.reduce(0, +) / Double(r.count)
-        let v = (r.map { ($0 - m) * ($0 - m) }.reduce(0, +) / Double(r.count - 1)).squareRoot() * 252.squareRoot()
-        return v > 0.01 ? v : nil
-    }
+    static func realizedVol(_ bars: [Bar]) -> Double? { StrategyBuild.realizedVol(bars.map(\.close)) }
 
-    static func niceStep(_ x: Double) -> Double {
-        guard x > 0 else { return 1 }
-        let p = pow(10, floor(log10(x)))
-        for m in [1.0, 2.0, 2.5, 5.0, 10.0] where m * p >= x { return m * p }
-        return 10 * p
-    }
+    static func niceStep(_ x: Double) -> Double { StrategyBuild.niceStep(x) }
 
     func saveStrategy(name: String) {
         let o = options
@@ -786,6 +662,123 @@ extension Store {
         let exp = s.legs.filter { $0.kind != .underlying }.map(\.expiry).min()
         await loadOptionChain(symbol: s.symbol, expiry: exp)
         options.strategy = s
+    }
+}
+
+/// The strategy builder's logic: legs from the chain or the model, presets, strike lists (options_view.rs). Without an
+/// answer from the core the legs stay as they were.
+enum StrategyBuild {
+    private static var zone: String { Calendar.current.timeZone.identifier }
+
+    private static func contractRow(_ c: OptionContract) -> [Any] {
+        let g: Any = c.greeks.map { [RustCore.hex($0.delta), RustCore.hex($0.gamma), RustCore.hex($0.theta), RustCore.hex($0.vega), RustCore.hex($0.rho)] } ?? NSNull()
+        let o: (Double?) -> Any = { $0.map(RustCore.hex) ?? NSNull() }
+        return [c.right == .call ? "C" : "P", RustCore.hex(c.strike), RustCore.hex(c.expiry.timeIntervalSince1970), o(c.bid), o(c.ask), o(c.last),
+                o(c.sourceIV), o(c.iv), g, o(c.theo)]
+    }
+
+    private static func chainJSON(_ c: OptionChain?) -> Any {
+        guard let c else { return NSNull() }
+        var d: [String: Any] = ["symbol": c.symbol, "underlying": RustCore.hex(c.underlying), "expiry": RustCore.hex(c.expiry.timeIntervalSince1970)]
+        d["expiries"] = c.expiries.map { RustCore.hex($0.timeIntervalSince1970) }
+        d["calls"] = c.calls.map(contractRow)
+        d["puts"] = c.puts.map(contractRow)
+        d["rate"] = RustCore.hex(c.rate); d["yield"] = RustCore.hex(c.yield)
+        d["model"] = c.model.rawValue; d["multiplier"] = RustCore.hex(c.multiplier)
+        return d
+    }
+
+    private static func leg(_ v: Any?) -> OptionLeg? {
+        guard let d = v as? [String: Any], let kind = (d["kind"] as? String).flatMap(LegKind.init(rawValue:)), let q = d["q"] as? Int,
+              let k = RustCore.num(d["k"]), let e = RustCore.num(d["e"]), let p = RustCore.num(d["p"]), let iv = RustCore.num(d["iv"]) else { return nil }
+        return OptionLeg(kind: kind, quantity: q, strike: k, expiry: Date(timeIntervalSince1970: e), price: p, iv: iv)
+    }
+
+    private static func legs(_ v: Any?) -> [OptionLeg]? {
+        guard let list = v as? [Any] else { return nil }
+        let out = list.compactMap(leg)
+        return out.count == list.count ? out : nil
+    }
+
+    /// The core's legs after an edit, keeping the ids of the legs that were there.
+    private static func edited(_ r: [String: Any]?, _ old: [OptionLeg]) -> [OptionLeg] {
+        guard let r, var out = legs(r["legs"]), let e = r["edit"] as? [Any], let what = e.first as? String else { return old }
+        var ids = old.map(\.id)
+        if what == "removed", let i = e.last as? Int, ids.indices.contains(i) { ids.remove(at: i) }
+        for i in out.indices where i < ids.count { out[i].id = ids[i] }
+        return out
+    }
+
+    static func addingOptionLeg(_ legs0: [OptionLeg], _ c: OptionContract, quantity: Int, defaultIV: Double) -> [OptionLeg] {
+        var s = OptionStrategy(symbol: "")
+        s.legs = legs0
+        let a: [String: Any] = ["strategy": RustCore.strategyJSON(s), "contract": contractRow(c), "q": quantity, "iv": RustCore.hex(defaultIV)]
+        return edited(RustCore.call("optAddLeg", a), legs0)
+    }
+
+    static func addingTheoreticalLeg(_ s: OptionStrategy, chain: OptionChain?, _ kind: LegKind, quantity: Int, strike: Double, expiry: Date,
+                                     iv: Double?, spot: Double, defaultIV: Double, now: Date) -> [OptionLeg] {
+        var a: [String: Any] = ["strategy": RustCore.strategyJSON(s), "chain": chainJSON(chain), "kind": kind.rawValue, "q": quantity]
+        a["k"] = RustCore.hex(strike); a["e"] = RustCore.hex(expiry.timeIntervalSince1970)
+        a["iv"] = iv.map(RustCore.hex) ?? NSNull()
+        a["spot"] = RustCore.hex(spot); a["div"] = RustCore.hex(defaultIV)
+        a["t"] = RustCore.hex(now.timeIntervalSince1970); a["zone"] = zone
+        return edited(RustCore.call("optTheoLeg", a), s.legs)
+    }
+
+    /// The expiry a preset's later legs (calendars, diagonals) use: two after the chain's (the last when fewer).
+    static func laterExpiry(_ p: StrategyPreset, _ c: OptionChain) -> Date? {
+        guard p.shape.contains(where: { $0.3 }) else { return nil }
+        let r = RustCore.call("optLater", ["name": p.rawValue, "chain": chainJSON(c)])
+        return RustCore.num(r?["r"]).map { Date(timeIntervalSince1970: $0) }
+    }
+
+    /// The legs of preset `p` around the money (`s`: the new strategy's pricing settings, no legs).
+    static func presetLegs(_ p: StrategyPreset, _ s: OptionStrategy, chain: OptionChain?, next: OptionChain?, spot: Double,
+                           defaultIV: Double, width: Int, now: Date) -> [OptionLeg] {
+        var a: [String: Any] = ["name": p.rawValue, "strategy": RustCore.strategyJSON(s), "chain": chainJSON(chain), "next": chainJSON(next)]
+        a["spot"] = RustCore.hex(spot); a["div"] = RustCore.hex(defaultIV); a["width"] = width
+        a["t"] = RustCore.hex(now.timeIntervalSince1970); a["zone"] = zone
+        return legs(RustCore.call("optPresetLegs", a)?["legs"]) ?? s.legs
+    }
+
+    static func realizedVol(_ closes: [Double]) -> Double? {
+        RustCore.num(RustCore.call("optNum", ["op": "realizedVol", "closes": RustCore.enc(closes)])?["r"])
+    }
+
+    static func niceStep(_ x: Double) -> Double {
+        RustCore.num(RustCore.call("optNum", ["op": "niceStep", "x": RustCore.hex(x)])?["r"]) ?? 1
+    }
+
+    /// Round strikes around `k` for a leg without a chain (futures).
+    static func roundStrikes(around k: Double, spot: Double) -> [Double] {
+        let r = RustCore.call("optNum", ["op": "roundStrikes", "k": RustCore.hex(k), "spot": RustCore.hex(spot)])
+        return RustCore.dec(r?["r"]) ?? []
+    }
+
+    /// Leg `l` moved to strike `k`: the chain's fill when it lists that contract, else the model's price.
+    static func settingStrike(_ l: OptionLeg, _ k: Double, _ s0: OptionStrategy, chain: OptionChain?, spot: Double, now: Date) -> OptionLeg {
+        var s = s0
+        s.legs = [l]
+        var a: [String: Any] = ["strategy": RustCore.strategyJSON(s), "k": RustCore.hex(k), "chain": chainJSON(chain), "spot": RustCore.hex(spot)]
+        a["t"] = RustCore.hex(now.timeIntervalSince1970); a["zone"] = zone
+        guard var out = leg(RustCore.call("optSetStrike", a)?["leg"]) else { return l }
+        out.id = l.id
+        return out
+    }
+
+    /// A leg's quantity after the − / + buttons: steps of 100 shares or 1 contract, skipping 0.
+    static func bumped(_ quantity: Int, _ kind: LegKind, by d: Int) -> Int {
+        (RustCore.call("optNum", ["op": "bump", "q": quantity, "kind": kind.rawValue, "d": d])?["r"] as? Int) ?? quantity
+    }
+
+    /// Where "Add leg" puts an at-the-money leg: the chain's ATM strike (round ~1% steps without one) and expiry.
+    static func atmTarget(_ kind: LegKind, chain: OptionChain?, _ s: OptionStrategy, spot: Double, now: Date) -> (strike: Double, expiry: Date) {
+        let a: [String: Any] = ["kind": kind.rawValue, "chain": chainJSON(chain), "strategy": RustCore.strategyJSON(s), "spot": RustCore.hex(spot),
+                                "t": RustCore.hex(now.timeIntervalSince1970)]
+        let r = RustCore.call("optAtm", a)
+        let e = RustCore.num(r?["e"]) ?? now.addingTimeInterval(30 * 86400).timeIntervalSince1970
+        return (RustCore.num(r?["k"]) ?? spot, Date(timeIntervalSince1970: e))
     }
 }
 

@@ -111,7 +111,7 @@ against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each 
   skips slices whose sources didn't change), `./build.sh` and the Xcode project's "Rust core" build phase run it,
   Package.swift stops with a message when it is missing. Most platform-neutral logic has no Swift copy left (bars,
   indicators, MAs, VWAP, symbol rules, instruments, time zones, futures names, option math and strategies, option chain
-  parsing and pricing, formula values, magnet, symbol search, financials parsing and merging (Swift only fetches), the
+  parsing and pricing, the strategy builder (presets, legs), formula values, magnet, symbol search, financials parsing and merging (Swift only fetches), the
   financials sheet's logic, event marker layout, the brokers' requests and answers and their sign-in steps
   (swift_broker.rs: Swift sends them with URLSession through `cz_broker_set_http` and keeps the Keychain, the browser and
   the paste-back screen)): the Swift functions are thin wrappers. Only formula parsing / combining, volume profiles, the portfolio engine,

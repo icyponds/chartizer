@@ -47,7 +47,8 @@ pub const DEFAULT_IV: f64 = 0.3;
 
 /// Store.niceStep: 1 / 2 / 2.5 / 5 × 10ⁿ, at least `x`.
 pub fn nice_step(x: f64) -> f64 {
-    if !(x > 0.0 && x.is_finite()) {
+    // Swift's `guard x > 0`: infinity gives infinity.
+    if x.is_nan() || x <= 0.0 {
         return 1.0;
     }
     let p = 10f64.powf(x.log10().floor());
@@ -237,12 +238,12 @@ pub fn presets_json() -> Value {
 }
 
 /// A preset with a later-expiry leg (calendars, diagonals) needs the chain two expiries after this one (the last one
-/// when there are fewer).
+/// when there are fewer). The chain's expiry must be one of its listed expiries.
 pub fn later_expiry(p: &Preset, c: &OptionChain) -> Option<f64> {
     if !p.legs.iter().any(|l| l.3) {
         return None;
     }
-    let i = c.expiries.iter().position(|e| oc::same_day(*e, c.expiry))?;
+    let i = c.expiries.iter().position(|e| *e == c.expiry)?;
     (i + 1 < c.expiries.len()).then(|| c.expiries[(i + 2).min(c.expiries.len() - 1)])
 }
 
@@ -260,38 +261,64 @@ fn q_of(s: &OptionStrategy) -> f64 {
     if s.model == OptionModel::Black76 { s.rate } else { s.yield_ }
 }
 
+/// What adding a leg did to the list (the Swift app keeps its legs' ids by it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LegEdit {
+    /// A new leg at the end.
+    Appended,
+    /// The leg at this index on the same contract took the quantity.
+    Merged(usize),
+    /// The leg at this index on the same contract came to 0 and went.
+    Removed(usize),
+}
+
 /// Adds a leg from the chain (Store.addOptionLeg): buy at the ask, sell at the bid; merges with a leg on the same
 /// contract.
 pub fn add_option_leg(s: &mut OptionStrategy, c: &OptionContract, quantity: i64, default_iv: f64) {
+    add_option_leg_edit(s, c, quantity, default_iv);
+}
+
+/// `add_option_leg`, saying what it did.
+pub fn add_option_leg_edit(s: &mut OptionStrategy, c: &OptionContract, quantity: i64, default_iv: f64) -> LegEdit {
     let kind = if c.right == OptionRight::Call { LegKind::Call } else { LegKind::Put };
     if let Some(i) = s.legs.iter().position(|l| l.kind == kind && l.strike == c.strike && l.expiry == c.expiry) {
         s.legs[i].quantity += quantity;
         if s.legs[i].quantity == 0 {
             s.legs.remove(i);
+            return LegEdit::Removed(i);
         }
+        LegEdit::Merged(i)
     } else {
         s.legs.push(OptionLeg { kind, quantity, strike: c.strike, expiry: c.expiry, price: c.fill_price(quantity), iv: c.iv.or(c.source_iv).unwrap_or(default_iv) });
+        LegEdit::Appended
     }
 }
 
-/// A leg priced by the model unless the chain lists that contract (Store.addTheoreticalLeg).
+/// A leg priced by the model unless the chain lists that contract (Store.addTheoreticalLeg). "Same expiry" is the
+/// same New York day.
 #[allow(clippy::too_many_arguments)]
 pub fn add_theoretical_leg(s: &mut OptionStrategy, chain: Option<&OptionChain>, kind: LegKind, quantity: i64, strike: f64, expiry: f64, iv: Option<f64>, spot: f64, default_iv: f64, now: f64) {
+    add_theoretical_leg_in(s, chain, kind, quantity, strike, expiry, iv, spot, default_iv, now, chrono_tz::America::New_York);
+}
+
+/// `add_theoretical_leg` with "same expiry" meaning the same day in `zone` (the Mac and iPhone: the device's).
+#[allow(clippy::too_many_arguments)]
+pub fn add_theoretical_leg_in(s: &mut OptionStrategy, chain: Option<&OptionChain>, kind: LegKind, quantity: i64, strike: f64, expiry: f64, iv: Option<f64>, spot: f64, default_iv: f64, now: f64, zone: chrono_tz::Tz) -> LegEdit {
     let Some(r) = kind.right() else {
         s.legs.push(OptionLeg { kind, quantity, strike, expiry, price: strike, iv: 0.0 });
-        return;
+        return LegEdit::Appended;
     };
     if let (Some(c), None) = (chain, iv) {
-        if oc::same_day(c.expiry, expiry) {
+        if oc::same_day_in(c.expiry, expiry, zone) {
             if let Some(k) = c.contract(r, strike) {
-                add_option_leg(s, &k.clone(), quantity, default_iv);
-                return;
+                return add_option_leg_edit(s, &k.clone(), quantity, default_iv);
             }
         }
     }
     let v = iv.unwrap_or(default_iv);
     let px = options::price(r, spot, strike, options::years(expiry, now), s.rate, q_of(s), v);
     s.legs.push(OptionLeg { kind, quantity, strike, expiry, price: px, iv: v });
+    LegEdit::Appended
 }
 
 /// Builds a preset around the money of `chain` (Store.applyPreset). `next`: the chain of `later_expiry` for
@@ -300,20 +327,35 @@ pub fn add_theoretical_leg(s: &mut OptionStrategy, chain: Option<&OptionChain>, 
 pub fn build_preset(p: &Preset, chain: &OptionChain, next: Option<&OptionChain>, width: i64, now: f64) -> OptionStrategy {
     let mut s = strategy_for(chain);
     s.name = p.name.to_string();
-    let spot = chain.underlying;
     let default_iv = chain.atm_iv().unwrap_or(DEFAULT_IV);
-    let strikes = chain.strikes();
-    if strikes.is_empty() || spot <= 0.0 {
-        return s;
+    s.legs = preset_legs(p, &s, Some(chain), next, chain.underlying, default_iv, width, now, chrono_tz::America::New_York);
+    s
+}
+
+/// The legs of preset `p` for strategy `s`'s pricing settings, around `spot`: on `chain`'s strikes, or without one
+/// (futures) on round strikes every ~1% of the price, expiring in 30 days. "Same expiry" is the same day in `zone`.
+#[allow(clippy::too_many_arguments)]
+pub fn preset_legs(p: &Preset, s0: &OptionStrategy, chain: Option<&OptionChain>, next: Option<&OptionChain>, spot: f64, default_iv: f64, width: i64, now: f64, zone: chrono_tz::Tz) -> Vec<OptionLeg> {
+    let mut s = s0.clone();
+    let strikes = match chain {
+        Some(c) => c.strikes(),
+        None => {
+            let step = nice_step(spot * 0.01);
+            let atm = (spot / step).round() * step;
+            (-20..=20).map(|i| atm + i as f64 * step).collect()
+        }
+    };
+    if strikes.is_empty() || spot.is_nan() || spot <= 0.0 {
+        return s.legs;
     }
     let atm_idx = (0..strikes.len()).reduce(|a, b| if (strikes[b] - spot).abs() < (strikes[a] - spot).abs() { b } else { a }).unwrap_or(0) as i64;
-    let first_expiry = chain.expiry;
+    let first_expiry = chain.map(|c| c.expiry).unwrap_or(now + 30.0 * 86400.0);
     for &(kind, q, off, later, target) in p.legs {
         let mut k = strikes[(atm_idx + off * width).clamp(0, strikes.len() as i64 - 1) as usize];
         // By delta when the chain has greeks (e.g. the 20-delta short strikes of a strangle), on the side the offset
         // points to, keeping the leg off the money.
-        if let (1, Some(target), Some(r)) = (width, target, kind.right()) {
-            let side = if r == OptionRight::Call { &chain.calls } else { &chain.puts };
+        if let (1, Some(target), Some(r), Some(c)) = (width, target, kind.right(), chain) {
+            let side = if r == OptionRight::Call { &c.calls } else { &c.puts };
             let best = side
                 .iter()
                 .filter(|c| if off > 0 { c.strike > spot } else { c.strike < spot })
@@ -327,8 +369,8 @@ pub fn build_preset(p: &Preset, chain: &OptionChain, next: Option<&OptionChain>,
             }
         }
         if kind == LegKind::Underlying {
-            let mult = q * (s.multiplier.max(1.0) as i64) / 100;
-            add_theoretical_leg(&mut s, Some(chain), kind, mult, spot, first_expiry, None, spot, default_iv, now);
+            let mult = q * (crate::ta::max2(s.multiplier, 1.0) as i64) / 100;
+            add_theoretical_leg_in(&mut s, chain, kind, mult, spot, first_expiry, None, spot, default_iv, now, zone);
             continue;
         }
         let r = kind.right().unwrap();
@@ -337,11 +379,68 @@ pub fn build_preset(p: &Preset, chain: &OptionChain, next: Option<&OptionChain>,
                 let px = (if q > 0 { c.ask } else { c.bid }).filter(|v| *v > 0.0).or_else(|| c.mid()).unwrap_or(0.0);
                 s.legs.push(OptionLeg { kind, quantity: q, strike: k, expiry: nc.expiry, price: px, iv: c.iv.unwrap_or(default_iv) });
             }
-            (true, None) => add_theoretical_leg(&mut s, Some(chain), kind, q, k, first_expiry + 28.0 * 86400.0, None, spot, default_iv, now),
-            _ => add_theoretical_leg(&mut s, Some(chain), kind, q, k, first_expiry, None, spot, default_iv, now),
+            (true, None) => {
+                add_theoretical_leg_in(&mut s, chain, kind, q, k, first_expiry + 28.0 * 86400.0, None, spot, default_iv, now, zone);
+            }
+            _ => {
+                add_theoretical_leg_in(&mut s, chain, kind, q, k, first_expiry, None, spot, default_iv, now, zone);
+            }
         }
     }
-    s
+    s.legs
+}
+
+/// Annualized volatility of the last 30 daily closes (positive ones), over 1% (Store.realizedVol: the volatility
+/// futures legs start from).
+pub fn realized_vol(closes: &[f64]) -> Option<f64> {
+    let c: Vec<f64> = closes[closes.len().saturating_sub(31)..].iter().copied().filter(|x| *x > 0.0).collect();
+    if c.len() <= 10 {
+        return None;
+    }
+    let r: Vec<f64> = c.windows(2).map(|w| (w[1] / w[0]).ln()).collect();
+    let m = r.iter().fold(0.0, |a, x| a + x) / r.len() as f64;
+    let v = (r.iter().map(|x| (x - m) * (x - m)).fold(0.0, |a, x| a + x) / (r.len() - 1) as f64).sqrt() * 252f64.sqrt();
+    (v > 0.01).then_some(v)
+}
+
+/// Round strikes around `k` for a leg without a chain (futures): 41 steps of ~1% of the price, the positive ones.
+pub fn round_strikes(k: f64, spot: f64) -> Vec<f64> {
+    let step = nice_step(crate::ta::max2(spot, k) * 0.01);
+    let mid = (k / step).round() * step;
+    (-20..=20).map(|i| mid + i as f64 * step).filter(|v| *v > 0.0).collect()
+}
+
+/// Leg `l` moved to strike `k`: the chain's fill and IV when it lists that contract on the leg's day (in `zone`), else
+/// the model's price at the leg's IV.
+pub fn set_strike(l: &OptionLeg, k: f64, s: &OptionStrategy, chain: Option<&OptionChain>, spot: f64, now: f64, zone: chrono_tz::Tz) -> OptionLeg {
+    let mut l = l.clone();
+    l.strike = k;
+    let listed = match (chain, l.kind.right()) {
+        (Some(c), Some(r)) if oc::same_day_in(c.expiry, l.expiry, zone) => c.contract(r, k),
+        _ => None,
+    };
+    if let Some(q) = listed {
+        l.price = (if l.quantity > 0 { q.ask } else { q.bid }).filter(|v| *v > 0.0).or_else(|| q.mid()).unwrap_or(l.price);
+        l.iv = q.iv.unwrap_or(l.iv);
+    } else if let Some(r) = l.kind.right() {
+        l.price = options::price(r, spot, k, options::years(l.expiry, now), s.rate, q_of(s), l.iv);
+    }
+    l
+}
+
+/// A leg's quantity after its − / + buttons: steps of 100 shares or 1 contract, skipping 0.
+pub fn bumped(quantity: i64, kind: LegKind, d: i64) -> i64 {
+    let step = if kind == LegKind::Underlying { 100 } else { 1 };
+    let q = quantity + d * step;
+    if q == 0 { d * step } else { q }
+}
+
+/// Where "Add leg" puts an at-the-money leg: strike (the spot for shares; the chain's ATM strike, else the price
+/// rounded to ~1% steps) and expiry (the chain's, the strategy's first, else in 30 days).
+pub fn atm_target(kind: LegKind, chain: Option<&OptionChain>, s: &OptionStrategy, spot: f64, now: f64) -> (f64, f64) {
+    let k = chain.and_then(|c| c.atm_strike()).unwrap_or_else(|| nice_step(spot * 0.01) * (spot / nice_step(spot * 0.01)).round());
+    let e = chain.map(|c| c.expiry).or_else(|| s.first_expiry()).unwrap_or(now + 30.0 * 86400.0);
+    (if kind == LegKind::Underlying { spot } else { k }, e)
 }
 
 /// Legs as the shells send them: `[{"kind":"C"|"P"|"U","quantity"(or "qty"),"strike","expiry"?,"price"?,"iv"?}]`.

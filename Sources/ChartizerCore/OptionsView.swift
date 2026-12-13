@@ -396,9 +396,8 @@ struct StrategyBuilderView: View {
 
     private func addATM(_ kind: LegKind, _ q: Int) {
         let o = store.options
-        let k = o.chain?.atmStrike ?? Store.niceStep(o.spot * 0.01) * (o.spot / Store.niceStep(o.spot * 0.01)).rounded()
-        store.addTheoreticalLeg(kind, quantity: q, strike: kind == .underlying ? o.spot : k,
-                                expiry: o.chain?.expiry ?? o.strategy.firstExpiry ?? Date().addingTimeInterval(30 * 86400))
+        let t = StrategyBuild.atmTarget(kind, chain: o.chain, o.strategy, spot: o.spot, now: Date())
+        store.addTheoreticalLeg(kind, quantity: q, strike: t.strike, expiry: t.expiry)
     }
 
     /// Column widths of the legs table; narrower on a phone so a row fits 375–440 pt.
@@ -466,36 +465,18 @@ struct StrategyBuilderView: View {
         .borderlessMenu().fixedSize()
     }
 
-    static func roundStrikes(around k: Double, spot: Double) -> [Double] {
-        let step: Double = Store.niceStep(max(spot, k) * 0.01)
-        let mid: Double = (k / step).rounded() * step
-        var out: [Double] = []
-        for i in -20...20 { let v = mid + Double(i) * step; if v > 0 { out.append(v) } }
-        return out
-    }
+    static func roundStrikes(around k: Double, spot: Double) -> [Double] { StrategyBuild.roundStrikes(around: k, spot: spot) }
 
     private func setStrike(_ i: Int, _ k: Double) {
         let o = store.options
         guard o.strategy.legs.indices.contains(i) else { return }
-        var l = o.strategy.legs[i]
-        l.strike = k
-        if let c = o.chain, Calendar.current.isDate(c.expiry, inSameDayAs: l.expiry), let r = l.kind.right, let q = c.contract(r, k) {
-            l.price = (l.quantity > 0 ? q.ask : q.bid).flatMap { $0 > 0 ? $0 : nil } ?? q.mid ?? l.price
-            l.iv = q.iv ?? l.iv
-        } else if let r = l.kind.right {
-            let s = o.strategy
-            l.price = OptionMath.price(r, s: o.spot, k: k, t: OptionMath.years(l.expiry), r: s.rate, q: s.model == .black76 ? s.rate : s.yield, vol: l.iv)
-        }
-        o.strategy.legs[i] = l
+        o.strategy.legs[i] = StrategyBuild.settingStrike(o.strategy.legs[i], k, o.strategy, chain: o.chain, spot: o.spot, now: Date())
     }
 
     private func bump(_ i: Int, _ d: Int) {
         let o = store.options
         guard o.strategy.legs.indices.contains(i) else { return }
-        let step = o.strategy.legs[i].kind == .underlying ? 100 : 1
-        var q = o.strategy.legs[i].quantity + d * step
-        if q == 0 { q = d * step }
-        o.strategy.legs[i].quantity = q
+        o.strategy.legs[i].quantity = StrategyBuild.bumped(o.strategy.legs[i].quantity, o.strategy.legs[i].kind, by: d)
     }
 
     private func controls(_ o: OptionsState, _ a: StrategyAnalysis) -> some View {

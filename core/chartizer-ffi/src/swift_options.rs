@@ -1,13 +1,17 @@
 //! Option chains for the Swift apps (Options.swift): Swift fetches Yahoo's v7 answer and Deribit's book summary;
 //! reading them into chains, pricing a chain, the venue of a chart symbol and the expiry-day helpers are the core's
 //! (chartizer_core::option_chain). Bodies come as base64 of the bytes fetched, numbers go back as bit patterns.
+//! The strategy builder's logic too (options_view: legs from the chain or the model, presets, strike lists): chains
+//! come back as `swiftChain` arrays, legs as `strategyJSON`'s.
 
-use crate::swift_call::{hex, num, zone, R};
+use crate::swift_call::{dec, hex, int, num, st, strategy_from, zone, R};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use chartizer_core::futures::Now;
 use chartizer_core::option_chain::{self as oc, OptionChain, OptionContract, OptionVenue};
-use chartizer_core::options::{OptionModel, OptionRight};
+use chartizer_core::options::{Greeks, LegKind, OptionLeg, OptionModel, OptionRight};
+use chartizer_core::options_view::{self as ov, LegEdit};
+use chartizer_core::presets;
 use chartizer_core::swift_json;
 use serde_json::{json, Value};
 
@@ -18,6 +22,15 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
         "optPrice" => price(v),
         "optVenue" => venue(v),
         "optDay" => day(v),
+        "optPresets" => Ok(presets_table()),
+        "optNamed" => Ok(json!({ "r": presets::named(st(&v["s"])).map(|p| p.name) })),
+        "optLater" => later(v),
+        "optAddLeg" => add_leg(v),
+        "optTheoLeg" => theo_leg(v),
+        "optPresetLegs" => preset_legs(v),
+        "optSetStrike" => set_strike(v),
+        "optAtm" => atm(v),
+        "optNum" => numbers(v),
         _ => return None,
     })
 }
@@ -149,4 +162,160 @@ fn day(v: &Value) -> R {
         other => return Err(format!("optDay op {other}")),
     };
     Ok(json!({ "r": hex(r) }))
+}
+
+// MARK: - Strategy builder
+
+/// A priced chain as Swift sends it: `{symbol, underlying, expiries, expiry, calls, puts, rate, yield, model,
+/// multiplier}`, contracts as `[right, strike, expiry, bid, ask, last, sourceIV, iv, greeks (5) | null, theo]`.
+fn swift_chain(v: &Value) -> Result<Option<OptionChain>, String> {
+    if v.is_null() {
+        return Ok(None);
+    }
+    let contracts = |key: &str| -> Result<Vec<OptionContract>, String> {
+        v[key]
+            .as_array()
+            .ok_or("contracts")?
+            .iter()
+            .map(|c| {
+                let greeks = match c[8].as_array() {
+                    Some(g) if g.len() == 5 => Some(Greeks { delta: num(&g[0])?, gamma: num(&g[1])?, theta: num(&g[2])?, vega: num(&g[3])?, rho: num(&g[4])? }),
+                    _ => None,
+                };
+                Ok(OptionContract {
+                    id: String::new(),
+                    right: if st(&c[0]) == "C" { OptionRight::Call } else { OptionRight::Put },
+                    strike: num(&c[1])?,
+                    expiry: num(&c[2])?,
+                    bid: opt_num(&c[3])?,
+                    ask: opt_num(&c[4])?,
+                    last: opt_num(&c[5])?,
+                    change: None,
+                    volume: None,
+                    open_interest: None,
+                    source_iv: opt_num(&c[6])?,
+                    iv: opt_num(&c[7])?,
+                    greeks,
+                    theo: opt_num(&c[9])?,
+                })
+            })
+            .collect()
+    };
+    Ok(Some(OptionChain {
+        symbol: st(&v["symbol"]).to_string(),
+        underlying: num(&v["underlying"])?,
+        expiries: v["expiries"].as_array().ok_or("expiries")?.iter().map(num).collect::<Result<_, _>>()?,
+        expiry: num(&v["expiry"])?,
+        calls: contracts("calls")?,
+        puts: contracts("puts")?,
+        source: String::new(),
+        as_of: 0.0,
+        rate: num(&v["rate"])?,
+        yield_: num(&v["yield"])?,
+        model: if st(&v["model"]) == "black76" { OptionModel::Black76 } else { OptionModel::Bsm },
+        multiplier: num(&v["multiplier"])?,
+        currency: String::new(),
+    }))
+}
+
+fn leg_json(l: &OptionLeg) -> Value {
+    json!({ "kind": l.kind.code(), "q": l.quantity, "k": hex(l.strike), "e": hex(l.expiry), "p": hex(l.price), "iv": hex(l.iv) })
+}
+
+fn legs_json(legs: &[OptionLeg]) -> Value {
+    Value::Array(legs.iter().map(leg_json).collect())
+}
+
+fn edit_json(e: LegEdit) -> Value {
+    match e {
+        LegEdit::Appended => json!(["appended"]),
+        LegEdit::Merged(i) => json!(["merged", i]),
+        LegEdit::Removed(i) => json!(["removed", i]),
+    }
+}
+
+fn kind_of(v: &Value) -> Result<LegKind, String> {
+    LegKind::from_code(st(v)).ok_or_else(|| format!("leg kind {v}"))
+}
+
+fn preset_of(v: &Value) -> Result<&'static presets::Preset, String> {
+    presets::PRESETS.iter().find(|p| p.name == st(v)).ok_or_else(|| format!("preset {v}"))
+}
+
+/// Every preset in Swift's order: `{name, group, view, blurb, legs: [[kind, quantity, offset, later, delta|null]]}`.
+fn presets_table() -> Value {
+    let list: Vec<Value> = presets::PRESETS
+        .iter()
+        .map(|p| {
+            let legs: Vec<Value> = p.legs.iter().map(|l| json!([l.0.code(), l.1, l.2, l.3, l.4.map(hex)])).collect();
+            json!({ "name": p.name, "group": p.group, "view": format!("{:?}", p.view), "blurb": p.blurb, "legs": legs })
+        })
+        .collect();
+    json!({ "presets": list, "groups": presets::GROUPS })
+}
+
+/// `{name, chain}` → `{r: expiry | null}`.
+fn later(v: &Value) -> R {
+    let c = swift_chain(&v["chain"])?.ok_or("chain")?;
+    Ok(json!({ "r": ov::later_expiry(preset_of(&v["name"])?, &c).map(hex) }))
+}
+
+/// `{strategy, contract (a chain contract array), q, iv}` → `{legs, edit}`.
+fn add_leg(v: &Value) -> R {
+    let mut s = strategy_from(&v["strategy"])?;
+    let one = json!({ "symbol": "", "underlying": hex(0.0), "expiries": [], "expiry": hex(0.0), "calls": [v["contract"].clone()], "puts": [],
+                      "rate": hex(0.0), "yield": hex(0.0), "model": "bsm", "multiplier": hex(1.0) });
+    let c = swift_chain(&one)?.ok_or("contract")?.calls.remove(0);
+    let e = ov::add_option_leg_edit(&mut s, &c, int(&v["q"])?, num(&v["iv"])?);
+    Ok(json!({ "legs": legs_json(&s.legs), "edit": edit_json(e) }))
+}
+
+/// `{strategy, chain?, kind, q, k, e, iv?, spot, div, t, zone}` → `{legs, edit}`.
+fn theo_leg(v: &Value) -> R {
+    let mut s = strategy_from(&v["strategy"])?;
+    let c = swift_chain(&v["chain"])?;
+    let e = ov::add_theoretical_leg_in(
+        &mut s, c.as_ref(), kind_of(&v["kind"])?, int(&v["q"])?, num(&v["k"])?, num(&v["e"])?, opt_num(&v["iv"])?, num(&v["spot"])?,
+        num(&v["div"])?, num(&v["t"])?, zone(&v["zone"])?,
+    );
+    Ok(json!({ "legs": legs_json(&s.legs), "edit": edit_json(e) }))
+}
+
+/// `{name, strategy, chain?, next?, spot, div, width, t, zone}` → `{legs}` (all new).
+fn preset_legs(v: &Value) -> R {
+    let s = strategy_from(&v["strategy"])?;
+    let (c, n) = (swift_chain(&v["chain"])?, swift_chain(&v["next"])?);
+    let legs = ov::preset_legs(
+        preset_of(&v["name"])?, &s, c.as_ref(), n.as_ref(), num(&v["spot"])?, num(&v["div"])?, int(&v["width"])?, num(&v["t"])?,
+        zone(&v["zone"])?,
+    );
+    Ok(json!({ "legs": legs_json(&legs) }))
+}
+
+/// `{strategy (with the one leg), k, chain?, spot, t, zone}` → `{leg}`.
+fn set_strike(v: &Value) -> R {
+    let s = strategy_from(&v["strategy"])?;
+    let l = s.legs.first().ok_or("leg")?;
+    let c = swift_chain(&v["chain"])?;
+    let out = ov::set_strike(l, num(&v["k"])?, &s, c.as_ref(), num(&v["spot"])?, num(&v["t"])?, zone(&v["zone"])?);
+    Ok(json!({ "leg": leg_json(&out) }))
+}
+
+/// `{kind, chain?, strategy, spot, t}` → `{k, e}`.
+fn atm(v: &Value) -> R {
+    let s = strategy_from(&v["strategy"])?;
+    let c = swift_chain(&v["chain"])?;
+    let (k, e) = ov::atm_target(kind_of(&v["kind"])?, c.as_ref(), &s, num(&v["spot"])?, num(&v["t"])?);
+    Ok(json!({ "k": hex(k), "e": hex(e) }))
+}
+
+/// `{op: "niceStep" (x) | "realizedVol" (closes) | "roundStrikes" (k, spot) | "bump" (q, kind, d)}` → `{r}`.
+fn numbers(v: &Value) -> R {
+    Ok(match st(&v["op"]) {
+        "niceStep" => json!({ "r": hex(ov::nice_step(num(&v["x"])?)) }),
+        "realizedVol" => json!({ "r": ov::realized_vol(&dec(&v["closes"])?).map(hex) }),
+        "roundStrikes" => json!({ "r": crate::swift_call::enc(&ov::round_strikes(num(&v["k"])?, num(&v["spot"])?)) }),
+        "bump" => json!({ "r": ov::bumped(int(&v["q"])?, kind_of(&v["kind"])?, int(&v["d"])?) }),
+        other => return Err(format!("optNum op {other}")),
+    })
 }
