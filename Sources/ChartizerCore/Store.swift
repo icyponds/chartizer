@@ -740,6 +740,12 @@ final class Store {
     // MARK: Watchlist UI state (saved in UserDefaults)
 
     /// Time zone of chart times (ChartTimeZone): exchange, utc, local or a zone id; saved in prefs "chart.timeZone".
+    /// Portfolios charted as "PF:NAME" (Portfolio.swift), saved in portfolios.json.
+    var portfolios: [Portfolio] = PortfoliosFile.load() {
+        willSet { if newValue != portfolios { noteUserChange() } }
+        didSet { if oldValue != portfolios { PortfoliosFile.save(portfolios); portfoliosChanged(from: oldValue) } }
+    }
+
     /// Empty bars past the last candle (0–50).
     var rightMargin: Int = (LocalPrefs.shared.object(forKey: "chart.rightMargin") as? Int) ?? Defaults.rightMargin {
         willSet { if newValue != rightMargin { noteUserChange() } }

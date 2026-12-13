@@ -400,6 +400,9 @@ struct ChartView: View {
         .onChange(of: bars.last?.close) { _, _ in recompute() }
         .onChange(of: averages) { _, _ in recompute() }
         .onChange(of: studies) { _, _ in recompute() }
+        .onReceive(NotificationCenter.default.publisher(for: NetVolumeService.ready)) { _ in
+            if studies.contains(where: { $0.kind == .netVolume }) { recompute() }
+        }
         // Outputs carry theme colors (volume profile value-area lines).
         .onChange(of: ThemeState.shared.id) { _, _ in recompute() }
         .onChange(of: events.count) { _, _ in recompute() }
@@ -727,7 +730,10 @@ struct ChartView: View {
         maLines = averages.map { $0.values(bars) }
         var so: [UUID: StudyOutput] = [:]
         let utc = SymbolMap.cryptoProduct(symbol) != nil || CapSeries.of(symbol) != nil
-        for s in studies { so[s.id] = s.styled(s.compute(bars, intraday: interval.isIntraday, utcSessions: utc)) }
+        for s in studies {
+            so[s.id] = s.styled(s.kind == .netVolume ? NetVolumeService.output(s, symbol: symbol, interval: interval, bars: bars)
+                                                     : s.compute(bars, intraday: interval.isIntraday, utcSessions: utc))
+        }
         studyOut = so
         recomputeProfiles()
         // Line each compare series up with the main bars (last value at or before each bar).
@@ -1176,6 +1182,7 @@ struct ChartView: View {
                     let v = i < l.values.count ? l.values[i] : .nan
                     Text(v.isNaN ? "–" : out.precision.map { String(format: "%.\($0)f", v) } ?? (st.kind.overlay ? fmt(v) : paneLabel(v))).foregroundColor(tc(l.colorHex))
                 }
+                if let note = out.note { Text(note).foregroundStyle(.secondary).help(out.noteDetail ?? "") }
             }
         }
         .popover(isPresented: Binding(get: { studySettings == st.id }, set: { if !$0 { studySettings = nil } }), arrowEdge: .bottom) {

@@ -16,6 +16,7 @@ enum StudyKind: String, Codable, CaseIterable, Identifiable {
     case roc = "Rate of Change", mom = "Momentum", ao = "Awesome Oscillator", trix = "TRIX", aroon = "Aroon"
     case hv = "Historical Volatility", bbPct = "Bollinger %B", bbWidth = "Bollinger BandWidth", relVol = "Relative Volume"
     case ultimate = "Ultimate Oscillator", chaikinOsc = "Chaikin Oscillator"
+    case netVolume = "Net Dollar Volume"
 
     var id: String { rawValue }
 
@@ -38,6 +39,7 @@ enum StudyKind: String, Codable, CaseIterable, Identifiable {
         case .adx: "ADX"; case .cci: "CCI"; case .willr: "%R"; case .mfi: "MFI"; case .obv: "OBV"; case .cmf: "CMF"
         case .roc: "ROC"; case .mom: "Mom"; case .ao: "AO"; case .trix: "TRIX"; case .aroon: "Aroon"; case .hv: "HV"
         case .bbPct: "%B"; case .bbWidth: "BBW"; case .relVol: "RVol"; case .ultimate: "UO"; case .chaikinOsc: "Chaikin Osc"
+        case .netVolume: "Net $ Vol"
         }
     }
 
@@ -47,7 +49,9 @@ enum StudyKind: String, Codable, CaseIterable, Identifiable {
         case .rsi: "relative strength index"; case .macd: "moving average convergence divergence"; case .atr: "average true range"
         case .adx: "average directional index dmi di"; case .cci: "commodity channel index"; case .willr: "williams percent r"
         case .obv: "on balance volume"; case .ao: "awesome oscillator bill williams"; case .hv: "historical volatility"
-        case .relVol: "relative volume rvol"; case .ichimoku: "ichimoku kinko hyo cloud"; case .hma: "hull"
+        case .relVol: "relative volume rvol"
+        case .netVolume: "net dollar volume portfolio long short gross crypto venues exchanges aggregate wash trading"
+        case .ichimoku: "ichimoku kinko hyo cloud"; case .hma: "hull"
         case .vpVisible: "volume profile vpvr visible range poc value area"
         case .vpFixed: "volume profile session daily weekly fixed period anchored poc value area market profile"
         default: ""
@@ -89,6 +93,7 @@ enum StudyKind: String, Codable, CaseIterable, Identifiable {
         case .relVol: [("Length", 20)]
         case .ultimate: [("Fast", 7), ("Middle", 14), ("Slow", 28)]
         case .chaikinOsc: [("Fast", 3), ("Slow", 10)]
+        case .netVolume: []
         }
     }
 
@@ -101,6 +106,7 @@ enum StudyKind: String, Codable, CaseIterable, Identifiable {
         case .cmf: Palette.green; case .roc: Palette.blue; case .mom: Palette.blue; case .ao: Palette.up; case .trix: Palette.down
         case .aroon: Palette.orange; case .hv: Palette.blue; case .relVol: Palette.blue; case .ultimate: Palette.down
         case .chaikinOsc: Palette.pink
+        case .netVolume: Palette.blue
         case .vpVisible, .vpFixed: Palette.gray
         default: Palette.orange
         }
@@ -126,6 +132,9 @@ struct Study: Codable, Identifiable, Hashable {
     /// VWAP: anchor, bands (nil on VWAPs saved before anchors: no bands, session / year anchor).
     var vw: VWAPOptions? = nil
     var vwapOptions: VWAPOptions { vw ?? VWAPOptions(bands: [false, false, false]) }
+    /// Net Dollar Volume: mode, venues, filter.
+    var nv: NetVolumeOptions? = nil
+    var netVolumeOptions: NetVolumeOptions { nv ?? NetVolumeOptions() }
     /// Source, moving-average type, offset, line styles, levels and precision the person changed (IndicatorStyle.swift).
     var style: StudyStyle? = nil
     func profilePeriod(chart: Interval) -> Interval { period.flatMap(Interval.init(rawValue:)) ?? VolumeProfile.defaultPeriod(for: chart) }
@@ -168,6 +177,9 @@ struct StudyOutput {
     var levelFill: Bool? = nil
     /// Decimals for values in the legend and on the axis (nil: by size).
     var precision: Int? = nil
+    /// A short remark after the legend values, with more in its tooltip (Net Dollar Volume: venues counted).
+    var note: String? = nil
+    var noteDetail: String? = nil
 }
 
 // MARK: - Math
@@ -293,6 +305,10 @@ extension Study {
         switch kind {
         case .vpVisible, .vpFixed:
             return StudyOutput()        // VolumeProfile.swift; ChartView builds and draws them
+        case .netVolume:
+            // The chart's own dollar volume; ChartView swaps in NetVolumeService's (portfolio legs, crypto venues).
+            let v = bars.map(NetVolumeService.dollars)
+            return StudyOutput(lines: [line("Net $", v, nil, .histogram)], levels: [0])
         case .bb, .bbPct, .bbWidth:
             let m = ma(c, n(0), .sma), sd = TA.stdev(c, n(0)), k = p(1)
             let up = TA.zip2(m, sd) { $0 + k * $1 }, lo = TA.zip2(m, sd) { $0 - k * $1 }

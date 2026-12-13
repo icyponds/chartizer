@@ -123,6 +123,8 @@ extension Study {
          "params": Dictionary(uniqueKeysWithValues: kind.params.enumerated().map { ($1.0, p($0)) }), "color": colorHex]
             .merging(kind == .vpFixed || kind == .vpVisible ? profileInfo : [:]) { a, _ in a }
             .merging(kind == .vwap ? vwapInfo : [:]) { a, _ in a }
+            .merging(kind == .netVolume ? ["mode": netVolumeOptions.mode.rawValue, "all_venues": netVolumeOptions.allVenues, "perps": netVolumeOptions.perps,
+                                           "filter_outliers": netVolumeOptions.dropOutliers, "exclude_venues": netVolumeOptions.excluded] : [:]) { a, _ in a }
             .merging(styleInfo) { a, _ in a }
     }
     /// Source, average type, offset, lines, levels and decimals, as the settings sheet shows them.
@@ -782,7 +784,7 @@ enum AppCommands {
         // Indicators
         c.append(AppCommand(name: "add_indicator", summary: "Add an indicator from the library (see list_indicator_types). Returns its id.",
                    params: [.req("name", .string, "e.g. 'RSI', 'Bollinger Bands', 'VWAP', 'MACD'"),
-                            .opt("params", .object, "Parameter values by name, e.g. {\"Length\": 7}"), .opt("color", .string, "Hex color")] + profileParams) { (s: Store, a: CommandArgs) async throws -> Any in
+                            .opt("params", .object, "Parameter values by name, e.g. {\"Length\": 7}"), .opt("color", .string, "Hex color")] + profileParams + PortfolioCommands.netVolumeParams) { (s: Store, a: CommandArgs) async throws -> Any in
             let n = try a.string("name")
             guard let k = studyKind(n) else { throw ControlError("No indicator called \(n)") }
             var st = s.newStudy(k)
@@ -792,6 +794,7 @@ enum AppCommands {
             if let c = a.optString("color") { st.colorHex = c }
             try st.applyProfileArgs(a)
             try st.applyVWAPArgs(a)
+            if k == .netVolume { st.nv = try PortfolioCommands.netVolumeOptions(a, base: st.netVolumeOptions) }
             s.studies.append(st)
             return st.info
         })
@@ -806,7 +809,7 @@ enum AppCommands {
                             .opt("lines", .object, "Per output line, by name: {color, width, dashed, visible}"),
                             .opt("levels", .array, "Guide levels, e.g. [20, 50, 80]", items: .number),
                             .opt("show_levels", .boolean, "Show the guide levels"), .opt("level_fill", .boolean, "Shade between the outer levels"),
-                            .opt("save_as_default", .boolean, "Save this indicator's settings as your default for new ones")] + profileParams) { (s: Store, a: CommandArgs) async throws -> Any in
+                            .opt("save_as_default", .boolean, "Save this indicator's settings as your default for new ones")] + profileParams + PortfolioCommands.netVolumeParams) { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try study(s, a)
             var st = s.studies[i]
             if let r = a.optString("reset") ?? (a.bool("reset") == true ? "mine" : nil) {
@@ -820,6 +823,7 @@ enum AppCommands {
             try st.applyProfileArgs(a)
             try st.applyVWAPArgs(a)
             try st.applyStyleArgs(a)
+            if st.kind == .netVolume { st.nv = try PortfolioCommands.netVolumeOptions(a, base: st.netVolumeOptions) }
             s.studies[i] = st
             if a.bool("save_as_default") == true { IndicatorDefaults.save(st) }
             if let v = a.bool("visible"), s.hiddenSeries.contains("st:\(st.id)") == v { s.toggleHidden("st:\(st.id)") }
@@ -1142,7 +1146,7 @@ enum AppCommands {
 
         // Panels and settings
         c.append(AppCommand(name: "open_panel", summary: "Open a panel for the chart's symbol: financials, curve (futures curve), search, settings; or 'none' to close.",
-                   params: [.req("panel", .string, "Panel", choices: ["financials", "curve", "options", "search", "settings", "none"]),
+                   params: [.req("panel", .string, "Panel", choices: ["financials", "curve", "options", "portfolio", "search", "settings", "none"]),
                             .opt("tab", .string, "Financials tab", choices: ["Overview", "Earnings", "Estimates", "Dividends", "Statements"])]) { (s: Store, a: CommandArgs) async throws -> Any in
             let p = try a.string("panel")
             if let t = a.optString("tab") { LocalPrefs.shared.set(t, forKey: "fin.tab") }
@@ -1200,6 +1204,7 @@ enum AppCommands {
             return "undone"
         })
         OptionsCommands.add(&c)
+        PortfolioCommands.add(&c)
         c.append(AppCommand(name: "set_magnet_mode", summary: "Magnet mode for drawing: points snap to the nearest high, low, open or close of the bar (on the Mac, holding ⌘ flips it while held).",
                             params: [.req("on", .boolean, "On or off")]) { (s: Store, a: CommandArgs) async throws -> Any in
             MagnetState.shared.mode = a.bool("on") ?? false

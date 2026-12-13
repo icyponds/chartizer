@@ -17,6 +17,7 @@ import SwiftUI
         ("watchlists.json", ["selectedListID"]),
         ("layouts.json", ["current"]),
         ("strategies.json", []),
+        ("portfolios.json", []),
         ("settings.json", ["symbol", "interval", "watchlistWidth", "compareSymbols", "provider", "zoom"]),
         ("prefs.json", ["watchlist.colWidths", "aiControl", "sync.enabled", "sync.bookmark", "options.columns", "options.columns.phone",
                         "fin.tab"]),
@@ -343,6 +344,7 @@ extension Store {
         }
         if names.contains("layouts.json") { loadLayouts() }
         if names.contains("strategies.json") { options.saved = StrategiesFile.load() }
+        if names.contains("portfolios.json") { let p = PortfoliosFile.load(); if p != portfolios { portfolios = p } }
         if names.contains("prefs.json") {
             LocalPrefs.shared.reload()
             let raw = LocalPrefs.shared.stringArray(forKey: "tf.favorites")

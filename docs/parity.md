@@ -64,7 +64,9 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 | Panels close with × at top left (and Esc / click outside on Mac, swipe on iOS) | ✓ | not yet | Same header on both |
 | Chart themes (8 families, each light and dark), whole-chart palette | ✓ | 2026-12-12 sim | Chart style sheet; Settings → Display for mixing |
 | Appearance: match system / always light / always dark, a light and a dark theme, live switch | ✓ | 2026-12-12 sim | Settings → Display, and the chart style sheet |
-| Visual order of price, volume, averages, overlays, compares, drawings | ✓ | 2026-12-12 sim | Long-press a legend line or the chart → Visual order |
+| Visual order of what's under the pointer, and Arrange all grouped like the legend | ✓ | 2026-12-12 sim | Long-press a line or legend line → Visual order: <it>, Arrange all |
+| Portfolios (PF:NAME, geometric index), editor with drift and P&L | ✓ | 2026-12-12 sim | Chart menu → Portfolios; briefcase on a portfolio chart; keyboard Done on the number pad |
+| Net Dollar Volume (portfolio net / gross / by holding, crypto venues, wash filter) | ✓ | 2026-12-12 sim | Same indicator and settings |
 | Select a line, volume, profile or pane by clicking it; Delete removes it | ✓ | 2026-12-12 sim | Tap it, then the Remove button (no Delete key); long-press a legend line → Remove |
 | Time zone of the time axis (exchange, UTC, local, any) | ✓ | 2026-12-12 sim | Tap the zone under the price axis, or Settings → Chart |
 | Exchange time plus your own zone on the axis and crosshair | ✓ | 2026-12-12 sim | Same (long-press crosshair shows both) |

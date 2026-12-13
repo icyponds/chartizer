@@ -53,6 +53,18 @@ extended-hours stock data, financials and futures curves, all from free data sou
   iPhone) → Visual order: <it> → Bring to front / Bring forward / Send backward / Send to back. Nothing under the
   pointer means the price. "Arrange all" lists everything on the price chart front to back, grouped like the legend
   (the moving averages as one row, each indicator its own row), each with the same moves. Saved with the chart and its layouts (`get_visual_order`, `set_visual_order`)
+- Portfolios as symbols: a starting composition (holdings with weights, long or short, a start date and value) charted
+  as `PF:NAME` anywhere a symbol goes (chart, watchlist, compare, grid panes). Buy-and-hold from the first open, so the
+  weights drift; optional monthly / quarterly / yearly rebalancing, dividends paid into cash, holdings in other
+  currencies converted at each bar's FX rate, and markets with different calendars forward-filled. A short's proceeds
+  are held as cash. `PFGEO:NAME` is the weighted geometric-mean index of the same holdings, to compare against. Candle
+  highs and lows are bounds (every holding at its extreme at once). The Portfolio button (briefcase) edits them and
+  shows how the weights drifted and each holding's P&L
+- Net Dollar Volume indicator: volume × typical price, so assets add up; for a portfolio, long minus short (or gross,
+  or one line per holding). Crypto can be summed across every venue Chartizer reads (Coinbase, Kraken, Binance, OKX,
+  Hyperliquid; perpetuals optional), with a wash-trading filter that drops a venue's bar when its volume per unit of
+  price range is far above the other venues' (3 robust standard deviations); venues can be left out, and the legend
+  says which were counted or filtered
 - The price chart is a pane like the indicator panes: move any pane up or down (legend arrows or right-click), RSI
   can sit above the chart; drag a divider to resize
 - Drawing tools with magnet mode (the magnet in the tool capsule, or hold ⌘: points snap to the high, low, open or
@@ -220,6 +232,10 @@ The agent gets one tool for each feature:
 - **Data sources:** `list_data_sources` (brokers, their order and status, and which source served a symbol's quotes,
   history and options), `set_data_sources` (order, on / off), `disconnect_broker`. Connecting needs your keys and
   sign-in, in Settings only.
+- **Portfolios:** `list_portfolios`, `create_portfolio`, `update_portfolio`, `delete_portfolio`,
+  `get_portfolio_series` (value, drifted weights, P&L, rebalances, the geometric index, optionally net dollar volume);
+  `get_net_volume` for any symbol or portfolio (venues counted and filtered); `add_indicator` / `update_indicator` take
+  the Net Dollar Volume options (`mode`, `all_venues`, `perps`, `filter_outliers`, `exclude_venues`); `open_panel` with `portfolio`.
 - **Price axis:** `get_price_scale`, `set_price_scale` (auto-fit, or a stretch and shift of the fitted range; also per indicator pane).
 - **Zoom:** `get_zoom`, `set_zoom` (candle width in points per bar, saved per chart, the same on every timeframe).
 - **Scroll:** `pan_chart` (by a number of bars, past the first or last bar into empty space, or back to the latest).
@@ -233,7 +249,7 @@ The agent gets one tool for each feature:
 Every change shows a "Changed by AI agent" note in the window with an Undo button. The agent also has an `undo` tool. `undo_edit` and `redo_edit` step through the app's whole history (the person's changes and the agent's), like ⌘Z and ⇧⌘Z.
 The tool list comes from the app (`Sources/Chartizer/Control.swift`), so new features only need a command there.
 
-Every tool (112): `add_compare`, `add_drawing`, `add_indicator`, `add_option_leg`, `add_section`, `apply_preset`, `build_strategy`, `clear_pane_interval`, `close_tab`, `close_window`, `collapse_section`, `create_watchlist`, `delete_layout`, `delete_strategy`, `delete_watchlist`, `describe_symbol`, `disconnect_broker`, `export_settings`, `get_appearance`, `get_bars`, `get_estimates`, `get_events`, `get_financials`, `get_futures_curve`, `get_greeks`, `get_option_chain`, `get_option_expiries`, `get_payoff`, `get_perp_stats`, `get_price_scale`, `get_quotes`, `get_state`, `get_time_zone`, `get_visual_order`, `get_volume_profile`, `get_zoom`, `import_settings`, `list_chart_types`, `list_crypto_feeds`, `list_data_sources`, `list_drawings`, `list_indicator_types`, `list_layouts`, `list_panes`, `list_strategies`, `list_strategy_presets`, `list_tabs`, `list_themes`, `list_watchlists`, `list_windows`, `load_layout`, `load_strategy`, `move_indicator_pane`, `move_pane`, `move_watchlist`, `new_tab`, `new_window`, `open_panel`, `pan_chart`, `redo_edit`, `remove_compare`, `remove_drawing`, `remove_indicator`, `remove_option_leg`, `remove_section`, `rename_layout`, `rename_section`, `rename_watchlist`, `reset_to_defaults`, `save_layout`, `save_strategy`, `screenshot`, `search`, `select_chart`, `select_tab`, `select_watchlist`, `set_appearance`, `set_chart_style`, `set_chart_sync`, `set_chart_type`, `set_crypto_feed`, `set_data_sources`, `set_grid`, `set_magnet_mode`, `set_moving_averages`, `set_option_columns`, `set_option_strikes`, `set_pane_interval`, `set_pane_symbol`, `set_payoff_range`, `set_preferences`, `set_price_scale`, `set_shared_timeframe`, `set_symbol`, `set_sync_enabled`, `set_theme`, `set_time_zone`, `set_timeframe`, `set_toggles`, `set_visibility`, `set_visual_order`, `set_zoom`, `show_event_card`, `show_watchlist`, `sync_now`, `sync_status`, `undo`, `undo_edit`, `update_indicator`, `watchlist_add`, `watchlist_move_symbol`, `watchlist_remove`.
+Every tool (118): `add_compare`, `add_drawing`, `add_indicator`, `add_option_leg`, `add_section`, `apply_preset`, `build_strategy`, `clear_pane_interval`, `close_tab`, `close_window`, `collapse_section`, `create_portfolio`, `create_watchlist`, `delete_layout`, `delete_portfolio`, `delete_strategy`, `delete_watchlist`, `describe_symbol`, `disconnect_broker`, `export_settings`, `get_appearance`, `get_bars`, `get_estimates`, `get_events`, `get_financials`, `get_futures_curve`, `get_greeks`, `get_net_volume`, `get_option_chain`, `get_option_expiries`, `get_payoff`, `get_perp_stats`, `get_portfolio_series`, `get_price_scale`, `get_quotes`, `get_state`, `get_time_zone`, `get_visual_order`, `get_volume_profile`, `get_zoom`, `import_settings`, `list_chart_types`, `list_crypto_feeds`, `list_data_sources`, `list_drawings`, `list_indicator_types`, `list_layouts`, `list_panes`, `list_portfolios`, `list_strategies`, `list_strategy_presets`, `list_tabs`, `list_themes`, `list_watchlists`, `list_windows`, `load_layout`, `load_strategy`, `move_indicator_pane`, `move_pane`, `move_watchlist`, `new_tab`, `new_window`, `open_panel`, `pan_chart`, `redo_edit`, `remove_compare`, `remove_drawing`, `remove_indicator`, `remove_option_leg`, `remove_section`, `rename_layout`, `rename_section`, `rename_watchlist`, `reset_to_defaults`, `save_layout`, `save_strategy`, `screenshot`, `search`, `select_chart`, `select_tab`, `select_watchlist`, `set_appearance`, `set_chart_style`, `set_chart_sync`, `set_chart_type`, `set_crypto_feed`, `set_data_sources`, `set_grid`, `set_magnet_mode`, `set_moving_averages`, `set_option_columns`, `set_option_strikes`, `set_pane_interval`, `set_pane_symbol`, `set_payoff_range`, `set_preferences`, `set_price_scale`, `set_shared_timeframe`, `set_symbol`, `set_sync_enabled`, `set_theme`, `set_time_zone`, `set_timeframe`, `set_toggles`, `set_visibility`, `set_visual_order`, `set_zoom`, `show_event_card`, `show_watchlist`, `sync_now`, `sync_status`, `undo`, `undo_edit`, `update_indicator`, `update_portfolio`, `watchlist_add`, `watchlist_move_symbol`, `watchlist_remove`.
 
 ## Settings and development notes
 

@@ -73,6 +73,10 @@ enum Defaults {
     static let showLocalTime = true
     /// Empty bars left between the last candle and the price axis when a chart opens or goes back to the latest bar.
     static let rightMargin = 6
+    /// A new portfolio's starting value (base currency).
+    static let portfolioStartValue = 10_000.0
+    /// Net dollar volume: crypto venues left out by default (none: the outlier filter does the cleaning).
+    static let excludedVenues: [String] = []
     /// Watchlist share of the window width until the user drags the divider.
     static let watchlistFraction = 0.24
     static var favoriteIntervals: [Interval] { Interval.defaultFavorites }

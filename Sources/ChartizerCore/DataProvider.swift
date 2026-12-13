@@ -588,6 +588,14 @@ struct RoutedProvider: DataProvider {
     }
 
     func bars(symbol: String, interval: Interval) async throws -> [Bar] {
+        if Portfolio.isPortfolio(symbol) {
+            guard let p = PortfolioBook.shared.portfolio(symbol) else { throw DataError.badResponse("No portfolio called \(SymbolMap.display(symbol))") }
+            if let why = p.problems.first { throw DataError.badResponse(why) }
+            let r = try await PortfolioEngine.run(p, interval: interval, leaf: LeafRouter(router: self)) { s in
+                (try? await self.events(symbol: s)) ?? []
+            }
+            return symbol.uppercased().hasPrefix(Portfolio.geoPrefix) ? r.geometric : r.bars
+        }
         if let e = Expr.parse(symbol) {
             return try await ExpressionProvider(leaf: LeafRouter(router: self)).bars(e, interval: interval)
         }
@@ -612,16 +620,24 @@ struct RoutedProvider: DataProvider {
     }
 
     func quotes(symbols: [String]) async throws -> [String: Quote] {
-        let exprs = symbols.compactMap { s in Expr.parse(s).map { (s, $0) } }
-        var leaves = Set(symbols.filter { Expr.parse($0) == nil })
+        let pfs = symbols.filter(Portfolio.isPortfolio).compactMap { s in PortfolioBook.shared.portfolio(s).map { (s, $0) } }
+        let rest = symbols.filter { !Portfolio.isPortfolio($0) }
+        let exprs = rest.compactMap { s in Expr.parse(s).map { (s, $0) } }
+        var leaves = Set(rest.filter { Expr.parse($0) == nil })
         for (_, e) in exprs { leaves.formUnion(e.symbols) }
+        for (_, p) in pfs { leaves.formUnion(p.holdings.map(\.symbol)) }
         var out = try await leafQuotes(Array(leaves))
         for (s, e) in exprs { out[s] = ExpressionProvider(leaf: LeafRouter(router: self)).quote(e, quotes: out) }
+        for (s, p) in pfs where !s.uppercased().hasPrefix(Portfolio.geoPrefix) {
+            // The holdings' share counts come from the series; build it once if nothing has charted it yet.
+            if PortfolioBook.shared.result(p.id) == nil, p.problems.isEmpty { _ = try? await bars(symbol: s, interval: .d1) }
+            out[s] = PortfolioEngine.quote(p, quotes: out)
+        }
         return out
     }
 
     func events(symbol: String) async throws -> [ChartEvent] {
-        guard Expr.parse(symbol) == nil, source(symbol) == .yahoo else { return [] }
+        guard !Portfolio.isPortfolio(symbol), Expr.parse(symbol) == nil, source(symbol) == .yahoo else { return [] }
         async let div = (try? YahooProvider().events(symbol: symbol)) ?? []
         async let earn = SECEarnings.shared.events(symbol)
         return (await div + earn).sorted { $0.time < $1.time }

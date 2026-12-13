@@ -184,6 +184,7 @@ struct StudySettings: View {
                 }
                 if s.kind == .vpFixed || s.kind == .vpVisible { Section("Profile") { ProfileSettings(id: id) } }
                 if s.kind == .vwap { Section("Anchor and bands") { VWAPSettings(id: id) } }
+                if s.kind == .netVolume { Section("Volume") { NetVolumeSettings(id: id) } }
                 if s.kind != .vpFixed && s.kind != .vpVisible {
                     Section("Lines") { lines(i, s) }
                     Section { levels(i, s); decimals(i, s) }
@@ -244,6 +245,7 @@ struct StudySettings: View {
                     calculation(i, s)
                     if s.kind == .vpFixed || s.kind == .vpVisible { ProfileSettings(id: id) }
                     if s.kind == .vwap { VWAPSettings(id: id) }
+                    if s.kind == .netVolume { NetVolumeSettings(id: id) }
                     if s.kind != .vpFixed && s.kind != .vpVisible {
                         section("Style")
                         lines(i, s)
@@ -316,7 +318,7 @@ struct StudySettings: View {
                 }
             }
         }
-        if s.kind != .vpFixed && s.kind != .vpVisible && s.kind.params.isEmpty {
+        if s.kind != .vpFixed && s.kind != .vpVisible && s.kind != .netVolume && s.kind.params.isEmpty {
             Text("No inputs.").font(.callout).foregroundStyle(.secondary)
         }
     }
@@ -403,4 +405,40 @@ struct StudySettings: View {
 
 extension Array {
     subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
+}
+
+/// Net Dollar Volume: what's added up, crypto venues and the wash-trade filter, and which venues were counted.
+struct NetVolumeSettings: View {
+    @Environment(Store.self) private var store
+    let id: UUID
+    private var o: NetVolumeOptions { store.studies[id: id].netVolumeOptions }
+    private func set(_ f: (inout NetVolumeOptions) -> Void) {
+        var st = store.studies[id: id]; var v = st.netVolumeOptions; f(&v); st.nv = v; store.studies[id: id] = st
+    }
+
+    var body: some View {
+        SettingRow("Show") {
+            Picker("", selection: Binding(get: { o.mode }, set: { m in set { $0.mode = m } })) {
+                ForEach(NetVolumeOptions.Mode.allCases) { Text($0.title).tag($0) }
+            }.labelsHidden()
+        }
+        Toggle("Crypto: add up every venue", isOn: Binding(get: { o.allVenues }, set: { v in set { $0.allVenues = v } }))
+        if o.allVenues {
+            Toggle("Include perpetuals", isOn: Binding(get: { o.perps }, set: { v in set { $0.perps = v } }))
+            Toggle("Filter wash trading (outlier venues)", isOn: Binding(get: { o.dropOutliers }, set: { v in set { $0.dropOutliers = v } }))
+            Text("Venues").font(.caption).foregroundStyle(.secondary)
+            ForEach(CryptoVenue.allCases, id: \.self) { v in
+                Toggle(v.title, isOn: Binding(get: { !o.excluded.contains(v.rawValue) }, set: { on in
+                    set { $0.excluded.removeAll { $0 == v.rawValue }; if !on { $0.excluded.append(v.rawValue) } }
+                }))
+            }
+        }
+        if let sym = store.barsSymbol,
+           let s = NetVolumeService.shared.series(.init(symbol: sym, interval: store.interval, options: o)), !s.venues.isEmpty {
+            let detail = NetVolumeService.output(store.studies[id: id], symbol: sym, interval: store.interval, bars: []).noteDetail ?? ""
+            Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        Text("Dollar volume = volume × typical price. A venue's bar is filtered when its volume per unit of price range is far above the other venues' (3 robust standard deviations).")
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
 }

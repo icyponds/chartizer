@@ -260,7 +260,7 @@ struct ChartTab: View {
     @StateVar private var drawing = false
     @StateVar private var nameText = ""
 
-    enum MobileSheet: String, Identifiable { case financials, curve, options, indicators, style; var id: String { rawValue } }
+    enum MobileSheet: String, Identifiable { case financials, curve, options, indicators, style, portfolio; var id: String { rawValue } }
 
     var body: some View {
         @Bindable var store = store
@@ -312,6 +312,7 @@ struct ChartTab: View {
                             case .options: OptionsView(symbol: sym)
                             case .indicators: IndicatorPicker()
                             case .style: ScrollView { ChartStyleSettings() }
+                            case .portfolio: PortfolioView()
                             }
                         }
                     }
@@ -371,6 +372,9 @@ struct ChartTab: View {
             if SymbolMap.hasFinancials(sym) {
                 Button { sheet = .financials } label: { Image(systemName: "doc.text.magnifyingglass") }
             }
+            if Portfolio.isPortfolio(sym) {
+                Button { sheet = .portfolio } label: { Image(systemName: "briefcase") }.accessibilityLabel("Portfolio")
+            }
             Menu {
                 UndoRedoItems()
                 Button { sheet = .indicators } label: { Label("Indicators", systemImage: "function") }
@@ -382,6 +386,7 @@ struct ChartTab: View {
                     Menu { CryptoFeedItems(symbol: sym) } label: { Label("Data source", systemImage: "antenna.radiowaves.left.and.right") }
                 }
                 Button { store.searchForCompare = true; openSearch() } label: { Label("Compare with…", systemImage: "plus.forwardslash.minus") }
+                Button { sheet = .portfolio } label: { Label("Portfolios", systemImage: "briefcase") }
                 Divider()
                 Toggle("Invert", isOn: Binding(get: { store.inverted }, set: { store.inverted = $0 }))
                 if !store.compareSymbols.isEmpty {

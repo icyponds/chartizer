@@ -428,6 +428,7 @@ enum SymbolMap {
     /// Short name for display.
     static func display(_ raw: String) -> String {
         guard raw.contains(":") else { return raw }
+        if raw.uppercased().hasPrefix(Portfolio.geoPrefix) { return String(raw.dropFirst(Portfolio.geoPrefix.count)) + " (geometric)" }
         // Strip every exchange prefix, so "FRED:SOFR - FRED:IORB" shows as "SOFR - IORB".
         return raw.replacingOccurrences(of: #"[A-Za-z_]+:"#, with: "", options: .regularExpression)
     }

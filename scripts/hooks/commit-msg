@@ -5,7 +5,7 @@
 # checks must pass.
 root=$(git rev-parse --show-toplevel)
 staged=$(git diff --cached --name-only)
-mac=$(echo "$staged" | grep '^Sources/Chartizer/' | grep -v -e 'Control.swift$' -e 'OptionsCommands.swift$')
+mac=$(echo "$staged" | grep '^Sources/Chartizer/' | grep -v -e 'Control.swift$' -e 'Commands.swift$')
 if [ -n "$mac" ]; then
   if ! echo "$staged" | grep -q -e '^Sources/ChartizerMobile/' -e '^docs/parity.md$' && ! grep -qi '^Parity:' "$1"; then
     echo "iOS parity: this commit changes the Mac app ($(echo $mac | tr '\n' ' '))"

@@ -732,6 +732,7 @@ struct DetailView: View {
     @StateVar private var showFinancials = false
     @StateVar private var showCurve = false
     @StateVar private var showOptions = false
+    @StateVar private var showPortfolio = false
     @StateVar private var showTimeframes = false
     @StateVar private var barWidth: CGFloat = 1400
     @StateVar private var chartWidth: CGFloat = 1000
@@ -852,19 +853,21 @@ struct DetailView: View {
         .background(Color.clear.sheet(isPresented: $showCurve) {
             if let s = store.selectedSymbol { FuturesCurveView(symbol: s).dismissOnOutsideClick() }
         })
+        .background(Color.clear.sheet(isPresented: $showPortfolio) { PortfolioView().environment(store) })
         .onChange(of: store.panelRequest) { _, r in
             // Panels opened by an AI agent (open_panel).
             guard let r else { return }
             showFinancials = r.name == "financials" && (store.selectedSymbol.map(SymbolMap.hasFinancials) ?? false)
             showCurve = r.name == "curve" && store.selectedSymbol.flatMap(CurveSpec.of) != nil
             showOptions = r.name == "options" && store.selectedSymbol != nil
+            showPortfolio = r.name == "portfolio"
             if r.name == "none" { store.showSearch = false }
         }
         .onAppear {
             // Debug hooks (screenshots without clicking): CHARTIZER_FIN / _OPTIONS / _CURVE=SYMBOL open that panel.
             let env = ProcessInfo.processInfo.environment
             for (k, open) in [("CHARTIZER_FIN", { showFinancials = true }), ("CHARTIZER_OPTIONS", { showOptions = true }),
-                              ("CHARTIZER_CURVE", { showCurve = true })] as [(String, () -> Void)] {
+                              ("CHARTIZER_CURVE", { showCurve = true }), ("CHARTIZER_PORTFOLIO", { showPortfolio = true })] as [(String, () -> Void)] {
                 if let s = env[k] { store.selectedSymbol = s; DispatchQueue.main.asyncAfter(deadline: .now() + 1) { open() } }
             }
         }
@@ -931,6 +934,9 @@ struct DetailView: View {
                     .keyboardShortcut(live ? KeyboardShortcut("o", modifiers: [.command]) : nil)
                     .tip("Options chain and strategy builder (⌘O)")
                     .disabled(store.selectedSymbol.map { OptionVenue.of($0) == .none } ?? true)
+                Button { showPortfolio = true } label: { barLabel("Portfolio", "briefcase", level) }
+                    .buttonStyle(.borderless).fixedSize()
+                    .tip("Portfolios: chart a basket of holdings from a start date")
                 if store.selectedSymbol.flatMap(CurveSpec.of) != nil {
                     Button { showCurve = true } label: { barLabel("Curve", "chart.line.uptrend.xyaxis", level) }
                         .buttonStyle(.borderless).fixedSize()
