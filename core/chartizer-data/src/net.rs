@@ -209,6 +209,29 @@ pub fn swift_num(v: &Value) -> Option<f64> {
     }
 }
 
+/// Swift's `as? Bool` on a JSONSerialization value: booleans, and the numbers 0 and 1.
+pub fn swift_bool(v: &Value) -> Option<bool> {
+    match v {
+        Value::Bool(b) => Some(*b),
+        Value::Number(n) => match n.as_f64() {
+            Some(x) if x == 1.0 => Some(true),
+            Some(x) if x == 0.0 => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `as? [[Any]]`: an array whose every element is an array (else nothing).
+pub fn arrays(v: &Value) -> Option<Vec<&Vec<Value>>> {
+    v.as_array()?.iter().map(|x| x.as_array()).collect()
+}
+
+/// Swift's `split(separator:)`: the pieces between separators, empty ones left out.
+pub fn swift_split(s: &str, sep: char) -> Vec<&str> {
+    s.split(sep).filter(|x| !x.is_empty()).collect()
+}
+
 /// `as? [[String: Any]]`: an array whose every element is an object (else nothing).
 pub fn objects(v: &Value) -> Option<Vec<&serde_json::Map<String, Value>>> {
     v.as_array()?.iter().map(|x| x.as_object()).collect()

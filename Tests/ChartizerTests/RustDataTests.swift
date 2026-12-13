@@ -98,6 +98,30 @@ extension RustDataTests {
         XCTAssertTrue(sp.contains { $0.ratio == "4:1" })
     }
 
+    func testLiveCryptoExchangesThroughRust() async throws {
+        try XCTSkipUnless(live, "CHARTIZER_LIVE=1")
+        let dir = CryptoDirectory.shared
+        await dir.ensureLoaded()
+        XCTAssertTrue(dir.isLoaded)
+        XCTAssertEqual(dir.resolve("KRAKEN:BTCUSD")?.ws, "BTC/USD")
+        XCTAssertEqual(dir.resolve("BINANCE:BTCUSDT")?.ws, "btcusdt")
+        XCTAssertTrue(dir.feeds(for: "CRYPTO:BTCUSD").contains { $0.venue == .okx && $0.perp })
+        XCTAssertGreaterThan(dir.search("ETH").count, 3)
+        let m = MultiCryptoProvider()
+        let d = try await m.bars(symbol: "CRYPTO:BTCUSD", interval: .d1)
+        XCTAssertGreaterThan(d.count, 3000)      // Coinbase daily history since 2015
+        XCTAssertNotNil(CryptoSources.shared.info("CRYPTO:BTCUSD"))
+        for (s, iv) in [("KRAKEN:ETHUSD", Interval.h1), ("BINANCE:SOLUSDT", .m15), ("OKX:BTCUSDT.P", .h4), ("COINBASE:ETHUSD", .m5)] {
+            let b = try await m.bars(symbol: s, interval: iv)
+            XCTAssertGreaterThan(b.count, 100, s)
+        }
+        let q = try await m.quotes(symbols: ["CRYPTO:BTCUSD", "KRAKEN:ETHUSD", "BINANCE:SOLUSDT", "OKX:BTCUSDT.P"])
+        XCTAssertEqual(q.count, 4)
+        let p = try XCTUnwrap(dir.resolve("OKX:BTCUSDT.P"))
+        let st = await m.perpStats(p)
+        XCTAssertEqual(st?["funding_period"] as? String, "8h")
+    }
+
     func testWTIFixShortInput() async {
         let one = [Bar(time: Date(timeIntervalSince1970: 1587355200), open: 18, high: 18, low: -40, close: -37.63, volume: 1)]
         let out = await WTIRoll.fix(one)

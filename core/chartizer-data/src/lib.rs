@@ -69,10 +69,6 @@ fn now() -> Now {
     Now::new(t, chrono_tz::America::New_York)
 }
 
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).user_agent("Mozilla/5.0").build()
-}
-
 /// A GET read as JSON, through `net::send` (the app's URLSession on the Mac and iPhone). A non-200 answer is Yahoo's
 /// own error text when it gives one, else "HTTP <code> from <host>".
 fn get_json(url: &str) -> Result<Value, DataError> {
@@ -462,12 +458,14 @@ pub mod coinbase {
 
     const BASE: &str = "https://api.exchange.coinbase.com";
 
+    /// A GET read as JSONSerialization reads it (on Apple through URLSession), tried three times.
     fn get(url: &str) -> Result<Value, DataError> {
+        let headers = [("User-Agent", "Chartizer/0.1"), ("Accept", "application/json")];
         for attempt in 0..3 {
-            match agent().get(url).set("Accept", "application/json").call() {
-                Ok(r) => return r.into_json::<Value>().map_err(|e| DataError::BadResponse(e.to_string())),
+            match net::get(url, &headers, 30).and_then(|b| net::json(&b).ok_or_else(|| DataError::BadResponse("Unexpected response".into()))) {
+                Ok(v) => return Ok(v),
                 Err(_) if attempt < 2 => std::thread::sleep(Duration::from_millis(400 * (attempt + 1))),
-                Err(e) => return Err(DataError::Network(e.to_string())),
+                Err(e) => return Err(e),
             }
         }
         unreachable!()
@@ -498,7 +496,7 @@ pub mod coinbase {
         let mut out: Vec<Bar> = rows
             .iter()
             .filter_map(|r| {
-                let a: Vec<f64> = r.as_array()?.iter().filter_map(num).collect();
+                let a: Vec<f64> = r.as_array()?.iter().filter_map(net::swift_num).collect();
                 (a.len() >= 6).then(|| Bar { time: a[0], open: a[3], high: a[2], low: a[1], close: a[4], volume: a[5] })
             })
             .collect();

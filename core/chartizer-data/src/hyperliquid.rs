@@ -25,18 +25,7 @@ fn swift_int(v: &Value) -> Option<i64> {
     }
 }
 
-/// Swift's `as? Bool` on a JSONSerialization value: booleans, and the numbers 0 and 1.
-fn swift_bool(v: &Value) -> Option<bool> {
-    match v {
-        Value::Bool(b) => Some(*b),
-        Value::Number(n) => match n.as_f64() {
-            Some(x) if x == 1.0 => Some(true),
-            Some(x) if x == 0.0 => Some(false),
-            _ => None,
-        },
-        _ => None,
-    }
-}
+use crate::net::swift_bool;
 
 /// The market list: spot pairs from `spotMeta` ("@107" is HYPE/USDC; wrapped coins such as UBTC count as BTC; where a
 /// wrapped and a native token make the same pair the first, oldest, wins), perpetuals from `meta` (USDC-margined,

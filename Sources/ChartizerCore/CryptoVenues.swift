@@ -29,68 +29,62 @@ struct CryptoPair: Hashable, Sendable {
     var symbol: String { "\(venue.rawValue):\(base)\(quote)\(perp ? ".P" : "")" }
 }
 
-/// Daily-cached list of what each venue lists. Read synchronously (Store, symbol routing), refreshed in the background.
+/// What each venue lists, downloaded once a day by chartizer-data (crypto.rs, cached in Platform.cacheDir) and read
+/// synchronously here (Store, symbol routing) from the lists in memory; refreshed in the background. The routing rule,
+/// the Feed menu's markets and search hits are the core's (chartizer_core::crypto::Directory, core/chartizer-ffi/src/
+/// swift_crypto.rs); the feed picked per symbol stays in prefs.json here.
 final class CryptoDirectory: @unchecked Sendable {
     static let shared = CryptoDirectory()
     static let changed = Notification.Name("CryptoDirectoryChanged")
 
-    /// venue → "BASE/QUOTE" → (rest id, ws id)
-    private struct Snapshot: Codable { var fetched: Date; var markets: [String: [String: [String]]] }
-    private var snap: Snapshot?
     private let lock = NSLock()
+    /// Answers already given ("o|raw" / "d|raw" → market), dropped when the lists or a feed choice change.
+    private var memo: [String: CryptoPair?] = [:]
     private var refreshTask: Task<Void, Never>?
 
-    private var cacheURL: URL {
-        Platform.cacheDir.appendingPathComponent("crypto-markets.json")
-    }
+    private init() { _ = RustData.ready; startRefresh(wait: true) }
 
-    private init() {
-        if let d = try? Data(contentsOf: cacheURL), let s = try? JSONDecoder().decode(Snapshot.self, from: d) { snap = s }
-        // A list from before Hyperliquid and perpetuals were added is refreshed at once.
-        if snap == nil || Date().timeIntervalSince(snap!.fetched) > 86400 || snap?.markets[CryptoVenue.hyperliquid.rawValue] == nil
-            || snap?.markets[CryptoVenue.hyperliquid.rawValue]?["XYZ100/USD.P"] == nil { startRefresh() }
-    }
-
-    var isLoaded: Bool { lock.withLock { snap != nil } }
+    var isLoaded: Bool { (RustCore.call("cryptoLoaded", [:])?["loaded"] as? Bool) ?? false }
 
     /// Waits for a market-list download in progress, if any (a symbol missing from an older cached list may be new).
-    func awaitRefresh() async { await lock.withLock { refreshTask }?.value }
+    func awaitRefresh() async {
+        await lock.withLock { refreshTask }?.value
+        _ = try? await RustData.call("cryptoEnsure", ["wait": true])
+    }
 
     /// Waits for the first download when there is no cached list yet.
     func ensureLoaded() async {
         if isLoaded { return }
         await lock.withLock { refreshTask }?.value
+        if !isLoaded, let r = try? await RustData.call("cryptoEnsure", [:]), r["changed"] as? Bool == true { listsChanged() }
     }
 
-    private func startRefresh() {
+    private func startRefresh(wait: Bool) {
         lock.withLock {
             guard refreshTask == nil else { return }
             refreshTask = Task.detached(priority: .utility) { [weak self] in
+                let r = try? await RustData.call("cryptoEnsure", ["wait": wait])
                 guard let self else { return }
-                async let cb = Self.fetchCoinbase(), kr = Self.fetchKraken(), bn = Self.fetchBinance(), ok = Self.fetchOKX()
-                async let hl = Self.fetchHyperliquid()
-                let (a, b, c, d, e) = await (cb, kr, bn, ok, hl)
-                var m: [String: [String: [String]]] = [:]
-                let old = self.lock.withLock { self.snap?.markets } ?? [:]
-                // Keep yesterday's list for a venue whose download failed.
-                m[CryptoVenue.coinbase.rawValue] = a.isEmpty ? old[CryptoVenue.coinbase.rawValue] : a
-                m[CryptoVenue.kraken.rawValue] = b.isEmpty ? old[CryptoVenue.kraken.rawValue] : b
-                m[CryptoVenue.binance.rawValue] = c.isEmpty ? old[CryptoVenue.binance.rawValue] : c
-                m[CryptoVenue.okx.rawValue] = d.isEmpty ? old[CryptoVenue.okx.rawValue] : d
-                m[CryptoVenue.hyperliquid.rawValue] = e.isEmpty ? old[CryptoVenue.hyperliquid.rawValue] : e
-                if m.values.allSatisfy({ $0.isEmpty }) { self.lock.withLock { self.refreshTask = nil }; return }
-                let s = Snapshot(fetched: Date(), markets: m)
-                self.lock.withLock { self.snap = s; self.refreshTask = nil }
-                try? FileManager.default.createDirectory(at: self.cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                if let d = try? JSONEncoder().encode(s) { try? d.write(to: self.cacheURL, options: .atomic) }
-                await MainActor.run { NotificationCenter.default.post(name: Self.changed, object: nil) }
+                self.lock.withLock { self.refreshTask = nil }
+                if r?["changed"] as? Bool == true { self.listsChanged() }
             }
         }
     }
 
-    private func market(_ v: CryptoVenue, _ base: String, _ quote: String, perp: Bool = false) -> CryptoPair? {
-        guard let ids = lock.withLock({ snap?.markets[v.rawValue]?["\(base)/\(quote)\(perp ? ".P" : "")"] }), ids.count == 2 else { return nil }
-        return CryptoPair(venue: v, base: base, quote: quote, rest: ids[0], ws: ids[1], perp: perp)
+    private func listsChanged() {
+        lock.withLock { memo = [:] }
+        Task { @MainActor in NotificationCenter.default.post(name: Self.changed, object: nil) }
+    }
+
+    private static func pair(_ v: Any?) -> CryptoPair? {
+        guard let o = v as? [String: Any], let venue = (o["venue"] as? String).flatMap(CryptoVenue.init(rawValue:)),
+              let base = o["base"] as? String, let quote = o["quote"] as? String,
+              let rest = o["rest"] as? String, let ws = o["ws"] as? String else { return nil }
+        return CryptoPair(venue: venue, base: base, quote: quote, rest: rest, ws: ws, perp: (o["perp"] as? Bool) ?? false)
+    }
+
+    private static func pairs(_ fn: String, _ args: [String: Any]) -> [CryptoPair] {
+        ((RustCore.call(fn, args)?["pairs"] as? [Any]) ?? []).compactMap(pair)
     }
 
     // MARK: Feed choice per symbol (prefs.json "crypto.feeds", synced)
@@ -102,32 +96,12 @@ final class CryptoDirectory: @unchecked Sendable {
         var m = LocalPrefs.shared.stringMap("crypto.feeds")
         m[raw.uppercased()] = feed?.uppercased()
         LocalPrefs.shared.set(m.isEmpty ? nil : m, forKey: "crypto.feeds")
+        lock.withLock { memo = [:] }
     }
 
     /// Every market for this coin on each exchange, read from the exchanges' own market lists: spot in every quote
     /// currency (USD, USDC, USDT, EUR, BTC…) and perpetuals. Per exchange: dollar quotes first, then the rest.
-    func feeds(for raw: String) -> [CryptoPair] {
-        guard let (_, base, _) = SymbolMap.cryptoParts(raw), isLoaded else { return [] }
-        let all = lock.withLock { snap?.markets } ?? [:]
-        let rank = ["USD": 0, "USDC": 1, "USDT": 2, "USDH": 3, "USDE": 4, "EUR": 5, "BTC": 6, "ETH": 7]
-        var out: [CryptoPair] = []
-        for v in CryptoVenue.allCases {
-            var spot: [CryptoPair] = [], perps: [CryptoPair] = []
-            for (k, ids) in all[v.rawValue] ?? [:] where ids.count == 2 && k.hasPrefix("\(base)/") {
-                let perp = k.hasSuffix(".P")
-                let q = String(k.dropFirst(base.count + 1).dropLast(perp ? 2 : 0))
-                // Quotes a symbol can name (KRAKEN:BTCEUR, BINANCE:ETHBTC); others (USDH, USDE…) can't be picked.
-                guard SymbolMap.cryptoQuotes.contains(q) else { continue }
-                let p = CryptoPair(venue: v, base: base, quote: q, rest: ids[0], ws: ids[1], perp: perp)
-                if perp { perps.append(p) } else { spot.append(p) }
-            }
-            let order: (CryptoPair, CryptoPair) -> Bool = { (rank[$0.quote] ?? 99, $0.quote) < (rank[$1.quote] ?? 99, $1.quote) }
-            out += spot.sorted(by: order) + perps.sorted(by: order)
-        }
-        return out
-    }
-
-    private func venueKnown(_ v: CryptoVenue) -> Bool { lock.withLock { !(snap?.markets[v.rawValue]?.isEmpty ?? true) } }
+    func feeds(for raw: String) -> [CryptoPair] { Self.pairs("cryptoFeeds", ["raw": raw]) }
 
     /// Where to get this symbol: "COINBASE:BTCUSD", "KRAKEN:KASUSD", "BINANCE:TRXUSDT", "BTC-USD", "CRYPTO:HYPEUSD".
     func resolve(_ raw: String) -> CryptoPair? { resolve(raw, override: true) }
@@ -138,133 +112,26 @@ final class CryptoDirectory: @unchecked Sendable {
         return resolve(raw)
     }
 
+    /// The market a symbol reads: the one picked for it (`override`), else its exchange's (or the first that lists it).
+    func market(for raw0: String, override: Bool = true) -> String { override ? (feed(for: raw0) ?? raw0) : raw0 }
+
     func resolve(_ raw0: String, override: Bool) -> CryptoPair? {
-        let raw = override ? (feed(for: raw0) ?? raw0) : raw0
-        guard let (exch, base, quote) = SymbolMap.cryptoParts(raw) else { return nil }
-        if SymbolMap.isPerp(raw) {
-            guard isLoaded else { return nil }
-            let venues: [CryptoVenue] = CryptoVenue(rawValue: exch).map { [$0] } ?? [.hyperliquid, .okx]
-            for v in venues { for q in Array(NSOrderedSet(array: [quote, "USD", "USDT", "USDC"])) as! [String] {
-                if let p = market(v, base, q, perp: true) { return p }
-            } }
-            return nil
-        }
-        let usdLike = ["USD", "USDT", "USDC"].contains(quote)
-        func quotes(for v: CryptoVenue) -> [String] {
-            guard usdLike else { return [quote] }
-            return Array(NSOrderedSet(array: [quote, "USD", "USDT", "USDC"])) as! [String]
-        }
-        if !isLoaded {
-            // Before the first market list arrives, behave like the original Coinbase-only app.
-            return CryptoPair(venue: .coinbase, base: base, quote: usdLike ? "USD" : quote,
-                              rest: "\(base)-\(usdLike ? "USD" : quote)", ws: "\(base)-\(usdLike ? "USD" : quote)")
-        }
-        if let v = CryptoVenue(rawValue: exch) {
-            for q in quotes(for: v) { if let p = market(v, base, q) { return p } }
-            if !venueKnown(v) { return nil }
-        }
-        // Auto: USD markets first, then USDT, in venue order.
-        let order: [CryptoVenue] = [.coinbase, .kraken, .binance, .okx, .hyperliquid]
-        let qs = usdLike ? ["USD", "USDT", "USDC"] : [quote]
-        for q in qs { for v in order { if let p = market(v, base, q) { return p } } }
-        return nil
+        let raw = market(for: raw0, override: override)
+        let key = (override ? "o|" : "d|") + raw
+        if let hit = lock.withLock({ memo[key] }) { return hit }
+        let p = Self.pair(RustCore.call("cryptoResolve", ["raw": raw])?["pair"])
+        // Before the first list arrives everything goes to Coinbase: not worth remembering.
+        if isLoaded { lock.withLock { memo[key] = .some(p) } }
+        return p
     }
 
     /// Search: venues that list this coin, best first (one hit per venue, USD preferred over USDT).
-    func search(_ query: String) -> [CryptoPair] {
-        let b = query.uppercased().replacingOccurrences(of: "/", with: "")
-        guard b.count >= 2, b.count <= 12, isLoaded else { return [] }
-        var bases = [b]
-        for q in ["USDT", "USDC", "USD"] where b.hasSuffix(q) && b.count > q.count { bases.insert(String(b.dropLast(q.count)), at: 0); break }
-        var out: [CryptoPair] = []
-        for base in bases {
-            for v in CryptoVenue.allCases {
-                for q in ["USD", "USDT", "USDC"] { if let p = market(v, base, q) { out.append(p); break } }
-            }
-            for v in [CryptoVenue.hyperliquid, .okx] {
-                for q in ["USD", "USDT", "USDC"] { if let p = market(v, base, q, perp: true) { out.append(p); break } }
-            }
-            if !out.isEmpty { break }
-        }
-        return out
-    }
-
-    // MARK: Market lists
-
-    private static func get(_ url: String) async -> Any? {
-        guard let u = URL(string: url) else { return nil }
-        var req = URLRequest(url: u, timeoutInterval: 30)
-        req.setValue("Chartizer/0.1", forHTTPHeaderField: "User-Agent")
-        guard let (d, r) = try? await Platform.session.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return try? JSONSerialization.jsonObject(with: d)
-    }
-
-    private static func fetchCoinbase() async -> [String: [String]] {
-        var m: [String: [String]] = [:]
-        for p in (await get("https://api.exchange.coinbase.com/products") as? [[String: Any]]) ?? [] {
-            guard let id = p["id"] as? String, let b = p["base_currency"] as? String, let q = p["quote_currency"] as? String,
-                  (p["status"] as? String) == "online", (p["trading_disabled"] as? Bool) != true else { continue }
-            m["\(b)/\(q)"] = [id, id]
-        }
-        return m
-    }
-
-    private static func fetchKraken() async -> [String: [String]] {
-        var m: [String: [String]] = [:]
-        let fix = ["XBT": "BTC", "XDG": "DOGE"]
-        let res = ((await get("https://api.kraken.com/0/public/AssetPairs") as? [String: Any])?["result"] as? [String: Any]) ?? [:]
-        for (key, any) in res {
-            guard let p = any as? [String: Any], let wsname = p["wsname"] as? String, (p["status"] as? String ?? "online") == "online" else { continue }
-            let parts = wsname.split(separator: "/").map { fix[String($0)] ?? String($0) }
-            guard parts.count == 2 else { continue }
-            m["\(parts[0])/\(parts[1])"] = [key, "\(parts[0])/\(parts[1])"]
-        }
-        return m
-    }
-
-    private static func fetchBinance() async -> [String: [String]] {
-        var m: [String: [String]] = [:]
-        let o = await get("https://data-api.binance.vision/api/v3/exchangeInfo?permissions=SPOT&symbolStatus=TRADING") as? [String: Any]
-        for s in (o?["symbols"] as? [[String: Any]]) ?? [] {
-            guard let id = s["symbol"] as? String, let b = s["baseAsset"] as? String, let q = s["quoteAsset"] as? String else { continue }
-            m["\(b)/\(q)"] = [id, id.lowercased()]
-        }
-        return m
-    }
-
-    private static func fetchOKX() async -> [String: [String]] {
-        var m: [String: [String]] = [:]
-        let o = await get("https://www.okx.com/api/v5/public/instruments?instType=SPOT") as? [String: Any]
-        for s in (o?["data"] as? [[String: Any]]) ?? [] {
-            guard let id = s["instId"] as? String, let b = s["baseCcy"] as? String, let q = s["quoteCcy"] as? String,
-                  (s["state"] as? String) == "live" else { continue }
-            m["\(b)/\(q)"] = [id, id]
-        }
-        // Perpetual swaps, linear (USDT- or USDC-settled): BTC-USDT-SWAP.
-        let w = await get("https://www.okx.com/api/v5/public/instruments?instType=SWAP") as? [String: Any]
-        for s in (w?["data"] as? [[String: Any]]) ?? [] {
-            guard let id = s["instId"] as? String, (s["state"] as? String) == "live", (s["ctType"] as? String) == "linear",
-                  let fam = s["instFamily"] as? String else { continue }
-            let p = fam.split(separator: "-").map(String.init)
-            guard p.count == 2 else { continue }
-            m["\(p[0])/\(p[1]).P"] = [id, id]
-        }
-        return m
-    }
-
-    /// Hyperliquid's spot pairs, perpetuals and the HIP-3 index perpetuals (chartizer-data hyperliquid.rs).
-    private static func fetchHyperliquid() async -> [String: [String]] {
-        let m = (try? await RustData.call("hlMarkets", [:]))?["markets"] as? [String: String] ?? [:]
-        return m.mapValues { [$0, $0] }
-    }
+    func search(_ query: String) -> [CryptoPair] { Self.pairs("cryptoSearch", ["query": query]) }
 }
 
 // MARK: - REST: bars and quotes per venue
 
 struct MultiCryptoProvider: DataProvider {
-    private let coinbase = CoinbaseProvider()
-    private static let utc = TimeZone(identifier: "UTC")!
-
     private func pair(_ s: String) async -> CryptoPair? {
         await CryptoDirectory.shared.ensureLoaded()
         if let p = CryptoDirectory.shared.resolve(s) { return p }
@@ -272,192 +139,36 @@ struct MultiCryptoProvider: DataProvider {
         return CryptoDirectory.shared.resolve(s)
     }
 
+    /// A symbol's bars from chartizer-data (crypto.rs): its exchange's, and on daily and longer charts of a spot
+    /// symbol's default feed older history from the exchange that has the most, joined where the two agree within 1%.
     func bars(symbol: String, interval: Interval) async throws -> [Bar] {
-        guard let p = await pair(symbol) else {
-            throw DataError.badResponse("\(SymbolMap.display(symbol)) isn't listed on Coinbase, Kraken, Binance, OKX or Hyperliquid")
+        await CryptoDirectory.shared.ensureLoaded()
+        let picked = CryptoDirectory.shared.feed(for: symbol)
+        let r = try await RustData.call("cryptoBars", ["raw": picked ?? symbol, "interval": interval.rawValue, "picked": picked != nil])
+        guard let bars = RustCore.bars(r["bars"]) else { throw DataError.badResponse("Unexpected response") }
+        if let info = r["info"] as? [String: Any] {
+            CryptoSources.shared.record(symbol, sources: (info["sources"] as? [String]) ?? [],
+                                        seams: (info["seams"] as? [[String: Any]]) ?? [], note: info["note"] as? String)
         }
-        let main = try await marketBars(p, interval)
-        // The default feed of a spot symbol, on daily and longer charts: older history from the exchange that has the
-        // most, joined where the two agree.
-        guard !interval.isIntraday, !p.perp, CryptoDirectory.shared.feed(for: symbol) == nil, let first = main.first else {
-            CryptoSources.shared.record(symbol, sources: [p.label], seams: [])
-            return main
-        }
-        // Only dollar markets join (a EUR or BTC price isn't the same series).
-        let others = CryptoDirectory.shared.feeds(for: symbol).filter {
-            !$0.perp && $0 != p && $0.venue != p.venue && ["USD", "USDC", "USDT"].contains($0.quote)
-        }
-        var best: (CryptoPair, [Bar])?
-        await withTaskGroup(of: (CryptoPair, [Bar]?).self) { g in
-            for o in others { g.addTask { (o, try? await self.marketBars(o, .d1)) } }
-            for await (o, bars) in g {
-                guard let bars, let f = bars.first, f.time < first.time.addingTimeInterval(-86400 * 7) else { continue }
-                if best == nil || f.time < best!.1.first!.time { best = (o, bars) }
-            }
-        }
-        guard let (o, older) = best else {
-            CryptoSources.shared.record(symbol, sources: [p.label], seams: [])
-            return main
-        }
-        // The seam: the other exchange's close on the main feed's first day must be within 1%.
-        let day = Calendar.utc.startOfDay(for: first.time)
-        guard let twin = older.last(where: { Calendar.utc.startOfDay(for: $0.time) <= day }), twin.close > 0,
-              abs(twin.close / first.close - 1) < 0.01 || abs(twin.close / first.open - 1) < 0.01 else {
-            CryptoSources.shared.record(symbol, sources: [p.label], seams: [], note: "\(o.label) has older bars but differs by more than 1% where they meet")
-            return main
-        }
-        let prefix = resample(older.filter { $0.time < day }, to: interval, timeZone: Self.utc).filter { $0.time < first.time }
-        CryptoSources.shared.record(symbol, sources: [o.label, p.label],
-                                    seams: [["at": day, "from": o.label, "to": p.label, "gap_pct": (twin.close / first.close - 1) * 100]])
-        return prefix + main
+        return bars
     }
 
-    /// One market's bars, any interval.
-    func marketBars(_ p: CryptoPair, _ interval: Interval) async throws -> [Bar] {
-        let raw: [Bar]
-        switch p.venue {
-        case .coinbase: return try await coinbase.bars(product: p.rest, interval: interval)
-        case .kraken: raw = try await krakenBars(p, interval)
-        case .binance: raw = try await binanceBars(p, interval)
-        case .okx: raw = try await okxBars(p, interval)
-        case .hyperliquid: raw = try await hyperliquidBars(p, interval)
-        }
-        return resample(raw, to: interval, timeZone: Self.utc)
-    }
-
-    /// Hyperliquid's latest 5000 candles (chartizer-data hyperliquid.rs).
-    private func hyperliquidBars(_ p: CryptoPair, _ interval: Interval) async throws -> [Bar] {
-        var a = Self.hl(p)
-        a["interval"] = interval.rawValue
-        guard let b = RustCore.bars(try await RustData.call("hlBars", a)["bars"]) else { throw DataError.badResponse("Unexpected response") }
-        return b
-    }
-
-    private static func hl(_ p: CryptoPair) -> [String: Any] { ["coin": p.rest, "base": p.base, "quote": p.quote, "perp": p.perp] }
-
+    /// Last price and the 00:00 UTC open (Hyperliquid: over the last 24 hours), per symbol, from chartizer-data.
     func quotes(symbols: [String]) async throws -> [String: Quote] {
-        var byVenue: [CryptoVenue: [(String, CryptoPair)]] = [:]
-        for s in symbols { if let p = await pair(s) { byVenue[p.venue, default: []].append((s, p)) } }
-        var out: [String: Quote] = [:]
-        if let cb = byVenue[.coinbase] {
-            let q = (try? await coinbase.quotes(products: cb.map { ($0.0, $0.1.rest) })) ?? [:]
-            out.merge(q) { a, _ in a }
-        }
-        await withTaskGroup(of: (String, Quote?).self) { g in
-            let venues: [CryptoVenue] = [.kraken, .binance, .okx, .hyperliquid]
-            let pairs = venues.flatMap { byVenue[$0] ?? [] }
-            for (s, p) in pairs {
-                g.addTask { (s, await quote(p)) }
-            }
-            for await (s, q) in g { if let q { out[s] = q } }
-        }
-        return out
-    }
-
-    /// Last price and the 00:00 UTC open (the usual daily change for crypto).
-    private func quote(_ p: CryptoPair) async -> Quote? {
-        switch p.venue {
-        case .coinbase: return nil
-        case .kraken:
-            guard let r = (try? await json("https://api.kraken.com/0/public/Ticker?pair=\(p.rest)") as? [String: Any])?["result"] as? [String: Any],
-                  let t = r.values.first as? [String: Any], let last = num((t["c"] as? [Any])?.first) else { return nil }
-            return Quote(price: last, previousClose: num(t["o"]) ?? last)
-        case .binance:
-            guard let a = try? await json("https://data-api.binance.vision/api/v3/klines?symbol=\(p.rest)&interval=1d&limit=1") as? [[Any]],
-                  let k = a.last, k.count > 4, let o = num(k[1]), let c = num(k[4]) else { return nil }
-            return Quote(price: c, previousClose: o)
-        case .okx:
-            guard let d = ((try? await json("https://www.okx.com/api/v5/market/ticker?instId=\(p.rest)") as? [String: Any])?["data"] as? [[String: Any]])?.first,
-                  let last = num(d["last"]) else { return nil }
-            return Quote(price: last, previousClose: num(d["sodUtc0"]) ?? last)
-        case .hyperliquid:
-            // Hyperliquid's daily change is over the last 24 hours (its market contexts, kept 5 seconds).
-            guard let a = (try? await RustData.call("hlQuote", Self.hl(p)))?["quote"] as? [Any], a.count == 2,
-                  let last = RustCore.num(a[0]), let prev = RustCore.num(a[1]) else { return nil }
-            return Quote(price: last, previousClose: prev)
-        }
+        guard !symbols.isEmpty else { return [:] }
+        await CryptoDirectory.shared.ensureLoaded()
+        let jobs: [[String]] = symbols.map { [$0, CryptoDirectory.shared.market(for: $0)] }
+        return RustData.quotes((try? await RustData.call("cryptoQuotes", ["symbols": jobs]))?["quotes"])
     }
 
     /// Funding and open interest of a perpetual (Hyperliquid: hourly funding; OKX: 8-hour).
     func perpStats(_ p: CryptoPair) async -> [String: Any]? {
         guard p.perp else { return nil }
-        switch p.venue {
-        case .hyperliquid:
-            guard let st = (try? await RustData.call("hlPerpStats", Self.hl(p)))?["stats"] as? [String: Any] else { return nil }
-            let n: (String) -> Double = { RustCore.num(st[$0]) ?? 0 }
-            return ["funding_rate": n("funding_rate"), "funding_period": "1h", "open_interest_usd": n("open_interest_usd"), "mark": n("mark")]
-        case .okx:
-            let f = ((try? await json("https://www.okx.com/api/v5/public/funding-rate?instId=\(p.rest)") as? [String: Any])?["data"] as? [[String: Any]])?.first
-            let o = ((try? await json("https://www.okx.com/api/v5/public/open-interest?instId=\(p.rest)") as? [String: Any])?["data"] as? [[String: Any]])?.first
-            return ["funding_rate": num(f?["fundingRate"]) ?? 0, "funding_period": "8h", "open_interest_usd": num(o?["oiUsd"]) ?? 0]
-        default: return nil
-        }
-    }
-
-    private func json(_ url: String) async throws -> Any {
-        var req = URLRequest(url: URL(string: url)!, timeoutInterval: 15)
-        req.setValue("Chartizer/0.1", forHTTPHeaderField: "User-Agent")
-        let (d, r) = try await Platform.session.data(for: req)
-        if let h = r as? HTTPURLResponse, h.statusCode != 200 { throw DataError.badResponse("HTTP \(h.statusCode) from \(req.url?.host ?? "")") }
-        return try JSONSerialization.jsonObject(with: d)
-    }
-
-    private func num(_ a: Any?) -> Double? {
-        if let d = a as? Double { return d }
-        if let n = a as? NSNumber { return n.doubleValue }
-        if let s = a as? String { return Double(s) }
-        return nil
-    }
-
-    /// Kraken keeps the latest 720 candles per interval.
-    private func krakenBars(_ p: CryptoPair, _ interval: Interval) async throws -> [Bar] {
-        let m = interval.isIntraday ? interval.base(from: [1, 5, 15, 30, 60, 240]) : 1440
-        guard let r = (try await json("https://api.kraken.com/0/public/OHLC?pair=\(p.rest)&interval=\(m)") as? [String: Any])?["result"] as? [String: Any],
-              let rows = r.first(where: { $0.key != "last" })?.value as? [[Any]] else { return [] }
-        return rows.compactMap { k in
-            guard k.count >= 7, let t = num(k[0]), let o = num(k[1]), let h = num(k[2]), let l = num(k[3]), let c = num(k[4]) else { return nil }
-            return Bar(time: Date(timeIntervalSince1970: t), open: o, high: h, low: l, close: c, volume: num(k[6]) ?? 0)
-        }
-    }
-
-    private func binanceBars(_ p: CryptoPair, _ interval: Interval) async throws -> [Bar] {
-        let m = interval.isIntraday ? interval.base(from: [1, 5, 15, 60, 240]) : 1440
-        let name = [1: "1m", 5: "5m", 15: "15m", 60: "1h", 240: "4h", 1440: "1d"][m] ?? "1d"
-        let pages = m == 1440 ? 4 : 2
-        var end: Int64? = nil
-        var out: [Bar] = []
-        for _ in 0..<pages {
-            var url = "https://data-api.binance.vision/api/v3/klines?symbol=\(p.rest)&interval=\(name)&limit=1000"
-            if let end { url += "&endTime=\(end)" }
-            guard let a = try await json(url) as? [[Any]], !a.isEmpty else { break }
-            let page: [Bar] = a.compactMap { k in
-                guard k.count >= 6, let t = num(k[0]), let o = num(k[1]), let h = num(k[2]), let l = num(k[3]), let c = num(k[4]) else { return nil }
-                return Bar(time: Date(timeIntervalSince1970: t / 1000), open: o, high: h, low: l, close: c, volume: num(k[5]) ?? 0)
-            }
-            out = page + out
-            guard a.count == 1000, let first = page.first else { break }
-            end = Int64(first.time.timeIntervalSince1970 * 1000) - 1
-        }
-        return out
-    }
-
-    private func okxBars(_ p: CryptoPair, _ interval: Interval) async throws -> [Bar] {
-        let m = interval.isIntraday ? interval.base(from: [1, 5, 15, 60, 240]) : 1440
-        let name = [1: "1m", 5: "5m", 15: "15m", 60: "1H", 240: "4H", 1440: "1Dutc"][m] ?? "1Dutc"
-        var after: String? = nil
-        var out: [Bar] = []
-        for _ in 0..<(m == 1440 ? 12 : 10) {        // 100 candles per page, newest first
-            var url = "https://www.okx.com/api/v5/market/history-candles?instId=\(p.rest)&bar=\(name)&limit=100"
-            if let after { url += "&after=\(after)" }
-            guard let rows = (try await json(url) as? [String: Any])?["data"] as? [[Any]], !rows.isEmpty else { break }
-            let page: [Bar] = rows.compactMap { k in
-                guard k.count >= 6, let t = num(k[0]), let o = num(k[1]), let h = num(k[2]), let l = num(k[3]), let c = num(k[4]) else { return nil }
-                return Bar(time: Date(timeIntervalSince1970: t / 1000), open: o, high: h, low: l, close: c, volume: num(k[5]) ?? 0)
-            }.reversed()
-            out = page + out
-            guard rows.count == 100, let last = rows.last?.first as? String else { break }
-            after = last
-        }
+        let a: [String: Any] = ["venue": p.venue.rawValue, "base": p.base, "quote": p.quote, "rest": p.rest, "perp": p.perp]
+        guard let st = (try? await RustData.call("cryptoPerpStats", ["pair": a]))?["stats"] as? [String: Any] else { return nil }
+        var out: [String: Any] = ["funding_rate": RustCore.num(st["funding_rate"]) ?? 0, "funding_period": (st["funding_period"] as? String) ?? "",
+                                  "open_interest_usd": RustCore.num(st["open_interest_usd"]) ?? 0]
+        if p.venue == .hyperliquid { out["mark"] = RustCore.num(st["mark"]) ?? 0 }
         return out
     }
 }
