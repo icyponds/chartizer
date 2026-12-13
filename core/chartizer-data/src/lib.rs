@@ -20,6 +20,7 @@ pub mod crypto;
 pub mod dvol;
 pub mod extras;
 pub mod fred;
+pub mod hyperliquid;
 pub mod index;
 pub mod net;
 pub mod portfolio;
@@ -44,7 +45,7 @@ impl std::fmt::Display for DataError {
 
 impl std::error::Error for DataError {}
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Quote {
     pub price: f64,
     pub previous_close: f64,

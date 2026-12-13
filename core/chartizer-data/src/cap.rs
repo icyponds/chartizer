@@ -226,7 +226,7 @@ pub fn quote_from(s: &str, inp: &Inputs, now: f64) -> Option<Quote> {
         let l = inp.latest.as_ref()?;
         let v = value(s, &l.g)?;
         let y = G { t: 0.0, total: l.prev_total.unwrap_or(l.g.total), btc_d: l.prev_btc_d.unwrap_or(l.g.btc_d), eth_d: l.prev_eth_d.unwrap_or(l.g.eth_d) };
-        return Some(Quote { price: v, previous_close: value(s, &y).unwrap_or(v) });
+        return Some(Quote { price: v, previous_close: value(s, &y).unwrap_or(v), ..Default::default() });
     }
     let pts = points_from(s, inp, now);
     let last = *pts.last()?;
@@ -237,7 +237,7 @@ pub fn quote_from(s: &str, inp: &Inputs, now: f64) -> Option<Quote> {
         .map(|p| p.v)
         .or_else(|| (pts.len() > 1).then(|| pts[pts.len() - 2].v))
         .unwrap_or(last.v);
-    Some(Quote { price: last.v, previous_close: prev })
+    Some(Quote { price: last.v, previous_close: prev, ..Default::default() })
 }
 
 // MARK: - Fetching with the disk cache

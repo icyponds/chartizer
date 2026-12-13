@@ -31,7 +31,7 @@ pub mod flash {
 /// or BTC-USDT-SWAP (OKX).
 pub fn ws_id(p: &Pair) -> String {
     match p.venue {
-        Venue::Coinbase | Venue::Okx => p.rest.clone(),
+        Venue::Coinbase | Venue::Okx | Venue::Hyperliquid => p.rest.clone(),
         Venue::Kraken => format!("{}/{}", if p.base == "XBT" { "BTC" } else { &p.base }, p.quote),
         Venue::Binance => p.rest.to_lowercase(),
     }
@@ -43,11 +43,17 @@ pub fn ws_url(v: Venue) -> &'static str {
         Venue::Kraken => "wss://ws.kraken.com/v2",
         Venue::Binance => "wss://data-stream.binance.vision/ws",
         Venue::Okx => "wss://ws.okx.com:443/ws/v5/public",
+        Venue::Hyperliquid => "wss://api.hyperliquid.xyz/ws",
     }
 }
 
 /// Subscribe (or unsubscribe) messages for these markets, 50 to a message (Binance and OKX cap arguments).
 pub fn subscribe_messages(v: Venue, ids: &[String], on: bool, next_id: &mut u64) -> Vec<String> {
+    if v == Venue::Hyperliquid {
+        // One subscription per market ("HYPE" perp, "@107" spot).
+        let method = if on { "subscribe" } else { "unsubscribe" };
+        return ids.iter().map(|c| json!({"method": method, "subscription": {"type": "trades", "coin": c}}).to_string()).collect();
+    }
     ids.chunks(50)
         .map(|chunk| {
             match v {
@@ -58,6 +64,7 @@ pub fn subscribe_messages(v: Venue, ids: &[String], on: bool, next_id: &mut u64)
                     json!({"method": if on { "SUBSCRIBE" } else { "UNSUBSCRIBE" }, "params": chunk.iter().map(|c| format!("{c}@trade")).collect::<Vec<_>>(), "id": *next_id})
                 }
                 Venue::Okx => json!({"op": if on { "subscribe" } else { "unsubscribe" }, "args": chunk.iter().map(|c| json!({"channel": "trades", "instId": c})).collect::<Vec<_>>()}),
+                Venue::Hyperliquid => unreachable!(),
             }
             .to_string()
         })
@@ -106,6 +113,13 @@ pub fn parse_ticks(v: Venue, text: &str) -> Vec<(String, f64, f64)> {
         Venue::Okx => {
             for r in o["data"].as_array().into_iter().flatten() {
                 push(r["instId"].as_str(), num(&r["px"]), num(&r["sz"]));
+            }
+        }
+        Venue::Hyperliquid => {
+            if o["channel"] == "trades" {
+                for r in o["data"].as_array().into_iter().flatten() {
+                    push(r["coin"].as_str(), num(&r["px"]), num(&r["sz"]));
+                }
             }
         }
     }
@@ -416,6 +430,7 @@ fn venue_thread(v: Venue) {
                 last_ping = Instant::now();
                 let r = match v {
                     Venue::Okx => ws.send(Message::text("ping")),
+                    Venue::Hyperliquid => ws.send(Message::text(r#"{"method":"ping"}"#)),
                     Venue::Coinbase => Ok(()),
                     _ => ws.send(Message::Ping(Vec::new().into())),
                 };

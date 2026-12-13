@@ -68,6 +68,19 @@ extension RustDataTests {
         XCTAssertGreaterThan(q.price, 1)
     }
 
+    func testLiveHyperliquid() async throws {
+        try XCTSkipUnless(live, "CHARTIZER_LIVE=1 (with CHARTIZER_CACHE_DIR set: the market lists are cached on disk)")
+        let m = MultiCryptoProvider()
+        let b = try await m.bars(symbol: "HYPERLIQUID:BTCUSD.P", interval: .h1)
+        XCTAssertGreaterThan(b.count, 4000)
+        let q = try await m.quotes(symbols: ["HYPERLIQUID:BTCUSD.P", "HYPERLIQUID:HYPEUSDC", "HYPERLIQUID:XYZ100USD.P"])
+        XCTAssertEqual(q.count, 3)
+        let p = try XCTUnwrap(CryptoDirectory.shared.resolve("HYPERLIQUID:BTCUSD.P"))
+        let stats = await m.perpStats(p)
+        let st = try XCTUnwrap(stats)
+        XCTAssertGreaterThan(st["open_interest_usd"] as? Double ?? 0, 1e6)
+    }
+
     func testWTIFixShortInput() async {
         let one = [Bar(time: Date(timeIntervalSince1970: 1587355200), open: 18, high: 18, low: -40, close: -37.63, volume: 1)]
         let out = await WTIRoll.fix(one)

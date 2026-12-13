@@ -1,7 +1,7 @@
 //! Crypto venues (CryptoVenues.swift): which exchange serves a crypto symbol, from each exchange's own list of
-//! markets. Coinbase → Kraken → Binance → OKX: a symbol with an exchange prefix (KRAKEN:KASUSD) goes to that exchange
+//! markets. Coinbase → Kraken → Binance → OKX → Hyperliquid: a symbol with an exchange prefix (KRAKEN:KASUSD) goes to that exchange
 //! when it lists the pair; otherwise the first exchange that has it wins, USD first, then USDT and USDC. Perpetuals
-//! carry a ".P" suffix (OKX:BTCUSDT.P). The lists come from the exchanges' public APIs (chartizer-data); this is the
+//! carry a ".P" suffix (HYPERLIQUID:HYPEUSD.P, OKX:BTCUSDT.P), Hyperliquid's first. The lists come from the exchanges' public APIs (chartizer-data); this is the
 //! routing and search over them, with no network.
 
 use crate::symbols;
@@ -14,18 +14,20 @@ pub enum Venue {
     Kraken,
     Binance,
     Okx,
+    Hyperliquid,
 }
 
 impl Venue {
-    pub const ALL: [Venue; 4] = [Venue::Coinbase, Venue::Kraken, Venue::Binance, Venue::Okx];
+    pub const ALL: [Venue; 5] = [Venue::Coinbase, Venue::Kraken, Venue::Binance, Venue::Okx, Venue::Hyperliquid];
 
-    /// The symbol prefix: COINBASE, KRAKEN, BINANCE, OKX.
+    /// The symbol prefix: COINBASE, KRAKEN, BINANCE, OKX, HYPERLIQUID.
     pub fn code(self) -> &'static str {
         match self {
             Venue::Coinbase => "COINBASE",
             Venue::Kraken => "KRAKEN",
             Venue::Binance => "BINANCE",
             Venue::Okx => "OKX",
+            Venue::Hyperliquid => "HYPERLIQUID",
         }
     }
 
@@ -35,6 +37,7 @@ impl Venue {
             Venue::Kraken => "Kraken",
             Venue::Binance => "Binance",
             Venue::Okx => "OKX",
+            Venue::Hyperliquid => "Hyperliquid",
         }
     }
 
@@ -110,7 +113,7 @@ impl Directory {
         if symbols::is_perp(raw) {
             let venues: Vec<Venue> = match Venue::from_code(&exch) {
                 Some(v) => vec![v],
-                None => vec![Venue::Okx],
+                None => vec![Venue::Hyperliquid, Venue::Okx],
             };
             for v in venues {
                 for q in dedup(vec![quote.clone(), "USD".into(), "USDT".into(), "USDC".into()]) {
@@ -197,8 +200,10 @@ impl Directory {
                     out.push(p);
                 }
             }
-            if let Some(p) = USD_LIKE.iter().find_map(|q| self.market(Venue::Okx, &base, q, true)) {
-                out.push(p);
+            for v in [Venue::Hyperliquid, Venue::Okx] {
+                if let Some(p) = USD_LIKE.iter().find_map(|q| self.market(v, &base, q, true)) {
+                    out.push(p);
+                }
             }
             if !out.is_empty() {
                 break;
