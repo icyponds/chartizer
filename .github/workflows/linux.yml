@@ -42,6 +42,9 @@ jobs:
           run drawings CHARTIZER_DEMO=1 CHARTIZER_DRAW_DEMO=1 CHARTIZER_HOVER=900,300
           run compare CHARTIZER_SYMBOL=SPY CHARTIZER_INTERVAL=D CHARTIZER_COMPARE=QQQ,IWM,NVDA/AMD
           run formula CHARTIZER_SYMBOL="(NVDA+AMD)/2" CHARTIZER_INTERVAL=D
+          run grid-2x2 CHARTIZER_GRID=2x2 CHARTIZER_INTERVAL=D CHARTIZER_HOVER=300,200
+          run grid-1-2-dark CHARTIZER_GRID="1 / 2" CHARTIZER_DARK=1 CHARTIZER_INTERVAL=D
+          rm -f ~/.config/chartizer/grid.json
           run drawings-dark CHARTIZER_DEMO=1 CHARTIZER_DRAW_DEMO=1 CHARTIZER_DARK=1
           # Menus and popovers are separate surfaces: capture the whole X screen for those.
           sudo apt-get install -y --no-install-recommends imagemagick >/dev/null
@@ -57,6 +60,12 @@ jobs:
           screen settings-averages CHARTIZER_DEMO=1 CHARTIZER_SETTINGS="$SET" CHARTIZER_POPUP=averages
           screen search-toyota CHARTIZER_DEMO=1 CHARTIZER_SEARCH=toyota
           screen search-crude CHARTIZER_DEMO=1 CHARTIZER_SEARCH=crude
+          LAY='{"layouts":[{"id":"C0000000-0000-4000-8000-000000000001","name":"Swing","interval":"D","chartStyle":{"type":"Candles"},"studies":[],"movingAverages":[],"hidden":[],"logScale":false,"percentScale":false,"inverted":false,"autoScale":true,"extendedHours":true}],"current":"C0000000-0000-4000-8000-000000000001","includeSymbol":false}'
+          mkdir -p ~/.config/chartizer && echo "$LAY" > ~/.config/chartizer/layouts.json
+          screen layouts-menu CHARTIZER_DEMO=1 CHARTIZER_POPUP=layouts
+          rm ~/.config/chartizer/layouts.json
+          screen grid-menu CHARTIZER_DEMO=1 CHARTIZER_POPUP=grid
+          rm -f ~/.config/chartizer/grid.json
           screen compare-popover CHARTIZER_DEMO=1 CHARTIZER_COMPARE=QQQ,AAPL/MSFT CHARTIZER_POPUP=compare
           ls -la shots
           test -s shots/demo-offline.png

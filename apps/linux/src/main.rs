@@ -6,6 +6,7 @@
 //! has loaded, then quits), CHARTIZER_HOVER=x,y (a crosshair for screenshots), CHARTIZER_DARK=1.
 
 mod compare;
+mod grid;
 mod search;
 mod draw_tools;
 mod lists;
@@ -38,6 +39,8 @@ pub(crate) struct State {
     quotes: HashMap<String, Quote>,
     loading: u64,
     drag_last: f64,
+    /// The other charts in the window, and saved layouts.
+    grid: grid::Grid,
 }
 
 pub(crate) type Shared = Rc<RefCell<State>>;
@@ -87,6 +90,13 @@ pub(crate) struct Ui {
     window: adw::ApplicationWindow,
     list_button: gtk::MenuButton,
     pct_btn: gtk::ToggleButton,
+    legend_box: gtk::Box,
+    iv_drop: gtk::DropDown,
+    type_drop: gtk::DropDown,
+    /// Set while the header follows the active chart, so its handlers don't act.
+    syncing: std::cell::Cell<bool>,
+    /// Sets the indicator checkboxes from the active chart.
+    refresh_studies: RefCell<Option<Rc<dyn Fn()>>>,
     /// Compare chips under the legend, and the same list in the Compare popover.
     compare_chips: gtk::Box,
     compare_list: gtk::Box,
@@ -95,6 +105,7 @@ pub(crate) struct Ui {
 }
 
 pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
+    grid::follow(state, ui);
     let (symbol, interval, token) = {
         let mut st = state.borrow_mut();
         st.loading += 1;
@@ -229,7 +240,7 @@ fn build(app: &adw::Application) {
         s.interval = i;
     }
     let interval = s.interval;
-    let state: Shared = Rc::new(RefCell::new(State { s, lists: load_lists(), quotes: HashMap::new(), loading: 0, drag_last: 0.0, drag_drawing: false }));
+    let state: Shared = Rc::new(RefCell::new(State { s, lists: load_lists(), quotes: HashMap::new(), loading: 0, drag_last: 0.0, drag_drawing: false, grid: grid::Grid::default() }));
     settings::load(&state);
     if let Some(st) = env("CHARTIZER_STUDIES") {
         state.borrow_mut().s.set_studies(&st);
@@ -249,8 +260,7 @@ fn build(app: &adw::Application) {
         let state = state.clone();
         area.set_draw_func(move |_, cr, w, h| {
             let mut st = state.borrow_mut();
-            let ops = st.s.render(w as f64, h as f64);
-            paint::paint(cr, &ops);
+            grid::paint(&mut st, cr, w as f64, h as f64);
         });
     }
     let legend = gtk::Label::builder().xalign(0.0).halign(gtk::Align::Start).valign(gtk::Align::Start).margin_start(10).margin_top(6).build();
@@ -314,9 +324,21 @@ fn build(app: &adw::Application) {
     bp.add_setter(&split, "collapsed", Some(&true.to_value()));
     window.add_breakpoint(bp);
 
-    let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone(), pct_btn: pct_btn.clone(), compare_chips: compare_chips.clone(), compare_list: gtk::Box::new(gtk::Orientation::Vertical, 2), refresh_tools: RefCell::new(None) });
+    let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone(), pct_btn: pct_btn.clone(), legend_box: legend_box.clone(), iv_drop: iv_drop.clone(), type_drop: type_drop.clone(), syncing: Default::default(), refresh_studies: RefCell::new(None), compare_chips: compare_chips.clone(), compare_list: gtk::Box::new(gtk::Orientation::Vertical, 2), refresh_tools: RefCell::new(None) });
     let compare_btn = compare::button(&state, &ui);
     header.pack_start(&compare_btn);
+    let layout_btn = grid::layout_button(&state, &ui);
+    let grid_btn = grid::grid_button(&state, &ui);
+    header.pack_end(&layout_btn);
+    header.pack_end(&grid_btn);
+    {
+        // The legend follows the active chart's frame when the window resizes.
+        let (state, ui) = (state.clone(), ui.clone());
+        area.connect_resize(move |_, _, _| {
+            let (state, ui) = (state.clone(), ui.clone());
+            glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || grid::sync_ui(&state, &ui));
+        });
+    }
     // Debug hook: CHARTIZER_COMPARE=QQQ,AAPL/MSFT adds compares (CI screenshots).
     if let Some(c) = env("CHARTIZER_COMPARE") {
         for sym in c.split(',') {
@@ -342,11 +364,16 @@ fn build(app: &adw::Application) {
     }
     ind_box.append(&ind_settings);
     ind_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let study_checks: Rc<RefCell<Vec<(chartizer_core::indicators::StudyKind, gtk::CheckButton)>>> = Rc::default();
     for kind in session::pickable_studies() {
         let on = state.borrow().s.studies.iter().any(|s| s.study.kind == kind);
         let cb = gtk::CheckButton::builder().label(kind.name()).active(on).margin_start(10).margin_end(10).build();
         let (state, ui) = (state.clone(), ui.clone());
+        study_checks.borrow_mut().push((kind, cb.clone()));
         cb.connect_toggled(move |b| {
+            if ui.syncing.get() {
+                return;
+            }
             {
                 let mut st = state.borrow_mut();
                 st.s.toggle_study(kind, b.is_active());
@@ -357,6 +384,16 @@ fn build(app: &adw::Application) {
         ind_box.append(&cb);
     }
 
+    {
+        let (state, ui2, checks) = (state.clone(), ui.clone(), study_checks.clone());
+        *ui.refresh_studies.borrow_mut() = Some(Rc::new(move || {
+            ui2.syncing.set(true);
+            for (k, cb) in checks.borrow().iter() {
+                cb.set_active(state.borrow().s.studies.iter().any(|s| s.study.kind == *k));
+            }
+            ui2.syncing.set(false);
+        }));
+    }
     // Interactions: drag pans, scroll zooms (sideways scroll pans), the pointer shows the crosshair.
     let tools = draw_tools::build(&state, &ui);
     overlay.add_overlay(&tools.widget);
@@ -365,8 +402,14 @@ fn build(app: &adw::Application) {
     let drag = gtk::GestureDrag::new();
     {
         let state = state.clone();
+        let ui = ui.clone();
         drag.connect_drag_begin(move |_, x, y| {
+            let cell = grid::cell_at(&state.borrow(), x, y);
+            if let Some((i, _, _)) = cell {
+                grid::activate(&state, &ui, i);
+            }
             let mut st = state.borrow_mut();
+            let (x, y) = grid::local(&st, x, y);
             st.drag_last = 0.0;
             st.drag_drawing = st.s.drag_begin(x, y, false);
         });
@@ -377,7 +420,8 @@ fn build(app: &adw::Application) {
             let mut st = state.borrow_mut();
             if st.drag_drawing {
                 if let Some((x0, y0)) = g.start_point() {
-                    st.s.drag_to(x0 + dx, y0 + dy);
+                    let (x, y) = grid::local(&st, x0 + dx, y0 + dy);
+                    st.s.drag_to(x, y);
                 }
             } else {
                 let step = dx - st.drag_last;
@@ -404,6 +448,13 @@ fn build(app: &adw::Application) {
     {
         let (state, ui) = (state.clone(), ui.clone());
         scroll.connect_scroll(move |c, dx, dy| {
+            let under = {
+                let st = state.borrow();
+                st.grid.pointer.and_then(|(x, y)| grid::cell_at(&st, x, y)).map(|h| h.0)
+            };
+            if let Some(i) = under {
+                grid::activate(&state, &ui, i);
+            }
             let mut st = state.borrow_mut();
             let pw = st.s.size.0 - AXIS_WIDTH;
             let precise = c.unit() == gdk::ScrollUnit::Surface;
@@ -424,7 +475,7 @@ fn build(app: &adw::Application) {
         let (state, ui) = (state.clone(), ui.clone());
         motion.connect_motion(move |_, x, y| {
             let mut st = state.borrow_mut();
-            st.s.chart.hover = Some((x, y));
+            grid::hover(&mut st, Some((x, y)));
             ui.legend.set_text(&st.s.legend());
             drop(st);
             ui.area.queue_draw();
@@ -434,7 +485,7 @@ fn build(app: &adw::Application) {
         let (state, ui) = (state.clone(), ui.clone());
         motion.connect_leave(move |_| {
             let mut st = state.borrow_mut();
-            st.s.chart.hover = None;
+            grid::hover(&mut st, None);
             ui.legend.set_text(&st.s.legend());
             drop(st);
             ui.area.queue_draw();
@@ -447,6 +498,7 @@ fn build(app: &adw::Application) {
         click.connect_released(move |_, n, x, y| {
             if n == 1 {
                 ui.area.grab_focus();
+                let (x, y) = grid::local(&state.borrow(), x, y);
                 let r = state.borrow_mut().s.tap(x, y, false);
                 if r["placed"].as_bool() == Some(true) {
                     settings::save(&state);
@@ -495,6 +547,9 @@ fn build(app: &adw::Application) {
     {
         let (state, ui) = (state.clone(), ui.clone());
         iv_drop.connect_selected_notify(move |d| {
+            if ui.syncing.get() {
+                return;
+            }
             state.borrow_mut().s.interval = INTERVALS[d.selected() as usize];
             load(&state, &ui);
         });
@@ -502,6 +557,9 @@ fn build(app: &adw::Application) {
     {
         let (state, ui) = (state.clone(), ui.clone());
         type_drop.connect_selected_notify(move |d| {
+            if ui.syncing.get() {
+                return;
+            }
             state.borrow_mut().s.chart.style.kind = ChartType::ALL[d.selected() as usize];
             ui.area.queue_draw();
         });
@@ -561,12 +619,14 @@ fn build(app: &adw::Application) {
     window.present();
     // Debug hook: CHARTIZER_POPUP=lists | add | compare | studies | averages | row:N opens that menu (CI screenshots).
     if let Some(p) = env("CHARTIZER_POPUP") {
-        let (state, ui, add_button, compare_btn) = (state.clone(), ui.clone(), add_button.clone(), compare_btn.clone());
+        let (state, ui, add_button, compare_btn, grid_btn, layout_btn) = (state.clone(), ui.clone(), add_button.clone(), compare_btn.clone(), grid_btn.clone(), layout_btn.clone());
         glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || match p.as_str() {
             "lists" => ui.list_button.popup(),
             "studies" | "averages" => settings::open(&state, &ui, &p),
             "add" => add_button.popup(),
             "compare" => compare_btn.popup(),
+            "grid" => grid_btn.popup(),
+            "layouts" => layout_btn.popup(),
             r if r.starts_with("row:") => {
                 if let Ok(i) = r[4..].parse::<usize>() {
                     if let Some(row) = ui.list.row_at_index(i as i32) {
@@ -586,6 +646,7 @@ fn build(app: &adw::Application) {
         });
     }
     load(&state, &ui);
+    grid::restore(&state, &ui);
     refresh_quotes(&state, &ui);
     {
         let (state, ui) = (state.clone(), ui.clone());

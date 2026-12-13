@@ -1,0 +1,586 @@
+//! Several charts in the window (Grid.swift) and saved layouts (Layouts.swift). The active chart is `State.s`, the
+//! one the header, the watchlist and the drawing tools act on; the others wait in `Grid.cells` (the active slot holds
+//! a placeholder) and draw into the same area at their frames. A click, drag or scroll on another chart makes it
+//! active.
+
+use crate::{compare, env, load, paint, settings, Shared, Ui, INTERVALS};
+use adw::prelude::*;
+use chartizer_core::layouts::{same_setup, GridPreset, GridSync, LayoutFile, DEFAULT_LAYOUT_ID};
+use chartizer_core::session::{demo_bars, Session};
+use chartizer_core::theme::ChartType;
+use gtk::{cairo, gio, glib};
+use serde_json::{json, Value};
+use std::rc::Rc;
+
+pub const GAP: f64 = 4.0;
+
+pub struct Grid {
+    pub preset: GridPreset,
+    pub cells: Vec<Session>,
+    pub active: usize,
+    pub sync: GridSync,
+    pub frames: Vec<(f64, f64, f64, f64)>,
+    pub layouts: LayoutFile,
+    /// Where the pointer is over the area, for the scroll wheel.
+    pub pointer: Option<(f64, f64)>,
+}
+
+impl Default for Grid {
+    fn default() -> Self {
+        Grid { preset: GridPreset::single(), cells: vec![Session::new(false)], active: 0, sync: GridSync::default(), frames: vec![], layouts: load_layouts(), pointer: None }
+    }
+}
+
+fn layouts_path() -> std::path::PathBuf {
+    crate::config_dir().join("layouts.json")
+}
+
+fn load_layouts() -> LayoutFile {
+    LayoutFile::parse(&std::fs::read_to_string(layouts_path()).unwrap_or_default())
+}
+
+fn save_layouts(f: &LayoutFile) {
+    let _ = std::fs::create_dir_all(crate::config_dir());
+    let _ = std::fs::write(layouts_path(), serde_json::to_string_pretty(&f.to_json()).unwrap_or_default());
+}
+
+/// Which chart a point of the area is in, and the point in that chart's own coordinates.
+pub fn cell_at(st: &crate::State, x: f64, y: f64) -> Option<(usize, f64, f64)> {
+    if st.grid.frames.len() <= 1 {
+        return Some((0, x, y));
+    }
+    st.grid.frames.iter().position(|f| x >= f.0 && x < f.0 + f.2 && y >= f.1 && y < f.1 + f.3).map(|i| {
+        let f = st.grid.frames[i];
+        (i, x - f.0, y - f.1)
+    })
+}
+
+/// The point in the active chart's coordinates.
+pub fn local(st: &crate::State, x: f64, y: f64) -> (f64, f64) {
+    match st.grid.frames.get(st.grid.active) {
+        Some(f) if st.grid.frames.len() > 1 => (x - f.0, y - f.1),
+        _ => (x, y),
+    }
+}
+
+/// Shows the crosshair in the chart under the pointer (`None`: in none).
+pub fn hover(st: &mut crate::State, at: Option<(f64, f64)>) {
+    st.grid.pointer = at;
+    let hit = at.and_then(|(x, y)| cell_at(st, x, y));
+    let a = st.grid.active;
+    st.s.chart.hover = hit.filter(|h| h.0 == a).map(|h| (h.1, h.2));
+    for (i, c) in st.grid.cells.iter_mut().enumerate() {
+        if i != a {
+            c.chart.hover = hit.filter(|h| h.0 == i).map(|h| (h.1, h.2));
+        }
+    }
+}
+
+/// Draws every chart at its frame; the active one is outlined when there are several.
+pub fn paint(st: &mut crate::State, cr: &cairo::Context, w: f64, h: f64) {
+    let n = st.grid.preset.count();
+    st.grid.frames = st.grid.preset.frames(w, h, if n > 1 { GAP } else { 0.0 }, &[], &[]);
+    let active = st.grid.active;
+    let dark = adw::StyleManager::default().is_dark();
+    for i in 0..n {
+        let f = st.grid.frames[i];
+        let s = if i == active { &mut st.s } else { &mut st.grid.cells[i] };
+        let _ = cr.save();
+        cr.translate(f.0, f.1);
+        cr.rectangle(0.0, 0.0, f.2, f.3);
+        cr.clip();
+        let ops = s.render(f.2, f.3);
+        paint::paint(cr, &ops);
+        // The other charts' legends (the active one's is the label over the area).
+        if i != active {
+            cr.select_font_face("Inter", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
+            cr.set_font_size(12.0);
+            let c = if dark { 0.85 } else { 0.15 };
+            cr.set_source_rgba(c, c, c, 1.0);
+            cr.move_to(10.0, 20.0);
+            let _ = cr.show_text(&s.legend());
+        }
+        let _ = cr.restore();
+    }
+    if n > 1 {
+        let f = st.grid.frames[active];
+        // Adwaita's blue accent.
+        cr.set_source_rgba(0.208, 0.518, 0.894, 0.9);
+        cr.set_line_width(2.0);
+        cr.rectangle(f.0 + 1.0, f.1 + 1.0, f.2 - 2.0, f.3 - 2.0);
+        let _ = cr.stroke();
+    }
+}
+
+/// Puts the legend and compare chips over the active chart, and the header controls in step with it.
+pub fn sync_ui(state: &Shared, ui: &Rc<Ui>) {
+    let (frame, legend, interval, kind) = {
+        let st = state.borrow();
+        let f = st.grid.frames.get(st.grid.active).copied().filter(|_| st.grid.frames.len() > 1).unwrap_or((0.0, 0.0, 0.0, 0.0));
+        (f, st.s.legend(), st.s.interval, st.s.chart.style.kind)
+    };
+    ui.legend_box.set_margin_start(frame.0 as i32);
+    ui.legend_box.set_margin_top(frame.1 as i32);
+    ui.legend.set_text(&legend);
+    ui.syncing.set(true);
+    if let Some(i) = INTERVALS.iter().position(|x| *x == interval) {
+        ui.iv_drop.set_selected(i as u32);
+    }
+    if let Some(i) = ChartType::ALL.iter().position(|x| *x == kind) {
+        ui.type_drop.set_selected(i as u32);
+    }
+    ui.syncing.set(false);
+    compare::refresh(state, ui);
+    if let Some(f) = ui.refresh_tools.borrow().as_ref() {
+        f();
+    }
+    if let Some(f) = ui.refresh_studies.borrow().as_ref() {
+        f();
+    }
+    ui.area.queue_draw();
+}
+
+/// Makes chart `i` the active one.
+pub fn activate(state: &Shared, ui: &Rc<Ui>, i: usize) {
+    {
+        let mut st = state.borrow_mut();
+        let a = st.grid.active;
+        if i == a || i >= st.grid.cells.len() {
+            return;
+        }
+        let st = &mut *st;
+        st.s.chart.hover = None;
+        std::mem::swap(&mut st.s, &mut st.grid.cells[a]);
+        std::mem::swap(&mut st.s, &mut st.grid.cells[i]);
+        st.grid.active = i;
+    }
+    sync_ui(state, ui);
+}
+
+/// Loads chart `i`'s bars (the active chart goes through `load`).
+pub fn load_cell(state: &Shared, ui: &Rc<Ui>, i: usize) {
+    if i == state.borrow().grid.active {
+        load(state, ui);
+        return;
+    }
+    let (symbol, interval) = {
+        let st = state.borrow();
+        let s = &st.grid.cells[i];
+        (s.symbol.clone(), s.interval)
+    };
+    let demo = env("CHARTIZER_DEMO").is_some();
+    let (state, ui) = (state.clone(), ui.clone());
+    glib::spawn_future_local(async move {
+        let (s2, seed) = (symbol.clone(), 42 + i as u64);
+        let r = gio::spawn_blocking(move || {
+            if demo { Ok(demo_bars(600, seed, interval)) } else { chartizer_data::bars(&s2, interval, true) }
+        })
+        .await;
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        let a = st.grid.active;
+        let Some(s) = (if i == a { Some(&mut st.s) } else { st.grid.cells.get_mut(i) }) else { return };
+        if s.symbol != symbol || s.interval != interval {
+            return;
+        }
+        if let Ok(Ok(bars)) = r {
+            if !bars.is_empty() {
+                let missing = s.missing_compares();
+                s.set_bars(bars);
+                for (k, c) in missing.into_iter().enumerate() {
+                    let b = if demo { Ok(demo_bars(600, 43 + k as u64, interval)) } else { chartizer_data::bars(&c, interval, true) };
+                    if let Ok(b) = b {
+                        s.set_compare_bars(&c, b);
+                    }
+                }
+            }
+        }
+        ui.area.queue_draw();
+    });
+}
+
+/// Changes the grid: new charts copy the active one's setup and symbol (as setPreset).
+pub fn set_preset(state: &Shared, ui: &Rc<Ui>, p: GridPreset) {
+    let added = {
+        let mut st = state.borrow_mut();
+        let n = p.count();
+        let model = st.s.capture_layout("", true);
+        let dark = adw::StyleManager::default().is_dark();
+        let old = st.grid.cells.len();
+        while st.grid.cells.len() < n {
+            let mut s = Session::new(dark);
+            s.apply_layout(&model);
+            st.grid.cells.push(s);
+        }
+        if st.grid.active >= n {
+            let a = st.grid.active;
+            let st = &mut *st;
+            std::mem::swap(&mut st.s, &mut st.grid.cells[a]);
+            std::mem::swap(&mut st.s, &mut st.grid.cells[n - 1]);
+            st.grid.active = n - 1;
+        }
+        st.grid.cells.truncate(n);
+        st.grid.preset = p;
+        old..n
+    };
+    for i in added {
+        load_cell(state, ui, i);
+    }
+    save_window(state);
+    ui.area.queue_draw();
+    glib::idle_add_local_once({
+        let (state, ui) = (state.clone(), ui.clone());
+        move || sync_ui(&state, &ui)
+    });
+}
+
+/// Applies a symbol or timeframe change of the active chart to the others, when the grid follows it.
+pub fn follow(state: &Shared, ui: &Rc<Ui>) {
+    let todo: Vec<usize> = {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        let (sym, iv, sync, a) = (st.s.symbol.clone(), st.s.interval, st.grid.sync, st.grid.active);
+        let mut v = vec![];
+        for (i, c) in st.grid.cells.iter_mut().enumerate() {
+            if i == a {
+                continue;
+            }
+            let mut changed = false;
+            if sync.symbol && c.symbol != sym {
+                c.symbol = sym.clone();
+                changed = true;
+            }
+            if sync.interval && c.interval != iv {
+                c.interval = iv;
+                changed = true;
+            }
+            if changed {
+                v.push(i);
+            }
+        }
+        v
+    };
+    for i in todo {
+        load_cell(state, ui, i);
+    }
+}
+
+/// The window's grid as a GridSnapshot (Grid.swift), every chart's setup with its symbol.
+fn snapshot(st: &crate::State) -> Value {
+    let cells: Vec<Value> = (0..st.grid.cells.len())
+        .map(|i| if i == st.grid.active { st.s.capture_layout("", true) } else { st.grid.cells[i].capture_layout("", true) })
+        .collect();
+    let n = st.grid.preset.groups.len();
+    json!({
+        "preset": st.grid.preset.to_json(),
+        "cells": cells,
+        "active": st.grid.active,
+        "outer": vec![1.0 / n as f64; n],
+        "inner": st.grid.preset.groups.iter().map(|k| vec![1.0 / *k as f64; *k]).collect::<Vec<_>>(),
+        "sync": st.grid.sync.to_json(),
+    })
+}
+
+/// windows.json-like local state: this window's grid, so it comes back next time.
+fn save_window(state: &Shared) {
+    let st = state.borrow();
+    let _ = std::fs::create_dir_all(crate::config_dir());
+    let _ = std::fs::write(crate::config_dir().join("grid.json"), snapshot(&st).to_string());
+}
+
+/// Restores a GridSnapshot: its charts, with their symbols unless `keep_symbols`.
+pub fn apply_snapshot(state: &Shared, ui: &Rc<Ui>, g: &Value, keep_symbols: bool) {
+    let Some(p) = GridPreset::from_json(&g["preset"]) else { return };
+    let cells = g["cells"].as_array().cloned().unwrap_or_default();
+    {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        let dark = adw::StyleManager::default().is_dark();
+        // Back to one slot layout: the active chart in its place.
+        let a = st.grid.active;
+        std::mem::swap(&mut st.s, &mut st.grid.cells[a]);
+        let mut old = std::mem::take(&mut st.grid.cells);
+        let mut next = vec![];
+        for i in 0..p.count() {
+            let mut s = if i < old.len() { std::mem::replace(&mut old[i], Session::new(dark)) } else { Session::new(dark) };
+            if let Some(l) = cells.get(i) {
+                let mut l = l.clone();
+                if keep_symbols && i < old.len() {
+                    l.as_object_mut().map(|o| o.remove("symbol"));
+                }
+                let sym = s.symbol.clone();
+                s.apply_layout(&l);
+                if s.symbol != sym {
+                    s.chart.bars.clear();
+                }
+            }
+            next.push(s);
+        }
+        st.grid.cells = next;
+        st.grid.preset = p;
+        st.grid.sync = GridSync::from_json(&g["sync"]);
+        let a = g["active"].as_u64().unwrap_or(0) as usize;
+        st.grid.active = a.min(st.grid.cells.len() - 1);
+        let a = st.grid.active;
+        std::mem::swap(&mut st.s, &mut st.grid.cells[a]);
+    }
+    let n = state.borrow().grid.cells.len();
+    for i in 0..n {
+        load_cell(state, ui, i);
+    }
+    save_window(state);
+    sync_ui(state, ui);
+}
+
+/// Restores the grid saved last time (or CHARTIZER_GRID=RxC, a debug hook).
+pub fn restore(state: &Shared, ui: &Rc<Ui>) {
+    if let Some(p) = env("CHARTIZER_GRID").and_then(|g| GridPreset::parse(&g)) {
+        set_preset(state, ui, p);
+        // Different symbols in each chart, from the watchlist, for screenshots.
+        let syms: Vec<String> = state.borrow().lists.current().symbols.iter().filter(|s| !s.starts_with("###")).cloned().collect();
+        let n = state.borrow().grid.cells.len();
+        for i in 1..n {
+            if let Some(s) = syms.get(i) {
+                state.borrow_mut().grid.cells[i].symbol = s.clone();
+                load_cell(state, ui, i);
+            }
+        }
+        return;
+    }
+    if let Some(g) = std::fs::read_to_string(crate::config_dir().join("grid.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+        if g["cells"].as_array().map(|c| c.len()).unwrap_or(0) > 1 {
+            apply_snapshot(state, ui, &g, false);
+        }
+    }
+}
+
+/// The grid button's popover: presets by number of charts, and what the charts follow.
+pub fn grid_button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
+    let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_top(8).margin_bottom(8).margin_start(8).margin_end(8).build();
+    let pop = gtk::Popover::builder().child(&body).build();
+    let flow = gtk::Grid::builder().row_spacing(4).column_spacing(4).build();
+    for (row, (n, presets)) in GridPreset::presets().into_iter().enumerate() {
+        flow.attach(&gtk::Label::builder().label(n.to_string()).css_classes(["dim-label"]).width_chars(3).build(), 0, row as i32, 1, 1);
+        for (col, p) in presets.into_iter().enumerate() {
+            let b = gtk::Button::builder().child(&preset_icon(&p)).tooltip_text(p.name()).css_classes(["flat"]).build();
+            let (state, ui, pop) = (state.clone(), ui.clone(), pop.clone());
+            b.connect_clicked(move |_| {
+                pop.popdown();
+                set_preset(&state, &ui, p.clone());
+            });
+            flow.attach(&b, col as i32 + 1, row as i32, 1, 1);
+        }
+    }
+    body.append(&flow);
+    body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    body.append(&gtk::Label::builder().label("All charts follow").xalign(0.0).css_classes(["heading"]).build());
+    let sync = state.borrow().grid.sync;
+    for (key, label, on) in [("symbol", "Symbol", sync.symbol), ("interval", "Timeframe", sync.interval)] {
+        let c = gtk::CheckButton::builder().label(label).active(on).build();
+        let (state, ui) = (state.clone(), ui.clone());
+        c.connect_toggled(move |c| {
+            {
+                let mut st = state.borrow_mut();
+                match key {
+                    "symbol" => st.grid.sync.symbol = c.is_active(),
+                    _ => st.grid.sync.interval = c.is_active(),
+                }
+            }
+            follow(&state, &ui);
+            save_window(&state);
+        });
+        body.append(&c);
+    }
+    gtk::MenuButton::builder().icon_name("view-grid-symbolic").popover(&pop).tooltip_text("Charts in the window").build()
+}
+
+/// A small drawing of a preset's cells.
+fn preset_icon(p: &GridPreset) -> gtk::DrawingArea {
+    let p = p.clone();
+    let a = gtk::DrawingArea::builder().content_width(28).content_height(20).build();
+    a.set_draw_func(move |a, cr, w, h| {
+        let c = a.color();
+        cr.set_source_rgba(c.red() as f64, c.green() as f64, c.blue() as f64, 0.85);
+        cr.set_line_width(1.2);
+        for f in p.frames(w as f64 - 2.0, h as f64 - 2.0, 2.0, &[], &[]) {
+            cr.rectangle(f.0 + 1.5, f.1 + 1.5, f.2 - 1.0, f.3 - 1.0);
+        }
+        let _ = cr.stroke();
+    });
+    a
+}
+
+/// The Layout menu: switch, save, save as, rename, delete, include the symbol.
+pub fn layout_button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
+    let b = gtk::MenuButton::builder().label("Layout").tooltip_text("Saved layouts").build();
+    let rebuild: Rc<dyn Fn()> = {
+        let (state, b) = (state.clone(), b.clone());
+        Rc::new(move || {
+            let st = state.borrow();
+            let menu = gio::Menu::new();
+            let names = gio::Menu::new();
+            let m = st.grid.layouts.menu();
+            let current = m["current"].as_str().unwrap_or("").to_string();
+            let modified = !same_setup(&st.s.capture_layout("", false), &current_layout(&st));
+            for l in m["layouts"].as_array().into_iter().flatten() {
+                let id = l["id"].as_str().unwrap_or("");
+                let mut name = l["name"].as_str().unwrap_or("").to_string();
+                if id == current && modified {
+                    name.push_str(" •");
+                }
+                let item = gio::MenuItem::new(Some(&name), None);
+                item.set_action_and_target_value(Some("win.layout-select"), Some(&id.to_variant()));
+                names.append_item(&item);
+            }
+            menu.append_section(None, &names);
+            let actions = gio::Menu::new();
+            if current != DEFAULT_LAYOUT_ID {
+                actions.append(Some("Save"), Some("win.layout-save"));
+            }
+            actions.append(Some("Save as…"), Some("win.layout-save-as"));
+            if current != DEFAULT_LAYOUT_ID {
+                actions.append(Some("Rename…"), Some("win.layout-rename"));
+                actions.append(Some("Delete"), Some("win.layout-delete"));
+            }
+            actions.append(Some("Include symbol"), Some("win.layout-include-symbol"));
+            menu.append_section(None, &actions);
+            b.set_menu_model(Some(&menu));
+        })
+    };
+    rebuild();
+    {
+        let rebuild = rebuild.clone();
+        b.connect_notify_local(Some("active"), move |b, _| {
+            if b.is_active() {
+                rebuild();
+            }
+        });
+    }
+    let win = &ui.window;
+    let edit = {
+        let (state, rebuild) = (state.clone(), rebuild.clone());
+        Rc::new(move |op: Value| {
+            let mut st = state.borrow_mut();
+            if st.grid.layouts.apply(&op) {
+                save_layouts(&st.grid.layouts);
+            }
+            drop(st);
+            rebuild();
+        })
+    };
+    let action = |name: &str, f: Box<dyn Fn(Option<&glib::Variant>)>, ty: Option<&glib::VariantTy>| {
+        let a = gio::SimpleAction::new(name, ty);
+        a.connect_activate(move |_, v| f(v));
+        win.add_action(&a);
+    };
+    {
+        let (state, ui, edit) = (state.clone(), ui.clone(), edit.clone());
+        action("layout-select", Box::new(move |v| {
+            let Some(id) = v.and_then(|v| v.get::<String>()) else { return };
+            let l = if id == DEFAULT_LAYOUT_ID { default_layout() } else { state.borrow().grid.layouts.get(&id).cloned().unwrap_or(Value::Null) };
+            edit(json!({"op":"select","id":id}));
+            apply_layout(&state, &ui, &l);
+        }), Some(glib::VariantTy::STRING));
+    }
+    {
+        let (state, edit) = (state.clone(), edit.clone());
+        action("layout-save", Box::new(move |_| {
+            let (id, l) = {
+                let st = state.borrow();
+                (st.grid.layouts.current_id(), capture(&st, "", st.grid.layouts.include_symbol))
+            };
+            edit(json!({"op":"save","id":id,"layout":l}));
+        }), None);
+    }
+    {
+        let (state, ui, edit) = (state.clone(), ui.clone(), edit.clone());
+        action("layout-save-as", Box::new(move |_| {
+            let (state, edit) = (state.clone(), edit.clone());
+            crate::lists::ask_name(&ui, "Save layout as", "", move |name| {
+                let l = {
+                    let st = state.borrow();
+                    capture(&st, &name, st.grid.layouts.include_symbol)
+                };
+                edit(json!({"op":"saveAs","layout":l}));
+            });
+        }), None);
+    }
+    {
+        let (state, ui, edit) = (state.clone(), ui.clone(), edit.clone());
+        action("layout-rename", Box::new(move |_| {
+            let (id, name) = {
+                let st = state.borrow();
+                let id = st.grid.layouts.current_id();
+                let name = st.grid.layouts.get(&id).and_then(|l| l["name"].as_str()).unwrap_or("").to_string();
+                (id, name)
+            };
+            let edit = edit.clone();
+            crate::lists::ask_name(&ui, "Rename layout", &name, move |n| edit(json!({"op":"rename","id":id,"name":n})));
+        }), None);
+    }
+    {
+        let (state, edit) = (state.clone(), edit.clone());
+        action("layout-delete", Box::new(move |_| {
+            let id = state.borrow().grid.layouts.current_id();
+            edit(json!({"op":"delete","id":id}));
+        }), None);
+    }
+    {
+        let include = state.borrow().grid.layouts.include_symbol;
+        let a = gio::SimpleAction::new_stateful("layout-include-symbol", None, &include.to_variant());
+        let edit = edit.clone();
+        a.connect_activate(move |a, _| {
+            let on = !a.state().and_then(|s| s.get::<bool>()).unwrap_or(false);
+            a.set_state(&on.to_variant());
+            edit(json!({"op":"includeSymbol","on":on}));
+        });
+        win.add_action(&a);
+    }
+    b
+}
+
+fn default_layout() -> Value {
+    let mut l = Session::new(false).capture_layout("Default", false);
+    l["id"] = json!(DEFAULT_LAYOUT_ID);
+    l
+}
+
+fn current_layout(st: &crate::State) -> Value {
+    let id = st.grid.layouts.current_id();
+    if id == DEFAULT_LAYOUT_ID { default_layout() } else { st.grid.layouts.get(&id).cloned().unwrap_or_else(default_layout) }
+}
+
+/// The active chart's setup, with the grid when there are several charts.
+fn capture(st: &crate::State, name: &str, include_symbol: bool) -> Value {
+    let mut l = st.s.capture_layout(name, include_symbol);
+    if st.grid.cells.len() > 1 {
+        l["grid"] = snapshot(st);
+    }
+    l
+}
+
+/// Applies a layout: its grid (or back to one chart), then the active chart's setup (Store.applyLayout).
+pub fn apply_layout(state: &Shared, ui: &Rc<Ui>, l: &Value) {
+    if l.is_null() {
+        return;
+    }
+    if l["grid"].is_object() {
+        apply_snapshot(state, ui, &l["grid"], l["symbol"].is_null());
+    } else if state.borrow().grid.cells.len() > 1 {
+        set_preset(state, ui, GridPreset::single());
+    }
+    let (sym, iv) = {
+        let st = state.borrow();
+        (st.s.symbol.clone(), st.s.interval)
+    };
+    state.borrow_mut().s.apply_layout(l);
+    settings::save(state);
+    let reload = {
+        let st = state.borrow();
+        st.s.symbol != sym || st.s.interval != iv || !st.s.missing_compares().is_empty()
+    };
+    if reload {
+        load(state, ui);
+    }
+    sync_ui(state, ui);
+}

@@ -492,12 +492,73 @@ impl Session {
                 Value::Array(self.chart.drawings.iter().map(Drawing::to_json).collect())
             }
             "settings" => self.settings_json(),
+            "layout" => self.capture_layout(v["name"].as_str().unwrap_or(""), v["includeSymbol"].as_bool().unwrap_or(false)),
+            "applyLayout" => {
+                self.apply_layout(&v["layout"]);
+                json!({"symbol": self.symbol, "interval": self.interval.name()})
+            }
             "applySettings" => {
                 self.apply_settings(v.get("settings").unwrap_or(&Value::Null));
                 self.settings_json()
             }
             other => json!({"error": format!("unknown command {other}")}),
         }
+    }
+
+    /// This chart's setup as a Swift ChartLayout (Store.captureLayout), with a fresh id; symbol and compares only
+    /// when `include_symbol`.
+    pub fn capture_layout(&self, name: &str, include_symbol: bool) -> Value {
+        let o = self.chart.options;
+        let mut l = json!({
+            "id": new_id(),
+            "name": name,
+            "interval": self.interval.name(),
+            "chartStyle": serde_json::to_value(&self.chart.style).unwrap_or(Value::Null),
+            "studies": self.studies.iter().map(StudyRecord::to_json).collect::<Vec<_>>(),
+            "movingAverages": self.averages_json(),
+            "hidden": [],
+            "logScale": o.log,
+            "percentScale": o.percent,
+            "inverted": o.inverted,
+            "autoScale": o.auto_scale,
+            "extendedHours": defaults::EXTENDED_HOURS,
+        });
+        if include_symbol {
+            l["symbol"] = json!(self.symbol);
+            l["compares"] = json!(self.compare_symbols);
+        }
+        l
+    }
+
+    /// Applies a saved ChartLayout's setup (Store.applyLayout); the shell reloads bars when the symbol or timeframe
+    /// changed. The grid part is the shell's.
+    pub fn apply_layout(&mut self, l: &Value) {
+        if let Some(i) = l["interval"].as_str().and_then(Interval::from_name) {
+            self.interval = i;
+        }
+        if l["chartStyle"].is_object() {
+            self.chart.style = crate::theme::ChartStyle::from_value(&l["chartStyle"]);
+        }
+        let mut settings = json!({});
+        for k in ["studies", "movingAverages"] {
+            if l[k].is_array() {
+                settings[k] = l[k].clone();
+            }
+        }
+        if let Some(c) = l["compares"].as_array() {
+            settings["compareSymbols"] = json!(c);
+        }
+        self.apply_settings(&settings);
+        let b = |k: &str, d: bool| l[k].as_bool().unwrap_or(d);
+        let o = &mut self.chart.options;
+        o.log = b("logScale", o.log);
+        o.percent = b("percentScale", o.percent);
+        o.inverted = b("inverted", o.inverted);
+        o.auto_scale = b("autoScale", o.auto_scale);
+        if let Some(s) = l["symbol"].as_str() {
+            self.symbol = s.to_string();
+        }
+        self.recompute();
     }
 
     /// What the shells save: `{"studies": […], "movingAverages": […]}` in the Swift app's shapes.

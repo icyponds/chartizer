@@ -205,6 +205,43 @@ fn load_compares(c: &mut Session, demo: bool) {
     }
 }
 
+/// Stateless helpers as JSON in, JSON out, so new ones don't grow the ABI: `{"fn":"gridPresets"}`,
+/// `{"fn":"gridFrames","preset","w","h","gap","outer","inner"}`, `{"fn":"layoutsMenu","file"}`,
+/// `{"fn":"layoutsApply","file","op"}` (the new file text, or null when nothing changed), `{"fn":"layoutGet","file","id"}`,
+/// `{"fn":"sameSetup","a","b"}`. `file` is layouts.json's text.
+#[no_mangle]
+pub extern "C" fn cz_call(json: *const c_char) -> *mut c_char {
+    use chartizer_core::layouts::{same_setup, GridPreset, LayoutFile};
+    use serde_json::{json, Value};
+    let v = serde_json::from_str::<Value>(&s(json)).unwrap_or_default();
+    let file = || LayoutFile::parse(v["file"].as_str().unwrap_or(""));
+    let r = match v["fn"].as_str().unwrap_or("") {
+        "gridPresets" => Value::Array(
+            GridPreset::presets()
+                .into_iter()
+                .map(|(n, ps)| json!({"count": n, "presets": ps.iter().map(|p| json!({"preset": p.to_json(), "name": p.name()})).collect::<Vec<_>>()}))
+                .collect(),
+        ),
+        "gridParse" => GridPreset::parse(v["text"].as_str().unwrap_or("")).map(|p| p.to_json()).unwrap_or(Value::Null),
+        "gridFrames" => {
+            let p = GridPreset::from_json(&v["preset"]).unwrap_or_else(GridPreset::single);
+            let f = |k: &str| v[k].as_f64().unwrap_or(0.0);
+            let outer: Vec<f64> = v["outer"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
+            let inner: Vec<Vec<f64>> = v["inner"].as_array().map(|a| a.iter().map(|r| r.as_array().map(|r| r.iter().filter_map(Value::as_f64).collect()).unwrap_or_default()).collect()).unwrap_or_default();
+            json!(p.frames(f("w"), f("h"), f("gap"), &outer, &inner).iter().map(|r| [r.0, r.1, r.2, r.3]).collect::<Vec<_>>())
+        }
+        "layoutsMenu" => file().menu(),
+        "layoutsApply" => {
+            let mut f = file();
+            if f.apply(&v["op"]) { Value::String(f.to_json().to_string()) } else { Value::Null }
+        }
+        "layoutGet" => file().get(v["id"].as_str().unwrap_or("")).cloned().unwrap_or(Value::Null),
+        "sameSetup" => json!(same_setup(&v["a"], &v["b"])),
+        other => json!({"error": format!("unknown fn {other}")}),
+    };
+    out(r.to_string())
+}
+
 /// Symbol search: `[{"symbol","display","name","exchange","kind"}, …]`. `watchlist`: a JSON array of the watchlists'
 /// symbols; `online` 0 gives the instant offline part only (no network), 1 adds Yahoo's search (blocks).
 #[no_mangle]
