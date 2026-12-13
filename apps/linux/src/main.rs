@@ -5,6 +5,7 @@
 //! CHARTIZER_DEMO=1 (generated bars, no network), CHARTIZER_SCREENSHOT=<file.png> (saves the window once the chart
 //! has loaded, then quits), CHARTIZER_HOVER=x,y (a crosshair for screenshots), CHARTIZER_DARK=1.
 
+mod compare;
 mod draw_tools;
 mod lists;
 mod paint;
@@ -40,7 +41,7 @@ pub(crate) struct State {
 
 pub(crate) type Shared = Rc<RefCell<State>>;
 
-fn env(k: &str) -> Option<String> {
+pub(crate) fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
@@ -84,6 +85,10 @@ pub(crate) struct Ui {
     toast: adw::ToastOverlay,
     window: adw::ApplicationWindow,
     list_button: gtk::MenuButton,
+    pct_btn: gtk::ToggleButton,
+    /// Compare chips under the legend, and the same list in the Compare popover.
+    compare_chips: gtk::Box,
+    compare_list: gtk::Box,
     /// Syncs the drawing toolbar with the core (set once the toolbar exists).
     refresh_tools: RefCell<Option<Rc<dyn Fn()>>>,
 }
@@ -121,6 +126,7 @@ fn load(state: &Shared, ui: &Rc<Ui>) {
         ui.legend.set_text(&st.s.legend());
         drop(st);
         ui.area.queue_draw();
+        compare::fetch(&state, &ui);
         // Debug hook: CHARTIZER_DRAW_DEMO places one of each favorite drawing tool (CI screenshots).
         if env("CHARTIZER_DRAW_DEMO").is_some() {
             let (state, ui) = (state.clone(), ui.clone());
@@ -250,7 +256,11 @@ fn build(app: &adw::Application) {
     legend.add_css_class("numeric");
     legend.set_can_target(false);
     let overlay = gtk::Overlay::builder().child(&area).build();
-    overlay.add_overlay(&legend);
+    let compare_chips = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).margin_start(10).build();
+    let legend_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).halign(gtk::Align::Start).valign(gtk::Align::Start).build();
+    legend_box.append(&legend);
+    legend_box.append(&compare_chips);
+    overlay.add_overlay(&legend_box);
 
     // Sidebar: the watchlist.
     let list = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).build();
@@ -303,7 +313,15 @@ fn build(app: &adw::Application) {
     bp.add_setter(&split, "collapsed", Some(&true.to_value()));
     window.add_breakpoint(bp);
 
-    let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone(), refresh_tools: RefCell::new(None) });
+    let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone(), pct_btn: pct_btn.clone(), compare_chips: compare_chips.clone(), compare_list: gtk::Box::new(gtk::Orientation::Vertical, 2), refresh_tools: RefCell::new(None) });
+    let compare_btn = compare::button(&state, &ui);
+    header.pack_start(&compare_btn);
+    // Debug hook: CHARTIZER_COMPARE=QQQ,AAPL/MSFT adds compares (CI screenshots).
+    if let Some(c) = env("CHARTIZER_COMPARE") {
+        for sym in c.split(',') {
+            state.borrow_mut().s.add_compare(sym);
+        }
+    }
     lists::install_actions(&state, &ui);
     lists::rebuild_menu(&state, &ui);
     add_button.set_popover(Some(&lists::add_popover(&state, &ui)));
@@ -505,7 +523,9 @@ fn build(app: &adw::Application) {
     {
         let (state, ui) = (state.clone(), ui.clone());
         pct_btn.connect_toggled(move |b| {
-            state.borrow_mut().s.chart.options.percent = b.is_active();
+            let mut st = state.borrow_mut();
+            let log = st.s.chart.options.log;
+            st.s.set_scale(log, b.is_active());
             ui.area.queue_draw();
         });
     }
@@ -546,13 +566,14 @@ fn build(app: &adw::Application) {
     save_lists(&state.borrow().lists);
     fill_list(&state, &ui);
     window.present();
-    // Debug hook: CHARTIZER_POPUP=lists | add | row:N opens that menu (CI screenshots).
+    // Debug hook: CHARTIZER_POPUP=lists | add | compare | studies | averages | row:N opens that menu (CI screenshots).
     if let Some(p) = env("CHARTIZER_POPUP") {
-        let (state, ui, add_button) = (state.clone(), ui.clone(), add_button.clone());
+        let (state, ui, add_button, compare_btn) = (state.clone(), ui.clone(), add_button.clone(), compare_btn.clone());
         glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || match p.as_str() {
             "lists" => ui.list_button.popup(),
             "studies" | "averages" => settings::open(&state, &ui, &p),
             "add" => add_button.popup(),
+            "compare" => compare_btn.popup(),
             r if r.starts_with("row:") => {
                 if let Ok(i) = r[4..].parse::<usize>() {
                     if let Some(row) = ui.list.row_at_index(i as i32) {

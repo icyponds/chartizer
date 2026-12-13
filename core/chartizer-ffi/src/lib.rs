@@ -89,6 +89,7 @@ pub extern "C" fn cz_chart_load(h: *mut Session, symbol: *const c_char, interval
         match bars {
             Ok(b) if !b.is_empty() => {
                 c.set_bars(b);
+                load_compares(c, demo != 0);
                 None
             }
             Ok(_) => Some(format!("No data for {}", chartizer_core::symbols::display(&c.symbol))),
@@ -128,10 +129,7 @@ pub extern "C" fn cz_chart_toggle_study(h: *mut Session, short: *const c_char, o
 
 #[no_mangle]
 pub extern "C" fn cz_chart_set_scale(h: *mut Session, log: i32, percent: i32) {
-    with(h, |c| {
-        c.chart.options.log = log != 0;
-        c.chart.options.percent = percent != 0;
-    });
+    with(h, |c| c.set_scale(log != 0, percent != 0));
 }
 
 #[no_mangle]
@@ -171,7 +169,40 @@ pub extern "C" fn cz_chart_legend(h: *mut Session) -> *mut c_char {
 #[no_mangle]
 pub extern "C" fn cz_chart_command(h: *mut Session, json: *const c_char) -> *mut c_char {
     let v = serde_json::from_str::<serde_json::Value>(&s(json)).unwrap_or_default();
-    out(with(h, |c| c.command(&v).to_string()).unwrap_or_else(|| r#"{"error":"busy"}"#.into()))
+    out(with(h, |c| {
+        // Commands that fetch (and so block): the shells call them off the UI thread.
+        if v["cmd"] == "loadCompares" {
+            load_compares(c, v["demo"].as_bool().unwrap_or(false));
+            return c.command(&serde_json::json!({"cmd": "compares"})).to_string();
+        }
+        c.command(&v).to_string()
+    })
+    .unwrap_or_else(|| r#"{"error":"busy"}"#.into()))
+}
+
+/// Fetches the compare symbols not loaded for this timeframe yet, in parallel (generated bars for demos).
+fn load_compares(c: &mut Session, demo: bool) {
+    let iv = c.interval;
+    let missing = c.missing_compares();
+    let handles: Vec<_> = missing
+        .into_iter()
+        .enumerate()
+        .map(|(k, sym)| {
+            std::thread::spawn(move || {
+                let b = if demo {
+                    Ok(session::demo_bars(600, 43 + k as u64, iv))
+                } else {
+                    chartizer_data::bars(&sym, iv, session::defaults::EXTENDED_HOURS)
+                };
+                (sym, b)
+            })
+        })
+        .collect();
+    for h in handles {
+        if let Ok((sym, Ok(b))) = h.join() {
+            c.set_compare_bars(&sym, b);
+        }
+    }
 }
 
 /// The draw list for a `width` × `height` chart (points), as JSON.

@@ -162,6 +162,13 @@ fn encode(s: &str) -> String {
 /// A symbol's bars for a timeframe, cleaned and resampled: crypto from Coinbase, everything else from Yahoo.
 /// `extended`: pre- and post-market bars on intraday charts.
 pub fn bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
+    if let Some(e) = chartizer_core::expr::Expr::parse(symbol) {
+        return formula_bars(&e, interval, extended);
+    }
+    leaf_bars(symbol, interval, extended)
+}
+
+fn leaf_bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
     if let Some(product) = symbols::crypto_product(symbol) {
         return coinbase::bars(&product, interval);
     }
@@ -170,10 +177,42 @@ pub fn bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>
 
 /// The latest price and previous close (crypto: change since 00:00 UTC, as in the Mac app).
 pub fn quote(symbol: &str) -> Result<Quote, DataError> {
+    if let Some(e) = chartizer_core::expr::Expr::parse(symbol) {
+        let qs: std::collections::HashMap<String, Quote> = quotes(&e.symbols()).into_iter().collect();
+        let price = e.eval(&|s| qs.get(s).map(|q| q.price));
+        let prev = e.eval(&|s| qs.get(s).map(|q| q.previous_close));
+        return match (price, prev) {
+            (Some(price), Some(previous_close)) => Ok(Quote { price, previous_close }),
+            _ => Err(DataError::BadResponse(format!("No quote for {symbol}"))),
+        };
+    }
     if let Some(product) = symbols::crypto_product(symbol) {
         return coinbase::quote(&product);
     }
     yahoo_quote(symbol)
+}
+
+/// A spread or ratio ("AAPL/COST", "(NVDA+AMD)/2"): each ticker's bars fetched in parallel, matched by time (by
+/// date on daily and longer charts), as ExpressionProvider in the Mac app.
+fn formula_bars(e: &chartizer_core::expr::Expr, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
+    use std::collections::{HashMap, HashSet};
+    let tz = chrono_tz::America::New_York;
+    let handles: Vec<_> = e
+        .symbols()
+        .into_iter()
+        .map(|s| std::thread::spawn(move || (s.clone(), leaf_bars(&s, interval, extended))))
+        .collect();
+    let mut series: HashMap<String, HashMap<u64, Bar>> = HashMap::new();
+    let mut times: Option<HashSet<u64>> = None;
+    for h in handles {
+        let (s, r) = h.join().map_err(|_| DataError::BadResponse("fetch failed".into()))?;
+        let m: HashMap<u64, Bar> = r?.into_iter().map(|b| (chartizer_core::expr::bucket(b.time, interval, tz).to_bits(), b)).collect();
+        let keys: HashSet<u64> = m.keys().copied().collect();
+        times = Some(match times { Some(t) => t.intersection(&keys).copied().collect(), None => keys });
+        series.insert(s, m);
+    }
+    let ts: Vec<f64> = times.unwrap_or_default().into_iter().map(f64::from_bits).collect();
+    Ok(chartizer_core::expr::combine(e, &series, &ts))
 }
 
 fn yahoo_bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {

@@ -1,0 +1,44 @@
+use chartizer_core::session::{demo_bars, Session};
+use chartizer_core::Interval;
+use serde_json::json;
+
+#[test]
+fn compares_switch_to_percent_and_round_trip() {
+    let mut s = Session::new(false);
+    s.interval = Interval::D1;
+    s.set_bars(demo_bars(300, 1, Interval::D1));
+    assert!(!s.chart.options.percent);
+    let r = s.command(&json!({"cmd":"addCompare","symbol":"qqq"}));
+    assert_eq!(r["added"], true);
+    assert_eq!(r["percent"], true);
+    assert_eq!(r["missing"], json!(["QQQ"]));
+    assert_eq!(s.command(&json!({"cmd":"addCompare","symbol":"QQQ"}))["added"], false);
+    assert_eq!(s.command(&json!({"cmd":"addCompare","symbol":"SPY"}))["added"], false, "the chart's own symbol");
+    s.set_compare_bars("QQQ", demo_bars(300, 2, Interval::D1));
+    assert_eq!(s.chart.compares.len(), 1);
+    assert_eq!(s.chart.compares[0].values.len(), 300);
+    let c = s.command(&json!({"cmd":"compares"}));
+    assert!(c["compares"][0]["change"].is_number());
+    assert_eq!(c["compares"][0]["color"], "#FF6D00");
+    assert!(s.render(900.0, 600.0).len() > 10);
+    // Saved and restored.
+    let saved = s.settings_json();
+    assert_eq!(saved["compareSymbols"], json!(["QQQ"]));
+    let mut t = Session::new(false);
+    t.apply_settings(&saved);
+    assert_eq!(t.compare_symbols, vec!["QQQ".to_string()]);
+    // The last one going turns % off again, unless the person chose it.
+    s.command(&json!({"cmd":"removeCompare","symbol":"QQQ"}));
+    assert!(!s.chart.options.percent);
+    s.add_compare("IWM");
+    s.set_scale(false, false);
+    s.set_scale(false, true);
+    s.remove_compare("IWM");
+    assert!(s.chart.options.percent);
+    // A new timeframe needs the compare bars again.
+    s.add_compare("DIA");
+    s.set_compare_bars("DIA", demo_bars(300, 3, Interval::D1));
+    s.interval = Interval::W1;
+    s.set_bars(demo_bars(200, 1, Interval::W1));
+    assert_eq!(s.missing_compares(), vec!["DIA".to_string()]);
+}

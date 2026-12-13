@@ -67,7 +67,16 @@ pub struct Session {
     pub drawings: std::collections::BTreeMap<String, Vec<Drawing>>,
     drawings_symbol: String,
     drag: Option<DrawingDrag>,
+    /// Symbols (or formulas) drawn against the chart (Store.compareSymbols), and their bars at `compare_interval`.
+    pub compare_symbols: Vec<String>,
+    pub compare_bars: std::collections::HashMap<String, Vec<Bar>>,
+    compare_interval: Option<Interval>,
+    /// The % scale was switched on by the first compare (and goes off with the last).
+    percent_from_compare: bool,
 }
+
+/// Compare line colors, in order (ChartView.swift compareColors).
+pub const COMPARE_COLORS: [&str; 6] = crate::theme::palette::COMPARES;
 
 /// A drawing being dragged: one of its points (a handle) or all of them (the body).
 #[derive(Clone, Debug)]
@@ -99,6 +108,10 @@ impl Session {
             drawings: Default::default(),
             drawings_symbol: String::new(),
             drag: None,
+            compare_symbols: vec![],
+            compare_bars: Default::default(),
+            compare_interval: None,
+            percent_from_compare: false,
         }
     }
 
@@ -227,6 +240,10 @@ impl Session {
 
     pub fn set_bars(&mut self, bars: Vec<Bar>) {
         self.sync_drawings();
+        if self.compare_interval != Some(self.interval) {
+            self.compare_bars.clear();
+            self.compare_interval = Some(self.interval);
+        }
         self.chart.close_only = is_close_only(&bars, crypto_product(&self.symbol).is_some());
         self.chart.bars = bars;
         self.chart.interval = self.interval;
@@ -453,6 +470,23 @@ impl Session {
                 self.tap(x, y, false);
                 json!({"count": self.chart.drawings.len()})
             }
+            "compares" => self.compares_json(),
+            "addCompare" => {
+                let ok = self.add_compare(v["symbol"].as_str().unwrap_or(""));
+                let mut r = self.compares_json();
+                r["added"] = json!(ok);
+                r
+            }
+            "removeCompare" => {
+                self.remove_compare(v["symbol"].as_str().unwrap_or(""));
+                self.compares_json()
+            }
+            "clearCompares" => {
+                for s in self.compare_symbols.clone() {
+                    self.remove_compare(&s);
+                }
+                self.compares_json()
+            }
             "drawings" => {
                 self.sync_drawings();
                 Value::Array(self.chart.drawings.iter().map(Drawing::to_json).collect())
@@ -481,6 +515,7 @@ impl Session {
             "movingAverages": self.averages_json(),
             "drawings": drawings.iter().map(|(k, v)| (k.clone(), Value::Array(v.iter().map(Drawing::to_json).collect()))).collect::<serde_json::Map<_, _>>(),
             "magnet": self.chart.magnet,
+            "compareSymbols": self.compare_symbols,
         })
     }
 
@@ -509,13 +544,101 @@ impl Session {
         if let Some(m) = v.get("magnet").and_then(Value::as_bool) {
             self.chart.magnet = m;
         }
+        if let Some(a) = v.get("compareSymbols").and_then(Value::as_array) {
+            let syms: Vec<String> = a.iter().filter_map(|s| s.as_str().map(str::to_uppercase)).collect();
+            self.compare_bars.retain(|k, _| syms.contains(k));
+            self.compare_symbols = syms;
+        }
         self.recompute();
     }
 
     /// Moving averages and indicators on the current bars.
+    /// Adds a compare symbol or formula; false when it is empty, the chart's own symbol or already there. The first
+    /// compare switches the price scale to % (as on the Mac).
+    pub fn add_compare(&mut self, sym: &str) -> bool {
+        let sym = sym.trim().to_uppercase();
+        if sym.is_empty() || sym == self.symbol || self.compare_symbols.contains(&sym) {
+            return false;
+        }
+        self.compare_symbols.push(sym);
+        if !self.chart.options.percent {
+            self.chart.options.percent = true;
+            self.percent_from_compare = true;
+        }
+        self.recompute();
+        true
+    }
+
+    pub fn remove_compare(&mut self, sym: &str) {
+        self.compare_symbols.retain(|s| s != sym);
+        self.compare_bars.remove(sym);
+        if self.compare_symbols.is_empty() && self.percent_from_compare {
+            self.chart.options.percent = false;
+            self.percent_from_compare = false;
+        }
+        self.recompute();
+    }
+
+    /// Sets the price scale; a choice of the person's own keeps % when the last compare goes.
+    pub fn set_scale(&mut self, log: bool, percent: bool) {
+        self.chart.options.log = log;
+        if percent != self.chart.options.percent {
+            self.percent_from_compare = false;
+        }
+        self.chart.options.percent = percent;
+    }
+
+    /// Compare symbols whose bars aren't loaded for this timeframe yet.
+    pub fn missing_compares(&self) -> Vec<String> {
+        self.compare_symbols.iter().filter(|s| !self.compare_bars.contains_key(*s)).cloned().collect()
+    }
+
+    pub fn set_compare_bars(&mut self, sym: &str, bars: Vec<Bar>) {
+        if self.compare_symbols.iter().any(|s| s == sym) {
+            self.compare_bars.insert(sym.to_string(), bars);
+            self.recompute();
+        }
+    }
+
+    fn compares_json(&self) -> Value {
+        let n = self.chart.bars.len();
+        json!({
+            "compares": self.compare_symbols.iter().enumerate().map(|(k, s)| {
+                let line = self.chart.compares.iter().find(|c| &c.name == s);
+                // Change over the visible range, as the legend chip shows it.
+                let change = line.and_then(|l| {
+                    let start = n.saturating_sub(self.chart.visible_count.ceil() as usize);
+                    let first = l.values.get(start..)?.iter().find(|v| !v.is_nan())?;
+                    let last = l.values.iter().rev().find(|v| !v.is_nan())?;
+                    Some((last / first - 1.0) * 100.0)
+                });
+                json!({"symbol": s, "display": display(s), "color": COMPARE_COLORS[k % COMPARE_COLORS.len()],
+                       "loaded": self.compare_bars.contains_key(s), "change": change})
+            }).collect::<Vec<_>>(),
+            "percent": self.chart.options.percent,
+            "log": self.chart.options.log,
+            "missing": self.missing_compares(),
+        })
+    }
+
     pub fn recompute(&mut self) {
-        let bars = &self.chart.bars;
         let intraday = self.interval.is_intraday();
+        self.chart.compares = self
+            .compare_symbols
+            .iter()
+            .enumerate()
+            .filter_map(|(k, s)| {
+                let other = self.compare_bars.get(s)?;
+                Some(SeriesLine {
+                    name: s.clone(),
+                    values: crate::chart::align_compare(&self.chart.bars, other, intraday),
+                    color: COMPARE_COLORS[k % COMPARE_COLORS.len()].into(),
+                    width: 1.5,
+                    dashed: false,
+                })
+            })
+            .collect();
+        let bars = &self.chart.bars;
         self.chart.averages = self
             .averages
             .iter()
