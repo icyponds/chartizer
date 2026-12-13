@@ -13,6 +13,7 @@ struct FinancialsView: View {
     @StateVar private var error: String?
     @StateVar private var tab: Tab = (ProcessInfo.processInfo.environment["CHARTIZER_FIN_TAB"] ?? LocalPrefs.shared.string(forKey: "fin.tab")).flatMap(Tab.init(rawValue:)) ?? .earnings
     @StateVar private var dividends: [ChartEvent] = []
+    @StateVar private var splits: [(date: Date, factor: Double, ratio: String)] = []
 
     enum Tab: String, CaseIterable { case overview = "Overview", earnings = "Earnings", estimates = "Estimates",
                                        dividends = "Dividends", statements = "Statements"
@@ -73,8 +74,10 @@ struct FinancialsView: View {
         .sheetSize(width: data == nil ? 520 : 920, height: data == nil ? 260 : 780)
         .task(id: symbol) {
             async let divs = (try? YahooProvider().events(symbol: symbol)) ?? []
+            async let sp = (try? YahooProvider().splits(symbol: symbol)) ?? []
             do { data = try await FinancialsProvider.shared.load(symbol) } catch { self.error = error.localizedDescription }
             dividends = await divs.filter { $0.kind == .dividend && ($0.value ?? 0) > 0 }.sorted { $0.time < $1.time }
+            splits = await sp
         }
     }
 
@@ -183,13 +186,28 @@ struct FinancialsView: View {
                     }
                 }
                 // By quarter (of the ex-date) or by year, the current year marked YTD; the arrows go back in time.
-                MetricCard(title: "Dividends per share", bases: [], format: { String(format: "%.2f", $0) },
-                           groups: { annual, _ in Self.dividendGroups(dividends, annual: annual) },
-                           note: { _, _ in
+                // Adjusted: per today's share. As paid: the amount per share on the day, before later splits
+                // (and spinoffs the data books as splits) are applied.
+                let relevant = splits.filter { s in dividends.contains { $0.time < s.date } }
+                MetricCard(title: "Dividends per share", bases: relevant.isEmpty ? [] : ["Adjusted", "As paid"],
+                           format: { String(format: "%.2f", $0) },
+                           groups: { annual, basis in Self.dividendGroups(basis == 1 ? Self.asPaid(dividends, splits: splits) : dividends, annual: annual) },
+                           note: { _, basis in
+                               var n = "By ex-dividend date. "
+                               if relevant.isEmpty { n += "No splits since the first payment." }
+                               else if basis == 1 { n += "As paid: the amount per share at the time, before later splits." }
+                               else {
+                                   let older = relevant.count - 4
+                                   n += "Adjusted to today's shares for " + relevant.suffix(4).map { s in
+                                       let kind = s.factor < 1 ? "reverse split" : (s.factor.rounded() == s.factor || (1 / s.factor).rounded() == 1 / s.factor ? "split" : "spinoff or distribution booked as a split")
+                                       return "\(s.ratio) \(kind) (\(s.date.formatted(.dateTime.month(.abbreviated).year())))"
+                                   }.joined(separator: ", ") + (older > 0 ? ", and \(older) earlier split\(older == 1 ? "" : "s")." : ".")
+                               }
                                let sp = Self.specials(dividends)
-                               return sp.isEmpty ? "By ex-dividend date, adjusted for splits." :
-                                   "By ex-dividend date, adjusted for splits. Includes special dividends: " +
-                                   sp.suffix(3).map { "\(utcDay($0.time)) \(String(format: "%.2f", $0.value ?? 0))" }.joined(separator: ", ") + "."
+                               if !sp.isEmpty {
+                                   n += " Includes special dividends: " + sp.suffix(3).map { "\(utcDay($0.time)) \(String(format: "%.2f", $0.value ?? 0))" }.joined(separator: ", ") + "."
+                               }
+                               return n
                            },
                            surprise: { _, _ in false })
                 card("Recent dividends") {
@@ -236,6 +254,14 @@ struct FinancialsView: View {
         return keys.map { k in
             let label = annual ? (k.0 == thisYear ? "\(k.0) YTD" : "\(k.0)") : "Q\(k.1) '\(String(k.0).suffix(2))"
             return BarGroup(label: label, reported: sums["\(k.0)-\(k.1)"] ?? 0, estimate: nil, forecast: false)
+        }
+    }
+
+    /// Undoes the split adjustment: each payment times the factors of the splits after it.
+    static func asPaid(_ divs: [ChartEvent], splits: [(date: Date, factor: Double, ratio: String)]) -> [ChartEvent] {
+        divs.map { d in
+            ChartEvent(time: d.time, kind: d.kind, value: (d.value ?? 0) * splits.filter { $0.date > d.time }.reduce(1) { $0 * $1.factor },
+                       estimate: d.estimate)
         }
     }
 

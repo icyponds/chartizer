@@ -134,6 +134,18 @@ struct YahooProvider: DataProvider {
         return out.sorted { $0.time < $1.time }
     }
 
+    /// Share splits, oldest first, as (date, factor): 2 for a 2-for-1, 0.125 for a 1-for-8 reverse split. Yahoo also
+    /// books some spinoffs as splits with an odd ratio (GE: 1281:1000 for GE HealthCare); they're returned too.
+    func splits(symbol: String) async throws -> [(date: Date, factor: Double, ratio: String)] {
+        let r = try await chart(symbol, range: "max", interval: "1wk", events: "split")
+        let raw = ((r["events"] as? [String: Any])?["splits"] as? [String: Any]) ?? [:]
+        return raw.values.compactMap { v -> (Date, Double, String)? in
+            guard let d = v as? [String: Any], let t = num(d["date"]), let n = num(d["numerator"]), let m = num(d["denominator"]), n > 0, m > 0
+            else { return nil }
+            return (Date(timeIntervalSince1970: t), n / m, (d["splitRatio"] as? String) ?? "\(Int(n)):\(Int(m))")
+        }.sorted { $0.0 < $1.0 }
+    }
+
     func quotes(symbols: [String]) async throws -> [String: Quote] {
         try await withThrowingTaskGroup(of: (String, Quote?).self) { group in
             for s in symbols {

@@ -624,6 +624,7 @@ enum AppCommands {
             let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
             let f = try await FinancialsProvider.shared.load(sym)
             let divs = ((try? await s.dataProvider.events(symbol: sym)) ?? []).filter { $0.kind == .dividend && ($0.value ?? 0) > 0 }.sorted { $0.time < $1.time }
+            let splits = (try? await YahooProvider().splits(symbol: sym)) ?? []
             func period(_ p: FinPeriod) -> [String: Any] {
                 ["period_end": iso(p.end), "estimate": p.isEstimate, "eps_adjusted": num(p.epsActual), "eps_gaap": num(p.epsGAAP),
                  "eps_estimate": num(p.epsEst?.avg), "eps_high": num(p.epsEst?.high), "eps_low": num(p.epsEst?.low), "analysts": p.epsEst?.count ?? NSNull(),
@@ -638,6 +639,8 @@ enum AppCommands {
                     "dividends_by_quarter": FinancialsView.dividendGroups(divs, annual: false).map { ["period": $0.label, "per_share": num($0.reported)] },
                     "dividends_by_year": FinancialsView.dividendGroups(divs, annual: true).map { ["period": $0.label, "per_share": num($0.reported)] },
                     "special_dividends": FinancialsView.specials(divs).map { ["ex_date": iso($0.time), "per_share": num($0.value)] },
+                    "dividends_by_year_as_paid": FinancialsView.dividendGroups(FinancialsView.asPaid(divs, splits: splits), annual: true).map { ["period": $0.label, "per_share": num($0.reported)] },
+                    "splits": splits.map { ["date": iso($0.date), "ratio": $0.ratio] },
                     "statements": f.statements.mapValues { $0.map { ["date": iso($0.date), "value": $0.value] } }]
         })
         c.append(AppCommand(name: "get_estimates", summary: "Analyst consensus for the coming quarters and fiscal years: EPS (avg/high/low, analysts) and revenue, with the sources used (Yahoo for the next 2 quarters and years with revenue, Nasdaq for EPS further out).",
