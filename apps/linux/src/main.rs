@@ -7,6 +7,7 @@
 
 mod compare;
 mod events;
+mod financials;
 mod grid;
 mod search;
 mod draw_tools;
@@ -341,14 +342,24 @@ fn build(app: &adw::Application) {
     // The primary menu: Settings (Ctrl+,).
     {
         let menu = gio::Menu::new();
-        menu.append(Some("Settings"), Some("win.settings"));
+        let tools = gio::Menu::new();
+        tools.append(Some("Financials"), Some("win.financials"));
+        menu.append_section(None, &tools);
+        let general = gio::Menu::new();
+        general.append(Some("Settings"), Some("win.settings"));
+        menu.append_section(None, &general);
         let primary = gtk::MenuButton::builder().icon_name("open-menu-symbolic").tooltip_text("Main menu").menu_model(&menu).primary(true).build();
         header.pack_end(&primary);
         let act = gio::SimpleAction::new("settings", None);
-        let (state, ui) = (state.clone(), ui.clone());
-        act.connect_activate(move |_, _| prefs::open(&state, &ui));
+        let (st2, ui2) = (state.clone(), ui.clone());
+        act.connect_activate(move |_, _| prefs::open(&st2, &ui2));
         window.add_action(&act);
         app.set_accels_for_action("win.settings", &["<Control>comma"]);
+        let act = gio::SimpleAction::new("financials", None);
+        let (state, ui) = (state.clone(), ui.clone());
+        act.connect_activate(move |_, _| financials::open(&state, &ui));
+        window.add_action(&act);
+        app.set_accels_for_action("win.financials", &["<Control><Shift>f"]);
     }
     header.pack_end(&layout_btn);
     header.pack_end(&grid_btn);
@@ -652,6 +663,7 @@ fn build(app: &adw::Application) {
             "grid" => grid_btn.popup(),
             "layouts" => layout_btn.popup(),
             "prefs" => prefs::open(&state, &ui),
+            "financials" => financials::open(&state, &ui),
             r if r.starts_with("row:") => {
                 if let Ok(i) = r[4..].parse::<usize>() {
                     if let Some(row) = ui.list.row_at_index(i as i32) {

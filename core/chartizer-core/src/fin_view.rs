@@ -237,6 +237,14 @@ pub fn overview(f: &Financials, w: f64, dark: bool, phone: bool) -> Value {
 /// `shift` periods back from the latest, `window` periods wide.
 #[allow(clippy::too_many_arguments)]
 pub fn metric(f: &Financials, which: &str, annual: bool, basis: usize, shift: usize, window: usize, w: f64, dark: bool, hover: Option<usize>, phone: bool) -> Value {
+    let (mut v, ops) = metric_parts(f, which, annual, basis, shift, window, w, dark, hover, phone);
+    v["ops"] = json!(crate::session::ops_json(&ops));
+    v
+}
+
+/// `metric` without the draw list serialized: the card's JSON and the chart's ops.
+#[allow(clippy::too_many_arguments)]
+pub fn metric_parts(f: &Financials, which: &str, annual: bool, basis: usize, shift: usize, window: usize, w: f64, dark: bool, hover: Option<usize>, phone: bool) -> (Value, Vec<Op>) {
     let periods = if annual { &f.annual } else { &f.quarterly };
     let adjusted = has_adjusted(f);
     let (title, bases, fm): (&str, Vec<&str>, Format) = if which == "revenue" { ("Revenue", vec![], Format::Compact) } else { ("EPS", if adjusted { vec!["Adjusted", "GAAP"] } else { vec!["GAAP"] }, Format::Eps) };
@@ -269,12 +277,13 @@ pub fn metric(f: &Financials, which: &str, annual: bool, basis: usize, shift: us
     } else {
         Some("GAAP diluted EPS from SEC filings. Estimates are analysts' adjusted EPS, so surprises vs GAAP aren't shown.")
     };
-    json!({
+    let v = json!({
         "title": title, "bases": bases, "basis": basis, "annual": annual, "shift": s, "maxShift": max_shift,
         "groups": visible.iter().map(|g| g.to_json(fm)).collect::<Vec<_>>(),
-        "ops": crate::session::ops_json(&bar_chart(&visible, fm, w, 210.0, dark, hover, false)), "height": 210, "axisWidth": AXIS_W,
+        "height": 210, "axisWidth": AXIS_W,
         "showEstimate": has_est, "showSurprise": surprise && has_est, "note": note,
-    })
+    });
+    (v, bar_chart(&visible, fm, w, 210.0, dark, hover, false))
 }
 
 /// Generated financials for offline screenshots: 12 reported quarters (beats and a miss), 2 forecast quarters, and

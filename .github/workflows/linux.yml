@@ -71,6 +71,9 @@ jobs:
           rm -f ~/.config/chartizer/grid.json
           screen events-card CHARTIZER_DEMO=1 CHARTIZER_EVENTS=card
           screen prefs CHARTIZER_DEMO=1 CHARTIZER_POPUP=prefs
+          screen financials-eps CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials
+          screen financials-overview CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_FIN_TAB=overview
+          screen financials-annual-dark CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_FIN_ANNUAL=1 CHARTIZER_DARK=1
           screen compare-popover CHARTIZER_DEMO=1 CHARTIZER_COMPARE=QQQ,AAPL/MSFT CHARTIZER_POPUP=compare
           ls -la shots
           test -s shots/demo-offline.png
