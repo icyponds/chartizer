@@ -16,3 +16,5 @@ secrets*
 # Personal config never belongs in the repo
 watchlists.json
 *.local.json
+# Made-up sample data for the sync tests
+!core/chartizer-core/tests/sync_mac/**/watchlists.json

@@ -202,6 +202,7 @@ pub(crate) fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>)
             let v = state.borrow_mut().s.command(&json!({"cmd":"resetPrefs"}));
             apply_all(&state, &v);
             crate::control::set_enabled(false);
+            crate::sync::reset();
             set(&state, &ui, json!({}));
             let (d2, state, ui) = (d.clone(), state.clone(), ui.clone());
             glib::idle_add_local_once(move || fill(&d2, &state, &ui));
@@ -210,6 +211,7 @@ pub(crate) fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>)
     reset.add(&btn);
     general.add(&reset);
     dialog.add(&general);
+    dialog.add(&crate::sync::page(dialog, state, ui));
 }
 
 /// Exchange, UTC, Local, recent zones, and every zone with a search field.

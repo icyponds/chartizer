@@ -1,0 +1,13 @@
+{
+  "aiControl" : true,
+  "chart.rightMargin" : 6,
+  "chart.timeZone" : "exchange",
+  "sync.enabled" : true,
+  "tf.favorites" : [
+    "1D",
+    "1W"
+  ],
+  "watchlist.colWidths" : {
+    "last" : 80
+  }
+}

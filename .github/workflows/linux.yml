@@ -133,6 +133,8 @@ jobs:
           screen options-condor-dark CHARTIZER_DEMO=1 CHARTIZER_POPUP=options CHARTIZER_OPTIONS_PRESET="Iron condor" CHARTIZER_DARK=1
           screen portfolios CHARTIZER_DEMO=1 CHARTIZER_POPUP=portfolios
           screen compare-popover CHARTIZER_DEMO=1 CHARTIZER_COMPARE=QQQ,AAPL/MSFT CHARTIZER_POPUP=compare
+          # Settings sync through a folder: on for this run (not saved), synced once with a temp folder.
+          screen sync-settings CHARTIZER_DEMO=1 CHARTIZER_SYNC=1 CHARTIZER_SYNC_DIR=$RUNNER_TEMP/czsync CHARTIZER_POPUP=sync
           ls -la shots
           test -s shots/demo-offline.png
       - uses: actions/upload-artifact@v4

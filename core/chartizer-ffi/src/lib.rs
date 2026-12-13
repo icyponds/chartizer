@@ -13,6 +13,7 @@ use chartizer_core::Interval;
 use std::ffi::{c_char, CStr, CString};
 
 pub mod control;
+mod sync_call;
 
 fn s(p: *const c_char) -> String {
     if p.is_null() {
@@ -384,6 +385,8 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
         // AI control: the MCP tools, and how a shell routes a command (`control::info`).
         "controlTools" => control::tools(),
         "controlInfo" => control::info(v["command"].as_str().unwrap_or("")),
+        // Settings sync through a picked folder: see `sync_call`.
+        f if f.starts_with("sync") => sync_call::call(v),
         // Custom themes: see `themes_call`.
         f if f.starts_with("theme") => themes_call(v),
         other => json!({"error": format!("unknown fn {other}")}),

@@ -44,5 +44,6 @@ shot portfolios --es popup portfolios
 shot settings-tab --es tab settings
 shot settings-zones --es tab settings --es popup zones
 shot theme-editor --es tab settings --es popup theme-edit
+shot sync-settings --es tab settings --es popup sync --es sync_demo 1
 shot theme-custom-dark --es popup theme-demo --es prefs "$(q '{"appearance":"dark"}')"
 shot theme-midnight --es prefs "$(q '{"appearance":"dark","darkTheme":"midnight","chart.timeZone":"Asia/Tokyo"}')"

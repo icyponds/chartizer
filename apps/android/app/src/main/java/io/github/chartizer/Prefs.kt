@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -14,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -53,13 +55,18 @@ fun ChartModel.setPref(change: JSONObject) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(model: ChartModel, demo: Boolean, startOnZones: Boolean = false, startOnThemeEditor: Boolean = false) {
+fun SettingsScreen(model: ChartModel, demo: Boolean, startOnZones: Boolean = false, startOnThemeEditor: Boolean = false, startOnSync: Boolean = false) {
     val scope = rememberCoroutineScope()
     val p = model.prefs
     var editTheme by remember { mutableStateOf(if (startOnThemeEditor) model.themeForEditorHook() else null) }
     val choices = remember(p.toString(), customThemesRevision.intValue) { model.cmd("choices")?.let { JSONObject(it) } ?: JSONObject() }
     var picker by remember { mutableStateOf<String?>(if (startOnZones) "zone" else null) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    val listState = rememberLazyListState()
+    // Debug hook: popup=sync shows the Sync section (the end of the list).
+    LaunchedEffect(startOnSync) {
+        if (startOnSync) listState.scrollToItem(snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > 0 } - 1)
+    }
+    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
         item { Text("Settings", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp)) }
         item { SectionTitle("Appearance") }
         item {
@@ -126,10 +133,12 @@ fun SettingsScreen(model: ChartModel, demo: Boolean, startOnZones: Boolean = fal
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
         }
+        item { SyncSection(model) }
         item {
             Box(Modifier.fillMaxWidth().padding(top = 24.dp), contentAlignment = Alignment.Center) {
                 OutlinedButton(onClick = {
                     model.cmd("resetPrefs")?.let { model.applyPrefsAll(JSONObject(it)) }
+                    model.resetSync()
                     model.setPref(JSONObject())
                     scope.launch { model.load(null, null, demo) }
                 }, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Reset to defaults") }

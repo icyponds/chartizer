@@ -212,7 +212,11 @@ class ChartModel(dark: Boolean, val filesDir: File) {
 
     /** Saves chart.json and refreshes what the settings sheet and the indicator chips show. */
     fun afterSettingsChange() {
-        cmd("settings")?.let { settingsFile.writeText(it) }
+        // Written over the old file: keys another device synced (the Mac's settings.json) are kept.
+        cmd("settings")?.let { v ->
+            val old = if (settingsFile.exists()) settingsFile.readText() else ""
+            call(JSONObject().put("fn", "syncOverlay").put("file", old).put("value", JSONObject(v)))?.let { settingsFile.writeText(JSONObject(it).optString("text", v)) }
+        }
         cmd("studies")?.let { studyInfo = org.json.JSONArray(it) }
         cmd("averages")?.let { averages = org.json.JSONArray(it) }
         studies = (0 until studyInfo.length()).map { studyInfo.getJSONObject(it).getString("short").uppercase() }.toSet()
@@ -279,6 +283,8 @@ fun App(model: ChartModel, extra: (String) -> String?) {
         if (demo) return@LaunchedEffect
         while (true) { model.refreshQuotes(); delay(30_000) }
     }
+    // Settings sync through a picked folder (Sync.kt). Debug hook: sync_demo=1.
+    SyncEffect(model, extra("sync_demo") != null)
     Scaffold(
         bottomBar = {
             NavigationBar {
@@ -290,7 +296,7 @@ fun App(model: ChartModel, extra: (String) -> String?) {
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             if (tab == 0) WatchlistScreen(model, extra("popup")) { sym -> tab = 1; scope.launch { model.load(sym, null, demo) } }
-            else if (tab == 2) SettingsScreen(model, demo, extra("popup") == "zones", extra("popup") == "theme-edit")
+            else if (tab == 2) SettingsScreen(model, demo, extra("popup") == "zones", extra("popup") == "theme-edit", extra("popup") == "sync")
             else ChartScreen(model, demo, extra("popup"), extra("draw_demo") != null, extra("search"), extra("events"), extra("overlays"))
         }
     }

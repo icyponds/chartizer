@@ -1,0 +1,51 @@
+{
+  "appearance" : "system",
+  "autoScale" : true,
+  "compareSymbols" : [
+    "IWM"
+  ],
+  "darkTheme" : "midnight",
+  "drawings" : {
+
+  },
+  "inverted" : false,
+  "lightTheme" : "paper",
+  "locked" : false,
+  "logScale" : false,
+  "magnet" : false,
+  "movingAverages" : [
+    {
+      "colorHex" : "#2962FF",
+      "id" : "E1000000-0000-4000-8000-000000000001",
+      "kind" : "ema",
+      "length" : 20
+    },
+    {
+      "colorHex" : "#FF6D00",
+      "id" : "E9000000-0000-4000-8000-000000000002",
+      "kind" : "sma",
+      "length" : 200
+    }
+  ],
+  "percentScale" : false,
+  "studies" : [
+    {
+      "colorHex" : "#7E57C2",
+      "id" : "D1000000-0000-4000-8000-000000000001",
+      "kind" : "rsi",
+      "params" : [
+        14
+      ]
+    },
+    {
+      "colorHex" : "#2962FF",
+      "id" : "D1000000-0000-4000-8000-000000000002",
+      "kind" : "macd",
+      "params" : [
+        12,
+        26,
+        9
+      ]
+    }
+  ]
+}

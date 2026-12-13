@@ -20,6 +20,7 @@ mod lists;
 mod paint;
 mod prefs;
 mod settings;
+mod sync;
 mod themes;
 
 use adw::prelude::*;
@@ -686,6 +687,7 @@ fn build(app: &adw::Application) {
             "grid" => grid_btn.popup(),
             "layouts" => layout_btn.popup(),
             "prefs" => prefs::open(&state, &ui),
+            "sync" => prefs::open_dialog(&state, &ui).set_visible_page_name("sync"),
             "theme-edit" => themes::open_editor_hook(&state, &ui),
             "financials" => financials::open(&state, &ui),
             "curve" => curve::open(&state, &ui),
@@ -712,6 +714,7 @@ fn build(app: &adw::Application) {
     load(&state, &ui);
     grid::restore(&state, &ui);
     control::init(&state, &ui);
+    sync::init(&state, &ui);
     refresh_quotes(&state, &ui);
     {
         let (state, ui) = (state.clone(), ui.clone());

@@ -237,3 +237,383 @@ fn merge_strings(b: &[Value], l: &[Value], r: &[Value], local_newer: bool) -> Op
     }
     Some(out.into_iter().map(Value::String).collect())
 }
+
+// MARK: - Syncing a folder (CloudSync.syncNow)
+//
+// The folder holds the same files as the Mac's iCloud Drive/Chartizer folder (or CHARTIZER_SYNC_DIR): FILES by name,
+// each the JSON text the Mac writes, plus `<name>.bak`, the folder's previous copy, kept before it is overwritten.
+// Each device keeps the version both sides had at its last sync in `<local dir>/.sync-base/<name>`. The ports keep
+// settings.json's chart part locally as chart.json (`local_name`); everything else has the same name.
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// The local file a synced file is kept in by the Linux, Windows and Android apps.
+pub fn local_name(name: &str) -> &str {
+    if name == "settings.json" { "chart.json" } else { name }
+}
+
+/// The keys of `name` that stay on each device.
+pub fn local_only(name: &str) -> &'static [&'static str] {
+    FILES.iter().find(|f| f.0 == name).map(|f| f.1).unwrap_or(&[])
+}
+
+/// Two files hold the same JSON (key order and formatting don't count); unreadable JSON compares as text.
+pub fn equal_text(a: Option<&str>, b: Option<&str>) -> bool {
+    if a == b {
+        return true;
+    }
+    let (Some(a), Some(b)) = (a, b) else { return false };
+    match (serde_json::from_str::<Value>(a), serde_json::from_str::<Value>(b)) {
+        (Ok(x), Ok(y)) => equal(&x, &y),
+        _ => false,
+    }
+}
+
+/// `equal_text` without the keys that stay on each device. CloudSync.swift compares whole files, so two devices whose
+/// own keys differ (each its selected watchlist) take turns rewriting the folder at every pass; leaving those keys
+/// out stops that, and the folder's files stay the same as the Mac writes them.
+pub fn same_shared(a: Option<&str>, b: Option<&str>, local_only: &[&str]) -> bool {
+    if equal_text(a, b) {
+        return true;
+    }
+    if local_only.is_empty() {
+        return false;
+    }
+    let (Some(a), Some(b)) = (a, b) else { return false };
+    match (serde_json::from_str::<Value>(a), serde_json::from_str::<Value>(b)) {
+        (Ok(Value::Object(mut x)), Ok(Value::Object(mut y))) => {
+            for k in local_only {
+                x.remove(*k);
+                y.remove(*k);
+            }
+            equal(&Value::Object(x), &Value::Object(y))
+        }
+        _ => false,
+    }
+}
+
+/// One file's three versions: here, in the folder, and at the last sync.
+#[derive(Clone, Debug, Default)]
+pub struct Versions {
+    pub local: Option<String>,
+    pub remote: Option<String>,
+    pub base: Option<String>,
+    /// The local file was modified at the same time as the folder's copy or later.
+    pub local_newer: bool,
+}
+
+/// What one file's sync writes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Plan {
+    pub local: Option<String>,
+    pub remote: Option<String>,
+    pub base: Option<String>,
+    /// "← folder", "→ folder" or "merged".
+    pub change: Option<&'static str>,
+}
+
+/// Takes the folder's version but keeps this device's own keys.
+fn keep_local_only(remote: &str, local: Option<&str>, keys: &[&str]) -> serde_json::Result<String> {
+    let Some(local) = local else { return Ok(remote.to_string()) };
+    if keys.is_empty() {
+        return Ok(remote.to_string());
+    }
+    let (Ok(Value::Object(mut r)), Ok(Value::Object(l))) = (serde_json::from_str::<Value>(remote), serde_json::from_str::<Value>(local)) else {
+        return Ok(remote.to_string());
+    };
+    for k in keys {
+        match l.get(*k) {
+            Some(v) => {
+                r.insert(k.to_string(), v.clone());
+            }
+            None => {
+                r.remove(*k);
+            }
+        }
+    }
+    serde_json::to_string_pretty(&Value::Object(r))
+}
+
+/// The three-way sync of one file, as CloudSync.syncNow: unchanged on both sides (base refreshed); changed in the
+/// folder only (taken, this device's keys kept); changed here only or new to the folder (written there); changed on
+/// both (merged, the newer file winning where both changed the same item).
+pub fn plan(name: &str, v: &Versions) -> Result<Plan, String> {
+    let keys = local_only(name);
+    let (l, r, b) = (v.local.as_deref(), v.remote.as_deref(), v.base.as_deref());
+    let (lr, lb, rb) = (same_shared(l, r, keys), same_shared(l, b, keys), same_shared(r, b, keys));
+    let mut p = Plan::default();
+    if lr {
+        if let Some(l) = l {
+            if !lb {
+                p.base = Some(l.to_string());
+            }
+        }
+        return Ok(p);
+    }
+    if lb {
+        if let Some(r) = r {
+            let merged = keep_local_only(r, l, keys).map_err(|e| format!("{name}: {e}"))?;
+            if !same_shared(Some(&merged), Some(r), keys) {
+                p.remote = Some(merged.clone());
+            }
+            p.local = Some(merged.clone());
+            p.base = Some(merged);
+            p.change = Some("← folder");
+            return Ok(p);
+        }
+    }
+    if rb || r.is_none() {
+        if let Some(l) = l {
+            p.remote = Some(l.to_string());
+            p.base = Some(l.to_string());
+            p.change = Some("→ folder");
+            return Ok(p);
+        }
+    }
+    if let (Some(l), Some(r)) = (l, r) {
+        let merged = merge_json(b, l, r, v.local_newer, keys).map_err(|e| format!("{name}: {e}"))?;
+        if !equal_text(Some(&merged), Some(l)) {
+            p.local = Some(merged.clone());
+        }
+        if !same_shared(Some(&merged), Some(r), keys) {
+            p.remote = Some(merged.clone());
+        }
+        p.base = Some(merged);
+        p.change = Some("merged");
+    }
+    Ok(p)
+}
+
+/// What a pass did: lines such as "watchlists.json ← folder", the local files to read back in, and the first error.
+#[derive(Clone, Debug, Default)]
+pub struct Report {
+    pub changes: Vec<String>,
+    /// Local file names (`local_name`) that changed here.
+    pub reload: Vec<String>,
+    pub error: Option<String>,
+}
+
+fn modified(p: &Path) -> SystemTime {
+    std::fs::metadata(p).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH)
+}
+
+/// Writes through a temporary file and a rename, so a reader never sees half a file.
+pub fn write_atomic(p: &Path, text: &str) -> std::io::Result<()> {
+    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let tmp = p.with_file_name(format!(".{name}.tmp"));
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, p).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+/// Writes a file of the sync folder, keeping its previous copy as `<name>.bak`.
+pub fn write_remote(p: &Path, text: &str) -> std::io::Result<()> {
+    if p.exists() {
+        let bak = PathBuf::from(format!("{}.bak", p.display()));
+        let _ = std::fs::remove_file(&bak);
+        let _ = std::fs::copy(p, &bak);
+    }
+    write_atomic(p, text)
+}
+
+pub fn base_dir(local_dir: &Path) -> PathBuf {
+    local_dir.join(".sync-base")
+}
+
+fn read(p: &Path) -> Option<String> {
+    std::fs::read_to_string(p).ok()
+}
+
+/// One pass over every file between `local_dir` (this device's files) and `folder` (the shared one). With `remote`
+/// given, the folder isn't read or written here (Android's picked folders): `remote` holds its files (text and
+/// modification time), the folder writes are returned for the caller, and the bases come back too, to be saved
+/// only once the caller's writes succeeded (`save_bases`), so a failed write is retried at the next pass.
+pub fn sync_folder(local_dir: &Path, folder: Option<&Path>, remote: Option<&HashMap<String, (Option<String>, SystemTime)>>) -> (Report, Vec<(String, String)>, Vec<(String, String)>) {
+    let mut rep = Report::default();
+    let (mut remote_writes, mut bases) = (vec![], vec![]);
+    let bdir = base_dir(local_dir);
+    let setup = (|| -> std::io::Result<()> {
+        std::fs::create_dir_all(local_dir)?;
+        std::fs::create_dir_all(&bdir)?;
+        if remote.is_none() {
+            if let Some(f) = folder {
+                // Made if missing, but not where its parent is gone too (a drive that isn't mounted).
+                if !f.is_dir() && f.parent().is_some_and(|p| !p.as_os_str().is_empty() && !p.is_dir()) {
+                    return Err(std::io::Error::new(std::io::ErrorKind::NotFound, format!("{} isn't reachable", f.display())));
+                }
+                std::fs::create_dir_all(f)?;
+            }
+        }
+        Ok(())
+    })();
+    if let Err(e) = setup {
+        rep.error = Some(e.to_string());
+        return (rep, remote_writes, bases);
+    }
+    for (name, _) in FILES {
+        let lp = local_dir.join(local_name(name));
+        let bp = bdir.join(name);
+        let (rtext, rtime) = match (remote, folder) {
+            (Some(m), _) => m.get(*name).cloned().unwrap_or((None, SystemTime::UNIX_EPOCH)),
+            (None, Some(f)) => {
+                let rp = f.join(name);
+                (read(&rp), modified(&rp))
+            }
+            (None, None) => (None, SystemTime::UNIX_EPOCH),
+        };
+        let v = Versions { local: read(&lp), remote: rtext, base: read(&bp), local_newer: modified(&lp) >= rtime };
+        let p = match plan(name, &v) {
+            Ok(p) => p,
+            Err(e) => {
+                rep.error.get_or_insert(e);
+                continue;
+            }
+        };
+        // The folder first: if that fails, nothing here changes and the next pass tries again.
+        let done = (|| -> std::io::Result<()> {
+            if let Some(t) = &p.remote {
+                match (remote, folder) {
+                    (Some(_), _) => remote_writes.push((name.to_string(), t.clone())),
+                    (None, Some(f)) => write_remote(&f.join(name), t)?,
+                    _ => {}
+                }
+            }
+            if let Some(t) = &p.local {
+                write_atomic(&lp, t)?;
+            }
+            if let Some(t) = &p.base {
+                if remote.is_some() {
+                    bases.push((name.to_string(), t.clone()));
+                } else {
+                    write_atomic(&bp, t)?;
+                }
+            }
+            Ok(())
+        })();
+        if let Err(e) = done {
+            rep.error.get_or_insert(format!("{name}: {e}"));
+            continue;
+        }
+        if p.local.is_some() {
+            rep.reload.push(local_name(name).to_string());
+        }
+        if let Some(c) = p.change {
+            rep.changes.push(format!("{name} {c}"));
+        }
+    }
+    (rep, remote_writes, bases)
+}
+
+/// Saves the bases a `sync_folder` pass with `remote` returned.
+pub fn save_bases(local_dir: &Path, bases: &[(String, String)]) -> std::io::Result<()> {
+    let bdir = base_dir(local_dir);
+    std::fs::create_dir_all(&bdir)?;
+    for (name, text) in bases {
+        write_atomic(&bdir.join(name), text)?;
+    }
+    Ok(())
+}
+
+/// A fingerprint of the local synced files (modification times and sizes): when it changes, something was saved.
+pub fn local_stamp(local_dir: &Path) -> String {
+    FILES
+        .iter()
+        .map(|(name, _)| {
+            let m = std::fs::metadata(local_dir.join(local_name(name))).ok();
+            let t = m.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+            format!("{t}:{}", m.map(|m| m.len()).unwrap_or(0))
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+/// `new`'s keys written over the JSON object in `file`, keeping keys this app doesn't know (another device's).
+pub fn overlay(file: &str, new: &Value) -> String {
+    let mut m: Map<String, Value> = serde_json::from_str::<Value>(file).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    if let Value::Object(o) = new {
+        for (k, v) in o {
+            m.insert(k.clone(), v.clone());
+        }
+    }
+    serde_json::to_string_pretty(&Value::Object(m)).unwrap_or_default()
+}
+
+// MARK: - The sync switch and status (device only: `<local dir>/sync.json`, never synced)
+
+/// Sync is off until the person turns it on (Defaults.iCloudSync).
+pub const DEFAULT_ENABLED: bool = false;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SyncState {
+    pub enabled: bool,
+    /// The folder picked (a path; on Android the picked tree's URI).
+    pub folder: Option<String>,
+    /// Seconds since 1970 of the last pass without an error.
+    pub last_sync: Option<f64>,
+    pub last_changes: Vec<String>,
+    pub error: Option<String>,
+}
+
+impl SyncState {
+    pub fn path(local_dir: &Path) -> PathBuf {
+        local_dir.join("sync.json")
+    }
+
+    pub fn load(local_dir: &Path) -> SyncState {
+        let v: Value = read(&Self::path(local_dir)).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+        SyncState {
+            enabled: v["enabled"].as_bool().unwrap_or(DEFAULT_ENABLED),
+            folder: v["folder"].as_str().filter(|s| !s.is_empty()).map(String::from),
+            last_sync: v["lastSync"].as_f64(),
+            last_changes: v["lastChanges"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
+            error: v["error"].as_str().map(String::from),
+        }
+    }
+
+    pub fn to_json(&self) -> Value {
+        serde_json::json!({
+            "enabled": self.enabled, "folder": self.folder, "lastSync": self.last_sync,
+            "lastChanges": self.last_changes, "error": self.error,
+        })
+    }
+
+    pub fn save(&self, local_dir: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(local_dir)?;
+        write_atomic(&Self::path(local_dir), &serde_json::to_string_pretty(&self.to_json()).unwrap_or_default())
+    }
+
+    /// The folder to use: `env` (CHARTIZER_SYNC_DIR) first, then the picked one.
+    pub fn folder_with(&self, env: Option<&str>) -> Option<String> {
+        env.filter(|s| !s.is_empty()).map(String::from).or_else(|| self.folder.clone())
+    }
+
+    /// "off", "needsFolder", "error" or "idle", as CloudSync.State.
+    pub fn state(&self, folder: Option<&str>) -> &'static str {
+        if !self.enabled {
+            "off"
+        } else if folder.is_none() {
+            "needsFolder"
+        } else if self.error.is_some() {
+            "error"
+        } else {
+            "idle"
+        }
+    }
+
+    /// Records a finished pass.
+    pub fn finish(&mut self, rep: &Report, now: f64) {
+        if !rep.changes.is_empty() {
+            self.last_changes = rep.changes.clone();
+        }
+        self.error = rep.error.clone();
+        if rep.error.is_none() {
+            self.last_sync = Some(now);
+        }
+    }
+}
+
+pub fn now_secs() -> f64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+}

@@ -1,0 +1,255 @@
+//! Settings sync through a folder the person picks (Dropbox, Syncthing, a network drive…): the same files and format
+//! as the Mac app's iCloud Drive/Chartizer folder, so a Mac and this app sharing a folder stay in step. The engine is
+//! the core's (cz_call `sync*`, chartizer-ffi/src/sync_call.rs); this file runs it on start, a few seconds after a
+//! local save, every two minutes and on "Sync now", reads back what changed, and draws the Settings page.
+//! Debug hooks: CHARTIZER_SYNC_DIR (the folder to use), CHARTIZER_SYNC=1 (on for this run), CHARTIZER_POPUP=sync.
+
+use crate::{config_dir, Shared, Ui};
+use adw::prelude::*;
+use chartizer_core::layouts::LayoutFile;
+use chartizer_core::watchlist::WatchlistFile;
+use gtk::{gio, glib};
+use serde_json::{json, Value};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+thread_local! {
+    static RUNNING: Cell<bool> = const { Cell::new(false) };
+    /// The local files' stamp after the last pass, and a newer one waiting a tick to settle (the debounce).
+    static STAMP: RefCell<(String, Option<String>)> = const { RefCell::new((String::new(), None)) };
+    /// Updates the Settings page's status line (while it is open).
+    static ON_STATUS: RefCell<Option<Rc<dyn Fn(&Value)>>> = const { RefCell::new(None) };
+}
+
+fn local_dir() -> String {
+    config_dir().display().to_string()
+}
+
+fn call(mut v: Value) -> Value {
+    v["localDir"] = json!(local_dir());
+    chartizer_ffi::call(&v)
+}
+
+pub fn status() -> Value {
+    call(json!({"fn": "syncStatus"}))
+}
+
+fn notify(s: &Value) {
+    if let Some(f) = ON_STATUS.with(|c| c.borrow().clone()) {
+        f(s);
+    }
+}
+
+/// At start: a first pass when on, then the timers.
+pub fn init(state: &Shared, ui: &Rc<Ui>) {
+    STAMP.with(|s| s.borrow_mut().0 = call(json!({"fn": "syncStamp"}))["stamp"].as_str().unwrap_or("").to_string());
+    run(state, ui);
+    {
+        // A local save: synced once the files have been still for a tick (2–4 s).
+        let (state, ui) = (state.clone(), ui.clone());
+        glib::timeout_add_seconds_local(2, move || {
+            if status()["enabled"] != true {
+                return glib::ControlFlow::Continue;
+            }
+            let now = call(json!({"fn": "syncStamp"}))["stamp"].as_str().unwrap_or("").to_string();
+            let due = STAMP.with(|s| {
+                let mut s = s.borrow_mut();
+                if now == s.0 {
+                    s.1 = None;
+                    false
+                } else if s.1.as_deref() == Some(now.as_str()) {
+                    true
+                } else {
+                    s.1 = Some(now);
+                    false
+                }
+            });
+            if due {
+                run(&state, &ui);
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+    let (state, ui) = (state.clone(), ui.clone());
+    glib::timeout_add_seconds_local(120, move || {
+        run(&state, &ui);
+        glib::ControlFlow::Continue
+    });
+}
+
+/// One pass (off the main thread: the folder may be on a network drive), then the changed files read back in.
+pub fn run(state: &Shared, ui: &Rc<Ui>) {
+    if RUNNING.with(|r| r.replace(true)) {
+        return;
+    }
+    let dir = local_dir();
+    let (state, ui) = (state.clone(), ui.clone());
+    glib::spawn_future_local(async move {
+        let r = gio::spawn_blocking(move || chartizer_ffi::call(&json!({"fn": "syncNow", "localDir": dir}))).await.unwrap_or(Value::Null);
+        RUNNING.with(|x| x.set(false));
+        if let Some(s) = r["stamp"].as_str() {
+            STAMP.with(|x| *x.borrow_mut() = (s.to_string(), None));
+        }
+        let names: Vec<String> = r["reload"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect();
+        reload(&state, &ui, &names);
+        notify(&r);
+    });
+}
+
+fn read(name: &str) -> Option<String> {
+    std::fs::read_to_string(config_dir().join(name)).ok()
+}
+
+/// Reads synced files back in after a pass brought changes from another device (Store.reloadSynced).
+fn reload(state: &Shared, ui: &Rc<Ui>, names: &[String]) {
+    if names.is_empty() {
+        return;
+    }
+    let has = |n: &str| names.iter().any(|x| x == n);
+    if has("watchlists.json") {
+        if let Some(f) = read("watchlists.json").and_then(|t| WatchlistFile::parse(&t)) {
+            state.borrow_mut().lists = f;
+            crate::fill_list(state, ui);
+            crate::lists::rebuild_menu(state, ui);
+            crate::refresh_quotes(state, ui);
+        }
+    }
+    if has("layouts.json") {
+        state.borrow_mut().grid.layouts = LayoutFile::parse(&read("layouts.json").unwrap_or_default());
+    }
+    if has("portfolios.json") {
+        crate::portfolios::init();
+    }
+    if has("themes.json") {
+        crate::themes::load();
+    }
+    if has("prefs.json") {
+        if let Some(v) = read("prefs.json").and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+            crate::prefs::apply_all(state, &v);
+            crate::prefs::apply_appearance(state);
+        }
+    }
+    if has("chart.json") {
+        if let Some(v) = read("chart.json").and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+            state.borrow_mut().s.apply_settings(&v);
+            if let Some(f) = ui.refresh_studies.borrow().clone() {
+                f();
+            }
+        }
+    }
+    let dark = adw::StyleManager::default().is_dark();
+    {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        st.s.set_dark(dark);
+        for c in &mut st.grid.cells {
+            c.set_dark(dark);
+        }
+    }
+    ui.area.queue_draw();
+}
+
+/// "Reset to defaults": sync back to off (the picked folder is kept).
+pub fn reset() {
+    call(json!({"fn": "syncSet", "reset": true}));
+}
+
+/// "Synced 14:02 · last: watchlists.json ← folder", the error, or what's missing.
+fn describe(s: &Value) -> String {
+    match s["state"].as_str().unwrap_or("off") {
+        "off" => "Off".into(),
+        "needsFolder" => "Choose the folder to sync with.".into(),
+        "error" => format!("Sync error: {}", s["error"].as_str().unwrap_or("unknown")),
+        _ => match s["lastSync"].as_f64().and_then(|t| glib::DateTime::from_unix_local(t as i64).ok()) {
+            Some(t) => {
+                let changes: Vec<&str> = s["lastChanges"].as_array().into_iter().flatten().filter_map(|c| c.as_str()).collect();
+                let when = t.format("%H:%M").map(|x| x.to_string()).unwrap_or_default();
+                if changes.is_empty() { format!("Synced {when}") } else { format!("Synced {when} · last: {}", changes.join(", ")) }
+            }
+            None => "Not synced yet".into(),
+        },
+    }
+}
+
+/// The Sync page of the Settings window.
+pub fn page(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>) -> adw::PreferencesPage {
+    let s = status();
+    let page = adw::PreferencesPage::builder().title("Sync").name("sync").icon_name("emblem-synchronizing-symbolic").build();
+    let group = adw::PreferencesGroup::builder()
+        .title("Sync")
+        .description(
+            "Keeps watchlists, layouts, portfolios, option strategies, themes and settings the same on your devices through a folder they \
+             share (Dropbox, Syncthing, OneDrive, a network drive…). A Mac uses the same files in iCloud Drive/Chartizer. What each \
+             screen shows (symbol, timeframe, panel sizes) stays on each device.",
+        )
+        .build();
+    let on = adw::SwitchRow::builder().title("Sync through a folder").active(s["enabled"] == true).build();
+    let folder = adw::ActionRow::builder().title("Folder").subtitle(s["folder"].as_str().unwrap_or("None chosen")).subtitle_selectable(true).build();
+    let choose = gtk::Button::builder().label("Choose…").valign(gtk::Align::Center).build();
+    folder.add_suffix(&choose);
+    if s["envFolder"] == true {
+        choose.set_sensitive(false);
+        choose.set_tooltip_text(Some("Set by CHARTIZER_SYNC_DIR"));
+    }
+    let line = adw::ActionRow::builder().title("Status").subtitle(describe(&s)).build();
+    let now = gtk::Button::builder().label("Sync now").valign(gtk::Align::Center).build();
+    line.add_suffix(&now);
+    let show: Rc<dyn Fn(&Value)> = {
+        let (line, folder, now, on) = (line.clone(), folder.clone(), now.clone(), on.clone());
+        Rc::new(move |s: &Value| {
+            line.set_subtitle(&describe(s));
+            folder.set_subtitle(s["folder"].as_str().unwrap_or("None chosen"));
+            now.set_sensitive(s["enabled"] == true && !s["folder"].is_null());
+            if on.is_active() != (s["enabled"] == true) {
+                on.set_active(s["enabled"] == true);
+            }
+        })
+    };
+    show(&s);
+    ON_STATUS.with(|c| *c.borrow_mut() = Some(show.clone()));
+    {
+        // The status line stops updating when the window closes.
+        dialog.connect_closed(|_| ON_STATUS.with(|c| *c.borrow_mut() = None));
+    }
+    let pick: Rc<dyn Fn()> = {
+        let (ui, state, show) = (ui.clone(), state.clone(), show.clone());
+        Rc::new(move || {
+            let fd = gtk::FileDialog::builder().title("Folder to sync with").modal(true).build();
+            let (ui2, state, show) = (ui.clone(), state.clone(), show.clone());
+            fd.select_folder(Some(&ui.window), gio::Cancellable::NONE, move |res| {
+                let Ok(f) = res else { return };
+                let Some(p) = f.path() else { return };
+                show(&call(json!({"fn": "syncSet", "folder": p.display().to_string()})));
+                run(&state, &ui2);
+            });
+        })
+    };
+    {
+        let (state, ui, show, pick) = (state.clone(), ui.clone(), show.clone(), pick.clone());
+        on.connect_active_notify(move |r| {
+            let s = status();
+            if (s["enabled"] == true) == r.is_active() {
+                return;
+            }
+            let s = call(json!({"fn": "syncSet", "enabled": r.is_active()}));
+            show(&s);
+            if r.is_active() {
+                if s["folder"].is_null() {
+                    pick();
+                } else {
+                    run(&state, &ui);
+                }
+            }
+        });
+    }
+    choose.connect_clicked(move |_| pick());
+    {
+        let (state, ui) = (state.clone(), ui.clone());
+        now.connect_clicked(move |_| run(&state, &ui));
+    }
+    group.add(&on);
+    group.add(&folder);
+    group.add(&line);
+    page.add(&group);
+    page
+}

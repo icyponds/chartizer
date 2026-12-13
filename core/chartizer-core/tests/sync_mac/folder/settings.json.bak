@@ -1,0 +1,41 @@
+{
+  "appearance" : "system",
+  "autoScale" : true,
+  "compareSymbols" : [
+    "QQQ"
+  ],
+  "darkTheme" : "midnight",
+  "drawings" : {
+
+  },
+  "interval" : "1D",
+  "inverted" : false,
+  "lightTheme" : "paper",
+  "locked" : false,
+  "logScale" : false,
+  "movingAverages" : [
+    {
+      "colorHex" : "#2962FF",
+      "id" : "E1000000-0000-4000-8000-000000000001",
+      "kind" : "ema",
+      "length" : 20
+    }
+  ],
+  "percentScale" : false,
+  "provider" : "yahoo",
+  "studies" : [
+    {
+      "colorHex" : "#7E57C2",
+      "id" : "D1000000-0000-4000-8000-000000000001",
+      "kind" : "rsi",
+      "params" : [
+        14
+      ]
+    }
+  ],
+  "symbol" : "SPY",
+  "watchlistWidth" : 260,
+  "zoom" : {
+    "1D" : 150
+  }
+}

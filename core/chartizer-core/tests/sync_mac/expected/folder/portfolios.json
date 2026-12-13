@@ -1,0 +1,25 @@
+[
+  {
+    "base" : "USD",
+    "dividends" : true,
+    "holdings" : [
+      {
+        "id" : "F2000000-0000-4000-8000-000000000001",
+        "short" : false,
+        "symbol" : "SPY",
+        "weight" : 60
+      },
+      {
+        "id" : "F2000000-0000-4000-8000-000000000002",
+        "short" : false,
+        "symbol" : "TLT",
+        "weight" : 40
+      }
+    ],
+    "id" : "F1000000-0000-4000-8000-000000000001",
+    "name" : "Balanced",
+    "rebalance" : "quarterly",
+    "start" : "2024-01-02T14:30:00Z",
+    "startValue" : 10000
+  }
+]

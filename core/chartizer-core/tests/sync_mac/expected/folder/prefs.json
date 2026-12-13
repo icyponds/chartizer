@@ -1,0 +1,11 @@
+{
+  "aiControl" : false,
+  "appearance" : "dark",
+  "chart.eth" : true,
+  "chart.rightMargin" : 8,
+  "chart.timeZone" : "exchange",
+  "tf.favorites" : [
+    "1D",
+    "1W"
+  ]
+}

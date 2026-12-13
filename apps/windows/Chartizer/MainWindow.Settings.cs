@@ -30,7 +30,10 @@ public sealed partial class MainWindow
     private void SaveChartSettings()
     {
         Directory.CreateDirectory(ConfigDir);
-        File.WriteAllText(ChartSettingsPath, Cmd(new { cmd = "settings" })?.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) ?? "{}");
+        // Written over the old file: keys another device synced (the Mac's settings.json) are kept.
+        var file = File.Exists(ChartSettingsPath) ? File.ReadAllText(ChartSettingsPath) : "";
+        var merged = Native.Call(new JsonObject { ["fn"] = "syncOverlay", ["file"] = file, ["value"] = Cmd(new { cmd = "settings" }) }.ToJsonString());
+        File.WriteAllText(ChartSettingsPath, (string?)JsonNode.Parse(merged)?["text"] ?? "{}");
     }
 
     /// <summary>Ticks the Indicators menu from what's on the chart.</summary>

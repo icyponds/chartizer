@@ -1,0 +1,33 @@
+{
+  "compareSymbols" : [
+    "IWM"
+  ],
+  "drawings" : {
+
+  },
+  "magnet" : false,
+  "movingAverages" : [
+    {
+      "colorHex" : "#2962FF",
+      "id" : "E9000000-0000-4000-8000-000000000001",
+      "kind" : "ema",
+      "length" : 20
+    },
+    {
+      "colorHex" : "#FF6D00",
+      "id" : "E9000000-0000-4000-8000-000000000002",
+      "kind" : "sma",
+      "length" : 200
+    }
+  ],
+  "studies" : [
+    {
+      "colorHex" : "#7E57C2",
+      "id" : "D9000000-0000-4000-8000-000000000001",
+      "kind" : "rsi",
+      "params" : [
+        14
+      ]
+    }
+  ]
+}

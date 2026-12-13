@@ -1,0 +1,28 @@
+{
+  "selectedListID" : "B1000000-0000-4000-8000-000000000001",
+  "version" : 1,
+  "watchlists" : [
+    {
+      "id" : "A1000000-0000-4000-8000-000000000001",
+      "name" : "Watchlist",
+      "symbols" : [
+        "###INDICES",
+        "SPY",
+        "QQQ",
+        "DIA",
+        "###STOCKS",
+        "AAPL",
+        "MSFT",
+        "NVDA"
+      ]
+    },
+    {
+      "id" : "A1000000-0000-4000-8000-000000000002",
+      "name" : "Crypto",
+      "symbols" : [
+        "COINBASE:BTCUSD",
+        "COINBASE:ETHUSD"
+      ]
+    }
+  ]
+}

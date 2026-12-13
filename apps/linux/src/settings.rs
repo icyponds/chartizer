@@ -16,7 +16,9 @@ pub fn load(state: &Shared) {
 pub fn save(state: &Shared) {
     let d = config_dir();
     let _ = std::fs::create_dir_all(&d);
-    let _ = std::fs::write(d.join("chart.json"), serde_json::to_string_pretty(&state.borrow().s.settings_json()).unwrap_or_default());
+    // Written over the old file: keys another device synced (the Mac's settings.json) are kept.
+    let old = std::fs::read_to_string(d.join("chart.json")).unwrap_or_default();
+    let _ = std::fs::write(d.join("chart.json"), chartizer_core::sync::overlay(&old, &state.borrow().s.settings_json()));
 }
 
 fn cmd(state: &Shared, ui: &Rc<Ui>, v: Value) -> Value {

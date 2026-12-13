@@ -146,6 +146,7 @@ public sealed partial class MainWindow
             Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
         });
         AddAIControlSection(panel);
+        AddSyncSection(panel);
 
         var dlg = new ContentDialog
         {
@@ -165,6 +166,7 @@ public sealed partial class MainWindow
         {
             var reset = Cmd(new { cmd = "resetPrefs" })!;
             SetAIControl(false);
+            ResetSync();
             ApplyPrefsAll(reset);
             SetPref(new JsonObject());
             Load(null, null);
