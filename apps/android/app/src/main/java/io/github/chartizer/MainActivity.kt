@@ -48,7 +48,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
-data class Row(val symbol: String, val name: String, val section: Boolean)
+data class Row(val symbol: String, val name: String, val section: Boolean, val index: Int = 0)
 
 /** One chart (a core session handle) and the app's state around it. */
 class ChartModel(dark: Boolean, private val filesDir: File) {
@@ -66,28 +66,52 @@ class ChartModel(dark: Boolean, private val filesDir: File) {
     val intervals: List<String>
     val types: List<String>
     val studyList: List<Pair<String, String>>
-    val rows: List<Row>
+    var rows by mutableStateOf(listOf<Row>())
+    var lists by mutableStateOf(listOf<Pair<String, String>>())
+    var listId by mutableStateOf("")
+    var listName by mutableStateOf("")
+    private var watchlistJson = ""
+    private val watchlistFile = File(filesDir, "watchlists.json")
 
     init {
         val cat = JSONObject(Core.take(Core.lib.cz_catalog()) ?: "{}")
         intervals = cat.getJSONArray("intervals").let { a -> List(a.length()) { a.getString(it) } }
         types = cat.getJSONArray("types").let { a -> List(a.length()) { a.getString(it) } }
         studyList = cat.getJSONArray("studies").let { a -> List(a.length()) { a.getJSONArray(it).let { p -> p.getString(0) to p.getString(1) } } }
-        val f = File(filesDir, "watchlists.json")
-        val stored = if (f.exists()) f.readText() else ""
-        val json = Core.take(Core.lib.cz_watchlists(stored, UUID.randomUUID().toString().replace("-", ""))) ?: ""
-        if (stored.isEmpty()) f.writeText(json)
-        val doc = JSONObject(json)
-        val lists = doc.getJSONArray("watchlists")
+        val stored = if (watchlistFile.exists()) watchlistFile.readText() else ""
+        watchlistJson = Core.take(Core.lib.cz_watchlists(stored, UUID.randomUUID().toString().replace("-", ""))) ?: ""
+        if (stored.isEmpty()) watchlistFile.writeText(watchlistJson)
+        showWatchlist()
+    }
+
+    private fun showWatchlist() {
+        val doc = JSONObject(watchlistJson)
+        val all = doc.getJSONArray("watchlists")
         val sel = doc.optString("selectedListID")
-        var list = lists.getJSONObject(0)
-        for (i in 0 until lists.length()) if (lists.getJSONObject(i).getString("id") == sel) list = lists.getJSONObject(i)
+        var list = all.getJSONObject(0)
+        for (i in 0 until all.length()) if (all.getJSONObject(i).getString("id") == sel) list = all.getJSONObject(i)
+        lists = List(all.length()) { all.getJSONObject(it).let { w -> w.getString("id") to w.getString("name") } }
+        listId = list.getString("id")
+        listName = list.getString("name")
         val syms = list.getJSONArray("symbols")
         rows = List(syms.length()) { i ->
             val s = syms.getString(i)
-            if (s.startsWith("###")) Row("", s.drop(3), true) else Row(s, Core.take(Core.lib.cz_display(s)) ?: s, false)
+            if (s.startsWith("###")) Row(s, s.drop(3), true, i) else Row(s, Core.take(Core.lib.cz_display(s)) ?: s, false, i)
         }
     }
+
+    val sections: List<String> get() = rows.filter { it.section }.map { it.name }
+
+    /** One watchlist edit, applied by the core (WatchlistFile::apply) and saved. Returns whether it changed. */
+    fun editList(op: JSONObject): Boolean {
+        val next = Core.take(Core.lib.cz_watchlist_apply(watchlistJson, op.toString())) ?: return false
+        watchlistJson = next
+        watchlistFile.writeText(next)
+        showWatchlist()
+        return true
+    }
+
+    fun newId(): String = Core.take(Core.lib.cz_uuid(UUID.randomUUID().toString().replace("-", ""))) ?: UUID.randomUUID().toString().uppercase()
 
     fun refresh() {
         if (!lock.tryLock()) return
@@ -154,6 +178,8 @@ fun App(model: ChartModel, extra: (String) -> String?) {
     var tab by remember { mutableIntStateOf(if (extra("tab") == "watchlist") 0 else 1) }
     val demo = extra("demo") != null
     LaunchedEffect(Unit) {
+        // Debug hook: watchlist_ops, a JSON array of watchlist edits applied at start (CI screenshots).
+        extra("watchlist_ops")?.let { ops -> val a = org.json.JSONArray(ops); for (i in 0 until a.length()) model.editList(a.getJSONObject(i)) }
         extra("studies")?.let { s -> model.chooseStudies(s.split(",").map { it.trim().uppercase() }.toSet()) }
         extra("hover")?.split(",")?.mapNotNull { it.trim().toDoubleOrNull() }?.takeIf { it.size == 2 }?.let {
             Core.lib.cz_chart_hover(model.handle, it[0], it[1])
@@ -174,42 +200,8 @@ fun App(model: ChartModel, extra: (String) -> String?) {
         },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            if (tab == 0) WatchlistScreen(model) { sym -> tab = 1; scope.launch { model.load(sym, null, demo) } }
+            if (tab == 0) WatchlistScreen(model, extra("popup")) { sym -> tab = 1; scope.launch { model.load(sym, null, demo) } }
             else ChartScreen(model, demo)
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun WatchlistScreen(model: ChartModel, open: (String) -> Unit) {
-    Column {
-        TopAppBar(title = { Text("Watchlist") }, windowInsets = WindowInsets(0, 0, 0, 0))
-        LazyColumn(Modifier.fillMaxSize()) {
-            items(model.rows) { r ->
-                if (r.section) {
-                    Text(r.name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
-                } else {
-                    val q = model.quotes[r.symbol]
-                    ListItem(
-                        headlineContent = { Text(r.name, fontWeight = FontWeight.SemiBold) },
-                        trailingContent = {
-                            if (q != null) {
-                                val pc = if (q.second != 0.0) (q.first - q.second) / q.second * 100 else 0.0
-                                val up = pc >= 0
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(Core.take(Core.lib.cz_format_price(q.first)) ?: "", fontFamily = FontFamily.Monospace)
-                                    Surface(color = if (up) Color(0xFF089981) else Color(0xFFF23645), shape = MaterialTheme.shapes.small) {
-                                        Text("%+.2f%%".format(pc), color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp))
-                                    }
-                                }
-                            }
-                        },
-                        modifier = Modifier.clickable { open(r.symbol) },
-                    )
-                }
-            }
         }
     }
 }

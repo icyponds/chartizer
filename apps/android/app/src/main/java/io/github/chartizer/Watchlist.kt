@@ -1,0 +1,197 @@
+package io.github.chartizer
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.json.JSONObject
+
+private fun op(name: String, vararg kv: Pair<String, Any?>) = JSONObject().apply {
+    put("op", name)
+    kv.forEach { (k, v) -> put(k, v ?: JSONObject.NULL) }
+}
+
+private fun titlecase(s: String) = s.split(' ').joinToString(" ") { w -> w.lowercase().replaceFirstChar { it.uppercase() } }
+
+/** A name prompt for lists and sections. */
+@Composable
+fun NameDialog(title: String, initial: String = "", onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true) },
+        confirmButton = { TextButton(enabled = text.isNotBlank(), onClick = { onSave(text.trim()); onDismiss() }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Watchlist tab: the list menu in the title, + to add, long-press a row for its menu, swipe left to remove.
+ *  Every edit is a JSON operation the Rust core applies (WatchlistFile::apply), as on Linux and Windows. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+fun WatchlistScreen(model: ChartModel, popup: String?, open: (String) -> Unit) {
+    var listMenu by remember { mutableStateOf(popup == "lists") }
+    var adding by remember { mutableStateOf(popup == "add") }
+    var naming by remember { mutableStateOf<Triple<String, String, (String) -> Unit>?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var rowMenu by remember { mutableStateOf(popup?.removePrefix("row:")?.toIntOrNull() ?: -1) }
+    fun edit(o: JSONObject) { model.editList(o) }
+
+    Column {
+        TopAppBar(
+            windowInsets = WindowInsets(0, 0, 0, 0),
+            title = {
+                Box {
+                    TextButton(onClick = { listMenu = true }) {
+                        Text(model.listName, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                        Icon(Icons.Filled.ArrowDropDown, null, tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                    DropdownMenu(expanded = listMenu, onDismissRequest = { listMenu = false }) {
+                        model.lists.forEach { (id, name) ->
+                            DropdownMenuItem(
+                                text = { Text(name) },
+                                leadingIcon = { if (id == model.listId) Icon(Icons.Filled.Check, null) else Spacer(Modifier.size(24.dp)) },
+                                onClick = { listMenu = false; edit(op("select", "id" to id)) },
+                            )
+                        }
+                        HorizontalDivider()
+                        DropdownMenuItem(text = { Text("New list…") }, onClick = {
+                            listMenu = false; naming = Triple("New watchlist", "") { n -> edit(op("newList", "name" to n, "id" to model.newId())) }
+                        })
+                        DropdownMenuItem(text = { Text("Rename list…") }, onClick = {
+                            listMenu = false; naming = Triple("Rename watchlist", model.listName) { n -> edit(op("renameList", "id" to model.listId, "name" to n)) }
+                        })
+                        DropdownMenuItem(text = { Text("Move list up") }, onClick = { listMenu = false; edit(op("moveList", "id" to model.listId, "by" to -1)) })
+                        DropdownMenuItem(text = { Text("Move list down") }, onClick = { listMenu = false; edit(op("moveList", "id" to model.listId, "by" to 1)) })
+                        DropdownMenuItem(text = { Text("Add section…") }, onClick = {
+                            listMenu = false; naming = Triple("New section", "") { n -> edit(op("addSection", "name" to n)) }
+                        })
+                        HorizontalDivider()
+                        DropdownMenuItem(text = { Text("Delete list", color = MaterialTheme.colorScheme.error) }, onClick = { listMenu = false; confirmDelete = true })
+                    }
+                }
+            },
+            actions = { IconButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, "Add symbol") } },
+        )
+        LazyColumn(Modifier.fillMaxSize()) {
+            itemsIndexed(model.rows, key = { _, r -> r.symbol }) { i, r ->
+                Box {
+                    if (r.section) {
+                        Row(
+                            Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { rowMenu = i })
+                                .padding(start = 16.dp, top = 16.dp, bottom = 4.dp, end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(r.name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                        }
+                    } else {
+                        val dismiss = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
+                            if (v == SwipeToDismissBoxValue.EndToStart) { edit(op("remove", "symbol" to r.symbol)); true } else false
+                        })
+                        SwipeToDismissBox(
+                            state = dismiss, enableDismissFromStartToEnd = false,
+                            backgroundContent = {
+                                Box(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentAlignment = Alignment.CenterEnd) {
+                                    Icon(Icons.Filled.Delete, "Remove", tint = MaterialTheme.colorScheme.error)
+                                }
+                            },
+                        ) { QuoteRow(model, r, onClick = { open(r.symbol) }, onLongClick = { rowMenu = i }) }
+                    }
+                    DropdownMenu(expanded = rowMenu == i, onDismissRequest = { rowMenu = -1 }, offset = androidx.compose.ui.unit.DpOffset(120.dp, 0.dp)) {
+                        RowMenuItems(model, r, close = { rowMenu = -1 }, edit = ::edit, ask = { t, init, f -> naming = Triple(t, init, f) })
+                    }
+                }
+            }
+        }
+    }
+    if (adding) AddDialog(model, onDismiss = { adding = false }) { sym, sec -> edit(op("add", "symbol" to sym, "section" to sec)) }
+    naming?.let { (t, init, f) -> NameDialog(t, init, onDismiss = { naming = null }, onSave = f) }
+    if (confirmDelete) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text("Delete “${model.listName}”?") },
+        text = { Text("Its symbols are removed with it.") },
+        confirmButton = { TextButton(onClick = { confirmDelete = false; edit(op("deleteList", "id" to model.listId)) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun QuoteRow(model: ChartModel, r: Row, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val q = model.quotes[r.symbol]
+    ListItem(
+        headlineContent = { Text(r.name, fontWeight = FontWeight.SemiBold) },
+        trailingContent = {
+            if (q != null) {
+                val pc = if (q.second != 0.0) (q.first - q.second) / q.second * 100 else 0.0
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(Core.take(Core.lib.cz_format_price(q.first)) ?: "", fontFamily = FontFamily.Monospace)
+                    Surface(color = if (pc >= 0) Color(0xFF089981) else Color(0xFFF23645), shape = MaterialTheme.shapes.small) {
+                        Text("%+.2f%%".format(pc), color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp))
+                    }
+                }
+            }
+        },
+        modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
+    )
+}
+
+@Composable
+private fun RowMenuItems(model: ChartModel, r: Row, close: () -> Unit, edit: (JSONObject) -> Unit, ask: (String, String, (String) -> Unit) -> Unit) {
+    if (r.section) {
+        DropdownMenuItem(text = { Text("Rename section…") }, onClick = { close(); ask("Rename section", titlecase(r.name)) { n -> edit(op("renameSection", "old" to r.name, "name" to n)) } })
+        DropdownMenuItem(text = { Text("Remove header (keep tickers)") }, onClick = { close(); edit(op("removeSection", "name" to r.name)) })
+        DropdownMenuItem(text = { Text("Delete section and its tickers") }, onClick = { close(); edit(op("deleteSection", "name" to r.name)) })
+        return
+    }
+    if (r.index > 0) DropdownMenuItem(text = { Text("Move up") }, onClick = { close(); edit(op("move", "from" to r.index, "to" to r.index - 1)) })
+    if (r.index + 1 < model.rows.size) DropdownMenuItem(text = { Text("Move down") }, onClick = { close(); edit(op("move", "from" to r.index, "to" to r.index + 2)) })
+    val secs = model.sections
+    if (secs.isNotEmpty()) {
+        HorizontalDivider()
+        secs.forEach { s -> DropdownMenuItem(text = { Text("Move to ${titlecase(s)}") }, onClick = { close(); edit(op("moveToSection", "symbol" to r.symbol, "section" to s)) }) }
+        DropdownMenuItem(text = { Text("Move to end of list") }, onClick = { close(); edit(op("moveToSection", "symbol" to r.symbol, "section" to null)) })
+    }
+    HorizontalDivider()
+    DropdownMenuItem(text = { Text("New section above…") }, onClick = { close(); ask("New section", "") { n -> edit(op("addSection", "name" to n, "before" to r.symbol)) } })
+    DropdownMenuItem(text = { Text("Remove from watchlist", color = MaterialTheme.colorScheme.error) }, onClick = { close(); edit(op("remove", "symbol" to r.symbol)) })
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AddDialog(model: ChartModel, onDismiss: () -> Unit, onAdd: (String, String?) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    val secs = model.sections
+    var section by remember { mutableStateOf(secs.firstOrNull()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add to ${model.listName}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, placeholder = { Text("Symbol or formula") })
+                if (secs.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    secs.forEach { s -> FilterChip(selected = section == s, onClick = { section = s }, label = { Text(titlecase(s)) }) }
+                    FilterChip(selected = section == null, onClick = { section = null }, label = { Text("At the end") })
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = text.isNotBlank(), onClick = { onAdd(text.trim(), section); onDismiss() }) { Text("Add") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
