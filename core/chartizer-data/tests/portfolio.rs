@@ -49,6 +49,10 @@ impl Leaf for Fake {
     fn dividends(&self, symbol: &str) -> Vec<Dividend> {
         self.dividends.get(symbol).cloned().unwrap_or_default()
     }
+    // A device in New York, whatever zone the test machine is in.
+    fn zone(&self) -> chrono_tz::Tz {
+        chrono_tz::America::New_York
+    }
 }
 
 fn fake() -> Fake {
@@ -97,7 +101,7 @@ fn daily_longer_and_intraday_agree() {
     // Hourly resumes from the day before: each day's last hour closes where the daily bar does.
     let hr = portfolio::series(p, Interval::H1, &leaf).unwrap();
     assert!(hr.bars.len() > d.bars.len() * 5);
-    let tz = chartizer_core::timezones::local_zone();
+    let tz = chrono_tz::America::New_York;
     let day = |t: f64| chartizer_core::expr::bucket(t, Interval::D1, tz);
     let mut checked = 0;
     for db in d.bars.iter().skip(1) {

@@ -26,6 +26,10 @@ pub trait Leaf: Sync {
     fn extended(&self) -> bool {
         false
     }
+    /// The zone daily bars are matched by date in: the device's.
+    fn zone(&self) -> chrono_tz::Tz {
+        chartizer_core::timezones::local_zone()
+    }
 }
 
 /// The live feeds.
@@ -165,7 +169,7 @@ pub fn series(p: &SavedPortfolio, interval: Interval, leaf: &dyn Leaf) -> Result
 
 fn run(p: &SavedPortfolio, interval: Interval, leaf: &dyn Leaf) -> Result<PortfolioResult, DataError> {
     let e = p.engine();
-    let tz = chartizer_core::timezones::local_zone();
+    let tz = leaf.zone();
     if interval == Interval::D1 {
         return load(&e, Interval::D1, leaf, None);
     }
@@ -221,7 +225,7 @@ fn load(p: &Portfolio, interval: Interval, leaf: &dyn Leaf, resume: Option<&dyn 
         input.fx.push(f);
         input.dividends.push(d);
     }
-    let r = pf::build(p, &input, interval, chartizer_core::timezones::local_zone(), resume);
+    let r = pf::build(p, &input, interval, leaf.zone(), resume);
     if r.bars.is_empty() {
         return Err(DataError::BadResponse(format!("No prices for every holding of {} since its start", p.name)));
     }

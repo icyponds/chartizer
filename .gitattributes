@@ -1,0 +1,2 @@
+# Fixtures and goldens are compared byte for byte: keep LF on every checkout (Windows CI too).
+core/** text=auto eol=lf
