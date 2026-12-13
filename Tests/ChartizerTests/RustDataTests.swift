@@ -122,6 +122,23 @@ extension RustDataTests {
         XCTAssertEqual(st?["funding_period"] as? String, "8h")
     }
 
+    /// Yahoo's crumb session through URLSession's jar (net::send_in's session header), SEC filings, Deribit and a
+    /// futures contract, all fetched by chartizer-data.
+    func testLiveSessionFetchesThroughRust() async throws {
+        try XCTSkipUnless(live, "CHARTIZER_LIVE=1")
+        let f = try await FinancialsProvider.shared.load("AAPL")
+        XCTAssertGreaterThan(f.marketCap ?? 0, 1e11)
+        XCTAssertFalse(f.quarterly.isEmpty)
+        XCTAssertTrue(f.fromSEC)
+        let c = try await OptionsProvider.shared.chain("AAPL", expiry: nil, rate: 0.04, maxAge: 0)
+        XCTAssertFalse(c.calls.isEmpty)
+        let d = try await OptionsProvider.shared.chain("COINBASE:BTCUSD", expiry: nil, rate: 0, maxAge: 0)
+        XCTAssertFalse(d.calls.isEmpty)
+        let spec = try XCTUnwrap(CurveSpec.of("CL1!"))
+        let curve = await CurveProvider.shared.load(spec)
+        XCTAssertGreaterThan(curve.count, 6)
+    }
+
     func testWTIFixShortInput() async {
         let one = [Bar(time: Date(timeIntervalSince1970: 1587355200), open: 18, high: 18, low: -40, close: -37.63, volume: 1)]
         let out = await WTIRoll.fix(one)

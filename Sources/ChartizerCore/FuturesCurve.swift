@@ -149,6 +149,16 @@ actor CurveProvider {
     }
 
     private static func fetch(_ symbol: String, month: Date) async -> CurveContract? {
+        // Fetched and read by chartizer-data (curve_contract) when the data feeds run on the core.
+        if RustCore.enabled, RustCore.dataFeeds {
+            let r = try? await RustData.call("curveContract", ["symbol": symbol, "month": RustCore.hex(month.timeIntervalSince1970)])
+            guard let o = r?["c"] as? [String: Any], let last = RustCore.num(o["last"]) else { return nil }
+            let closes: [(Date, Double)] = ((o["closes"] as? [[Any]]) ?? []).compactMap { p in
+                guard p.count == 2, let t = RustCore.num(p[0]), let v = RustCore.num(p[1]) else { return nil }
+                return (Date(timeIntervalSince1970: t), v)
+            }
+            return CurveContract(symbol: symbol, month: month, last: last, closes: closes)
+        }
         var c = URLComponents(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(symbol)")!
         c.queryItems = [.init(name: "range", value: "1y"), .init(name: "interval", value: "1d")]
         var req = URLRequest(url: c.url!)

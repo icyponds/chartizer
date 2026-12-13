@@ -17,6 +17,25 @@ enum RustData {
 
     private static let queue = DispatchQueue(label: "chartizer.data", qos: .userInitiated, attributes: .concurrent)
 
+    /// Named sessions that keep cookies (Yahoo's anonymous crumb session), each in its own in-memory jar; the core
+    /// names one with the X-Chartizer-Session header and asks for a fresh one with X-Chartizer-Session-Reset.
+    private static let sessionsLock = NSLock()
+    nonisolated(unsafe) private static var sessions: [String: URLSession] = [:]
+
+    private static func session(named name: String, reset: Bool) -> URLSession {
+        sessionsLock.withLock {
+            if !reset, let s = sessions[name] { return s }
+            sessions[name]?.invalidateAndCancel()
+            let c = URLSessionConfiguration.ephemeral          // cookies in memory only
+            c.timeoutIntervalForRequest = 15
+            c.httpCookieAcceptPolicy = .always
+            c.urlCache = nil
+            let s = URLSession(configuration: c)
+            sessions[name] = s
+            return s
+        }
+    }
+
     /// Installs the transport and the cache folder once (Platform.cacheDir: a hidden test copy keeps its own).
     static let ready: Bool = {
         cz_set_http { slot, request in RustData.perform(slot, request) }
@@ -42,7 +61,11 @@ enum RustData {
         let timeout: Double = (obj["timeout"] as? NSNumber)?.doubleValue ?? 15
         var req = URLRequest(url: url, timeoutInterval: timeout)
         req.httpMethod = (obj["method"] as? String) ?? "GET"
-        for (k, v) in (obj["headers"] as? [String: String]) ?? [:] { req.setValue(v, forHTTPHeaderField: k) }
+        var headers = (obj["headers"] as? [String: String]) ?? [:]
+        let named = headers.removeValue(forKey: "X-Chartizer-Session")
+        let reset = headers.removeValue(forKey: "X-Chartizer-Session-Reset") != nil
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        let session = named.map { Self.session(named: $0, reset: reset) } ?? Self.session
         if let b = obj["body"] as? String { req.httpBody = Data(base64Encoded: b) }
         let done = DispatchSemaphore(value: 0)
         session.dataTask(with: req) { data, resp, error in
