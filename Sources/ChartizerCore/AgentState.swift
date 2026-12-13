@@ -38,6 +38,8 @@ struct AgentSnapshot {
     var showLocalTime: Bool? = nil
     var rightMargin: Int? = nil
     var portfolios: [Portfolio]? = nil
+    /// Saved layouts and which one is current (save / rename / delete layout).
+    var savedLayouts: ([ChartLayout], UUID)? = nil
     /// Settings → General and Sync: flash prices, futures names, iCloud sync.
     var general: (flash: Bool, futuresNames: Bool, sync: Bool)? = nil
 }
@@ -62,6 +64,7 @@ extension Store {
                                        general: (LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks), showFuturesNames, CloudSync.shared.enabled))
         snap.indexFeeds = (LocalPrefs.shared.object(forKey: "index.feeds") as? [String: String]) ?? [:]
         snap.customThemes = CustomThemes.shared.families
+        snap.savedLayouts = (layouts, currentLayoutID)
         return snap
     }
 
@@ -162,6 +165,9 @@ extension Store {
             if CloudSync.shared.enabled != g.sync { CloudSync.shared.setEnabled(g.sync) }
         }
         if let v = s.portfolios, portfolios != v { portfolios = v }
+        if let (ls, cur) = s.savedLayouts, layouts != ls || currentLayoutID != cur {
+            layouts = ls; currentLayoutID = cur; saveLayouts()
+        }
         if let (m, l, d) = s.theme {
             if lightTheme != l { lightTheme = l }
             if darkTheme != d { darkTheme = d }
