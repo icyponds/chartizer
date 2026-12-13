@@ -19,7 +19,8 @@ fn new_tools() {
         assert!(names.contains(&n), "{n} missing");
     }
     // Keys, sign-ins and the AI switch stay out of reach.
-    assert!(!names.iter().any(|n| n.contains("broker") || n.contains("ai_control") || n.contains("key")));
+    // (disconnect_broker only forgets a sign-in; nothing can set one.)
+    assert!(!names.iter().any(|n| (n.contains("broker") && *n != "disconnect_broker") || n.contains("ai_control") || n.contains("key")));
 
     let mut s = Session::new(false);
     s.size = (1000.0, 700.0);

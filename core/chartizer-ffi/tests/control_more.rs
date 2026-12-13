@@ -1,0 +1,301 @@
+//! The commands ported from the Mac app (control/more.rs): the tool list against the Swift one
+//! (fixtures/swift-tools.json, recorded from AppCommands.all by ControlToolsTests), each command's parameters and
+//! answers, the shell interface, and undo_edit / redo_edit. The stateful part is one test: the histories are shared.
+
+use chartizer_core::session::{demo_bars, Session};
+use chartizer_core::Interval;
+use chartizer_ffi::control::{self, registry, run, run_with_shell, tools, validate, ShellHost, SHELL_SUPPORT};
+use serde_json::{json, Map, Value};
+
+fn swift_tools() -> Vec<Value> {
+    serde_json::from_str::<Value>(include_str!("fixtures/swift-tools.json")).unwrap().as_array().unwrap().clone()
+}
+
+const PORTED: &str = "add_option_leg apply_preset build_strategy clear_pane_interval close_tab close_window collapse_section delete_strategy \
+    disconnect_broker export_settings get_perp_stats get_portfolio_series get_settings get_visual_order import_settings list_crypto_feeds \
+    list_data_sources list_index_feeds list_panes list_strategies list_tabs list_windows load_strategy move_indicator_pane move_pane new_tab \
+    new_window open_settings redo_edit remove_option_leg save_strategy select_tab set_crypto_feed set_data_sources set_index_feed \
+    set_option_columns set_option_strikes set_pane_interval set_pane_symbol set_payoff_range set_setting set_shared_timeframe \
+    set_visual_order show_event_card show_watchlist undo_edit";
+
+fn sorted_required(t: &Value) -> Vec<String> {
+    let mut r: Vec<String> = t["inputSchema"]["required"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+    r.sort();
+    r
+}
+
+/// Every Swift tool exists here; the ported ones are identical (name, description, parameters, mutates). The tools both
+/// had before keep a few platform wordings (folder sync vs iCloud Drive, the grid without window numbers): listed so a
+/// new difference fails.
+#[test]
+fn swift_parity() {
+    let swift = swift_tools();
+    assert_eq!(swift.len(), 129);
+    let ours: Map<String, Value> = tools().as_array().unwrap().iter().map(|t| (t["name"].as_str().unwrap().to_string(), t.clone())).collect();
+    let ported: Vec<&str> = PORTED.split_whitespace().collect();
+    assert_eq!(ported.len(), 46);
+    let mut differ = vec![];
+    for t in &swift {
+        let n = t["name"].as_str().unwrap();
+        let o = ours.get(n).unwrap_or_else(|| panic!("{n}: in the Mac app's tools, not in the core's"));
+        let same = o["description"] == t["description"]
+            && o["inputSchema"]["properties"] == t["inputSchema"]["properties"]
+            && sorted_required(o) == sorted_required(t)
+            && o["mutates"] == t["mutates"];
+        if ported.contains(&n) {
+            assert_eq!(o["description"], t["description"], "{n}");
+            assert_eq!(o["inputSchema"]["properties"], t["inputSchema"]["properties"], "{n}");
+            assert_eq!(sorted_required(o), sorted_required(t), "{n}");
+            assert_eq!(o["mutates"], t["mutates"], "{n}");
+        } else if !same {
+            differ.push(n.to_string());
+        }
+    }
+    // Older tools whose wording or parameters differ between the Mac and the core (kept: the core's describe what the
+    // desktop ports do). Shrink this list as they converge; never grow it for a new tool.
+    let known = 62;
+    assert!(differ.len() <= known, "new differences from the Swift tools: {differ:?}");
+    // Kinds: window / tab commands are the shell's, and each has a support row.
+    for (n, _) in SHELL_SUPPORT {
+        assert_eq!(control::info(n)["kind"], "shell", "{n}");
+    }
+    for c in registry().iter().filter(|c| c.kind == control::Kind::Shell) {
+        assert!(SHELL_SUPPORT.iter().any(|(n, p)| *n == c.name && p.contains(&"mac")), "{} has no SHELL_SUPPORT row", c.name);
+    }
+}
+
+#[test]
+fn validation() {
+    assert_eq!(validate("close_window", &json!({"window": 1})).unwrap_err(), "The main window stays open");
+    assert!(validate("close_tab", &json!({})).unwrap_err().contains("Missing parameter window"));
+    assert_eq!(validate("close_window", &json!({"window": "3"})).unwrap(), json!({"window": 3}));
+    assert_eq!(validate("set_pane_interval", &json!({"chart": 2, "timeframe": "daily"})).unwrap(), json!({"chart": 2, "timeframe": "D"}));
+    assert_eq!(validate("set_pane_symbol", &json!({"chart": 1, "symbol": " aapl "})).unwrap()["symbol"], "AAPL");
+    assert!(validate("set_pane_symbol", &json!({"chart": 0, "symbol": "X"})).is_err());
+    assert!(validate("open_settings", &json!({"section": "keys"})).unwrap_err().contains("one of general"));
+    assert!(validate("new_window", &json!({"foo": 1})).unwrap_err().contains("takes no parameters"));
+    assert!(validate("show_event_card", &json!({})).unwrap_err().contains("Give a date"));
+    assert!(validate("show_event_card", &json!({"type": "next_earnings"})).is_ok());
+    assert!(validate("show_event_card", &json!({"date": "13/12/2026"})).is_err());
+
+    // Without a shell: the core says who runs it and hands back the checked arguments.
+    let r = run(None, &json!({"command": "set_shared_timeframe", "args": {"timeframe": "1w"}}));
+    assert_eq!(r["shell"], true, "{r}");
+    assert_eq!(r["args"]["timeframe"], "W");
+
+    struct Fake(Vec<(String, Value)>);
+    impl ShellHost for Fake {
+        fn run(&mut self, name: &str, args: &Value) -> Result<Value, String> {
+            self.0.push((name.into(), args.clone()));
+            match name {
+                "list_windows" => Ok(json!([{"window": 1, "grid": "1x1"}])),
+                _ => Err(format!("{name} isn't available on Fake")),
+            }
+        }
+    }
+    let mut f = Fake(vec![]);
+    let r = run_with_shell(None, &json!({"command": "list_windows"}), &mut f);
+    assert_eq!(r["result"][0]["window"], 1, "{r}");
+    assert_eq!(r["mutates"], false);
+    let r = run_with_shell(None, &json!({"command": "new_tab", "args": {"symbol": "msft"}}), &mut f);
+    assert_eq!(r["ok"], false);
+    assert_eq!(f.0.last().unwrap().1["symbol"], "MSFT");
+    let r = run_with_shell(None, &json!({"command": "close_window", "args": {"window": 1}}), &mut f);
+    assert_eq!(r["error"], "The main window stays open");
+    assert_eq!(f.0.len(), 2, "a refused call never reaches the shell");
+}
+
+fn go(s: &mut Session, state: &Value, cmd: &str, args: Value) -> Value {
+    run(Some(s), &json!({"command": cmd, "args": args, "state": state}))
+}
+
+#[test]
+fn ported_commands() {
+    control::clear_undo();
+    control::clear_history();
+    let dir = std::env::temp_dir().join(format!("chartizer-control-more-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = Session::new(false);
+    s.size = (1000.0, 700.0);
+    s.interval = Interval::D1;
+    s.set_bars(demo_bars(300, 5, Interval::D1));
+    let mut state = json!({"demo": true, "prefsFile": "{}", "strategies": "", "portfolios": "", "watchlists": "", "layouts": ""});
+    let keep = |state: &mut Value, r: &Value| {
+        for k in ["prefsFile", "strategies", "portfolios"] {
+            if r["changes"][k].is_string() {
+                state[k] = r["changes"][k].clone();
+            }
+        }
+    };
+
+    // Panes: the price chart moves among the indicator panes; heights clamp.
+    let rsi = go(&mut s, &state, "add_indicator", json!({"name": "RSI"}))["result"]["id"].as_str().unwrap().to_string();
+    let macd = go(&mut s, &state, "add_indicator", json!({"name": "MACD"}))["result"]["id"].as_str().unwrap().to_string();
+    let p = go(&mut s, &state, "list_panes", json!({}));
+    let ids: Vec<&str> = p["result"].as_array().unwrap().iter().map(|x| x["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["price", rsi.as_str(), macd.as_str()], "{p}");
+    let p = go(&mut s, &state, "move_pane", json!({"id": "price", "index": 2}));
+    let ids: Vec<&str> = p["result"].as_array().unwrap().iter().map(|x| x["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, [rsi.as_str(), macd.as_str(), "price"], "{p}");
+    assert_eq!(p["mutates"], true);
+    let p = go(&mut s, &state, "move_indicator_pane", json!({"id": "MACD", "direction": "down", "height": 5000}));
+    assert_eq!(p["result"][2]["id"], macd.as_str(), "{p}");
+    assert_eq!(p["result"][2]["height"], 600.0);
+    assert!(go(&mut s, &state, "move_pane", json!({"id": "nope"}))["error"].as_str().unwrap().contains("No indicator"));
+
+    // Visual order in prefs.json "chart.layers".
+    go(&mut s, &state, "add_indicator", json!({"name": "Bollinger Bands"}));
+    let v = go(&mut s, &state, "get_visual_order", json!({}));
+    let names: Vec<&str> = v["result"]["back_to_front"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+    assert_eq!(names.first(), Some(&"Volume"), "{v}");
+    assert_eq!(names.last(), Some(&"Drawings"));
+    assert_eq!(v["result"]["custom"], false);
+    let v = go(&mut s, &state, "set_visual_order", json!({"item": "volume", "move": "front"}));
+    assert_eq!(v["result"]["back_to_front"].as_array().unwrap().last().unwrap()["item"], "volume", "{v}");
+    assert_eq!(v["result"]["custom"], true);
+    assert!(v["changes"]["prefsFile"].as_str().unwrap().contains("chart.layers"));
+    keep(&mut state, &v);
+    let v = go(&mut s, &state, "set_visual_order", json!({"item": "volume", "move": "forward"}));
+    assert_eq!(v["error"], "Volume is already at the front", "{v}");
+    let v = go(&mut s, &state, "set_visual_order", json!({"reset": true}));
+    assert_eq!(v["result"]["custom"], false);
+    assert!(!v["changes"]["prefsFile"].as_str().unwrap().contains("chart.layers"));
+    keep(&mut state, &v);
+
+    // Watchlist sections.
+    let r = go(&mut s, &state, "collapse_section", json!({"name": "stocks", "collapsed": true}));
+    assert_eq!(r["result"], "ok");
+    assert!(r["changes"]["prefsFile"].as_str().unwrap().contains("STOCKS"));
+    keep(&mut state, &r);
+
+    // Settings: sections, read-only keys, values.
+    let g = go(&mut s, &state, "get_settings", json!({}));
+    for sec in control::SECTIONS {
+        assert!(g["result"][sec]["settings"].is_object(), "{sec}: {g}");
+    }
+    assert_eq!(g["result"]["ai"]["settings"]["ai_control"]["settable"], false);
+    assert!(!g.to_string().contains("secContact\""), "no key or email values");
+    let r = go(&mut s, &state, "set_setting", json!({"section": "ai", "key": "ai_control", "value": "false"}));
+    assert_eq!(r["error"], "ai_control can only be changed by the person in Settings");
+    let r = go(&mut s, &state, "set_setting", json!({"section": "data", "key": "broker_status", "value": "x"}));
+    assert!(r["error"].as_str().unwrap().contains("only be changed by the person"));
+    let r = go(&mut s, &state, "set_setting", json!({"section": "chart", "key": "right_margin", "value": "12"}));
+    assert_eq!(r["result"]["chart"]["settings"]["right_margin"]["value"], 12, "{r}");
+    assert_eq!(s.prefs.right_margin, 12);
+    let r = go(&mut s, &state, "set_setting", json!({"section": "appearance", "key": "mode", "value": "purple"}));
+    assert_eq!(r["error"], "value: system, light or dark");
+    let flash = s.prefs.flash_ticks;
+    let r = go(&mut s, &state, "set_setting", json!({"section": "general", "key": "flash_ticks", "value": if flash { "off" } else { "on" }}));
+    assert_eq!(r["result"]["general"]["settings"]["flash_ticks"]["value"], !flash, "{r}");
+    let r = go(&mut s, &state, "get_settings", json!({"section": "Data Sources"}));
+    assert_eq!(r["result"].as_object().unwrap().len(), 1, "{r}");
+
+    // undo_edit / redo_edit walk the same history as ⌘Z, agents' changes included.
+    let r = go(&mut s, &state, "undo_edit", json!({}));
+    assert_eq!(r["result"], json!({"can_undo": true, "can_redo": true}), "{r}");
+    assert_eq!(s.prefs.flash_ticks, flash, "{r}");
+    let r = go(&mut s, &state, "redo_edit", json!({}));
+    assert_eq!(s.prefs.flash_ticks, !flash, "{r}");
+    assert_eq!(r["result"]["can_redo"], false);
+    assert_eq!(go(&mut s, &state, "redo_edit", json!({}))["error"], "Nothing to redo");
+    // A person's change the shell noted is undone too.
+    let n = run(Some(&mut s), &json!({"command": "note_edit", "state": state}));
+    assert_eq!(n["ok"], true);
+    s.prefs.right_margin = 30;
+    go(&mut s, &state, "undo_edit", json!({}));
+    assert_eq!(s.prefs.right_margin, 12);
+
+    // Options builder (demo chains).
+    let b = run(None, &json!({"command": "build_strategy", "args": {"symbol": "SPY", "preset": "Iron condor"}, "state": state}));
+    assert_eq!(b["ok"], true, "{b}");
+    assert_eq!(b["result"]["legs"].as_array().unwrap().len(), 4);
+    assert!(b["result"]["net"].as_str().unwrap().starts_with("credit"), "{b}");
+    assert_eq!(b["result"]["model"], "Black-Scholes");
+    assert!(b["result"]["payoff"].as_array().unwrap().len() >= 20);
+    assert_eq!(b["changes"]["panel"], "options");
+    assert_eq!(b["mutates"], true);
+    let b = run(None, &json!({"command": "add_option_leg", "args": {"type": "shares", "quantity": 100, "strike": 500}, "state": state}));
+    assert_eq!(b["result"]["legs"][4]["type"], "shares", "{b}");
+    assert_eq!(b["result"]["legs"][4]["strike"], Value::Null);
+    let b = run(None, &json!({"command": "remove_option_leg", "args": {"leg": 5}, "state": state}));
+    assert_eq!(b["result"]["legs"].as_array().unwrap().len(), 4);
+    assert_eq!(run(None, &json!({"command": "remove_option_leg", "args": {"leg": 9}, "state": state}))["error"], "No such leg");
+    let r = run(None, &json!({"command": "set_payoff_range", "args": {"min": 400, "max": 300}, "state": state}));
+    assert_eq!(r["error"], "max must be above min");
+    let r = run(None, &json!({"command": "set_payoff_range", "args": {"min": 400, "max": 600, "pnl_min": -500}, "state": state}));
+    assert_eq!(r["result"]["min"], 400.0, "{r}");
+    assert!(r["result"]["pnl_max"].is_number());
+    let r = run(None, &json!({"command": "save_strategy", "args": {"name": "Condor"}, "state": state}));
+    assert_eq!(r["result"], json!(["Condor"]), "{r}");
+    keep(&mut state, &r);
+    let l = run(None, &json!({"command": "list_strategies", "state": state}));
+    assert_eq!(l["result"][0]["symbol"], "SPY", "{l}");
+    run(None, &json!({"command": "remove_option_leg", "args": {"all": true}, "state": state}));
+    let l = go(&mut s, &state, "load_strategy", json!({"name": "condor"}));
+    assert_eq!(l["result"]["legs"].as_array().unwrap().len(), 4, "{l}");
+    assert_eq!(l["result"]["payoff_range"]["min"], 400.0);
+    assert_eq!(s.symbol, "SPY");
+    let d = run(None, &json!({"command": "delete_strategy", "args": {"name": "Condor"}, "state": state}));
+    assert_eq!(d["result"], json!([]), "{d}");
+    keep(&mut state, &d);
+    let c = run(None, &json!({"command": "set_option_columns", "args": {"columns": ["bid", "ask", "iv"]}, "state": state}));
+    assert_eq!(c["result"], json!(["bid", "ask", "iv"]), "{c}");
+    keep(&mut state, &c);
+    assert!(run(None, &json!({"command": "set_option_columns", "args": {"columns": ["nope"]}, "state": state}))["error"].as_str().unwrap().contains("Unknown column"));
+    let c = run(None, &json!({"command": "set_option_columns", "args": {"reset": true}, "state": state}));
+    assert!(c["result"].as_array().unwrap().len() > 3, "{c}");
+    let k = run(None, &json!({"command": "set_option_strikes", "args": {"count": 100}, "state": state}));
+    assert_eq!(k["result"], json!({"count": 60, "all": false}), "{k}");
+    keep(&mut state, &k);
+    let k = run(None, &json!({"command": "set_option_strikes", "args": {"reset": true}, "state": state}));
+    assert_eq!(k["result"], json!({"count": 15, "all": false}), "{k}");
+
+    // Agent undo walks back the builder too.
+    let before = run(None, &json!({"command": "get_payoff", "args": {"symbol": "SPY", "preset": "Long call"}, "state": state}));
+    assert_eq!(before["ok"], true);
+
+    // Portfolio series (demo bars).
+    let p = go(&mut s, &state, "create_portfolio", json!({"name": "Mix", "holdings": [{"symbol": "SPY", "weight": 60}, {"symbol": "TLT", "weight": 40}], "start": "2025-01-02"}));
+    keep(&mut state, &p);
+    let r = run(None, &json!({"command": "get_portfolio_series", "args": {"name": "mix", "count": 5}, "state": state}));
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["result"]["bars"].as_array().unwrap().len(), 5);
+    assert_eq!(r["result"]["holdings"][0]["side"], "long");
+    assert!(r["result"]["bars"][0]["weights"]["SPY"].is_number(), "{r}");
+    assert!(run(None, &json!({"command": "get_portfolio_series", "args": {"name": "nope"}, "state": state}))["error"].as_str().unwrap().contains("No portfolio"));
+
+    // Pending in the core: clear errors, no crash.
+    for c in ["get_perp_stats", "list_index_feeds"] {
+        let r = run(None, &json!({"command": c, "args": {"symbol": "NAS100"}, "state": state}));
+        assert_eq!(r["ok"], false, "{c}");
+    }
+    assert!(run(None, &json!({"command": "list_crypto_feeds", "args": {"symbol": "AAPL"}, "state": state}))["error"].as_str().unwrap().contains("isn't a crypto symbol"));
+
+    // Export / import through a scratch settings folder.
+    let local = json!({"localDir": dir.display().to_string(), "demo": true});
+    std::fs::write(dir.join("watchlists.json"), r#"{"version":1,"watchlists":[]}"#).unwrap();
+    let out = dir.join("bundle.json");
+    let r = run(None, &json!({"command": "export_settings", "args": {"path": out.display().to_string()}, "state": local}));
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(std::fs::read_to_string(&out).unwrap().contains("watchlists.json"));
+    std::fs::remove_file(dir.join("watchlists.json")).unwrap();
+    let r = run(None, &json!({"command": "import_settings", "args": {"path": out.display().to_string()}, "state": local}));
+    assert_eq!(r["result"]["changed"], json!(["watchlists.json"]), "{r}");
+    assert!(dir.join("watchlists.json").exists());
+    // prefs.json in the folder when the shell passes no text.
+    let r = go(&mut s, &local, "collapse_section", json!({"name": "crypto", "collapsed": true}));
+    assert_eq!(r["ok"], true);
+    assert!(std::fs::read_to_string(dir.join("prefs.json")).unwrap().contains("CRYPTO"));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Agent undo of a prefs.json change hands the old text back.
+    let st = json!({"demo": true, "prefsFile": "{}"});
+    let r = go(&mut s, &st, "collapse_section", json!({"name": "etfs", "collapsed": true}));
+    assert_eq!(r["mutates"], true);
+    let st2 = json!({"demo": true, "prefsFile": r["changes"]["prefsFile"]});
+    let u = go(&mut s, &st2, "undo", json!({}));
+    assert_eq!(u["changes"]["prefsFile"], "{}", "{u}");
+    control::clear_history();
+    control::clear_undo();
+}

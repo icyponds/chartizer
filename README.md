@@ -339,9 +339,22 @@ groups, the starred ones and the current), `describe_symbol` (name, exchange, ki
 `set_sync_enabled` (settings sync through a folder), `set_grid`, `select_chart`, `set_chart_sync` (the window's charts);
 `add_indicator` / `update_indicator` take the volume profile and net dollar volume options, `set_preferences` takes
 `favorite_timeframes` and `show_futures_names`.
-Not on the desktop ports yet: window tabs and windows, the options builder's saved state (strategies, legs, columns),
-data sources and crypto / index feeds, pane order, settings by section, and the app-wide undo history (`undo_edit`,
-`redo_edit`).
+The core now lists every tool the Mac app has, with the same names, parameters and descriptions for the ones it took
+over from the Mac (core/chartizer-ffi/tests/control_more.rs compares with `tests/fixtures/swift-tools.json`, recorded
+from the Mac's list by `RECORD_SWIFT_TOOLS=1 swift test --filter ControlToolsTests`). Run in the core on every port:
+`list_panes`, `move_pane`, `move_indicator_pane`, `get_visual_order`, `set_visual_order`, `collapse_section`,
+`get_settings`, `set_setting` (keys, sign-ins and AI control stay read-only), `list_data_sources`, `set_data_sources`,
+`disconnect_broker` (the shell deletes the secure-store item), `list_crypto_feeds`, `set_crypto_feed`,
+`get_portfolio_series`, `export_settings`, `import_settings`, the options builder (`build_strategy`, `apply_preset`,
+`add_option_leg`, `remove_option_leg`, `set_payoff_range`, `save_strategy`, `list_strategies`, `load_strategy`,
+`delete_strategy`, `set_option_columns`, `set_option_strikes`), and `undo_edit` / `redo_edit` (the person's changes
+count once the shell notes them with `note_edit`). Pending in the core (they answer with an error until chartizer-data
+has the feeds): `list_index_feeds`, `set_index_feed`, `get_perp_stats`.
+Window commands are the shell's: the core defines and checks them (`control::validate`, `run_with_shell`), each shell
+answers. Today Linux answers `list_windows` and `open_settings` (besides `screenshot` and `open_panel`); `new_window`,
+`close_window`, `list_tabs`, `new_tab`, `select_tab`, `close_tab`, `show_watchlist`, `show_event_card`,
+`set_pane_symbol`, `set_pane_interval`, `clear_pane_interval` and `set_shared_timeframe` are Mac-only so far
+(`control::SHELL_SUPPORT`).
 
 ## Settings and development notes
 

@@ -149,6 +149,8 @@ dependencies = [
 name = "chartizer-mcp"
 version = "0.1.0"
 dependencies = [
+ "chartizer-core",
+ "chartizer-ffi",
  "serde_json",
 ]
 

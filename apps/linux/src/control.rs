@@ -171,7 +171,14 @@ fn dispatch(req: Value) -> Value {
     });
     match rx.recv_timeout(std::time::Duration::from_secs(60)) {
         Ok(Step::Done(v)) => v,
-        Ok(Step::Offload(q)) => control::run(None, &q),
+        Ok(Step::Offload(q)) => {
+            let r = control::run(None, &q);
+            // disconnect_broker: the core forgot the sign-in; the secure-store item goes here.
+            if let Some(id) = r["changes"]["deleteCredential"]["account"].as_str().and_then(|a| a.strip_prefix("broker.")) {
+                crate::sources::store_delete(id);
+            }
+            r
+        }
         Err(_) => json!({"ok": false, "error": "Timed out"}),
     }
 }
@@ -183,6 +190,7 @@ fn state_json(state: &Shared) -> Value {
         "watchlists": st.lists.to_json(),
         "layouts": st.grid.layouts.to_json().to_string(),
         "portfolios": crate::portfolios::read(),
+        "strategies": std::fs::read_to_string(config_dir().join("strategies.json")).unwrap_or_default(),
         "demo": env("CHARTIZER_DEMO").is_some(),
         "symbol": st.s.symbol,
         "interval": st.s.interval.name(),
@@ -201,7 +209,11 @@ fn handle(state: &Shared, ui: &Rc<Ui>, req: &Value) -> Step {
             q["state"] = state_json(state);
             Step::Offload(q)
         }
-        "shell" => Step::Done(shell(ui, name, &req["args"])),
+        // The core checks the arguments (the Mac's rules); the shell answers.
+        "shell" => Step::Done(match control::validate(name, &req["args"]) {
+            Ok(args) => shell(state, ui, name, &args),
+            Err(e) => json!({"ok": false, "error": e}),
+        }),
         "session" => Step::Done(run_session(state, ui, q, true)),
         _ => Step::Done(control::run(None, req)),
     }
@@ -250,6 +262,10 @@ fn apply(state: &Shared, ui: &Rc<Ui>, ch: &Value) {
         let _ = std::fs::create_dir_all(config_dir());
         let _ = std::fs::write(config_dir().join("portfolios.json"), text);
         chartizer_ffi::call(&json!({"fn": "setPortfolios", "file": text}));
+    }
+    if let Some(text) = ch["strategies"].as_str() {
+        let _ = std::fs::create_dir_all(config_dir());
+        let _ = std::fs::write(config_dir().join("strategies.json"), text);
     }
     if let Some(text) = ch["themes"].as_str() {
         // The core holds the custom themes already; themes.json keeps them.
@@ -310,8 +326,29 @@ fn apply(state: &Shared, ui: &Rc<Ui>, ch: &Value) {
 }
 
 /// Commands the shell runs itself.
-fn shell(ui: &Rc<Ui>, name: &str, args: &Value) -> Value {
+fn shell(state: &Shared, ui: &Rc<Ui>, name: &str, args: &Value) -> Value {
     match name {
+        // One window here: its grid, in the Mac's shape (gridInfo).
+        "list_windows" => {
+            let st = state.borrow();
+            let g = &st.grid;
+            let charts: Vec<Value> = (0..g.preset.count())
+                .map(|k| {
+                    let c = if k == g.active { &st.s } else { g.cells.get(k).unwrap_or(&st.s) };
+                    json!({"chart": k + 1, "symbol": c.symbol, "timeframe": c.interval.name(), "own_timeframe": false,
+                           "chart_type": c.chart.style.kind.name(), "indicators": c.studies.iter().map(|r| r.study.kind.short()).collect::<Vec<_>>()})
+                })
+                .collect();
+            json!({"ok": true, "result": [{"window": 1, "layout": g.preset.name(), "active_chart": g.active + 1, "shared_timeframe": st.s.interval.name(),
+                   "charts": charts, "sync": g.sync.to_json(), "watchlist_shown": true}]})
+        }
+        "open_settings" => {
+            if args["close"] == true {
+                return json!({"ok": false, "error": "Close the Settings window from its own close button"});
+            }
+            let _ = WidgetExt::activate_action(&ui.window, "win.settings", None);
+            json!({"ok": true, "result": {"section": args["section"].as_str().unwrap_or("general"), "sections": control::SECTIONS}})
+        }
         "screenshot" => match window_png(ui) {
             Some(png) => json!({"ok": true, "result": {"image_png_base64": base64(&png)}}),
             None => json!({"ok": false, "error": "No window to capture"}),

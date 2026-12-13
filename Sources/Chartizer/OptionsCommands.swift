@@ -176,7 +176,7 @@ enum OptionsCommands {
             return analysisInfo(s, points: a.int("points") ?? 25)
         })
         c.append(AppCommand(name: "set_option_columns", summary: "Columns of the options chain, each side (puts mirror calls), saved on this Mac. reset: back to the default (volume, open interest, IV, delta, gamma, theta, vega, bid, ask).",
-                            params: [.opt("columns", .array, "Column ids in order: \(OptionColumn.allCases.map(\.rawValue).joined(separator: ", "))"),
+                            params: [.opt("columns", .array, "Column ids in order: \(OptionColumn.allCases.map(\.rawValue).joined(separator: ", "))", items: .string),
                                      .opt("reset", .boolean, "Back to the default columns")]) { (s: Store, a: CommandArgs) async throws -> Any in
             if a.bool("reset") == true {
                 s.options.columns = OptionsState.defaultColumns; LocalPrefs.shared.set(nil, forKey: OptionsState.columnsKey)

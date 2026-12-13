@@ -31,6 +31,9 @@ use chartizer_core::Interval;
 use serde_json::{json, Map, Value};
 use std::sync::Mutex;
 
+mod more;
+pub use more::{clear_history, run_with_shell, validate, ShellHost, SECTIONS, SHELL_SUPPORT};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// Needs the live chart (UI thread).
@@ -372,6 +375,7 @@ pub fn registry() -> Vec<Command> {
         cmd("set_chart_sync", Session, true, "What the charts of the window share: symbol, timeframe, crosshair, time range.", vec![opt("symbol", "boolean", "Same symbol"), opt("timeframe", "boolean", "Same timeframe"), opt("crosshair", "boolean", "Crosshair"), opt("time", "boolean", "Scroll and zoom together")]),
         cmd("undo", Session, false, "Undo the last change made by an AI agent.", vec![]),
     ];
+    c.extend(more::registry_more());
     c.sort_by_key(|x| x.name);
     c
 }
@@ -405,12 +409,7 @@ pub fn socket_path() -> std::path::PathBuf {
 
 // MARK: - Undo
 
-struct Snapshot {
-    chart: Value,
-    files: Value,
-}
-
-static UNDO: Mutex<Vec<Snapshot>> = Mutex::new(Vec::new());
+static UNDO: Mutex<Vec<more::Snap>> = Mutex::new(Vec::new());
 const UNDO_DEPTH: usize = 50;
 
 /// The chart's state an agent can change, as JSON (restored by `restore`).
@@ -657,11 +656,19 @@ pub fn run(s: Option<&mut Session>, req: &Value) -> Value {
     if name == "list" {
         return json!({"ok": true, "result": tools()});
     }
+    if name == "note_edit" {
+        let mut ctx = Ctx { s, state, changes: Map::new(), demo: false };
+        return more::note_edit(&mut ctx);
+    }
     let Some(c) = registry().into_iter().find(|c| c.name == name) else {
         return json!({"ok": false, "error": format!("Unknown command {name}")});
     };
     if c.kind == Kind::Shell {
-        return json!({"ok": false, "error": format!("{name} is run by the app"), "shell": true});
+        // The shell runs it (`run_with_shell`, or itself over the C ABI) with the arguments checked here.
+        return match validate(&name, args) {
+            Ok(a) => json!({"ok": false, "error": format!("{name} is run by the app"), "shell": true, "args": a}),
+            Err(e) => json!({"ok": false, "error": e, "mutates": false, "changes": {}}),
+        };
     }
     if c.kind == Kind::Session && s.is_none() {
         return json!({"ok": false, "error": format!("{name} needs the chart")});
@@ -670,18 +677,20 @@ pub fn run(s: Option<&mut Session>, req: &Value) -> Value {
     if name == "undo" {
         return undo(&mut ctx);
     }
-    let before = if c.mutates { ctx.s.as_ref().map(|s| Snapshot { chart: snapshot(s), files: files_of(state) }) } else { None };
+    let before = if c.mutates { Some(more::snap_now(&ctx)) } else { None };
     let r = exec(&mut ctx, &name, &Args(args));
     let mut out = match r {
         Ok(v) => json!({"ok": true, "result": v}),
         Err(e) => json!({"ok": false, "error": e}),
     };
     if let Some(b) = before {
-        let after_chart = ctx.s.as_ref().map(|s| snapshot(s)).unwrap_or(Value::Null);
-        let changed = after_chart != b.chart
-            || ["watchlists", "layouts", "portfolios"].iter().any(|k| ctx.changes.get(*k).is_some_and(|v| v != &b.files[*k]))
+        let after = more::snap_now(&ctx);
+        let changed = after.chart != b.chart
+            || after.builder != b.builder
+            || ["watchlists", "layouts", "portfolios", "strategies", "prefsFile"].iter().any(|k| ctx.changes.get(*k).is_some_and(|v| v != &b.files[*k]))
             || ctx.changes.contains_key("applyLayout");
         if changed {
+            more::push_edit(b.clone());
             if let Ok(mut u) = UNDO.lock() {
                 u.push(b);
                 let n = u.len();
@@ -702,21 +711,7 @@ fn undo(ctx: &mut Ctx) -> Value {
     let Some(snap) = UNDO.lock().ok().and_then(|mut u| u.pop()) else {
         return json!({"ok": false, "error": "Nothing to undo", "mutates": false, "changes": {}});
     };
-    let s = ctx.s.as_deref_mut().expect("session checked");
-    let (sym, iv) = (s.symbol.clone(), s.interval);
-    let themes_before = theme::custom().to_json();
-    restore(s, &snap.chart);
-    let themes_after = theme::custom().to_json();
-    let reload = s.symbol != sym || s.interval != iv || !s.missing_compares().is_empty();
-    let mut ch = json!({"chart": true, "prefs": true, "reload": reload});
-    if themes_after != themes_before {
-        ch["themes"] = json!(themes_after);
-    }
-    for k in ["watchlists", "layouts", "portfolios"] {
-        if snap.files[k] != files_of(ctx.state)[k] {
-            ch[k] = snap.files[k].clone();
-        }
-    }
+    let ch = more::restore_snap(ctx, &snap);
     json!({"ok": true, "result": {"undone": true, "remaining": undo_depth()}, "mutates": false, "changes": ch})
 }
 
@@ -1295,7 +1290,7 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
         "select_watchlist" | "rename_watchlist" | "delete_watchlist" | "move_watchlist" | "create_watchlist" | "watchlist_add" | "watchlist_remove" | "watchlist_move_symbol" | "add_section" | "rename_section"
         | "remove_section" => watchlist_cmd(ctx, name, a),
         "list_portfolios" | "create_portfolio" | "update_portfolio" | "delete_portfolio" => portfolio_cmd(ctx, name, a),
-        other => Err(format!("{other} isn't available here")),
+        other => more::exec_more(ctx, other, a).unwrap_or_else(|| Err(format!("{other} isn't available here"))),
     }
 }
 
@@ -1764,7 +1759,7 @@ mod tests {
         assert_eq!(info("screenshot")["kind"], "shell");
         // What the person alone controls isn't reachable.
         for c in &r {
-            assert!(!c.name.contains("control") && !c.name.contains("broker") && !c.name.contains("key"), "{}", c.name);
+            assert!(!c.name.contains("control") && (!c.name.contains("broker") || c.name == "disconnect_broker") && !c.name.contains("key"), "{}", c.name);
         }
     }
 
