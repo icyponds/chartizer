@@ -46,7 +46,7 @@ fn local(t: f64, tz: Tz) -> chrono::DateTime<Tz> {
 
 fn start_of_day(t: f64, tz: Tz) -> f64 {
     let d = local(t, tz).date_naive();
-    tz.from_local_datetime(&d.and_hms_opt(0, 0, 0).unwrap()).earliest().unwrap().timestamp() as f64
+    crate::model::day_start(d, tz) as f64
 }
 
 /// Groups bars into this timeframe's buckets. Intraday buckets start at each day's first bar (09:30 for US stocks,
@@ -68,7 +68,7 @@ pub fn resample(bars: &[Bar], interval: Interval, tz: Tz) -> Vec<Bar> {
         if interval.weeks().is_some() {
             let d = local(t, tz).date_naive();
             let monday = d - chrono::Duration::days(d.weekday().num_days_from_monday() as i64);
-            return tz.from_local_datetime(&monday.and_hms_opt(0, 0, 0).unwrap()).earliest().unwrap().timestamp();
+            return crate::model::day_start(monday, tz);
         }
         if interval.days().is_some() {
             return start_of_day(t, tz) as i64;

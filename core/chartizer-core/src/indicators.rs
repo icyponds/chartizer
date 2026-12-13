@@ -184,6 +184,19 @@ impl PriceSource {
         })
     }
 
+    /// The name in the source picker ("(H+L)/2").
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Close => "Close",
+            Self::Open => "Open",
+            Self::High => "High",
+            Self::Low => "Low",
+            Self::Hl2 => "(H+L)/2",
+            Self::Hlc3 => "(H+L+C)/3",
+            Self::Ohlc4 => "(O+H+L+C)/4",
+        }
+    }
+
     pub fn values(self, bars: &[Bar]) -> Vec<f64> {
         bars.iter()
             .map(|b| match self {
@@ -231,6 +244,20 @@ impl MaKind {
 
     pub fn from_name(s: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|k| k.name() == s)
+    }
+
+    /// The name in the type picker ("Simple (SMA)").
+    pub fn title(self) -> &'static str {
+        match self {
+            MaKind::Sma => "Simple (SMA)",
+            MaKind::Ema => "Exponential (EMA)",
+            MaKind::Wma => "Weighted (WMA)",
+            MaKind::Hma => "Hull (HMA)",
+            MaKind::Vwma => "Volume-weighted (VWMA)",
+            MaKind::Smma => "Smoothed / RMA (SMMA)",
+            MaKind::Dema => "Double EMA (DEMA)",
+            MaKind::Tema => "Triple EMA (TEMA)",
+        }
     }
 
     /// The average of `x` over `n` bars (`volume` only for VWMA).
@@ -346,7 +373,54 @@ impl StudyStyle {
     }
 }
 
+/// The moving-average set's name on the chart ("8 EMAs & MAs", "4 EMAs", "3 MAs"; `narrow`: "3 MAs"), from the kinds of
+/// its averages (MovingAverage.title).
+pub fn ma_set_title(kinds: &[MaKind], narrow: bool) -> String {
+    let n = kinds.len();
+    let s = if n == 1 { "" } else { "s" };
+    if narrow {
+        return format!("{n} MA{s}");
+    }
+    let has = |k: MaKind| kinds.contains(&k);
+    let only = |ks: &[MaKind]| !kinds.is_empty() && kinds.iter().all(|k| ks.contains(k)) && ks.iter().all(|k| has(*k));
+    if only(&[MaKind::Ema]) {
+        return format!("{n} EMA{s}");
+    }
+    if only(&[MaKind::Sma]) {
+        return format!("{n} SMA{s}");
+    }
+    if only(&[MaKind::Ema, MaKind::Sma]) {
+        return format!("{n} EMAs & MAs");
+    }
+    format!("{n} MA{s}")
+}
+
 impl StudyKind {
+    /// Extra words the indicator search matches.
+    pub fn keywords(self) -> &'static str {
+        match self {
+            Bb => "bollinger bands volatility",
+            Vwap => "volume weighted average price",
+            Psar => "parabolic stop and reverse",
+            Rsi => "relative strength index",
+            Macd => "moving average convergence divergence",
+            Atr => "average true range",
+            Adx => "average directional index dmi di",
+            Cci => "commodity channel index",
+            Willr => "williams percent r",
+            Obv => "on balance volume",
+            Ao => "awesome oscillator bill williams",
+            Hv => "historical volatility",
+            RelVol => "relative volume rvol",
+            NetVolume => "net dollar volume portfolio long short gross crypto venues exchanges aggregate wash trading",
+            Ichimoku => "ichimoku kinko hyo cloud",
+            Hma => "hull",
+            VpVisible => "volume profile vpvr visible range poc value area",
+            VpFixed => "volume profile session daily weekly fixed period anchored poc value area market profile",
+            _ => "",
+        }
+    }
+
     /// Takes an offset (overlays drawn on price, and the plain averages).
     pub fn takes_offset(self) -> bool {
         matches!(self, Bb | Keltner | Donchian | Envelope | Wma | Hma | Vwma | Dema | Tema)

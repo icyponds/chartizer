@@ -34,13 +34,9 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         CODE_SIGN_STYLE: Automatic   # pick your team in Xcode to run on your phone; build-ios.sh builds unsigned
-        # The Rust core (core/, scripts/build-rust-core.sh): on unless CHARTIZER_RUST_CORE=0 (./build-ios.sh passes it
-        # when the environment says so). The build phase below builds the slice for the platform being built.
-        CHARTIZER_RUST_CORE: "1"
-        RUST_CONDITION_1: RUST_CORE
-        RUST_LDFLAGS_1: -lchartizer_ffi -liconv
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(RUST_CONDITION_$(CHARTIZER_RUST_CORE))
-        OTHER_LDFLAGS: $(inherited) $(RUST_LDFLAGS_$(CHARTIZER_RUST_CORE))
+        # The Rust core (core/, scripts/build-rust-core.sh), required. The build phase below builds the slice for the
+        # platform being built.
+        OTHER_LDFLAGS: $(inherited) -lchartizer_ffi -liconv
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/../core/chartizer-ffi/include
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(inherited) $(SRCROOT)/../build/rust/lib/ios
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(inherited) $(SRCROOT)/../build/rust/lib/ios-simulator
@@ -49,7 +45,6 @@ targets:
       - name: Rust core
         basedOnDependencyAnalysis: false
         script: |
-          [ "${CHARTIZER_RUST_CORE:-1}" = 0 ] && exit 0
           case "$PLATFORM_NAME" in iphonesimulator) slice=ios-simulator ;; *) slice=ios-device ;; esac
           exec "$SRCROOT/../scripts/build-rust-core.sh" "$slice"
   # Gesture checks in the running app (long-press, pinch, drag, menus): scripts/ios-ui-tests.sh.

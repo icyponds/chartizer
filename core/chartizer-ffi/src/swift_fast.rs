@@ -12,8 +12,9 @@
 
 use crate::swift_call::{self, data_num, interval, study_from, zone};
 use chartizer_core::futures::{self, Now};
-use chartizer_core::indicators::{MaKind, StudyOutput};
-use chartizer_core::{bars, symbols as sm, theme, Bar};
+use chartizer_core::indicators::{MaKind, PriceSource, StudyKind, StudyOutput};
+use chartizer_core::symbols::UsSession;
+use chartizer_core::{bars, calendar, drawings, expr, symbols as sm, theme, vwap, Bar};
 use serde_json::{json, Value};
 use std::ffi::{c_char, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -158,9 +159,18 @@ pub struct CzStudies {
 pub extern "C" fn cz_studies(specs: *const c_char, bars: *const f64, n: usize, off: f64, intraday: i32, utc: i32) -> *mut CzStudies {
     catch_unwind(AssertUnwindSafe(|| {
         let v: Value = serde_json::from_str(text(specs)).ok()?;
-        let studies = v.as_array()?.iter().map(study_from).collect::<Result<Vec<_>, _>>().ok()?;
+        let specs = v.as_array()?;
+        let studies = specs.iter().map(study_from).collect::<Result<Vec<_>, _>>().ok()?;
         let b = bars_in(bars, n, off);
-        let outs: Vec<StudyOutput> = studies.iter().map(|s| s.compute_sessions(&b, intraday != 0, utc != 0)).collect();
+        let outs: Vec<StudyOutput> = studies
+            .iter()
+            .zip(specs)
+            .map(|(s, spec)| match spec["visibleStart"].as_u64() {
+                // A visible-range VWAP, from the first bar in view (ChartView recomputes it as the chart scrolls).
+                Some(from) if s.kind == StudyKind::Vwap => vwap::output(vwap::compute(&b, vwap::Anchor::Visible, utc != 0, from as usize), s),
+                _ => s.compute_sessions(&b, intraday != 0, utc != 0),
+            })
+            .collect();
         let mut colors = Vec::with_capacity(outs.len());
         let mut too_many = false;
         let meta: Vec<Value> = outs
@@ -249,7 +259,8 @@ pub extern "C" fn cz_studies_free(h: *mut CzStudies) {
 // MARK: - Symbols
 
 /// SymbolMap's translations. `op`: 0 yahoo, 1 display, 2 fred, 3 cnbc, 4 dvol, 5 cryptoProduct, 6 isPerp, 7 unsupported,
-/// 8 hasFinancials, 9 hasExtended, 10 multiplier, 11 cap, 12 yahooContract. `now` (seconds since 1970) and `tz` (an IANA
+/// 8 hasFinancials, 9 hasExtended, 10 multiplier, 11 cap, 12 yahooContract, 13 cryptoParts (exchange, base and quote
+/// joined by U+001F). `now` (seconds since 1970) and `tz` (an IANA
 /// zone) are read by 0, 8, 9, 10 and 12. Returns 0 none, 1 a string in `*str` (free with cz_free), 2 a flag in `*num`
 /// (0 / 1), 3 a number in `*num`, -1 failed.
 #[no_mangle]
@@ -288,8 +299,131 @@ pub extern "C" fn cz_symbol(op: i32, raw: *const c_char, now: f64, tz: *const c_
                 .unwrap_or(-1),
             11 => o(sm::cap_series(raw).map(String::from)),
             12 => t().map(|n| o(futures::yahoo_contract(raw, n))).unwrap_or(-1),
+            // Exchange, base and quote joined by U+001F.
+            13 => o(sm::crypto_parts(raw).map(|(e, b, q)| format!("{e}\u{1f}{b}\u{1f}{q}"))),
             _ => -1,
         }
+    })
+}
+
+// MARK: - Per bar and per frame
+
+/// The US stock session of a time (seconds since 1970): 0 regular, 1 pre, 2 post, 3 overnight (USSession.of).
+#[no_mangle]
+pub extern "C" fn cz_us_session(t: f64) -> i32 {
+    guarded(|| match UsSession::of(t) {
+        UsSession::Regular => 0,
+        UsSession::Pre => 1,
+        UsSession::Post => 2,
+        UsSession::Overnight => 3,
+    })
+}
+
+/// Start of the calendar period of `iv` holding `t` (VolumeProfile.periodStart), in `*out`. -1 for an unknown interval.
+#[no_mangle]
+pub extern "C" fn cz_period_start(t: f64, iv: *const c_char, utc: i32, out: *mut f64) -> i32 {
+    guarded(|| {
+        let Ok(iv) = interval(&json!(text(iv))) else { return -1 };
+        if out.is_null() || !t.is_finite() {
+            return -1;
+        }
+        unsafe { *out = calendar::period_start(t, iv, utc != 0) };
+        1
+    })
+}
+
+/// A bar time matched across markets (ExpressionProvider.bucket): itself on intraday timeframes, else the start of its
+/// day (6 hours later) in `tz`. -1 for an unknown interval or zone.
+#[no_mangle]
+pub extern "C" fn cz_bucket(t: f64, iv: *const c_char, tz: *const c_char, out: *mut f64) -> i32 {
+    guarded(|| {
+        let (Ok(iv), Ok(tz)) = (interval(&json!(text(iv))), zone(&json!(text(tz)))) else { return -1 };
+        if out.is_null() || !t.is_finite() {
+            return -1;
+        }
+        unsafe { *out = expr::bucket(t, iv, tz) };
+        1
+    })
+}
+
+/// "92d", "3d 4h", "4h 15m" (Elapsed.format); free with cz_free.
+#[no_mangle]
+pub extern "C" fn cz_elapsed(seconds: f64, intraday: i32) -> *mut c_char {
+    catch_unwind(|| string_out(&drawings::elapsed(seconds, intraday != 0))).unwrap_or(std::ptr::null_mut())
+}
+
+/// Magnet.barIndex.
+#[no_mangle]
+pub extern "C" fn cz_magnet_index(f_index: f64, count: i64) -> i64 {
+    catch_unwind(|| drawings::magnet_bar_index(f_index, count)).unwrap_or(0)
+}
+
+/// Magnet.snapPrice: of a bar's high, low, open and close (`prices`), the one drawn closest to `pointer_y`, given where
+/// each is drawn (`ys`, in the same order).
+#[no_mangle]
+pub extern "C" fn cz_magnet_snap(prices: *const f64, ys: *const f64, pointer_y: f64, out: *mut f64) -> i32 {
+    guarded(|| {
+        let (p, y) = (slice(prices, 4), slice(ys, 4));
+        if p.len() != 4 || y.len() != 4 || out.is_null() {
+            return -1;
+        }
+        let b = Bar { time: 0.0, open: p[2], high: p[0], low: p[1], close: p[3], volume: 0.0 };
+        // Each price's drawn height, by which of the four it is (equal prices are drawn at the same height).
+        let at = |x: f64| (0..4).find(|i| p[*i].to_bits() == x.to_bits()).map(|i| y[i]).unwrap_or(f64::NAN);
+        unsafe { *out = drawings::snap_price(&b, pointer_y, at) };
+        1
+    })
+}
+
+/// Magnet.clickLocation: `xy` holds the click and, when `has_hover`, the hover point; the answer goes in `out` (2).
+#[no_mangle]
+pub extern "C" fn cz_click_location(xy: *const f64, has_hover: i32, out: *mut f64) -> i32 {
+    guarded(|| {
+        let v = slice(xy, if has_hover != 0 { 4 } else { 2 });
+        if out.is_null() || v.len() < 2 {
+            return -1;
+        }
+        let hover = if has_hover != 0 && v.len() == 4 { Some((v[2], v[3])) } else { None };
+        let (x, y) = drawings::click_location((v[0], v[1]), hover);
+        unsafe { std::slice::from_raw_parts_mut(out, 2).copy_from_slice(&[x, y]) };
+        1
+    })
+}
+
+/// PriceSource.values of `n` bars into `out` (`n` values).
+#[no_mangle]
+pub extern "C" fn cz_source_values(source: *const c_char, bars: *const f64, n: usize, off: f64, out: *mut f64) -> i32 {
+    guarded(|| {
+        let Some(src) = PriceSource::from_name(text(source)) else { return -1 };
+        if out.is_null() && n > 0 {
+            return -1;
+        }
+        let r = src.values(&bars_in(bars, n, off));
+        if n > 0 {
+            unsafe { std::slice::from_raw_parts_mut(out, n) }.copy_from_slice(&r);
+        }
+        1
+    })
+}
+
+/// MovingAverage.values: the average (`kind`, `len`) of `source` over `n` bars, moved `offset` bars, into `out`.
+#[no_mangle]
+pub extern "C" fn cz_ma_values(kind: *const c_char, source: *const c_char, len: i64, offset: i64, bars: *const f64, n: usize, off: f64, out: *mut f64) -> i32 {
+    guarded(|| {
+        let (Some(k), Some(src)) = (MaKind::from_name(text(kind)), PriceSource::from_name(text(source))) else { return -1 };
+        if out.is_null() && n > 0 {
+            return -1;
+        }
+        let b = bars_in(bars, n, off);
+        let vol: Vec<f64> = b.iter().map(|x| x.volume).collect();
+        let r = chartizer_core::chart::shifted(&k.compute(&src.values(&b), len.max(1) as usize, &vol), offset);
+        if r.len() != n {
+            return -1;
+        }
+        if n > 0 {
+            unsafe { std::slice::from_raw_parts_mut(out, n) }.copy_from_slice(&r);
+        }
+        1
     })
 }
 

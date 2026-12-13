@@ -18,7 +18,7 @@ use chrono_tz::Tz;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
-type R = Result<Value, String>;
+pub(crate) type R = Result<Value, String>;
 
 pub fn call(v: &Value) -> Value {
     let f = v["fn"].as_str().unwrap_or("").trim_start_matches("swift.").to_string();
@@ -83,7 +83,7 @@ fn dispatch(f: &str, v: &Value) -> R {
         "finKey" => Ok(json!({ "r": financials::key(num(&v["t"])?) })),
         "quarterLabel" => Ok(json!({ "r": financials::quarter_label(num(&v["t"])?) })),
         "yahooBars" => yahoo_bars(v),
-        other => Err(format!("unknown fn swift.{other}")),
+        other => crate::swift_pure::dispatch(other, v).unwrap_or_else(|| Err(format!("unknown fn swift.{other}"))),
     }
 }
 
@@ -93,12 +93,12 @@ pub(crate) fn hex(x: f64) -> Value {
     Value::String(format!("{:016x}", x.to_bits()))
 }
 
-fn opt_hex(x: Option<f64>) -> Value {
+pub(crate) fn opt_hex(x: Option<f64>) -> Value {
     x.map(hex).unwrap_or(Value::Null)
 }
 
 /// A scalar: 16 hex digits (the bit pattern), or a plain JSON number (exact for integers).
-fn num(v: &Value) -> Result<f64, String> {
+pub(crate) fn num(v: &Value) -> Result<f64, String> {
     match v {
         Value::String(s) if s.len() == 16 => u64::from_str_radix(s, 16).map(f64::from_bits).map_err(|e| e.to_string()),
         Value::Number(n) => n.as_f64().ok_or_else(|| "number".into()),
@@ -106,23 +106,23 @@ fn num(v: &Value) -> Result<f64, String> {
     }
 }
 
-fn opt_num(v: &Value) -> Result<Option<f64>, String> {
+pub(crate) fn opt_num(v: &Value) -> Result<Option<f64>, String> {
     if v.is_null() { Ok(None) } else { num(v).map(Some) }
 }
 
-fn int(v: &Value) -> Result<i64, String> {
+pub(crate) fn int(v: &Value) -> Result<i64, String> {
     v.as_i64().ok_or_else(|| format!("integer expected, got {v}"))
 }
 
-fn usize_of(v: &Value) -> Result<usize, String> {
+pub(crate) fn usize_of(v: &Value) -> Result<usize, String> {
     v.as_u64().map(|n| n as usize).ok_or_else(|| format!("count expected, got {v}"))
 }
 
-fn flag(v: &Value) -> bool {
+pub(crate) fn flag(v: &Value) -> bool {
     v.as_bool().unwrap_or(false)
 }
 
-fn st(v: &Value) -> &str {
+pub(crate) fn st(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
@@ -135,7 +135,7 @@ pub(crate) fn zone(v: &Value) -> Result<Tz, String> {
     st(v).parse::<Tz>().map_err(|_| format!("time zone {v}"))
 }
 
-fn enc(x: &[f64]) -> Value {
+pub(crate) fn enc(x: &[f64]) -> Value {
     let mut b = Vec::with_capacity(x.len() * 8);
     for v in x {
         b.extend_from_slice(&v.to_le_bytes());
@@ -143,7 +143,7 @@ fn enc(x: &[f64]) -> Value {
     Value::String(B64.encode(b))
 }
 
-fn dec(v: &Value) -> Result<Vec<f64>, String> {
+pub(crate) fn dec(v: &Value) -> Result<Vec<f64>, String> {
     let b = B64.decode(st(v)).map_err(|e| e.to_string())?;
     if b.len() % 8 != 0 {
         return Err("numbers: length".into());
@@ -151,7 +151,7 @@ fn dec(v: &Value) -> Result<Vec<f64>, String> {
     Ok(b.chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect())
 }
 
-fn enc_bars(b: &[Bar]) -> Value {
+pub(crate) fn enc_bars(b: &[Bar]) -> Value {
     let mut x = Vec::with_capacity(b.len() * 6);
     for bar in b {
         x.extend_from_slice(&[bar.time, bar.open, bar.high, bar.low, bar.close, bar.volume]);
@@ -159,7 +159,7 @@ fn enc_bars(b: &[Bar]) -> Value {
     enc(&x)
 }
 
-fn dec_bars(v: &Value) -> Result<Vec<Bar>, String> {
+pub(crate) fn dec_bars(v: &Value) -> Result<Vec<Bar>, String> {
     let x = dec(v)?;
     if x.len() % 6 != 0 {
         return Err("bars: length".into());
@@ -196,7 +196,7 @@ pub(crate) fn study_from(s: &Value) -> Result<Study, String> {
     Ok(study)
 }
 
-fn output_json(o: &StudyOutput) -> Value {
+pub(crate) fn output_json(o: &StudyOutput) -> Value {
     json!({
         "lines": o.lines.iter().map(|l| {
             let mut m = json!({"name": l.name, "values": enc(&l.values), "color": l.color, "style": l.style.name(),
@@ -250,7 +250,7 @@ fn tree_json(e: &expr::Expr) -> Value {
     }
 }
 
-fn tree_from(v: &Value) -> Result<expr::Expr, String> {
+pub(crate) fn tree_from(v: &Value) -> Result<expr::Expr, String> {
     if let Some(s) = v.get("s").and_then(|s| s.as_str()) {
         return Ok(expr::Expr::Sym(s.into()));
     }
@@ -283,7 +283,23 @@ fn expr_combine(v: &Value) -> R {
 /// `{"strategy":{"legs":[{"kind","q","k","e","p","iv"}],"multiplier","model","rate","yield"},"spot","date","shift",
 /// "range"?:[lo,hi],"points"}` → OptionStrategy::analyze.
 fn analyze(v: &Value) -> R {
-    let s = &v["strategy"];
+    let stg = strategy_from(&v["strategy"])?;
+    let range = match v["range"].as_array() {
+        Some(r) if r.len() == 2 => Some((num(&r[0])?, num(&r[1])?)),
+        _ => None,
+    };
+    let a = stg.analyze(num(&v["spot"])?, num(&v["date"])?, num(&v["shift"])?, range, usize_of(&v["points"])?);
+    let g = a.greeks;
+    Ok(json!({
+        "cost": hex(a.cost), "maxProfit": opt_hex(a.max_profit), "maxLoss": opt_hex(a.max_loss),
+        "breakevens": enc(&a.breakevens), "pop": opt_hex(a.prob_profit),
+        "greeks": [hex(g.delta), hex(g.gamma), hex(g.theta), hex(g.vega), hex(g.rho)], "expiry": opt_hex(a.expiry),
+        "prices": enc(&a.prices), "atExpiry": enc(&a.at_expiry), "atDate": enc(&a.at_date),
+    }))
+}
+
+/// `{"legs":[{"kind","q","k","e","p","iv"}],"multiplier","model","rate","yield"}`.
+pub(crate) fn strategy_from(s: &Value) -> Result<OptionStrategy, String> {
     let mut stg = OptionStrategy::new("");
     stg.multiplier = num(&s["multiplier"])?;
     stg.model = if st(&s["model"]) == "black76" { OptionModel::Black76 } else { OptionModel::Bsm };
@@ -304,18 +320,7 @@ fn analyze(v: &Value) -> R {
             })
         })
         .collect::<Result<_, String>>()?;
-    let range = match v["range"].as_array() {
-        Some(r) if r.len() == 2 => Some((num(&r[0])?, num(&r[1])?)),
-        _ => None,
-    };
-    let a = stg.analyze(num(&v["spot"])?, num(&v["date"])?, num(&v["shift"])?, range, usize_of(&v["points"])?);
-    let g = a.greeks;
-    Ok(json!({
-        "cost": hex(a.cost), "maxProfit": opt_hex(a.max_profit), "maxLoss": opt_hex(a.max_loss),
-        "breakevens": enc(&a.breakevens), "pop": opt_hex(a.prob_profit),
-        "greeks": [hex(g.delta), hex(g.gamma), hex(g.theta), hex(g.vega), hex(g.rho)], "expiry": opt_hex(a.expiry),
-        "prices": enc(&a.prices), "atExpiry": enc(&a.at_expiry), "atDate": enc(&a.at_date),
-    }))
+    Ok(stg)
 }
 
 /// OptionMath's scalar functions, for `cz_option_math`.
@@ -335,6 +340,7 @@ pub fn option_math(op: i32, call: bool, a: [f64; 7], out: &mut [f64; 5]) -> i32 
         3 => out[0] = om::ncdf(s),
         4 => out[0] = om::npdf(s),
         5 => out[0] = om::years(s, k),
+        6 => out[0] = om::intrinsic(right, s, k),
         _ => return -1,
     }
     1

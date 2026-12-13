@@ -27,81 +27,31 @@ struct OptionGreeks: Codable, Hashable, Sendable {
 
 // MARK: - Pricing
 
-/// Black-Scholes-Merton. Black-76 on a forward F is the same formula with spot = F and yield = rate.
+/// Black-Scholes-Merton (Black-76 on a forward F is the same formula with spot = F and yield = rate), with a bisection
+/// IV solver: the Rust core's (option_math.rs), straight C calls.
 enum OptionMath {
-    static func ncdf(_ x: Double) -> Double {
-        #if RUST_CORE
-        if RustCore.enabled, let v = RustCore.scalar(3, x) { return v }
-        #endif
-        return 0.5 * erfc(-x / 2.squareRoot())
-    }
-    static func npdf(_ x: Double) -> Double {
-        #if RUST_CORE
-        if RustCore.enabled, let v = RustCore.scalar(4, x) { return v }
-        #endif
-        return exp(-x * x / 2) / (2 * Double.pi).squareRoot()
-    }
+    static func ncdf(_ x: Double) -> Double { RustCore.scalar(3, x) ?? .nan }
+    static func npdf(_ x: Double) -> Double { RustCore.scalar(4, x) ?? .nan }
 
     static func price(_ right: OptionRight, s: Double, k: Double, t: Double, r: Double, q: Double, vol: Double) -> Double {
-        #if RUST_CORE
-        if RustCore.enabled, let v = RustCore.price(right, s: s, k: k, t: t, r: r, q: q, vol: vol) { return v }
-        #endif
-        guard t > 0, vol > 0, s > 0, k > 0 else { return intrinsic(right, s: s, k: k) }
-        let sq = vol * t.squareRoot()
-        let d1 = (log(s / k) + (r - q + vol * vol / 2) * t) / sq, d2 = d1 - sq
-        let dq = exp(-q * t), dr = exp(-r * t)
-        return right == .call ? s * dq * ncdf(d1) - k * dr * ncdf(d2) : k * dr * ncdf(-d2) - s * dq * ncdf(-d1)
+        RustCore.price(right, s: s, k: k, t: t, r: r, q: q, vol: vol) ?? .nan
     }
 
-    static func intrinsic(_ right: OptionRight, s: Double, k: Double) -> Double {
-        right == .call ? max(s - k, 0) : max(k - s, 0)
-    }
+    static func intrinsic(_ right: OptionRight, s: Double, k: Double) -> Double { RustCore.intrinsic(right, s: s, k: k) ?? .nan }
 
     static func greeks(_ right: OptionRight, s: Double, k: Double, t: Double, r: Double, q: Double, vol: Double) -> OptionGreeks {
-        #if RUST_CORE
-        if RustCore.enabled, let g = RustCore.greeks(right, s: s, k: k, t: t, r: r, q: q, vol: vol) { return g }
-        #endif
-        guard t > 0, vol > 0, s > 0, k > 0 else {
-            let itm = right == .call ? s > k : s < k
-            return OptionGreeks(delta: itm ? (right == .call ? 1 : -1) : 0)
-        }
-        let sq = vol * t.squareRoot()
-        let d1 = (log(s / k) + (r - q + vol * vol / 2) * t) / sq, d2 = d1 - sq
-        let dq = exp(-q * t), dr = exp(-r * t)
-        var g = OptionGreeks()
-        g.gamma = dq * npdf(d1) / (s * sq)
-        g.vega = s * dq * npdf(d1) * t.squareRoot() / 100
-        if right == .call {
-            g.delta = dq * ncdf(d1)
-            g.theta = (-s * dq * npdf(d1) * vol / (2 * t.squareRoot()) - r * k * dr * ncdf(d2) + q * s * dq * ncdf(d1)) / 365
-            g.rho = k * t * dr * ncdf(d2) / 100
-        } else {
-            g.delta = -dq * ncdf(-d1)
-            g.theta = (-s * dq * npdf(d1) * vol / (2 * t.squareRoot()) + r * k * dr * ncdf(-d2) - q * s * dq * ncdf(-d1)) / 365
-            g.rho = -k * t * dr * ncdf(-d2) / 100
-        }
-        return g
+        RustCore.greeks(right, s: s, k: k, t: t, r: r, q: q, vol: vol) ?? OptionGreeks()
     }
 
     /// Volatility that gives `target` (nil when the price is outside what any volatility gives).
     static func impliedVol(_ right: OptionRight, price target: Double, s: Double, k: Double, t: Double, r: Double, q: Double) -> Double? {
-        #if RUST_CORE
-        if RustCore.enabled, let v = RustCore.impliedVol(right, price: target, s: s, k: k, t: t, r: r, q: q) { return v }
-        #endif
-        guard t > 0, target > 0, s > 0, k > 0 else { return nil }
-        var lo = 0.001, hi = 6.0
-        let pLo = price(right, s: s, k: k, t: t, r: r, q: q, vol: lo), pHi = price(right, s: s, k: k, t: t, r: r, q: q, vol: hi)
-        guard target > pLo - 1e-9, target < pHi else { return nil }
-        for _ in 0..<80 {
-            let mid = (lo + hi) / 2
-            if price(right, s: s, k: k, t: t, r: r, q: q, vol: mid) > target { hi = mid } else { lo = mid }
-            if hi - lo < 1e-6 { break }
-        }
-        return (lo + hi) / 2
+        RustCore.impliedVol(right, price: target, s: s, k: k, t: t, r: r, q: q) ?? nil
     }
 
     /// Years from `now` to `expiry`.
-    static func years(_ expiry: Date, from now: Date = Date()) -> Double { max(expiry.timeIntervalSince(now), 0) / (365 * 86400) }
+    static func years(_ expiry: Date, from now: Date = Date()) -> Double {
+        RustCore.scalar(5, expiry.timeIntervalSince1970, now.timeIntervalSince1970) ?? 0
+    }
 }
 
 // MARK: - Chain
@@ -403,81 +353,28 @@ extension OptionStrategy {
 
     /// Value of the position per unit at underlying `s` on `date` (legs past expiry at intrinsic value).
     func value(at s: Double, on date: Date, ivShift: Double = 0) -> Double {
-        legs.reduce(0) { sum, l in
-            // Shares count one by one; contracts are per unit and get the multiplier in pnl().
-            guard let r = l.kind.right else { return sum + Double(l.quantity) * s / max(multiplier, 1) }
-            let t = OptionMath.years(l.expiry, from: date)
-            let v = OptionMath.price(r, s: s, k: l.strike, t: t, r: rate, q: model == .black76 ? rate : yield, vol: max(l.iv * (1 + ivShift), 0.001))
-            return sum + Double(l.quantity) * v
-        }
+        RustCore.num(RustCore.strategyEval(self, "value", s: s, date: date, shift: ivShift)) ?? .nan
     }
 
-    var entryCost: Double { legs.reduce(0) { $0 + Double($1.quantity) * ($1.kind == .underlying ? $1.strike / max(multiplier, 1) : $1.price) } }
+    var entryCost: Double { RustCore.num(RustCore.strategyEval(self, "entryCost")) ?? .nan }
 
-    func pnl(at s: Double, on date: Date, ivShift: Double = 0) -> Double { (value(at: s, on: date, ivShift: ivShift) - entryCost) * multiplier }
+    func pnl(at s: Double, on date: Date, ivShift: Double = 0) -> Double {
+        RustCore.num(RustCore.strategyEval(self, "pnl", s: s, date: date, shift: ivShift)) ?? .nan
+    }
 
     /// Position greeks now (or on `date`) at `spot`.
     func greeks(spot: Double, on date: Date = Date(), ivShift: Double = 0) -> OptionGreeks {
-        legs.reduce(OptionGreeks()) { sum, l in
-            guard let r = l.kind.right else { return sum + OptionGreeks(delta: Double(l.quantity)) }
-            let g = OptionMath.greeks(r, s: spot, k: l.strike, t: OptionMath.years(l.expiry, from: date), r: rate,
-                                      q: model == .black76 ? rate : yield, vol: max(l.iv * (1 + ivShift), 0.001))
-            return sum + g * (Double(l.quantity) * multiplier)
-        }
+        guard let g = RustCore.strategyEval(self, "greeks", s: spot, date: date, shift: ivShift) as? [Any], g.count == 5 else { return OptionGreeks() }
+        let v = g.compactMap(RustCore.num)
+        return v.count == 5 ? OptionGreeks(delta: v[0], gamma: v[1], theta: v[2], vega: v[3], rho: v[4]) : OptionGreeks()
     }
 
     /// P&L curves at the first expiry and on `date`, max profit / loss, breakevens and the chance of a profit at
     /// expiry (log-normal at the legs' average volatility).
     func analyze(spot: Double, date: Date = Date(), ivShift: Double = 0, range: ClosedRange<Double>? = nil, points: Int = 241) -> StrategyAnalysis {
-        #if RUST_CORE
-        if RustCore.enabled, let a = RustCore.analyze(self, spot: spot, date: date, ivShift: ivShift, range: range, points: points) { return a }
-        #endif
-        let exp = firstExpiry ?? date.addingTimeInterval(30 * 86400)
-        let strikes = legs.filter { $0.kind != .underlying }.map(\.strike)
-        let lo0 = min(strikes.min() ?? spot, spot), hi0 = max(strikes.max() ?? spot, spot)
-        let pad = max((hi0 - lo0) * 0.6, spot * 0.15)
-        let r = range ?? max(lo0 - pad, 0)...(hi0 + pad)
-        let xs = (0..<points).map { r.lowerBound + (r.upperBound - r.lowerBound) * Double($0) / Double(points - 1) }
-        let atExp = xs.map { pnl(at: $0, on: exp, ivShift: ivShift) }
-        let atDate = xs.map { pnl(at: $0, on: min(date, exp), ivShift: ivShift) }
-
-        // Extremes over a wide range; a slope at the far ends means unlimited.
-        let wide = (0...400).map { Double($0) / 400 * max(hi0, spot) * 4 }
-        let vals = wide.map { pnl(at: $0, on: exp, ivShift: ivShift) }
-        let n = wide.count
-        let slopeHi = (vals[n - 1] - vals[n - 2]) / (wide[n - 1] - wide[n - 2])
-        let maxP: Double? = slopeHi > 1e-6 ? nil : vals.max()
-        let maxL: Double? = slopeHi < -1e-6 ? nil : vals.min()
-
-        // Breakevens: where the expiry curve crosses zero (fine grid over the wide range).
-        var be: [Double] = []
-        for i in 1..<n where (vals[i - 1] < 0) != (vals[i] < 0) {
-            let a = wide[i - 1], b = wide[i], fa = vals[i - 1], fb = vals[i]
-            be.append(a + (b - a) * (-fa) / (fb - fa == 0 ? 1 : fb - fa))
-        }
-
-        // Probability of profit: log-normal at expiry.
-        let ivs = legs.filter { $0.kind != .underlying }.map(\.iv)
-        var pop: Double?
-        let t = OptionMath.years(exp, from: date)
-        if !ivs.isEmpty, t > 0, spot > 0 {
-            let vol = max(ivs.reduce(0, +) / Double(ivs.count) * (1 + ivShift), 0.001)
-            let q = model == .black76 ? rate : yield
-            func cdf(_ x: Double) -> Double {
-                x <= 0 ? 0 : OptionMath.ncdf((log(x / spot) - (rate - q - vol * vol / 2) * t) / (vol * t.squareRoot()))
-            }
-            let fine = (0...2000).map { Double($0) / 2000 * max(hi0, spot) * 4 }
-            var p = 0.0
-            for i in 1..<fine.count {
-                let m = (fine[i - 1] + fine[i]) / 2
-                if pnl(at: m, on: exp, ivShift: ivShift) > 0 { p += cdf(fine[i]) - cdf(fine[i - 1]) }
-            }
-            if pnl(at: fine.last! * 1.01, on: exp, ivShift: ivShift) > 0 { p += 1 - cdf(fine.last!) }
-            pop = min(max(p, 0), 1)
-        }
-        return StrategyAnalysis(cost: entryCost * multiplier, maxProfit: maxP, maxLoss: maxL, breakevens: be, probProfit: pop,
-                                greeks: greeks(spot: spot, on: min(date, exp), ivShift: ivShift), expiry: firstExpiry,
-                                prices: xs, atExpiry: atExp, atDate: atDate)
+        RustCore.analyze(self, spot: spot, date: date, ivShift: ivShift, range: range, points: points)
+            ?? StrategyAnalysis(cost: 0, maxProfit: nil, maxLoss: nil, breakevens: [], probProfit: nil, greeks: OptionGreeks(),
+                                expiry: firstExpiry, prices: [], atExpiry: [], atDate: [])
     }
 }
 
@@ -888,22 +785,11 @@ enum OptionDays {
         f.timeZone = TimeZone(identifier: "America/New_York"); return f
     }()
 
-    static func day(_ d: Date) -> String { nyDay.string(from: d) }
+    static func day(_ d: Date) -> String { RustCore.optionDays("day", d) as? String ?? nyDay.string(from: d) }
     static func dteValue(_ d: Date) -> Double { d.timeIntervalSinceNow / 86400 }
     /// Days to expiry: calendar days from today to the expiry date, both in New York time (Dec 12 → Jan 8 is 27).
-    static func dte(_ d: Date, from now: Date = Date()) -> Int {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "America/New_York")!
-        return max(cal.dateComponents([.day], from: cal.startOfDay(for: now), to: cal.startOfDay(for: d)).day ?? 0, 0)
-    }
+    static func dte(_ d: Date, from now: Date = Date()) -> Int { (RustCore.optionDays("dte", d, now: now) as? NSNumber)?.intValue ?? 0 }
     /// "Jan 8 '27": the expiry as shown in the app (always with the year, so contracts a year apart don't look alike).
-    static func label(_ d: Date) -> String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "America/New_York")
-        f.dateFormat = "MMM d ''yy"
-        return f.string(from: d)
-    }
-    static func year(_ d: Date) -> Int {
-        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "America/New_York")!
-        return cal.component(.year, from: d)
-    }
+    static func label(_ d: Date) -> String { RustCore.optionDays("label", d) as? String ?? day(d) }
+    static func year(_ d: Date) -> Int { (RustCore.optionDays("year", d) as? NSNumber)?.intValue ?? 0 }
 }

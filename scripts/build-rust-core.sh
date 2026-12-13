@@ -69,7 +69,7 @@ if [ ${#stale[@]} -gt 0 ]; then
   for name in "${stale[@]}"; do need+=($(targets_of "$name")); done
   if ! command -v cargo >/dev/null 2>&1 || ! command -v rustup >/dev/null 2>&1; then
     echo "error: the Rust core needs rustup (https://rustup.rs), then: rustup target add ${need[*]}" >&2
-    echo "error: or build the Swift-only app: CHARTIZER_RUST_CORE=0 ./build.sh (./build-ios.sh)" >&2
+    echo "error: (the app can't be built without it: there is no Swift-only build any more)" >&2
     exit 1
   fi
   installed=$(rustup target list --installed 2>/dev/null || true)
@@ -77,7 +77,7 @@ if [ ${#stale[@]} -gt 0 ]; then
   for t in "${need[@]}"; do grep -qx "$t" <<<"$installed" || absent+=("$t"); done
   if [ ${#absent[@]} -gt 0 ]; then
     echo "error: the Rust core needs these targets: rustup target add ${absent[*]}" >&2
-    echo "error: or build the Swift-only app: CHARTIZER_RUST_CORE=0 ./build.sh (./build-ios.sh)" >&2
+    echo "error: (the app can't be built without it: there is no Swift-only build any more)" >&2
     exit 1
   fi
 fi

@@ -17,25 +17,20 @@ import SwiftUI
     func reload() { let m = LocalPrefs.shared.bool("draw.magnet", default: Defaults.magnetMode); if m != mode { mode = m } }
 }
 
+/// The rules are the Rust core's (drawings.rs).
 enum Magnet {
     /// The bar whose slot contains x (bars are centred on their index, so this rounds to the nearest index).
-    static func barIndex(fIndex: Double, count: Int) -> Int {
-        guard count > 0, fIndex.isFinite else { return 0 }
-        return max(0, min(count - 1, Int(fIndex.rounded())))
-    }
+    static func barIndex(fIndex: Double, count: Int) -> Int { RustCore.magnetIndex(fIndex: fIndex, count: count) }
 
     /// The price a magnet picks on a bar for a pointer height: the high, low, open or close drawn closest to it.
     static func snapPrice(_ b: Bar, pointerY: CGFloat, y: (Double) -> CGFloat) -> Double {
-        [b.high, b.low, b.open, b.close].min { abs(y($0) - pointerY) < abs(y($1) - pointerY) }!
+        RustCore.magnetSnap(b, ys: [b.high, b.low, b.open, b.close].map { Double(y($0)) }, pointerY: Double(pointerY)) ?? b.close
     }
 
     /// Where a click lands: the pointer position the preview was drawn for, when the click is within a few points
     /// of it. The click event can report a slightly different spot (or arrive after the mouse moved on release),
     /// and the point placed must be the one that was shown.
-    static func clickLocation(_ click: CGPoint, hover: CGPoint?) -> CGPoint {
-        guard let h = hover, hypot(h.x - click.x, h.y - click.y) <= 6 else { return click }
-        return h
-    }
+    static func clickLocation(_ click: CGPoint, hover: CGPoint?) -> CGPoint { RustCore.clickLocation(click, hover: hover) ?? click }
 }
 
 /// A horseshoe magnet glyph (SF Symbols has none): two poles at the top, drawn in the current foreground style.

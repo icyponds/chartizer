@@ -177,11 +177,11 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aar
 open dist/Chartizer.app
 ```
 
-`CHARTIZER_RUST_CORE=0 ./build.sh` (or `./build-ios.sh`) builds the Swift-only app, without Rust. Plain `swift build` /
-`swift test` link the Rust core once `scripts/build-rust-core.sh` (or `./build.sh`) has built
-`build/rust/ChartizerFFI.xcframework`; before that they build Swift-only and say so in a compiler warning. At run time
-`CHARTIZER_RUST_CORE_OFF=1` switches the Rust core off (the Swift code it replaces is still there, and also answers
-whenever a Rust call fails), and `CHARTIZER_RUST_DATA=0` keeps the Yahoo parse in Swift.
+The Rust core is required: there is no Swift-only build any more. Plain `swift build` / `swift test` need
+`build/rust/ChartizerFFI.xcframework` (made by `scripts/build-rust-core.sh macos` or `./build.sh`) and stop with a
+message saying so when it is missing. At run time `CHARTIZER_RUST_CORE_OFF=1` switches the few paths that still have
+Swift code (formula parsing and combining, volume profiles, portfolios, financials keys and quarter labels, the futures
+curve's shape, the Yahoo parse) to it, and `CHARTIZER_RUST_DATA=0` keeps the Yahoo parse in Swift.
 
 
 ### Checks

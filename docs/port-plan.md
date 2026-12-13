@@ -83,7 +83,7 @@ android/             Compose app (Kotlin): draws the draw list on a Compose Canv
    **Done (default since this branch):** the Mac and iOS apps link the core as a static library
    (`scripts/build-rust-core.sh` → `build/rust/ChartizerFFI.xcframework`) and every platform-neutral function the
    Swift app had runs on it, with the Swift copy kept as the fallback (`CHARTIZER_RUST_CORE_OFF=1` at run time,
-   `CHARTIZER_RUST_CORE=0` at build time). Not UniFFI: a hand-written C ABI. The hot paths are direct calls with
+   `CHARTIZER_RUST_CORE=0` at build time; both later removed for most of it, see "Moving the rest"). Not UniFFI: a hand-written C ABI. The hot paths are direct calls with
    pointers and lengths (`swift_fast.rs`: bars cross as Swift's own `[Bar]` storage, a chart's studies in one call,
    Heikin-Ashi cached per bar set, symbol answers memoized), the rest JSON (`cz_swift_call`). On 5,000 bars the Rust
    paths are at or below the Swift ones (RustCoreTests.testPerformance); the release profile (LTO, one codegen unit,
@@ -128,13 +128,19 @@ Each piece moves in one commit: route Swift to the core, add an equivalence test
 Status at the start (port/rust-core): the Swift app calls Rust in 13 files (~60 call sites) for pure functions only. It never calls `cz_call`, `cz_control` or the chart session, so most of core/ is duplicated.
 
 ### 1. Pure functions with an existing bridge, then delete the Swift fallbacks
-- [ ] USSession.of, isPerp, cryptoParts, Elapsed.format, Interval.base
-- [ ] ChartTimeZone (timezones.rs), Instrument / OCC / translators (instrument.rs)
-- [ ] SymbolNames + FuturesInfo labels (names.rs, futures.rs), Magnet (drawings.rs)
-- [ ] Volume profile helpers, calendar period start, OptionDays, Currencies.major, Color.normalizedHex
-- [ ] Expr.eval / bucket; OptionStrategy value / pnl / greeks / entryCost; OptionMath intrinsic / years
-- [ ] StudyKind metadata, IndicatorDefaults, PriceSource, MovingAverage values / title, Study.styled
-- [ ] Delete the Swift fallbacks: TA, per-study compute, VWAPCalc, BarCleaner, resample / aggregate / candles / Heikin-Ashi, symbol rules, option math
+- [x] USSession.of, isPerp, cryptoParts, Elapsed.format, Interval.base
+- [x] ChartTimeZone (timezones.rs), Instrument / OCC / translators (instrument.rs)
+- [x] SymbolNames + FuturesInfo labels (names.rs, futures.rs), Magnet (drawings.rs)
+- [x] Volume profile helpers, calendar period start, OptionDays, Currencies.major, Color.normalizedHex
+- [x] Expr.eval / bucket; OptionStrategy value / pnl / greeks / entryCost; OptionMath intrinsic / years
+- [x] StudyKind metadata, PriceSource, MovingAverage values / title, Study.styled (IndicatorDefaults is prefs persistence: step 3)
+- [x] Delete the Swift fallbacks: TA, per-study compute, VWAPCalc, BarCleaner, resample / aggregate / candles / Heikin-Ashi, symbol rules, option math
+
+Done: the Swift copies are gone and the Rust core is required (no `CHARTIZER_RUST_CORE=0` build). Kept for later
+steps: ChartTimeZone short / abbr / second (Foundation zone names and DST), SymbolNames' cache and builtInName
+(search, step 4), IndicatorDefaults (prefs, step 3), and the Swift fallbacks behind `CHARTIZER_RUST_CORE_OFF` for
+Expr.parse / combine, VolumeProfile.build / fixed, PortfolioEngine, financials key / quarterLabel, CurveStructure and
+the Yahoo parse (step 9). FuturesInfo month names are now always English (they used the device locale).
 
 ### 2. File models through existing core families
 - [ ] Watchlists + edits + LocalWatchlists (watchlist.rs)

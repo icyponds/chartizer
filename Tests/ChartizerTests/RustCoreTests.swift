@@ -1,5 +1,5 @@
-#if RUST_CORE
 import XCTest
+import SwiftUI
 @testable import Chartizer
 
 /// The Swift code against the Rust core on the same inputs (any build with the Rust core, the default):
@@ -66,14 +66,106 @@ final class RustCoreTests: XCTestCase {
             && same(a.atExpiry, b.atExpiry) && same(a.atDate, b.atDate)
     }
 
-    /// Swift (`swift`, run with RustCore off) against the Rust core (`rust`, which must answer), and the switched function
-    /// (`swift` again, now with RustCore on) against the Rust core too.
-    func check<T>(_ area: String, _ what: @autoclosure () -> String, swift: () -> T, rust: () -> T?, _ eq: (T, T) -> Bool) {
+    // MARK: Reference results
+    //
+    // What the Swift code returned for the inputs here is kept in Tests/ChartizerTests/fixtures/rust-core/<test>.json:
+    // per area, the count and the sum of 64-bit FNV-1a hashes of every input's name and exact result text (doubles by their
+    // bits), written while the Swift copies still existed (`RUSTCORE_RECORD=1 swift test --filter RustCoreTests`, with
+    // RustCore.enabled off for the Swift side). Functions that now live only in the Rust core are checked against
+    // those: the Rust core must still give what the Swift code gave. A digest says only that an area differs: to find
+    // the input, check out the commit before the Swift copies went and run the live comparison there. Recorded in one
+    // time zone (the answers for "local" and for local days depend on it); in another the digests are skipped.
+
+    static let fixtureDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("fixtures/rust-core")
+    let recordMode = ProcessInfo.processInfo.environment["RUSTCORE_RECORD"] == "1"
+    static let debug = ProcessInfo.processInfo.environment["RUSTCORE_DEBUG"] == "1"
+    var digests: [String: (n: Int, h: UInt64)] = [:]
+    var testName: String { String(name.split(separator: " ").last?.dropLast() ?? "test") }
+    lazy var fixture: [String: Any]? = (try? Data(contentsOf: Self.fixtureDir.appendingPathComponent("\(testName).json")))
+        .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    var reference: [String: [String: Any]]? { fixture?["areas"] as? [String: [String: Any]] }
+    /// The clock and zone the reference was recorded with (time-dependent answers are compared at that time).
+    lazy var refNow: Date = recordMode ? Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
+        : Date(timeIntervalSince1970: (fixture?["now"] as? Double) ?? Date().timeIntervalSince1970)
+    var refZone: String { (fixture?["zone"] as? String) ?? TimeZone.current.identifier }
+
+    /// A result's exact text: doubles by their bits, dictionaries and sets sorted, every stored field of structs.
+    static func fingerprint(_ x: Any) -> String {
+        switch x {
+        case let d as Double: return d.isNaN ? "nan" : String(d.bitPattern, radix: 16)
+        case let d as CGFloat: return fingerprint(Double(d))
+        case let d as Float: return fingerprint(Double(d))
+        case let d as Date: return "@" + fingerprint(d.timeIntervalSinceReferenceDate)
+        case let s as String: return s.debugDescription
+        case let b as Bool: return b ? "T" : "F"
+        case let i as Int: return String(i)
+        case let i as Int32: return String(i)
+        case let z as TimeZone: return "tz:" + z.identifier
+        case let a as [Double]: return "[" + a.map { fingerprint($0) }.joined(separator: ",") + "]"
+        case let b as [Bar]: return "[" + b.map { fingerprint([$0.time.timeIntervalSinceReferenceDate, $0.open, $0.high, $0.low, $0.close, $0.volume]) }.joined(separator: ";") + "]"
+        default: break
+        }
+        let m = Mirror(reflecting: x)
+        switch m.displayStyle {
+        case .optional: return m.children.first.map { "?" + fingerprint($0.value) } ?? "nil"
+        case .collection: return "[" + m.children.map { fingerprint($0.value) }.joined(separator: ",") + "]"
+        case .set: return "{" + m.children.map { fingerprint($0.value) }.sorted().joined(separator: ",") + "}"
+        case .dictionary:
+            return "{" + m.children.map { c -> String in
+                let kv = Mirror(reflecting: c.value).children.map { fingerprint($0.value) }
+                return kv.joined(separator: ":")
+            }.sorted().joined(separator: ",") + "}"
+        case .enum:
+            guard let c = m.children.first else { return String(describing: x) }
+            return "\(c.label ?? "")(\(fingerprint(c.value)))"
+        case .tuple, .struct, .class:
+            return "(" + m.children.map { "\($0.label ?? ""):\(fingerprint($0.value))" }.joined(separator: ",") + ")"
+        default: return String(describing: x)
+        }
+    }
+
+    static func fnv(_ s: String, _ seed: UInt64 = 0xcbf29ce484222325) -> UInt64 {
+        var h = seed
+        for b in s.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
+        return h
+    }
+
+    func key(_ area: String, _ what: String) -> String { "\(area)|\(what)" }
+
+    /// Adds one result to its area's digest (checked against the recorded Swift one in report()).
+    func checkReference(_ area: String, _ k: String, _ value: Any) {
+        // A sum, so the order of the inputs (some come from dictionaries) doesn't matter.
+        let d = digests[area] ?? (0, 0)
+        digests[area] = (d.n + 1, d.h &+ Self.fnv(k + "=" + Self.fingerprint(value)))
+    }
+
+    /// Swift (`swift`: run with RustCore off where the Swift copy still exists) against the Rust core (`rust`, which must
+    /// answer), the switched function (`swift` again, RustCore on) against the Rust core too, and the Rust answer
+    /// against the recorded Swift one. `live: false`: the answer depends on the clock, and the Rust side is asked at the
+    /// recorded time (refNow), so the live comparisons only run while recording.
+    func check<T>(_ area: String, _ what: @autoclosure () -> String, swift: () -> T, rust: () -> T?, live: Bool = true, _ eq: (T, T) -> Bool) {
         checked[area, default: 0] += 1
+        let k = key(area, what())
         let s = swiftOnly(swift)
-        guard let r = rust() else { failures.append("\(area) \(what()): the Rust core gave no answer"); return }
-        if !eq(s, r) { failures.append("\(area) \(what()): Swift and Rust differ") }
-        if !eq(swift(), r) { failures.append("\(area) \(what()): the switched function didn't return the Rust result") }
+        guard let r = rust() else { failures.append("\(k): the Rust core gave no answer"); return }
+        if live || recordMode {
+            if !eq(s, r) { failures.append("\(k): Swift and Rust differ" + (failures.count < 30 ? " (\(String(describing: s).prefix(200)) vs \(String(describing: r).prefix(200)))" : "")) }
+            if !eq(swift(), r) { failures.append("\(k): the switched function didn't return the Rust result") }
+        }
+        if Self.debug, Self.fingerprint(s) != Self.fingerprint(r) {
+            let fs = Self.fingerprint(s), fr = Self.fingerprint(r)
+            let i = zip(fs, fr).prefix { $0 == $1 }.count
+            print("FP \(k): \(fs.dropFirst(max(0, i - 80)).prefix(200)) | \(fr.dropFirst(max(0, i - 80)).prefix(200))")
+        }
+        checkReference(area, k, recordMode ? s as Any : r as Any)
+    }
+
+    /// A function with no Swift copy left: the Rust core's answer against the recorded Swift one.
+    func check<T>(_ area: String, _ what: @autoclosure () -> String, rust: () -> T?) {
+        checked[area, default: 0] += 1
+        let k = key(area, what())
+        guard let r = rust() else { failures.append("\(k): the Rust core gave no answer"); return }
+        checkReference(area, k, r as Any)
     }
 
     func firstDifference(_ a: [Bar], _ b: [Bar]) -> String {
@@ -85,6 +177,28 @@ final class RustCoreTests: XCTestCase {
     }
 
     func report() {
+        let areas = digests.mapValues { ["n": $0.n, "h": String($0.h, radix: 16)] as [String: Any] }
+        if recordMode {
+            try? FileManager.default.createDirectory(at: Self.fixtureDir, withIntermediateDirectories: true)
+            let f: [String: Any] = ["zone": TimeZone.current.identifier, "now": refNow.timeIntervalSince1970, "areas": areas]
+            if let d = try? JSONSerialization.data(withJSONObject: f, options: [.sortedKeys, .prettyPrinted]) {
+                try? d.write(to: Self.fixtureDir.appendingPathComponent("\(testName).json"))
+            }
+        } else if let ref = reference {
+            if refZone != TimeZone.current.identifier {
+                print("RustCoreTests: recorded in \(refZone), running in \(TimeZone.current.identifier): recorded Swift results skipped")
+            } else {
+                for (area, d) in areas.sorted(by: { $0.key < $1.key }) {
+                    guard let r = ref[area] else { failures.append("\(area): no recorded Swift results"); continue }
+                    if (r["n"] as? Int) != d["n"] as? Int || (r["h"] as? String) != d["h"] as? String {
+                        failures.append("\(area): differs from the recorded Swift results (\(d["n"]!) results, \(r["n"] ?? 0) recorded)")
+                    }
+                }
+                for area in ref.keys where areas[area] == nil { failures.append("\(area): recorded but no longer checked") }
+            }
+        } else {
+            failures.append("no recorded Swift results for \(testName) in \(Self.fixtureDir.path)")
+        }
         print("RustCoreTests: " + checked.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
               + "; \(failures.count) differences")
         for f in failures.prefix(40) { print("  " + f) }
@@ -102,13 +216,12 @@ final class RustCoreTests: XCTestCase {
         var x = b.map(\.close)
         for i in [120, 121, 260] { x[i] = .nan }
         for n in [1, 2, 5, 14, 20, 50] {
-            for (f, sw) in [("sma", TA.sma), ("ema", TA.ema), ("rma", TA.rma), ("wma", TA.wma), ("stdev", TA.stdev), ("highest", TA.highest),
-                            ("lowest", TA.lowest), ("rsi", TA.rsi), ("change", TA.change)] as [(String, ([Double], Int) -> [Double])] {
-                check("ta", "\(f) \(n)", swift: { sw(x, n) }, rust: { RustCore.ta(f, x: x, n: n) }, same)
+            for f in ["sma", "ema", "rma", "wma", "stdev", "highest", "lowest", "rsi", "change"] {
+                check("ta", "\(f) \(n)", rust: { RustCore.ta(f, x: x, n: n) })
             }
-            check("ta", "atr \(n)", swift: { TA.atr(b, n) }, rust: { RustCore.ta("atr", bars: b, n: n) }, same)
+            check("ta", "atr \(n)", rust: { RustCore.ta("atr", bars: b, n: n) })
         }
-        check("ta", "trueRange", swift: { TA.trueRange(b) }, rust: { RustCore.ta("trueRange", bars: b) }, same)
+        check("ta", "trueRange", rust: { RustCore.ta("trueRange", bars: b) })
 
         // Every indicator on long, short, two-bar and empty series; moving-average types, price sources, odd parameters.
         let series: [String: [Bar]] = ["main": Self.bars(400, seed: 7), "short": Self.bars(3, seed: 9), "two": Self.bars(2, seed: 11), "empty": [],
@@ -479,9 +592,371 @@ final class RustCoreTests: XCTestCase {
         report()
     }
 
-    /// What a call costs on the chart's hot paths (5,000 bars), Swift (RustCore off) against the Rust core:
+    // MARK: Pure functions with no Swift copy left
+
+    static func fi(_ f: FuturesInfo?) -> String {
+        guard let f else { return "nil" }
+        return "\(f.root)|\(f.name)|\(f.exchange)|\(f.month ?? "-")|\(f.nth.map(String.init) ?? "-")|\(f.contract.map { "\($0.month)/\($0.year)" } ?? "-")|\(f.label)"
+    }
+
+    static let extraSymbols = ["", " ", "aapl", " es1! ", "btc-usd", "binance:btcusdt.p", "OKX:BTCUSDT.P", "HYPERLIQUID:HYPEUSD.P", "BYBIT:ETHUSDT.P",
+                               "KRAKEN:KASUSD", "GEMINI:BTCUSD", "COINBASE:BTC", "COINBASE:USDTUSD", "CRYPTO:BTCEUR", "X:BTCUSD", "BTC-USD.P",
+                               "AAPL261218C00200000", "SPY 261218P00450500", "BRK.B270115C00450000", "AAPL261218X00200000", "AAPL2612180200000",
+                               "SPX261218C04500000", "A261218C00000001", "ABCDEFG261218C00200000", "FRED:SOFR", "ECONOMICS:CPI", "CRYPTOCAP:TOTAL",
+                               "CRYPTOCAP:BTC.D", "TOTAL", "BTC.D", "USDT", "DERIBIT:DVOL", "ETHDVOL", "PF:MY PORTFOLIO", "PFG:X", "NVDA/AMD",
+                               "(NVDA+AMD)/2", "ES1!/NQ1!", "COINBASE:BTCUSD/COINBASE:ETHUSD", "日経", "ÄPFEL", "ZCZ6", "ZCZ5", "ZC5!", "6EZ6"]
+    /// Every futures root the app knows (the table is in the Rust core: futures.rs).
+    static let futuresRoots = ["6A", "6B", "6C", "6E", "6J", "6L", "6M", "6N", "6S", "ALI", "BTC", "BZ", "CC", "CL", "CT", "DC", "DX", "EMD", "ES", "ETH", "FBTP", "FDAX", "FDXM", "FESX", "FGBL", "FGBM", "FGBS", "FGBX", "FOAT", "FSMI", "GC", "GE", "GF", "HE", "HG", "HO", "KC", "KE", "LBR", "LBS", "LE", "M2K", "M6A", "M6B", "M6E", "MBT", "MCL", "MES", "MET", "MGC", "MHG", "MNQ", "MWE", "MYM", "NG", "NIY", "NKD", "NQ", "OJ", "PA", "PL", "QG", "QM", "RB", "RTY", "SB", "SI", "SIL", "SR1", "SR3", "TN", "UB", "VX", "VXM", "XC", "XK", "XW", "YM", "Z3N", "ZB", "ZC", "ZF", "ZL", "ZM", "ZN", "ZO", "ZQ", "ZR", "ZS", "ZT", "ZW"]
+    static var allSymbols: [String] { GoldenSymbolsTests.symbols + extraSymbols }
+    /// The symbols (the symbol itself, or a formula's) the app shows from a crypto perpetual right now.
+    static func perps(_ raw: String) -> [String] { ([raw] + (Expr.parse(raw)?.symbols.sorted() ?? [])).filter(IndexCFD.perpBacked) }
+
+    func testPureSymbols() {
+        let now = refNow
+        for raw in Self.allSymbols {
+            check("isPerp", raw, swift: { SymbolMap.isPerp(raw) }, rust: { RustCore.flag("isPerp", raw) }, ==)
+            check("cryptoParts", raw, swift: { SymbolMap.cryptoParts(raw).map { "\($0.0)|\($0.1)|\($0.2)" } },
+                  rust: { RustCore.cryptoParts(raw).map { $0.map { "\($0.0)|\($0.1)|\($0.2)" } } }, ==)
+            check("futuresInfo", raw, swift: { Self.fi(FuturesInfo.of(raw)) }, rust: { RustCore.futuresInfo(raw, now: now).map { Self.fi($0) } }, live: false, ==)
+            check("instrument", raw, swift: { Instrument.parse(raw) }, rust: { RustCore.instrumentParse(raw, now: now) }, live: false, ==)
+            check("occ", raw, swift: { OCC.parse(raw) }, rust: { RustCore.occParse(raw) }, ==)
+            for t in SymbolTranslators.all {
+                check("translator.instrument", "\(t.provider) \(raw)", swift: { t.instrument(from: raw) },
+                      rust: { RustCore.instrument(RustCore.translate(t.provider, "instrument", symbol: raw, now: now)) }, live: false, ==)
+            }
+        }
+        // Every instrument the symbols parse to, and made-up ones: symbols, OCC symbols, each source's symbol.
+        var instruments = Self.allSymbols.compactMap { Instrument.parse($0) }
+        instruments += [Instrument(assetClass: .option, root: "AAPL", expiry: "2026-12-18", right: .call, strike: 202.5),
+                        Instrument(assetClass: .option, root: "BRK.B", expiry: "2027-01-15", right: .put, strike: 0.001),
+                        Instrument(assetClass: .option, root: "TOOLONGROOT", expiry: "2027-01-15", right: .put, strike: 1e6),
+                        Instrument(assetClass: .option, root: "X", expiry: nil, right: .call, strike: 10),
+                        Instrument(assetClass: .future, root: "ES", venue: "CME", contractMonth: 3, contractYear: 2031),
+                        Instrument(assetClass: .future, root: "ES", venue: "CME", continuous: 3),
+                        Instrument(assetClass: .future, root: "ZC", venue: nil),
+                        Instrument(assetClass: .crypto, root: "ETH", venue: nil, currency: nil, perp: true),
+                        Instrument(assetClass: .crypto, root: "SOL", venue: "OKX", currency: "USDC"),
+                        Instrument(assetClass: .fx, root: "EUR", currency: "USD"), Instrument(assetClass: .fx, root: "EUR"),
+                        Instrument(assetClass: .econ, root: "SOFR"), Instrument(assetClass: .rate, root: "US10Y", venue: "TVC"),
+                        Instrument(assetClass: .equity, root: "SHOP", venue: "TSX"), Instrument(assetClass: .index, root: "SPX", venue: "US")]
+        for (n, i) in instruments.enumerated() {
+            let tag = "\(n) \(i.symbol)"
+            check("instrument.symbol", tag, swift: { i.symbol }, rust: { RustCore.instrumentSymbol(i) }, ==)
+            for padded in [false, true] {
+                check("occ.symbol", "\(tag) \(padded)", swift: { OCC.symbol(i, padded: padded) }, rust: { RustCore.occSymbol(i, padded: padded) }, ==)
+            }
+            for t in SymbolTranslators.all {
+                check("translator.symbol", "\(t.provider) \(tag)", swift: { t.symbol(for: i) },
+                      rust: { (RustCore.translate(t.provider, "symbol", instrument: i, now: now)).map { $0 as? String } }, live: false, ==)
+                check("translator.lookup", "\(t.provider) \(tag)", swift: { t.needsLookup(i) },
+                      rust: { RustCore.translate(t.provider, "needsLookup", instrument: i) as? Bool }, ==)
+            }
+            check("ibkr.searchKey", tag, swift: { IBKRTranslator().searchKey(i) },
+                  rust: { RustCore.translate("IBKR", "searchKey", instrument: i).map { $0 as? [String: String] } }, ==)
+        }
+        // Broker-side symbols read back.
+        let brokerSymbols = ["$SPX", "/ES", "/ESZ26", "/ESZ6", "/ZN", "/XX", "BRK/B", "BTC/USD", "ETH/USDT", "AAPL:2026:12:18:CALL:200",
+                             "AAPL:2026:12:18:PUT:202.5", "AAPL:2026:12:18:PUT:x", "AAPL  261218C00200000", "^GSPC", "^FOO", "DX-Y.NYB",
+                             "0700.HK", "RCI-B.TO", "ZCZ26.CBT", "ZCZ26.XYZ", "EURUSD=X", "CL=F", "BTC-USD", "BRK-B", "7203.T", "MC.PA", "AAPL"]
+        for raw in brokerSymbols {
+            for t in SymbolTranslators.all {
+                check("translator.instrument", "\(t.provider) \(raw)", swift: { t.instrument(from: raw) },
+                      rust: { RustCore.instrument(RustCore.translate(t.provider, "instrument", symbol: raw, now: now)) }, live: false, ==)
+            }
+        }
+        // Futures codes for every root.
+        for root in Self.futuresRoots {
+            for sfx in ["1!", "2!", "13!", "Z6", "H7", "Z26", "M2027", "F", "Q5", "=F", "Z26.CBT"] {
+                let raw = root + sfx
+                check("futuresInfo", raw, swift: { Self.fi(FuturesInfo.of(raw)) }, rust: { RustCore.futuresInfo(raw, now: now).map { Self.fi($0) } }, live: false, ==)
+            }
+            check("futuresRoot", root, swift: { FuturesInfo.root(root).map { "\($0.0)|\($0.1)" } },
+                  rust: { RustCore.futuresRoot(root).map { $0.map { "\($0.0)|\($0.1)" } } }, ==)
+        }
+        for root in ["", "XX", "es", "ESX"] {
+            check("futuresRoot", root, swift: { FuturesInfo.root(root).map { "\($0.0)|\($0.1)" } },
+                  rust: { RustCore.futuresRoot(root).map { $0.map { "\($0.0)|\($0.1)" } } }, ==)
+        }
+        report()
+    }
+
+    func testPureTime() {
+        let now = refNow
+        // US sessions: every 7 minutes over two years (both DST changes), odd fractions, before 1970.
+        var times: [Double] = stride(from: 1_700_000_000.0, to: 1_763_000_000, by: 420).map { $0 }
+        times += [0, -1, -86_400.5, 1_710_052_199.999, 1_710_052_200, 1_710_052_200.5, 1_730_613_599.75, 4_102_444_800, 1e10]
+        for t in times {
+            check("usSession", "\(t)", swift: { "\(USSession.of(Date(timeIntervalSince1970: t)))" },
+                  rust: { ["regular", "pre", "post", "overnight"][Int(RustCore.usSession(Date(timeIntervalSince1970: t)))] }, ==)
+        }
+        for sec in [0.0, 0.4, 0.5, 29.5, 59, 60, 89.5, 3599, 3600, 3661, 86_399, 86_400, 86_401, 129_600, 302_400.5, 1e7, 3.3e9, -45, -3_700, -200_000, .nan, .infinity] {
+            for intraday in [false, true] where sec.isFinite {
+                check("elapsed", "\(sec) \(intraday)", swift: { Elapsed.format(sec, intraday: intraday) }, rust: { RustCore.elapsed(sec, intraday: intraday) }, ==)
+            }
+        }
+        for iv in Interval.allCases {
+            for sup in [[1, 5, 15, 60], [1], [], [5, 60, 1440], [7], [60, 240], [-5, 5], [1440], [2, 3]] {
+                check("intervalBase", "\(iv.rawValue) \(sup)", swift: { iv.base(from: sup) }, rust: { RustCore.intervalBase(iv, sup) }, ==)
+            }
+            check("levelName", iv.rawValue, swift: { VolumeProfile.levelName(iv) }, rust: { RustCore.intervalTable[iv]?.levelName }, ==)
+            check("defaultPeriod", iv.rawValue, swift: { VolumeProfile.defaultPeriod(for: iv) }, rust: { RustCore.intervalTable[iv]?.defaultPeriod }, ==)
+            check("span", iv.rawValue, swift: { VolumeProfile.span(iv) }, rust: { RustCore.intervalTable[iv]?.span }, same)
+            for chart in Interval.allCases {
+                check("profileSource", "\(iv.rawValue) \(chart.rawValue)", swift: { VolumeProfile.source(period: iv, chart: chart) },
+                      rust: { RustCore.profileSource(period: iv, chart: chart) }, ==)
+            }
+        }
+        check("profilePeriods", "all", swift: { VolumeProfile.periods }, rust: { RustCore.profilePeriods }, ==)
+        // Calendar periods and formula buckets.
+        let zones = ["America/New_York", "UTC", "Europe/Rome", "Asia/Tokyo", "Australia/Sydney", "America/Sao_Paulo", "Asia/Kolkata",
+                     "Pacific/Chatham", "America/Havana", "Asia/Tehran"]
+        var pts: [Double] = stride(from: 1_514_764_800.0, to: 1_800_000_000, by: 86_400 * 3.37).map { $0 }
+        pts += [0, 1_710_048_600, 1_710_052_199.5, 1_730_613_600, 1_541_289_600, 1_541_300_000, 1_729_987_200, 1_711_846_800 + 0.25]
+        for t in pts {
+            let d = Date(timeIntervalSince1970: t)
+            for p in Interval.allCases {
+                for utc in [false, true] {
+                    check("periodStart", "\(t) \(p.rawValue) \(utc)", swift: { VolumeProfile.periodStart(d, p, utc: utc) },
+                          rust: { RustCore.periodStart(d, p, utc: utc) }, ==)
+                }
+            }
+            for iv in [Interval.m5, .h1, .d1, .d2, .w1, .mo1, .mo12] {
+                for z in zones {
+                    let tz = TimeZone(identifier: z)!
+                    check("bucket", "\(t) \(iv.rawValue) \(z)", swift: { ExpressionProvider.bucket(d, iv, timeZone: tz) },
+                          rust: { RustCore.bucket(d, iv, timeZone: tz) }, ==)
+                }
+            }
+        }
+        // Time zones: settings for symbols, validity, offsets, cities, titles, recents.
+        let settings = ["exchange", "utc", "local", "Europe/London", "Asia/Calcutta", "US/Eastern", "EST", "GMT", "UTC", "bogus", "",
+                        "America/Argentina/Buenos_Aires", "Asia/Kathmandu", "Etc/GMT+5", "Exchange"]
+        for setting in settings {
+            check("tzValid", setting, swift: { ChartTimeZone.isValid(setting) }, rust: { RustCore.zoneValid(setting) }, ==)
+        }
+        for raw in Self.allSymbols {
+            check("exchangeZone", raw, swift: { ChartTimeZone.exchangeZone(raw).identifier },
+                  rust: { RustCore.zoneID("exchange", symbol: raw, perp: Self.perps(raw), now: now).flatMap { TimeZone(identifier: $0)?.identifier } }, live: false, ==)
+            for setting in ["utc", "local", "Asia/Tokyo", "bogus"] {
+                check("zone", "\(setting) \(raw)", swift: { ChartTimeZone.zone(setting, symbol: raw).identifier },
+                      rust: { RustCore.zoneID(setting, symbol: raw, perp: Self.perps(raw), now: now).flatMap { TimeZone(identifier: $0)?.identifier } }, live: false, ==)
+            }
+        }
+        let ids = ["America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu",
+                   "America/Toronto", "America/Mexico_City", "America/Sao_Paulo", "America/Argentina/Buenos_Aires", "America/St_Johns",
+                   "America/Caracas", "America/Havana", "Atlantic/Azores", "Europe/London", "Europe/Dublin", "Europe/Lisbon", "Europe/Paris",
+                   "Europe/Berlin", "Europe/Rome", "Europe/Zurich", "Europe/Helsinki", "Europe/Istanbul", "Europe/Moscow", "Africa/Cairo",
+                   "Africa/Johannesburg", "Africa/Lagos", "Asia/Jerusalem", "Asia/Tehran", "Asia/Dubai", "Asia/Kabul", "Asia/Karachi",
+                   "Asia/Kolkata", "Asia/Calcutta", "Asia/Kathmandu", "Asia/Dhaka", "Asia/Yangon", "Asia/Bangkok", "Asia/Singapore",
+                   "Asia/Shanghai", "Asia/Hong_Kong", "Asia/Taipei", "Asia/Seoul", "Asia/Tokyo", "Australia/Eucla", "Australia/Adelaide",
+                   "Australia/Darwin", "Australia/Sydney", "Australia/Lord_Howe", "Pacific/Auckland", "Pacific/Chatham", "Pacific/Kiritimati",
+                   "Pacific/Pago_Pago", "Etc/GMT+12", "Etc/GMT-14", "Etc/GMT+5", "US/Eastern", "EST", "America/Indiana/Indianapolis",
+                   "America/Kentucky/Louisville", "America/North_Dakota/New_Salem"]
+        for id in ids + ["UTC", "GMT", "Foo", "A/B/C_D", "", "/", "//", "A/", "A//B_", "New_York"] {
+            check("city", id, swift: { ChartTimeZone.city(id) }, rust: { RustCore.city(id) }, ==)
+            guard let tz = TimeZone(identifier: id) else { continue }
+            for t in [1_704_067_200.0, 1_719_792_000] {
+                let d = Date(timeIntervalSince1970: t)
+                check("tzOffset", "\(id) \(t)", swift: { ChartTimeZone.offset(tz, at: d) }, rust: { RustCore.offsetLabel(seconds: tz.secondsFromGMT(for: d)) }, ==)
+            }
+        }
+        for setting in settings {
+            for raw in ["AAPL", "COINBASE:BTCUSD", "ES1!", "7203.T", ""] {
+                check("tzTitle", "\(setting) \(raw)", swift: { ChartTimeZone.title(setting, symbol: raw) }, rust: {
+                    let tz = ChartTimeZone.zone(setting, symbol: raw)
+                    return RustCore.zoneTitle(setting, zone: tz.identifier, seconds: tz.secondsFromGMT())
+                }, live: false, ==)
+            }
+        }
+        var rec: [String] = []
+        for id in ["Europe/Rome", "utc", "Asia/Tokyo", "Europe/Rome", "local", "A", "B", "C", "D", "E", "Asia/Tokyo", "exchange", "F"] {
+            let before = rec
+            check("tzRecent", "\(before) \(id)", swift: { [ChartTimeZone.exchange, ChartTimeZone.utc, ChartTimeZone.local].contains(id) ? before : Array(([id] + before.filter { $0 != id }).prefix(6)) },
+                  rust: { RustCore.noteRecent(before, id) }, ==)
+            rec = RustCore.noteRecent(before, id) ?? before
+        }
+        // Option days.
+        for t in stride(from: 1_700_000_000.0, to: 1_830_000_000, by: 86_400 * 1.73) {
+            let d = Date(timeIntervalSince1970: t)
+            check("optionDays.day", "\(t)", swift: { OptionDays.day(d) }, rust: { RustCore.optionDays("day", d) as? String }, ==)
+            check("optionDays.label", "\(t)", swift: { OptionDays.label(d) }, rust: { RustCore.optionDays("label", d) as? String }, ==)
+            check("optionDays.year", "\(t)", swift: { OptionDays.year(d) }, rust: { (RustCore.optionDays("year", d) as? NSNumber)?.intValue }, ==)
+            for from in [1_700_000_000.0, 1_765_584_000, 1_765_605_600, 1_800_000_000.5] {
+                let f = Date(timeIntervalSince1970: from)
+                check("optionDays.dte", "\(t) \(from)", swift: { OptionDays.dte(d, from: f) },
+                      rust: { (RustCore.optionDays("dte", d, now: f) as? NSNumber)?.intValue }, ==)
+            }
+        }
+        report()
+    }
+
+    func testPureIndicators() {
+        for k in StudyKind.allCases {
+            check("kind.overlay", k.rawValue, swift: { k.overlay }, rust: { RustCore.kindTable.kinds[k.rawValue]?.overlay }, ==)
+            check("kind.short", k.rawValue, swift: { k.short }, rust: { RustCore.kindTable.kinds[k.rawValue]?.short }, ==)
+            check("kind.keywords", k.rawValue, swift: { k.keywords }, rust: { RustCore.kindTable.kinds[k.rawValue]?.keywords }, ==)
+            check("kind.params", k.rawValue, swift: { k.params.map { "\($0.0)=\($0.1.bitPattern)" } },
+                  rust: { RustCore.kindTable.kinds[k.rawValue]?.params.map { "\($0.0)=\($0.1.bitPattern)" } }, ==)
+            check("kind.color", k.rawValue, swift: { k.defaultColor }, rust: { RustCore.kindTable.kinds[k.rawValue]?.color }, ==)
+            check("kind.source", k.rawValue, swift: { k.defaultSource }, rust: { RustCore.kindTable.kinds[k.rawValue].map { $0.source } }, ==)
+            check("kind.ma", k.rawValue, swift: { k.defaultMA }, rust: { RustCore.kindTable.kinds[k.rawValue].map { $0.ma } }, ==)
+            check("kind.offset", k.rawValue, swift: { k.takesOffset }, rust: { RustCore.kindTable.kinds[k.rawValue]?.offset }, ==)
+            for i in 0...k.params.count {
+                check("kind.integer", "\(k.rawValue) \(i)", swift: { k.isInteger(i) }, rust: { RustCore.kindTable.kinds[k.rawValue]?.integer[i] }, ==)
+            }
+        }
+        for src in PriceSource.allCases {
+            check("source.title", src.rawValue, swift: { src.title }, rust: { RustCore.kindTable.sources[src.rawValue] }, ==)
+        }
+        for m in MovingAverage.Kind.allCases {
+            check("ma.title", m.rawValue, swift: { m.title }, rust: { RustCore.kindTable.mas[m.rawValue] }, ==)
+        }
+        let lists: [[MovingAverage.Kind]] = [[], [.ema], [.ema, .ema], [.sma], [.sma, .sma, .sma], [.ema, .sma], [.sma, .ema, .ema], [.wma], [.ema, .wma],
+                                             [.ema, .sma, .hma], [.vwma, .vwma], [.smma], [.dema, .tema]]
+        for l in lists {
+            let mas = l.map { MovingAverage(kind: $0, length: 20, colorHex: "#fff") }
+            for narrow in [false, true] {
+                check("ma.setTitle", "\(l) \(narrow)", swift: { MovingAverage.title(mas, narrow: narrow) }, rust: { RustCore.maTitle(l, narrow: narrow) }, ==)
+            }
+        }
+        let series: [String: [Bar]] = ["main": Self.bars(400, seed: 7), "short": Self.bars(3, seed: 9), "empty": [],
+                                       "nan": Self.bars(60, seed: 13).enumerated().map { i, b in i % 9 == 4 ? Bar(time: b.time, open: .nan, high: b.high, low: b.low, close: .nan, volume: b.volume) : b }]
+        for (name, b) in series.sorted(by: { $0.key < $1.key }) {
+            for src in PriceSource.allCases {
+                check("source.values", "\(src.rawValue) \(name)", swift: { src.values(b) }, rust: { RustCore.sourceValues(src, b) }, same)
+            }
+            for k in MovingAverage.Kind.allCases {
+                for src in [PriceSource?.none, .hl2, .ohlc4] {
+                    for (len, off) in [(1, nil), (9, 0), (20, 3), (50, -7), (500, 2), (0, nil), (-3, 1)] as [(Int, Int?)] {
+                        let m = MovingAverage(kind: k, length: len, colorHex: "#000", source: src, offset: off)
+                        check("ma.values", "\(k.rawValue) \(src?.rawValue ?? "-") \(len) \(off ?? 0) \(name)", swift: { m.values(b) },
+                              rust: { RustCore.maValues(kind: k, source: src ?? .close, length: len, offset: off ?? 0, b) }, same)
+                    }
+                }
+            }
+        }
+        // Study.styled: every kind's output under a set of styles.
+        let b = series["main"]!
+        var styles: [StudyStyle?] = [nil, StudyStyle()]
+        var s1 = StudyStyle(); s1.offset = 3; styles.append(s1)
+        var s2 = StudyStyle(); s2.offset = -2; s2.precision = 4; s2.levels = [80, 20, 50]; styles.append(s2)
+        var s3 = StudyStyle(); s3.lines = ["Upper": LineStyle(color: "#123456", width: 2.5, dashed: true, hidden: nil),
+                                           "Signal": LineStyle(color: nil, width: nil, dashed: false, hidden: true),
+                                           "MACD": LineStyle(color: "#ABCDEF"), "Histogram": LineStyle(color: "#00FF00", dashed: true),
+                                           "RSI": LineStyle(width: 0.25, dashed: true)]; styles.append(s3)
+        var s4 = StudyStyle(); s4.showLevels = false; s4.levelFill = true; styles.append(s4)
+        var s5 = StudyStyle(); s5.levelFill = false; s5.precision = -2; styles.append(s5)
+        var s6 = StudyStyle(); s6.source = .hl2; styles.append(s6)
+        var s7 = StudyStyle(); s7.lines = [:]; styles.append(s7)
+        var s8 = StudyStyle(); s8.levels = []; s8.offset = 0; styles.append(s8)
+        var s9 = StudyStyle(); s9.precision = 2; styles.append(s9)
+        for k in StudyKind.allCases where k != .vpVisible && k != .vpFixed {
+            let base = swiftOnly { Study(k).compute(b, intraday: false) }
+            var withMeta = base; withMeta.levelFill = true; withMeta.precision = 1; withMeta.note = "n"; withMeta.noteDetail = "d"
+            for (i, st) in styles.enumerated() {
+                var study = Study(k); study.style = st
+                for (oi, out) in [base, withMeta].enumerated() {
+                    check("styled", "\(k.rawValue) \(i) \(oi)", swift: { study.styled(out) }, rust: { RustCore.styled(st, out) }, same)
+                }
+            }
+        }
+        report()
+    }
+
+    func testPureMisc() {
+        for raw in ["GBp", "GBX", "ZAc", "ZAX", "ILA", "usd", "EUR", "gbp", "", "Äb", "ılA"] {
+            check("currencyMajor", raw, swift: { "\(Currencies.major(raw).0) \(Currencies.major(raw).1.bitPattern)" },
+                  rust: { RustCore.currencyMajor(raw).map { "\($0.0) \($0.1.bitPattern)" } }, ==)
+        }
+        for h in ["#ABC", "abc", "#aabbcc", "AABBCC", " #abc ", "\t#abc\t", "#abcd", "#GGGGGG", "", "#", "##abc", "abcdef0", "#12345", "１２３",
+                  "#ÀBC", " 123456\n", "\n#123456", "#ａｂｃ"] {
+            check("normalizedHex", h.debugDescription, swift: { Color.normalizedHex(h) }, rust: { RustCore.normalizedHex(h) }, ==)
+        }
+        // Formulas evaluated with values, some missing and some zero.
+        var seed: UInt64 = 5
+        func rnd() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 11) / Double(1 << 53) }
+        for text in ["AAPL/COST", "(NVDA+AMD)/2", "SPY*2-QQQ", "-SPY", "--SPY+1", "SPY/(QQQ-QQQ)", "1/SPY", "A-B-C", "(A+B)*(C-D)/E", "SPY*-1",
+                     "0.1*SPY+0.30000000000000004", "A/B/C/D", "X*.5", "1e5*SPY"] {
+            guard let e = Expr.parse(text) else { continue }
+            for k in 0..<12 {
+                var vals: [String: Double?] = [:]
+                for s in e.symbols.sorted() { vals[s] = k == 3 ? nil : k == 5 ? 0 : k == 7 ? -rnd() * 100 : rnd() * 1000 }
+                let v = vals
+                check("exprEval", "\(text) \(k)", swift: { e.eval { v[$0] ?? nil } }, rust: { RustCore.eval(e, v) }, same)
+            }
+        }
+        // Option math and strategies.
+        for right in OptionRight.allCases {
+            for s in [0.0, 50, 99.99, 100, 250, -5, .nan] {
+                for k in [0.0, 100, 1e9, -1] {
+                    check("intrinsic", "\(right) \(s) \(k)", swift: { OptionMath.intrinsic(right, s: s, k: k) }, rust: { RustCore.intrinsic(right, s: s, k: k) }, same)
+                }
+            }
+        }
+        for (e, n) in [(1_750_000_000.0, 1_740_000_000.0), (1_740_000_000, 1_750_000_000), (1_750_000_000.5, 1_750_000_000), (0, 0)] {
+            check("years", "\(e) \(n)", swift: { OptionMath.years(Date(timeIntervalSince1970: e), from: Date(timeIntervalSince1970: n)) },
+                  rust: { RustCore.scalar(5, e, n) }, same)
+        }
+        let now = 1_750_000_000.0
+        for (pi, p) in StrategyPreset.allCases.enumerated() {
+            for variant in 0..<4 {
+                var st = OptionStrategy(symbol: "X")
+                st.model = variant == 2 ? .black76 : .bsm
+                st.yield = variant == 1 ? 0.015 : 0
+                st.multiplier = variant == 3 ? 0.5 : 100
+                let spot = 100.0, step = 5.0
+                for (li, l) in p.legs.enumerated() {
+                    let expiry = now + (l.3 ? 60 : 30) * 86400 + Double(variant) * 86400
+                    st.legs.append(OptionLeg(kind: l.0, quantity: l.1, strike: l.0 == .underlying ? spot : spot + Double(l.2) * step,
+                                             expiry: Date(timeIntervalSince1970: expiry), price: 1.5 + Double(li), iv: 0.2 + Double((pi + li) % 5) * 0.04))
+                }
+                let tag = "\(p.rawValue) #\(variant)"
+                check("strategy.entryCost", tag, swift: { st.entryCost }, rust: { RustCore.num(RustCore.strategyEval(st, "entryCost")) }, same)
+                for (s, d, shift) in [(100.0, now, 0.0), (80, now + 86400 * 10, 0.1), (130, now + 86400 * 90, -0.5), (0, now, 0), (100, now + 0.5, 2)] {
+                    let date = Date(timeIntervalSince1970: d)
+                    check("strategy.value", "\(tag) \(s) \(d) \(shift)", swift: { st.value(at: s, on: date, ivShift: shift) },
+                          rust: { RustCore.num(RustCore.strategyEval(st, "value", s: s, date: date, shift: shift)) }, same)
+                    check("strategy.pnl", "\(tag) \(s) \(d) \(shift)", swift: { st.pnl(at: s, on: date, ivShift: shift) },
+                          rust: { RustCore.num(RustCore.strategyEval(st, "pnl", s: s, date: date, shift: shift)) }, same)
+                    check("strategy.greeks", "\(tag) \(s) \(d) \(shift)", swift: { st.greeks(spot: s, on: date, ivShift: shift) }, rust: {
+                        guard let g = RustCore.strategyEval(st, "greeks", s: s, date: date, shift: shift) as? [Any], g.count == 5 else { return nil }
+                        let v = g.compactMap(RustCore.num)
+                        return v.count == 5 ? OptionGreeks(delta: v[0], gamma: v[1], theta: v[2], vega: v[3], rho: v[4]) : nil
+                    }, same)
+                }
+            }
+        }
+        // Magnet.
+        for (fi, count) in [(0.0, 10), (0.49, 10), (0.5, 10), (1.5, 10), (-0.5, 10), (-3, 10), (9.4, 10), (9.6, 10), (100, 10), (3, 0), (3, -1), (.nan, 5), (.infinity, 5)] {
+            check("magnet.index", "\(fi) \(count)", swift: { Magnet.barIndex(fIndex: fi, count: count) }, rust: { RustCore.magnetIndex(fIndex: fi, count: count) }, ==)
+        }
+        let bar = Bar(time: Date(timeIntervalSince1970: 0), open: 10, high: 12, low: 9, close: 11, volume: 1)
+        let flat = Bar(time: Date(timeIntervalSince1970: 0), open: 10, high: 10, low: 10, close: 10, volume: 1)
+        for b in [bar, flat] {
+            for py in stride(from: -50.0, through: 250, by: 7.5) {
+                let y: (Double) -> CGFloat = { CGFloat(200 - ($0 - 8) * 40) }
+                check("magnet.snap", "\(b.high) \(py)", swift: { Magnet.snapPrice(b, pointerY: CGFloat(py), y: y) },
+                      rust: { RustCore.magnetSnap(b, ys: [b.high, b.low, b.open, b.close].map { Double(y($0)) }, pointerY: py) }, same)
+            }
+        }
+        for (c, h) in [(CGPoint(x: 10, y: 10), nil), (CGPoint(x: 10, y: 10), CGPoint(x: 13, y: 14)), (CGPoint(x: 10, y: 10), CGPoint(x: 14, y: 15)),
+                       (CGPoint(x: 0, y: 0), CGPoint(x: 6, y: 0)), (CGPoint(x: 0, y: 0), CGPoint(x: 6.0001, y: 0))] as [(CGPoint, CGPoint?)] {
+            check("magnet.click", "\(c) \(String(describing: h))", swift: { Magnet.clickLocation(c, hover: h) }, rust: { RustCore.clickLocation(c, hover: h) }, ==)
+        }
+        // Visible-range VWAP (ChartView), from several first bars.
+        let cs = GoldenExportTests.calendarSeries
+        for (name, from) in [("hourly", 0), ("hourly", 37), ("hourly", 259), ("hourly", 400), ("daily", 100)] {
+            var st = Study(.vwap); st.vw?.anchor = "visible"; st.vw?.bands = [true, false, true]
+            check("vwap.visible", "\(name) \(from)", rust: { RustCore.visibleVWAP(st, cs[name]!, from: max(0, min(from, cs[name]!.count - 1)), utc: false) })
+        }
+        report()
+    }
+
+    /// What a call costs on the chart's hot paths (5,000 bars) on the Rust core, against what the Swift code took before
+    /// its copies were removed (medians on an Apple-silicon Mac, release build, December 2026):
     /// `CHARTIZER_BENCH=1 swift test -c release -Xswiftc -enable-testing --filter RustCoreTests/testPerformance`.
-    /// Prints the median of many runs; fails (with CHARTIZER_BENCH=1) when a path is over 1.2× Swift and 0.1 ms slower.
+    /// Prints the median of many runs; fails (with CHARTIZER_BENCH=1) when a path is over 1.2× the Swift time and
+    /// 0.1 ms slower.
     func testPerformance() {
         let b = Self.bars(5000, seed: 3), intra = Self.bars(5000, seed: 4, t0: 1_709_900_000, step: 300)
         let studies = StudyKind.allCases.filter { $0 != .vpVisible && $0 != .vpFixed && $0 != .netVolume }.map { Study($0) }
@@ -491,25 +966,28 @@ final class RustCoreTests: XCTestCase {
             for _ in 0..<runs { let s = DispatchTime.now().uptimeNanoseconds; f(); t.append(Double(DispatchTime.now().uptimeNanoseconds - s) / 1e6) }
             return t.sorted()[runs / 2]
         }
-        let cases: [(String, () -> Void)] = [
-            ("heikinAshi", { _ = heikinAshi(b) }),
-            ("heikinAshi per frame", { _ = RustCore.enabled ? HeikinAshiCache.bars(b) : heikinAshi(b) }),
-            ("RSI", { _ = Study(.rsi).compute(b, intraday: false) }),
-            ("\(studies.count) studies", { _ = Study.computeAll(studies, b, intraday: false) }),
-            ("resample 5m→1h", { _ = resample(intra, to: .h1) }),
-            ("BarCleaner", { _ = BarCleaner.clean(b, despike: true) }),
-            ("display ×100", { for _ in 0..<100 { _ = SymbolMap.display("NASDAQ:AAPL") } }),
-            ("greeks ×1000", { for i in 0..<1000 { _ = OptionMath.greeks(.call, s: 100, k: 80 + Double(i % 40), t: 0.25, r: 0.04, q: 0.01, vol: 0.3) } }),
+        let ma = MovingAverage(kind: .ema, length: 50, colorHex: "#000", offset: 2)
+        let cases: [(String, Double, () -> Void)] = [
+            ("heikinAshi", 0.110, { _ = heikinAshi(b) }),
+            ("heikinAshi per frame", 0.107, { _ = HeikinAshiCache.bars(b) }),
+            ("RSI", 0.138, { _ = Study(.rsi).compute(b, intraday: false) }),
+            ("\(studies.count) studies", 9.632, { _ = Study.computeAll(studies, b, intraday: false) }),
+            ("resample 5m→1h", 5.318, { _ = resample(intra, to: .h1) }),
+            ("BarCleaner", 0.888, { _ = BarCleaner.clean(b, despike: true) }),
+            ("display ×100", 0.130, { for _ in 0..<100 { _ = SymbolMap.display("NASDAQ:AAPL") } }),
+            ("greeks ×1000", 0.046, { for i in 0..<1000 { _ = OptionMath.greeks(.call, s: 100, k: 80 + Double(i % 40), t: 0.25, r: 0.04, q: 0.01, vol: 0.3) } }),
+            ("US session ×5000", 1.464, { for x in b { _ = USSession.of(x.time) } }),
+            ("EMA 50 line", 0.040, { _ = ma.values(b) }),
+            ("magnet ×1000", 0.015, { for i in 0..<1000 { _ = Magnet.snapPrice(b[i], pointerY: 50, y: { CGFloat($0) }) } }),
+            ("zone ×100", 0.327, { for _ in 0..<100 { _ = ChartTimeZone.zone("exchange", symbol: "AAPL") } }),
         ]
         var lines = [String](), slow = [String]()
-        for (name, f) in cases {
-            let runs = 41
-            let sw = swiftOnly { median(runs, f) }, rs = median(runs, f)
-            lines.append(String(format: "%@ %.3f vs %.3f (%.2f×)", name, sw, rs, rs / sw))
-            if rs > sw * 1.2 && rs - sw > 0.1 { slow.append(name) }
+        for (name, sw, f) in cases {
+            let rs = median(41, f)
+            lines.append(sw.isNaN ? String(format: "%@ %.3f", name, rs) : String(format: "%@ %.3f vs %.3f (%.2f×)", name, sw, rs, rs / sw))
+            if !sw.isNaN, rs > sw * 1.2 && rs - sw > 0.1 { slow.append(name) }
         }
-        print("RustCoreTests performance (ms, Swift vs Rust): " + lines.joined(separator: "; "))
+        print("RustCoreTests performance (ms, Swift before vs Rust now): " + lines.joined(separator: "; "))
         if ProcessInfo.processInfo.environment["CHARTIZER_BENCH"] == "1" { XCTAssert(slow.isEmpty, "slower than Swift: \(slow)") }
     }
 }
-#endif

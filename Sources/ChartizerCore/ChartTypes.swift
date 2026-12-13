@@ -96,19 +96,7 @@ enum HeikinAshiCache {
 
 /// Heikin-Ashi bars: averaged candles that smooth out noise. Used for drawing only; the price axis and
 /// last-price label keep the real close.
-func heikinAshi(_ b: [Bar]) -> [Bar] {
-    #if RUST_CORE
-    if RustCore.enabled, let r = RustCore.heikinAshi(b) { return r }
-    #endif
-    var out: [Bar] = []
-    out.reserveCapacity(b.count)
-    for (i, x) in b.enumerated() {
-        let c = (x.open + x.high + x.low + x.close) / 4
-        let o = i == 0 ? (x.open + x.close) / 2 : (out[i - 1].open + out[i - 1].close) / 2
-        out.append(Bar(time: x.time, open: o, high: max(x.high, o, c), low: min(x.low, o, c), close: c, volume: x.volume))
-    }
-    return out
-}
+func heikinAshi(_ b: [Bar]) -> [Bar] { RustCore.heikinAshi(b) ?? b }
 
 // MARK: - Picker and style settings
 

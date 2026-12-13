@@ -5,19 +5,16 @@ import XCTest
 /// CurveSpec, IndexCFD) return for a broad list of real-world symbols. Runs only when asked:
 /// `GOLDEN_OUT=core/golden swift test --filter GoldenSymbolsTests`.
 final class GoldenSymbolsTests: XCTestCase {
-    // The goldens are the Swift code's answers (the reference the Rust core is checked against), so they are written with
-    // the Rust core off; GOLDEN_VIA_RUST=1 writes the Rust core's instead (to compare the two exports).
+    // The goldens were the Swift code's answers (the reference the Rust core is checked against). The parts with a Swift
+    // copy left are still written with the Rust core off (GOLDEN_VIA_RUST=1 writes the Rust core's instead); the rest
+    // (indicators, bars, symbols, option math…) only exist in the Rust core now, and must export unchanged.
     override func setUp() {
         super.setUp()
-        #if RUST_CORE
         RustCore.enabled = ProcessInfo.processInfo.environment["GOLDEN_VIA_RUST"] == "1"
-        #endif
     }
 
     override func tearDown() {
-        #if RUST_CORE
         RustCore.enabled = ProcessInfo.processInfo.environment["CHARTIZER_RUST_CORE_OFF"] != "1"
-        #endif
         super.tearDown()
     }
 
@@ -214,7 +211,11 @@ final class GoldenSymbolsTests: XCTestCase {
                             1234567890123456.7, 0.000123, 100000, 1e6, 0.3]
         let doubles = xs.map { x -> [String: Any] in
             var d: [String: Any] = ["x": f(x), "desc": String(x)]
-            if x.isNaN || (x.isFinite && abs(x) < 9e18) { d["etrade"] = ETradeTranslator.strike(x) }
+            if x.isNaN || (x.isFinite && abs(x) < 9e18) { 
+                // The strike part of an E*TRADE option symbol.
+                let o = Instrument(assetClass: .option, root: "X", expiry: "2026-12-18", right: .call, strike: x)
+                d["etrade"] = RuleTranslator.etrade.symbol(for: o).map { String($0.split(separator: ":").last ?? "") } ?? NSNull()
+            }
             return d
         }
 

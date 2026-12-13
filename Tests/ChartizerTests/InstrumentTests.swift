@@ -52,19 +52,19 @@ final class InstrumentTests: XCTestCase {
 
     func testProviderFormats() {
         let es = Instrument.parse("ESZ6")!, o = Instrument.parse("AAPL261218C00200000")!
-        XCTAssertEqual(YahooTranslator().symbol(for: es), "ESZ26.CME")
-        XCTAssertEqual(SchwabTranslator().symbol(for: es), "/ESZ26")
-        XCTAssertEqual(SchwabTranslator().symbol(for: Instrument.parse("ES1!")!), "/ES")
-        XCTAssertEqual(TastytradeTranslator().symbol(for: es), "/ESZ6")
-        XCTAssertEqual(SchwabTranslator().symbol(for: o), "AAPL  261218C00200000")
-        XCTAssertEqual(TradierTranslator().symbol(for: o), "AAPL261218C00200000")
-        XCTAssertEqual(ETradeTranslator().symbol(for: o), "AAPL:2026:12:18:CALL:200")
-        XCTAssertEqual(SchwabTranslator().symbol(for: Instrument.parse("SPX")!), "$SPX")
-        XCTAssertEqual(TastytradeTranslator().symbol(for: Instrument.parse("BRK.B")!), "BRK/B")
-        XCTAssertEqual(AlpacaTranslator().symbol(for: Instrument.parse("COINBASE:BTCUSD")!), "BTC/USD")
-        XCTAssertNil(TradierTranslator().symbol(for: es))
-        XCTAssertEqual(YahooTranslator().instrument(from: "ESZ26.CME"), es)
-        XCTAssertEqual(YahooTranslator().instrument(from: "SHOP.TO")?.venue, "TSX")
+        XCTAssertEqual(RuleTranslator.yahoo.symbol(for: es), "ESZ26.CME")
+        XCTAssertEqual(RuleTranslator.schwab.symbol(for: es), "/ESZ26")
+        XCTAssertEqual(RuleTranslator.schwab.symbol(for: Instrument.parse("ES1!")!), "/ES")
+        XCTAssertEqual(RuleTranslator.tastytrade.symbol(for: es), "/ESZ6")
+        XCTAssertEqual(RuleTranslator.schwab.symbol(for: o), "AAPL  261218C00200000")
+        XCTAssertEqual(RuleTranslator.tradier.symbol(for: o), "AAPL261218C00200000")
+        XCTAssertEqual(RuleTranslator.etrade.symbol(for: o), "AAPL:2026:12:18:CALL:200")
+        XCTAssertEqual(RuleTranslator.schwab.symbol(for: Instrument.parse("SPX")!), "$SPX")
+        XCTAssertEqual(RuleTranslator.tastytrade.symbol(for: Instrument.parse("BRK.B")!), "BRK/B")
+        XCTAssertEqual(RuleTranslator.alpaca.symbol(for: Instrument.parse("COINBASE:BTCUSD")!), "BTC/USD")
+        XCTAssertNil(RuleTranslator.tradier.symbol(for: es))
+        XCTAssertEqual(RuleTranslator.yahoo.instrument(from: "ESZ26.CME"), es)
+        XCTAssertEqual(RuleTranslator.yahoo.instrument(from: "SHOP.TO")?.venue, "TSX")
         XCTAssertTrue(IBKRTranslator().needsLookup(es))
         XCTAssertEqual(IBKRTranslator().searchKey(es)?["month"], "DEC26")
     }
@@ -72,7 +72,7 @@ final class InstrumentTests: XCTestCase {
     func testResolverFallsBackAndCaches() async {
         let r = SymbolResolver()
         let es = Instrument.parse("ESZ6")!
-        let none = await r.resolve(es, with: TradierTranslator())
+        let none = await r.resolve(es, with: RuleTranslator.tradier)
         XCTAssertNil(none)
         let conid = await r.resolve(es, with: IBKRTranslator()) { _, _ in "495512572" }
         XCTAssertEqual(conid, "495512572")

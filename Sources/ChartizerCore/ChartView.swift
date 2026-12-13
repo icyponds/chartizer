@@ -2159,7 +2159,7 @@ extension ChartView {
         let a = max(0, min(f.start, bars.count - 1))
         let key = "\(a)-\(bars.count)-\(bars[bars.count - 1].close)-\(st.params)-\(st.vwapOptions.bands)-\(st.vwapOptions.fill)-\(st.colorHex)-\(st.style.map { "\($0)" } ?? "")"
         if let c = ref.visibleVWAP[st.id], c.key == key { return c.out }
-        let out = st.styled(VWAPCalc.output(VWAPCalc.run(bars, from: a), study: st))
+        let out = st.styled(RustCore.visibleVWAP(st, bars, from: a, utc: false) ?? StudyOutput())
         ref.visibleVWAP[st.id] = (key, out)
         return out
     }

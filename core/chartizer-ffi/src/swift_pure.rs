@@ -1,0 +1,367 @@
+//! More of the Swift bridge's JSON functions (`cz_swift_call`, `{"fn":"swift.<name>", …}`; swift_call.rs has the
+//! encoding): the small pure functions the Mac and iOS apps keep no Swift copy of. Symbols and instruments, time
+//! zones, futures names, option days, indicator metadata, moving averages, formulas and option strategies. The ones
+//! called on every frame or bar have direct calls in swift_fast.rs instead.
+
+use crate::swift_call::{dec, flag, hex, int, interval, num, opt_hex, output_json, st, strategy_from, tree_from, zone, R};
+use chartizer_core::futures::{self, FuturesInfo, Now};
+use chartizer_core::indicators::{self as ind, LineOverride, LineStyle, MaKind, Study, StudyKind, StudyLine, StudyOutput, StudyStyle};
+use chartizer_core::instrument::{self as ins, AssetClass, Instrument};
+use chartizer_core::options::OptionRight;
+use chartizer_core::{option_chain, portfolio, theme, timezones as tzs, volume_profile as vp, Interval};
+use serde_json::{json, Map, Value};
+
+pub fn dispatch(f: &str, v: &Value) -> Option<R> {
+    Some(match f {
+        "intervalBase" => interval_base(v),
+        "tzZone" => tz_zone(v),
+        "tzValid" => Ok(json!({ "r": tzs::is_valid(st(&v["setting"])) })),
+        "tzOffset" => Ok(json!({ "r": tzs::offset_label(int(&v["secs"]).unwrap_or(0)) })),
+        "tzCity" => Ok(json!({ "r": tzs::city(st(&v["id"])) })),
+        "tzTitle" => Ok(json!({ "r": tzs::title_with(st(&v["setting"]), st(&v["zone"]), int(&v["secs"]).unwrap_or(0)) })),
+        "tzRecent" => {
+            let rec: Vec<String> = v["recents"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+            Ok(json!({ "r": tzs::note_recent(&rec, st(&v["id"])) }))
+        }
+        "instrumentParse" => now(v).map(|n| json!({ "r": Instrument::parse(st(&v["raw"]), n).map(|i| inst_json(&i)).unwrap_or(Value::Null) })),
+        "instrumentSymbol" => inst_from(&v["i"]).map(|i| json!({ "r": i.symbol() })),
+        "occParse" => Ok(json!({ "r": ins::occ_parse(st(&v["s"])).map(|i| inst_json(&i)).unwrap_or(Value::Null) })),
+        "occSymbol" => inst_from(&v["i"]).map(|i| json!({ "r": ins::occ_symbol(&i, flag(&v["padded"])) })),
+        "translator" => translator(v),
+        "futuresInfo" => now(v).map(|n| json!({ "r": FuturesInfo::of(st(&v["raw"]), n).map(|f| futures_json(&f)).unwrap_or(Value::Null) })),
+        "futuresRoot" => Ok(json!({ "r": futures::root(st(&v["root"])).map(|(n, e)| json!([n, e])).unwrap_or(Value::Null) })),
+        "intervalTable" => Ok(interval_table()),
+        "vpSource" => vp_source(v),
+        "optionDays" => option_days(v),
+        "currencyMajor" => {
+            let (c, k) = portfolio::major_currency(st(&v["raw"]));
+            Ok(json!({ "r": [c, hex(k)] }))
+        }
+        "normalizedHex" => Ok(json!({ "r": theme::normalized_hex(st(&v["s"])) })),
+        "exprEval" => expr_eval(v),
+        "strategyEval" => strategy_eval(v),
+        "studyKinds" => Ok(study_kinds()),
+        "maTitle" => {
+            let kinds: Vec<MaKind> = v["kinds"].as_array().map(|a| a.iter().filter_map(|k| k.as_str().and_then(MaKind::from_name)).collect()).unwrap_or_default();
+            Ok(json!({ "r": ind::ma_set_title(&kinds, flag(&v["narrow"])) }))
+        }
+        "styled" => styled(v),
+        _ => return None,
+    })
+}
+
+/// `t` (seconds since 1970) and `tz` (the device's zone): the clock the Swift code read.
+fn now(v: &Value) -> Result<Now, String> {
+    Ok(Now::new(num(&v["t"])?, zone(&v["tz"])?))
+}
+
+fn interval_base(v: &Value) -> R {
+    let iv = interval(&v["interval"])?;
+    let sup: Vec<i64> = v["supported"].as_array().ok_or("supported")?.iter().map(int).collect::<Result<_, _>>()?;
+    Ok(json!({ "r": iv.base(&sup) }))
+}
+
+// MARK: - Time zones
+
+/// `{"setting","symbol","perp":[symbols shown from a perpetual],"t","tz"}` → the zone's id (ChartTimeZone.zone).
+fn tz_zone(v: &Value) -> R {
+    let n = now(v)?;
+    let (setting, symbol) = (st(&v["setting"]), st(&v["symbol"]));
+    let perp: Vec<String> = v["perp"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+    let is_perp = |s: &str| perp.iter().any(|p| p == s);
+    let exchange = || tzs::exchange_zone_at(symbol, n, &is_perp).name().to_string();
+    let id = match setting {
+        tzs::EXCHANGE => exchange(),
+        tzs::UTC => "UTC".to_string(),
+        tzs::LOCAL => n.tz.name().to_string(),
+        other => match other.parse::<chrono_tz::Tz>() {
+            Ok(z) => z.name().to_string(),
+            Err(_) => exchange(),
+        },
+    };
+    Ok(json!({ "r": id }))
+}
+
+// MARK: - Instruments
+
+fn opt_str(v: &Value) -> Option<String> {
+    v.as_str().map(String::from)
+}
+
+fn opt_int(v: &Value) -> Option<i64> {
+    v.as_i64()
+}
+
+pub(crate) fn inst_json(i: &Instrument) -> Value {
+    let mut m = Map::new();
+    m.insert("assetClass".into(), json!(i.asset_class.name()));
+    m.insert("root".into(), json!(i.root));
+    let mut put = |k: &str, x: Value| {
+        if !x.is_null() {
+            m.insert(k.into(), x);
+        }
+    };
+    put("venue", json!(i.venue));
+    put("currency", json!(i.currency));
+    put("continuous", json!(i.continuous));
+    put("contractMonth", json!(i.contract_month));
+    put("contractYear", json!(i.contract_year));
+    put("expiry", json!(i.expiry));
+    put("right", json!(i.right.map(|r| r.code())));
+    put("strike", opt_hex(i.strike));
+    m.insert("perp".into(), json!(i.perp));
+    Value::Object(m)
+}
+
+pub(crate) fn inst_from(v: &Value) -> Result<Instrument, String> {
+    let class = AssetClass::from_name(st(&v["assetClass"])).ok_or("assetClass")?;
+    let mut i = Instrument::new(class, st(&v["root"]));
+    i.venue = opt_str(&v["venue"]);
+    i.currency = opt_str(&v["currency"]);
+    i.continuous = opt_int(&v["continuous"]);
+    i.contract_month = opt_int(&v["contractMonth"]);
+    i.contract_year = opt_int(&v["contractYear"]);
+    i.expiry = opt_str(&v["expiry"]);
+    i.right = match v["right"].as_str() {
+        Some("C") => Some(OptionRight::Call),
+        Some("P") => Some(OptionRight::Put),
+        Some(_) => return Err("right".into()),
+        None => None,
+    };
+    i.strike = if v["strike"].is_null() { None } else { Some(num(&v["strike"])?) };
+    i.perp = flag(&v["perp"]);
+    // Month numbers index the month letters: out of range would panic there, so refuse them here.
+    if i.contract_month.is_some_and(|m| !(1..=12).contains(&m)) {
+        return Err("contractMonth".into());
+    }
+    Ok(i)
+}
+
+/// `{"provider","op":"symbol"|"instrument"|"needsLookup"|"searchKey","i"|"s","t","tz"}`.
+fn translator(v: &Value) -> R {
+    let t = ins::translator_named(st(&v["provider"])).ok_or("provider")?;
+    let n = now(v)?;
+    let r = match st(&v["op"]) {
+        "symbol" => json!(t.symbol(&inst_from(&v["i"])?, n)),
+        "instrument" => t.instrument(st(&v["s"]), n).map(|i| inst_json(&i)).unwrap_or(Value::Null),
+        "needsLookup" => json!(t.needs_lookup(&inst_from(&v["i"])?)),
+        "searchKey" => {
+            if t.provider() != "IBKR" {
+                return Err("searchKey: IBKR only".into());
+            }
+            json!(ins::IbkrTranslator.search_key(&inst_from(&v["i"])?))
+        }
+        other => return Err(format!("translator op {other}")),
+    };
+    Ok(json!({ "r": r }))
+}
+
+fn futures_json(f: &FuturesInfo) -> Value {
+    json!({
+        "root": f.root, "name": f.name, "exchange": f.exchange, "month": f.month, "nth": f.nth,
+        "contract": f.contract.map(|(m, y)| json!([m, y])), "label": f.label(),
+    })
+}
+
+// MARK: - Volume profiles
+
+/// Per timeframe: the volume profile's level name, default period and span (VolumeProfile.levelName / defaultPeriod
+/// / span), read once by the app.
+fn interval_table() -> Value {
+    let mut m = Map::new();
+    for iv in Interval::ALL {
+        m.insert(
+            iv.name().into(),
+            json!({"levelName": vp::level_name(*iv), "defaultPeriod": vp::default_period(*iv).name(), "span": hex(vp::span(*iv))}),
+        );
+    }
+    json!({ "r": m, "periods": vp::PERIODS.iter().map(|p| p.name()).collect::<Vec<_>>() })
+}
+
+fn vp_source(v: &Value) -> R {
+    let (p, c) = (interval(&v["period"])?, interval(&v["chart"])?);
+    Ok(json!({ "r": vp::source(p, c).map(|i| i.name()) }))
+}
+
+// MARK: - Options
+
+/// `{"op":"day"|"dte"|"label"|"year","t","now"?}` (OptionDays).
+fn option_days(v: &Value) -> R {
+    let t = num(&v["t"])?;
+    let r = match st(&v["op"]) {
+        "day" => json!(option_chain::day(t)),
+        "dte" => json!(option_chain::dte(t, num(&v["now"])?)),
+        "label" => json!(option_chain::label(t)),
+        "year" => json!(option_chain::year(t)),
+        other => return Err(format!("optionDays op {other}")),
+    };
+    Ok(json!({ "r": r }))
+}
+
+/// `{"strategy","op":"value"|"pnl"|"greeks"|"entryCost","s","date","shift"}` (OptionStrategy).
+fn strategy_eval(v: &Value) -> R {
+    let stg = strategy_from(&v["strategy"])?;
+    let r = match st(&v["op"]) {
+        "entryCost" => hex(stg.entry_cost()),
+        "value" => hex(stg.value(num(&v["s"])?, num(&v["date"])?, num(&v["shift"])?)),
+        "pnl" => hex(stg.pnl(num(&v["s"])?, num(&v["date"])?, num(&v["shift"])?)),
+        "greeks" => {
+            let g = stg.greeks(num(&v["s"])?, num(&v["date"])?, num(&v["shift"])?);
+            json!([hex(g.delta), hex(g.gamma), hex(g.theta), hex(g.vega), hex(g.rho)])
+        }
+        other => return Err(format!("strategy op {other}")),
+    };
+    Ok(json!({ "r": r }))
+}
+
+// MARK: - Formulas
+
+/// `{"tree","values":{ticker: hex | null}}` → the formula's value (null where a ticker has none, or on ÷ 0).
+fn expr_eval(v: &Value) -> R {
+    let e = tree_from(&v["tree"])?;
+    let vals = v["values"].as_object().cloned().unwrap_or_default();
+    let get = |s: &str| vals.get(s).filter(|x| !x.is_null()).and_then(|x| num(x).ok());
+    Ok(json!({ "r": opt_hex(e.eval(&get)) }))
+}
+
+// MARK: - Indicators
+
+/// Every indicator kind's metadata, read once by the app: `[{"name","short","keywords","overlay","params":[[name,hex]],
+/// "color","source","ma","offset","integer":[bool]}]`, plus the price sources' and moving averages' names.
+fn study_kinds() -> Value {
+    let kinds: Vec<Value> = StudyKind::ALL
+        .iter()
+        .map(|k| {
+            json!({
+                "name": k.name(), "short": k.short(), "keywords": k.keywords(), "overlay": k.overlay(),
+                "params": k.params().iter().map(|p| json!([p.0, hex(p.1)])).collect::<Vec<_>>(),
+                "color": k.default_color(), "source": k.default_source().map(|s| s.name()), "ma": k.default_ma().map(|m| m.name()),
+                "offset": k.takes_offset(), "integer": (0..=k.params().len()).map(|i| k.is_integer(i)).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let sources: Map<String, Value> = ind::PriceSource::ALL.iter().map(|s| (s.name().to_string(), json!(s.title()))).collect();
+    let mas: Map<String, Value> = MaKind::ALL.iter().map(|m| (m.name().to_string(), json!(m.title()))).collect();
+    json!({ "r": kinds, "sources": sources, "mas": mas })
+}
+
+fn line_style(s: &str) -> Result<LineStyle, String> {
+    Ok(match s {
+        "line" => LineStyle::Line,
+        "histogram" => LineStyle::Histogram,
+        "dots" => LineStyle::Dots,
+        "dashed" => LineStyle::Dashed,
+        "stepped" => LineStyle::Stepped,
+        _ => return Err(format!("style {s}")),
+    })
+}
+
+/// A study's output as the Swift side sends it (output_json's shape, with per-bar colors as a list).
+fn output_from(v: &Value) -> Result<StudyOutput, String> {
+    let mut o = StudyOutput::default();
+    for l in v["lines"].as_array().ok_or("lines")? {
+        // Per-bar colors are only ever the palette's: keep them as owned strings leaked into the static table.
+        let colors = match l["colors"].as_array() {
+            Some(cs) => Some(cs.iter().map(|c| static_color(st(c))).collect::<Vec<_>>()),
+            None => None,
+        };
+        o.lines.push(StudyLine {
+            name: st(&l["name"]).into(),
+            values: dec(&l["values"])?,
+            color: st(&l["color"]).into(),
+            style: line_style(st(&l["style"]))?,
+            width: num(&l["width"])?,
+            colors,
+            hidden: flag(&l["hidden"]),
+        });
+    }
+    o.levels = dec(&v["levels"])?;
+    o.range = match v["range"].as_array() {
+        Some(r) if r.len() == 2 => Some((num(&r[0])?, num(&r[1])?)),
+        _ => None,
+    };
+    for f in v["fills"].as_array().cloned().unwrap_or_default() {
+        let a = f.as_array().ok_or("fill")?;
+        if a.len() != 3 {
+            return Err("fill".into());
+        }
+        o.fills.push((a[0].as_u64().ok_or("fill")? as usize, a[1].as_u64().ok_or("fill")? as usize, st(&a[2]).into()));
+    }
+    Ok(o)
+}
+
+/// StudyLine.colors holds `&'static str`: the palette's colors are interned once each (a handful in practice).
+fn static_color(c: &str) -> &'static str {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static SET: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let set = SET.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut g = set.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = g.get(c) {
+        return s;
+    }
+    if g.len() > 4096 {
+        // Never expected (colors come from a fixed palette); stop interning rather than grow without end.
+        return "#808080";
+    }
+    let s: &'static str = Box::leak(c.to_string().into_boxed_str());
+    g.insert(s);
+    s
+}
+
+/// `{"style":{"source"?,"maType"?,"offset"?,"precision"?,"lines"?:{name:{"color"?,"width"?,"dashed"?,"hidden"?}},
+/// "levels"?,"showLevels"?,"levelFill"?},"output"}` → `{"styled":false}` when the style changes nothing (the output stays
+/// as it was), else the styled output with `"precision"` and `"levelFill"` (Study.styled).
+fn styled(v: &Value) -> R {
+    let s = &v["style"];
+    let mut style = StudyStyle {
+        source: match s["source"].as_str() {
+            Some(x) => Some(ind::PriceSource::from_name(x).ok_or("source")?),
+            None => None,
+        },
+        ma_type: match s["maType"].as_str() {
+            Some(x) => Some(MaKind::from_name(x).ok_or("maType")?),
+            None => None,
+        },
+        offset: s["offset"].as_i64(),
+        // Only whether one is set matters here (the value goes back as it came: Swift doesn't clamp it here).
+        precision: s["precision"].as_i64().map(|_| 0),
+        levels: if s["levels"].is_null() { None } else { Some(dec(&s["levels"])?) },
+        show_levels: s["showLevels"].as_bool(),
+        level_fill: s["levelFill"].as_bool(),
+        ..Default::default()
+    };
+    if let Some(ls) = s["lines"].as_object() {
+        for (name, l) in ls {
+            style.lines.insert(
+                name.clone(),
+                LineOverride {
+                    color: opt_str(&l["color"]),
+                    width: if l["width"].is_null() { None } else { Some(num(&l["width"])?) },
+                    dashed: l["dashed"].as_bool(),
+                    hidden: l["hidden"].as_bool(),
+                },
+            );
+        }
+    }
+    // Swift's StudyStyle counts an empty `lines` map as set (it compares to nil); Rust's map can't tell: note it.
+    let lines_set = s["lines"].is_object();
+    if style.is_empty() && !lines_set {
+        return Ok(json!({ "styled": false }));
+    }
+    let mut study = Study::new(StudyKind::Bb);
+    let out = output_from(&v["output"])?;
+    let (o, fill) = if style.is_empty() {
+        // Only an empty `lines` map: nothing to apply, but Swift still styles (resets the precision).
+        (out, None)
+    } else {
+        study.style = Some(style);
+        let (o, _, fill) = study.styled(out);
+        (o, fill)
+    };
+    let mut r = output_json(&o);
+    r["styled"] = json!(true);
+    r["precision"] = json!(s["precision"].as_i64());
+    r["levelFill"] = json!(fill);
+    Ok(r)
+}

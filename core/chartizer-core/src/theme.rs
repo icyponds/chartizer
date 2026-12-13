@@ -450,14 +450,17 @@ pub const COLOR_KEYS: [(&str, &str, &str); 27] = [
 
 /// "#abc", "abc123", " #AABBCC " → "#AABBCC"; None when it isn't a 3- or 6-digit hex color.
 pub fn normalized_hex(s: &str) -> Option<String> {
-    let mut h = s.trim().to_uppercase();
-    if let Some(r) = h.strip_prefix('#') {
-        h = r.to_string();
+    // Swift's CharacterSet.whitespaces (space separators and tab, not newlines) and Character.isHexDigit (fullwidth too).
+    let space = |c: char| c == '\t' || matches!(c, ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}');
+    let hex = |c: char| c.is_ascii_hexdigit() || matches!(c, '\u{ff10}'..='\u{ff19}' | '\u{ff21}'..='\u{ff26}' | '\u{ff41}'..='\u{ff46}');
+    let mut h: Vec<char> = s.trim_matches(space).to_uppercase().chars().collect();
+    if h.first() == Some(&'#') {
+        h.remove(0);
     }
     if h.len() == 3 {
-        h = h.chars().flat_map(|c| [c, c]).collect();
+        h = h.iter().flat_map(|&c| [c, c]).collect();
     }
-    (h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit())).then(|| format!("#{h}"))
+    (h.len() == 6 && h.iter().all(|&c| hex(c))).then(|| format!("#{}", h.iter().collect::<String>()))
 }
 
 impl ChartTheme {

@@ -142,9 +142,7 @@ enum PortfolioEngine {
     /// `resume`: given the first time every holding has a price, the state to start from (nil: buy at the start).
     /// `daily`: the daily series `resume` reads with resumeState (the Rust core takes the series instead of the closure).
     static func build(_ p: Portfolio, _ input: Input, interval: Interval, resume: ((Date) -> State?)? = nil, daily: PortfolioResult? = nil) -> PortfolioResult {
-        #if RUST_CORE
         if RustCore.enabled, resume == nil || daily != nil, let r = RustCore.portfolio(p, input, interval: interval, daily: daily) { return r }
-        #endif
         let n = p.holdings.count
         var out = PortfolioResult(interval: interval)
         guard n > 0, input.bars.count == n else { return out }
@@ -264,9 +262,7 @@ enum PortfolioEngine {
 
     /// Weekly and longer: the daily series resampled, each period's weights those after its last day.
     static func longer(_ daily: PortfolioResult, interval: Interval) -> PortfolioResult {
-        #if RUST_CORE
         if RustCore.enabled, let r = RustCore.longer(daily, interval: interval) { return r }
-        #endif
         var r = daily
         r.interval = interval
         r.bars = resample(daily.bars, to: interval)
@@ -408,12 +404,5 @@ enum Currencies {
                          "KRW", "INR", "TWD", "BRL", "MXN", "ZAR", "ILS", "PLN", "TRY"]
     static func name(_ code: String) -> String { Locale.current.localizedString(forCurrencyCode: code) ?? code }
     /// A quote currency as a major currency and the factor from the quoted unit: GBp (pence) → GBP × 0.01.
-    static func major(_ raw: String) -> (String, Double) {
-        switch raw {
-        case "GBp", "GBX": ("GBP", 0.01)
-        case "ZAc", "ZAX": ("ZAR", 0.01)
-        case "ILA": ("ILS", 0.01)
-        default: (raw.uppercased(), 1)
-        }
-    }
+    static func major(_ raw: String) -> (String, Double) { RustCore.currencyMajor(raw) ?? (raw.uppercased(), 1) }
 }

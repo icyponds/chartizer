@@ -8,70 +8,24 @@ import SwiftUI
 enum PriceSource: String, Codable, CaseIterable, Identifiable {
     case close, open, high, low, hl2, hlc3, ohlc4
     var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .close: "Close"; case .open: "Open"; case .high: "High"; case .low: "Low"
-        case .hl2: "(H+L)/2"; case .hlc3: "(H+L+C)/3"; case .ohlc4: "(O+H+L+C)/4"
-        }
-    }
-    func values(_ bars: [Bar]) -> [Double] {
-        switch self {
-        case .close: bars.map(\.close)
-        case .open: bars.map(\.open)
-        case .high: bars.map(\.high)
-        case .low: bars.map(\.low)
-        case .hl2: bars.map { ($0.high + $0.low) / 2 }
-        case .hlc3: bars.map { ($0.high + $0.low + $0.close) / 3 }
-        case .ohlc4: bars.map { ($0.open + $0.high + $0.low + $0.close) / 4 }
-        }
-    }
+    var title: String { RustCore.kindTable.sources[rawValue] ?? rawValue }
+    func values(_ bars: [Bar]) -> [Double] { RustCore.sourceValues(self, bars) ?? [] }
 }
 
 extension MovingAverage.Kind {
-    var title: String {
-        switch self {
-        case .sma: "Simple (SMA)"; case .ema: "Exponential (EMA)"; case .wma: "Weighted (WMA)"; case .hma: "Hull (HMA)"
-        case .vwma: "Volume-weighted (VWMA)"; case .smma: "Smoothed / RMA (SMMA)"; case .dema: "Double EMA (DEMA)"; case .tema: "Triple EMA (TEMA)"
-        }
-    }
+    var title: String { RustCore.kindTable.mas[rawValue] ?? rawValue }
 
     /// The average of `x` over `n` bars (`volume` only for VWMA). SMA and EMA are the chart's long-standing ones.
     func compute(_ x: [Double], _ n: Int, volume: [Double] = []) -> [Double] {
-        let n = max(1, n)
-        #if RUST_CORE
-        if RustCore.enabled, let r = RustCore.movingAverage(self, x, n, volume: volume) { return r }
-        #endif
-        switch self {
-        case .sma: return TA.sma(x, n)
-        case .ema: return TA.ema(x, n)
-        case .wma: return TA.wma(x, n)
-        case .hma:
-            let raw = TA.zip2(TA.wma(x, max(1, n / 2)), TA.wma(x, n)) { 2 * $0 - $1 }
-            return TA.wma(raw, max(1, Int(Double(n).squareRoot().rounded())))
-        case .vwma:
-            guard volume.count == x.count else { return TA.sma(x, n) }
-            let pv = TA.sma(x.indices.map { x[$0] * volume[$0] }, n), vv = TA.sma(volume, n)
-            return TA.zip2(pv, vv) { $1 == 0 ? .nan : $0 / $1 }
-        case .smma: return TA.rma(x, n)
-        case .dema:
-            let e1 = TA.ema(x, n), e2 = TA.ema(e1, n)
-            return TA.zip2(e1, e2) { 2 * $0 - $1 }
-        case .tema:
-            let e1 = TA.ema(x, n), e2 = TA.ema(e1, n), e3 = TA.ema(e2, n)
-            return e1.indices.map { i in e3[i].isNaN ? .nan : 3 * e1[i] - 3 * e2[i] + e3[i] }
-        }
+        RustCore.movingAverage(self, x, max(1, n), volume: volume) ?? [Double](repeating: .nan, count: x.count)
     }
 }
 
-/// Values moved `by` bars: positive later (to the right), negative earlier.
-func shifted(_ v: [Double], by k: Int) -> [Double] {
-    guard k != 0 else { return v }
-    return v.indices.map { i in let j = i - k; return j >= 0 && j < v.count ? v[j] : .nan }
-}
-
 extension MovingAverage {
+    /// The line on the chart: the average of its source, moved by its offset (one direct call).
     func values(_ bars: [Bar]) -> [Double] {
-        shifted(kind.compute((source ?? .close).values(bars), length, volume: bars.map(\.volume)), by: offset ?? 0)
+        RustCore.maValues(kind: kind, source: source ?? .close, length: length, offset: offset ?? 0, bars)
+            ?? [Double](repeating: .nan, count: bars.count)
     }
     /// Length 1…2000, offset ±500, width 0.5…6.
     var validated: MovingAverage {
@@ -84,12 +38,7 @@ extension MovingAverage {
 
     /// "8 EMAs & MAs", "4 EMAs", "3 MAs".
     static func title(_ list: [MovingAverage], narrow: Bool = false) -> String {
-        let kinds = Set(list.map(\.kind)), n = list.count
-        if narrow { return "\(n) MA\(n == 1 ? "" : "s")" }
-        if kinds == [.ema] { return "\(n) EMA\(n == 1 ? "" : "s")" }
-        if kinds == [.sma] { return "\(n) SMA\(n == 1 ? "" : "s")" }
-        if kinds == [.ema, .sma] { return "\(n) EMAs & MAs" }
-        return "\(n) MA\(n == 1 ? "" : "s")"
+        RustCore.maTitle(list.map(\.kind), narrow: narrow) ?? "\(list.count) MAs"
     }
 }
 
@@ -115,37 +64,17 @@ struct StudyStyle: Codable, Hashable {
 }
 
 extension StudyKind {
+    private var info: RustCore.KindInfo? { RustCore.kindTable.kinds[rawValue] }
     /// The price it reads, for indicators that take one (nil: fixed inputs such as high/low/volume).
-    var defaultSource: PriceSource? {
-        switch self {
-        case .bb, .bbPct, .bbWidth, .envelope, .keltner, .wma, .hma, .vwma, .dema, .tema, .linreg,
-             .rsi, .macd, .stochRSI, .roc, .mom, .trix, .hv: .close
-        case .cci: .hlc3
-        default: nil
-        }
-    }
+    var defaultSource: PriceSource? { info?.source }
     /// The moving average it is built on, where that can be changed.
-    var defaultMA: MovingAverage.Kind? {
-        switch self {
-        case .bb, .bbPct, .bbWidth, .envelope: .sma
-        case .keltner, .macd: .ema
-        default: nil
-        }
-    }
+    var defaultMA: MovingAverage.Kind? { info?.ma }
     /// Takes an offset (overlays drawn on price, and the plain averages).
-    var takesOffset: Bool {
-        switch self {
-        case .bb, .keltner, .donchian, .envelope, .wma, .hma, .vwma, .dema, .tema: true
-        default: false
-        }
-    }
+    var takesOffset: Bool { info?.offset ?? false }
     /// Whole-number inputs (lengths); the rest are multipliers or percentages.
     func isInteger(_ param: Int) -> Bool {
-        guard param < params.count else { return true }
-        let name = params[param].0.lowercased()
-        return !(name.contains("mult") || name.contains("stddev") || name.contains("percent") || name.contains("factor")
-                 || name.contains("start") || name.contains("increment") || name == "max" || name.contains("deviations")
-                 || name.contains("×") || name.contains("width"))
+        guard let i = info, param < i.integer.count else { return true }
+        return i.integer[param]
     }
 }
 
@@ -153,22 +82,7 @@ extension Study {
     /// The settings a person can change, applied to an indicator's computed lines.
     func styled(_ out: StudyOutput) -> StudyOutput {
         guard let st = style, !st.isEmpty else { return out }
-        var o = out
-        if let k = st.offset, k != 0 { for i in o.lines.indices { o.lines[i].values = shifted(o.lines[i].values, by: k) } }
-        if let ls = st.lines {
-            for i in o.lines.indices {
-                guard let l = ls[o.lines[i].name] else { continue }
-                if let c = l.color { o.lines[i].colorHex = c; o.lines[i].colors = nil }
-                if let w = l.width { o.lines[i].width = CGFloat(w) }
-                if let d = l.dashed, o.lines[i].style == .line || o.lines[i].style == .dashed { o.lines[i].style = d ? .dashed : .line }
-                if l.hidden == true { o.lines[i].hidden = true }
-            }
-        }
-        if let lv = st.levels { o.levels = lv.sorted() }
-        if st.showLevels == false { o.levels = [] }
-        if let f = st.levelFill { o.levelFill = f }
-        o.precision = st.precision
-        return o
+        return RustCore.styled(st, out) ?? out
     }
 
     var source: PriceSource? { style?.source ?? kind.defaultSource }

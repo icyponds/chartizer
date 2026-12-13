@@ -21,28 +21,37 @@ pub fn local_zone() -> Tz {
 
 /// The exchange's zone for a symbol.
 pub fn exchange_zone(symbol: &str) -> Tz {
+    exchange_zone_at(symbol, Now::new(now(), chrono_tz::America::New_York), &|_| false)
+}
+
+/// The exchange's zone for a symbol at `now` (futures years are read against it). `perp`: the index names the app
+/// currently shows from a crypto perpetual (IndexCFD.perpBacked: a setting the shell keeps), which trade around the
+/// clock like crypto.
+pub fn exchange_zone_at(symbol: &str, now: Now, perp: &dyn Fn(&str) -> bool) -> Tz {
     use chrono_tz::*;
     if symbol.is_empty() {
         return America::New_York;
     }
     let up = symbol.to_uppercase();
     if symbols::crypto_product(symbol).is_some()
+        || perp(symbol)
         || symbols::dvol_currency(symbol).is_some()
         || symbols::fred_series(symbol).is_some()
+        || symbols::cap_series(symbol).is_some()
         || up.starts_with("CRYPTOCAP:")
     {
         return UTC;
     }
     if crate::expr::Expr::parse(symbol).is_some() {
-        // A formula: the zone of its first symbol.
+        // A formula: the zone of its first symbol (Swift's split drops empty pieces).
         let first = symbol.split(|c: char| "+-*/() ".contains(c)).find(|s| !s.is_empty()).unwrap_or("");
-        return if first.is_empty() || first == symbol { America::New_York } else { exchange_zone(first) };
+        return if first.is_empty() || first == symbol { America::New_York } else { exchange_zone_at(first, now, perp) };
     }
-    let y = symbols::yahoo(symbol, Now::new(now(), America::New_York));
+    let y = symbols::yahoo(symbol, now);
     if y.ends_with("=X") {
         return UTC;
     }
-    if y.ends_with("=F") || crate::futures::FuturesInfo::of(symbol, Now::new(now(), America::New_York)).is_some() {
+    if y.ends_with("=F") || crate::futures::FuturesInfo::of(symbol, now).is_some() {
         return America::Chicago;
     }
     let index = [
@@ -96,7 +105,11 @@ fn seconds_from_gmt(tz: Tz, t: f64) -> i32 {
 
 /// "UTC−5", "UTC+5:30", "UTC".
 pub fn offset(tz: Tz, t: f64) -> String {
-    let s = seconds_from_gmt(tz, t);
+    offset_label(seconds_from_gmt(tz, t) as i64)
+}
+
+/// "UTC−5", "UTC+5:30", "UTC" for an offset from GMT in seconds.
+pub fn offset_label(s: i64) -> String {
     if s == 0 {
         return "UTC".into();
     }
@@ -106,24 +119,28 @@ pub fn offset(tz: Tz, t: f64) -> String {
 
 /// A zone id's city: "America/New_York" → "New York".
 pub fn city(id: &str) -> String {
-    id.rsplit('/').next().unwrap_or(id).replace('_', " ")
+    id.split('/').filter(|s| !s.is_empty()).last().unwrap_or(id).replace('_', " ")
 }
 
 /// The setting's name in menus: "Exchange (New York, UTC−5)", "UTC", "Local (Berlin, UTC+1)", "Tokyo (UTC+9)".
 pub fn title(setting: &str, symbol: &str) -> String {
     let tz = zone(setting, symbol);
-    let t = now();
+    title_with(setting, tz.name(), seconds_from_gmt(tz, now()) as i64)
+}
+
+/// The setting's name in menus, given the zone it means (`zone_id`) and that zone's offset now (`secs`).
+pub fn title_with(setting: &str, zone_id: &str, secs: i64) -> String {
     match setting {
         EXCHANGE => {
-            if tz == chrono_tz::UTC {
+            if zone_id == "UTC" {
                 "Exchange (UTC)".into()
             } else {
-                format!("Exchange ({}, {})", city(tz.name()), offset(tz, t))
+                format!("Exchange ({}, {})", city(zone_id), offset_label(secs))
             }
         }
         UTC => "UTC".into(),
-        LOCAL => format!("Local ({}, {})", city(tz.name()), offset(tz, t)),
-        _ => format!("{} ({})", city(tz.name()), offset(tz, t)),
+        LOCAL => format!("Local ({}, {})", city(zone_id), offset_label(secs)),
+        _ => format!("{} ({})", city(zone_id), offset_label(secs)),
     }
 }
 

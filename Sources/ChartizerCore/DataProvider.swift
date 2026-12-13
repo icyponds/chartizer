@@ -107,7 +107,6 @@ struct YahooProvider: DataProvider {
         }
         // Extended hours (pre/post-market) on intraday charts unless the "ETH" toggle is off.
         let eth = interval.isIntraday && (LocalPrefs.shared.object(forKey: "chart.eth") as? Bool ?? true)
-        #if RUST_CORE
         // The response read by the Rust core (chartizer-data's Yahoo parser); the request stays here (URLSession).
         if RustCore.enabled, RustCore.dataFeeds {
             let body = try await getData(chartURL(symbol, range: range, interval: iv, prePost: eth), headers: headers)
@@ -117,7 +116,6 @@ struct YahooProvider: DataProvider {
                 return resample(out, to: interval)
             }
         }
-        #endif
         let r = try await chart(symbol, range: range, interval: iv, prePost: eth)
         SymbolNames.shared.noteCurrency(symbol, (r["meta"] as? [String: Any])?["currency"] as? String)
         return resample(Self.parseBars(r, fxFix: iv == "1d" && SymbolMap.yahoo(symbol).hasSuffix("=X")), to: interval)
@@ -549,50 +547,12 @@ actor SECEarnings {
 
 // MARK: - Router: crypto -> Coinbase/Kraken/Binance/OKX, everything else -> Yahoo (or Tradier when chosen).
 
+/// Every series goes through this: drops non-finite bars, sorts and dedupes times (keeping the latest copy), turns
+/// snapshot feeds into candles, repairs zero-volume bad prints and makes every candle hold its open and close
+/// (the Rust core's bars.rs).
 enum BarCleaner {
     static func clean(_ input: [Bar], despike: Bool, snapshots: Bool = false) -> [Bar] {
-        #if RUST_CORE
-        if RustCore.enabled, let r = RustCore.clean(input, despike: despike, snapshots: snapshots) { return r }
-        #endif
-        var b = input.filter { $0.open.isFinite && $0.high.isFinite && $0.low.isFinite && $0.close.isFinite }
-        if zip(b, b.dropFirst()).contains(where: { $0.time >= $1.time }) {
-            var seen = Set<Date>()
-            b = b.sorted { $0.time < $1.time }.reversed().filter { seen.insert($0.time).inserted }.reversed()  // keep the latest copy
-        }
-        // Snapshot feeds (Yahoo's 1-minute FX: every bar open = high = low = close): candles from consecutive values.
-        if snapshots, b.count > 20, Double(b.filter { $0.open == $0.high && $0.high == $0.low && $0.low == $0.close }.count) / Double(b.count) > 0.8 {
-            b = candlesFromSamples(b.map { ($0.time, $0.close) })
-        }
-        if despike, b.count > 20 {
-            // Typical bar-to-bar move; a zero-volume bar that strays 20x past it and snaps back is a bad print.
-            let moves = zip(b, b.dropFirst()).map { abs($1.close - $0.close) }.filter { $0 > 0 }.sorted()
-            let s = moves.isEmpty ? 0 : moves[moves.count / 2]
-            if s > 0 {
-                for i in 1..<(b.count - 1) where b[i].volume == 0 {
-                    let x = b[i], prev = b[i - 1].close, next = b[i + 1].open
-                    var c = x.close, o = x.open
-                    let nextClose = b[i + 1].close
-                    // "Snaps back": the bars on both sides agree within a quarter of the jump.
-                    let jumpC = abs(c - prev)
-                    if jumpC > 20 * s {
-                        if abs(next - prev) < max(5 * s, jumpC / 4) { c = next }
-                        else if abs(nextClose - prev) < max(5 * s, jumpC / 4) { c = prev }
-                    }
-                    let jumpO = abs(o - prev)
-                    if jumpO > 20 * s, abs(c - prev) < max(5 * s, jumpO / 4) || abs(nextClose - prev) < max(5 * s, jumpO / 4) { o = prev }
-                    let top = max(o, c), bottom = min(o, c)
-                    let h = x.high - top > 20 * s ? top : x.high
-                    let l = bottom - x.low > 20 * s ? bottom : x.low
-                    if o != x.open || c != x.close || h != x.high || l != x.low {
-                        b[i] = Bar(time: x.time, open: o, high: h, low: l, close: c, volume: x.volume)
-                    }
-                }
-            }
-        }
-        return b.map { x in
-            let h = max(x.high, x.open, x.close), l = min(x.low, x.open, x.close)
-            return h == x.high && l == x.low ? x : Bar(time: x.time, open: x.open, high: h, low: l, close: x.close, volume: x.volume)
-        }
+        RustCore.clean(input, despike: despike, snapshots: snapshots) ?? input
     }
 }
 

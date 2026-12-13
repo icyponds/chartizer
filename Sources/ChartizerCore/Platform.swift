@@ -22,13 +22,7 @@ extension Color {
         return String(format: "#%02X%02X%02X", byte(r), byte(g), byte(b))
     }
     /// "#ABC", "abcdef" or "#AABBCC" as "#AABBCC"; nil if it isn't a hex color.
-    static func normalizedHex(_ s: String) -> String? {
-        var h = s.trimmingCharacters(in: .whitespaces).uppercased()
-        if h.hasPrefix("#") { h.removeFirst() }
-        if h.count == 3 { h = h.map { "\($0)\($0)" }.joined() }
-        guard h.count == 6, h.allSatisfy(\.isHexDigit) else { return nil }
-        return "#" + h
-    }
+    static func normalizedHex(_ s: String) -> String? { RustCore.normalizedHex(s) ?? nil }
 }
 
 extension Color {

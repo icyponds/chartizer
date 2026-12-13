@@ -187,7 +187,7 @@ pub fn parse_date(v: &Value) -> Option<f64> {
     }
     let d = NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()?;
     let tz = crate::timezones::local_zone();
-    tz.from_local_datetime(&d.and_hms_opt(0, 0, 0)?).earliest().map(|x| x.timestamp() as f64)
+    Some(crate::model::day_start(d, tz) as f64)
 }
 
 /// portfolios.json: the saved portfolios in order.

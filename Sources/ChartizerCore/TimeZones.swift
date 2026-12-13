@@ -7,62 +7,42 @@ enum ChartTimeZone {
     static let exchange = "exchange", utc = "utc", local = "local"
 
     /// The exchange's zone for a symbol.
-    static func exchangeZone(_ symbol: String) -> TimeZone {
-        let utcZone = TimeZone(identifier: "UTC")!
-        guard !symbol.isEmpty else { return TimeZone(identifier: "America/New_York")! }
-        if SymbolMap.cryptoProduct(symbol) != nil || IndexCFD.perpBacked(symbol) || SymbolMap.dvolCurrency(symbol) != nil || SymbolMap.fredSeries(symbol) != nil
-            || CapSeries.of(symbol) != nil || symbol.uppercased().hasPrefix("CRYPTOCAP:") { return utcZone }
-        if Expr.parse(symbol) != nil {
-            // A formula: the zone of its first symbol.
-            let first = symbol.split(whereSeparator: { "+-*/() ".contains($0) }).first.map(String.init) ?? ""
-            return first.isEmpty || first == symbol ? TimeZone(identifier: "America/New_York")! : exchangeZone(first)
-        }
-        let y = SymbolMap.yahoo(symbol)
-        if y.hasSuffix("=X") { return utcZone }
-        if y.hasSuffix("=F") || FuturesInfo.of(symbol) != nil { return TimeZone(identifier: "America/Chicago")! }
-        let indexZones = ["^N225": "Asia/Tokyo", "^KS11": "Asia/Seoul", "^FTSE": "Europe/London", "^GDAXI": "Europe/Berlin",
-                          "^FCHI": "Europe/Paris", "^HSI": "Asia/Hong_Kong", "^STOXX50E": "Europe/Berlin", "^AXJO": "Australia/Sydney"]
-        if let z = indexZones[y] { return TimeZone(identifier: z)! }
-        if let dot = y.lastIndex(of: ".") {
-            let suffixes = ["L": "Europe/London", "TO": "America/Toronto", "V": "America/Toronto", "DE": "Europe/Berlin",
-                            "F": "Europe/Berlin", "PA": "Europe/Paris", "AS": "Europe/Amsterdam", "BR": "Europe/Brussels",
-                            "MI": "Europe/Rome", "MC": "Europe/Madrid", "SW": "Europe/Zurich", "ST": "Europe/Stockholm",
-                            "OL": "Europe/Oslo", "CO": "Europe/Copenhagen", "HE": "Europe/Helsinki", "T": "Asia/Tokyo",
-                            "HK": "Asia/Hong_Kong", "SS": "Asia/Shanghai", "SZ": "Asia/Shanghai", "KS": "Asia/Seoul",
-                            "KQ": "Asia/Seoul", "TW": "Asia/Taipei", "SI": "Asia/Singapore", "AX": "Australia/Sydney",
-                            "NZ": "Pacific/Auckland", "NS": "Asia/Kolkata", "BO": "Asia/Kolkata", "SA": "America/Sao_Paulo",
-                            "MX": "America/Mexico_City", "JO": "Africa/Johannesburg", "TA": "Asia/Jerusalem"]
-            if let z = suffixes[String(y[y.index(after: dot)...])] { return TimeZone(identifier: z)! }
-        }
-        return TimeZone(identifier: "America/New_York")!
-    }
+    static func exchangeZone(_ symbol: String) -> TimeZone { zone(exchange, symbol: symbol) }
 
-    /// The zone a setting means for a symbol.
+    private static let memoLock = NSLock()
+    nonisolated(unsafe) private static var memo: [String: TimeZone] = [:]
+
+    /// The zone a setting means for a symbol (the Rust core's rules: timezones.rs). Kept per setting and symbol: the
+    /// answer depends only on them, on the index feeds picked (which symbols show a perpetual), the device's zone and
+    /// the year (a futures code's decade).
     static func zone(_ setting: String, symbol: String) -> TimeZone {
-        switch setting {
-        case exchange: exchangeZone(symbol)
-        case utc: TimeZone(identifier: "UTC")!
-        case local: .current
-        default: TimeZone(identifier: setting) ?? exchangeZone(symbol)
-        }
+        let perp = perpBacked(symbol)
+        let key = [setting, symbol, perp.joined(separator: ","), TimeZone.current.identifier,
+                   String(Calendar.current.component(.year, from: Date()))].joined(separator: "\u{1f}")
+        memoLock.lock()
+        if let z = memo[key] { memoLock.unlock(); return z }
+        memoLock.unlock()
+        let z = RustCore.zoneID(setting, symbol: symbol, perp: perp).flatMap { TimeZone(identifier: $0) }
+            ?? TimeZone(identifier: "America/New_York")!
+        memoLock.lock()
+        if memo.count >= 512 { memo.removeAll(keepingCapacity: true) }
+        memo[key] = z
+        memoLock.unlock()
+        return z
     }
 
-    static func isValid(_ setting: String) -> Bool {
-        [exchange, utc, local].contains(setting) || TimeZone(identifier: setting) != nil
+    /// The symbol, or a formula's symbols, that show a crypto perpetual for an index name (IndexCFD, a user choice).
+    static func perpBacked(_ symbol: String) -> [String] {
+        ([symbol] + (Expr.parse(symbol)?.symbols.sorted() ?? [])).filter(IndexCFD.perpBacked)
     }
+
+    static func isValid(_ setting: String) -> Bool { RustCore.zoneValid(setting) ?? false }
 
     /// "UTC−5", "UTC+5:30", "UTC".
-    static func offset(_ tz: TimeZone, at d: Date = Date()) -> String {
-        let s = tz.secondsFromGMT(for: d)
-        guard s != 0 else { return "UTC" }
-        let h = abs(s) / 3600, m = abs(s) % 3600 / 60
-        return "UTC" + (s < 0 ? "−" : "+") + "\(h)" + (m > 0 ? String(format: ":%02d", m) : "")
-    }
+    static func offset(_ tz: TimeZone, at d: Date = Date()) -> String { RustCore.offsetLabel(seconds: tz.secondsFromGMT(for: d)) ?? "UTC" }
 
     /// A zone id's city: "America/New_York" -> "New York".
-    static func city(_ id: String) -> String {
-        (id.split(separator: "/").last.map(String.init) ?? id).replacingOccurrences(of: "_", with: " ")
-    }
+    static func city(_ id: String) -> String { RustCore.city(id) ?? id }
 
     /// Short label for the time axis corner: "UTC", "UTC−5", or the zone's abbreviation where it has a common one (EST).
     static func short(_ setting: String, symbol: String) -> String {
@@ -103,19 +83,14 @@ enum ChartTimeZone {
     /// The setting's name in menus: "Exchange (New York, UTC−5)", "UTC", "Local (Berlin, UTC+1)", "Tokyo (UTC+9)".
     static func title(_ setting: String, symbol: String) -> String {
         let tz = zone(setting, symbol: symbol)
-        switch setting {
-        case exchange: return "Exchange (\(tz.identifier == "UTC" ? "UTC" : "\(city(tz.identifier)), \(offset(tz))"))"
-        case utc: return "UTC"
-        case local: return "Local (\(city(tz.identifier)), \(offset(tz)))"
-        default: return "\(city(tz.identifier)) (\(offset(tz)))"
-        }
+        return RustCore.zoneTitle(setting, zone: tz.identifier, seconds: tz.secondsFromGMT()) ?? tz.identifier
     }
 
     /// Zones picked from the list lately, newest first (prefs "chart.timeZoneRecents").
     static var recents: [String] { LocalPrefs.shared.stringArray(forKey: "chart.timeZoneRecents") ?? [] }
     static func noteRecent(_ id: String) {
-        guard ![exchange, utc, local].contains(id) else { return }
-        LocalPrefs.shared.set(Array(([id] + recents.filter { $0 != id }).prefix(6)), forKey: "chart.timeZoneRecents")
+        guard let r = RustCore.noteRecent(recents, id), r != recents else { return }
+        LocalPrefs.shared.set(r, forKey: "chart.timeZoneRecents")
     }
 }
 

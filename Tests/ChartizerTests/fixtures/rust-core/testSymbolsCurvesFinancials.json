@@ -1,0 +1,18 @@
+{
+  "areas" : {
+    "curveStructure" : {
+      "h" : "ca4b1dc77183560d",
+      "n" : 73
+    },
+    "financials" : {
+      "h" : "276c3ace7f68531",
+      "n" : 1000
+    },
+    "symbol" : {
+      "h" : "a507f1218b5907bf",
+      "n" : 4902
+    }
+  },
+  "now" : 1797175265,
+  "zone" : "America\/New_York"
+}

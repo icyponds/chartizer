@@ -65,6 +65,15 @@ impl Interval {
         self.minutes().is_some()
     }
 
+    /// Largest base resolution (in minutes) from `supported` that divides this timeframe evenly (Interval.base): the
+    /// largest supported one for daily and longer, 1 when none divides it.
+    pub fn base(self, supported: &[i64]) -> i64 {
+        match self.minutes() {
+            None => supported.iter().copied().max().unwrap_or(1),
+            Some(m) => supported.iter().copied().filter(|s| *s != 0 && m % s == 0).max().unwrap_or(1),
+        }
+    }
+
     /// Long name for the picker ("6 hours", "3 months (quarterly)"), as Interval.longName.
     pub fn long_name(self) -> String {
         let pl = |n: i64| if n == 1 { "" } else { "s" };
@@ -93,4 +102,17 @@ impl Interval {
         ("Weeks", &[Interval::W1, Interval::W2]),
         ("Months", &[Interval::Mo1, Interval::Mo3, Interval::Mo6, Interval::Mo12]),
     ];
+}
+
+/// The first instant of a local day, as Foundation's `Calendar.startOfDay` gives it: midnight, or where a clock change
+/// skips midnight (Havana, Tehran, São Paulo in some years) the first time that exists that day.
+pub fn day_start(d: chrono::NaiveDate, tz: chrono_tz::Tz) -> i64 {
+    use chrono::TimeZone;
+    let midnight = d.and_hms_opt(0, 0, 0).unwrap_or_default();
+    for m in 0..=24 * 60 {
+        if let Some(x) = tz.from_local_datetime(&(midnight + chrono::Duration::minutes(m))).earliest() {
+            return x.timestamp();
+        }
+    }
+    chrono::Utc.from_utc_datetime(&midnight).timestamp()
 }

@@ -17,27 +17,16 @@ indirect enum Expr {
         }
     }
 
+    /// The value with each ticker's from `value` (nil when one has none, or on a division by zero): expr.rs.
     func eval(_ value: (String) -> Double?) -> Double? {
-        switch self {
-        case .num(let n): return n
-        case .sym(let s): return value(s)
-        case .unary(_, let e): return e.eval(value).map { -$0 }
-        case .bin(let op, let a, let b):
-            guard let x = a.eval(value), let y = b.eval(value) else { return nil }
-            switch op {
-            case "+": return x + y
-            case "-": return x - y
-            case "*": return x * y
-            default: return y == 0 ? nil : x / y
-            }
-        }
+        var vals: [String: Double?] = [:]
+        for s in Set(symbols) { vals[s] = value(s) }
+        return RustCore.eval(self, vals) ?? nil
     }
 
     /// Parses an expression; returns nil for a plain single ticker (so normal symbols take the fast path).
     static func parse(_ text: String) -> Expr? {
-        #if RUST_CORE
         if RustCore.enabled, let r = RustCore.parse(text) { return r }
-        #endif
         var p = Parser(Array(text.uppercased()))
         guard let e = p.expr(), p.atEnd else { return nil }
         if case .sym = e { return nil }
@@ -122,9 +111,7 @@ struct ExpressionProvider {
 
     /// The formula's bars at each time every leaf has (`series`: each leaf's bars by bucketed time).
     static func combine(_ e: Expr, series: [String: [Date: Bar]], times: Set<Date>) -> [Bar] {
-        #if RUST_CORE
         if RustCore.enabled, let r = RustCore.combine(e, series: series, times: times) { return r }
-        #endif
         return times.sorted().compactMap { t in
             func val(_ kp: KeyPath<Bar, Double>) -> Double? { e.eval { series[$0]?[t]?[keyPath: kp] } }
             guard let o = val(\.open), let h = val(\.high), let l = val(\.low), let c = val(\.close) else { return nil }
@@ -140,8 +127,6 @@ struct ExpressionProvider {
     /// Daily and longer bars from different markets carry different clock times; match them by date.
     /// (In the device's time zone.)
     static func bucket(_ t: Date, _ iv: Interval, timeZone: TimeZone = .current) -> Date {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = timeZone
-        return iv.isIntraday ? t : cal.startOfDay(for: t.addingTimeInterval(6 * 3600))
+        iv.isIntraday ? t : RustCore.bucket(t, iv, timeZone: timeZone) ?? t
     }
 }

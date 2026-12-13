@@ -2,15 +2,17 @@
 import PackageDescription
 import Foundation
 
-// The platform-neutral logic runs on the Rust core (core/), linked from build/rust/ChartizerFFI.xcframework (made by
-// scripts/build-rust-core.sh, which ./build.sh runs first), behind the RUST_CORE condition. CHARTIZER_RUST_CORE=0 at
-// build time builds the Swift-only app. Without the xcframework (a fresh clone before any ./build.sh) the package
-// builds Swift-only too and says so with a compiler warning (RUST_CORE_MISSING, RustCore.swift).
-let env = ProcessInfo.processInfo.environment
+// The platform-neutral logic runs on the Rust core (core/), linked from build/rust/ChartizerFFI.xcframework, which
+// scripts/build-rust-core.sh makes (./build.sh runs it first). It is required: most of that logic has no Swift copy.
 let root = Context.packageDirectory
-let rustWanted = env["CHARTIZER_RUST_CORE"] != "0"
-let rustCore = rustWanted && FileManager.default.fileExists(atPath: root + "/build/rust/ChartizerFFI.xcframework/Info.plist")
-let rustMissing = rustWanted && !rustCore
+guard FileManager.default.fileExists(atPath: root + "/build/rust/ChartizerFFI.xcframework/Info.plist") else {
+    fatalError("""
+
+        build/rust/ChartizerFFI.xcframework is missing: the app needs the Rust core (core/).
+        Build it with scripts/build-rust-core.sh macos (needs rustup and the Apple targets it names), or run ./build.sh.
+
+        """)
+}
 
 let package = Package(
     name: "Chartizer",
@@ -22,24 +24,25 @@ let package = Package(
         // Sources/ChartizerCore together with Sources/ChartizerMobile the same way.
         .executableTarget(
             name: "Chartizer",
-            dependencies: rustCore ? ["ChartizerFFI"] : [],
+            dependencies: ["ChartizerFFI"],
             path: "Sources",
             exclude: ["ChartizerMCP", "ChartizerMobile"],
             sources: ["Chartizer", "ChartizerCore"],
-            swiftSettings: [.unsafeFlags(["-Osize"])] + (rustCore ? [.define("RUST_CORE")] : []) + (rustMissing ? [.define("RUST_CORE_MISSING")] : []),
-            linkerSettings: rustCore ? [.linkedLibrary("iconv"), .linkedFramework("CoreFoundation")] : []
+            swiftSettings: [.unsafeFlags(["-Osize"])],
+            linkerSettings: [.linkedLibrary("iconv"), .linkedFramework("CoreFoundation")]
         ),
         // Unit tests: `swift test` (they touch the test bundle's defaults only through MagnetState, which they restore).
         .testTarget(
             name: "ChartizerTests",
             dependencies: ["Chartizer"],
             path: "Tests/ChartizerTests",
-            swiftSettings: rustCore ? [.define("RUST_CORE")] : []
+            exclude: ["fixtures"]
         ),
         // MCP bridge for AI agents (see README, "AI control").
         .executableTarget(
             name: "chartizer-mcp",
             path: "Sources/ChartizerMCP"
-        )
-    ] + (rustCore ? [.binaryTarget(name: "ChartizerFFI", path: "build/rust/ChartizerFFI.xcframework")] : [])
+        ),
+        .binaryTarget(name: "ChartizerFFI", path: "build/rust/ChartizerFFI.xcframework"),
+    ]
 )

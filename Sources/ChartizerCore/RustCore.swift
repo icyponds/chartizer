@@ -1,23 +1,23 @@
-#if RUST_CORE_MISSING
-#warning("Built without the Rust core: build/rust/ChartizerFFI.xcframework is missing. Run scripts/build-rust-core.sh (or ./build.sh), or set CHARTIZER_RUST_CORE=0 for the Swift-only app.")
-#endif
-#if RUST_CORE
 import Foundation
 import ChartizerFFI
 
-/// The Rust core (core/: chartizer-core, chartizer-data, through chartizer-ffi's C ABI) standing in for the Swift
-/// copies of the platform-neutral logic. On by default (see Package.swift, build.sh, build-ios.sh, ios/project.yml;
-/// `CHARTIZER_RUST_CORE=0` at build time leaves it out). The Swift functions that can run here check `RustCore.enabled`
-/// first and keep their own code as the fallback, used whenever the Rust side can't answer (an unknown time zone, a
-/// malformed request, a panic).
+/// The Rust core (core/: chartizer-core, chartizer-data, through chartizer-ffi's C ABI): the app's platform-neutral
+/// logic. Required (Package.swift, build.sh, build-ios.sh and ios/project.yml all link it). Most of that logic has no
+/// Swift copy any more: bars (clean, resample, aggregate, Heikin-Ashi), indicators, moving averages, VWAP, symbol rules
+/// and instruments, time zones, futures names, option math and strategies, formulas' values, magnet; the Swift
+/// functions are thin wrappers over the calls here (RustCorePure.swift has the small ones). A few paths still keep
+/// their Swift code as a fallback, used when `RustCore.enabled` is off or the Rust side can't answer: formula parsing
+/// and combining (Expr.parse, ExpressionProvider.combine), volume profiles (VolumeProfile.build / fixed), portfolios
+/// (PortfolioEngine), financials keys and quarter labels, the futures curve's shape, the Yahoo chart parse.
 ///
-/// The hot paths (bars, indicators, moving averages, symbols, option math, the Yahoo parse) are direct C calls
-/// (core/chartizer-ffi/src/swift_fast.rs): a `[Bar]` crosses as its own storage (six doubles a bar), results come back
-/// in one buffer, and a chart's studies are computed in one call. The rest goes as JSON (`cz_swift_call`,
-/// `{"fn":"swift.<name>"}`, swift_call.rs) where numbers never go through decimal text: scalars cross as their bit
-/// pattern (16 hex digits), arrays as base64 of their bytes.
+/// The hot paths (bars, indicators, moving averages, symbols, option math, the Yahoo parse, per-bar sessions and
+/// buckets, magnet) are direct C calls (core/chartizer-ffi/src/swift_fast.rs): a `[Bar]` crosses as its own storage
+/// (six doubles a bar), results come back in one buffer, and a chart's studies are computed in one call. The rest goes
+/// as JSON (`cz_swift_call`, `{"fn":"swift.<name>"}`, swift_call.rs and swift_pure.rs) where numbers never go through
+/// decimal text: scalars cross as their bit pattern (16 hex digits), arrays as base64 of their bytes.
 enum RustCore {
-    /// On unless `CHARTIZER_RUST_CORE_OFF=1` (the runtime escape hatch); the Swift-against-Rust tests switch it.
+    /// On unless `CHARTIZER_RUST_CORE_OFF=1`: switches the paths that still have a Swift fallback (see above) to it;
+    /// everything else runs on the Rust core regardless. The Swift-against-Rust tests switch it.
     nonisolated(unsafe) static var enabled = ProcessInfo.processInfo.environment["CHARTIZER_RUST_CORE_OFF"] != "1"
 
     /// Yahoo's chart responses read by chartizer-data too, unless `CHARTIZER_RUST_DATA=0`. Foundation's JSON reader
@@ -32,8 +32,8 @@ enum RustCore {
 
     /// A `[Bar]`'s storage is what the direct calls read and write: six doubles a bar, the time being `Date`'s seconds
     /// since 2001 (`refOffset` turns them into seconds since 1970 on the Rust side, the same addition
-    /// `timeIntervalSince1970` makes). Checked once; if Swift ever lays them out otherwise, the direct calls answer nil
-    /// and the Swift code runs.
+    /// `timeIntervalSince1970` makes). Checked once; if Swift ever laid them out otherwise, the direct calls would answer
+    /// nil (and RustCoreTests fail).
     static let rawBars: Bool = {
         let d = Date(timeIntervalSinceReferenceDate: 12.5)
         return MemoryLayout<Bar>.size == 48 && MemoryLayout<Bar>.stride == 48 && MemoryLayout<Date>.size == 8
@@ -178,8 +178,9 @@ enum RustCore {
     }
 
     /// The study as swift_call.rs `study_from` reads it.
-    static func spec(_ s: Study) -> String {
+    static func spec(_ s: Study, visibleStart: Int? = nil) -> String {
         var o = "{\"kind\":\(quoted(s.kind.rawValue)),\"params\":\"\(enc(s.params))\",\"color\":\(quoted(s.colorHex))"
+        if let v = visibleStart { o += ",\"visibleStart\":\(max(0, v))" }
         if let x = s.style?.source { o += ",\"source\":\(quoted(x.rawValue))" }
         if let x = s.style?.maType { o += ",\"maType\":\(quoted(x.rawValue))" }
         if let v = s.vw {
@@ -189,9 +190,9 @@ enum RustCore {
     }
 
     /// Every study on the same bars in one call; nil when the Rust side can't answer them all.
-    static func studies(_ ss: [Study], _ b: [Bar], intraday: Bool, utc: Bool) -> [StudyOutput]? {
+    static func studies(_ ss: [Study], _ b: [Bar], intraday: Bool, utc: Bool, visibleStart: Int? = nil) -> [StudyOutput]? {
         guard rawBars else { return nil }
-        let specs = "[" + ss.map(spec).joined(separator: ",") + "]"
+        let specs = "[" + ss.map { spec($0, visibleStart: visibleStart) }.joined(separator: ",") + "]"
         guard let h = specs.withCString({ sp in withBars(b) { cz_studies(sp, $0, b.count, refOffset, intraday ? 1 : 0, utc ? 1 : 0) } }) else { return nil }
         defer { cz_studies_free(h) }
         guard let m = cz_studies_meta(h),
@@ -323,6 +324,11 @@ enum RustCore {
         return rc == 1 ? o.0 : nil
     }
 
+    static func intrinsic(_ right: OptionRight, s: Double, k: Double) -> Double? {
+        let (rc, o) = math(6, right, (s, k, 0, 0, 0, 0))
+        return rc == 1 ? o.0 : nil
+    }
+
     static func analyze(_ st: OptionStrategy, spot: Double, date: Date, ivShift: Double, range: ClosedRange<Double>?, points: Int) -> StrategyAnalysis? {
         let legs: [[String: Any]] = st.legs.map {
             ["kind": $0.kind.rawValue, "q": $0.quantity, "k": hex($0.strike), "e": hex($0.expiry.timeIntervalSince1970), "p": hex($0.price), "iv": hex($0.iv)]
@@ -417,10 +423,10 @@ enum RustCore {
 
     private static let symbolOps: [String: Int32] = [
         "yahoo": 0, "display": 1, "fred": 2, "cnbc": 3, "dvol": 4, "cryptoProduct": 5, "isPerp": 6, "unsupported": 7,
-        "hasFinancials": 8, "hasExtended": 9, "multiplier": 10, "cap": 11, "yahooContract": 12,
+        "hasFinancials": 8, "hasExtended": 9, "multiplier": 10, "cap": 11, "yahooContract": 12, "cryptoParts": 13,
     ]
     /// The ops that read only the symbol, whose answers are kept (the charts ask for the same few on every redraw).
-    private static let pureOps: Set<Int32> = [1, 2, 3, 4, 5, 6, 7, 11]
+    private static let pureOps: Set<Int32> = [1, 2, 3, 4, 5, 6, 7, 11, 13]
     private struct SymbolKey: Hashable { let op: Int32; let raw: String }
     private static let memoLock = NSLock()
     nonisolated(unsafe) private static var memo: [SymbolKey: Any] = [:]
@@ -498,4 +504,3 @@ enum RustCore {
         }
     }
 }
-#endif

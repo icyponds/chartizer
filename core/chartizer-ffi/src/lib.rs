@@ -18,6 +18,7 @@ mod crypto_call;
 mod grid_call;
 mod swift_call;
 mod swift_fast;
+mod swift_pure;
 mod sync_call;
 
 fn s(p: *const c_char) -> String {

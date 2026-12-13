@@ -44,7 +44,8 @@ char *cz_control(CzChart *h, const char *json);
 char *cz_call(const char *json);
 
 /* OptionMath without text in between: op 0 price, 1 greeks (out[0..5]: delta, gamma, theta, vega, rho),
- * 2 implied volatility (x = price; returns 0 when there is none), 3 ncdf(s), 4 npdf(s), 5 years(expiry s, from k).
+ * 2 implied volatility (x = price; returns 0 when there is none), 3 ncdf(s), 4 npdf(s), 5 years(expiry s, from k),
+ * 6 intrinsic value (spot s, strike k).
  * x is the volatility for ops 0 and 1. out must hold 5 doubles. Returns 1, or -1 for an unknown op. */
 int32_t cz_option_math(int32_t op, int32_t call, double s, double k, double t, double r, double q, double x, double *out);
 
@@ -61,7 +62,7 @@ int32_t cz_aggregate(const double *bars, size_t n, double off, size_t size, CzF6
 int32_t cz_from_samples(const double *t, const double *v, size_t n, double off, CzF64s *out);
 int32_t cz_ma(const char *kind, const double *x, size_t n, size_t len, const double *volume, size_t nvol, double *out);
 /* A chart's studies on one bar set in one call: specs is a JSON array of {"kind","params","color","source"?,"maType"?,
- * "vw"?}. NULL when a spec can't be read. The handle owns the meta JSON, the values and the per-bar color indices. */
+ * "vw"?,"visibleStart"?} (visibleStart: a VWAP anchored to the first bar in view). NULL when a spec can't be read. The handle owns the meta JSON, the values and the per-bar color indices. */
 typedef struct CzStudies CzStudies;
 CzStudies *cz_studies(const char *specs, const double *bars, size_t n, double off, int32_t intraday, int32_t utc);
 const char *cz_studies_meta(const CzStudies *h);
@@ -69,9 +70,19 @@ const double *cz_studies_values(const CzStudies *h, size_t study, size_t line, s
 const uint8_t *cz_studies_colors(const CzStudies *h, size_t study, size_t line, size_t *len);
 void cz_studies_free(CzStudies *h);
 /* SymbolMap: op 0 yahoo, 1 display, 2 fred, 3 cnbc, 4 dvol, 5 cryptoProduct, 6 isPerp, 7 unsupported, 8 hasFinancials,
- * 9 hasExtended, 10 multiplier, 11 cap, 12 yahooContract. Returns 0 none, 1 a string in *str (cz_free), 2 a flag in
+ * 9 hasExtended, 10 multiplier, 11 cap, 12 yahooContract, 13 cryptoParts (exchange, base, quote joined by U+001F). Returns 0 none, 1 a string in *str (cz_free), 2 a flag in
  * *num, 3 a number in *num, -1 failed. */
 int32_t cz_symbol(int32_t op, const char *raw, double now, const char *tz, char **str, double *num);
+/* Per bar and per frame. */
+int32_t cz_us_session(double t); /* 0 regular, 1 pre, 2 post, 3 overnight */
+int32_t cz_period_start(double t, const char *interval, int32_t utc, double *out);
+int32_t cz_bucket(double t, const char *interval, const char *tz, double *out);
+char *cz_elapsed(double seconds, int32_t intraday); /* cz_free */
+int64_t cz_magnet_index(double f_index, int64_t count);
+int32_t cz_magnet_snap(const double *prices, const double *ys, double pointer_y, double *out); /* high, low, open, close */
+int32_t cz_click_location(const double *xy, int32_t has_hover, double *out); /* xy: click (+ hover); out: 2 */
+int32_t cz_source_values(const char *source, const double *bars, size_t n, double off, double *out);
+int32_t cz_ma_values(const char *kind, const char *source, int64_t len, int64_t offset, const double *bars, size_t n, double off, double *out);
 /* A Yahoo chart response: 1 bars in *out and the currency (or NULL) in *msg, 0 Yahoo's error in *msg, -1 failed. */
 int32_t cz_yahoo_bars(const uint8_t *body, size_t len, const char *symbol, int32_t fx_fix, double off, CzF64s *out, char **msg);
 /* cz_call's "swift.*" functions alone (the apps link only these, not the rest of cz_call). */

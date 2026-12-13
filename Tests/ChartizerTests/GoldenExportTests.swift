@@ -5,19 +5,16 @@ import XCTest
 /// code returns for them. Runs only when asked: `GOLDEN_OUT=core/golden swift test --filter GoldenExportTests`.
 /// Numbers are written as their exact bit pattern (16 hex digits), so nothing is lost to decimal formatting.
 final class GoldenExportTests: XCTestCase {
-    // The goldens are the Swift code's answers (the reference the Rust core is checked against), so they are written with
-    // the Rust core off; GOLDEN_VIA_RUST=1 writes the Rust core's instead (to compare the two exports).
+    // The goldens were the Swift code's answers (the reference the Rust core is checked against). The parts with a Swift
+    // copy left are still written with the Rust core off (GOLDEN_VIA_RUST=1 writes the Rust core's instead); the rest
+    // (indicators, bars, symbols, option math…) only exist in the Rust core now, and must export unchanged.
     override func setUp() {
         super.setUp()
-        #if RUST_CORE
         RustCore.enabled = ProcessInfo.processInfo.environment["GOLDEN_VIA_RUST"] == "1"
-        #endif
     }
 
     override func tearDown() {
-        #if RUST_CORE
         RustCore.enabled = ProcessInfo.processInfo.environment["CHARTIZER_RUST_CORE_OFF"] != "1"
-        #endif
         super.tearDown()
     }
 
@@ -59,12 +56,12 @@ final class GoldenExportTests: XCTestCase {
         for i in [120, 121, 260] { x[i] = .nan }          // gaps: the averages restart after them
         var cases: [[String: Any]] = []
         for n in [1, 2, 5, 14, 20, 50] {
-            cases.append(["n": n, "sma": Self.j(TA.sma(x, n)), "ema": Self.j(TA.ema(x, n)), "rma": Self.j(TA.rma(x, n)),
-                          "wma": Self.j(TA.wma(x, n)), "stdev": Self.j(TA.stdev(x, n)), "highest": Self.j(TA.highest(x, n)),
-                          "lowest": Self.j(TA.lowest(x, n)), "rsi": Self.j(TA.rsi(x, n)), "change": Self.j(TA.change(x, n)),
-                          "atr": Self.j(TA.atr(b, n))])
+            cases.append(["n": n, "sma": Self.j(RustCore.ta("sma", x: x, n: n)!), "ema": Self.j(RustCore.ta("ema", x: x, n: n)!), "rma": Self.j(RustCore.ta("rma", x: x, n: n)!),
+                          "wma": Self.j(RustCore.ta("wma", x: x, n: n)!), "stdev": Self.j(RustCore.ta("stdev", x: x, n: n)!), "highest": Self.j(RustCore.ta("highest", x: x, n: n)!),
+                          "lowest": Self.j(RustCore.ta("lowest", x: x, n: n)!), "rsi": Self.j(RustCore.ta("rsi", x: x, n: n)!), "change": Self.j(RustCore.ta("change", x: x, n: n)!),
+                          "atr": Self.j(RustCore.ta("atr", bars: b, n: n)!)])
         }
-        try write("ta.json", ["bars": Self.j(b), "x": Self.j(x), "true_range": Self.j(TA.trueRange(b)), "cases": cases])
+        try write("ta.json", ["bars": Self.j(b), "x": Self.j(x), "true_range": Self.j(RustCore.ta("trueRange", bars: b)!), "cases": cases])
     }
 
     static func styleName(_ s: StudyLine.Style) -> String {

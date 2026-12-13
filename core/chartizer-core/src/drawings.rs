@@ -191,7 +191,34 @@ pub fn index_of(bars: &[Bar], t: f64) -> f64 {
 
 /// The price a magnet picks on a bar for a pointer height: the high, low, open or close drawn closest to it.
 pub fn snap_price(b: &Bar, pointer_y: f64, y: impl Fn(f64) -> f64) -> f64 {
-    [b.high, b.low, b.open, b.close].into_iter().min_by(|p, q| (y(*p) - pointer_y).abs().total_cmp(&(y(*q) - pointer_y).abs())).unwrap()
+    // Swift's `min(by:)`: a later price wins only when strictly closer (so NaN distances never win).
+    let mut best = b.high;
+    for p in [b.low, b.open, b.close] {
+        if (y(p) - pointer_y).abs() < (y(best) - pointer_y).abs() {
+            best = p;
+        }
+    }
+    best
+}
+
+/// The bar whose slot contains a fractional index (bars are centred on their index, so this rounds to the nearest one),
+/// within `0..count` (Magnet.barIndex).
+pub fn magnet_bar_index(f_index: f64, count: i64) -> i64 {
+    if count <= 0 || !f_index.is_finite() {
+        return 0;
+    }
+    // Swift rounds half away from zero; a value past Int's range would trap there, clamped here.
+    let r = f_index.round().clamp(i64::MIN as f64, i64::MAX as f64) as i64;
+    r.min(count - 1).max(0)
+}
+
+/// Where a click lands: the pointer position the preview was drawn for, when the click is within 6 points of it
+/// (Magnet.clickLocation).
+pub fn click_location(click: (f64, f64), hover: Option<(f64, f64)>) -> (f64, f64) {
+    match hover {
+        Some(h) if (h.0 - click.0).hypot(h.1 - click.1) <= 6.0 => h,
+        _ => click,
+    }
 }
 
 /// "12d", or "3h 20m" on intraday charts (Elapsed.format).

@@ -34,11 +34,11 @@ enum BrokerID: String, CaseIterable, Codable, Sendable, Identifiable {
 
     var translator: any SymbolTranslator {
         switch self {
-        case .etrade: ETradeTranslator()
-        case .tastytrade: TastytradeTranslator()
-        case .schwab: SchwabTranslator()
-        case .tradier: TradierTranslator()
-        case .alpaca: AlpacaTranslator()
+        case .etrade: RuleTranslator.etrade
+        case .tastytrade: RuleTranslator.tastytrade
+        case .schwab: RuleTranslator.schwab
+        case .tradier: RuleTranslator.tradier
+        case .alpaca: RuleTranslator.alpaca
         case .ibkr: IBKRTranslator()
         }
     }

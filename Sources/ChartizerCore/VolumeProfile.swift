@@ -75,15 +75,11 @@ struct VPProfile: Hashable {
 
 enum VolumeProfile {
     /// "D", "W", "M", "Q", "H", "Y", or the timeframe ("4h"): pDH is the previous day's high.
-    static func levelName(_ iv: Interval) -> String {
-        switch iv { case .d1: "D"; case .w1: "W"; case .mo1: "M"; case .mo3: "Q"; case .mo6: "H"; case .mo12: "Y"; default: iv.rawValue }
-    }
+    static func levelName(_ iv: Interval) -> String { RustCore.intervalTable[iv]?.levelName ?? iv.rawValue }
 
     /// One profile from the bars between `from` and `to` (nil: every bar).
     static func build(_ bars: ArraySlice<Bar>, rows n: Int, valueArea: Double, from: Date? = nil, to: Date? = nil) -> VPProfile? {
-        #if RUST_CORE
         if RustCore.enabled, let r = RustCore.profile(bars, rows: n, valueArea: valueArea, from: from, to: to) { return r }
-        #endif
         let bs = bars.filter { b in (from.map { b.time >= $0 } ?? true) && (to.map { b.time < $0 } ?? true) && b.volume > 0 }
         guard let lo = bs.map(\.low).min(), let hi = bs.map(\.high).max(), hi > lo, n > 0 else { return nil }
         let step = (hi - lo) / Double(n)
@@ -112,69 +108,29 @@ enum VolumeProfile {
     }
 
     /// The period a profile covers by default on a chart of `iv`: the next timeframe up.
-    static func defaultPeriod(for iv: Interval) -> Interval {
-        if iv.isIntraday { return .d1 }
-        if iv.days != nil { return .w1 }
-        if iv.weeks != nil { return .mo1 }
-        if iv == .mo1 { return .mo3 }
-        return .mo12
-    }
+    static func defaultPeriod(for iv: Interval) -> Interval { RustCore.intervalTable[iv]?.defaultPeriod ?? .d1 }
 
     /// Timeframes a fixed profile can use.
-    static let periods: [Interval] = [.m15, .m30, .h1, .h4, .d1, .w1, .mo1, .mo3, .mo6, .mo12]
+    static let periods: [Interval] = RustCore.profilePeriods
 
     /// Start of the period holding `t`. Days start at midnight New York time (00:00 UTC for 24-hour markets),
     /// weeks on Monday, quarters in Jan / Apr / Jul / Oct.
-    static func periodStart(_ t: Date, _ p: Interval, utc: Bool) -> Date {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = utc ? TimeZone(identifier: "UTC")! : TimeZone(identifier: "America/New_York")!
-        cal.firstWeekday = 2
-        if let m = p.minutes {
-            let day = cal.startOfDay(for: t)
-            let mins = Int(t.timeIntervalSince(day) / 60)
-            return day.addingTimeInterval(Double(mins / m * m) * 60)
-        }
-        if p.days != nil { return cal.startOfDay(for: t) }
-        if let w = p.weeks {
-            let s = cal.dateInterval(of: .weekOfYear, for: t)?.start ?? cal.startOfDay(for: t)
-            if w == 1 { return s }
-            let wk = Int(s.timeIntervalSince1970 / (7 * 86400))
-            return wk % w == 0 ? s : s.addingTimeInterval(-7 * 86400)
-        }
-        let m = p.months ?? 1
-        let c = cal.dateComponents([.year, .month], from: t)
-        let month = ((c.month ?? 1) - 1) / m * m + 1
-        return cal.date(from: DateComponents(year: c.year, month: month, day: 1)) ?? t
-    }
+    static func periodStart(_ t: Date, _ p: Interval, utc: Bool) -> Date { RustCore.periodStart(t, p, utc: utc) ?? t }
 
     /// Approximate length of a timeframe, in minutes of trading (for picking a source resolution).
-    static func span(_ p: Interval) -> Double {
-        if let m = p.minutes { return Double(m) }
-        if let d = p.days { return Double(d) * 390 }
-        if let w = p.weeks { return Double(w) * 5 * 390 }
-        return Double(p.months ?? 1) * 21 * 390
-    }
+    static func span(_ p: Interval) -> Double { RustCore.intervalTable[p]?.span ?? 1 }
 
     /// The resolution to load for profiles of `period` on a chart of `chart` (nil: the chart's bars are fine enough).
     /// Aims for about 25 bars per profile, finer than the chart.
-    static func source(period: Interval, chart: Interval) -> Interval? {
-        // A period shorter than the chart's timeframe gives one profile per chart bar.
-        let want = max(span(period), span(chart)) / 25
-        let ladder: [Interval] = [.m1, .m5, .m15, .h1, .d1]
-        guard let pick = ladder.last(where: { span($0) <= max(want, 1) }) ?? ladder.first,
-              span(pick) < span(chart) else { return nil }
-        return pick
-    }
+    static func source(period: Interval, chart: Interval) -> Interval? { RustCore.profileSource(period: period, chart: chart) ?? nil }
 
     /// One profile per period across the chart's bars. `fine`: finer bars, used for every period they fully cover.
     /// A period shorter than the chart's timeframe gives one profile per chart bar.
     static func fixed(chart: [Bar], fine: [Bar]?, chartInterval: Interval, period: Interval, rows: Int, valueArea: Double,
                       utc: Bool) -> [VPProfile] {
         guard !chart.isEmpty else { return [] }
-        #if RUST_CORE
         if RustCore.enabled, let r = RustCore.profiles(chart: chart, fine: fine, chartInterval: chartInterval, period: period, rows: rows,
                                                        valueArea: valueArea, utc: utc) { return r }
-        #endif
         let p = span(period) < span(chartInterval) ? chartInterval : period
         let fineStart = fine?.first?.time ?? .distantFuture
         var out: [VPProfile] = []
