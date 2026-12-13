@@ -7,6 +7,7 @@ pub mod calendar;
 pub mod chart;
 pub mod drawings;
 pub mod expr;
+pub mod fin_view;
 pub mod financials;
 pub mod format;
 pub mod futures;

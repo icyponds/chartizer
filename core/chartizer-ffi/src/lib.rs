@@ -274,6 +274,44 @@ pub extern "C" fn cz_call(json: *const c_char) -> *mut c_char {
             }
             Err(e) => json!({"error": e.to_string()}),
         },
+        // The Financials window's content: {"fn":"finView","symbol","tab":"overview"|"eps"|"revenue","annual","basis",
+        // "shift","window","w","dark","hover","phone","demo"}.
+        "finView" => {
+            use chartizer_core::fin_view;
+            let fin = if v["demo"].as_bool() == Some(true) {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+                Ok(fin_view::demo(now))
+            } else {
+                chartizer_data::financials(v["symbol"].as_str().unwrap_or("").trim(), &sec_contact())
+            };
+            match fin {
+                Ok(f) => {
+                    let w = v["w"].as_f64().unwrap_or(600.0);
+                    let dark = v["dark"].as_bool().unwrap_or(false);
+                    let phone = v["phone"].as_bool().unwrap_or(false);
+                    let hover = v["hover"].as_u64().map(|h| h as usize);
+                    let mut r = match v["tab"].as_str().unwrap_or("overview") {
+                        t @ ("eps" | "revenue") => fin_view::metric(
+                            &f,
+                            t,
+                            v["annual"].as_bool().unwrap_or(false),
+                            v["basis"].as_u64().unwrap_or(0) as usize,
+                            v["shift"].as_u64().unwrap_or(0) as usize,
+                            v["window"].as_u64().unwrap_or(if phone { 6 } else { 10 }) as usize,
+                            w,
+                            dark,
+                            hover,
+                            phone,
+                        ),
+                        _ => fin_view::overview(&f, w, dark, phone),
+                    };
+                    r["name"] = json!(f.name);
+                    r["source"] = json!(fin_view::source_note(&f));
+                    r
+                }
+                Err(e) => json!({"error": e.to_string()}),
+            }
+        }
         other => json!({"error": format!("unknown fn {other}")}),
     };
     out(r.to_string())
