@@ -35,8 +35,8 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 | Options: 35 grouped strategies (delta-picked strikes), legs, payoff, saved strategies | ✓ | not yet | Shared view |
 | Options: payoff zoom | ✓ | not yet | Pinch, drag, double-tap |
 | Options: all strikes | ✓ | not yet | "All" toggle |
-| Search: results, add to watchlist, instant local results | ✓ | not yet | Type-anywhere is Mac-only (no hardware keyboard needed on iOS) |
-| Search: exchange column, flags, spot/perp tags | ✓ | not yet | Exchange with flag and the type tag on the right of each result |
+| Search: results, add to watchlist, instant local results | ✓ | 2026-12-12 sim | Type-anywhere is Mac-only (no hardware keyboard needed on iOS) |
+| Search: exchange column, flags, spot/perp tags | ✓ | 2026-12-12 sim | Exchange with flag and the type tag on the right of each result |
 | Crypto feed picker (venue, spot, perp), Hyperliquid, perp funding and OI | ✓ | 2026-12-12 sim | ⋯ → Data source; source under the quote, funding and OI on a second line (the header no longer runs off screen) |
 | Settings: reset to defaults | ✓ | not yet | |
 | Settings: preferences (flash, names, futures names…) | ✓ | not yet | Flash, futures names, SEC email, data sources, sync, reset (AI control is Mac-only) |
