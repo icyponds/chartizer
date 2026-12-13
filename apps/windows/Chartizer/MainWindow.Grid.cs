@@ -1,0 +1,374 @@
+using System.Numerics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Text;
+using Microsoft.Graphics.Canvas.UI.Xaml;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+
+namespace Chartizer;
+
+/// <summary>Several charts in the window (Grid.swift) and saved layouts (Layouts.swift). Every chart is a core
+/// session; <c>chart</c> is the active one, which the header, the watchlist and the drawing tools act on. All of them
+/// draw into the one canvas at their frames; a press or wheel on another chart makes it active.</summary>
+public sealed partial class MainWindow
+{
+    private const double Gap = 4;
+    private readonly List<IntPtr> cells = new();
+    private int active;
+    private JsonNode gridPreset = JsonNode.Parse("""{"groups":[1],"columns":false}""")!;
+    private JsonObject gridSync = new() { ["symbol"] = false, ["interval"] = false, ["crosshair"] = true, ["time"] = false };
+    private List<Windows.Foundation.Rect> frames = new();
+    private readonly Dictionary<IntPtr, string> cellOps = new();
+    private bool syncingHeader;
+
+    private static string LayoutsPath => System.IO.Path.Combine(ConfigDir, "layouts.json");
+    private static string GridPath => System.IO.Path.Combine(ConfigDir, "grid.json");
+    private string layoutsFile = "";
+
+    private static JsonNode? Call(object o) => JsonNode.Parse(Native.Call(JsonSerializer.Serialize(o)));
+
+    private static JsonNode? CommandOn(IntPtr h, object o) => JsonNode.Parse(Native.Command(h, JsonSerializer.Serialize(o)));
+
+    private void InitGrid()
+    {
+        cells.Add(chart);
+        layoutsFile = File.Exists(LayoutsPath) ? File.ReadAllText(LayoutsPath) : "";
+    }
+
+    private List<Windows.Foundation.Rect> Frames(double w, double h)
+    {
+        var n = cells.Count;
+        var f = Call(new JsonObject { ["fn"] = "gridFrames", ["preset"] = gridPreset.DeepClone(), ["w"] = w, ["h"] = h, ["gap"] = n > 1 ? Gap : 0 })?.AsArray();
+        return f?.Select(r => new Windows.Foundation.Rect((double)r![0]!, (double)r[1]!, Math.Max(1, (double)r[2]!), Math.Max(1, (double)r[3]!))).ToList()
+            ?? new() { new(0, 0, w, h) };
+    }
+
+    /// <summary>Draws every chart at its frame; the active one is outlined when there are several.</summary>
+    private void PaintGrid(CanvasControl sender, CanvasDrawingSession ds)
+    {
+        frames = Frames(sender.ActualWidth, sender.ActualHeight);
+        for (var i = 0; i < cells.Count && i < frames.Count; i++)
+        {
+            var f = frames[i];
+            if (Monitor.TryEnter(chartLock))
+            {
+                try { cellOps[cells[i]] = Native.Render(cells[i], f.Width, f.Height); }
+                finally { Monitor.Exit(chartLock); }
+            }
+            ds.Transform = Matrix3x2.CreateTranslation((float)f.X, (float)f.Y);
+            using (ds.CreateLayer(1, new Windows.Foundation.Rect(0, 0, f.Width, f.Height)))
+            {
+                ChartPainter.Paint(ds, sender, cellOps.GetValueOrDefault(cells[i], "[]"));
+                if (i != active && cells.Count > 1)
+                {
+                    string legend;
+                    lock (chartLock) legend = Native.Legend(cells[i]);
+                    using var fmt = new CanvasTextFormat { FontFamily = "Segoe UI Variable Text", FontSize = 12 };
+                    ds.DrawText(legend, 12, 8, IsDark ? Microsoft.UI.Colors.Gainsboro : Microsoft.UI.Colors.DimGray, fmt);
+                }
+            }
+        }
+        ds.Transform = Matrix3x2.Identity;
+        if (cells.Count > 1 && active < frames.Count)
+        {
+            var f = frames[active];
+            var accent = (Windows.UI.Color)Application.Current.Resources["SystemAccentColor"];
+            ds.DrawRectangle((float)f.X + 1, (float)f.Y + 1, (float)f.Width - 2, (float)f.Height - 2, accent, 2);
+        }
+    }
+
+    private int CellAt(Windows.Foundation.Point p)
+    {
+        for (var i = 0; i < frames.Count && i < cells.Count; i++) if (frames[i].Contains(p)) return i;
+        return active;
+    }
+
+    /// <summary>A point of the canvas in the active chart's coordinates.</summary>
+    private Windows.Foundation.Point Local(Windows.Foundation.Point p)
+    {
+        if (cells.Count <= 1 || active >= frames.Count) return p;
+        return new(p.X - frames[active].X, p.Y - frames[active].Y);
+    }
+
+    /// <summary>Makes chart <paramref name="i"/> the active one and brings the header and panels in step with it.</summary>
+    private void Activate(int i)
+    {
+        if (i == active || i < 0 || i >= cells.Count) return;
+        lock (chartLock) Native.cz_chart_hover(chart, -1, -1);
+        active = i;
+        chart = cells[i];
+        SyncHeader();
+    }
+
+    private void SyncHeader()
+    {
+        syncingHeader = true;
+        var iv = Native.Interval(chart);
+        if (IntervalBox.Items.Contains(iv)) IntervalBox.SelectedItem = iv;
+        var type = (string?)CommandOn(chart, new { cmd = "layout" })?["chartStyle"]?["type"];
+        var ti = TypeBox.Items.IndexOf(type);
+        if (ti >= 0) TypeBox.SelectedIndex = ti;
+        syncingHeader = false;
+        Legend.Text = Native.Legend(chart);
+        SyncStudiesMenu();
+        RefreshCompares();
+        RefreshDrawTools();
+        PlaceLegend();
+        Canvas.Invalidate();
+    }
+
+    private void PlaceLegend()
+    {
+        var f = cells.Count > 1 && active < frames.Count ? frames[active] : new Windows.Foundation.Rect(0, 0, 0, 0);
+        LegendPanel.Margin = new Thickness(12 + f.X, 8 + f.Y, 0, 0);
+    }
+
+    /// <summary>Loads chart <paramref name="i"/>'s bars (the active one goes through Load).</summary>
+    private async void LoadCell(int i)
+    {
+        if (i == active) { Load(null, null); return; }
+        var h = cells[i];
+        await Task.Run(() => { lock (chartLock) Native.Load(h, "", "", demo || cellDemo); });
+        Canvas.Invalidate();
+    }
+
+    private bool cellDemo;
+
+    /// <summary>Changes the grid: new charts copy the active one's setup and symbol (as setPreset).</summary>
+    private void SetPreset(JsonNode preset)
+    {
+        var n = ((JsonArray)preset["groups"]!).Sum(g => (int)g!);
+        if (n < 1 || n > 32) return;
+        var model = CommandOn(chart, new { cmd = "layout", includeSymbol = true });
+        var added = new List<int>();
+        while (cells.Count < n)
+        {
+            var h = Native.cz_chart_new(IsDark ? 1 : 0);
+            Native.Command(h, new JsonObject { ["cmd"] = "applyLayout", ["layout"] = model?.DeepClone() }.ToJsonString());
+            cells.Add(h);
+            added.Add(cells.Count - 1);
+        }
+        if (active >= n) { active = n - 1; chart = cells[active]; }
+        while (cells.Count > n)
+        {
+            var h = cells[^1];
+            cells.RemoveAt(cells.Count - 1);
+            cellOps.Remove(h);
+            Native.cz_chart_free(h);
+        }
+        gridPreset = preset.DeepClone();
+        foreach (var i in added) LoadCell(i);
+        SaveGrid();
+        Canvas.Invalidate();
+        DispatcherQueue.TryEnqueue(SyncHeader);
+    }
+
+    /// <summary>Applies a symbol or timeframe change of the active chart to the others, when the grid follows it.</summary>
+    private void FollowActive()
+    {
+        if (cells.Count <= 1) return;
+        var sym = Native.Symbol(chart);
+        var iv = Native.Interval(chart);
+        for (var i = 0; i < cells.Count; i++)
+        {
+            if (i == active) continue;
+            var changed = false;
+            var l = new JsonObject();
+            if ((bool?)gridSync["symbol"] == true && Native.Symbol(cells[i]) != sym) { l["symbol"] = sym; changed = true; }
+            if ((bool?)gridSync["interval"] == true && Native.Interval(cells[i]) != iv) { l["interval"] = iv; changed = true; }
+            if (!changed) continue;
+            lock (chartLock) Native.Command(cells[i], new JsonObject { ["cmd"] = "applyLayout", ["layout"] = l }.ToJsonString());
+            LoadCell(i);
+        }
+    }
+
+    private JsonObject Snapshot()
+    {
+        var groups = ((JsonArray)gridPreset["groups"]!).Select(g => (int)g!).ToList();
+        return new JsonObject
+        {
+            ["preset"] = gridPreset.DeepClone(),
+            ["cells"] = new JsonArray(cells.Select(h => CommandOn(h, new { cmd = "layout", includeSymbol = true })).ToArray()),
+            ["active"] = active,
+            ["outer"] = new JsonArray(groups.Select(_ => JsonValue.Create(1.0 / groups.Count)).ToArray<JsonNode?>()),
+            ["inner"] = new JsonArray(groups.Select(k => (JsonNode?)new JsonArray(Enumerable.Range(0, k).Select(_ => (JsonNode?)JsonValue.Create(1.0 / k)).ToArray())).ToArray()),
+            ["sync"] = gridSync.DeepClone(),
+        };
+    }
+
+    private void SaveGrid()
+    {
+        Directory.CreateDirectory(ConfigDir);
+        File.WriteAllText(GridPath, Snapshot().ToJsonString());
+    }
+
+    /// <summary>Restores a GridSnapshot: its charts, with their symbols unless <paramref name="keepSymbols"/>.</summary>
+    private void ApplySnapshot(JsonNode g, bool keepSymbols)
+    {
+        if (g["preset"] is not JsonObject preset) return;
+        SetPreset(preset);
+        var ls = g["cells"]?.AsArray() ?? new JsonArray();
+        for (var i = 0; i < cells.Count && i < ls.Count; i++)
+        {
+            var l = ls[i]!.DeepClone().AsObject();
+            if (keepSymbols) l.Remove("symbol");
+            lock (chartLock) Native.Command(cells[i], new JsonObject { ["cmd"] = "applyLayout", ["layout"] = l }.ToJsonString());
+        }
+        if (g["sync"] is JsonObject s) gridSync = (JsonObject)s.DeepClone();
+        var a = Math.Clamp((int?)g["active"] ?? 0, 0, cells.Count - 1);
+        active = a;
+        chart = cells[a];
+        for (var i = 0; i < cells.Count; i++) LoadCell(i);
+        SaveGrid();
+        SyncHeader();
+    }
+
+    /// <summary>The grid saved last time, or CHARTIZER_GRID=RxC (a debug hook: each chart a different watchlist symbol).</summary>
+    private void RestoreGrid()
+    {
+        if (Environment.GetEnvironmentVariable("CHARTIZER_GRID") is { Length: > 0 } g && Call(new { fn = "gridParse", text = g }) is JsonObject p)
+        {
+            cellDemo = demo;
+            SetPreset(p);
+            var syms = rows.Where(r => !r.IsSection).Select(r => r.Symbol).ToList();
+            for (var i = 1; i < cells.Count && i < syms.Count; i++)
+            {
+                lock (chartLock) Native.Command(cells[i], new JsonObject { ["cmd"] = "applyLayout", ["layout"] = new JsonObject { ["symbol"] = syms[i] } }.ToJsonString());
+                LoadCell(i);
+            }
+            return;
+        }
+        if (File.Exists(GridPath) && JsonNode.Parse(File.ReadAllText(GridPath)) is { } saved && (saved["cells"]?.AsArray().Count ?? 0) > 1)
+            ApplySnapshot(saved, false);
+    }
+
+    // MARK: Menus
+
+    private void GridButton_Click(object sender, RoutedEventArgs e) => GridFlyout().ShowAt(GridButton);
+
+    private Flyout GridFlyout()
+    {
+        var panel = new StackPanel { Spacing = 6 };
+        var fly = new Flyout { Content = panel, Placement = FlyoutPlacementMode.Bottom };
+        foreach (var group in Call(new { fn = "gridPresets" })?.AsArray() ?? new JsonArray())
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            row.Children.Add(new TextBlock { Text = ((int)group!["count"]!).ToString(), Width = 22, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.6 });
+            foreach (var p in group["presets"]!.AsArray())
+            {
+                var preset = p!["preset"]!;
+                var b = new Button { Content = PresetIcon(preset), Padding = new Thickness(6, 4, 6, 4), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0) };
+                ToolTipService.SetToolTip(b, (string?)p["name"]);
+                b.Click += (_, _) => { fly.Hide(); SetPreset(preset); };
+                row.Children.Add(b);
+            }
+            panel.Children.Add(row);
+        }
+        panel.Children.Add(new MenuFlyoutSeparator());
+        panel.Children.Add(new TextBlock { Text = "All charts follow", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
+        foreach (var (key, label) in new[] { ("symbol", "Symbol"), ("interval", "Timeframe") })
+        {
+            var c = new CheckBox { Content = label, IsChecked = (bool?)gridSync[key] == true };
+            c.Click += (_, _) => { gridSync[key] = c.IsChecked == true; FollowActive(); SaveGrid(); };
+            panel.Children.Add(c);
+        }
+        return fly;
+    }
+
+    private static Canvas PresetIcon(JsonNode preset)
+    {
+        var c = new Canvas { Width = 28, Height = 20 };
+        var f = Call(new JsonObject { ["fn"] = "gridFrames", ["preset"] = preset.DeepClone(), ["w"] = 27, ["h"] = 19, ["gap"] = 2 })?.AsArray() ?? new JsonArray();
+        foreach (var r in f)
+        {
+            var rect = new Rectangle { Width = (double)r![2]! - 1, Height = (double)r[3]! - 1, Stroke = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"], StrokeThickness = 1.2 };
+            Microsoft.UI.Xaml.Controls.Canvas.SetLeft(rect, (double)r[0]! + 0.5);
+            Microsoft.UI.Xaml.Controls.Canvas.SetTop(rect, (double)r[1]! + 0.5);
+            c.Children.Add(rect);
+        }
+        return c;
+    }
+
+    private const string DefaultLayoutId = "00000000-0000-0000-0000-000000000001";
+
+    private void EditLayouts(JsonObject op)
+    {
+        if (Call(new JsonObject { ["fn"] = "layoutsApply", ["file"] = layoutsFile, ["op"] = op }) is JsonValue v && v.GetValue<string>() is { } next)
+        {
+            layoutsFile = next;
+            Directory.CreateDirectory(ConfigDir);
+            File.WriteAllText(LayoutsPath, JsonNode.Parse(next)!.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        }
+    }
+
+    private JsonObject DefaultLayout()
+    {
+        var h = Native.cz_chart_new(0);
+        var l = CommandOn(h, new { cmd = "layout", name = "Default" })!.AsObject();
+        Native.cz_chart_free(h);
+        l["id"] = DefaultLayoutId;
+        return l;
+    }
+
+    private JsonObject Capture(string name, bool includeSymbol)
+    {
+        var l = CommandOn(chart, new { cmd = "layout", name, includeSymbol })!.AsObject();
+        if (cells.Count > 1) l["grid"] = Snapshot();
+        return l;
+    }
+
+    private void LayoutButton_Click(object sender, RoutedEventArgs e) => LayoutMenu().ShowAt(LayoutButton);
+
+    private MenuFlyout LayoutMenu()
+    {
+        var m = new MenuFlyout { Placement = FlyoutPlacementMode.Bottom };
+        var menu = Call(new { fn = "layoutsMenu", file = layoutsFile })!;
+        var current = (string?)menu["current"] ?? DefaultLayoutId;
+        var include = (bool?)menu["includeSymbol"] == true;
+        var cur = current == DefaultLayoutId ? DefaultLayout() : Call(new { fn = "layoutGet", file = layoutsFile, id = current }) as JsonObject ?? DefaultLayout();
+        var modified = (bool?)Call(new JsonObject { ["fn"] = "sameSetup", ["a"] = CommandOn(chart, new { cmd = "layout" }), ["b"] = cur.DeepClone() }) != true;
+        foreach (var l in menu["layouts"]!.AsArray())
+        {
+            var id = (string?)l!["id"] ?? "";
+            var item = new RadioMenuFlyoutItem { Text = (string?)l["name"] + (id == current && modified ? "  •" : ""), IsChecked = id == current, GroupName = "layouts" };
+            item.Click += (_, _) =>
+            {
+                var layout = id == DefaultLayoutId ? DefaultLayout() : Call(new { fn = "layoutGet", file = layoutsFile, id });
+                EditLayouts(new JsonObject { ["op"] = "select", ["id"] = id });
+                if (layout is JsonObject lo) ApplyLayout(lo);
+            };
+            m.Items.Add(item);
+        }
+        m.Items.Add(new MenuFlyoutSeparator());
+        void Add(string text, Action a) { var i = new MenuFlyoutItem { Text = text }; i.Click += (_, _) => a(); m.Items.Add(i); }
+        if (current != DefaultLayoutId) Add("Save", () => EditLayouts(new JsonObject { ["op"] = "save", ["id"] = current, ["layout"] = Capture("", include) }));
+        Add("Save as…", async () => { if (await AskName("Save layout as") is { } n) EditLayouts(new JsonObject { ["op"] = "saveAs", ["layout"] = Capture(n, include) }); });
+        if (current != DefaultLayoutId)
+        {
+            Add("Rename…", async () => { if (await AskName("Rename layout", (string?)cur["name"] ?? "") is { } n) EditLayouts(new JsonObject { ["op"] = "rename", ["id"] = current, ["name"] = n }); });
+            Add("Delete", () => EditLayouts(new JsonObject { ["op"] = "delete", ["id"] = current }));
+        }
+        var inc = new ToggleMenuFlyoutItem { Text = "Include symbol", IsChecked = include };
+        inc.Click += (_, _) => EditLayouts(new JsonObject { ["op"] = "includeSymbol", ["on"] = inc.IsChecked });
+        m.Items.Add(inc);
+        return m;
+    }
+
+    /// <summary>Applies a layout: its grid (or back to one chart), then the active chart's setup.</summary>
+    private void ApplyLayout(JsonObject l)
+    {
+        if (l["grid"] is JsonObject g) ApplySnapshot(g, l["symbol"] == null);
+        else if (cells.Count > 1) SetPreset(JsonNode.Parse("""{"groups":[1],"columns":false}""")!);
+        var before = (Native.Symbol(chart), Native.Interval(chart));
+        Cmd(new JsonObject { ["cmd"] = "applyLayout", ["layout"] = l.DeepClone() });
+        SaveChartSettings();
+        var missing = Cmd(new { cmd = "compares" })?["missing"]?.AsArray().Count ?? 0;
+        if (before != (Native.Symbol(chart), Native.Interval(chart)) || missing > 0) Load(null, null);
+        SyncHeader();
+    }
+}

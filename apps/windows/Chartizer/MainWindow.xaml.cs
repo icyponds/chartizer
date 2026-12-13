@@ -37,7 +37,8 @@ public sealed class Row : INotifyPropertyChanged
 
 public sealed partial class MainWindow : Window
 {
-    private readonly IntPtr chart;
+    /// <summary>The active chart (MainWindow.Grid.cs holds them all).</summary>
+    private IntPtr chart;
     private readonly object chartLock = new();
     private readonly ObservableCollection<Row> rows = new();
     private readonly List<string> intervals = new();
@@ -66,7 +67,8 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "chartizer.ico"));
 
         chart = Native.cz_chart_new(IsDark ? 1 : 0);
-        Root.ActualThemeChanged += (_, _) => { Native.cz_chart_set_dark(chart, IsDark ? 1 : 0); Canvas.Invalidate(); FillQuotes(null); };
+        InitGrid();
+        Root.ActualThemeChanged += (_, _) => { foreach (var h in cells) Native.cz_chart_set_dark(h, IsDark ? 1 : 0); Canvas.Invalidate(); FillQuotes(null); };
 
         using (var cat = JsonDocument.Parse(Native.Catalog()))
         {
@@ -123,7 +125,7 @@ public sealed partial class MainWindow : Window
         quoteTimer.Tick += (_, _) => RefreshQuotes();
         quoteTimer.Start();
         RefreshQuotes();
-        Closed += (_, _) => Native.cz_chart_free(chart);
+        Closed += (_, _) => { foreach (var h in cells) Native.cz_chart_free(h); };
     }
 
     private bool IsDark => Root.ActualTheme == ElementTheme.Dark
@@ -231,7 +233,8 @@ public sealed partial class MainWindow : Window
         Canvas.Invalidate();
         RefreshDrawTools();
         RefreshCompares();
-        if (!drawDemoDone) { drawDemoDone = true; await Task.Delay(300); DrawDemoIfAsked(); }
+        if (symbol != null || interval != null) FollowActive();
+        if (!drawDemoDone) { drawDemoDone = true; RestoreGrid(); await Task.Delay(300); DrawDemoIfAsked(); }
         if (screenshot != null)
         {
             await Task.Delay(2500);
@@ -242,17 +245,22 @@ public sealed partial class MainWindow : Window
 
     private void Canvas_Draw(CanvasControl sender, CanvasDrawEventArgs args)
     {
-        if (Monitor.TryEnter(chartLock))
-        {
-            try { lastOps = Native.Render(chart, sender.ActualWidth, sender.ActualHeight); }
-            finally { Monitor.Exit(chartLock); }
-        }
-        ChartPainter.Paint(args.DrawingSession, sender, lastOps);
+        PaintGrid(sender, args.DrawingSession);
     }
 
     private void Canvas_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        var p = e.GetCurrentPoint(Canvas).Position;
+        var raw = e.GetCurrentPoint(Canvas).Position;
+        var p = Local(raw);
+        // The crosshair shows in the chart under the pointer.
+        if (cells.Count > 1 && !dragging)
+        {
+            var under = CellAt(raw);
+            lock (chartLock)
+                for (var i = 0; i < cells.Count; i++)
+                    if (i != active) Native.cz_chart_hover(cells[i], i == under ? raw.X - frames[i].X : -1, i == under ? raw.Y - frames[i].Y : -1);
+            if (under != active) { lock (chartLock) Native.cz_chart_hover(chart, -1, -1); Canvas.Invalidate(); return; }
+        }
         if (!Monitor.TryEnter(chartLock)) return;
         try
         {
@@ -290,9 +298,11 @@ public sealed partial class MainWindow : Window
     {
         var p = e.GetCurrentPoint(Canvas);
         if (!p.Properties.IsLeftButtonPressed && e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse) return;
+        Activate(CellAt(p.Position));
+        var lp = Local(p.Position);
         dragging = true;
         moved = false;
-        (pressX, pressY, dragX) = (p.Position.X, p.Position.Y, p.Position.X);
+        (pressX, pressY, dragX) = (lp.X, lp.Y, lp.X);
         var touch = e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse;
         drawingDrag = (bool?)Cmd(new { cmd = "dragBegin", x = pressX, y = pressY, touch })?["dragging"] == true;
         Canvas.CapturePointer(e.Pointer);
@@ -322,6 +332,7 @@ public sealed partial class MainWindow : Window
     private void Canvas_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
         var pt = e.GetCurrentPoint(Canvas);
+        Activate(CellAt(pt.Position));
         var delta = pt.Properties.MouseWheelDelta;
         lock (chartLock)
         {
@@ -357,12 +368,14 @@ public sealed partial class MainWindow : Window
 
     private void IntervalBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (syncingHeader) return;
         if (initialInterval) { initialInterval = false; return; }
         if (IntervalBox.SelectedItem is string iv) Load(null, iv);
     }
 
     private void TypeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (syncingHeader) return;
         lock (chartLock) Native.cz_chart_set_type(chart, (uint)Math.Max(0, TypeBox.SelectedIndex));
         Canvas.Invalidate();
     }

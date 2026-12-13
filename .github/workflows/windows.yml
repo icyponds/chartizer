@@ -54,6 +54,8 @@ jobs:
           Shot "drawings" @{ CHARTIZER_DEMO = "1"; CHARTIZER_DRAW_DEMO = "1"; CHARTIZER_HOVER = "900,300" }
           Shot "drawings-dark" @{ CHARTIZER_DEMO = "1"; CHARTIZER_DRAW_DEMO = "1"; CHARTIZER_DARK = "1" }
           Shot "compare" @{ CHARTIZER_SYMBOL = "SPY"; CHARTIZER_INTERVAL = "D"; CHARTIZER_COMPARE = "QQQ,IWM,NVDA/AMD" }
+          Shot "grid-2x2" @{ CHARTIZER_GRID = "2x2"; CHARTIZER_INTERVAL = "D"; CHARTIZER_HOVER = "300,200" }
+          Remove-Item "$env:APPDATA\Chartizer\grid.json" -ErrorAction SilentlyContinue
           Shot "formula" @{ CHARTIZER_SYMBOL = "(NVDA+AMD)/2"; CHARTIZER_INTERVAL = "D" }
           # Menus and flyouts are popups outside a XAML capture: take those from the desktop.
           function Desktop($name, $vars) {
@@ -77,6 +79,10 @@ jobs:
           Desktop "settings-studies" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SETTINGS = $set; CHARTIZER_POPUP = "studies" }
           Desktop "settings-averages" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SETTINGS = $set; CHARTIZER_POPUP = "averages" }
           Desktop "search-toyota" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SEARCH = "toyota"; CHARTIZER_POPUP = "none" }
+          Desktop "grid-flyout" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "grid" }
+          '{"layouts":[{"id":"C0000000-0000-4000-8000-000000000001","name":"Swing","interval":"D","chartStyle":{"type":"Candles"},"studies":[],"movingAverages":[],"hidden":[],"logScale":false,"percentScale":false,"inverted":false,"autoScale":true,"extendedHours":true}],"current":"C0000000-0000-4000-8000-000000000001","includeSymbol":false}' | Set-Content "$env:APPDATA\Chartizer\layouts.json"
+          Desktop "layouts-menu" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "layouts" }
+          Remove-Item "$env:APPDATA\Chartizer\layouts.json" -ErrorAction SilentlyContinue
           Desktop "compare-flyout" @{ CHARTIZER_DEMO = "1"; CHARTIZER_COMPARE = "QQQ,AAPL/MSFT"; CHARTIZER_POPUP = "compare" }
           Get-ChildItem shots
           $crashes = Get-ChildItem shots -Filter *.crash.txt

@@ -197,6 +197,8 @@ public sealed partial class MainWindow
             case "averages": OpenChartSettings(1); break;
             case "add": AddButton.Flyout?.ShowAt(AddButton); break;
             case "compare": CompareButton.Flyout?.ShowAt(CompareButton); break;
+            case "grid": GridFlyout().ShowAt(GridButton); break;
+            case "layouts": LayoutMenu().ShowAt(LayoutButton); break;
             case string r when r.StartsWith("row:") && int.TryParse(r[4..], out var i) && i < rows.Count:
                 if (Watchlist.ContainerFromIndex(i) is FrameworkElement c) RowMenu(rows[i]).ShowAt(c, new Windows.Foundation.Point(120, 20));
                 break;
