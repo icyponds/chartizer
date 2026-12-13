@@ -37,7 +37,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 | Options: all strikes | ✓ | not yet | "All" toggle |
 | Search: results, add to watchlist, instant local results | ✓ | not yet | Type-anywhere is Mac-only (no hardware keyboard needed on iOS) |
 | Search: exchange column, flags, spot/perp tags | ✓ | not yet | Exchange with flag and the type tag on the right of each result |
-| Crypto feed picker (venue, spot, perp), Hyperliquid, perp funding and OI | ✓ | not yet | ⋯ → Data source; source and funding under the quote |
+| Crypto feed picker (venue, spot, perp), Hyperliquid, perp funding and OI | ✓ | 2026-12-12 sim | ⋯ → Data source; source under the quote, funding and OI on a second line (the header no longer runs off screen) |
 | Settings: reset to defaults | ✓ | not yet | |
 | Settings: preferences (flash, names, futures names…) | ✓ | not yet | Flash, futures names, SEC email, data sources, sync, reset (AI control is Mac-only) |
 | Undo / redo of changes | ✓ | not yet | Undo / redo glass buttons beside the timeframes while there is something to undo, and at the top of the chart and watchlist menus (Mac: ⌘Z, ⇧⌘Z) |

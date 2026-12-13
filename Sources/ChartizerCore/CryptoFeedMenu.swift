@@ -51,13 +51,24 @@ struct CryptoFeedLabel: View {
         Menu {
             CryptoFeedItems(symbol: symbol)
         } label: {
+            #if os(iOS)
+            // The phone header is narrow: funding and open interest go on their own line, and nothing widens the header.
+            VStack(alignment: .leading, spacing: 1) {
+                Text(p.map { "\($0.label) · live" } ?? "No exchange lists \(SymbolMap.display(symbol))").lineLimit(1)
+                if let perpLine { Text(perpLine).lineLimit(1) }
+            }
+            .multilineTextAlignment(.leading)
+            #else
             HStack(spacing: 4) {
                 Text(p.map { "\($0.label) · live" } ?? "No exchange lists \(SymbolMap.display(symbol))")
                 if let perpLine { Text("· " + perpLine) }
             }
+            #endif
         }
         .borderlessMenu()
+        #if os(macOS)
         .fixedSize()
+        #endif
         .help("Where the prices come from. Pick an exchange, spot or perpetual; Default joins older daily history from the exchange that goes back furthest.")
         .task(id: "\(p?.key ?? "")|\(store.cryptoFeedVersion)") {
             perpLine = nil
