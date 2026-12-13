@@ -225,7 +225,11 @@ hash order, a different order each launch. The other platforms now write the Mac
 - [ ] ChartView geometry, scales, pan / zoom, hit tests, drawings, events, profiles, legend onto session.rs; Swift paints the draw list with Core Graphics and forwards gestures
 
 ### 8. AI control
-- [ ] Port the 46 Swift-only commands to control.rs (windows / tabs / panes stay shell-side), make Control.swift a thin adapter over cz_control, replace Sources/ChartizerMCP with chartizer-mcp, move AgentSnapshot undo (add redo). Keys, sign-ins and the AI-control switch stay unchangeable via MCP.
+- [x] The 46 Swift-only commands in the core (control/more.rs: same names, parameters, descriptions; window / tab
+  commands defined and checked by the core, answered by the shell through `ShellHost`); undo_edit / redo_edit with a
+  redo stack; tool list compared with the Swift list (tests/fixtures/swift-tools.json). Pending: index feeds and perp
+  stats (chartizer-data, step 5); window / tab commands on Linux beyond list_windows / open_settings, Windows, Android.
+- [ ] Make Control.swift a thin adapter over cz_control (Mac answers the shell commands), replace Sources/ChartizerMCP with chartizer-mcp, move AgentSnapshot undo onto the core's history; align the 62 older tools whose wording or parameters still differ from the Mac's (control_more.rs `known`). Keys, sign-ins and the AI-control switch stay unchangeable via MCP.
 
 ### 9. Finish
 - [ ] Remove CHARTIZER_RUST_CORE_OFF and every remaining Swift fallback

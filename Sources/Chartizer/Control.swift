@@ -972,7 +972,7 @@ enum AppCommands {
         c.append(AppCommand(name: "set_visual_order", summary: "Bring something on the price chart forward or send it back (front / forward / backward / back), set the whole order back to front, or reset to the shipped order.",
                    params: [.opt("item", .string, "price, volume, moving_averages, drawings, an indicator id or name, or a compare symbol"),
                             .opt("move", .string, "Where to move the item", choices: LayerMove.allCases.map(\.rawValue)),
-                            .opt("order", .array, "Items back to front (those left out keep their place after them)"),
+                            .opt("order", .array, "Items back to front (those left out keep their place after them)", items: .string),
                             .opt("reset", .boolean, "Back to the shipped order")]) { (s: Store, a: CommandArgs) async throws -> Any in
             if a.bool("reset") == true { s.layerOrder = [] }
             if let o = a.array("order")?.compactMap({ $0 as? String }) {

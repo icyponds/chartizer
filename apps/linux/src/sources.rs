@@ -35,7 +35,7 @@ fn store_set(id: &str, secret: &str) -> Result<(), String> {
     entry(id).ok_or("no secret service")?.set_password(secret).map_err(|e| format!("Couldn't save to the keyring: {e}"))
 }
 
-fn store_delete(id: &str) {
+pub(crate) fn store_delete(id: &str) {
     if let Some(e) = entry(id) {
         let _ = e.delete_credential();
     }
