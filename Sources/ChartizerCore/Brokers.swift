@@ -317,7 +317,8 @@ final class BrokerHub: @unchecked Sendable {
     // Order and on / off: prefs.json "data.sources" (synced with the other preferences), default Defaults.dataSources.
     var order: [BrokerID] {
         get {
-            let raw = (LocalPrefs.shared.object(forKey: "data.sources") as? [String]) ?? Defaults.dataSources
+            var raw = (LocalPrefs.shared.object(forKey: "data.sources") as? [String]) ?? Defaults.dataSources
+            if Defaults.formerDataSources.contains(raw) { raw = Defaults.dataSources }
             var o = raw.compactMap(BrokerID.init(rawValue:))
             for b in BrokerID.allCases where !o.contains(b) { o.append(b) }
             return o

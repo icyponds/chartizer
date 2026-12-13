@@ -538,7 +538,9 @@ struct ChartView: View {
         #if os(macOS)
         if scrollMonitor != nil { return }
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { e in
-            guard hover != nil, !ref.locked else { return e }
+            // Only scrolls aimed at a chart window: the hover point can be stale while another window (Settings, a
+            // sheet) lies over the chart, and the wheel over that window must scroll that window.
+            guard hover != nil, !ref.locked, WindowTracker.id(of: e.window) != nil else { return e }
             let dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
             if abs(dx) > abs(dy) {
                 let perBar = max(ref.plotWidth / viewCount, 0.5)

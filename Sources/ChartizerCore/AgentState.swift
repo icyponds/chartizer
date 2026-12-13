@@ -36,6 +36,8 @@ struct AgentSnapshot {
     var showLocalTime: Bool? = nil
     var rightMargin: Int? = nil
     var portfolios: [Portfolio]? = nil
+    /// Settings → General and Sync: flash prices, futures names, iCloud sync.
+    var general: (flash: Bool, futuresNames: Bool, sync: Bool)? = nil
 }
 
 extension Store {
@@ -54,7 +56,8 @@ extension Store {
                                        magnetMode: MagnetState.shared.mode,
                                        dataSources: (BrokerHub.shared.order, BrokerHub.shared.disabled), theme: (appearance, lightTheme, darkTheme),
                                        extHours: (extHoursColor, extHoursOpacity), timeZone: chartTimeZone, showLocalTime: showLocalTime, rightMargin: rightMargin,
-                                       portfolios: portfolios)
+                                       portfolios: portfolios,
+                                       general: (LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks), showFuturesNames, CloudSync.shared.enabled))
     }
 
     @discardableResult func undoAgentChange() -> Bool {
@@ -136,6 +139,11 @@ extension Store {
         if let z = s.timeZone, chartTimeZone != z { chartTimeZone = z }
         if let v = s.showLocalTime, showLocalTime != v { showLocalTime = v }
         if let v = s.rightMargin, rightMargin != v { rightMargin = v }
+        if let g = s.general {
+            if LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks) != g.flash { LocalPrefs.shared.set(g.flash, forKey: "flashTicks") }
+            if showFuturesNames != g.futuresNames { showFuturesNames = g.futuresNames }
+            if CloudSync.shared.enabled != g.sync { CloudSync.shared.setEnabled(g.sync) }
+        }
         if let v = s.portfolios, portfolios != v { portfolios = v }
         if let (m, l, d) = s.theme {
             if lightTheme != l { lightTheme = l }

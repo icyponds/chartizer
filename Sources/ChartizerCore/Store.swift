@@ -53,6 +53,8 @@ final class Store {
     var panOffset: Double = 0
     /// Bumped when a crypto symbol's data source changes (the Feed menu redraws).
     var cryptoFeedVersion = 0
+    /// Bumped to open the Mac's Settings window (agent commands).
+    var settingsOpenRequest = 0
     /// Options chain and strategy builder (Options.swift).
     @ObservationIgnored let options = OptionsState()
     /// Drawing tools folded to a single button (Mac).
@@ -64,6 +66,10 @@ final class Store {
     }
     var toolRailCollapsed = LocalPrefs.shared.bool("draw.railCollapsed", default: Defaults.toolRailCollapsed) {
         didSet { LocalPrefs.shared.set(toolRailCollapsed, forKey: "draw.railCollapsed") }
+    }
+    /// The section the Settings window shows (Mac tabs, iPhone list); the last one is remembered on this device.
+    var settingsSection = SettingsSection(rawValue: LocalPrefs.shared.string(forKey: "settings.section") ?? "") ?? SettingsSection(rawValue: Defaults.settingsSection)! {
+        didSet { LocalPrefs.shared.set(settingsSection.rawValue, forKey: "settings.section") }
     }
     var showFuturesNames = LocalPrefs.shared.bool("watchlist.futuresNames", default: Defaults.showFuturesNames) {
         didSet { LocalPrefs.shared.set(showFuturesNames, forKey: "watchlist.futuresNames") }

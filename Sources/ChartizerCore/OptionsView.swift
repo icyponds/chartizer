@@ -706,7 +706,7 @@ struct PayoffChart: View {
         guard box.monitor == nil else { return }
         let b = box
         b.monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { e in
-            guard let h = b.hover, b.rect.contains(h) else { return e }
+            guard let h = b.hover, b.rect.contains(h), e.window?.identifier?.rawValue != "chartizer.settings" else { return e }
             let dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
             if abs(dx) > abs(dy) {
                 b.pan?(-Double(dx / max(b.rect.width, 1)) * (b.x1 - b.x0))

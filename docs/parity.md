@@ -38,7 +38,8 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 | Search: results, add to watchlist, instant local results | ✓ | 2026-12-12 sim | Type-anywhere is Mac-only (no hardware keyboard needed on iOS) |
 | Search: exchange column, flags, spot/perp tags | ✓ | 2026-12-12 sim | Exchange with flag and the type tag on the right of each result |
 | Crypto feed picker (venue, spot, perp), Hyperliquid, perp funding and OI | ✓ | 2026-12-12 sim | ⋯ → Data source; source under the quote, funding and OI on a second line (the header no longer runs off screen) |
-| Settings: reset to defaults | ✓ | not yet | |
+| Settings: reset to defaults | ✓ | 2026-12-12 sim | Bottom of the Settings list |
+| Settings sections: General, Appearance, Chart, Data Sources, Sync (AI Control) | ✓ | 2026-12-12 sim | Mac: tabs along the top of a resizable Settings window that opens centered; iPhone: a list of pages, as in the system Settings app. AI Control is Mac-only (no MCP server on iOS) |
 | Settings: preferences (flash, names, futures names…) | ✓ | not yet | Flash, futures names, SEC email, data sources, sync, reset (AI control is Mac-only) |
 | Undo / redo of changes | ✓ | not yet | Undo / redo glass buttons beside the timeframes while there is something to undo, and at the top of the chart and watchlist menus (Mac: ⌘Z, ⇧⌘Z) |
 | Price axis stretch: drag the axis (chart or indicator pane), double-click to fit; saved per chart | ✓ | not yet | Drag or pinch vertically on the axis; double-tap it to fit |
@@ -58,20 +59,20 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 | One selected-item style (soft accent pill) everywhere | ✓ | not yet | Same shared modifier |
 | Volume profiles (visible range, fixed period) | ✓ | not yet | Same settings, edited from the Indicators sheet |
 | VWAP: anchors (period, bars in view, date), ±σ bands, several at once | ✓ | 2026-12-12 sim | Same anchors and bands, edited from the Indicators sheet. Right-click "Anchor VWAP here" is Mac-only (no hover on touch): pick a date in the editor |
-| Brokerage data sources (E*TRADE, tastytrade, Schwab, Tradier, Alpaca), order, fallback to Yahoo | ✓ | not yet | Same Data sources section in Settings; sign-ins are per device (Keychain, not synced) |
+| Brokerage data sources (IBKR first on the Mac, then Schwab, E*TRADE, tastytrade, Tradier, Alpaca), order, fallback to Yahoo | ✓ | 2026-12-12 sim | Same Data sources section in Settings; sign-ins are per device (Keychain, not synced) |
 | Broker setup help (ⓘ on each broker) | ✓ | not yet | Same popover |
 | Interactive Brokers through the Client Portal Gateway | Mac-only | — | IBKR's gateway runs on the Mac and is reached at localhost; the iPhone can't reach it |
 | Rounded tick flash (toolbar price, watchlist prices) | ✓ | not yet | Same |
 | Panels close with × at top left (and Esc / click outside on Mac, swipe on iOS) | ✓ | not yet | Same header on both |
-| Chart themes (8 families, each light and dark), whole-chart palette | ✓ | 2026-12-12 sim | Chart style sheet; Settings → Display for mixing |
-| Appearance: match system / always light / always dark, a light and a dark theme, live switch | ✓ | 2026-12-12 sim | Settings → Display, and the chart style sheet |
+| Chart themes (8 families, each light and dark), whole-chart palette | ✓ | 2026-12-12 sim | Chart style sheet; Settings → Appearance for mixing |
+| Appearance: match system / always light / always dark, a light and a dark theme, live switch | ✓ | 2026-12-12 sim | Settings → Appearance, and the chart style sheet |
 | Visual order of what's under the pointer, and Arrange all grouped like the legend | ✓ | 2026-12-12 sim | Long-press a line or legend line → Visual order: <it>, Arrange all |
 | Portfolios (PF:NAME, geometric index), editor with drift and P&L | ✓ | 2026-12-12 sim | Chart menu → Portfolios; briefcase on a portfolio chart; keyboard Done on the number pad |
 | Net Dollar Volume (portfolio net / gross / by holding, crypto venues, wash filter) | ✓ | 2026-12-12 sim | Same indicator and settings |
 | Select a line, volume, profile or pane by clicking it; Delete removes it | ✓ | 2026-12-12 sim | Tap it, then the Remove button (no Delete key); long-press a legend line → Remove |
 | Time zone of the time axis (exchange, UTC, local, any) | ✓ | 2026-12-12 sim | Tap the zone under the price axis, or Settings → Chart |
 | Exchange time plus your own zone on the axis and crosshair | ✓ | 2026-12-12 sim | Same (long-press crosshair shows both) |
-| Right margin after the last candle | ✓ | 2026-12-12 sim | Settings → Display |
+| Right margin after the last candle | ✓ | 2026-12-12 sim | Settings → Chart |
 | Scale switches (% log ETH auto) as floating glass capsules | ✓ | not yet | Same shared control (ScaleControls); invert stays in the ⋯ menu |
 | Symbol search as a floating glass panel (like Spotlight) | ✓ | not yet | Search tab |
 | Glass buttons (Done, Save, Close; option legs) | ✓ | not yet | Same shared views |

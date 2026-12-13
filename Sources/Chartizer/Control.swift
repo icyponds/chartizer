@@ -1150,7 +1150,7 @@ enum AppCommands {
                             .opt("tab", .string, "Financials tab", choices: ["Overview", "Earnings", "Estimates", "Dividends", "Statements"])]) { (s: Store, a: CommandArgs) async throws -> Any in
             let p = try a.string("panel")
             if let t = a.optString("tab") { LocalPrefs.shared.set(t, forKey: "fin.tab") }
-            if p == "search" { s.showSearch = true } else if p == "settings" { NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil) }
+            if p == "search" { s.showSearch = true } else if p == "settings" { s.settingsOpenRequest += 1 }
             s.panelRequest = PanelRequest(name: p)
             return p
         })
@@ -1205,6 +1205,7 @@ enum AppCommands {
         })
         OptionsCommands.add(&c)
         PortfolioCommands.add(&c)
+        SettingsCommands.add(&c)
         c.append(AppCommand(name: "set_magnet_mode", summary: "Magnet mode for drawing: points snap to the nearest high, low, open or close of the bar (on the Mac, holding ⌘ flips it while held).",
                             params: [.req("on", .boolean, "On or off")]) { (s: Store, a: CommandArgs) async throws -> Any in
             MagnetState.shared.mode = a.bool("on") ?? false
@@ -1221,7 +1222,7 @@ enum AppCommands {
             s.redoUserChange()
             return ["can_undo": s.canUndo, "can_redo": s.canRedo]
         })
-        c.append(AppCommand(name: "list_data_sources", summary: "Brokerage accounts used for stock, ETF and index data (E*TRADE, tastytrade, Schwab, Tradier, Alpaca): their order, whether each is on and connected, what each offers, and for a symbol which source served its quotes, chart history and options (Yahoo when no broker did). Connecting a broker needs the person's own keys and sign-in, in Settings → Data sources; it can't be done here.",
+        c.append(AppCommand(name: "list_data_sources", summary: "Brokerage accounts used for stock, ETF and index data (Interactive Brokers, Schwab, E*TRADE, tastytrade, Tradier, Alpaca): their order, whether each is on and connected, what each offers, and for a symbol which source served its quotes, chart history and options (Yahoo when no broker did). Connecting a broker needs the person's own keys and sign-in, in Settings → Data Sources; it can't be done here.",
                             params: [.opt("symbol", .string, "Symbol (default: the chart's)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
             let hub = BrokerHub.shared, sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
             let list: [[String: Any]] = hub.order.enumerated().map { i, b in
@@ -1235,12 +1236,12 @@ enum AppCommands {
                     "fallback": "Yahoo"]
         })
         c.append(AppCommand(name: "set_data_sources", summary: "Change the order brokers are tried in, or switch one on or off. Not connected brokers are skipped.",
-                            params: [.opt("order", .array, "Brokers first to last (etrade, tastytrade, schwab, tradier, alpaca); missing ones go last", items: .string),
+                            params: [.opt("order", .array, "Brokers first to last (ibkr, schwab, etrade, tastytrade, tradier, alpaca); missing ones go last", items: .string),
                                      .opt("on", .array, "Brokers to switch on", items: .string), .opt("off", .array, "Brokers to switch off", items: .string)]) { (_: Store, a: CommandArgs) async throws -> Any in
             let hub = BrokerHub.shared
             func ids(_ k: String) throws -> [BrokerID] {
                 try ((a.array(k) as? [String]) ?? []).map { n in
-                    guard let b = BrokerID(rawValue: n.lowercased().replacingOccurrences(of: "*", with: "")) else { throw ControlError("Unknown broker \(n): use etrade, tastytrade, schwab, tradier or alpaca") }
+                    guard let b = BrokerID(rawValue: n.lowercased().replacingOccurrences(of: "*", with: "")) else { throw ControlError("Unknown broker \(n): use ibkr, schwab, etrade, tastytrade, tradier or alpaca") }
                     return b
                 }
             }

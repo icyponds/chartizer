@@ -605,49 +605,44 @@ struct SearchTab: View {
 
 struct MobileSettings: View {
     @Environment(Store.self) private var store
-    @StateVar private var flashTicks = LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks)
-    @StateVar private var secContact = LocalPrefs.shared.string(forKey: "secContact") ?? ""
     @StateVar private var confirmReset = false
+    /// Bumped by Reset: the pages read their values again.
+    @StateVar private var resets = 0
 
     var body: some View {
-        @Bindable var store = store
         NavigationStack {
-            Form {
-                Section("Display") {
-                    AppearanceSettings()
-                    TimeZoneSettingRow()
-                    Stepper("Right margin: \(store.rightMargin) bars", value: $store.rightMargin, in: 0...50)
-                    Toggle("Flash price changes", isOn: $flashTicks)
-                        .onChange(of: flashTicks) { _, v in LocalPrefs.shared.set(v, forKey: "flashTicks") }
-                    Toggle("Futures names in the watchlist", isOn: $store.showFuturesNames)
+            List {
+                Section {
+                    ForEach(SettingsSection.available) { s in
+                        NavigationLink {
+                            Form { SettingsSectionContent(section: s) }
+                                .keyboardDoneButton()
+                                .navigationTitle(s.title)
+                                .navigationBarTitleDisplayMode(.inline)
+                                .onAppear { store.settingsSection = s }
+                        } label: {
+                            Label {
+                                Text(s.title)
+                            } icon: {
+                                Image(systemName: s.icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                                    .frame(width: 29, height: 29).background(s.tint.gradient, in: RoundedRectangle(cornerRadius: 7))
+                            }
+                        }
+                    }
                 }
                 Section {
-                    TextField("Email for SEC (earnings dates)", text: $secContact)
-                        .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .onChange(of: secContact) { _, v in LocalPrefs.shared.set(v, forKey: "secContact") }
-                } header: { Text("Data") } footer: {
-                    Text("Stocks, ETFs, indices and futures from Yahoo; crypto live from Coinbase, Kraken, Binance and OKX; options from Yahoo and Deribit; earnings dates from SEC filings (SEC asks for a contact email, sent only to SEC); economic series from FRED.")
-                }
-                Section {
-                    DataSourcesSettings()
-                } header: { Text("Brokerage accounts") }
-                Section {
-                    SyncSettingsSection()
-                } header: { Text("Sync with your Mac") } footer: {
-                    Text("Turn it on on the Mac too. Pick iCloud Drive → Chartizer once; watchlists, layouts, strategies and settings then stay the same on both.")
-                }
-                Section {
-                    Button("Reset to defaults…", role: .destructive) { confirmReset = true }
+                    Button("Reset to Defaults…", role: .destructive) { confirmReset = true }
                 } footer: {
                     Text("Settings, watchlists and layouts are saved on this device. AI control (MCP) is in the Mac app only.")
                 }
             }
+            .id(resets)
             .navigationTitle("Settings")
             .confirmationDialog("Reset all settings to defaults?", isPresented: $confirmReset, titleVisibility: .visible) {
                 Button("Reset", role: .destructive) {
                     store.resetToDefaults()
-                    flashTicks = Defaults.flashTicks; secContact = ""
                     store.showFuturesNames = Defaults.showFuturesNames
+                    resets += 1
                 }
             } message: {
                 Text("Chart options, indicators, moving averages, timeframe and preferences go back to their defaults. Watchlists, drawings and saved layouts are kept.")

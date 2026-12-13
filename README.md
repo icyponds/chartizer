@@ -162,7 +162,8 @@ Chartizer is a personal tool, not financial advice. Respect each source's terms 
 
 ### Brokerage accounts (optional)
 
-Connect the brokerage accounts you have in **Settings → Data sources** (Mac and iPhone). For stocks, ETFs and indices,
+Connect the brokerage accounts you have in **Settings → Data Sources** (Mac and iPhone). Interactive Brokers is first
+by default (Mac only), then Schwab, E*TRADE, tastytrade, Tradier and Alpaca; move them in any order. For stocks, ETFs and indices,
 each kind of data (quotes, chart history, option chains, symbol search) comes from the first connected broker, in the
 order you set, that offers it and carries the symbol; Yahoo fills in the rest, and the chart says which source served
 what ("E*TRADE quotes · Yahoo history"). Market data only: Chartizer never calls an order or account endpoint. Keys and
@@ -186,7 +187,7 @@ been tried with a live account yet; each is built from its API reference and tes
 2. For real-time quotes, accept E*TRADE's **real-time market data agreement for non-professional subscribers** when the
    key page or E*TRADE asks (Customer Service → Market Data if it doesn't). Without it quotes are delayed; the option
    chain's source line says "(real-time)" or "(delayed)".
-3. In Chartizer: Settings → Data sources → E*TRADE's gear. Paste the consumer key and consumer secret (tick *Sandbox*
+3. In Chartizer: Settings → Data Sources → E*TRADE's gear. Paste the consumer key and consumer secret (tick *Sandbox*
    only for sandbox keys, which return test data), then **Sign in at E*TRADE…**.
 4. Your browser opens E*TRADE's page: sign in there (Chartizer never sees your password), press **Accept**, and copy the
    short code it shows. Paste it into *Code from E*TRADE* and press **Finish**. The row turns green: "Connected until
@@ -229,6 +230,9 @@ The agent gets one tool for each feature:
   `set_option_strikes` (±N or all; `get_option_chain` takes `all_strikes`); `open_panel` with `options`.
 - **Symbols:** `describe_symbol` also returns the parsed instrument (asset class, root, venue, contract month,
   option fields) and each data source's symbol for it (Yahoo, Schwab, E*TRADE, Tradier, Alpaca, tastytrade; IBKR by lookup).
+- **Settings:** `open_settings` (open the Settings window on a section: general, appearance, chart, data, sync, ai;
+  or close it), `get_settings` (every setting by section, with its value and whether it can be set), `set_setting`
+  (section, key, value; undoable). Keys, sign-ins and AI control itself stay with the person.
 - **Data sources:** `list_data_sources` (brokers, their order and status, and which source served a symbol's quotes,
   history and options), `set_data_sources` (order, on / off), `disconnect_broker`. Connecting needs your keys and
   sign-in, in Settings only.
@@ -249,7 +253,7 @@ The agent gets one tool for each feature:
 Every change shows a "Changed by AI agent" note in the window with an Undo button. The agent also has an `undo` tool. `undo_edit` and `redo_edit` step through the app's whole history (the person's changes and the agent's), like ⌘Z and ⇧⌘Z.
 The tool list comes from the app (`Sources/Chartizer/Control.swift`), so new features only need a command there.
 
-Every tool (118): `add_compare`, `add_drawing`, `add_indicator`, `add_option_leg`, `add_section`, `apply_preset`, `build_strategy`, `clear_pane_interval`, `close_tab`, `close_window`, `collapse_section`, `create_portfolio`, `create_watchlist`, `delete_layout`, `delete_portfolio`, `delete_strategy`, `delete_watchlist`, `describe_symbol`, `disconnect_broker`, `export_settings`, `get_appearance`, `get_bars`, `get_estimates`, `get_events`, `get_financials`, `get_futures_curve`, `get_greeks`, `get_net_volume`, `get_option_chain`, `get_option_expiries`, `get_payoff`, `get_perp_stats`, `get_portfolio_series`, `get_price_scale`, `get_quotes`, `get_state`, `get_time_zone`, `get_visual_order`, `get_volume_profile`, `get_zoom`, `import_settings`, `list_chart_types`, `list_crypto_feeds`, `list_data_sources`, `list_drawings`, `list_indicator_types`, `list_layouts`, `list_panes`, `list_portfolios`, `list_strategies`, `list_strategy_presets`, `list_tabs`, `list_themes`, `list_watchlists`, `list_windows`, `load_layout`, `load_strategy`, `move_indicator_pane`, `move_pane`, `move_watchlist`, `new_tab`, `new_window`, `open_panel`, `pan_chart`, `redo_edit`, `remove_compare`, `remove_drawing`, `remove_indicator`, `remove_option_leg`, `remove_section`, `rename_layout`, `rename_section`, `rename_watchlist`, `reset_to_defaults`, `save_layout`, `save_strategy`, `screenshot`, `search`, `select_chart`, `select_tab`, `select_watchlist`, `set_appearance`, `set_chart_style`, `set_chart_sync`, `set_chart_type`, `set_crypto_feed`, `set_data_sources`, `set_grid`, `set_magnet_mode`, `set_moving_averages`, `set_option_columns`, `set_option_strikes`, `set_pane_interval`, `set_pane_symbol`, `set_payoff_range`, `set_preferences`, `set_price_scale`, `set_shared_timeframe`, `set_symbol`, `set_sync_enabled`, `set_theme`, `set_time_zone`, `set_timeframe`, `set_toggles`, `set_visibility`, `set_visual_order`, `set_zoom`, `show_event_card`, `show_watchlist`, `sync_now`, `sync_status`, `undo`, `undo_edit`, `update_indicator`, `update_portfolio`, `watchlist_add`, `watchlist_move_symbol`, `watchlist_remove`.
+Every tool (121): `add_compare`, `add_drawing`, `add_indicator`, `add_option_leg`, `add_section`, `apply_preset`, `build_strategy`, `clear_pane_interval`, `close_tab`, `close_window`, `collapse_section`, `create_portfolio`, `create_watchlist`, `delete_layout`, `delete_portfolio`, `delete_strategy`, `delete_watchlist`, `describe_symbol`, `disconnect_broker`, `export_settings`, `get_appearance`, `get_bars`, `get_estimates`, `get_events`, `get_financials`, `get_futures_curve`, `get_greeks`, `get_net_volume`, `get_option_chain`, `get_option_expiries`, `get_payoff`, `get_perp_stats`, `get_portfolio_series`, `get_price_scale`, `get_quotes`, `get_settings`, `get_state`, `get_time_zone`, `get_visual_order`, `get_volume_profile`, `get_zoom`, `import_settings`, `list_chart_types`, `list_crypto_feeds`, `list_data_sources`, `list_drawings`, `list_indicator_types`, `list_layouts`, `list_panes`, `list_portfolios`, `list_strategies`, `list_strategy_presets`, `list_tabs`, `list_themes`, `list_watchlists`, `list_windows`, `load_layout`, `load_strategy`, `move_indicator_pane`, `move_pane`, `move_watchlist`, `new_tab`, `new_window`, `open_panel`, `open_settings`, `pan_chart`, `redo_edit`, `remove_compare`, `remove_drawing`, `remove_indicator`, `remove_option_leg`, `remove_section`, `rename_layout`, `rename_section`, `rename_watchlist`, `reset_to_defaults`, `save_layout`, `save_strategy`, `screenshot`, `search`, `select_chart`, `select_tab`, `select_watchlist`, `set_appearance`, `set_chart_style`, `set_chart_sync`, `set_chart_type`, `set_crypto_feed`, `set_data_sources`, `set_grid`, `set_magnet_mode`, `set_moving_averages`, `set_option_columns`, `set_option_strikes`, `set_pane_interval`, `set_pane_symbol`, `set_payoff_range`, `set_preferences`, `set_price_scale`, `set_setting`, `set_shared_timeframe`, `set_symbol`, `set_sync_enabled`, `set_theme`, `set_time_zone`, `set_timeframe`, `set_toggles`, `set_visibility`, `set_visual_order`, `set_zoom`, `show_event_card`, `show_watchlist`, `sync_now`, `sync_status`, `undo`, `undo_edit`, `update_indicator`, `update_portfolio`, `watchlist_add`, `watchlist_move_symbol`, `watchlist_remove`.
 
 ## Settings and development notes
 

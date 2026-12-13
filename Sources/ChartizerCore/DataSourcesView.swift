@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Settings → Data sources: brokerage accounts in order, each with its own sign-in. Shared by the Mac and the iPhone.
+/// Settings → Data Sources: brokerage accounts in order, each with its own sign-in. A Form section, shared by the
+/// Mac and the iPhone.
 struct DataSourcesSettings: View {
     @Environment(Store.self) private var store
     @StateVar private var version = 0
@@ -9,16 +10,22 @@ struct DataSourcesSettings: View {
     var body: some View {
         let _ = version
         let hub = BrokerHub.shared
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Data sources").font(.headline)
-            Text("Connected brokers serve quotes, charts and option chains for stocks, ETFs and indices, first to last; Yahoo fills in whatever they don't have. Read-only: Chartizer never places orders. Keys and sign-ins stay in this device's Keychain.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            let shown = hub.order.filter { BrokerID.available.contains($0) }
+        let shown = hub.order.filter { BrokerID.available.contains($0) }
+        Section {
             ForEach(Array(shown.enumerated()), id: \.element) { i, b in
                 BrokerRow(broker: b, index: i, count: shown.count, expanded: open == b) { open = open == b ? nil : b }
             }
-            Button("Reset order") { hub.order = BrokerID.allCases; hub.disabled = [] }
-                .font(.caption).buttonStyle(.borderless)
+        } header: {
+            HStack {
+                Text("Brokers")
+                Spacer()
+                Button("Reset order") {
+                    hub.order = Defaults.dataSources.compactMap(BrokerID.init(rawValue:)); hub.disabled = []
+                }
+                .buttonStyle(.borderless).font(.caption).textCase(nil)
+            }
+        } footer: {
+            Text("Connected brokers serve quotes, charts and option chains for stocks, ETFs and indices, first to last; Yahoo fills in whatever they don't have. Read-only: Chartizer never places orders. Keys and sign-ins stay in this device's Keychain.\(Platform.isMac ? "" : " Interactive Brokers is on the Mac only: its gateway runs on a computer.")")
         }
         .onReceive(NotificationCenter.default.publisher(for: BrokerHub.changed)) { _ in version += 1 }
     }
@@ -53,8 +60,12 @@ private struct BrokerRow: View {
                 Spacer()
                 Button { move(-1) } label: { Image(systemName: "chevron.up") }.disabled(index == 0).tip("Use before the one above")
                 Button { move(1) } label: { Image(systemName: "chevron.down") }.disabled(index == count - 1).tip("Use after the one below")
-                Button(action: toggle) { Image(systemName: expanded ? "chevron.down.circle.fill" : "gearshape") }
-                    .tip(expanded ? "Hide \(broker.title) setup" : "Set up \(broker.title)")
+                // Always the gear; while the setup is open it sits in a highlighted pill.
+                Button(action: toggle) {
+                    Image(systemName: "gearshape").frame(width: 24, height: 22).selectedHighlight(expanded)
+                }
+                .tip(expanded ? "Hide \(broker.title) setup" : "Set up \(broker.title)")
+                .accessibilityAddTraits(expanded ? .isSelected : [])
             }
             .buttonStyle(.borderless)
             if expanded {

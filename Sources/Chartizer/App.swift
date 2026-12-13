@@ -64,6 +64,7 @@ struct ChartizerApp: App {
         Settings {
             SettingsView().environment(store)
         }
+        .windowResizability(.contentMinSize)
     }
 }
 
@@ -122,6 +123,7 @@ struct ContentView: View {
         .animation(.easeOut(duration: 0.12), value: store.showSearch)
         .onAppear(perform: installTypeToSearch)
         .background(WindowTracker(windowID: windowID, store: store))
+        .background(SettingsOpener())
         .onAppear {
             store.ensureWindow(windowID)
             store.openWindowAction = { id in openWindow(value: id) }
@@ -1070,61 +1072,91 @@ struct DetailView: View {
 }
 
 
+/// Settings: a window of its own (⌘, or the toolbar gear) with Safari-style section tabs along the top. It opens
+/// centered the first time, is resizable, and remembers its frame and the last section. Esc and ⌘W close it.
 struct SettingsView: View {
-    private static var screenHeight: CGFloat { NSScreen.main?.visibleFrame.height ?? 900 }
     @Environment(Store.self) private var store
-    @StateVar private var secContact = LocalPrefs.shared.string(forKey: "secContact") ?? ""
-    @StateVar private var flashTicks = LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks)
     @StateVar private var confirmReset = false
-    @StateVar private var aiControl = LocalPrefs.shared.bool("aiControl", default: Defaults.aiControl)
+    /// Bumped by Reset: the pages read their values again.
+    @StateVar private var resets = 0
 
     var body: some View {
         @Bindable var store = store
-        Form {
-            DataSourcesSettings()
-            AppearanceSettings()
-            TimeZoneSettingRow()
-            Stepper("Right margin: \(store.rightMargin) bars", value: $store.rightMargin, in: 0...50)
-                .help("Empty space between the last candle and the price axis when a chart opens or goes back to the latest bar")
-            Toggle("Flash price changes", isOn: $flashTicks)
-                .help("Briefly flash prices green or red when they tick up or down")
-                .onChange(of: flashTicks) { _, v in LocalPrefs.shared.set(v, forKey: "flashTicks") }
-            Toggle("Show futures names in the watchlist", isOn: $store.showFuturesNames)
-                .help("A line under futures symbols with what the contract is, e.g. Corn · Dec 2026")
-            Toggle("Allow AI control (MCP)", isOn: $aiControl)
-                .help("Lets an AI agent on this Mac (Claude Code, Claude Desktop…) use every Chartizer feature through the chartizer-mcp tool. Local only: a socket in Application Support/Chartizer that only your user can open.")
-                .onChange(of: aiControl) { _, v in LocalPrefs.shared.set(v, forKey: "aiControl"); ControlServer.shared.setEnabled(v) }
-            TextField("Email for SEC (earnings dates)", text: $secContact)
-                .onChange(of: secContact) { _, v in LocalPrefs.shared.set(v, forKey: "secContact") }
-            SyncSettingsSection()
-            Text("Stocks: your connected brokers first (above), then Yahoo, which is free and usually within a few seconds of live. Crypto streams live from the first exchange that lists the pair: Coinbase, Kraken, Binance (public data), then OKX; USD markets before USDT. An exchange prefix such as KRAKEN:BTCUSD picks one. Earnings dates come from SEC filings; SEC requires a contact email, which is sent only to SEC. Economic series come from FRED, DVOL from Deribit.")
-                .font(.caption).foregroundStyle(.secondary).frame(width: 380, alignment: .leading)
-        }
-        // Grouped forms scroll: expanding a section (a broker's keys) scrolls inside the window instead of growing it
-        // past the bottom of the screen. The height fits the screen.
-        .formStyle(.grouped)
-        .frame(width: 480)
-        .frame(minHeight: 360, idealHeight: min(680, Self.screenHeight - 80), maxHeight: Self.screenHeight - 60)
-        .safeAreaInset(edge: .bottom) {
-            HStack {
-                Text("Settings are saved on this Mac in Application Support/Chartizer.").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("Reset to defaults…") { confirmReset = true }
+        TabView(selection: $store.settingsSection) {
+            ForEach(SettingsSection.available) { s in
+                page(s)
+                    .tabItem { Label(s.title, systemImage: s.icon) }
+                    .tag(s)
             }
-            .padding([.horizontal, .bottom])
+        }
+        .id(resets)
+        // A grouped form keeps its rows within about 700 points, centered: up to 780 wide they fill the window.
+        .frame(minWidth: 600, idealWidth: 720, maxWidth: 780, minHeight: 420, idealHeight: 600, maxHeight: .infinity)
+        .background(SettingsWindowSetup())
+        .background {
+            // Esc closes the window, like ⌘W.
+            Button("") { NSApp.keyWindow?.performClose(nil) }.keyboardShortcut(.cancelAction).hidden()
         }
         .confirmationDialog("Reset all settings to defaults?", isPresented: $confirmReset) {
             Button("Reset", role: .destructive) {
                 store.resetToDefaults()
-                flashTicks = Defaults.flashTicks; secContact = ""
-                aiControl = Defaults.aiControl; ControlServer.shared.setEnabled(Defaults.aiControl)
+                ControlServer.shared.setEnabled(Defaults.aiControl)
                 store.showFuturesNames = Defaults.showFuturesNames
                 store.toolRailCollapsed = Defaults.toolRailCollapsed
+                resets += 1
             }
         } message: {
             Text("Chart options, indicators, moving averages, timeframe and app preferences go back to their defaults. Watchlists, drawings and saved layouts are kept.")
         }
     }
+
+    /// A section's grouped form across the window's full width, over a fixed bottom bar that never covers it.
+    private func page(_ s: SettingsSection) -> some View {
+        Form { SettingsSectionContent(section: s) }
+            .formStyle(.grouped)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    Divider()
+                    HStack {
+                        Spacer()
+                        Button("Reset to Defaults…") { confirmReset = true }
+                    }
+                    .padding(.horizontal, 20).padding(.vertical, 10)
+                }
+                .background(.bar)
+            }
+    }
+}
+
+/// Opens the Settings window when an agent asks (open_settings, open_panel settings): SwiftUI only opens it through
+/// its own action. Each chart window has one; opening twice just brings the window forward.
+private struct SettingsOpener: View {
+    @Environment(Store.self) private var store
+    @Environment(\.openSettings) private var openSettings
+    var body: some View {
+        Color.clear.onChange(of: store.settingsOpenRequest) { _, _ in
+            if NSApp.keyWindow?.identifier?.rawValue != "chartizer.settings" { openSettings() }
+        }
+    }
+}
+
+/// The Settings window's frame: resizable, centered the first time, then where the person left it.
+private struct SettingsWindowSetup: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        DispatchQueue.main.async {
+            guard let w = v.window else { return }
+            w.identifier = NSUserInterfaceItemIdentifier("chartizer.settings")
+            w.styleMask.insert(.resizable)
+            if !w.setFrameUsingName("ChartizerSettings") {
+                w.setContentSize(NSSize(width: 720, height: min(600, (w.screen?.visibleFrame.height ?? 900) - 120)))
+                w.center()
+            }
+            w.setFrameAutosaveName("ChartizerSettings")
+        }
+        return v
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
 
