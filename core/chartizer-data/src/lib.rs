@@ -610,6 +610,23 @@ pub fn search(q: &str, watchlist: &[String], online: bool) -> Vec<chartizer_core
 }
 
 
+/// The Mac and iPhone search's two requests (searchSymbols in Store.swift), made as Swift made them: Yahoo's chart for
+/// a continuous future no built-in matches (`continuous`, already picked; only a 200 answer counts) and Yahoo's search
+/// for anything that isn't a formula (any answer). The core reads both in `searchAssemble`.
+pub fn search_fetch(q: &str, continuous: Option<&str>) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+    let ua = [("User-Agent", "Mozilla/5.0 (Macintosh)")];
+    let chart = continuous.and_then(|uq| {
+        let y = symbols::yahoo(uq, now());
+        let url = format!("https://query1.finance.yahoo.com/v8/finance/chart/{}?range=5d&interval=1d", net::path_encode(&y));
+        net::get(&url, &ua, 6).ok()
+    });
+    let search = (chartizer_core::expr::Expr::parse(q).is_none()).then(|| {
+        let url = format!("https://query2.finance.yahoo.com/v1/finance/search?q={}&quotesCount=20&newsCount=0", net::query_encode(&q.replace('!', "")));
+        net::send(&net::Request { method: "GET", url: &url, headers: &ua, body: None, timeout: 60 }).ok().map(|(_, b)| b)
+    }).flatten();
+    (chart, search)
+}
+
 // MARK: Earnings and dividends (DataProvider.events)
 
 /// Dividends from Yahoo and earnings report dates from SEC EDGAR (8-K item 2.02), oldest first. Only for symbols Yahoo

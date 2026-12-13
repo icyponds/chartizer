@@ -137,6 +137,11 @@ extension RustDataTests {
         let spec = try XCTUnwrap(CurveSpec.of("CL1!"))
         let curve = await CurveProvider.shared.load(spec)
         XCTAssertGreaterThan(curve.count, 6)
+        let hits = await searchSymbols("apple")
+        XCTAssertTrue(hits.contains { $0.symbol == "AAPL" })
+        XCTAssertNotNil(searchContinuousCandidate("HE1!"))     // lean hogs: not built in, so Yahoo's chart is asked
+        let fut = await searchSymbols("HE1!")
+        XCTAssertEqual(fut.first?.symbol, "HE1!")
     }
 
     func testWTIFixShortInput() async {

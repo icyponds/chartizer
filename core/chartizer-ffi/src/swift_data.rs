@@ -53,6 +53,12 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
             Ok(b) => json!({ "body": B64.encode(b) }),
             Err(e) => json!({ "failed": e.to_string() }),
         }),
+        // Symbol search's requests (searchSymbols): `{"continuous": b64 | null, "yahoo": b64 | null}`.
+        "searchFetch" => {
+            let (chart, search) = chartizer_data::search_fetch(st(&v["q"]), v["continuous"].as_str());
+            let b = |x: Option<Vec<u8>>| x.map(|d| Value::String(B64.encode(d))).unwrap_or(Value::Null);
+            Ok(json!({ "continuous": b(chart), "yahoo": b(search) }))
+        }
         // One futures contract's daily closes for the curve: `{"c": {last, closes: [[t, close]]} | null}`.
         "curveContract" => {
             let (sym, month) = (st(&v["symbol"]), crate::swift_call::num(&v["month"]).ok()?);

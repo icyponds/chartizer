@@ -1059,6 +1059,14 @@ func searchAssemble(_ q: String, watchlistSymbols: [String], name: (String) -> S
 func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [SearchHit] {
     let raw = q.trimmingCharacters(in: .whitespaces)
     guard !raw.isEmpty else { return [] }
+    // Both requests made by chartizer-data (search_fetch) when the data feeds run on the core.
+    var ask: [String: Any] = ["q": raw]
+    if let c = searchContinuousCandidate(raw) { ask["continuous"] = c }
+    if RustCore.enabled, RustCore.dataFeeds, let r = try? await RustData.call("searchFetch", ask) {
+        let data: (String) -> Data? = { k in (r[k] as? String).flatMap { Data(base64Encoded: $0) } }
+        return searchAssemble(raw, watchlistSymbols: watchlistSymbols, continuous: data("continuous"),
+                              crypto: CryptoDirectory.shared.search(raw), yahoo: data("yahoo"))
+    }
     var continuous: Data?
     if let uq = searchContinuousCandidate(raw) {
         let y = SymbolMap.yahoo(uq)
