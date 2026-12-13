@@ -1,0 +1,366 @@
+{
+  "cases" : [
+    {
+      "base" : null,
+      "local" : "1",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "1",
+      "remote" : "1"
+    },
+    {
+      "base" : null,
+      "local" : "1",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "1",
+      "remote" : "2"
+    },
+    {
+      "base" : null,
+      "local" : "1",
+      "local_newer" : false,
+      "local_only" : [
+
+      ],
+      "out" : "2",
+      "remote" : "2"
+    },
+    {
+      "base" : "1",
+      "local" : "1",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "2",
+      "remote" : "2"
+    },
+    {
+      "base" : "1",
+      "local" : "3",
+      "local_newer" : false,
+      "local_only" : [
+
+      ],
+      "out" : "3",
+      "remote" : "1"
+    },
+    {
+      "base" : "1",
+      "local" : "1.0",
+      "local_newer" : false,
+      "local_only" : [
+
+      ],
+      "out" : "1",
+      "remote" : "true"
+    },
+    {
+      "base" : null,
+      "local" : "true",
+      "local_newer" : false,
+      "local_only" : [
+
+      ],
+      "out" : "true",
+      "remote" : "1"
+    },
+    {
+      "base" : null,
+      "local" : "null",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "null",
+      "remote" : "{}"
+    },
+    {
+      "base" : "{}",
+      "local" : "[]",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "[\n\n]",
+      "remote" : "{}"
+    },
+    {
+      "base" : "{\"a\":1,\"b\":2}",
+      "local" : "{\"a\":5,\"b\":2}",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "{\n  \"a\" : 5,\n  \"b\" : 7\n}",
+      "remote" : "{\"a\":1,\"b\":7}"
+    },
+    {
+      "base" : "{\"a\":1,\"b\":2}",
+      "local" : "{\"a\":5,\"b\":2}",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "{\n  \"a\" : 5,\n  \"b\" : 7\n}",
+      "remote" : "{\"a\":6,\"b\":7}"
+    },
+    {
+      "base" : "{\"a\":1,\"b\":2}",
+      "local" : "{\"a\":5,\"b\":2}",
+      "local_newer" : false,
+      "local_only" : [
+
+      ],
+      "out" : "{\n  \"a\" : 6,\n  \"b\" : 7\n}",
+      "remote" : "{\"a\":6,\"b\":7}"
+    },
+    {
+      "base" : "{\"a\":1,\"b\":2,\"c\":3}",
+      "local" : "{\"a\":1,\"c\":4,\"x\":0}",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "{\n  \"a\" : 9,\n  \"c\" : 4,\n  \"x\" : 0\n}",
+      "remote" : "{\"b\":2,\"c\":3,\"a\":9}"
+    },
+    {
+      "base" : "{\"a\":1,\"b\":2,\"c\":3}",
+      "local" : "{\"b\":3,\"c\":4}",
+      "local_newer" : false,
+      "local_only" : [
+
+      ],
+      "out" : "{\n  \"b\" : 3,\n  \"c\" : 5\n}",
+      "remote" : "{\"a\":1,\"b\":2,\"c\":5}"
+    },
+    {
+      "base" : null,
+      "local" : "{\"a\":{\"x\":1},\"n\":null}",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "{\n  \"a\" : {\n    \"x\" : 1,\n    \"y\" : 2\n  },\n  \"n\" : null\n}",
+      "remote" : "{\"a\":{\"y\":2},\"n\":0}"
+    },
+    {
+      "base" : "{\"symbol\":\"SPY\",\"theme\":\"dark\",\"zoom\":1}",
+      "local" : "{\"symbol\":\"AAPL\",\"theme\":\"dark\",\"zoom\":2}",
+      "local_newer" : false,
+      "local_only" : [
+        "symbol",
+        "interval",
+        "zoom"
+      ],
+      "out" : "{\n  \"symbol\" : \"AAPL\",\n  \"theme\" : \"light\",\n  \"zoom\" : 2\n}",
+      "remote" : "{\"symbol\":\"QQQ\",\"theme\":\"light\",\"zoom\":3}"
+    },
+    {
+      "base" : "{\"symbol\":\"SPY\",\"x\":1}",
+      "local" : "{\"x\":2}",
+      "local_newer" : false,
+      "local_only" : [
+        "symbol"
+      ],
+      "out" : "{\n  \"x\" : 3\n}",
+      "remote" : "{\"symbol\":\"QQQ\",\"x\":3}"
+    },
+    {
+      "base" : "[{\"id\":\"A\",\"name\":\"Main\",\"symbols\":[\"SPY\",\"QQQ\",\"IWM\"]}]",
+      "local" : "[{\"id\":\"A\",\"name\":\"Main\",\"symbols\":[\"SPY\",\"NVDA\",\"QQQ\"]}]",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "[\n  {\n    \"id\" : \"A\",\n    \"name\" : \"Main\",\n    \"symbols\" : [\n      \"SPY\",\n      \"NVDA\",\n      \"QQQ\",\n      \"TSLA\"\n    ]\n  }\n]",
+      "remote" : "[{\"id\":\"A\",\"name\":\"Main\",\"symbols\":[\"SPY\",\"QQQ\",\"IWM\",\"TSLA\"]}]"
+    },
+    {
+      "base" : "[{\"id\":\"A\",\"name\":\"Main\",\"symbols\":[\"SPY\",\"QQQ\",\"IWM\"]}]",
+      "local" : "[{\"id\":\"A\",\"name\":\"Main\",\"symbols\":[\"SPY\",\"NVDA\",\"QQQ\"]}]",
+      "local_newer" : false,
+      "local_only" : [
+
+      ],
+      "out" : "[\n  {\n    \"id\" : \"A\",\n    \"name\" : \"Main\",\n    \"symbols\" : [\n      \"AMD\",\n      \"SPY\",\n      \"NVDA\",\n      \"QQQ\",\n      \"TSLA\"\n    ]\n  }\n]",
+      "remote" : "[{\"id\":\"A\",\"name\":\"Main\",\"symbols\":[\"AMD\",\"SPY\",\"QQQ\",\"IWM\",\"TSLA\"]}]"
+    },
+    {
+      "base" : "[{\"id\":\"A\",\"name\":\"Main\",\"symbols\":[\"SPY\"]}]",
+      "local" : "[{\"id\":\"A\",\"name\":\"Main\",\"symbols\":[\"SPY\"]},{\"id\":\"B\",\"name\":\"New\",\"symbols\":[\"X\"]}]",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "[\n  {\n    \"id\" : \"A\",\n    \"name\" : \"Main\",\n    \"symbols\" : [\n      \"SPY\",\n      \"Z\"\n    ]\n  },\n  {\n    \"id\" : \"B\",\n    \"name\" : \"New\",\n    \"symbols\" : [\n      \"X\"\n    ]\n  },\n  {\n    \"id\" : \"C\",\n    \"name\" : \"Other\",\n    \"symbols\" : [\n      \"Y\"\n    ]\n  }\n]",
+      "remote" : "[{\"id\":\"C\",\"name\":\"Other\",\"symbols\":[\"Y\"]},{\"id\":\"A\",\"name\":\"Main\",\"symbols\":[\"SPY\",\"Z\"]}]"
+    },
+    {
+      "base" : "[{\"id\":\"A\",\"name\":\"Main\",\"symbols\":[\"SPY\"]},{\"id\":\"B\",\"name\":\"Old\",\"symbols\":[\"X\"]}]",
+      "local" : "[{\"id\":\"A\",\"name\":\"Main\",\"symbols\":[\"SPY\"]}]",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "[\n  {\n    \"id\" : \"A\",\n    \"name\" : \"Main\",\n    \"symbols\" : [\n      \"SPY\"\n    ]\n  },\n  {\n    \"id\" : \"B\",\n    \"name\" : \"Old\",\n    \"symbols\" : [\n      \"X\",\n      \"Y\"\n    ]\n  }\n]",
+      "remote" : "[{\"id\":\"A\",\"name\":\"Main\",\"symbols\":[\"SPY\"]},{\"id\":\"B\",\"name\":\"Old\",\"symbols\":[\"X\",\"Y\"]}]"
+    },
+    {
+      "base" : "[{\"id\":\"A\",\"name\":\"Main\",\"symbols\":[\"SPY\"]},{\"id\":\"B\",\"name\":\"Old\",\"symbols\":[\"X\"]}]",
+      "local" : "[{\"id\":\"A\",\"name\":\"Main\",\"symbols\":[\"QQQ\"]}]",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "[\n  {\n    \"id\" : \"A\",\n    \"name\" : \"Main\",\n    \"symbols\" : [\n      \"QQQ\"\n    ]\n  }\n]",
+      "remote" : "[{\"id\":\"A\",\"name\":\"Main\",\"symbols\":[\"SPY\"]},{\"id\":\"B\",\"name\":\"Old\",\"symbols\":[\"X\"]}]"
+    },
+    {
+      "base" : null,
+      "local" : "[{\"id\":\"L1\",\"name\":\"Watchlist\",\"symbols\":[\"SPY\",\"AAPL\"]},{\"id\":\"L2\",\"name\":\"Crypto\",\"symbols\":[\"BTC-USD\"]}]",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "[\n  {\n    \"id\" : \"R1\",\n    \"name\" : \"Watchlist\",\n    \"symbols\" : [\n      \"SPY\",\n      \"MSFT\",\n      \"AAPL\"\n    ]\n  },\n  {\n    \"id\" : \"L2\",\n    \"name\" : \"Crypto\",\n    \"symbols\" : [\n      \"BTC-USD\"\n    ]\n  }\n]",
+      "remote" : "[{\"id\":\"R1\",\"name\":\"Watchlist\",\"symbols\":[\"SPY\",\"MSFT\"]}]"
+    },
+    {
+      "base" : null,
+      "local" : "[{\"id\":\"m1\",\"length\":20,\"kind\":\"sma\"},{\"id\":\"m2\",\"length\":50,\"kind\":\"ema\"}]",
+      "local_newer" : false,
+      "local_only" : [
+
+      ],
+      "out" : "[\n  {\n    \"id\" : \"r1\",\n    \"kind\" : \"sma\",\n    \"length\" : 20\n  },\n  {\n    \"id\" : \"r2\",\n    \"kind\" : \"sma\",\n    \"length\" : 200\n  },\n  {\n    \"id\" : \"m2\",\n    \"kind\" : \"ema\",\n    \"length\" : 50\n  }\n]",
+      "remote" : "[{\"id\":\"r1\",\"length\":20,\"kind\":\"sma\"},{\"id\":\"r2\",\"length\":200,\"kind\":\"sma\"}]"
+    },
+    {
+      "base" : null,
+      "local" : "[{\"id\":\"L1\",\"name\":\"Watchlist\",\"symbols\":[\"A\"]},{\"id\":\"L2\",\"name\":\"Watchlist\",\"symbols\":[\"B\"]}]",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "[\n  {\n    \"id\" : \"R1\",\n    \"name\" : \"Watchlist\",\n    \"symbols\" : [\n      \"C\",\n      \"A\"\n    ]\n  },\n  {\n    \"id\" : \"L2\",\n    \"name\" : \"Watchlist\",\n    \"symbols\" : [\n      \"B\"\n    ]\n  }\n]",
+      "remote" : "[{\"id\":\"R1\",\"name\":\"Watchlist\",\"symbols\":[\"C\"]}]"
+    },
+    {
+      "base" : null,
+      "local" : "[{\"id\":\"R1\",\"name\":\"Main\",\"symbols\":[\"A\"]},{\"id\":\"L2\",\"name\":\"Main\",\"symbols\":[\"B\"]}]",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "[\n  {\n    \"id\" : \"R1\",\n    \"name\" : \"Main\",\n    \"symbols\" : [\n      \"C\",\n      \"A\"\n    ]\n  },\n  {\n    \"id\" : \"L2\",\n    \"name\" : \"Main\",\n    \"symbols\" : [\n      \"B\"\n    ]\n  }\n]",
+      "remote" : "[{\"id\":\"R1\",\"name\":\"Main\",\"symbols\":[\"C\"]}]"
+    },
+    {
+      "base" : "[1,2]",
+      "local" : "[1,2,3]",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "[\n  1,\n  2,\n  3\n]",
+      "remote" : "[0,1,2]"
+    },
+    {
+      "base" : "[1,2]",
+      "local" : "[1,2,3]",
+      "local_newer" : false,
+      "local_only" : [
+
+      ],
+      "out" : "[\n  0,\n  1,\n  2\n]",
+      "remote" : "[0,1,2]"
+    },
+    {
+      "base" : "[\"a\"]",
+      "local" : "[]",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "[\n  \"b\"\n]",
+      "remote" : "[\"a\",\"b\"]"
+    },
+    {
+      "base" : null,
+      "local" : "[]",
+      "local_newer" : false,
+      "local_only" : [
+
+      ],
+      "out" : "[\n  \"x\"\n]",
+      "remote" : "[\"x\"]"
+    },
+    {
+      "base" : null,
+      "local" : "[{\"id\":\"a\"}]",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "[\n  {\n    \"id\" : \"a\"\n  }\n]",
+      "remote" : "[\"x\"]"
+    },
+    {
+      "base" : "[\"a\",\"b\",\"c\"]",
+      "local" : "[\"c\",\"a\"]",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "[\n  \"c\",\n  \"e\",\n  \"a\",\n  \"d\"\n]",
+      "remote" : "[\"b\",\"d\",\"a\",\"c\",\"e\"]"
+    },
+    {
+      "base" : "[\"a\",\"b\",\"c\"]",
+      "local" : "[\"c\",\"a\"]",
+      "local_newer" : false,
+      "local_only" : [
+
+      ],
+      "out" : "[\n  \"d\",\n  \"a\",\n  \"c\",\n  \"e\"\n]",
+      "remote" : "[\"b\",\"d\",\"a\",\"c\",\"e\"]"
+    },
+    {
+      "base" : null,
+      "local" : "[\"x\",\"y\"]",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "[\n  \"x\",\n  \"w\",\n  \"y\",\n  \"z\"\n]",
+      "remote" : "[\"y\",\"z\",\"x\",\"w\"]"
+    },
+    {
+      "base" : "{\"current\":\"A\",\"layouts\":[{\"id\":\"A\",\"name\":\"Default\",\"studies\":[{\"id\":\"s1\",\"kind\":\"rsi\",\"params\":[14]}]}]}",
+      "local" : "{\"current\":\"B\",\"layouts\":[{\"id\":\"A\",\"name\":\"Default\",\"studies\":[{\"id\":\"s1\",\"kind\":\"rsi\",\"params\":[21]}]},{\"id\":\"B\",\"name\":\"Mine\",\"studies\":[]}]}",
+      "local_newer" : false,
+      "local_only" : [
+        "current"
+      ],
+      "out" : "{\n  \"current\" : \"B\",\n  \"layouts\" : [\n    {\n      \"id\" : \"A\",\n      \"name\" : \"Default\",\n      \"studies\" : [\n        {\n          \"id\" : \"s1\",\n          \"kind\" : \"rsi\",\n          \"params\" : [\n            21\n          ]\n        },\n        {\n          \"id\" : \"s2\",\n          \"kind\" : \"macd\",\n          \"params\" : [\n            12,\n            26,\n            9\n          ]\n        }\n      ]\n    },\n    {\n      \"id\" : \"B\",\n      \"name\" : \"Mine\",\n      \"studies\" : [\n\n      ]\n    }\n  ]\n}",
+      "remote" : "{\"current\":\"A\",\"layouts\":[{\"id\":\"A\",\"name\":\"Default\",\"studies\":[{\"id\":\"s1\",\"kind\":\"rsi\",\"params\":[14]},{\"id\":\"s2\",\"kind\":\"macd\",\"params\":[12,26,9]}]}]}"
+    },
+    {
+      "base" : "{\"k\":[1,{\"id\":\"z\"}]}",
+      "local" : "{\"k\":[1,{\"id\":\"z\",\"v\":1}]}",
+      "local_newer" : true,
+      "local_only" : [
+
+      ],
+      "out" : "{\n  \"k\" : [\n    1,\n    {\n      \"id\" : \"z\",\n      \"v\" : 1\n    }\n  ]\n}",
+      "remote" : "{\"k\":[2,{\"id\":\"z\"}]}"
+    }
+  ]
+}

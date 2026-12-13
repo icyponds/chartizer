@@ -11,6 +11,7 @@ pub mod net_volume;
 pub mod options;
 pub mod portfolio;
 pub mod presets;
+pub mod sync;
 pub mod ta;
 pub mod volume_profile;
 pub mod vwap;

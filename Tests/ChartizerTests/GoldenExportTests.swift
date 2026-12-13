@@ -459,4 +459,60 @@ final class GoldenExportTests: XCTestCase {
                            "filtered": venueSum(true), "unfiltered": venueSum(false), "medians": medians],
         ])
     }
+
+    @MainActor func testSyncMerge() throws {
+        try XCTSkipIf(out == nil, "set GOLDEN_OUT to write goldens")
+        // (base, local, remote, localNewer, localOnly)
+        let wl = { (id: String, name: String, syms: String) in "{\"id\":\"\(id)\",\"name\":\"\(name)\",\"symbols\":[\(syms)]}" }
+        var specs: [(String?, String, String, Bool, [String])] = [
+            (nil, "1", "1", true, []), (nil, "1", "2", true, []), (nil, "1", "2", false, []), ("1", "1", "2", true, []), ("1", "3", "1", false, []),
+            ("1", "1.0", "true", false, []), (nil, "true", "1", false, []), (nil, "null", "{}", true, []), ("{}", "[]", "{}", true, []),
+            ("{\"a\":1,\"b\":2}", "{\"a\":5,\"b\":2}", "{\"a\":1,\"b\":7}", true, []),
+            ("{\"a\":1,\"b\":2}", "{\"a\":5,\"b\":2}", "{\"a\":6,\"b\":7}", true, []),
+            ("{\"a\":1,\"b\":2}", "{\"a\":5,\"b\":2}", "{\"a\":6,\"b\":7}", false, []),
+            ("{\"a\":1,\"b\":2,\"c\":3}", "{\"a\":1,\"c\":4,\"x\":0}", "{\"b\":2,\"c\":3,\"a\":9}", true, []),
+            ("{\"a\":1,\"b\":2,\"c\":3}", "{\"b\":3,\"c\":4}", "{\"a\":1,\"b\":2,\"c\":5}", false, []),
+            (nil, "{\"a\":{\"x\":1},\"n\":null}", "{\"a\":{\"y\":2},\"n\":0}", true, []),
+            ("{\"symbol\":\"SPY\",\"theme\":\"dark\",\"zoom\":1}", "{\"symbol\":\"AAPL\",\"theme\":\"dark\",\"zoom\":2}",
+             "{\"symbol\":\"QQQ\",\"theme\":\"light\",\"zoom\":3}", false, ["symbol", "interval", "zoom"]),
+            ("{\"symbol\":\"SPY\",\"x\":1}", "{\"x\":2}", "{\"symbol\":\"QQQ\",\"x\":3}", false, ["symbol"]),
+            // Watchlists: symbols added and removed on both sides.
+            ("[\(wl("A", "Main", "\"SPY\",\"QQQ\",\"IWM\""))]", "[\(wl("A", "Main", "\"SPY\",\"NVDA\",\"QQQ\""))]",
+             "[\(wl("A", "Main", "\"SPY\",\"QQQ\",\"IWM\",\"TSLA\""))]", true, []),
+            ("[\(wl("A", "Main", "\"SPY\",\"QQQ\",\"IWM\""))]", "[\(wl("A", "Main", "\"SPY\",\"NVDA\",\"QQQ\""))]",
+             "[\(wl("A", "Main", "\"AMD\",\"SPY\",\"QQQ\",\"IWM\",\"TSLA\""))]", false, []),
+            ("[\(wl("A", "Main", "\"SPY\""))]", "[\(wl("A", "Main", "\"SPY\"")),\(wl("B", "New", "\"X\""))]",
+             "[\(wl("C", "Other", "\"Y\"")),\(wl("A", "Main", "\"SPY\",\"Z\""))]", true, []),
+            ("[\(wl("A", "Main", "\"SPY\"")),\(wl("B", "Old", "\"X\""))]", "[\(wl("A", "Main", "\"SPY\""))]",
+             "[\(wl("A", "Main", "\"SPY\"")),\(wl("B", "Old", "\"X\",\"Y\""))]", true, []),
+            ("[\(wl("A", "Main", "\"SPY\"")),\(wl("B", "Old", "\"X\""))]", "[\(wl("A", "Main", "\"QQQ\""))]",
+             "[\(wl("A", "Main", "\"SPY\"")),\(wl("B", "Old", "\"X\""))]", true, []),
+            // First sync: same names, different ids; unnamed items equal but for the id.
+            (nil, "[\(wl("L1", "Watchlist", "\"SPY\",\"AAPL\"")),\(wl("L2", "Crypto", "\"BTC-USD\""))]",
+             "[\(wl("R1", "Watchlist", "\"SPY\",\"MSFT\""))]", true, []),
+            (nil, "[{\"id\":\"m1\",\"length\":20,\"kind\":\"sma\"},{\"id\":\"m2\",\"length\":50,\"kind\":\"ema\"}]",
+             "[{\"id\":\"r1\",\"length\":20,\"kind\":\"sma\"},{\"id\":\"r2\",\"length\":200,\"kind\":\"sma\"}]", false, []),
+            (nil, "[\(wl("L1", "Watchlist", "\"A\"")),\(wl("L2", "Watchlist", "\"B\""))]", "[\(wl("R1", "Watchlist", "\"C\""))]", true, []),
+            (nil, "[\(wl("R1", "Main", "\"A\"")),\(wl("L2", "Main", "\"B\""))]", "[\(wl("R1", "Main", "\"C\""))]", true, []),
+            // Mixed arrays: newer side wins.
+            ("[1,2]", "[1,2,3]", "[0,1,2]", true, []), ("[1,2]", "[1,2,3]", "[0,1,2]", false, []),
+            ("[\"a\"]", "[]", "[\"a\",\"b\"]", true, []), (nil, "[]", "[\"x\"]", false, []), (nil, "[{\"id\":\"a\"}]", "[\"x\"]", true, []),
+            ("[\"a\",\"b\",\"c\"]", "[\"c\",\"a\"]", "[\"b\",\"d\",\"a\",\"c\",\"e\"]", true, []),
+            ("[\"a\",\"b\",\"c\"]", "[\"c\",\"a\"]", "[\"b\",\"d\",\"a\",\"c\",\"e\"]", false, []),
+            (nil, "[\"x\",\"y\"]", "[\"y\",\"z\",\"x\",\"w\"]", true, []),
+            // Layouts with nested ids.
+            ("{\"current\":\"A\",\"layouts\":[{\"id\":\"A\",\"name\":\"Default\",\"studies\":[{\"id\":\"s1\",\"kind\":\"rsi\",\"params\":[14]}]}]}",
+             "{\"current\":\"B\",\"layouts\":[{\"id\":\"A\",\"name\":\"Default\",\"studies\":[{\"id\":\"s1\",\"kind\":\"rsi\",\"params\":[21]}]},{\"id\":\"B\",\"name\":\"Mine\",\"studies\":[]}]}",
+             "{\"current\":\"A\",\"layouts\":[{\"id\":\"A\",\"name\":\"Default\",\"studies\":[{\"id\":\"s1\",\"kind\":\"rsi\",\"params\":[14]},{\"id\":\"s2\",\"kind\":\"macd\",\"params\":[12,26,9]}]}]}",
+             false, ["current"]),
+        ]
+        specs.append(("{\"k\":[1,{\"id\":\"z\"}]}", "{\"k\":[1,{\"id\":\"z\",\"v\":1}]}", "{\"k\":[2,{\"id\":\"z\"}]}", true, []))
+        var cases: [[String: Any]] = []
+        for (b, l, r, newer, lo) in specs {
+            let m = try CloudSync.mergeJSON(base: b.map { Data($0.utf8) }, local: Data(l.utf8), remote: Data(r.utf8), localNewer: newer, localOnly: Set(lo))
+            cases.append(["base": b ?? NSNull(), "local": l, "remote": r, "local_newer": newer, "local_only": lo,
+                          "out": String(decoding: m, as: UTF8.self)])
+        }
+        try write("sync.json", ["cases": cases])
+    }
 }
