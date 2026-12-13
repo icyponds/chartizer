@@ -3,6 +3,7 @@
 
 use super::BrokerError;
 use serde_json::Value;
+#[cfg(feature = "native-http")]
 use std::sync::Arc;
 #[cfg(feature = "native-http")]
 use std::time::Duration;
@@ -126,6 +127,7 @@ pub struct LocalGateway {
 }
 
 impl LocalGateway {
+    #[cfg(feature = "native-http")]
     pub fn new() -> LocalGateway {
         #[allow(deprecated)] // ring has no post-quantum key exchange; fine for market data and a local gateway.
         let provider = Arc::new(rustls::crypto::ring::default_provider());
@@ -135,14 +137,13 @@ impl LocalGateway {
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(LoopbackOnly(provider)))
             .with_no_client_auth();
-        #[cfg(feature = "native-http")]
-        let inner = Net::with_agent(ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent("Chartizer").tls_config(Arc::new(cfg)).build());
-        #[cfg(not(feature = "native-http"))]
-        let inner = {
-            let _ = cfg;
-            Net::new()
-        };
-        LocalGateway { inner }
+        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent("Chartizer").tls_config(Arc::new(cfg)).build();
+        LocalGateway { inner: Net::with_agent(agent) }
+    }
+    /// Without `native-http` the shell's transport sends (and checks) everything.
+    #[cfg(not(feature = "native-http"))]
+    pub fn new() -> LocalGateway {
+        LocalGateway { inner: Net::new() }
     }
 }
 
@@ -162,8 +163,10 @@ impl Transport for LocalGateway {
 }
 
 #[derive(Debug)]
+#[cfg(feature = "native-http")]
 struct LoopbackOnly(Arc<rustls::crypto::CryptoProvider>);
 
+#[cfg(feature = "native-http")]
 impl rustls::client::danger::ServerCertVerifier for LoopbackOnly {
     fn verify_server_cert(
         &self,

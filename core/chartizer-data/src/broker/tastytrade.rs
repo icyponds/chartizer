@@ -247,13 +247,20 @@ pub mod dxlink {
     use super::super::{num, BrokerError};
     use chartizer_core::Bar;
     use serde_json::{json, Value};
+    #[cfg(feature = "native-http")]
     use std::collections::BTreeMap;
+    #[cfg(feature = "native-http")]
     use std::io::ErrorKind;
+    #[cfg(feature = "native-http")]
     use std::net::TcpStream;
+    #[cfg(feature = "native-http")]
     use std::sync::Arc;
+    #[cfg(feature = "native-http")]
     use std::time::{Duration, Instant};
+    #[cfg(feature = "native-http")]
     use tungstenite::{Message, WebSocket};
 
+    #[cfg(feature = "native-http")]
     fn tls() -> Arc<rustls::ClientConfig> {
         let mut roots = rustls::RootCertStore::empty();
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -280,6 +287,13 @@ pub mod dxlink {
         ]
     }
 
+    /// Without `native-http` (the Mac and iOS slices) the shell keeps the websocket (`dxlink_plan`).
+    #[cfg(not(feature = "native-http"))]
+    pub fn fetch(_: &str, _: &str, _: &str, _: f64) -> Result<Vec<Bar>, BrokerError> {
+        Err(BrokerError::Network("no websocket transport".into()))
+    }
+
+    #[cfg(feature = "native-http")]
     pub fn fetch(url: &str, token: &str, symbol: &str, from: f64) -> Result<Vec<Bar>, BrokerError> {
         let net = |e: String| BrokerError::Network(e);
         let rest = url.strip_prefix("wss://").ok_or_else(|| BrokerError::Bad("Unexpected DXLink address".into()))?;
@@ -333,6 +347,7 @@ pub mod dxlink {
         Ok(rows.into_values().collect())
     }
 
+    #[cfg(feature = "native-http")]
     fn set_timeout(ws: &WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>, d: Duration) {
         if let tungstenite::stream::MaybeTlsStream::Rustls(s) = ws.get_ref() {
             s.sock.set_read_timeout(Some(d)).ok();
