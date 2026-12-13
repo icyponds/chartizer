@@ -1,0 +1,85 @@
+# QA checklist
+
+A full pass over the app before a release or after large changes, on the Mac and in the iOS Simulator (iPhone and
+iPad). Use a test copy with its own bundle id (see CLAUDE.md), never the real settings. Record each pass in the log at
+the bottom with what failed and the commit that fixed it.
+
+Priority when something fails: crashes > wrong data > broken interactions > layout > polish.
+
+## 0. Health
+
+- [ ] No new reports in `~/Library/Logs/DiagnosticReports/Chartizer-*.ips` (Mac and simulator apps)
+- [ ] `swift test` passes; `scripts/check-dod.sh` prints "Definition of done: OK"
+- [ ] `CHARTIZER_VALIDATE=1`: no bad candles, out-of-order times or unexplained spikes on any feed / timeframe
+- [ ] CPU near zero when idle (markets closed), memory stable after switching 30 symbols
+- [ ] First run (empty support folder): shipped defaults, `Store.firstRunReport` identical on Mac and iOS
+- [ ] Restore: quit and relaunch keeps symbol, timeframe, layout, windows, tabs, zoom
+
+## 1. Data, every asset class
+
+For each: quote, change, extended hours, chart on 1m / 1h / D / W / M, name and exchange under the symbol, logo or flag.
+
+- [ ] US stock (AAPL), ETF (SPY), foreign stock (7203.T, SAP.DE), ADR
+- [ ] Index (SPX, NDX), broker index (NAS100, US500) with each source (perp, futures, cash)
+- [ ] Futures: continuous (ES1!, CL1!, GC1!, ZN1!), dated (ESZ6), aliases (GOLD, USOIL)
+- [ ] Crypto spot (COINBASE:BTCUSD, KRAKEN:ETHUSD), perps (HYPERLIQUID:…USD.P, OKX …USDT.P), market cap (CRYPTOCAP:TOTAL)
+- [ ] FX (EURUSD), yields (US10Y, DE10Y), economic series (FRED), DVOL
+- [ ] Spreads and formulas (SPY/QQQ, ES1!-NQ1!)
+- [ ] Prices match the source within its delay (Yahoo, exchange page); D / EOD badges where data is delayed
+- [ ] Offline: no network gives a clear message, no crash, recovers when back
+
+## 2. Chart
+
+- [ ] Types: candles, bars, line, area, baseline, Heikin-Ashi
+- [ ] Every timeframe incl. starred chips; custom intervals
+- [ ] Zoom (scroll, pinch), pan, saved zoom per chart, zoom past history
+- [ ] Log, %, invert, auto scale, ETH; price axis drag and double-click to fit
+- [ ] Compare: add, hide, remove; % mode bases
+- [ ] Moving averages (8 types), every indicator in the library: add, edit inputs, move pane, remove
+- [ ] Volume profiles (visible range, fixed); net volume
+- [ ] Events: earnings, dividends, splits bubbles and cards
+- [ ] Drawings: every tool, magnet, select, drag handles, Delete, lock, clear; range labels don't overlap
+- [ ] Visual order, selection and Delete of lines / volume / profiles
+- [ ] Time zone for the time axis (exchange, UTC, local, other)
+- [ ] Crosshair legend values match the bar
+
+## 3. Workspace
+
+- [ ] Watchlists: create, rename, delete, sections (add, rename, collapse, reorder), move symbols, tab strip, flash
+- [ ] Search: stocks, futures, crypto, FX; + adds, compare button compares; keyboard (arrows, Return, ⌥Return, ⌘Return)
+- [ ] Layouts: save, load, rename, delete
+- [ ] Grid 1–3 stacked, 2×2, 3×2; per-cell symbol and timeframe; sync toggles
+- [ ] Tabs and windows (Mac): new, close, restore
+- [ ] Undo / redo of every change (menu, ⌘Z, iOS buttons, MCP undo)
+
+## 4. Panels
+
+- [ ] Financials: overview, EPS, estimates (quarterly / annual), dividends (quarterly, annual, adjusted / as paid), statements
+- [ ] Options: expiries, strikes ±N / all, columns, greeks, strategies (each preset), legs, payoff zoom, save / load
+- [ ] Futures curve: contracts, overlays
+- [ ] Portfolios: create, edit holdings, rebalance, dividends, chart, delete
+- [ ] Panel symbol switcher (Financials, Options, Curve)
+
+## 5. Look
+
+- [ ] Every built-in theme, light and dark; custom themes: create, edit, duplicate, export, import, delete
+- [ ] Match system appearance and switch live
+- [ ] Small and large windows (Mac); iPhone portrait / landscape; iPad portrait / landscape / split
+- [ ] Liquid Glass toolbars and panels; text never clipped or wrapped mid-word
+
+## 6. Settings and sync
+
+- [ ] Every settings page; each setting saved, and covered by Reset to defaults
+- [ ] Data sources: broker order, enable / disable, setup help; SEC email
+- [ ] Sync (scratch folder): Mac ↔ iPhone both ways; export / import
+
+## 7. MCP (Mac)
+
+- [ ] Every tool in `AppCommands.all` runs with valid input and returns a clear error on bad input
+- [ ] State-changing tools are undoable
+- [ ] README lists every tool
+
+## Log
+
+| Date | Platforms | Found | Fixed in |
+|---|---|---|---|
