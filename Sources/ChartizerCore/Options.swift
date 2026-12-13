@@ -140,8 +140,10 @@ enum OptionVenue: Equatable {
         let s = raw.uppercased()
         if Expr.parse(raw) != nil || CapSeries.of(raw) != nil || SymbolMap.fredSeries(raw) != nil { return .none }
         let y0 = SymbolMap.yahoo(raw)
-        let cryptoBase = CryptoDirectory.shared.resolve(raw)?.base ?? SymbolMap.cryptoProduct(raw)?.split(separator: "-").first.map(String.init)
-            ?? (["-USD", "-USDT", "-USDC"].contains { y0.hasSuffix($0) } ? y0.split(separator: "-").first.map(String.init) : nil)
+        let quoted = ["-USD", "-USDT", "-USDC"].contains { y0.hasSuffix($0) }
+        let fromProduct: String? = SymbolMap.cryptoProduct(raw)?.split(separator: "-").first.map(String.init)
+        let fromYahoo: String? = quoted ? y0.split(separator: "-").first.map(String.init) : nil
+        let cryptoBase: String? = CryptoDirectory.shared.resolve(raw)?.base ?? fromProduct ?? fromYahoo
         if let base = cryptoBase {
             return ["BTC", "ETH"].contains(base) ? .deribit(base) : .none
         }

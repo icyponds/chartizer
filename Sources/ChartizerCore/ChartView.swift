@@ -234,7 +234,7 @@ struct ChartView: View {
         let _ = activeTool != nil ? MagnetState.shared.active : false
         let _ = ThemeState.shared.id
         let _ = ThemeState.shared.revision
-        observersB(observersA(chartContent))
+        observersD(observersC(observersB(observersA(chartContent))))
     }
 
     // The body is split in pieces so older compilers (Xcode 26) type-check it in time.
@@ -380,6 +380,10 @@ struct ChartView: View {
             guard paneEditable else { return }
             store.eventCardShown = p.map { "\($0.kind == .dividend ? "dividend" : $0.kind == .upcoming ? "next earnings" : "earnings") \($0.date.formatted(.iso8601.year().month().day()))" }
         }
+    }
+
+    private func observersC<V: View>(_ v: V) -> some View {
+        v
         .onDisappear { tearDown() }
         .task(id: symbol) { await loadFinancials() }
         .task(id: profileSourceKey) { await loadProfileSources() }
@@ -388,19 +392,18 @@ struct ChartView: View {
         .onChange(of: bars.last?.close) { _, _ in recompute() }
         .onChange(of: averages) { _, _ in recompute() }
         .onChange(of: studies) { _, _ in recompute() }
-        .onReceive(NotificationCenter.default.publisher(for: NetVolumeService.ready)) { _ in
-            if studies.contains(where: { $0.kind == .netVolume }) { recompute() }
-        }
+        .onReceive(NotificationCenter.default.publisher(for: NetVolumeService.ready)) { _ in netVolumeReady() }
+    }
+
+    private func observersD<V: View>(_ v: V) -> some View {
+        v
         // Outputs carry theme colors (volume profile value-area lines).
         .onChange(of: ThemeState.shared.id) { _, _ in recompute() }
         .onChange(of: events.count) { _, _ in recompute() }
         .onChange(of: compares) { _, _ in recompute() }
         .onChange(of: options.log) { _, _ in manualRange = nil; onSetAutoScale(true) }
         .onChange(of: options.percent) { _, _ in manualRange = nil; onSetAutoScale(true) }
-        .onChange(of: options.autoScale) { _, auto in
-            if auto { manualRange = nil; if savedPriceScale != nil { onPriceScaleChange(nil) } }
-            else if manualRange == nil, savedPriceScale == nil { manualRange = ref.lastRange }
-        }
+        .onChange(of: options.autoScale) { _, auto in autoScaleChanged(auto) }
         .onChange(of: activeTool) { _, _ in pending = [] }
         .modifier(DropRange(keys: [symbol, interval.rawValue, paneEditable ? String(store.priceScaleVersion) : ""], range: $manualRange))
     }
@@ -1469,6 +1472,21 @@ struct ChartView: View {
         restoreZoom()
         // The plot's width is known after the first layout.
         DispatchQueue.main.async { restoreZoom() }
+    }
+
+    private func netVolumeReady() {
+        if studies.contains(where: { $0.kind == .netVolume }) { recompute() }
+    }
+
+    private func autoScaleChanged(_ auto: Bool) {
+        if auto {
+            manualRange = nil
+            if savedPriceScale != nil { onPriceScaleChange(nil) }
+            return
+        }
+        let noRange: Bool = manualRange == nil
+        let noSaved: Bool = savedPriceScale == nil
+        if noRange && noSaved { manualRange = ref.lastRange }
     }
 
     private func tearDown() {

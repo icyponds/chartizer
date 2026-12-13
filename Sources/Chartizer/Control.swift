@@ -630,18 +630,22 @@ enum AppCommands {
                  "eps_estimate": num(p.epsEst?.avg), "eps_high": num(p.epsEst?.high), "eps_low": num(p.epsEst?.low), "analysts": p.epsEst?.count ?? NSNull(),
                  "revenue": num(p.revenue), "revenue_estimate": num(p.revEst?.avg), "revenue_from_release": p.revenueFromRelease]
             }
-            return ["symbol": sym, "name": f.name ?? NSNull(), "currency": f.currency ?? NSNull(), "market_cap": num(f.marketCap),
-                    "pe_trailing": num(f.trailingPE), "pe_forward": num(f.forwardPE), "eps_trailing": num(f.trailingEPS), "eps_forward": num(f.forwardEPS),
-                    "next_earnings": iso(f.nextEarnings), "next_earnings_estimated": f.nextEarningsIsEstimate,
-                    "dividend_yield": num(f.dividendYield), "dividend_annual": num(f.dividendRate), "ex_dividend": iso(f.exDividendDate),
-                    "dividend_pay_date": iso(f.dividendPayDate), "payout_ratio": num(f.payoutRatio),
-                    "quarterly": f.quarterly.map(period), "annual": f.annual.map(period),
-                    "dividends_by_quarter": FinancialsView.dividendGroups(divs, annual: false).map { ["period": $0.label, "per_share": num($0.reported)] },
-                    "dividends_by_year": FinancialsView.dividendGroups(divs, annual: true).map { ["period": $0.label, "per_share": num($0.reported)] },
-                    "special_dividends": FinancialsView.specials(divs).map { ["ex_date": iso($0.time), "per_share": num($0.value)] },
-                    "dividends_by_year_as_paid": FinancialsView.dividendGroups(FinancialsView.asPaid(divs, splits: splits), annual: true).map { ["period": $0.label, "per_share": num($0.reported)] },
-                    "splits": splits.map { ["date": iso($0.date), "ratio": $0.ratio] },
-                    "statements": f.statements.mapValues { $0.map { ["date": iso($0.date), "value": $0.value] } }]
+            // Built in parts so older compilers (Xcode 26) type-check it in time.
+            func perShare(_ g: [BarGroup]) -> [[String: Any]] { g.map { ["period": $0.label, "per_share": num($0.reported)] } }
+            var out: [String: Any] = ["symbol": sym, "name": f.name ?? NSNull(), "currency": f.currency ?? NSNull(), "market_cap": num(f.marketCap)]
+            out["pe_trailing"] = num(f.trailingPE); out["pe_forward"] = num(f.forwardPE)
+            out["eps_trailing"] = num(f.trailingEPS); out["eps_forward"] = num(f.forwardEPS)
+            out["next_earnings"] = iso(f.nextEarnings); out["next_earnings_estimated"] = f.nextEarningsIsEstimate
+            out["dividend_yield"] = num(f.dividendYield); out["dividend_annual"] = num(f.dividendRate); out["ex_dividend"] = iso(f.exDividendDate)
+            out["dividend_pay_date"] = iso(f.dividendPayDate); out["payout_ratio"] = num(f.payoutRatio)
+            out["quarterly"] = f.quarterly.map(period); out["annual"] = f.annual.map(period)
+            out["dividends_by_quarter"] = perShare(FinancialsView.dividendGroups(divs, annual: false))
+            out["dividends_by_year"] = perShare(FinancialsView.dividendGroups(divs, annual: true))
+            out["special_dividends"] = FinancialsView.specials(divs).map { e -> [String: Any] in ["ex_date": iso(e.time), "per_share": num(e.value)] }
+            out["dividends_by_year_as_paid"] = perShare(FinancialsView.dividendGroups(FinancialsView.asPaid(divs, splits: splits), annual: true))
+            out["splits"] = splits.map { sp -> [String: Any] in ["date": iso(sp.date), "ratio": sp.ratio] }
+            out["statements"] = f.statements.mapValues { rows in rows.map { r -> [String: Any] in ["date": iso(r.date), "value": r.value] } }
+            return out
         })
         c.append(AppCommand(name: "get_estimates", summary: "Analyst consensus for the coming quarters and fiscal years: EPS (avg/high/low, analysts) and revenue, with the sources used (Yahoo for the next 2 quarters and years with revenue, Nasdaq for EPS further out).",
                    params: [.opt("symbol", .string, "Defaults to the chart's symbol")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
