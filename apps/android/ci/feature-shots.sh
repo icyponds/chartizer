@@ -28,6 +28,13 @@ shot compare --es compare "$(q 'QQQ,IWM,NVDA/AMD')"
 shot compare-dialog --es compare "$(q 'QQQ,AAPL/MSFT')" --es popup compare
 shot search-toyota --es search toyota
 shot grid-2x2 --es grid 2x2 --es interval D
+# Dragged dividers (rows 65/35, the top row's cells 60/40) and the shared crosshair across the charts.
+shot grid-dragged --es grid 2x2 --es grid_sizes "$(q '0.65,0.35;0.6,0.4;0.5,0.5')" --es interval D --es hover "$(q '100,150')"
+# Crypto from Kraken, Binance and OKX (public market data: demo off, generated bars only if the network fails).
+shot kraken-btc --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'KRAKEN:BTCUSD')" --es interval 4h
+shot binance-btc --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'BINANCE:BTCUSDT')" --es interval 1h
+shot okx-btc --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'OKX:BTCUSDT')" --es interval D
+shot search-btc-venues --es search btc
 shot grid-sheet --es popup grid
 shot layouts-menu --es popup layouts
 shot events-card --es events card
@@ -45,5 +52,6 @@ shot settings-tab --es tab settings
 shot settings-zones --es tab settings --es popup zones
 shot theme-editor --es tab settings --es popup theme-edit
 shot sync-settings --es tab settings --es popup sync --es sync_demo 1
+shot data-sources --es tab settings --es popup data-sources
 shot theme-custom-dark --es popup theme-demo --es prefs "$(q '{"appearance":"dark"}')"
 shot theme-midnight --es prefs "$(q '{"appearance":"dark","darkTheme":"midnight","chart.timeZone":"Asia/Tokyo"}')"

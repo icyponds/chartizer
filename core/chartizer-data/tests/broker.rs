@@ -1,0 +1,537 @@
+//! Broker market-data sources, offline: recorded responses with dummy values (tests/fixtures/broker), symbol mapping,
+//! OAuth 1 signing, PKCE and state, the sign-in flows over a fake transport, routing, and a check that no broker
+//! module names an order, trade, account, balance, position or transfer endpoint.
+
+use chartizer_core::futures::Now;
+use chartizer_core::options::OptionRight;
+use chartizer_core::Interval;
+use chartizer_data::broker::http::{is_loopback_url, Fake, Transport};
+use chartizer_data::broker::oauth::{self, OAuth1};
+use chartizer_data::broker::{self, *};
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+fn fixture(name: &str) -> String {
+    std::fs::read_to_string(format!("{}/tests/fixtures/broker/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+fn fx(name: &str) -> Value {
+    serde_json::from_str(&fixture(name)).unwrap()
+}
+
+/// 2026-12-13 12:00 New York.
+const NOW: f64 = 1_797_181_200.0;
+
+fn now() -> Now {
+    Now::new(NOW, chrono_tz::America::New_York)
+}
+
+fn ctx(fake: Fake, creds: Creds) -> (Ctx, Arc<Fake>) {
+    let f = Arc::new(fake);
+    let http: Arc<dyn Transport> = f.clone();
+    (Ctx::new(http, creds, NOW), f)
+}
+
+// MARK: - Sign-in helpers
+
+#[test]
+fn oauth1_signature_matches_the_rfc_example() {
+    // RFC 5849 section 1.2 / the OAuth 1.0 spec's photos.example.net example (documentation values, not real keys).
+    let o = OAuth1 { consumer_key: "dpf43f3p2l4k3l03", consumer_secret: "kd94hf93k423kf44", token: Some("nnch734d00sl2jdk"), token_secret: Some("pfkkdhi9sl3r4s00") };
+    let params: Vec<(String, String)> = [
+        ("oauth_consumer_key", "dpf43f3p2l4k3l03"),
+        ("oauth_nonce", "kllo9940pd9333jh"),
+        ("oauth_signature_method", "HMAC-SHA1"),
+        ("oauth_timestamp", "1191242096"),
+        ("oauth_token", "nnch734d00sl2jdk"),
+        ("oauth_version", "1.0"),
+    ]
+    .iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    assert_eq!(o.signature("GET", "http://photos.example.net/photos?file=vacation.jpg&size=original", &params), "tR3+Ty81lMeYAr/Fid0kMTYa/WM=");
+    let h = o.header("GET", "http://photos.example.net/photos?file=vacation.jpg&size=original", &[], "kllo9940pd9333jh", 1191242096);
+    assert!(h.starts_with("OAuth realm=\"\","));
+    assert!(h.contains("oauth_signature=\"tR3%2BTy81lMeYAr%2FFid0kMTYa%2FWM%3D\""), "{h}");
+    assert!(!h.contains("kd94hf93k423kf44") && !h.contains("pfkkdhi9sl3r4s00"), "secrets never go in the header");
+}
+
+#[test]
+fn pkce_and_state() {
+    // RFC 7636 appendix B.
+    assert_eq!(oauth::pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+    let (v1, c1) = oauth::pkce();
+    let (v2, _) = oauth::pkce();
+    assert_eq!(v1.len(), 43);
+    assert!(v1.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+    assert_ne!(v1, v2);
+    assert_eq!(c1, oauth::pkce_challenge(&v1));
+    let (s1, s2) = (oauth::new_state(), oauth::new_state());
+    assert!(s1.len() >= 22 && s1 != s2);
+    assert_eq!(oauth::new_nonce().len(), 32);
+}
+
+#[test]
+fn encoding_and_forms() {
+    assert_eq!(oauth::encode("a b&c=d/é~"), "a%20b%26c%3Dd%2F%C3%A9~");
+    assert_eq!(oauth::decode("a%20b%26c%3Dd%2F%C3%A9~"), "a b&c=d/é~");
+    assert_eq!(oauth::form_get("oauth_token=abc%2B1&oauth_token_secret=xyz", "oauth_token").as_deref(), Some("abc+1"));
+    assert_eq!(oauth::query_param("https://127.0.0.1/?code=C0DE%40x&session=s&state=st", "code").as_deref(), Some("C0DE@x"));
+    assert_eq!(oauth::form_body(&[("b", "2 3"), ("a", "1")]), "a=1&b=2%203");
+    assert!(is_loopback_url("https://localhost:5000"));
+    assert!(is_loopback_url("https://127.0.0.1:5000/v1/api"));
+    assert!(is_loopback_url("https://[::1]:5000"));
+    assert!(!is_loopback_url("https://example.com:5000"));
+    assert!(!is_loopback_url("https://localhost.example.com"));
+}
+
+// MARK: - Symbol mapping
+
+#[test]
+fn symbol_mapping() {
+    let n = now();
+    let m = |s: &str, b: BrokerId| broker_symbol(s, b, n);
+    assert_eq!(m("AAPL", BrokerId::Schwab).as_deref(), Some("AAPL"));
+    assert_eq!(m("SPX", BrokerId::Schwab).as_deref(), Some("$SPX"));
+    assert_eq!(m("ES1!", BrokerId::Schwab).as_deref(), Some("/ES"));
+    assert_eq!(m("AAPL261218C00250000", BrokerId::Schwab).as_deref(), Some("AAPL  261218C00250000"));
+    assert_eq!(m("BRK.B", BrokerId::Tastytrade).as_deref(), Some("BRK/B"));
+    assert_eq!(m("AAPL261218C00250000", BrokerId::Tastytrade).as_deref(), Some("AAPL  261218C00250000"));
+    assert_eq!(m("AAPL261218C00250000", BrokerId::Etrade).as_deref(), Some("AAPL:2026:12:18:CALL:250"));
+    assert_eq!(m("AAPL261218C00250000", BrokerId::Tradier).as_deref(), Some("AAPL261218C00250000"));
+    assert_eq!(m("SPX", BrokerId::Tradier).as_deref(), Some("SPX"));
+    assert_eq!(m("TSX:SHOP", BrokerId::Tradier), None);
+    assert_eq!(m("ES1!", BrokerId::Tradier), None);
+    assert_eq!(m("SPX", BrokerId::Alpaca), None);
+    assert_eq!(m("AAPL", BrokerId::Alpaca).as_deref(), Some("AAPL"));
+    assert_eq!(m("AAPL", BrokerId::Ibkr).as_deref(), Some("AAPL"));
+    assert_eq!(m("ES1!", BrokerId::Ibkr), None);
+    assert_eq!(m("LSE:VOD", BrokerId::Ibkr), None);
+    // Back to Chartizer's symbols (search hits).
+    assert_eq!(chart_symbol("$SPX", BrokerId::Schwab, n), "SPX");
+    assert_eq!(chart_symbol("BRK/B", BrokerId::Tastytrade, n), "BRK.B");
+}
+
+// MARK: - Parsers
+
+#[test]
+fn etrade_parsers() {
+    let q = etrade::parse_quotes(&fx("etrade_quote.json"));
+    assert_eq!(q.len(), 2);
+    assert_eq!(q["AAPL"].price, 251.25);
+    assert_eq!(q["AAPL"].previous_close, 248.5);
+    assert_eq!(q["MSFT"].price, 430.10);
+    let e = etrade::parse_expiries(&fx("etrade_expiries.json"));
+    assert_eq!(e.len(), 2);
+    assert!(e[0] < e[1]);
+    assert_eq!(chartizer_core::option_chain::day(e[0]), "2026-12-18");
+    let c = etrade::parse_chain(&fx("etrade_chain.json"), "AAPL", e.clone(), e[0], None, 0.04, NOW);
+    assert_eq!(c.underlying, 250.0);
+    assert_eq!(c.source, "E*TRADE (real-time)");
+    assert_eq!(c.calls.len(), 2);
+    assert_eq!(c.calls[0].strike, 240.0);
+    assert_eq!(c.calls[1].id, "AAPL261218C00250000");
+    assert_eq!(c.calls[1].source_iv, Some(0.27));
+    assert_eq!(c.puts[0].source_iv, None);
+    assert_eq!(c.puts[0].right, OptionRight::Put);
+    assert_eq!(etrade::parse_lookup(&fx("etrade_lookup.json"))[0].symbol, "AAPL");
+    assert_eq!(etrade::et_day(NOW), "2026-12-13");
+    assert_eq!(etrade::next_midnight_et(NOW), NOW + 12.0 * 3600.0);
+}
+
+#[test]
+fn schwab_parsers() {
+    let q = schwab::parse_quotes(&fx("schwab_quotes.json"));
+    assert_eq!(q.len(), 2);
+    assert_eq!(q["AAPL"].price, 251.25);
+    assert_eq!(q["$SPX"].price, 6050.5);
+    let b = schwab::parse_candles(&fx("schwab_candles.json"));
+    assert_eq!(b.len(), 2);
+    assert_eq!(b[0].time, 1765519200.0);
+    let e = schwab::parse_expiries(&fx("schwab_expirations.json"));
+    assert_eq!(e.len(), 2);
+    let c = schwab::parse_chain(&fx("schwab_chain.json"), "AAPL", e.clone(), e[0], 0.04, NOW);
+    assert_eq!(c.underlying, 251.25);
+    assert_eq!(c.calls.iter().map(|x| x.strike).collect::<Vec<_>>(), vec![240.0, 250.0]);
+    assert_eq!(c.calls[1].id, "AAPL261218C00250000");
+    assert_eq!(c.calls[1].source_iv, Some(0.275));
+    assert_eq!(c.calls[0].source_iv, None, "Schwab's -999 means none");
+    assert_eq!(c.puts.len(), 1);
+}
+
+#[test]
+fn schwab_sign_in_address() {
+    let u = schwab::authorize_url("dummy-app-key", "st4te", None);
+    assert!(u.starts_with("https://api.schwabapi.com/v1/oauth/authorize?client_id=dummy-app-key&redirect_uri=https%3A%2F%2F127.0.0.1&response_type=code&state=st4te"));
+    assert!(!u.contains("code_challenge"));
+    assert!(schwab::authorize_url("k", "s", Some("chal")).contains("&code_challenge=chal&code_challenge_method=S256"));
+    assert_eq!(schwab::code_from("https://127.0.0.1/?code=C0.DE%40&session=x&state=st4te", Some("st4te")).unwrap(), "C0.DE@");
+    assert_eq!(schwab::code_from("https://127.0.0.1/?code=C0DE", Some("st4te")).unwrap(), "C0DE");
+    assert!(matches!(schwab::code_from("https://127.0.0.1/?code=C0DE&state=other", Some("st4te")), Err(BrokerError::Auth(_))));
+    assert_eq!(schwab::code_from("  C0DE%40  ", None).unwrap(), "C0DE@");
+    assert!(schwab::code_from("", None).is_err());
+    assert!(schwab::code_from("not a code", None).is_err());
+}
+
+#[test]
+fn schwab_code_exchange_and_refresh() {
+    let fake = Fake::new().on("/v1/oauth/token", 200, &fixture("schwab_token.json")).on("/marketdata/v1/quotes", 200, &fixture("schwab_quotes.json"));
+    let (c, f) = ctx(fake, Creds::default());
+    let t = schwab::exchange_code(c.http.as_ref(), "dummy-app-key", "dummy-app-secret", "C0DE", None).unwrap();
+    assert_eq!(t.refresh, "dummy-refresh-0000");
+    assert_eq!(t.expires_in, 1800.0);
+    let r = &f.requests()[0];
+    assert_eq!(r.method, "POST");
+    assert_eq!(r.header_value("Authorization"), Some(oauth::basic("dummy-app-key", "dummy-app-secret").as_str()));
+    assert_eq!(r.body.as_deref(), Some("code=C0DE&grant_type=authorization_code&redirect_uri=https%3A%2F%2F127.0.0.1"));
+    // A saved sign-in: the access token comes from the refresh token once, then from memory.
+    let creds = Creds::default()
+        .with("appKey", "dummy-app-key")
+        .with("appSecret", "dummy-app-secret")
+        .with("refreshToken", "dummy-refresh-0000")
+        .with("refreshIssued", ((NOW - 86400.0) as i64).to_string());
+    let c = Ctx { creds, ..c };
+    let q = schwab::quotes(&c, &["AAPL".into()]).unwrap();
+    assert_eq!(q["AAPL"].price, 251.25);
+    schwab::quotes(&c, &["AAPL".into()]).unwrap();
+    let reqs = f.requests();
+    assert_eq!(reqs.iter().filter(|r| r.url.contains("/oauth/token")).count(), 2, "one exchange, one refresh");
+    assert_eq!(reqs.last().unwrap().header_value("Authorization"), Some("Bearer dummy-access-0000"));
+    // A week later: sign in again, without a request.
+    let old = Ctx { creds: c.creds.clone().with("refreshIssued", ((NOW - 8.0 * 86400.0) as i64).to_string()), tokens: Default::default(), ..c };
+    assert!(matches!(schwab::quotes(&old, &["AAPL".into()]), Err(BrokerError::Auth(_))));
+}
+
+#[test]
+fn tradier_parsers_and_requests() {
+    let q = tradier::parse_quotes(&fx("tradier_quotes.json"));
+    assert_eq!(q["AAPL"].previous_close, 248.5);
+    assert_eq!(q["SPY"].previous_close, 600.1);
+    assert_eq!(tradier::parse_quotes(&fx("tradier_quote_single.json")).len(), 1, "one quote comes as an object");
+    let h = tradier::parse_history(&fx("tradier_history.json"));
+    assert_eq!(h.len(), 2);
+    assert_eq!(h[0].time, tradier::ny_midnight("2026-12-10").unwrap());
+    assert_eq!(tradier::parse_timesales(&fx("tradier_timesales.json"))[1].close, 248.8);
+    let e = tradier::parse_expirations(&fx("tradier_expirations.json"));
+    assert_eq!(e.len(), 2);
+    assert_eq!(tradier::parse_expirations(&json!({"expirations": {"date": "2026-12-18"}})).len(), 1);
+    let c = tradier::parse_chain(&fx("tradier_chain.json"), "AAPL", e.clone(), e[0], 251.0, 0.04, NOW);
+    assert_eq!(c.calls[0].source_iv, Some(0.275));
+    assert_eq!(c.puts[0].source_iv, None);
+    assert_eq!(c.source, "Tradier (real-time)");
+    assert_eq!(tradier::parse_lookup(&fx("tradier_lookup.json"))[0].name, "Apple Inc");
+
+    let (c, f) = ctx(Fake::new().on("/markets/quotes", 200, &fixture("tradier_quotes.json")), Creds::default().with("token", "dummy-tradier-token"));
+    let q = tradier::quotes(&c, &["AAPL".into(), "SPY".into()]).unwrap();
+    assert_eq!(q.len(), 2);
+    let r = &f.requests()[0];
+    assert_eq!(r.url, "https://api.tradier.com/v1/markets/quotes?symbols=AAPL%2CSPY");
+    assert_eq!(r.header_value("Authorization"), Some("Bearer dummy-tradier-token"));
+    // A refused token is a sign-in problem.
+    let (c, _) = ctx(Fake::new().on("/markets/quotes", 401, "Invalid Access Token"), Creds::default().with("token", "dummy"));
+    assert!(matches!(tradier::quotes(&c, &["AAPL".into()]), Err(BrokerError::Auth(_))));
+}
+
+#[test]
+fn alpaca_parsers_and_paging() {
+    let q = alpaca::parse_snapshots(&fx("alpaca_snapshots.json"));
+    assert_eq!(q["AAPL"].price, 251.25);
+    assert_eq!(q["AAPL"].previous_close, 248.5);
+    assert_eq!(q["MSFT"].price, 430.1);
+    let fake = Fake::new().on("page_token=dummy-page-2", 200, &fixture("alpaca_bars_page2.json")).on("/v2/stocks/AAPL/bars", 200, &fixture("alpaca_bars_page1.json"));
+    let (c, f) = ctx(fake, Creds::default().with("keyID", "dummy-key-id").with("secret", "dummy-secret").with("feed", "iex"));
+    let b = alpaca::bars(&c, "AAPL", Interval::D1).unwrap();
+    assert_eq!(b.len(), 2);
+    assert_eq!(b[1].close, 251.25);
+    let reqs = f.requests();
+    assert_eq!(reqs.len(), 2);
+    assert!(reqs[0].url.starts_with("https://data.alpaca.markets/v2/stocks/AAPL/bars?"));
+    assert!(reqs[0].url.contains("feed=iex") && reqs[0].url.contains("timeframe=1Day"));
+    assert_eq!(reqs[0].header_value("APCA-API-KEY-ID"), Some("dummy-key-id"));
+}
+
+#[test]
+fn tastytrade_parsers() {
+    let q = tastytrade::parse_quotes(&fx("tastytrade_quotes.json"));
+    assert_eq!(q.len(), 2);
+    assert_eq!(q["AAPL"].price, 251.25);
+    assert_eq!(q["/ESZ6"].price, 6050.25);
+    assert_eq!(tastytrade::symbol_type("/ESZ6"), "future");
+    assert_eq!(tastytrade::symbol_type("AAPL  261218C00250000"), "equity-option");
+    assert_eq!(tastytrade::symbol_type("BTC/USD"), "cryptocurrency");
+    assert_eq!(tastytrade::symbol_type("BRK/B"), "equity");
+    let n = tastytrade::parse_nested(&fx("tastytrade_nested.json"));
+    assert_eq!(n.len(), 2);
+    assert_eq!(n[0].1.len(), 4);
+    let rows: std::collections::HashMap<String, Value> = [
+        ("AAPL  261218C00250000".to_string(), json!({"bid": "5.1", "ask": "5.3", "mark": "5.2", "open-interest": 8000})),
+        ("AAPL".to_string(), json!({"last": "251.25"})),
+    ]
+    .into_iter()
+    .collect();
+    let e: Vec<f64> = n.iter().map(|x| x.0).collect();
+    let c = tastytrade::build_chain(&n[0].1, &rows, "AAPL", "AAPL", e.clone(), e[0], 0.04, NOW);
+    assert_eq!(c.underlying, 251.25);
+    assert_eq!(c.calls.len(), 2);
+    assert_eq!(c.calls[1].id, "AAPL261218C00250000");
+    assert_eq!(c.calls[1].bid, Some(5.1));
+    assert_eq!(c.calls[1].open_interest, Some(8000));
+    let s = tastytrade::parse_search(&fx("tastytrade_search.json"));
+    assert_eq!(s[0].symbol, "BRK/B");
+    let bars = tastytrade::dxlink::parse_compact(&fx("dxlink_feed.json")["data"]);
+    assert_eq!(bars.len(), 2, "NaN prices are skipped");
+    assert_eq!(bars[1].volume, 0.0, "NaN volume is 0");
+    let m = tastytrade::dxlink::messages("dummy-quote-token", "AAPL{=1d}", 1.0);
+    assert_eq!(m[1]["token"], "dummy-quote-token");
+    assert_eq!(m[4]["add"][0]["fromTime"], 1000);
+    assert_eq!(tastytrade::candle_period(Interval::M5).0, "5m");
+    assert_eq!(tastytrade::candle_period(Interval::H4).0, "1h");
+    assert_eq!(tastytrade::candle_period(Interval::W1).0, "1d");
+}
+
+#[test]
+fn tastytrade_access_token_is_cached() {
+    let fake = Fake::new()
+        .on("/oauth/token", 200, r#"{"access_token": "dummy-tt-access", "expires_in": 900}"#)
+        .on("/market-data/by-type", 200, &fixture("tastytrade_quotes.json"));
+    let (c, f) = ctx(fake, Creds::default().with("clientSecret", "dummy-client-secret").with("refreshToken", "dummy-refresh"));
+    tastytrade::quotes(&c, &["AAPL".into(), "/ESZ6".into()]).unwrap();
+    tastytrade::quotes(&c, &["AAPL".into()]).unwrap();
+    let reqs = f.requests();
+    assert_eq!(reqs.iter().filter(|r| r.url.contains("/oauth/token")).count(), 1);
+    assert_eq!(reqs[1].url, "https://api.tastyworks.com/market-data/by-type?equity=AAPL&future=%2FESZ6");
+    let tok = &reqs[0];
+    assert!(tok.body.as_deref().unwrap().contains("grant_type=refresh_token"));
+    let (c, _) = ctx(Fake::new().on("/oauth/token", 400, r#"{"error": "invalid_grant"}"#), Creds::default().with("clientSecret", "x").with("refreshToken", "y"));
+    assert!(matches!(tastytrade::access_token(&c), Err(BrokerError::Auth(_))));
+}
+
+#[test]
+fn ibkr_parsers_and_local_only() {
+    assert_eq!(ibkr::pick_conid(&fx("ibkr_search.json"), "STK").as_deref(), Some("265598"), "the US listing");
+    let by: std::collections::HashMap<String, String> = [("265598".to_string(), "AAPL".to_string()), ("756733".to_string(), "SPY".to_string())].into_iter().collect();
+    let q = ibkr::parse_snapshot(&fx("ibkr_snapshot.json"), &by);
+    assert_eq!(q["AAPL"].price, 251.25);
+    assert_eq!(q["AAPL"].previous_close, 248.5);
+    assert_eq!(q["SPY"].price, 6050.5);
+    let h = ibkr::parse_history(&fx("ibkr_history.json"));
+    assert!(h[0].time < h[1].time);
+    assert_eq!(ibkr::history_request(Interval::M15), ("15min", "10d"));
+    assert_eq!(ibkr::history_request(Interval::D1), ("1d", "3y"));
+    assert_eq!(ibkr::history_request(Interval::W1), ("1w", "15y"));
+    // A gateway elsewhere is refused before any request.
+    let (c, f) = ctx(Fake::new(), Creds::default().with("gateway", "https://example.com:5000"));
+    assert!(ibkr::check_sign_in(&c).is_err());
+    assert!(f.requests().is_empty());
+    let (c, _) = ctx(Fake::new().on("/iserver/auth/status", 200, r#"{"authenticated": false}"#), Creds::default().with("gateway", "https://localhost:5000"));
+    assert!(matches!(ibkr::check_sign_in(&c), Err(BrokerError::Auth(_))));
+    assert!(chartizer_data::broker::http::LocalGateway::new().send(&chartizer_data::broker::http::Req::get("https://example.com/")).is_err());
+}
+
+#[test]
+fn etrade_sign_in_and_renewal() {
+    let fake = Fake::new()
+        .on("/oauth/request_token", 200, "oauth_token=dummy-req%2Btoken&oauth_token_secret=dummy-req-secret&oauth_callback_confirmed=true")
+        .on("/oauth/access_token", 200, "oauth_token=dummy-access&oauth_token_secret=dummy-access-secret")
+        .on("/oauth/renew_access_token", 200, "Access Token has been renewed")
+        .on("/v1/market/quote/", 200, &fixture("etrade_quote.json"));
+    let (c, f) = ctx(fake, Creds::default());
+    let (t, s) = etrade::request_token(c.http.as_ref(), "dummy-ck", "dummy-cs", true, NOW).unwrap();
+    assert_eq!((t.as_str(), s.as_str()), ("dummy-req+token", "dummy-req-secret"));
+    assert_eq!(etrade::authorize_url("dummy-ck", &t), "https://us.etrade.com/e/t/etws/authorize?key=dummy-ck&token=dummy-req%2Btoken");
+    let r0 = &f.requests()[0];
+    assert_eq!(r0.url, "https://apisb.etrade.com/oauth/request_token");
+    assert!(r0.header_value("Authorization").unwrap().contains("oauth_callback=\"oob\""));
+    let (at, ats) = etrade::access_token(c.http.as_ref(), "dummy-ck", "dummy-cs", true, &t, &s, "V3R1F", NOW).unwrap();
+    assert_eq!((at.as_str(), ats.as_str()), ("dummy-access", "dummy-access-secret"));
+    assert!(f.requests()[1].header_value("Authorization").unwrap().contains("oauth_verifier=\"V3R1F\""));
+    // Today's token: renewed once (nothing noted its use yet), then used.
+    let creds = Creds::default()
+        .with("consumerKey", "dummy-ck")
+        .with("consumerSecret", "dummy-cs")
+        .with("sandbox", "1")
+        .with("token", "dummy-access")
+        .with("tokenSecret", "dummy-access-secret")
+        .with("tokenDay", etrade::et_day(NOW));
+    let c = Ctx { creds: creds.clone(), ..c };
+    let q = etrade::quotes(&c, &["AAPL".into(), "MSFT".into()]).unwrap();
+    assert_eq!(q.len(), 2);
+    etrade::quotes(&c, &["AAPL".into()]).unwrap();
+    let reqs = f.requests();
+    assert_eq!(reqs.iter().filter(|r| r.url.contains("renew_access_token")).count(), 1);
+    assert_eq!(reqs[3].url, "https://apisb.etrade.com/v1/market/quote/AAPL,MSFT.json?detailFlag=ALL&overrideSymbolCount=true");
+    // Yesterday's token: a new sign-in, no request.
+    let old = Ctx { creds: creds.with("tokenDay", "2026-12-12"), ..c };
+    assert!(matches!(etrade::quotes(&old, &["AAPL".into()]), Err(BrokerError::Auth(_))));
+}
+
+#[test]
+fn secrets_never_go_in_urls() {
+    let fake = || {
+        Fake::new()
+            .on("/oauth/token", 200, &fixture("schwab_token.json"))
+            .on("/marketdata/v1/quotes", 200, &fixture("schwab_quotes.json"))
+            .on("api.tradier.com", 200, &fixture("tradier_quotes.json"))
+            .on("data.alpaca.markets", 200, &fixture("alpaca_snapshots.json"))
+            .on("/market-data/by-type", 200, &fixture("tastytrade_quotes.json"))
+    };
+    let secret = "SECRET-dummy-0000";
+    let cases = [
+        (BrokerId::Schwab, Creds::default().with("appKey", "k").with("appSecret", secret).with("refreshToken", secret).with("refreshIssued", (NOW as i64).to_string())),
+        (BrokerId::Tradier, Creds::default().with("token", secret)),
+        (BrokerId::Alpaca, Creds::default().with("keyID", "k").with("secret", secret)),
+        (BrokerId::Tastytrade, Creds::default().with("clientSecret", secret).with("refreshToken", secret)),
+    ];
+    for (b, creds) in cases {
+        let (c, f) = ctx(fake(), creds);
+        broker::quotes(b, &c, &["AAPL".into()]).unwrap();
+        for r in f.requests() {
+            assert!(!r.url.contains(secret), "{b:?} put a secret in {}", r.url);
+        }
+    }
+}
+
+// MARK: - Hub: credentials in memory, routing, order, Settings rows
+
+#[test]
+fn hub_routing_status_and_order() {
+    let fake = Arc::new(Fake::new().on("api.tradier.com/v1/markets/quotes", 200, &fixture("tradier_quotes.json")).on("/markets/history", 200, &fixture("tradier_history.json")));
+    broker::set_transport(Some(fake.clone()));
+
+    // Nothing connected: no broker in play, nothing requested.
+    assert!(route_quotes(&["AAPL".into()]).is_empty());
+    assert!(fake.requests().is_empty());
+    assert_eq!(status(BrokerId::Tradier), Status::NotSetUp);
+
+    // The shell hands over the credential it loaded from the secure store.
+    set_credential(BrokerId::Tradier, Some(Creds::parse(r#"{"token": "dummy-tradier-token"}"#)));
+    assert_eq!(status(BrokerId::Tradier), Status::Connected { until: None });
+    let q = route_quotes(&["AAPL".into(), "TSX:SHOP".into(), "SPY".into()]);
+    assert_eq!(q.len(), 2, "Tradier doesn't carry TSX listings");
+    assert_eq!(q["AAPL"].price, 251.25);
+    assert_eq!(label("AAPL").as_deref(), Some("Tradier quotes · Yahoo history"), "no history served yet");
+    let bars = route_bars("AAPL", Interval::D1).unwrap();
+    assert_eq!(bars.len(), 2);
+    assert_eq!(label("AAPL").as_deref(), Some("Tradier"));
+    let info = route_info("AAPL");
+    assert_eq!(info["routes"]["quotes"][0]["broker"], "tradier");
+    assert_eq!(info["routes"]["options"][0]["brokerSymbol"], "AAPL");
+
+    // Switched off: the free feeds serve it.
+    let off: std::collections::HashSet<BrokerId> = [BrokerId::Tradier].into_iter().collect();
+    set_order(DEFAULT_ORDER.to_vec(), off);
+    assert!(route_quotes(&["AAPL".into()]).is_empty());
+    set_order(DEFAULT_ORDER.to_vec(), Default::default());
+
+    // A refused token asks for a new sign-in and stops routing there.
+    broker::set_transport(Some(Arc::new(Fake::new().on("api.tradier.com", 401, ""))));
+    assert!(route_quotes(&["AAPL".into()]).is_empty());
+    assert!(matches!(status(BrokerId::Tradier), Status::NeedsSignIn(_)));
+    assert!(!any_active(Capability::Quotes));
+
+    // Settings rows.
+    let rows = sources_json(false);
+    let ids: Vec<&str> = rows["sources"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, vec!["ibkr", "schwab", "etrade", "tastytrade", "tradier", "alpaca"]);
+    let tr = rows["sources"].as_array().unwrap().iter().find(|r| r["id"] == "tradier").unwrap();
+    assert_eq!(tr["status"]["state"], "needsSignIn");
+    assert_eq!(tr["fields"][0]["kind"], "secret");
+    assert!(!rows.to_string().contains("dummy-tradier-token"), "the list never shows a secret");
+    let mobile = sources_json(true);
+    let last = mobile["sources"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["id"], "ibkr");
+    assert_eq!(last["available"], false);
+    assert!(last["unavailableReason"].as_str().unwrap().contains("Desktop only"));
+
+    // Disconnect forgets it.
+    disconnect(BrokerId::Tradier);
+    assert_eq!(status(BrokerId::Tradier), Status::NotSetUp);
+    assert_eq!(label("AAPL"), None);
+
+    // Order and on / off in prefs.json, other keys kept.
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("broker-order");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("prefs.json"), r#"{"chart.eth": false}"#).unwrap();
+    let off: std::collections::HashSet<BrokerId> = [BrokerId::Alpaca].into_iter().collect();
+    set_order(normalize_order(&["schwab".into(), "bogus".into()]), off);
+    save_order(&dir).unwrap();
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("prefs.json")).unwrap()).unwrap();
+    assert_eq!(saved["chart.eth"], false);
+    assert_eq!(saved["data.sources"], json!(["schwab", "ibkr", "etrade", "tastytrade", "tradier", "alpaca"]));
+    assert_eq!(saved["data.sources.off"], json!(["alpaca"]));
+    set_order(DEFAULT_ORDER.to_vec(), Default::default());
+    load_order(&dir);
+    assert_eq!(order()[0], BrokerId::Schwab);
+    assert!(disabled().contains(&BrokerId::Alpaca));
+    set_order(DEFAULT_ORDER.to_vec(), Default::default());
+    save_order(&dir).unwrap();
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("prefs.json")).unwrap()).unwrap();
+    assert!(saved.get("data.sources").is_none() && saved.get("data.sources.off").is_none(), "defaults remove the keys");
+
+    // Connect returns the credential for the secure store; begin/finish keep the sign-in state in memory.
+    let m = json!({"token": "  dummy-tradier-token \n"});
+    let c = connect(BrokerId::Tradier, m.as_object().unwrap()).unwrap();
+    assert_eq!(c.creds.to_json_string(), r#"{"token":"dummy-tradier-token"}"#);
+    disconnect(BrokerId::Tradier);
+    let v = json!({"appKey": "dummy-app-key", "appSecret": "dummy-app-secret"});
+    let begin = begin_oauth(BrokerId::Schwab, v.as_object().unwrap()).unwrap();
+    let state = begin["state"].as_str().unwrap().to_string();
+    assert!(begin["authorizeUrl"].as_str().unwrap().contains(&format!("state={state}")));
+    assert!(!begin.to_string().contains("dummy-app-secret"), "begin never echoes the secret");
+    broker::set_transport(Some(Arc::new(Fake::new().on("/v1/oauth/token", 200, &fixture("schwab_token.json")))));
+    assert!(finish_oauth(BrokerId::Schwab, "https://127.0.0.1/?code=C&state=wrong").is_err());
+    let done = finish_oauth(BrokerId::Schwab, &format!("https://127.0.0.1/?code=C&state={state}")).unwrap();
+    assert_eq!(done.creds.get("refreshToken"), Some("dummy-refresh-0000"));
+    assert!(matches!(status(BrokerId::Schwab), Status::Connected { until: Some(_) }));
+    assert!(finish_oauth(BrokerId::Schwab, "C").is_err(), "a sign-in finishes once");
+    disconnect(BrokerId::Schwab);
+    broker::set_transport(None);
+}
+
+#[test]
+fn status_labels() {
+    assert_eq!(Status::NotSetUp.label(0.0), "Not connected");
+    assert_eq!(Status::Connected { until: None }.label(0.0), "Connected");
+    assert_eq!(Status::Connected { until: Some(6.5 * 86400.0) }.label(0.0), "Connected for 6 more days");
+    assert_eq!(Status::Connected { until: Some(5.0 * 3600.0) }.label(0.0), "Connected for 5 more hours");
+    assert_eq!(Status::NeedsSignIn("x".into()).label(0.0), "Sign in again: x");
+    assert_eq!(BrokerId::from_id("IBKR"), Some(BrokerId::Ibkr));
+    assert_eq!(base_minutes(Interval::M45, &[1, 5, 15, 30]), 15);
+    assert_eq!(base_minutes(Interval::H2, &[1, 5, 10, 15, 30]), 30);
+}
+
+// MARK: - Read-only check
+
+/// No broker module names an order, trade, account, balance, position or transfer endpoint. The one documented
+/// exception: IBKR's gateway requires its account list (/iserver/accounts) once before market-data snapshots answer;
+/// it is only read, and its answer is ignored (`ibkr::ACCOUNTS_PATH`).
+#[test]
+fn broker_modules_name_no_order_or_account_endpoints() {
+    const FORBIDDEN: [&str; 14] = [
+        "/orders", "/order", "/accounts", "/account", "/trade", "/trading", "/positions", "/position", "/balances", "/balance",
+        "/transfers", "/transfer", "/portfolio", "/preview",
+    ];
+    const ALLOWED: [&str; 1] = ["/iserver/accounts"];
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/broker");
+    let mut checked = 0;
+    for e in std::fs::read_dir(&dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.extension().and_then(|x| x.to_str()) != Some("rs") {
+            continue;
+        }
+        let mut src = std::fs::read_to_string(&p).unwrap().to_lowercase();
+        for a in ALLOWED {
+            src = src.replace(a, "");
+        }
+        for f in FORBIDDEN {
+            for (i, _) in src.match_indices(f) {
+                // A whole path segment ("/trade\"", "/orders?"), not the start of a longer word ("/tradier").
+                let next = src[i + f.len()..].chars().next().unwrap_or(' ');
+                assert!(next.is_ascii_alphanumeric(), "{} names a forbidden endpoint fragment {f:?}", p.display());
+            }
+        }
+        checked += 1;
+    }
+    assert!(checked >= 8, "every broker module was read");
+}

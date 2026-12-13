@@ -134,11 +134,13 @@ fun SettingsScreen(model: ChartModel, demo: Boolean, startOnZones: Boolean = fal
             )
         }
         item { SyncSection(model) }
+        item { DataSourcesEntry(model) }
         item {
             Box(Modifier.fillMaxWidth().padding(top = 24.dp), contentAlignment = Alignment.Center) {
                 OutlinedButton(onClick = {
                     model.cmd("resetPrefs")?.let { model.applyPrefsAll(JSONObject(it)) }
                     model.resetSync()
+                    model.resetDataSources()
                     model.setPref(JSONObject())
                     scope.launch { model.load(null, null, demo) }
                 }, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Reset to defaults") }

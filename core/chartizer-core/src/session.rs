@@ -425,7 +425,8 @@ impl Session {
 
     /// One command from a shell, as JSON `{"cmd": …, …}`; returns the JSON answer (`{"error": …}` when unknown).
     /// Commands: studies, addStudy {kind}, removeStudy {id}, updateStudy {id, params?, color?, source?, reset?},
-    /// averages, setAverages {averages}, resetAverages, maKinds, settings, applySettings {settings}.
+    /// averages, setAverages {averages}, resetAverages, maKinds, settings, applySettings {settings}, hoverTime,
+    /// syncTime {time}.
     pub fn command(&mut self, v: &Value) -> Value {
         let id = v.get("id").and_then(Value::as_str).unwrap_or_default();
         match v.get("cmd").and_then(Value::as_str).unwrap_or_default() {
@@ -452,6 +453,13 @@ impl Session {
             "resetAverages" => {
                 self.reset_averages();
                 self.averages_json()
+            }
+            // Grid crosshair sync: the time under this chart's crosshair (at its last rendered size), and another
+            // chart's time to show as a vertical line here (null clears it).
+            "hoverTime" => json!({"time": self.chart.hover_time(self.size.0, self.size.1)}),
+            "syncTime" => {
+                self.chart.sync_time = v.get("time").and_then(Value::as_f64);
+                json!({"x": self.chart.sync_time.and_then(|t| self.chart.time_x(t, self.size.0, self.size.1))})
             }
             "maKinds" => json!(MaKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>()),
             "tools" => json!(DrawingTool::ALL

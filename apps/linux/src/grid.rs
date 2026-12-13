@@ -5,7 +5,7 @@
 
 use crate::{compare, env, load, paint, settings, Shared, Ui, INTERVALS};
 use adw::prelude::*;
-use chartizer_core::layouts::{same_setup, GridPreset, GridSync, LayoutFile, DEFAULT_LAYOUT_ID};
+use chartizer_core::layouts::{same_setup, GridDivider, GridPreset, GridShares, GridSync, LayoutFile, DEFAULT_LAYOUT_ID};
 use chartizer_core::session::{demo_bars, Session};
 use chartizer_core::theme::ChartType;
 use gtk::{cairo, gio, glib};
@@ -23,11 +23,19 @@ pub struct Grid {
     pub layouts: LayoutFile,
     /// Where the pointer is over the area, for the scroll wheel.
     pub pointer: Option<(f64, f64)>,
+    /// Each row's and cell's share (the dividers' places), saved with the grid.
+    pub shares: GridShares,
+    /// The area's size at the last paint, for finding the dividers.
+    pub size: (f64, f64),
+    /// The divider being dragged, and how far the drag had gone at the last update.
+    pub dragging: Option<(GridDivider, f64)>,
 }
 
 impl Default for Grid {
     fn default() -> Self {
-        Grid { preset: GridPreset::single(), cells: vec![Session::new(false)], active: 0, sync: GridSync::default(), frames: vec![], layouts: load_layouts(), pointer: None }
+        let preset = GridPreset::single();
+        let shares = GridShares::even(&preset);
+        Grid { preset, cells: vec![Session::new(false)], active: 0, sync: GridSync::default(), frames: vec![], layouts: load_layouts(), pointer: None, shares, size: (0.0, 0.0), dragging: None }
     }
 }
 
@@ -76,12 +84,79 @@ pub fn hover(st: &mut crate::State, at: Option<(f64, f64)>) {
     }
 }
 
-/// Draws every chart at its frame; the active one is outlined when there are several.
+/// The divider under a point of the area (several charts only).
+pub fn divider_at(st: &crate::State, x: f64, y: f64) -> Option<GridDivider> {
+    let (w, h) = st.grid.size;
+    st.grid.preset.divider_at(w, h, GAP, &st.grid.shares, x, y, GAP / 2.0 + 3.0)
+}
+
+/// The resize cursor over a divider.
+pub fn set_cursor(area: &gtk::DrawingArea, st: &crate::State, x: f64, y: f64) {
+    let name = divider_at(st, x, y).map(|d| if st.grid.preset.divider_is_vertical(d) { "col-resize" } else { "row-resize" });
+    area.set_cursor_from_name(name.or(st.grid.dragging.map(|(d, _)| if st.grid.preset.divider_is_vertical(d) { "col-resize" } else { "row-resize" })));
+}
+
+/// A drag that starts on a divider moves it (true: the drag is the divider's).
+pub fn divider_begin(state: &Shared, x: f64, y: f64) -> bool {
+    let mut st = state.borrow_mut();
+    let d = divider_at(&st, x, y);
+    st.grid.dragging = d.map(|d| (d, 0.0));
+    d.is_some()
+}
+
+pub fn divider_update(state: &Shared, ui: &Rc<Ui>, dx: f64, dy: f64) -> bool {
+    let mut st = state.borrow_mut();
+    let Some((d, last)) = st.grid.dragging else { return false };
+    let along = if st.grid.preset.divider_is_vertical(d) { dx } else { dy };
+    let (w, h) = st.grid.size;
+    st.grid.shares = st.grid.preset.drag_divider(&st.grid.shares, d, along - last, w, h, GAP);
+    st.grid.dragging = Some((d, along));
+    drop(st);
+    ui.area.queue_draw();
+    true
+}
+
+pub fn divider_end(state: &Shared) -> bool {
+    if state.borrow_mut().grid.dragging.take().is_none() {
+        return false;
+    }
+    save_window(state);
+    true
+}
+
+/// A double-click on a divider evens out its row (or the rows).
+pub fn divider_even(state: &Shared, ui: &Rc<Ui>, x: f64, y: f64) -> bool {
+    let mut st = state.borrow_mut();
+    let Some(d) = divider_at(&st, x, y) else { return false };
+    let p = st.grid.preset.clone();
+    st.grid.shares.even_out(&p, d);
+    drop(st);
+    save_window(state);
+    ui.area.queue_draw();
+    true
+}
+
+/// Draws every chart at its frame; the active one is outlined when there are several. With crosshair sync on, the
+/// other charts show a line at the time under the pointer (ChartView.syncTime).
 pub fn paint(st: &mut crate::State, cr: &cairo::Context, w: f64, h: f64) {
     let n = st.grid.preset.count();
-    st.grid.frames = st.grid.preset.frames(w, h, if n > 1 { GAP } else { 0.0 }, &[], &[]);
+    st.grid.size = (w, h);
+    st.grid.shares = st.grid.shares.fit(&st.grid.preset);
+    st.grid.frames = st.grid.preset.frames(w, h, if n > 1 { GAP } else { 0.0 }, &st.grid.shares.outer, &st.grid.shares.inner);
     let active = st.grid.active;
     let dark = adw::StyleManager::default().is_dark();
+    {
+        let src = (0..n).find(|&i| if i == active { st.s.chart.hover.is_some() } else { st.grid.cells[i].chart.hover.is_some() });
+        let t = src.filter(|_| n > 1 && st.grid.sync.crosshair).and_then(|i| {
+            let f = st.grid.frames[i];
+            let s = if i == active { &st.s } else { &st.grid.cells[i] };
+            s.chart.hover_time(f.2, f.3)
+        });
+        for i in 0..n {
+            let s = if i == active { &mut st.s } else { &mut st.grid.cells[i] };
+            s.chart.sync_time = if Some(i) == src { None } else { t };
+        }
+    }
     for i in 0..n {
         let f = st.grid.frames[i];
         let s = if i == active { &mut st.s } else { &mut st.grid.cells[i] };
@@ -103,6 +178,25 @@ pub fn paint(st: &mut crate::State, cr: &cairo::Context, w: f64, h: f64) {
         let _ = cr.restore();
     }
     if n > 1 {
+        // The dividers: a hairline through each gap.
+        let c = if dark { 1.0 } else { 0.0 };
+        cr.set_source_rgba(c, c, c, 0.18);
+        cr.set_line_width(1.0);
+        for (i, f) in st.grid.frames.iter().enumerate() {
+            for g in &st.grid.frames[i + 1..] {
+                if (g.0 - (f.0 + f.2 + GAP)).abs() < 0.5 && g.1 < f.1 + f.3 && f.1 < g.1 + g.3 {
+                    let x = (f.0 + f.2 + GAP / 2.0).round() + 0.5;
+                    cr.move_to(x, f.1.max(g.1));
+                    cr.line_to(x, (f.1 + f.3).min(g.1 + g.3));
+                }
+                if (g.1 - (f.1 + f.3 + GAP)).abs() < 0.5 && g.0 < f.0 + f.2 && f.0 < g.0 + g.2 {
+                    let y = (f.1 + f.3 + GAP / 2.0).round() + 0.5;
+                    cr.move_to(f.0.max(g.0), y);
+                    cr.line_to((f.0 + f.2).min(g.0 + g.2), y);
+                }
+            }
+        }
+        let _ = cr.stroke();
         let f = st.grid.frames[active];
         // Adwaita's blue accent.
         cr.set_source_rgba(0.208, 0.518, 0.894, 0.9);
@@ -131,6 +225,7 @@ pub fn sync_ui(state: &Shared, ui: &Rc<Ui>) {
     }
     ui.syncing.set(false);
     compare::refresh(state, ui);
+    crate::feeds::sync(state);
     if let Some(f) = ui.refresh_tools.borrow().as_ref() {
         f();
     }
@@ -234,6 +329,7 @@ pub fn set_preset(state: &Shared, ui: &Rc<Ui>, p: GridPreset) {
             st.grid.active = n - 1;
         }
         st.grid.cells.truncate(n);
+        st.grid.shares = GridShares::even(&p);
         st.grid.preset = p;
         old..n
     };
@@ -284,15 +380,14 @@ fn snapshot(st: &crate::State) -> Value {
     let cells: Vec<Value> = (0..st.grid.cells.len())
         .map(|i| if i == st.grid.active { st.s.capture_layout("", true) } else { st.grid.cells[i].capture_layout("", true) })
         .collect();
-    let n = st.grid.preset.groups.len();
-    json!({
+    let mut v = json!({
         "preset": st.grid.preset.to_json(),
         "cells": cells,
         "active": st.grid.active,
-        "outer": vec![1.0 / n as f64; n],
-        "inner": st.grid.preset.groups.iter().map(|k| vec![1.0 / *k as f64; *k]).collect::<Vec<_>>(),
         "sync": st.grid.sync.to_json(),
-    })
+    });
+    st.grid.shares.fit(&st.grid.preset).write(&mut v);
+    v
 }
 
 /// windows.json-like local state: this window's grid, so it comes back next time.
@@ -332,6 +427,7 @@ pub fn apply_snapshot(state: &Shared, ui: &Rc<Ui>, g: &Value, keep_symbols: bool
             next.push(s);
         }
         st.grid.cells = next;
+        st.grid.shares = GridShares::from_json(&p, g);
         st.grid.preset = p;
         st.grid.sync = GridSync::from_json(&g["sync"]);
         let a = g["active"].as_u64().unwrap_or(0) as usize;
@@ -358,6 +454,14 @@ pub fn restore(state: &Shared, ui: &Rc<Ui>) {
             if let Some(s) = syms.get(i) {
                 state.borrow_mut().grid.cells[i].symbol = s.clone();
                 load_cell(state, ui, i);
+            }
+        }
+        // CHARTIZER_GRID_SIZES="0.7,0.3;0.3,0.7": the rows' shares, then each row's cells' (dragged dividers).
+        if let Some(t) = env("CHARTIZER_GRID_SIZES") {
+            let mut st = state.borrow_mut();
+            let p = st.grid.preset.clone();
+            if let Some(s) = GridShares::parse(&p, &t) {
+                st.grid.shares = s;
             }
         }
         return;
@@ -390,7 +494,7 @@ pub fn grid_button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
     body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     body.append(&gtk::Label::builder().label("All charts follow").xalign(0.0).css_classes(["heading"]).build());
     let sync = state.borrow().grid.sync;
-    for (key, label, on) in [("symbol", "Symbol", sync.symbol), ("interval", "Timeframe", sync.interval)] {
+    for (key, label, on) in [("symbol", "Symbol", sync.symbol), ("interval", "Timeframe", sync.interval), ("crosshair", "Crosshair", sync.crosshair)] {
         let c = gtk::CheckButton::builder().label(label).active(on).build();
         let (state, ui) = (state.clone(), ui.clone());
         c.connect_toggled(move |c| {
@@ -398,6 +502,7 @@ pub fn grid_button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
                 let mut st = state.borrow_mut();
                 match key {
                     "symbol" => st.grid.sync.symbol = c.is_active(),
+                    "crosshair" => st.grid.sync.crosshair = c.is_active(),
                     _ => st.grid.sync.interval = c.is_active(),
                 }
             }

@@ -1,0 +1,314 @@
+//! tastytrade (funded account): a personal OAuth client made in my.tastytrade.com with the read scope only, and a
+//! refresh token from its "Create Grant" button; refresh tokens don't expire (OAuthBrokers.swift). Quotes and option
+//! prices from the REST market-data endpoint; chart history from DXLink candles over a websocket.
+//! Untested with a live account: written against tastytrade's API reference and recorded responses (dummy values).
+
+use super::http::{json, Req};
+use super::oauth::{encode, form_body};
+use super::{base_minutes, list, num, pick_expiry, str_of, BrokerError, Ctx};
+use crate::Quote;
+use chartizer_core::instrument::occ_parse;
+use chartizer_core::option_chain::{self as oc, OptionChain};
+use chartizer_core::options::OptionRight;
+use chartizer_core::search::SearchHit;
+use chartizer_core::{Bar, Interval};
+use serde_json::{json as j, Value};
+use std::collections::HashMap;
+
+const BASE: &str = "https://api.tastyworks.com";
+const ACCESS_KEY: &str = "tastytrade:access";
+
+/// One option of a chain: its symbol, call or put, strike.
+pub type Leg = (String, OptionRight, f64);
+
+/// An access token from the refresh token (cached in memory until shortly before it expires).
+pub fn access_token(ctx: &Ctx) -> Result<String, BrokerError> {
+    if let Some(t) = ctx.tokens.get(ACCESS_KEY, ctx.now) {
+        return Ok(t);
+    }
+    let body = form_body(&[("grant_type", "refresh_token"), ("refresh_token", ctx.need("refreshToken")?), ("client_secret", ctx.need("clientSecret")?)]);
+    let r = Req::post(format!("{BASE}/oauth/token"), Some(body)).header("Content-Type", "application/x-www-form-urlencoded");
+    let refused = || BrokerError::Auth("tastytrade refused the client secret or refresh token".into());
+    let o = json(ctx.http.as_ref(), &r).map_err(|e| match e {
+        BrokerError::Auth(_) | BrokerError::Http(400, _) => refused(),
+        e => e,
+    })?;
+    let at = str_of(&o["access_token"]).ok_or_else(refused)?;
+    ctx.tokens.set_token(ACCESS_KEY, at, num(&o["expires_in"]).unwrap_or(900.0), ctx.now);
+    Ok(at.to_string())
+}
+
+fn get(ctx: &Ctx, path: &str, q: &[(String, String)]) -> Result<Value, BrokerError> {
+    let qs = q.iter().map(|(k, v)| format!("{}={}", encode(k), encode(v))).collect::<Vec<_>>().join("&");
+    let url = format!("{BASE}{path}{}", if qs.is_empty() { String::new() } else { format!("?{qs}") });
+    let r = Req::get(url).header("Authorization", format!("Bearer {}", access_token(ctx)?)).header("Accept", "application/json");
+    json(ctx.http.as_ref(), &r).inspect_err(|e| {
+        if matches!(e, BrokerError::Auth(_)) {
+            ctx.tokens.clear_prefix(ACCESS_KEY);
+        }
+    })
+}
+
+/// The market-data type of a tastytrade symbol: "/ESZ6" future, OCC option, "BTC/USD" crypto, else equity.
+pub fn symbol_type(s: &str) -> &'static str {
+    if s.starts_with('/') {
+        return "future";
+    }
+    if occ_parse(&s.replace(' ', "")).is_some() {
+        return "equity-option";
+    }
+    if s.chars().count() >= 5 && s.contains('/') && s.ends_with("USD") {
+        return "cryptocurrency";
+    }
+    "equity"
+}
+
+fn items(ctx: &Ctx, syms: &[String]) -> Result<Vec<Value>, BrokerError> {
+    let mut out = vec![];
+    for chunk in syms.chunks(100) {
+        let q: Vec<(String, String)> = chunk.iter().map(|s| (symbol_type(s).to_string(), s.clone())).collect();
+        let v = get(ctx, "/market-data/by-type", &q)?;
+        out.extend(list(&v["data"]["items"]).into_iter().cloned());
+    }
+    Ok(out)
+}
+
+pub fn quotes(ctx: &Ctx, syms: &[String]) -> Result<HashMap<String, Quote>, BrokerError> {
+    Ok(parse_quotes(&j!({"data": {"items": items(ctx, syms)?}})))
+}
+
+/// data.items[] {symbol, last, mark, prev-close…}.
+pub fn parse_quotes(v: &Value) -> HashMap<String, Quote> {
+    let mut out = HashMap::new();
+    for d in list(&v["data"]["items"]) {
+        let (Some(s), Some(last)) = (str_of(&d["symbol"]), num(&d["last"]).or_else(|| num(&d["mark"]))) else { continue };
+        if last <= 0.0 {
+            continue;
+        }
+        let prev = num(&d["prev-close"]).or_else(|| num(&d["prev_close"])).unwrap_or(last);
+        out.entry(s.to_uppercase()).or_insert(Quote { price: last, previous_close: prev });
+    }
+    out
+}
+
+/// DXLink candle period and how far back, for a timeframe.
+pub fn candle_period(interval: Interval) -> (String, f64) {
+    match interval.minutes() {
+        Some(m) if m < 60 => {
+            let b = base_minutes(interval, &[1, 5, 15, 30]);
+            (format!("{b}m"), if b == 1 { 10.0 } else { 60.0 })
+        }
+        Some(_) => ("1h".into(), 730.0),
+        None => ("1d".into(), 365.0 * 30.0),
+    }
+}
+
+pub fn bars(ctx: &Ctx, sym: &str, interval: Interval) -> Result<Vec<Bar>, BrokerError> {
+    let q = get(ctx, "/api-quote-tokens", &[])?;
+    let (Some(token), Some(url)) = (str_of(&q["data"]["token"]), str_of(&q["data"]["dxlink-url"])) else {
+        return Err(BrokerError::Bad("No DXLink token".into()));
+    };
+    let (period, days) = candle_period(interval);
+    dxlink::fetch(url, token, &format!("{sym}{{={period}}}"), ctx.now - days * 86400.0)
+}
+
+pub fn option_chain(ctx: &Ctx, underlying: &str, chart_symbol: &str, expiry: Option<f64>, rate: f64) -> Result<OptionChain, BrokerError> {
+    let v = get(ctx, &format!("/option-chains/{}/nested", encode(underlying)), &[])?;
+    let by_day = parse_nested(&v);
+    let expiries: Vec<f64> = by_day.iter().map(|(d, _)| *d).collect();
+    let target = pick_expiry(&expiries, expiry, ctx.now).ok_or_else(|| BrokerError::Bad(format!("tastytrade lists no options for {underlying}")))?;
+    let legs: Vec<Leg> = by_day.into_iter().find(|(d, _)| *d == target).map(|(_, l)| l).unwrap_or_default();
+    let mut syms: Vec<String> = legs.iter().map(|l| l.0.clone()).collect();
+    syms.push(underlying.to_string());
+    let rows: HashMap<String, Value> = items(ctx, &syms)?.into_iter().filter_map(|d| Some((str_of(&d["symbol"])?.to_uppercase(), d.clone()))).collect();
+    Ok(build_chain(&legs, &rows, underlying, chart_symbol, expiries, target, rate, ctx.now))
+}
+
+/// data.items[].expirations[] {expiration-date, strikes[] {strike-price, call, put}} → (16:00 New York of each
+/// expiry, its legs), sorted by day.
+pub fn parse_nested(v: &Value) -> Vec<(f64, Vec<Leg>)> {
+    let mut by_day: std::collections::BTreeMap<i64, Vec<Leg>> = Default::default();
+    for item in list(&v["data"]["items"]) {
+        for e in list(&item["expirations"]) {
+            let Some(d) = e["expiration-date"].as_str().and_then(oc::parse_day) else { continue };
+            let legs = by_day.entry(d as i64).or_default();
+            for k in list(&e["strikes"]) {
+                let Some(strike) = num(&k["strike-price"]) else { continue };
+                if let Some(c) = str_of(&k["call"]) {
+                    legs.push((c.to_string(), OptionRight::Call, strike));
+                }
+                if let Some(p) = str_of(&k["put"]) {
+                    legs.push((p.to_string(), OptionRight::Put, strike));
+                }
+            }
+        }
+    }
+    by_day.into_iter().map(|(d, l)| (d as f64, l)).collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_chain(
+    legs: &[Leg],
+    rows: &HashMap<String, Value>,
+    underlying: &str,
+    chart_symbol: &str,
+    expiries: Vec<f64>,
+    expiry: f64,
+    rate: f64,
+    now: f64,
+) -> OptionChain {
+    let (mut calls, mut puts) = (vec![], vec![]);
+    for (sym, right, k) in legs {
+        let d = rows.get(&sym.to_uppercase()).cloned().unwrap_or(Value::Null);
+        let c = super::contract(
+            sym.replace(' ', ""),
+            *right,
+            *k,
+            expiry,
+            num(&d["bid"]),
+            num(&d["ask"]),
+            num(&d["last"]).or_else(|| num(&d["mark"])).filter(|x| *x > 0.0),
+            None,
+            num(&d["volume"]),
+            num(&d["open-interest"]),
+            None,
+        );
+        if *right == OptionRight::Call {
+            calls.push(c)
+        } else {
+            puts.push(c)
+        }
+    }
+    let u = rows.get(&underlying.to_uppercase()).and_then(|d| num(&d["last"]).or_else(|| num(&d["mark"]))).unwrap_or(0.0);
+    super::chain(chart_symbol, u, expiries, expiry, calls, puts, "tastytrade", rate, now)
+}
+
+pub fn search(ctx: &Ctx, q: &str) -> Result<Vec<SearchHit>, BrokerError> {
+    Ok(parse_search(&get(ctx, &format!("/symbols/search/{}", encode(q.trim())), &[])?))
+}
+
+pub fn parse_search(v: &Value) -> Vec<SearchHit> {
+    list(&v["data"]["items"])
+        .into_iter()
+        .filter_map(|d| {
+            Some(SearchHit {
+                symbol: str_of(&d["symbol"])?.to_string(),
+                name: d["description"].as_str().unwrap_or("").to_string(),
+                exchange: "tastytrade".into(),
+                kind: String::new(),
+            })
+        })
+        .collect()
+}
+
+/// DXLink, tastytrade's market-data websocket: opens a session, subscribes to one Candle symbol from a time, collects
+/// events until a second passes without new ones (or 20 seconds), and closes.
+pub mod dxlink {
+    use super::super::{num, BrokerError};
+    use chartizer_core::Bar;
+    use serde_json::{json, Value};
+    use std::collections::BTreeMap;
+    use std::io::ErrorKind;
+    use std::net::TcpStream;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+    use tungstenite::{Message, WebSocket};
+
+    fn tls() -> Arc<rustls::ClientConfig> {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        #[allow(deprecated)] // ring has no post-quantum key exchange; fine for market data and a local gateway.
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        Arc::new(
+            rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .expect("TLS versions")
+                .with_root_certificates(roots)
+                .with_no_client_auth(),
+        )
+    }
+
+    /// The setup, auth, channel and subscription messages, in order.
+    pub fn messages(token: &str, symbol: &str, from: f64) -> Vec<Value> {
+        vec![
+            json!({"type": "SETUP", "channel": 0, "version": "0.1-DXF-JS/0.3.0", "keepaliveTimeout": 60, "acceptKeepaliveTimeout": 60}),
+            json!({"type": "AUTH", "channel": 0, "token": token}),
+            json!({"type": "CHANNEL_REQUEST", "channel": 1, "service": "FEED", "parameters": {"contract": "AUTO"}}),
+            json!({"type": "FEED_SETUP", "channel": 1, "acceptAggregationPeriod": 0, "acceptDataFormat": "COMPACT",
+                   "acceptEventFields": {"Candle": ["eventType", "eventSymbol", "time", "open", "high", "low", "close", "volume"]}}),
+            json!({"type": "FEED_SUBSCRIPTION", "channel": 1, "add": [{"type": "Candle", "symbol": symbol, "fromTime": (from * 1000.0) as i64}]}),
+        ]
+    }
+
+    pub fn fetch(url: &str, token: &str, symbol: &str, from: f64) -> Result<Vec<Bar>, BrokerError> {
+        let net = |e: String| BrokerError::Network(e);
+        let rest = url.strip_prefix("wss://").ok_or_else(|| BrokerError::Bad("Unexpected DXLink address".into()))?;
+        let authority = rest.split('/').next().unwrap_or("");
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((h, p)) => (h.to_string(), p.parse::<u16>().unwrap_or(443)),
+            None => (authority.to_string(), 443),
+        };
+        let stream = TcpStream::connect((host.as_str(), port)).map_err(|e| net(e.to_string()))?;
+        stream.set_read_timeout(Some(Duration::from_secs(10))).ok();
+        let (mut ws, _) = tungstenite::client_tls_with_config(url, stream, None, Some(tungstenite::Connector::Rustls(tls())))
+            .map_err(|e| net(format!("DXLink: {e}")))?;
+        set_timeout(&ws, Duration::from_millis(1000));
+        for m in messages(token, symbol, from) {
+            ws.send(Message::text(m.to_string())).map_err(|e| net(e.to_string()))?;
+        }
+        let mut rows: BTreeMap<i64, Bar> = BTreeMap::new();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let start = Instant::now();
+        let mut last_data = Instant::now();
+        while Instant::now() < deadline {
+            match ws.read() {
+                Ok(Message::Text(t)) => {
+                    let Ok(o) = serde_json::from_str::<Value>(t.as_str()) else { continue };
+                    if o["type"] == "AUTH_STATE" && o["state"] == "UNAUTHORIZED" && rows.is_empty() && start.elapsed() > Duration::from_secs(5) {
+                        return Err(BrokerError::Auth("DXLink refused the quote token".into()));
+                    }
+                    if o["type"] != "FEED_DATA" {
+                        continue;
+                    }
+                    for b in parse_compact(&o["data"]) {
+                        rows.insert((b.time * 1000.0) as i64, b);
+                    }
+                    last_data = Instant::now();
+                }
+                Ok(_) => {}
+                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    if !rows.is_empty() && last_data.elapsed() > Duration::from_secs(1) {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    if rows.is_empty() {
+                        return Err(net(e.to_string()));
+                    }
+                    break;
+                }
+            }
+        }
+        let _ = ws.close(None);
+        Ok(rows.into_values().collect())
+    }
+
+    fn set_timeout(ws: &WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>, d: Duration) {
+        if let tungstenite::stream::MaybeTlsStream::Rustls(s) = ws.get_ref() {
+            s.sock.set_read_timeout(Some(d)).ok();
+        }
+    }
+
+    /// COMPACT feed data: ["Candle", [eventType, symbol, time, open, high, low, close, volume, eventType, …]].
+    pub fn parse_compact(v: &Value) -> Vec<Bar> {
+        let Some(flat) = v.as_array().filter(|a| a.len() >= 2).and_then(|a| a[1].as_array()) else { return vec![] };
+        let mut out = vec![];
+        for row in flat.chunks_exact(8) {
+            let (Some(t), Some(o), Some(h), Some(l), Some(c)) = (num(&row[2]), num(&row[3]), num(&row[4]), num(&row[5]), num(&row[6])) else { continue };
+            if o.is_finite() && c.is_finite() && o > 0.0 {
+                out.push(Bar { time: t / 1000.0, open: o, high: h, low: l, close: c, volume: num(&row[7]).filter(|v| v.is_finite()).unwrap_or(0.0) });
+            }
+        }
+        out
+    }
+}

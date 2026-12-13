@@ -89,6 +89,7 @@ against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each 
   (Compose / Material 3, Kotlin over JNA). Each paints the core's chart draw list with its own 2D API.
 - CI (`.github/workflows/{core,linux,windows,android}.yml`) builds each app, takes screenshots (debug hooks
   `CHARTIZER_SCREENSHOT`, `CHARTIZER_DEMO`, `CHARTIZER_SYMBOL`, `CHARTIZER_INTERVAL`, `CHARTIZER_STUDIES`,
-  `CHARTIZER_HOVER`, `CHARTIZER_DARK`; Android takes them as intent extras) and uploads downloadable builds.
+  `CHARTIZER_HOVER`, `CHARTIZER_DARK`, `CHARTIZER_GRID=RxC` with `CHARTIZER_GRID_SIZES=0.7,0.3;0.4,0.6` (row shares, then
+  each row's cell shares); Android takes them as intent extras) and uploads downloadable builds.
 - `docs/parity.md` has a Linux / Windows / Android table. check-dod enforces it once it says
   `Enforce new platforms: yes` (set when every row is ✓); until then it checks only the Mac / iOS table.

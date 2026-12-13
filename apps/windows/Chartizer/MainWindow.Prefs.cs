@@ -147,6 +147,7 @@ public sealed partial class MainWindow
         });
         AddAIControlSection(panel);
         AddSyncSection(panel);
+        AddDataSourcesEntry(panel);
 
         var dlg = new ContentDialog
         {
@@ -162,11 +163,13 @@ public sealed partial class MainWindow
         var result = await dlg.ShowAsync();
         prefsDialog = null;
         if (await RunPendingThemeEdit()) return;
+        if (await RunPendingDataSources()) return;
         if (result == ContentDialogResult.Secondary)
         {
             var reset = Cmd(new { cmd = "resetPrefs" })!;
             SetAIControl(false);
             ResetSync();
+            ResetDataSources();
             ApplyPrefsAll(reset);
             SetPref(new JsonObject());
             Load(null, null);

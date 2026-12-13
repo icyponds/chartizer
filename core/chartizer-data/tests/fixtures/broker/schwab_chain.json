@@ -1,0 +1,5 @@
+{"symbol": "AAPL", "status": "SUCCESS", "underlyingPrice": 251.25,
+ "callExpDateMap": {"2026-12-18:5": {"250.0": [{"putCall": "CALL", "symbol": "AAPL  261218C00250000", "bid": 5.1, "ask": 5.3, "last": 5.2,
+     "netChange": 0.4, "totalVolume": 1200, "openInterest": 8000, "volatility": 27.5, "strikePrice": 250.0}],
+   "240.0": [{"putCall": "CALL", "symbol": "AAPL  261218C00240000", "bid": 12.0, "ask": 12.4, "volatility": -999.0, "strikePrice": 240.0}]}},
+ "putExpDateMap": {"2026-12-18:5": {"250.0": [{"putCall": "PUT", "symbol": "AAPL  261218P00250000", "bid": 4.0, "ask": 4.2, "strikePrice": 250.0, "volatility": 26.0}]}}}

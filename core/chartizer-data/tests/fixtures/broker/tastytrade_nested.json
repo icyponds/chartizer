@@ -1,0 +1,7 @@
+{"data": {"items": [{"underlying-symbol": "AAPL", "root-symbol": "AAPL", "expirations": [
+  {"expiration-date": "2026-12-18", "strikes": [
+    {"strike-price": "250.0", "call": "AAPL  261218C00250000", "put": "AAPL  261218P00250000"},
+    {"strike-price": "240.0", "call": "AAPL  261218C00240000", "put": "AAPL  261218P00240000"}]},
+  {"expiration-date": "2027-01-15", "strikes": [
+    {"strike-price": "250.0", "call": "AAPL  270115C00250000", "put": "AAPL  270115P00250000"}]}
+]}]}}

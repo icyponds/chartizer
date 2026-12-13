@@ -35,6 +35,8 @@ fun glyph(path: String): ImageVector =
 suspend fun PointerInputScope.chartGestures(model: ChartModel, demo: Boolean = false) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
+        // A drag from a line between charts resizes them (Grid.kt).
+        if (dividerDrag(model, down)) return@awaitEachGesture
         // A touch on another chart makes it active; points are then in its own coordinates.
         val (cell, x, y) = model.cellAt(down.position.x / density, down.position.y / density)
         model.activate(cell)

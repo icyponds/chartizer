@@ -1,0 +1,152 @@
+//! Settings > Data sources for the Linux, Windows and Android apps: brokerage accounts as read-only market-data sources
+//! (`chartizer_data::broker`). The shell keeps each broker's credential (an opaque JSON string) in the OS's secure
+//! store only (libsecret, Credential Manager, Android Keystore) and passes it in at start; calls that create one
+//! return it for the shell to store. Nothing here writes a secret to disk or logs it, and the MCP control layer has no
+//! broker functions.
+//!
+//! - `{"fn":"brokerLoad","localDir","mobile"?,"credentials":{id: string}}` → list: order and on / off from prefs.json
+//!   in `localDir`, and the stored credentials into memory.
+//! - `{"fn":"brokerList","localDir"?,"mobile"?}` → `{"sources":[row…],"footer","helpFooter","untested","issuesUrl",
+//!   "version"}`. A row: `{"id","title","position","blurb","steps","setupUrl","capabilities","capabilityText","flow"
+//!   ("key"|"oauth1"|"oauth2"|"gateway"),"fields":[{"key","label","kind" ("text"|"secret"|"toggle"),"placeholder"}],
+//!   "connectLabel","codeLabel","signingIn","status":{"state","label","until","connected"},"enabled","available",
+//!   "unavailableReason","testedLive"}`. `mobile`: desktop-only brokers come last, unavailable, with the reason.
+//! - `{"fn":"brokerSetCredential","broker","credential"}` → `{"status"}` (null or "" forgets it).
+//! - `{"fn":"brokerConnect","broker","values":{key: string|bool}}` → `{"ok":true,"credential","message","status"}` or
+//!   `{"error","status"}`. Key and gateway brokers; blocks (tastytrade and IBKR are checked over the network).
+//! - `{"fn":"brokerBeginOAuth","broker","values"}` → `{"authorizeUrl","state","pkce","prompt","codeLabel"}` or
+//!   `{"error"}`: open `authorizeUrl` in the system browser. E*TRADE blocks (request token).
+//! - `{"fn":"brokerFinishOAuth","broker","code"}` → like brokerConnect. `code`: E*TRADE's code, or the address
+//!   Schwab's page ended on.
+//! - `{"fn":"brokerDisconnect","broker"}` → `{"status","deleteCredential":true}`: delete the secure-store item.
+//! - `{"fn":"brokerTest","broker"}` → `{"ok","message","status"}` or `{"error","status"}`. Blocks.
+//! - `{"fn":"brokerSetEnabled","localDir","broker","enabled","mobile"?}`, `{"fn":"brokerMove","localDir","broker",
+//!   "delta","mobile"?}`, `{"fn":"brokerResetOrder","localDir","mobile"?}` → list (saved to prefs.json).
+//! - `{"fn":"brokerRoute","symbol"}` → which connected brokers would serve it, per capability, and what served it.
+//! - `{"fn":"brokerLabel","symbol"}` → `{"label"}`: "Schwab" or "E*TRADE quotes · Yahoo history", or null.
+//! - `{"fn":"brokerVersion"}` → `{"version"}`: changes whenever a status, the order or a source label changes.
+//! - `{"fn":"brokerStoreKey","broker"}` → `{"service","account"}`: the secure-store item's names.
+
+use chartizer_data::broker::{self, BrokerId, Creds};
+use serde_json::{json, Map, Value};
+use std::path::Path;
+
+pub const STORE_SERVICE: &str = "Chartizer";
+
+fn store_account(b: BrokerId) -> String {
+    format!("broker.{}", b.id())
+}
+
+fn list(v: &Value) -> Value {
+    broker::sources_json(v["mobile"].as_bool().unwrap_or(false))
+}
+
+fn save(v: &Value) -> Value {
+    let mut out = list(v);
+    if let Some(d) = v["localDir"].as_str().filter(|d| !d.is_empty()) {
+        if let Err(e) = broker::save_order(Path::new(d)) {
+            out["error"] = json!(e.to_string());
+        }
+    }
+    out
+}
+
+fn status(b: BrokerId) -> Value {
+    broker::status(b).to_json(now())
+}
+
+fn now() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+}
+
+fn connected(b: BrokerId, r: Result<broker::Connected, broker::BrokerError>) -> Value {
+    match r {
+        Ok(c) => json!({"ok": true, "credential": c.creds.to_json_string(), "message": c.message, "status": status(b),
+                        "store": {"service": STORE_SERVICE, "account": store_account(b)}}),
+        Err(e) => json!({"error": e.to_string(), "status": status(b)}),
+    }
+}
+
+pub fn call(v: &Value) -> Value {
+    let f = v["fn"].as_str().unwrap_or("");
+    let dir = v["localDir"].as_str().filter(|d| !d.is_empty());
+    let empty = Map::new();
+    let values = v["values"].as_object().unwrap_or(&empty);
+    let b = v["broker"].as_str().and_then(BrokerId::from_id);
+    let need = |f: &dyn Fn(BrokerId) -> Value| match b {
+        Some(b) => f(b),
+        None => json!({"error": format!("unknown broker {}", v["broker"])}),
+    };
+    match f {
+        "brokerLoad" => {
+            if let Some(d) = dir {
+                broker::load_order(Path::new(d));
+            }
+            if let Some(m) = v["credentials"].as_object() {
+                for (k, c) in m {
+                    if let Some(b) = BrokerId::from_id(k) {
+                        broker::set_credential(b, c.as_str().map(Creds::parse));
+                    }
+                }
+            }
+            list(v)
+        }
+        "brokerList" => {
+            if let Some(d) = dir {
+                broker::load_order(Path::new(d));
+            }
+            list(v)
+        }
+        "brokerSetCredential" => need(&|b| {
+            broker::set_credential(b, v["credential"].as_str().map(Creds::parse));
+            json!({"status": status(b)})
+        }),
+        "brokerConnect" => need(&|b| connected(b, broker::connect(b, values))),
+        "brokerBeginOAuth" => need(&|b| broker::begin_oauth(b, values).unwrap_or_else(|e| json!({"error": e.to_string()}))),
+        "brokerFinishOAuth" => need(&|b| connected(b, broker::finish_oauth(b, v["code"].as_str().unwrap_or("")))),
+        "brokerDisconnect" => need(&|b| {
+            broker::disconnect(b);
+            json!({"status": status(b), "deleteCredential": true, "store": {"service": STORE_SERVICE, "account": store_account(b)}})
+        }),
+        "brokerTest" => need(&|b| match broker::test(b) {
+            Ok(m) => json!({"ok": true, "message": m, "status": status(b)}),
+            Err(e) => json!({"error": e.to_string(), "status": status(b)}),
+        }),
+        "brokerSetEnabled" => need(&|b| {
+            let mut off = broker::disabled();
+            if v["enabled"].as_bool().unwrap_or(true) {
+                off.remove(&b);
+            } else {
+                off.insert(b);
+            }
+            broker::set_order(broker::order(), off);
+            save(v)
+        }),
+        "brokerMove" => need(&|b| {
+            let mobile = v["mobile"].as_bool().unwrap_or(false);
+            let mut o = broker::order();
+            let shown: Vec<BrokerId> = o.iter().copied().filter(|x| !mobile || x.desktop_only().is_none()).collect();
+            let d = v["delta"].as_i64().unwrap_or(0);
+            if let Some(i) = shown.iter().position(|x| *x == b) {
+                let j = i as i64 + d;
+                if j >= 0 && (j as usize) < shown.len() {
+                    let (a, c) = (o.iter().position(|x| *x == b), o.iter().position(|x| *x == shown[j as usize]));
+                    if let (Some(a), Some(c)) = (a, c) {
+                        o.swap(a, c);
+                    }
+                }
+            }
+            broker::set_order(o, broker::disabled());
+            save(v)
+        }),
+        "brokerResetOrder" => {
+            broker::set_order(broker::DEFAULT_ORDER.to_vec(), Default::default());
+            save(v)
+        }
+        "brokerRoute" => broker::route_info(v["symbol"].as_str().unwrap_or("").trim()),
+        "brokerLabel" => json!({"label": broker::label(v["symbol"].as_str().unwrap_or("").trim())}),
+        "brokerVersion" => json!({"version": broker::version()}),
+        "brokerStoreKey" => need(&|b| json!({"service": STORE_SERVICE, "account": store_account(b)})),
+        other => json!({"error": format!("unknown fn {other}")}),
+    }
+}

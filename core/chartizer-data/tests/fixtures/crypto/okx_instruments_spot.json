@@ -1,0 +1,5 @@
+{"code":"0","msg":"","data":[
+ {"instType":"SPOT","instId":"BTC-USDT","baseCcy":"BTC","quoteCcy":"USDT","state":"live"},
+ {"instType":"SPOT","instId":"BTC-USDC","baseCcy":"BTC","quoteCcy":"USDC","state":"live"},
+ {"instType":"SPOT","instId":"OLD-USDT","baseCcy":"OLD","quoteCcy":"USDT","state":"suspend"}
+]}

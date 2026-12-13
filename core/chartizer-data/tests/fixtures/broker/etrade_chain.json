@@ -1,0 +1,7 @@
+{"OptionChainResponse": {"nearPrice": 250.0, "quoteType": "REALTIME", "OptionPair": [
+  {"Call": {"optionType": "CALL", "strikePrice": 250, "osiKey": "AAPL  261218C00250000", "bid": 5.1, "ask": 5.3, "lastPrice": 5.2,
+            "netChange": 0.4, "volume": 1200, "openInterest": 8000, "OptionGreeks": {"iv": 0.27, "delta": 0.52}},
+   "Put": {"optionType": "PUT", "strikePrice": 250, "osiKey": "AAPL  261218P00250000", "bid": 4.0, "ask": 4.2, "lastPrice": 4.1,
+           "volume": 900, "openInterest": 7000, "OptionGreeks": {"iv": 0.0}}},
+  {"Call": {"optionType": "CALL", "strikePrice": 240, "osiKey": "AAPL  261218C00240000", "bid": 12.0, "ask": 12.4}}
+]}}

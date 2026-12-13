@@ -13,6 +13,8 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+pub mod broker;
+pub mod crypto;
 pub mod portfolio;
 pub use portfolio::set_portfolios;
 
@@ -182,14 +184,27 @@ pub fn bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>
 }
 
 fn leaf_bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
-    if let Some(product) = symbols::crypto_product(symbol) {
-        return coinbase::bars(&product, interval);
+    if symbols::crypto_product(symbol).is_some() {
+        return crypto::bars(symbol, interval);
     }
-    yahoo_bars(symbol, interval, extended)
+    // A connected broker first (Settings > Data sources), Yahoo for the rest.
+    if let Some(b) = broker::route_bars(symbol, interval) {
+        return Ok(clean(&b, true, interval.is_intraday()));
+    }
+    let out = yahoo_bars(symbol, interval, extended);
+    if out.is_ok() {
+        broker::note_fallback(symbol, broker::Capability::Bars);
+    }
+    out
 }
 
 /// The latest price and previous close (crypto: change since 00:00 UTC, as in the Mac app).
 pub fn quote(symbol: &str) -> Result<Quote, DataError> {
+    quote_with(symbol, true)
+}
+
+/// `brokers`: ask the connected brokers first (false when the caller already did).
+fn quote_with(symbol: &str, brokers: bool) -> Result<Quote, DataError> {
     if chartizer_core::portfolio::Portfolio::is_portfolio(symbol) {
         return quotes(&[symbol.to_string()]).into_iter().next().map(|(_, q)| q).ok_or_else(|| DataError::BadResponse(format!("No quote for {symbol}")));
     }
@@ -202,10 +217,19 @@ pub fn quote(symbol: &str) -> Result<Quote, DataError> {
             _ => Err(DataError::BadResponse(format!("No quote for {symbol}"))),
         };
     }
-    if let Some(product) = symbols::crypto_product(symbol) {
-        return coinbase::quote(&product);
+    if symbols::crypto_product(symbol).is_some() {
+        return crypto::quote(symbol);
     }
-    yahoo_quote(symbol)
+    if brokers {
+        if let Some(q) = broker::route_quotes(&[symbol.to_string()]).remove(symbol) {
+            return Ok(q);
+        }
+    }
+    let q = yahoo_quote(symbol);
+    if q.is_ok() {
+        broker::note_fallback(symbol, broker::Capability::Quotes);
+    }
+    q
 }
 
 fn currencies() -> &'static Mutex<HashMap<String, String>> {
@@ -313,12 +337,17 @@ pub fn quotes(syms: &[String]) -> Vec<(String, Quote)> {
 }
 
 fn leaf_quotes(syms: &[String]) -> Vec<(String, Quote)> {
+    // Connected brokers first, in batches; the free feeds for what they don't carry.
+    let mut served = broker::route_quotes(syms);
     let handles: Vec<_> = syms
         .iter()
+        .filter(|s| !served.contains_key(*s))
         .cloned()
-        .map(|s| std::thread::spawn(move || quote(&s).ok().map(|q| (s, q))))
+        .map(|s| std::thread::spawn(move || quote_with(&s, false).ok().map(|q| (s, q))))
         .collect();
-    handles.into_iter().filter_map(|h| h.join().ok().flatten()).collect()
+    let mut out: Vec<(String, Quote)> = syms.iter().filter_map(|s| served.remove(s).map(|q| (s.clone(), q))).collect();
+    out.extend(handles.into_iter().filter_map(|h| h.join().ok().flatten()));
+    out
 }
 
 /// Coinbase Exchange public candles and stats (no account needed).
@@ -437,6 +466,13 @@ pub fn search(q: &str, watchlist: &[String], online: bool) -> Vec<chartizer_core
     use chartizer_core::search::{add_hit, exchange_name, is_continuous_future, parse_yahoo_search, search_local, SearchHit};
     let raw = q.trim();
     let mut out = search_local(raw, watchlist, now());
+    // Crypto: every exchange that lists the coin (from the cached market lists offline; downloaded when online).
+    let dir = if online { Some(crypto::directory()) } else { crypto::directory_cached() };
+    if let Some(d) = dir.filter(|_| !raw.is_empty()) {
+        for h in chartizer_core::search::crypto_hits(&d.search(raw)) {
+            add_hit(&mut out, h);
+        }
+    }
     if !online || raw.is_empty() {
         return out;
     }
@@ -456,6 +492,10 @@ pub fn search(q: &str, watchlist: &[String], online: bool) -> Vec<chartizer_core
         for h in parse_yahoo_search(&v, now()) {
             add_hit(&mut out, h);
         }
+    }
+    // A connected broker's lookup (Settings > Data sources) adds what Yahoo doesn't list.
+    for h in broker::route_search(raw) {
+        add_hit(&mut out, h);
     }
     out
 }
@@ -816,6 +856,13 @@ pub fn options(symbol: &str, expiry: Option<f64>) -> Result<chartizer_core::opti
     let mut c = match OptionVenue::of(symbol, now()) {
         OptionVenue::Yahoo(y) => {
             let rate = risk_free_rate();
+            // A connected broker's chain (real-time, Settings > Data sources) first; Yahoo's otherwise.
+            if let Some(b) = broker::route_option_chain(symbol, expiry, rate) {
+                if let Ok(mut g) = cache.lock() {
+                    g.insert(key, (n, b.clone()));
+                }
+                return Ok(b);
+            }
             let mut c = yahoo_options(symbol, &y, expiry, rate)?;
             if expiry.is_none() {
                 if let Some(target) = nearest_expiry(&c.expiries, n, chartizer_core::options_view::DEFAULT_DAYS).filter(|t| *t != c.expiry) {

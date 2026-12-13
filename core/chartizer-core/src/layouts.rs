@@ -111,6 +111,166 @@ impl GridPreset {
     }
 }
 
+/// Each row's (or column's) share of the grid and each cell's share within its row (ChartWindowState.outer /
+/// inner): what dragging the dividers changes, saved with the grid as `outer` and `inner`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GridShares {
+    pub outer: Vec<f64>,
+    pub inner: Vec<Vec<f64>>,
+}
+
+/// A line between charts: `Outer(k)` before row (or column) k, `Inner(g, k)` before cell k of row g.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridDivider {
+    Outer(usize),
+    Inner(usize, usize),
+}
+
+/// The smallest share either side of a divider keeps (Grid.swift: 8%).
+pub const MIN_SHARE: f64 = 0.08;
+
+fn even_vec(n: usize) -> Vec<f64> {
+    vec![1.0 / n.max(1) as f64; n.max(1)]
+}
+
+/// Shares that fit `n` items and sum to 1; even when missing or mismatched (ChartGridView.normalized).
+pub fn normalized(v: &[f64], n: usize) -> Vec<f64> {
+    if v.len() != n || n == 0 || !v.iter().all(|x| *x > 0.0 && x.is_finite()) {
+        return even_vec(n);
+    }
+    let s: f64 = v.iter().sum();
+    v.iter().map(|x| x / s).collect()
+}
+
+/// Moves the divider before item `k` by `d` (a share of the whole), keeping both sides at least 8% (ChartGridView.moved).
+pub fn moved(v: &[f64], k: usize, d: f64) -> Vec<f64> {
+    let mut v = v.to_vec();
+    if k == 0 || k >= v.len() {
+        return v;
+    }
+    let dd = d.max(MIN_SHARE - v[k - 1]).min(v[k] - MIN_SHARE);
+    v[k - 1] += dd;
+    v[k] -= dd;
+    v
+}
+
+impl GridShares {
+    /// Every row and cell the same size (ChartWindowState.equalShares).
+    pub fn even(p: &GridPreset) -> GridShares {
+        GridShares { outer: even_vec(p.groups.len()), inner: p.groups.iter().map(|k| even_vec(*k)).collect() }
+    }
+
+    /// These shares made to fit the preset (mismatched parts even), each part summing to 1.
+    pub fn fit(&self, p: &GridPreset) -> GridShares {
+        GridShares {
+            outer: normalized(&self.outer, p.groups.len()),
+            inner: p.groups.iter().enumerate().map(|(g, k)| normalized(self.inner.get(g).map(|v| v.as_slice()).unwrap_or(&[]), *k)).collect(),
+        }
+    }
+
+    pub fn is_even(&self, p: &GridPreset) -> bool {
+        let e = GridShares::even(p);
+        let f = self.fit(p);
+        let close = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9);
+        close(&f.outer, &e.outer) && f.inner.iter().zip(&e.inner).all(|(a, b)| close(a, b))
+    }
+
+    /// `outer` and `inner` of a GridSnapshot (fitted to its preset).
+    pub fn from_json(p: &GridPreset, v: &Value) -> GridShares {
+        let nums = |a: &Value| -> Vec<f64> { a.as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default() };
+        let inner = v["inner"].as_array().map(|a| a.iter().map(nums).collect()).unwrap_or_default();
+        GridShares { outer: nums(&v["outer"]), inner }.fit(p)
+    }
+
+    /// Writes `outer` and `inner` into a GridSnapshot object.
+    pub fn write(&self, snapshot: &mut Value) {
+        snapshot["outer"] = json!(self.outer);
+        snapshot["inner"] = json!(self.inner);
+    }
+
+    /// From "0.7,0.3;0.4,0.6;1" (a debug hook): the outer shares, then each row's (or column's) cell shares. Parts
+    /// left out stay even.
+    pub fn parse(p: &GridPreset, s: &str) -> Option<GridShares> {
+        let parts: Vec<Vec<f64>> = s.split(';').map(|g| g.split(',').filter_map(|x| x.trim().parse::<f64>().ok()).collect()).collect();
+        if parts.iter().all(|v| v.is_empty()) {
+            return None;
+        }
+        let mut sh = GridShares { outer: parts[0].clone(), inner: parts[1..].to_vec() };
+        sh = sh.fit(p);
+        Some(sh)
+    }
+
+    /// Back to even shares for the set a divider belongs to (double-click on it).
+    pub fn even_out(&mut self, p: &GridPreset, d: GridDivider) {
+        *self = self.fit(p);
+        match d {
+            GridDivider::Outer(_) => self.outer = even_vec(p.groups.len()),
+            GridDivider::Inner(g, _) => {
+                if let (Some(v), Some(k)) = (self.inner.get_mut(g), p.groups.get(g)) {
+                    *v = even_vec(*k);
+                }
+            }
+        }
+    }
+}
+
+impl GridPreset {
+    /// True when a divider runs top to bottom (the pointer drags it sideways).
+    pub fn divider_is_vertical(&self, d: GridDivider) -> bool {
+        match d {
+            GridDivider::Outer(_) => self.columns,
+            GridDivider::Inner(..) => !self.columns,
+        }
+    }
+
+    /// The divider under a point of a `w` × `h` grid, within `slop` of the line through the middle of the gap.
+    pub fn divider_at(&self, w: f64, h: f64, gap: f64, s: &GridShares, x: f64, y: f64, slop: f64) -> Option<GridDivider> {
+        if self.count() <= 1 {
+            return None;
+        }
+        let s = s.fit(self);
+        let frames = self.frames(w, h, gap, &s.outer, &s.inner);
+        let (major, minor) = if self.columns { (x, y) } else { (y, x) };
+        let pick = |f: &(f64, f64, f64, f64)| if self.columns { (f.0, f.2, f.1, f.3) } else { (f.1, f.3, f.0, f.2) };
+        let mut at = 0;
+        for (g, &k) in self.groups.iter().enumerate() {
+            let (m0, mlen, _, _) = pick(&frames[at]);
+            if g > 0 && (major - (m0 - gap / 2.0)).abs() <= slop {
+                return Some(GridDivider::Outer(g));
+            }
+            if major >= m0 && major < m0 + mlen {
+                for j in 1..k {
+                    let (_, _, n0, _) = pick(&frames[at + j]);
+                    if (minor - (n0 - gap / 2.0)).abs() <= slop {
+                        return Some(GridDivider::Inner(g, j));
+                    }
+                }
+            }
+            at += k;
+        }
+        None
+    }
+
+    /// Moves a divider by `delta` points along its axis (Store.setShares with ChartGridView.moved).
+    pub fn drag_divider(&self, s: &GridShares, d: GridDivider, delta: f64, w: f64, h: f64, gap: f64) -> GridShares {
+        let mut s = s.fit(self);
+        let (major, minor) = if self.columns { (w, h) } else { (h, w) };
+        match d {
+            GridDivider::Outer(k) => {
+                let len = (major - gap * (self.groups.len() as f64 - 1.0)).max(1.0);
+                s.outer = moved(&s.outer, k, delta / len);
+            }
+            GridDivider::Inner(g, k) => {
+                if let Some(&n) = self.groups.get(g) {
+                    let len = (minor - gap * (n as f64 - 1.0)).max(1.0);
+                    s.inner[g] = moved(&s.inner[g], k, delta / len);
+                }
+            }
+        }
+        s
+    }
+}
+
 /// What the charts of one grid follow from each other (Defaults.gridSync).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GridSync {

@@ -93,7 +93,13 @@ jobs:
           run formula CHARTIZER_SYMBOL="(NVDA+AMD)/2" CHARTIZER_INTERVAL=D
           run grid-2x2 CHARTIZER_GRID=2x2 CHARTIZER_INTERVAL=D CHARTIZER_HOVER=300,200
           run grid-1-2-dark CHARTIZER_GRID="1 / 2" CHARTIZER_DARK=1 CHARTIZER_INTERVAL=D
+          # Dragged dividers (rows 65/35, each row's cells their own widths) and the shared crosshair across the charts.
+          run grid-dragged CHARTIZER_GRID=2x2 CHARTIZER_GRID_SIZES="0.65,0.35;0.3,0.7;0.6,0.4" CHARTIZER_INTERVAL=D CHARTIZER_HOVER=250,200
           rm -f ~/.config/chartizer/grid.json
+          # Crypto from Kraken, Binance and OKX (public market data).
+          run kraken-btc CHARTIZER_SYMBOL=KRAKEN:BTCUSD CHARTIZER_INTERVAL=4h
+          run binance-btc CHARTIZER_SYMBOL=BINANCE:BTCUSDT CHARTIZER_INTERVAL=1h
+          run okx-btc CHARTIZER_SYMBOL=OKX:BTCUSDT CHARTIZER_INTERVAL=D
           run drawings-dark CHARTIZER_DEMO=1 CHARTIZER_DRAW_DEMO=1 CHARTIZER_DARK=1
           run events-aapl CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=D
           run theme-midnight-tokyo CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=1h CHARTIZER_PREFS='{"appearance":"dark","darkTheme":"midnight","chart.timeZone":"Asia/Tokyo"}'
@@ -113,6 +119,7 @@ jobs:
           screen settings-averages CHARTIZER_DEMO=1 CHARTIZER_SETTINGS="$SET" CHARTIZER_POPUP=averages
           screen search-toyota CHARTIZER_DEMO=1 CHARTIZER_SEARCH=toyota
           screen search-crude CHARTIZER_DEMO=1 CHARTIZER_SEARCH=crude
+          screen search-btc-venues CHARTIZER_DEMO=1 CHARTIZER_SEARCH=btc
           LAY='{"layouts":[{"id":"C0000000-0000-4000-8000-000000000001","name":"Swing","interval":"D","chartStyle":{"type":"Candles"},"studies":[],"movingAverages":[],"hidden":[],"logScale":false,"percentScale":false,"inverted":false,"autoScale":true,"extendedHours":true}],"current":"C0000000-0000-4000-8000-000000000001","includeSymbol":false}'
           mkdir -p ~/.config/chartizer && echo "$LAY" > ~/.config/chartizer/layouts.json
           screen layouts-menu CHARTIZER_DEMO=1 CHARTIZER_POPUP=layouts
@@ -135,6 +142,8 @@ jobs:
           screen compare-popover CHARTIZER_DEMO=1 CHARTIZER_COMPARE=QQQ,AAPL/MSFT CHARTIZER_POPUP=compare
           # Settings sync through a folder: on for this run (not saved), synced once with a temp folder.
           screen sync-settings CHARTIZER_DEMO=1 CHARTIZER_SYNC=1 CHARTIZER_SYNC_DIR=$RUNNER_TEMP/czsync CHARTIZER_POPUP=sync
+          # Settings > Data sources: the brokers, nothing connected (demo mode never reads the keyring).
+          screen data-sources CHARTIZER_DEMO=1 CHARTIZER_POPUP=data-sources
           ls -la shots
           test -s shots/demo-offline.png
       - uses: actions/upload-artifact@v4

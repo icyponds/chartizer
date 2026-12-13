@@ -23,6 +23,12 @@ public sealed partial class MainWindow
     private JsonNode gridPreset = JsonNode.Parse("""{"groups":[1],"columns":false}""")!;
     private JsonObject gridSync = new() { ["symbol"] = false, ["interval"] = false, ["crosshair"] = true, ["time"] = false };
     private List<Windows.Foundation.Rect> frames = new();
+    /// <summary>Each row's and cell's share (the dividers' places), saved with the grid as outer / inner.</summary>
+    private JsonObject gridShares = new() { ["outer"] = new JsonArray(1.0), ["inner"] = new JsonArray(new JsonArray(1.0)) };
+    private JsonNode? dividerDrag;
+    private bool dividerVertical;
+    private double dividerStart;
+    private double dividerLast;
     private readonly Dictionary<IntPtr, string> cellOps = new();
     private bool syncingHeader;
 
@@ -43,7 +49,7 @@ public sealed partial class MainWindow
     private List<Windows.Foundation.Rect> Frames(double w, double h)
     {
         var n = cells.Count;
-        var f = Call(new JsonObject { ["fn"] = "gridFrames", ["preset"] = gridPreset.DeepClone(), ["w"] = w, ["h"] = h, ["gap"] = n > 1 ? Gap : 0 })?.AsArray();
+        var f = Call(new JsonObject { ["fn"] = "gridFrames", ["preset"] = gridPreset.DeepClone(), ["w"] = w, ["h"] = h, ["gap"] = n > 1 ? Gap : 0, ["outer"] = gridShares["outer"]?.DeepClone(), ["inner"] = gridShares["inner"]?.DeepClone() })?.AsArray();
         return f?.Select(r => new Windows.Foundation.Rect((double)r![0]!, (double)r[1]!, Math.Max(1, (double)r[2]!), Math.Max(1, (double)r[3]!))).ToList()
             ?? new() { new(0, 0, w, h) };
     }
@@ -52,6 +58,7 @@ public sealed partial class MainWindow
     private void PaintGrid(CanvasControl sender, CanvasDrawingSession ds)
     {
         frames = Frames(sender.ActualWidth, sender.ActualHeight);
+        SyncCrosshair();
         for (var i = 0; i < cells.Count && i < frames.Count; i++)
         {
             var f = frames[i];
@@ -81,6 +88,109 @@ public sealed partial class MainWindow
             ds.DrawRectangle((float)f.X + 1, (float)f.Y + 1, (float)f.Width - 2, (float)f.Height - 2, accent, 2);
         }
     }
+
+    private double? lastSyncTime;
+
+    /// <summary>Crosshair sync (ChartView.syncTime): the other charts show a line at the time under the pointer.</summary>
+    private void SyncCrosshair()
+    {
+        if (cells.Count <= 1 || !Monitor.TryEnter(chartLock)) return;
+        try
+        {
+            double? t = null;
+            var src = -1;
+            if ((bool?)gridSync["crosshair"] != false)
+                for (var i = 0; i < cells.Count && src < 0; i++)
+                    if (CommandOn(cells[i], new { cmd = "hoverTime" })?["time"] is JsonValue v) { t = v.GetValue<double>(); src = i; }
+            for (var i = 0; i < cells.Count; i++)
+                Native.Command(cells[i], new JsonObject { ["cmd"] = "syncTime", ["time"] = i == src || t == null ? null : JsonValue.Create(t.Value) }.ToJsonString());
+            // The source's time comes from its last drawn size: draw once more when it changed.
+            if (t != lastSyncTime) { lastSyncTime = t; DispatcherQueue.TryEnqueue(() => Canvas.Invalidate()); }
+        }
+        finally { Monitor.Exit(chartLock); }
+    }
+
+    // MARK: Dividers
+
+    private JsonObject GridCall(string fn) => new()
+    {
+        ["fn"] = fn, ["preset"] = gridPreset.DeepClone(), ["w"] = Canvas.ActualWidth, ["h"] = Canvas.ActualHeight, ["gap"] = Gap,
+        ["outer"] = gridShares["outer"]?.DeepClone(), ["inner"] = gridShares["inner"]?.DeepClone(),
+    };
+
+    private JsonNode? DividerAt(Windows.Foundation.Point p)
+    {
+        if (cells.Count <= 1) return null;
+        var o = GridCall("gridDivider");
+        o["x"] = p.X; o["y"] = p.Y; o["slop"] = Gap / 2 + 3;
+        return Call(o);
+    }
+
+    private void SetResizeCursor(bool? vertical)
+    {
+        // UIElement.ProtectedCursor is protected: set through reflection on the canvas.
+        try
+        {
+            var cursor = vertical is bool v ? Microsoft.UI.Input.InputSystemCursor.Create(v ? Microsoft.UI.Input.InputSystemCursorShape.SizeWestEast : Microsoft.UI.Input.InputSystemCursorShape.SizeNorthSouth) : null;
+            typeof(UIElement).GetProperty("ProtectedCursor", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.SetValue(Canvas, cursor);
+        }
+        catch (Exception) { }
+    }
+
+    /// <summary>A press on a divider starts moving it (true: the press is the divider's).</summary>
+    private bool DividerPress(Windows.Foundation.Point p, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (DividerAt(p) is not JsonObject hit) return false;
+        dividerDrag = hit["divider"]!.DeepClone();
+        dividerVertical = (bool?)hit["vertical"] == true;
+        dividerStart = dividerVertical ? p.X : p.Y;
+        dividerLast = 0;
+        Canvas.CapturePointer(e.Pointer);
+        return true;
+    }
+
+    private bool DividerMove(Windows.Foundation.Point p)
+    {
+        if (dividerDrag == null)
+        {
+            if (!dragging) SetResizeCursor(DividerAt(p) is JsonObject h ? (bool?)h["vertical"] == true : null);
+            return false;
+        }
+        var along = (dividerVertical ? p.X : p.Y) - dividerStart;
+        var o = GridCall("gridDrag");
+        o["divider"] = dividerDrag.DeepClone();
+        o["delta"] = along - dividerLast;
+        dividerLast = along;
+        if (Call(o) is JsonObject s) gridShares = s;
+        PlaceLegend();
+        Canvas.Invalidate();
+        return true;
+    }
+
+    private bool DividerRelease(Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (dividerDrag == null) return false;
+        dividerDrag = null;
+        Canvas.ReleasePointerCapture(e.Pointer);
+        SaveGrid();
+        return true;
+    }
+
+    /// <summary>A double-click on a divider evens out its row (or the rows).</summary>
+    private bool DividerEven(Windows.Foundation.Point p)
+    {
+        if (DividerAt(p) is not JsonObject hit) return false;
+        var o = GridCall("gridEven");
+        o["divider"] = hit["divider"]!.DeepClone();
+        if (Call(o) is JsonObject s) gridShares = s;
+        SaveGrid();
+        Canvas.Invalidate();
+        return true;
+    }
+
+    private JsonObject SharesFor(JsonNode preset, JsonNode? outer, JsonNode? inner, string? text = null) =>
+        Call(new JsonObject { ["fn"] = "gridShares", ["preset"] = preset.DeepClone(), ["outer"] = outer?.DeepClone(), ["inner"] = inner?.DeepClone(), ["text"] = text }) as JsonObject
+            ?? new JsonObject { ["outer"] = new JsonArray(1.0), ["inner"] = new JsonArray(new JsonArray(1.0)) };
 
     private int CellAt(Windows.Foundation.Point p)
     {
@@ -118,6 +228,7 @@ public sealed partial class MainWindow
         SyncStudiesMenu();
         RefreshCompares();
         RefreshDrawTools();
+        SyncFeedButton();
         PlaceLegend();
         Canvas.Invalidate();
     }
@@ -163,6 +274,7 @@ public sealed partial class MainWindow
             Native.cz_chart_free(h);
         }
         gridPreset = preset.DeepClone();
+        gridShares = SharesFor(gridPreset, null, null);
         foreach (var i in added) LoadCell(i);
         SaveGrid();
         Canvas.Invalidate();
@@ -190,14 +302,14 @@ public sealed partial class MainWindow
 
     private JsonObject Snapshot()
     {
-        var groups = ((JsonArray)gridPreset["groups"]!).Select(g => (int)g!).ToList();
+        var shares = SharesFor(gridPreset, gridShares["outer"], gridShares["inner"]);
         return new JsonObject
         {
             ["preset"] = gridPreset.DeepClone(),
             ["cells"] = new JsonArray(cells.Select(h => CommandOn(h, new { cmd = "layout", includeSymbol = true })).ToArray()),
             ["active"] = active,
-            ["outer"] = new JsonArray(groups.Select(_ => JsonValue.Create(1.0 / groups.Count)).ToArray<JsonNode?>()),
-            ["inner"] = new JsonArray(groups.Select(k => (JsonNode?)new JsonArray(Enumerable.Range(0, k).Select(_ => (JsonNode?)JsonValue.Create(1.0 / k)).ToArray())).ToArray()),
+            ["outer"] = shares["outer"]?.DeepClone(),
+            ["inner"] = shares["inner"]?.DeepClone(),
             ["sync"] = gridSync.DeepClone(),
         };
     }
@@ -221,6 +333,7 @@ public sealed partial class MainWindow
             lock (chartLock) Native.Command(cells[i], new JsonObject { ["cmd"] = "applyLayout", ["layout"] = l }.ToJsonString());
         }
         if (g["sync"] is JsonObject s) gridSync = (JsonObject)s.DeepClone();
+        gridShares = SharesFor(gridPreset, g["outer"], g["inner"]);
         var a = Math.Clamp((int?)g["active"] ?? 0, 0, cells.Count - 1);
         active = a;
         chart = cells[a];
@@ -242,6 +355,10 @@ public sealed partial class MainWindow
                 lock (chartLock) Native.Command(cells[i], new JsonObject { ["cmd"] = "applyLayout", ["layout"] = new JsonObject { ["symbol"] = syms[i] } }.ToJsonString());
                 LoadCell(i);
             }
+            // CHARTIZER_GRID_SIZES="0.7,0.3;0.3,0.7": the rows' shares, then each row's cells' (dragged dividers).
+            if (Environment.GetEnvironmentVariable("CHARTIZER_GRID_SIZES") is { Length: > 0 } sizes)
+                gridShares = SharesFor(gridPreset, null, null, sizes);
+            PlaceLegend();
             return;
         }
         if (File.Exists(GridPath) && JsonNode.Parse(File.ReadAllText(GridPath)) is { } saved && (saved["cells"]?.AsArray().Count ?? 0) > 1)
@@ -272,10 +389,10 @@ public sealed partial class MainWindow
         }
         panel.Children.Add(new MenuFlyoutSeparator());
         panel.Children.Add(new TextBlock { Text = "All charts follow", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
-        foreach (var (key, label) in new[] { ("symbol", "Symbol"), ("interval", "Timeframe") })
+        foreach (var (key, label) in new[] { ("symbol", "Symbol"), ("interval", "Timeframe"), ("crosshair", "Crosshair") })
         {
             var c = new CheckBox { Content = label, IsChecked = (bool?)gridSync[key] == true };
-            c.Click += (_, _) => { gridSync[key] = c.IsChecked == true; FollowActive(); SaveGrid(); };
+            c.Click += (_, _) => { gridSync[key] = c.IsChecked == true; FollowActive(); SaveGrid(); Canvas.Invalidate(); };
             panel.Children.Add(c);
         }
         return fly;

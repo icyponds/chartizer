@@ -9,6 +9,7 @@
 mod compare;
 mod control;
 mod events;
+mod feeds;
 mod curve;
 mod options;
 mod portfolios;
@@ -20,8 +21,9 @@ mod lists;
 mod paint;
 mod prefs;
 mod settings;
-mod sync;
+mod sources;
 mod themes;
+mod sync;
 
 use adw::prelude::*;
 use chartizer_core::chart::AXIS_WIDTH;
@@ -116,6 +118,7 @@ pub(crate) struct Ui {
 
 pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
     grid::follow(state, ui);
+    feeds::sync(state);
     let (symbol, interval, token) = {
         let mut st = state.borrow_mut();
         st.loading += 1;
@@ -345,6 +348,7 @@ fn build(app: &adw::Application) {
     let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone(), pct_btn: pct_btn.clone(), legend_box: legend_box.clone(), iv_drop: iv_drop.clone(), type_drop: type_drop.clone(), syncing: Default::default(), refresh_studies: RefCell::new(None), compare_chips: compare_chips.clone(), compare_list: gtk::Box::new(gtk::Orientation::Vertical, 2), refresh_tools: RefCell::new(None) });
     let compare_btn = compare::button(&state, &ui);
     header.pack_start(&compare_btn);
+    header.pack_start(&feeds::button(&state, &ui));
     let layout_btn = grid::layout_button(&state, &ui);
     let grid_btn = grid::grid_button(&state, &ui);
     // The primary menu: Settings (Ctrl+,).
@@ -460,6 +464,9 @@ fn build(app: &adw::Application) {
         let state = state.clone();
         let ui = ui.clone();
         drag.connect_drag_begin(move |_, x, y| {
+            if grid::divider_begin(&state, x, y) {
+                return;
+            }
             let cell = grid::cell_at(&state.borrow(), x, y);
             if let Some((i, _, _)) = cell {
                 grid::activate(&state, &ui, i);
@@ -473,6 +480,9 @@ fn build(app: &adw::Application) {
     {
         let (state, ui) = (state.clone(), ui.clone());
         drag.connect_drag_update(move |g, dx, dy| {
+            if grid::divider_update(&state, &ui, dx, dy) {
+                return;
+            }
             let mut st = state.borrow_mut();
             if st.drag_drawing {
                 if let Some((x0, y0)) = g.start_point() {
@@ -492,6 +502,9 @@ fn build(app: &adw::Application) {
     {
         let state = state.clone();
         drag.connect_drag_end(move |_, _, _| {
+            if grid::divider_end(&state) {
+                return;
+            }
             let was = std::mem::replace(&mut state.borrow_mut().drag_drawing, false);
             if was {
                 state.borrow_mut().s.drag_end();
@@ -532,6 +545,7 @@ fn build(app: &adw::Application) {
         motion.connect_motion(move |_, x, y| {
             let mut st = state.borrow_mut();
             grid::hover(&mut st, Some((x, y)));
+            grid::set_cursor(&ui.area, &st, x, y);
             ui.legend.set_text(&st.s.legend());
             drop(st);
             ui.area.queue_draw();
@@ -552,7 +566,7 @@ fn build(app: &adw::Application) {
     {
         let (state, ui, refresh_tools) = (state.clone(), ui.clone(), refresh_tools.clone());
         click.connect_released(move |_, n, x, y| {
-            if n == 1 {
+            if n == 1 && grid::divider_at(&state.borrow(), x, y).is_none() {
                 ui.area.grab_focus();
                 if state.borrow().s.chart.active_tool.is_none() && events::click(&state, &ui, x, y) {
                     return;
@@ -569,7 +583,10 @@ fn build(app: &adw::Application) {
     }
     {
         let (state, ui) = (state.clone(), ui.clone());
-        click.connect_pressed(move |_, n, _, _| {
+        click.connect_pressed(move |_, n, x, y| {
+            if n == 2 && grid::divider_even(&state, &ui, x, y) {
+                return;
+            }
             if n == 2 && state.borrow().s.chart.active_tool.is_none() {
                 let mut st = state.borrow_mut();
                 st.s.reset_view();
@@ -688,6 +705,7 @@ fn build(app: &adw::Application) {
             "layouts" => layout_btn.popup(),
             "prefs" => prefs::open(&state, &ui),
             "sync" => prefs::open_dialog(&state, &ui).set_visible_page_name("sync"),
+            "data-sources" => prefs::open_dialog(&state, &ui).set_visible_page_name("data-sources"),
             "theme-edit" => themes::open_editor_hook(&state, &ui),
             "financials" => financials::open(&state, &ui),
             "curve" => curve::open(&state, &ui),
@@ -715,6 +733,7 @@ fn build(app: &adw::Application) {
     grid::restore(&state, &ui);
     control::init(&state, &ui);
     sync::init(&state, &ui);
+    sources::init();
     refresh_quotes(&state, &ui);
     {
         let (state, ui) = (state.clone(), ui.clone());

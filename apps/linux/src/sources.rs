@@ -1,0 +1,343 @@
+//! Settings > Data sources: brokerage accounts as read-only market-data sources (DataSourcesView.swift). The brokers,
+//! their order and on / off, status, help, Connect / Sign in / Disconnect come from the core (cz_call `broker*`,
+//! chartizer-ffi/src/broker_call.rs), which also routes quotes, charts and option chains to them.
+//!
+//! Secrets: each broker's credential is one item in the Secret Service (GNOME Keyring / KWallet, through libsecret's
+//! D-Bus API; service "Chartizer", account "broker.<id>"). It is read at start and handed to the core in memory, and
+//! written when a connect or sign-in returns a new one. Never in settings files, the sync folder, logs or MCP.
+//! Sign-ins open the broker's page in the system browser; nothing here shows a web view.
+//! Debug hook: CHARTIZER_POPUP=data-sources. With CHARTIZER_DEMO the keyring is not read (nothing connected).
+
+use crate::{config_dir, env, Shared, Ui};
+use adw::prelude::*;
+use gtk::{gio, glib};
+use serde_json::{json, Map, Value};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+const SERVICE: &str = "Chartizer";
+const BROKERS: [&str; 6] = ["etrade", "tastytrade", "schwab", "tradier", "alpaca", "ibkr"];
+
+fn call(mut v: Value) -> Value {
+    v["localDir"] = json!(config_dir().display().to_string());
+    chartizer_ffi::call(&v)
+}
+
+fn entry(id: &str) -> Option<keyring::Entry> {
+    keyring::Entry::new(SERVICE, &format!("broker.{id}")).ok()
+}
+
+fn store_get(id: &str) -> Option<String> {
+    entry(id)?.get_password().ok().filter(|s| !s.is_empty())
+}
+
+fn store_set(id: &str, secret: &str) -> Result<(), String> {
+    entry(id).ok_or("no secret service")?.set_password(secret).map_err(|e| format!("Couldn't save to the keyring: {e}"))
+}
+
+fn store_delete(id: &str) {
+    if let Some(e) = entry(id) {
+        let _ = e.delete_credential();
+    }
+}
+
+/// At start: the order from prefs.json, and each broker's credential from the keyring (off the UI thread: the Secret
+/// Service may ask to unlock the keyring).
+pub fn init() {
+    if env("CHARTIZER_DEMO").is_some() {
+        call(json!({"fn": "brokerLoad", "credentials": {}}));
+        return;
+    }
+    std::thread::spawn(|| {
+        let mut m = Map::new();
+        for id in BROKERS {
+            if let Some(s) = store_get(id) {
+                m.insert(id.into(), Value::String(s));
+            }
+        }
+        call(json!({"fn": "brokerLoad", "credentials": m}));
+    });
+}
+
+/// "Reset to defaults": the shipped order, every broker on (connections are kept).
+pub fn reset() {
+    call(json!({"fn": "brokerResetOrder"}));
+}
+
+fn open_url(ui: &Ui, url: &str) {
+    gtk::UriLauncher::new(url).launch(Some(&ui.window), gio::Cancellable::NONE, |_| {});
+}
+
+/// A blocking core call on a worker thread, then `done` on the UI thread.
+fn run(req: Value, done: impl FnOnce(Value) + 'static) {
+    glib::spawn_future_local(async move {
+        let r = gio::spawn_blocking(move || call(req)).await.unwrap_or(Value::Null);
+        done(r);
+    });
+}
+
+/// The Data sources page of the Settings window.
+pub fn page(_dialog: &adw::PreferencesDialog, _state: &Shared, ui: &Rc<Ui>) -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::builder().title("Data sources").name("data-sources").icon_name("network-server-symbolic").build();
+    let list = call(json!({"fn": "brokerList"}));
+    let group = adw::PreferencesGroup::builder().title("Brokers").description(list["footer"].as_str().unwrap_or("")).build();
+    let reset_btn = gtk::Button::builder().label("Reset order").valign(gtk::Align::Center).css_classes(["flat"]).build();
+    group.set_header_suffix(Some(&reset_btn));
+    page.add(&group);
+    let rows: Rc<RefCell<Vec<gtk::Widget>>> = Rc::default();
+    let open: Rc<RefCell<Option<String>>> = Rc::default();
+    let refill: Rc<RefCell<Option<Rc<dyn Fn(&Value)>>>> = Rc::default();
+    let f: Rc<dyn Fn(&Value)> = {
+        let (group, rows, open, ui, refill) = (group.clone(), rows.clone(), open.clone(), ui.clone(), refill.clone());
+        Rc::new(move |l: &Value| {
+            for w in rows.borrow_mut().drain(..) {
+                group.remove(&w);
+            }
+            let again = refill.borrow().clone();
+            for r in l["sources"].as_array().into_iter().flatten() {
+                let w = broker_row(r, l, &ui, &open, again.clone());
+                group.add(&w);
+                rows.borrow_mut().push(w.upcast());
+            }
+        })
+    };
+    *refill.borrow_mut() = Some(f.clone());
+    f(&list);
+    reset_btn.connect_clicked(move |_| f(&call(json!({"fn": "brokerResetOrder"}))));
+    page
+}
+
+fn status_class(state: &str) -> &'static str {
+    match state {
+        "connected" => "success",
+        "notSetUp" => "dim-label",
+        _ => "error",
+    }
+}
+
+/// One broker: on / off, "2. Schwab", its status, help, order arrows, and (expanded) its setup.
+fn broker_row(r: &Value, l: &Value, ui: &Rc<Ui>, open: &Rc<RefCell<Option<String>>>, refill: Option<Rc<dyn Fn(&Value)>>) -> adw::ExpanderRow {
+    let id = r["id"].as_str().unwrap_or("").to_string();
+    let title = r["title"].as_str().unwrap_or("").to_string();
+    let st = &r["status"];
+    let row = adw::ExpanderRow::builder()
+        .title(format!("{}. {title}", r["position"].as_u64().unwrap_or(0)))
+        .subtitle(st["label"].as_str().unwrap_or(""))
+        .expanded(open.borrow().as_deref() == Some(id.as_str()))
+        .build();
+    row.add_css_class(status_class(st["state"].as_str().unwrap_or("")));
+    let reload = {
+        let refill = refill.clone();
+        move |v: &Value| {
+            if let Some(f) = &refill {
+                f(v);
+            }
+        }
+    };
+    {
+        let open = open.clone();
+        let id = id.clone();
+        row.connect_expanded_notify(move |r| {
+            if r.is_expanded() {
+                *open.borrow_mut() = Some(id.clone());
+            } else if open.borrow().as_deref() == Some(id.as_str()) {
+                *open.borrow_mut() = None;
+            }
+        });
+    }
+
+    let on = gtk::Switch::builder().active(r["enabled"] == true).valign(gtk::Align::Center).tooltip_text(format!("Use {title} when it's connected")).build();
+    {
+        let (id, reload) = (id.clone(), reload.clone());
+        on.connect_state_set(move |_, v| {
+            reload(&call(json!({"fn": "brokerSetEnabled", "broker": id, "enabled": v})));
+            glib::Propagation::Proceed
+        });
+    }
+    row.add_prefix(&on);
+
+    let help = gtk::MenuButton::builder().icon_name("help-about-symbolic").valign(gtk::Align::Center).css_classes(["flat"]).tooltip_text(format!("How to get {title} API access")).build();
+    help.set_popover(Some(&help_popover(r, l, ui)));
+    row.add_suffix(&help);
+    let pos = r["position"].as_u64().unwrap_or(1);
+    let count = l["sources"].as_array().map(|a| a.len()).unwrap_or(1) as u64;
+    for (icon, delta, tip, enabled) in [("go-up-symbolic", -1, "Use before the one above", pos > 1), ("go-down-symbolic", 1, "Use after the one below", pos < count)] {
+        let b = gtk::Button::builder().icon_name(icon).valign(gtk::Align::Center).css_classes(["flat"]).tooltip_text(tip).sensitive(enabled).build();
+        let (id, reload) = (id.clone(), reload.clone());
+        b.connect_clicked(move |_| reload(&call(json!({"fn": "brokerMove", "broker": id, "delta": delta}))));
+        row.add_suffix(&b);
+    }
+
+    // The setup, inside the expander.
+    let blurb = gtk::Label::builder().label(r["blurb"].as_str().unwrap_or("")).wrap(true).xalign(0.0).css_classes(["dim-label"]).build();
+    let caps = gtk::Label::builder().label(format!("Serves: {}", r["capabilityText"].as_str().unwrap_or(""))).wrap(true).xalign(0.0).css_classes(["caption"]).build();
+    let intro = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).margin_start(12).margin_end(12).margin_top(8).margin_bottom(8).build();
+    intro.append(&blurb);
+    intro.append(&caps);
+    if r["testedLive"] != true {
+        let warn = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        warn.append(&gtk::Label::builder().label(l["untested"].as_str().unwrap_or("")).css_classes(["warning", "caption"]).build());
+        warn.append(&gtk::LinkButton::with_label(l["issuesUrl"].as_str().unwrap_or(""), "Report issues on GitHub"));
+        intro.append(&warn);
+    }
+    row.add_row(&intro);
+
+    // Inputs: plain, masked (never shown again: the core keeps only what the keyring returns) or switches.
+    let inputs: Rc<RefCell<Vec<(String, gtk::Widget)>>> = Rc::default();
+    for fl in r["fields"].as_array().into_iter().flatten() {
+        let key = fl["key"].as_str().unwrap_or("").to_string();
+        let label = fl["label"].as_str().unwrap_or("");
+        let w: gtk::Widget = match fl["kind"].as_str().unwrap_or("text") {
+            "secret" => adw::PasswordEntryRow::builder().title(label).build().upcast(),
+            "toggle" => adw::SwitchRow::builder().title(label).build().upcast(),
+            _ => {
+                let e = adw::EntryRow::builder().title(label).build();
+                if let Some(p) = fl["placeholder"].as_str().filter(|p| !p.is_empty()) {
+                    e.set_text(p);
+                }
+                e.upcast()
+            }
+        };
+        row.add_row(&w);
+        inputs.borrow_mut().push((key, w));
+    }
+    let values = {
+        let inputs = inputs.clone();
+        move || -> Value {
+            let mut m = Map::new();
+            for (k, w) in inputs.borrow().iter() {
+                if let Some(s) = w.downcast_ref::<adw::SwitchRow>() {
+                    m.insert(k.clone(), json!(s.is_active()));
+                } else if let Some(e) = w.downcast_ref::<adw::EntryRow>() {
+                    m.insert(k.clone(), json!(e.text().to_string()));
+                }
+            }
+            Value::Object(m)
+        }
+    };
+
+    let message = gtk::Label::builder().wrap(true).xalign(0.0).css_classes(["caption"]).margin_start(12).margin_end(12).visible(false).build();
+    let say = {
+        let message = message.clone();
+        move |s: &str| {
+            message.set_label(s);
+            message.set_visible(!s.is_empty());
+        }
+    };
+    let code = adw::EntryRow::builder().title(r["codeLabel"].as_str().unwrap_or("Code")).visible(r["signingIn"] == true).build();
+    let finish = gtk::Button::builder().label("Finish").valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
+    code.add_suffix(&finish);
+    let buttons = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).margin_start(12).margin_end(12).margin_top(8).margin_bottom(8).build();
+    let connect = gtk::Button::builder().label(r["connectLabel"].as_str().unwrap_or("Connect")).css_classes(["suggested-action"]).build();
+    buttons.append(&connect);
+    let connected = st["state"] != "notSetUp";
+    let test = gtk::Button::builder().label("Test connection").visible(connected).build();
+    buttons.append(&test);
+    let disconnect = gtk::Button::builder().label(format!("Disconnect {title}")).css_classes(["destructive-action"]).visible(connected).build();
+    buttons.append(&disconnect);
+
+    let oauth = matches!(r["flow"].as_str(), Some("oauth1" | "oauth2"));
+    {
+        let (id, ui, say, code, reload, values, connect2) = (id.clone(), ui.clone(), say.clone(), code.clone(), reload.clone(), values.clone(), connect.clone());
+        connect.connect_clicked(move |_| {
+            connect2.set_sensitive(false);
+            say("Working…");
+            let (id, ui, say, code, reload, connect2) = (id.clone(), ui.clone(), say.clone(), code.clone(), reload.clone(), connect2.clone());
+            let f = if oauth { "brokerBeginOAuth" } else { "brokerConnect" };
+            run(json!({"fn": f, "broker": id, "values": values()}), move |v| {
+                connect2.set_sensitive(true);
+                if let Some(e) = v["error"].as_str() {
+                    return say(e);
+                }
+                if oauth {
+                    if let Some(u) = v["authorizeUrl"].as_str() {
+                        open_url(&ui, u);
+                    }
+                    code.set_visible(true);
+                    return say(v["prompt"].as_str().unwrap_or(""));
+                }
+                saved(&id, &v, &say);
+                reload(&call(json!({"fn": "brokerList"})));
+            });
+        });
+    }
+    {
+        let (id, say, reload, code2, finish2) = (id.clone(), say.clone(), reload.clone(), code.clone(), finish.clone());
+        finish.connect_clicked(move |_| {
+            finish2.set_sensitive(false);
+            let (id, say, reload, finish2) = (id.clone(), say.clone(), reload.clone(), finish2.clone());
+            run(json!({"fn": "brokerFinishOAuth", "broker": id, "code": code2.text().to_string()}), move |v| {
+                finish2.set_sensitive(true);
+                if let Some(e) = v["error"].as_str() {
+                    return say(e);
+                }
+                saved(&id, &v, &say);
+                reload(&call(json!({"fn": "brokerList"})));
+            });
+        });
+    }
+    {
+        // The answer and the new status, without rebuilding the rows (the message stays).
+        let (id, say, weak) = (id.clone(), say.clone(), row.downgrade());
+        test.connect_clicked(move |_| {
+            say("Testing…");
+            let (say, weak) = (say.clone(), weak.clone());
+            run(json!({"fn": "brokerTest", "broker": id}), move |v| {
+                say(v["message"].as_str().or(v["error"].as_str()).unwrap_or(""));
+                if let Some(row) = weak.upgrade() {
+                    row.set_subtitle(v["status"]["label"].as_str().unwrap_or(""));
+                    for c in ["success", "dim-label", "error"] {
+                        row.remove_css_class(c);
+                    }
+                    row.add_css_class(status_class(v["status"]["state"].as_str().unwrap_or("")));
+                }
+            });
+        });
+    }
+    {
+        let (id, reload) = (id.clone(), reload.clone());
+        disconnect.connect_clicked(move |_| {
+            let v = call(json!({"fn": "brokerDisconnect", "broker": id}));
+            if v["deleteCredential"] == true {
+                let id = id.clone();
+                std::thread::spawn(move || store_delete(&id));
+            }
+            reload(&call(json!({"fn": "brokerList"})));
+        });
+    }
+    row.add_row(&code);
+    row.add_row(&buttons);
+    row.add_row(&message);
+    row
+}
+
+/// A new credential from the core: into the keyring (off the UI thread), and the message.
+fn saved(id: &str, v: &Value, say: &impl Fn(&str)) {
+    say(v["message"].as_str().unwrap_or("Connected."));
+    if let Some(c) = v["credential"].as_str() {
+        let (id, c) = (id.to_string(), c.to_string());
+        std::thread::spawn(move || {
+            if let Err(e) = store_set(&id, &c) {
+                eprintln!("chartizer: {e}");
+            }
+        });
+    }
+}
+
+/// The help popover: how to get API access, step by step.
+fn help_popover(r: &Value, l: &Value, ui: &Rc<Ui>) -> gtk::Popover {
+    let title = r["title"].as_str().unwrap_or("");
+    let b = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_start(12).margin_end(12).margin_top(12).margin_bottom(12).width_request(340).build();
+    b.append(&gtk::Label::builder().label(format!("Connect {title}")).xalign(0.0).css_classes(["heading"]).build());
+    for (k, s) in r["steps"].as_array().into_iter().flatten().enumerate() {
+        b.append(&gtk::Label::builder().label(format!("{}. {}", k + 1, s.as_str().unwrap_or(""))).wrap(true).max_width_chars(48).xalign(0.0).build());
+    }
+    let go = gtk::Button::builder().label(format!("Open {title}'s developer page")).build();
+    {
+        let (ui, url) = (ui.clone(), r["setupUrl"].as_str().unwrap_or("").to_string());
+        go.connect_clicked(move |_| open_url(&ui, &url));
+    }
+    b.append(&go);
+    b.append(&gtk::Label::builder().label(l["helpFooter"].as_str().unwrap_or("")).wrap(true).max_width_chars(48).xalign(0.0).css_classes(["dim-label", "caption"]).build());
+    gtk::Popover::builder().child(&b).build()
+}

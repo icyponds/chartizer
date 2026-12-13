@@ -1,6 +1,9 @@
 package io.github.chartizer
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,10 +33,74 @@ fun call(o: JSONObject): String? = Core.take(Core.lib.cz_call(o.toString()))
 
 fun commandOn(h: Pointer, o: JSONObject): JSONObject? = Core.take(Core.lib.cz_chart_command(h, o.toString()))?.let { runCatching { JSONObject(it) }.getOrNull() }
 
+/** Each row's and cell's share (the dividers' places), saved with the grid as outer / inner; and the area's size. */
+private class GridExtras(var shares: JSONObject = JSONObject().put("outer", JSONArray(listOf(1.0))).put("inner", JSONArray(listOf(JSONArray(listOf(1.0))))), var w: Float = 0f, var h: Float = 0f)
+
+private val gridExtrasByModel = java.util.WeakHashMap<ChartModel, GridExtras>()
+private val ChartModel.gridExtras: GridExtras get() = gridExtrasByModel.getOrPut(this) { GridExtras() }
+
+/** The shares for a preset: a debug hook's text ("0.7,0.3;0.4,0.6"), else `outer` / `inner` fitted (even when missing). */
+private fun gridSharesFor(preset: JSONObject, outer: Any?, inner: Any?, text: String? = null): JSONObject {
+    val o = JSONObject().put("fn", "gridShares").put("preset", preset).put("outer", outer ?: JSONObject.NULL).put("inner", inner ?: JSONObject.NULL).put("text", text ?: JSONObject.NULL)
+    return call(o)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject().put("outer", JSONArray(listOf(1.0))).put("inner", JSONArray(listOf(JSONArray(listOf(1.0)))))
+}
+
+private fun ChartModel.gridRequest(fn: String): JSONObject = JSONObject().put("fn", fn).put("preset", preset)
+    .put("w", gridExtras.w).put("h", gridExtras.h).put("gap", 4)
+    .put("outer", gridExtras.shares.opt("outer")).put("inner", gridExtras.shares.opt("inner"))
+
+/** The divider under a point (dp), with a finger-sized margin. */
+fun ChartModel.dividerAt(x: Float, y: Float): JSONObject? {
+    if (cells.size <= 1) return null
+    return call(gridRequest("gridDivider").put("x", x).put("y", y).put("slop", 12))?.let { runCatching { JSONObject(it) }.getOrNull() }
+}
+
+/** A double tap on a divider evens out its row (or the rows). */
+fun ChartModel.dividerEven(x: Float, y: Float): Boolean {
+    val hit = dividerAt(x, y) ?: return false
+    call(gridRequest("gridEven").put("divider", hit.getJSONObject("divider")))?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { gridExtras.shares = it }
+    saveGrid()
+    refresh()
+    return true
+}
+
+/** A drag that starts on a divider moves it (true: the gesture was the divider's). */
+suspend fun AwaitPointerEventScope.dividerDrag(model: ChartModel, down: PointerInputChange): Boolean {
+    val hit = model.dividerAt(down.position.x / density, down.position.y / density) ?: return false
+    val divider = hit.getJSONObject("divider")
+    val vertical = hit.optBoolean("vertical")
+    down.consume()
+    drag(down.id) { c ->
+        val d = if (vertical) c.position.x - c.previousPosition.x else c.position.y - c.previousPosition.y
+        call(model.gridRequest("gridDrag").put("divider", divider).put("delta", (d / density).toDouble()))?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { model.gridExtras.shares = it }
+        model.refresh()
+        c.consume()
+    }
+    model.saveGrid()
+    return true
+}
+
+/** Crosshair sync (ChartView.syncTime): the other charts show a line at the time under the finger. Call while drawing. */
+fun ChartModel.syncCrosshair() {
+    if (cells.size <= 1) return
+    var t: Double? = null
+    var src = -1
+    if (gridSync.optBoolean("crosshair", true)) {
+        for ((i, h) in cells.withIndex()) {
+            val v = commandOn(h, JSONObject().put("cmd", "hoverTime"))
+            if (v != null && !v.isNull("time")) { t = v.getDouble("time"); src = i; break }
+        }
+    }
+    cells.forEachIndexed { i, h -> commandOn(h, JSONObject().put("cmd", "syncTime").put("time", if (i == src || t == null) JSONObject.NULL else t)) }
+}
+
 /** Each chart's frame (x, y, w, h in dp) in a `w` × `h` area. */
 fun ChartModel.frames(w: Float, h: Float): List<FloatArray> {
     val n = cells.size
-    val a = call(JSONObject().put("fn", "gridFrames").put("preset", preset).put("w", w).put("h", h).put("gap", if (n > 1) 4 else 0))?.let { JSONArray(it) } ?: return listOf(floatArrayOf(0f, 0f, w, h))
+    gridExtras.w = w
+    gridExtras.h = h
+    val a = call(JSONObject().put("fn", "gridFrames").put("preset", preset).put("w", w).put("h", h).put("gap", if (n > 1) 4 else 0)
+        .put("outer", gridExtras.shares.opt("outer")).put("inner", gridExtras.shares.opt("inner")))?.let { JSONArray(it) } ?: return listOf(floatArrayOf(0f, 0f, w, h))
     return List(a.length()) { i -> a.getJSONArray(i).let { r -> FloatArray(4) { r.getDouble(it).toFloat() } } }
 }
 
@@ -79,6 +146,7 @@ fun ChartModel.setPreset(p: JSONObject, demo: Boolean, scope: CoroutineScope) {
     if (active >= n) { active = n - 1; handle = cells[active] }
     while (cells.size > n) Core.lib.cz_chart_free(cells.removeAt(cells.size - 1))
     preset = JSONObject(p.toString())
+    gridExtras.shares = gridSharesFor(preset, null, null)
     added.forEach { i -> scope.launch { loadCell(i, demo) } }
     saveGrid()
     refresh()
@@ -101,14 +169,13 @@ fun ChartModel.followActive(demo: Boolean, scope: CoroutineScope) {
 }
 
 fun ChartModel.snapshot(): JSONObject {
-    val groups = preset.getJSONArray("groups")
-    val g = List(groups.length()) { groups.getInt(it) }
+    val shares = gridSharesFor(preset, gridExtras.shares.opt("outer"), gridExtras.shares.opt("inner"))
     return JSONObject()
         .put("preset", preset)
         .put("cells", JSONArray(cells.map { commandOn(it, JSONObject().put("cmd", "layout").put("includeSymbol", true)) }))
         .put("active", active)
-        .put("outer", JSONArray(g.map { 1.0 / g.size }))
-        .put("inner", JSONArray(g.map { k -> JSONArray(List(k) { 1.0 / k }) }))
+        .put("outer", shares.opt("outer"))
+        .put("inner", shares.opt("inner"))
         .put("sync", gridSync)
 }
 
@@ -124,6 +191,7 @@ fun ChartModel.applySnapshot(g: JSONObject, keepSymbols: Boolean, demo: Boolean,
         commandOn(cells[i], JSONObject().put("cmd", "applyLayout").put("layout", l))
     }
     g.optJSONObject("sync")?.let { gridSync = JSONObject(it.toString()) }
+    gridExtras.shares = gridSharesFor(preset, g.opt("outer"), g.opt("inner"))
     active = g.optInt("active", 0).coerceIn(0, cells.size - 1)
     handle = cells[active]
     cells.indices.forEach { i -> scope.launch { loadCell(i, demo) } }
@@ -131,8 +199,9 @@ fun ChartModel.applySnapshot(g: JSONObject, keepSymbols: Boolean, demo: Boolean,
     afterSettingsChange()
 }
 
-/** The grid saved last time, or the `grid` extra (RxC, a debug hook: each chart a different watchlist symbol). */
-fun ChartModel.restoreGrid(debug: String?, demo: Boolean, scope: CoroutineScope) {
+/** The grid saved last time, or the `grid` extra (RxC, a debug hook: each chart a different watchlist symbol; with
+ *  `grid_sizes`, "0.7,0.3;0.3,0.7": the rows' shares, then each row's cells', as dragged dividers). */
+fun ChartModel.restoreGrid(debug: String?, demo: Boolean, scope: CoroutineScope, sizes: String? = null) {
     if (debug != null) {
         val p = call(JSONObject().put("fn", "gridParse").put("text", debug))?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
         setPreset(p, demo, scope)
@@ -141,6 +210,7 @@ fun ChartModel.restoreGrid(debug: String?, demo: Boolean, scope: CoroutineScope)
             commandOn(cells[i], JSONObject().put("cmd", "applyLayout").put("layout", JSONObject().put("symbol", syms[i])))
             scope.launch { loadCell(i, demo) }
         }
+        if (sizes != null) { gridExtras.shares = gridSharesFor(preset, null, null, sizes); saveGrid(); refresh() }
         return
     }
     val f = File(filesDir, "grid.json")
@@ -260,7 +330,7 @@ fun GridSheet(model: ChartModel, demo: Boolean, onDismiss: () -> Unit) {
             HorizontalDivider(Modifier.padding(vertical = 6.dp))
             Text("All charts follow", style = MaterialTheme.typography.titleSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((key, label) in listOf("symbol" to "Symbol", "interval" to "Timeframe")) {
+                for ((key, label) in listOf("symbol" to "Symbol", "interval" to "Timeframe", "crosshair" to "Crosshair")) {
                     var on by remember { mutableStateOf(model.gridSync.optBoolean(key)) }
                     FilterChip(selected = on, onClick = {
                         on = !on

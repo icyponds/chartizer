@@ -352,3 +352,17 @@ pub fn is_continuous_future(q: &str) -> bool {
     let Some(root) = u.strip_suffix("1!").or_else(|| u.strip_suffix("2!")) else { return false };
     (1..=4).contains(&root.len()) && root.chars().all(|c| c.is_ascii_alphanumeric())
 }
+
+/// Crypto search hits, one per exchange that lists the coin (Store.search, step 3b): "BTC / US Dollar" on
+/// "🌐 Kraken", perpetuals as "perp".
+pub fn crypto_hits(pairs: &[crate::crypto::Pair]) -> Vec<SearchHit> {
+    pairs
+        .iter()
+        .map(|p| SearchHit {
+            symbol: p.symbol(),
+            name: format!("{} / {}{}", p.base, if p.quote == "USD" { "US Dollar" } else { &p.quote }, if p.perp { " perpetual" } else { "" }),
+            exchange: format!("🌐 {}", p.venue.title()),
+            kind: if p.perp { "perp" } else { "crypto" }.into(),
+        })
+        .collect()
+}

@@ -240,7 +240,7 @@ class MainActivity : ComponentActivity() {
         val extra = { k: String -> intent.getStringExtra(k)?.takeIf { it.isNotEmpty() } }
         setContent {
             val ctx = LocalContext.current
-            val model = remember { ChartModel(false, ctx.filesDir).also { it.loadPrefs(extra("prefs"), extra("popup")); it.initPortfolios() } }
+            val model = remember { ChartModel(false, ctx.filesDir).also { it.loadPrefs(extra("prefs"), extra("popup")); it.initPortfolios(); it.loadCryptoFeeds(ctx.cacheDir) } }
             val system = extra("dark") != null || isSystemInDarkTheme()
             val dark = when (model.appearance) { "light" -> false; "dark" -> true; else -> system }
             val scheme = when {
@@ -277,7 +277,7 @@ fun App(model: ChartModel, extra: (String) -> String?) {
         // Debug hook: draw_demo places one of each favorite drawing tool (CI screenshots).
         if (extra("draw_demo") != null) { kotlinx.coroutines.delay(600); model.cmd("demoDrawings"); model.afterSettingsChange() }
         if (model.error != null && extra("demo_fallback") != null) model.load(null, null, true)
-        model.restoreGrid(extra("grid"), demo, this)
+        model.restoreGrid(extra("grid"), demo, this, extra("grid_sizes"))
     }
     LaunchedEffect(Unit) {
         if (demo) return@LaunchedEffect
@@ -285,6 +285,8 @@ fun App(model: ChartModel, extra: (String) -> String?) {
     }
     // Settings sync through a picked folder (Sync.kt). Debug hook: sync_demo=1.
     SyncEffect(model, extra("sync_demo") != null)
+    // Broker market-data sources (Sources.kt): stored credentials into the core. Debug hook: popup=data-sources.
+    DataSourcesEffect(model, demo, extra("popup") == "data-sources")
     Scaffold(
         bottomBar = {
             NavigationBar {
@@ -391,6 +393,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
         Text(model.legend, style = MaterialTheme.typography.bodySmall, maxLines = 1,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
         CompareChips(model)
+        FeedChip(model, demo)
         if (compareDialog) CompareDialog(model, demo) { compareDialog = false }
         eventCard?.let { EventCard(it) { eventCard = null } }
         Box(Modifier.fillMaxSize().padding(horizontal = 8.dp).padding(bottom = 8.dp)) {
@@ -400,7 +403,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                         .pointerInput(Unit) { chartGestures(model, demo) }
                         .pointerInput(Unit) {
                             detectTapGestures(
-                                onDoubleTap = { if (model.drawState.isNull("tool") || !model.drawState.has("tool")) model.edit { Core.lib.cz_chart_reset_view(it) } },
+                                onDoubleTap = { p -> if (model.dividerEven(p.x / density, p.y / density)) return@detectTapGestures; if (model.drawState.isNull("tool") || !model.drawState.has("tool")) model.edit { Core.lib.cz_chart_reset_view(it) } },
                                 onTap = { p ->
                                     val (_, lx, ly) = model.cellAt(p.x / density, p.y / density)
                                     if (!model.drawState.has("tool") || model.drawState.isNull("tool")) {
@@ -429,6 +432,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                     val nc = drawContext.canvas.nativeCanvas
                     if (model.lock.tryLock()) {
                         try {
+                            model.syncCrosshair()
                             model.cells.forEachIndexed { i, hd ->
                                 val f = frames.getOrNull(i) ?: return@forEachIndexed
                                 Core.lib.cz_chart_set_dark(hd, if (model.dark) 1 else 0)

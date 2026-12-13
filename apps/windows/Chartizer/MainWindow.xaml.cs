@@ -110,6 +110,7 @@ public sealed partial class MainWindow : Window
         BuildDrawTools();
         BuildCompare();
         BuildSearch();
+        InitFeeds();
         Watchlist.ItemsSource = rows;
         LoadWatchlist();
         ApplyDebugWatchlistOps();
@@ -133,6 +134,7 @@ public sealed partial class MainWindow : Window
         RefreshQuotes();
         InitControl();
         InitSync();
+        InitDataSources();
         Closed += (_, _) => { foreach (var h in cells) Native.cz_chart_free(h); };
     }
 
@@ -241,6 +243,7 @@ public sealed partial class MainWindow : Window
         Canvas.Invalidate();
         RefreshDrawTools();
         RefreshCompares();
+        SyncFeedButton();
         if (symbol != null || interval != null) FollowActive();
         if (!drawDemoDone) { drawDemoDone = true; RestoreGrid(); await Task.Delay(300); DrawDemoIfAsked(); EventsDebug(); }
         if (screenshot != null)
@@ -259,6 +262,7 @@ public sealed partial class MainWindow : Window
     private void Canvas_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
         var raw = e.GetCurrentPoint(Canvas).Position;
+        if (DividerMove(raw)) return;
         var p = Local(raw);
         // The crosshair shows in the chart under the pointer.
         if (cells.Count > 1 && !dragging)
@@ -306,6 +310,7 @@ public sealed partial class MainWindow : Window
     {
         var p = e.GetCurrentPoint(Canvas);
         if (!p.Properties.IsLeftButtonPressed && e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Mouse) return;
+        if (DividerPress(p.Position, e)) return;
         Activate(CellAt(p.Position));
         var lp = Local(p.Position);
         dragging = true;
@@ -318,6 +323,7 @@ public sealed partial class MainWindow : Window
 
     private void Canvas_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (DividerRelease(e)) return;
         if (!dragging) return;
         dragging = false;
         Canvas.ReleasePointerCapture(e.Pointer);
@@ -354,6 +360,7 @@ public sealed partial class MainWindow : Window
 
     private void Canvas_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
+        if (DividerEven(e.GetPosition(Canvas))) return;
         if ((string?)Cmd(new { cmd = "drawState" })?["tool"] != null) return;
         lock (chartLock) Native.cz_chart_reset_view(chart);
         Canvas.Invalidate();

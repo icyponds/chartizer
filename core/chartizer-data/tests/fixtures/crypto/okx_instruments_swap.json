@@ -1,0 +1,4 @@
+{"code":"0","msg":"","data":[
+ {"instType":"SWAP","instId":"BTC-USDT-SWAP","instFamily":"BTC-USDT","ctType":"linear","state":"live"},
+ {"instType":"SWAP","instId":"BTC-USD-SWAP","instFamily":"BTC-USD","ctType":"inverse","state":"live"}
+]}

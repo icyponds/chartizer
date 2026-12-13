@@ -1,0 +1,3 @@
+{"AAPL": {"assetMainType": "EQUITY", "symbol": "AAPL", "quote": {"lastPrice": 251.25, "closePrice": 248.5, "mark": 251.2}},
+ "$SPX": {"assetMainType": "INDEX", "quote": {"mark": 6050.5, "closePrice": 6000.0}},
+ "BAD": {"quote": {}}}

@@ -1,0 +1,6 @@
+[
+ {"id":"BTC-USD","base_currency":"BTC","quote_currency":"USD","status":"online","trading_disabled":false},
+ {"id":"ETH-USD","base_currency":"ETH","quote_currency":"USD","status":"online","trading_disabled":false},
+ {"id":"BTC-EUR","base_currency":"BTC","quote_currency":"EUR","status":"online","trading_disabled":false},
+ {"id":"GONE-USD","base_currency":"GONE","quote_currency":"USD","status":"delisted","trading_disabled":true}
+]

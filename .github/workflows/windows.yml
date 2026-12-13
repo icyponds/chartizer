@@ -56,7 +56,11 @@ jobs:
           Shot "drawings-dark" @{ CHARTIZER_DEMO = "1"; CHARTIZER_DRAW_DEMO = "1"; CHARTIZER_DARK = "1" }
           Shot "compare" @{ CHARTIZER_SYMBOL = "SPY"; CHARTIZER_INTERVAL = "D"; CHARTIZER_COMPARE = "QQQ,IWM,NVDA/AMD" }
           Shot "grid-2x2" @{ CHARTIZER_GRID = "2x2"; CHARTIZER_INTERVAL = "D"; CHARTIZER_HOVER = "300,200" }
+          Shot "grid-dragged" @{ CHARTIZER_GRID = "2x2"; CHARTIZER_GRID_SIZES = "0.65,0.35;0.3,0.7;0.6,0.4"; CHARTIZER_INTERVAL = "D"; CHARTIZER_HOVER = "250,200" }
           Remove-Item "$env:APPDATA\Chartizer\grid.json" -ErrorAction SilentlyContinue
+          Shot "kraken-btc" @{ CHARTIZER_SYMBOL = "KRAKEN:BTCUSD"; CHARTIZER_INTERVAL = "4h" }
+          Shot "binance-btc" @{ CHARTIZER_SYMBOL = "BINANCE:BTCUSDT"; CHARTIZER_INTERVAL = "1h" }
+          Shot "okx-btc" @{ CHARTIZER_SYMBOL = "OKX:BTCUSDT"; CHARTIZER_INTERVAL = "D" }
           Shot "events-aapl" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "D" }
           Shot "theme-midnight-tokyo" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_PREFS = '{"appearance":"dark","darkTheme":"midnight","chart.timeZone":"Asia/Tokyo"}' }
           Shot "formula" @{ CHARTIZER_SYMBOL = "(NVDA+AMD)/2"; CHARTIZER_INTERVAL = "D" }
@@ -103,6 +107,8 @@ jobs:
           Desktop "compare-flyout" @{ CHARTIZER_DEMO = "1"; CHARTIZER_COMPARE = "QQQ,AAPL/MSFT"; CHARTIZER_POPUP = "compare" }
           # Settings sync through a folder: on for this run (not saved), synced once with a temp folder.
           Desktop "sync-settings" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SYNC = "1"; CHARTIZER_SYNC_DIR = "$env:RUNNER_TEMP\czsync"; CHARTIZER_POPUP = "sync" }
+          # Settings > Data sources: the brokers, nothing connected (demo mode never reads the Credential Manager).
+          Desktop "data-sources" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "data-sources" }
           Get-ChildItem shots
           $crashes = Get-ChildItem shots -Filter *.crash.txt
           if ($script:failed) { exit 1 }

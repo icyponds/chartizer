@@ -1,0 +1,3 @@
+{"data": {"items": [{"symbol": "AAPL", "instrument-type": "Equity", "last": "251.25", "mark": "251.2", "prev-close": "248.5"},
+                    {"symbol": "/ESZ6", "instrument-type": "Future", "mark": "6050.25", "prev-close": "6000.0"},
+                    {"symbol": "DEAD", "last": "0"}]}}

@@ -1,0 +1,8 @@
+{"QuoteResponse": {"QuoteData": [
+  {"dateTime": "15:59:59 EST 12-11-2026", "quoteStatus": "REALTIME", "ahFlag": "false",
+   "Product": {"symbol": "AAPL", "securityType": "EQ"},
+   "All": {"lastTrade": 251.25, "previousClose": 248.5, "bid": 251.2, "ask": 251.3}},
+  {"Product": {"symbol": "MSFT", "securityType": "EQ"},
+   "All": {"lastTrade": "430.10", "previousClose": "428.00"}},
+  {"Product": {"symbol": "ZERO", "securityType": "EQ"}, "All": {"lastTrade": 0}}
+]}}

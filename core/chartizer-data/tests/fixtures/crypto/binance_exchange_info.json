@@ -1,0 +1,6 @@
+{"timezone":"UTC","symbols":[
+ {"symbol":"BTCUSDT","status":"TRADING","baseAsset":"BTC","quoteAsset":"USDT"},
+ {"symbol":"ETHBTC","status":"TRADING","baseAsset":"ETH","quoteAsset":"BTC"},
+ {"symbol":"TRXUSDT","status":"TRADING","baseAsset":"TRX","quoteAsset":"USDT"},
+ {"symbol":"OLDUSDT","status":"BREAK","baseAsset":"OLD","quoteAsset":"USDT"}
+]}

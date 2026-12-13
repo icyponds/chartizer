@@ -18,6 +18,9 @@ adw = { version = "0.7", package = "libadwaita", features = ["v1_5"] }
 pangocairo = "0.20"
 serde_json = "1"
 chrono-tz = { version = "0.10", default-features = false }
+# Broker keys and sign-ins (Settings > Data sources) live only in the Secret Service (GNOME Keyring, KWallet) through
+# libsecret's D-Bus API; apple-native lets `cargo check` run on a Mac.
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust", "vendored", "apple-native"] }
 
 [profile.release]
 opt-level = 2

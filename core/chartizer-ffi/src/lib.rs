@@ -12,7 +12,10 @@ use chartizer_core::watchlist::{self, WatchlistFile};
 use chartizer_core::Interval;
 use std::ffi::{c_char, CStr, CString};
 
+pub mod broker_call;
 pub mod control;
+mod crypto_call;
+mod grid_call;
 mod sync_call;
 
 fn s(p: *const c_char) -> String {
@@ -273,6 +276,9 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
             let inner: Vec<Vec<f64>> = v["inner"].as_array().map(|a| a.iter().map(|r| r.as_array().map(|r| r.iter().filter_map(Value::as_f64).collect()).unwrap_or_default()).collect()).unwrap_or_default();
             json!(p.frames(f("w"), f("h"), f("gap"), &outer, &inner).iter().map(|r| [r.0, r.1, r.2, r.3]).collect::<Vec<_>>())
         }
+        // Grid dividers and the crypto Feed menu: see `grid_call` and `crypto_call`.
+        "gridDivider" | "gridDrag" | "gridEven" | "gridShares" => grid_call::call(v),
+        f if f.starts_with("cryptoFeed") => crypto_call::call(v),
         "layoutsMenu" => file().menu(),
         "layoutsApply" => {
             let mut f = file();
@@ -387,6 +393,8 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
         "controlInfo" => control::info(v["command"].as_str().unwrap_or("")),
         // Settings sync through a picked folder: see `sync_call`.
         f if f.starts_with("sync") => sync_call::call(v),
+        // Settings > Data sources (broker market data; secrets stay in the shell's secure store): see `broker_call`.
+        f if f.starts_with("broker") => broker_call::call(v),
         // Custom themes: see `themes_call`.
         f if f.starts_with("theme") => themes_call(v),
         other => json!({"error": format!("unknown fn {other}")}),

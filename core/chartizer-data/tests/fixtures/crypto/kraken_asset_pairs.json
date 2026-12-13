@@ -1,0 +1,7 @@
+{"error":[],"result":{
+ "XXBTZUSD":{"altname":"XBTUSD","wsname":"XBT/USD","base":"XXBT","quote":"ZUSD","status":"online"},
+ "XXBTZEUR":{"altname":"XBTEUR","wsname":"XBT/EUR","base":"XXBT","quote":"ZEUR","status":"online"},
+ "XDGUSD":{"altname":"XDGUSD","wsname":"XDG/USD","base":"XXDG","quote":"ZUSD","status":"online"},
+ "KASUSD":{"altname":"KASUSD","wsname":"KAS/USD","base":"KAS","quote":"ZUSD","status":"online"},
+ "OLDUSD":{"altname":"OLDUSD","wsname":"OLD/USD","base":"OLD","quote":"ZUSD","status":"delisted"}
+}}

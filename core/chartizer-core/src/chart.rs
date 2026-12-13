@@ -154,6 +154,9 @@ pub struct Chart {
     /// How many of `panes` sit above the price chart.
     pub panes_above: usize,
     pub hover: Option<(f64, f64)>,
+    /// Another grid chart's crosshair time (grid crosshair sync): a vertical line at the last bar at or before it,
+    /// when this chart has no crosshair of its own.
+    pub sync_time: Option<f64>,
     /// The symbol's drawings, the selected one, and the tool being placed with the points placed so far.
     pub drawings: Vec<crate::drawings::Drawing>,
     pub selected: Option<String>,
@@ -294,6 +297,7 @@ impl Chart {
             panes: vec![],
             panes_above: 0,
             hover: None,
+            sync_time: None,
             drawings: vec![],
             selected: None,
             active_tool: None,
@@ -424,6 +428,35 @@ impl Chart {
         }
     }
 
+    /// The time of the bar under the crosshair (what the other charts of a grid line up on), if it's over the chart.
+    pub fn hover_time(&self, width: f64, height: f64) -> Option<f64> {
+        let (hx, hy) = self.hover?;
+        let plot = self.plot_rect(width, height);
+        let hs = self.pane_heights(height - TIME_AXIS_HEIGHT);
+        let full = Rect { x: plot.x, y: 0.0, w: plot.w, h: plot.h + hs.iter().sum::<f64>() };
+        if !full.contains(hx, hy) {
+            return None;
+        }
+        let f = self.frame(plot)?;
+        let i = f.index(hx).clamp(0, self.bars.len() as i64 - 1) as usize;
+        Some(self.bars[i].time)
+    }
+
+    /// The last bar at or before `t` (none before the first bar): where another chart's crosshair time falls here.
+    pub fn sync_index(&self, t: f64) -> Option<usize> {
+        if self.bars.first().map(|b| t < b.time).unwrap_or(true) {
+            return None;
+        }
+        Some(self.bars.partition_point(|b| b.time <= t) - 1)
+    }
+
+    /// The x of time `t` in a chart of this size (the sync line's place), when that bar is on screen.
+    pub fn time_x(&self, t: f64, width: f64, height: f64) -> Option<f64> {
+        let f = self.frame(self.plot_rect(width, height))?;
+        let i = self.sync_index(t).filter(|i| *i >= f.start && *i < f.end)?;
+        Some(f.x(i as f64))
+    }
+
     pub fn date_label(&self, t: f64) -> String {
         let d = local(t, self.tz);
         let wd = WEEKDAYS[d.weekday().num_days_from_monday() as usize];
@@ -528,6 +561,16 @@ impl Chart {
             if y > plot.y && y < plot.max_y() {
                 let label = if o.percent { pct(f.label_from_v(f.v(lv, cb))) } else { fmt(lv) };
                 self.tag(&mut ops, label, y, plot.max_x(), self.tc(&c.color), 20.0, 11.0);
+            }
+        }
+        // Another chart's crosshair (grid sync): the vertical line at the same time (ChartView.syncTime).
+        if self.hover.is_none() {
+            if let Some(i) = self.sync_time.and_then(|t| self.sync_index(t)).filter(|i| *i >= f.start && *i < f.end) {
+                let x = f.x(i as f64);
+                let mut line = Path::new();
+                line.mv(x, full.y);
+                line.ln(x, full.max_y());
+                ops.push(Op::Stroke { path: line.0, color: text.opacity(0.4), width: 1.0, dash: vec![4.0, 4.0] });
             }
         }
         // Crosshair: through the panes, with price and date tags.

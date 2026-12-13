@@ -200,6 +200,7 @@ public sealed partial class MainWindow
             case "grid": GridFlyout().ShowAt(GridButton); break;
             case "prefs": _ = OpenPrefs(); break;
             case "sync": syncScrollIntoView = true; _ = OpenPrefs(); break;
+            case "data-sources": _ = OpenDataSources(); break;
             case "theme-edit": _ = OpenThemeEditorHook(); break;
             case "curve": _ = OpenCurve(); break;
             case "portfolios": _ = OpenPortfolios(); break;

@@ -1,0 +1,313 @@
+using System.Text.Json.Nodes;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Windows.Security.Credentials;
+
+namespace Chartizer;
+
+/// <summary>Settings > Data sources: brokerage accounts as read-only market-data sources (DataSourcesView.swift). The
+/// brokers, their order and on / off, status, help, Connect / Sign in / Disconnect come from the core (cz_call broker*,
+/// chartizer-ffi/src/broker_call.rs), which also routes quotes, charts and option chains to them.
+///
+/// Secrets: each broker's credential is one item in the Windows Credential Manager (PasswordVault, resource
+/// "Chartizer", user "broker.&lt;id&gt;"). It is read at start and handed to the core in memory, and written when a
+/// connect or sign-in returns a new one. Never in settings files, the sync folder, logs or MCP. Sign-ins open the
+/// broker's page in the default browser; nothing here shows a web view.
+/// Debug hook: CHARTIZER_POPUP=data-sources. With CHARTIZER_DEMO the Credential Manager is not read.</summary>
+public sealed partial class MainWindow
+{
+    private const string VaultResource = "Chartizer";
+    private static readonly string[] BrokerIds = { "etrade", "tastytrade", "schwab", "tradier", "alpaca", "ibkr" };
+    private bool pendingDataSources;
+    private string? openBroker;
+
+    private static JsonNode? BrokerCall(JsonObject req)
+    {
+        req["localDir"] = ConfigDir;
+        return JsonNode.Parse(Native.Call(req.ToJsonString()));
+    }
+
+    private static string? VaultGet(string id)
+    {
+        try
+        {
+            var c = new PasswordVault().Retrieve(VaultResource, "broker." + id);
+            c.RetrievePassword();
+            return string.IsNullOrEmpty(c.Password) ? null : c.Password;
+        }
+        catch (Exception) { return null; } // not stored
+    }
+
+    private static void VaultSet(string id, string secret)
+    {
+        VaultDelete(id);
+        new PasswordVault().Add(new PasswordCredential(VaultResource, "broker." + id, secret));
+    }
+
+    private static void VaultDelete(string id)
+    {
+        try
+        {
+            var v = new PasswordVault();
+            v.Remove(v.Retrieve(VaultResource, "broker." + id));
+        }
+        catch (Exception) { } // nothing stored
+    }
+
+    /// <summary>At start: the order from prefs.json, and each broker's credential from the Credential Manager.</summary>
+    private void InitDataSources()
+    {
+        if (demo) { BrokerCall(new JsonObject { ["fn"] = "brokerLoad", ["credentials"] = new JsonObject() }); return; }
+        _ = Task.Run(() =>
+        {
+            var creds = new JsonObject();
+            foreach (var id in BrokerIds) if (VaultGet(id) is { } s) creds[id] = s;
+            BrokerCall(new JsonObject { ["fn"] = "brokerLoad", ["credentials"] = creds });
+        });
+    }
+
+    /// <summary>Reset to defaults: the shipped order, every broker on (connections are kept).</summary>
+    private void ResetDataSources() => BrokerCall(new JsonObject { ["fn"] = "brokerResetOrder" });
+
+    /// <summary>The Settings dialog's way in: closes it, then opens Data sources (one dialog at a time).</summary>
+    private void AddDataSourcesEntry(StackPanel panel)
+    {
+        var b = new Button { Content = "Data sources (brokers)…", Margin = new Thickness(0, 8, 0, 0) };
+        b.Click += (_, _) => { pendingDataSources = true; prefsDialog?.Hide(); };
+        panel.Children.Add(b);
+    }
+
+    private async Task<bool> RunPendingDataSources()
+    {
+        if (!pendingDataSources) return false;
+        pendingDataSources = false;
+        await OpenDataSources();
+        return true;
+    }
+
+    private static Brush Res(string key) => (Brush)Application.Current.Resources[key];
+
+    private async Task OpenDataSources()
+    {
+        var panel = new StackPanel { Spacing = 8, MinWidth = 480 };
+        var dlg = new ContentDialog
+        {
+            Title = "Data sources",
+            Content = new ScrollViewer { Content = panel, MaxHeight = 600, Padding = new Thickness(0, 0, 16, 0) },
+            PrimaryButtonText = "Done",
+            SecondaryButtonText = "Reset order",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Root.XamlRoot,
+        };
+        dlg.Resources["ContentDialogMaxWidth"] = 640.0;
+        void Fill(JsonNode? list)
+        {
+            panel.Children.Clear();
+            if (list == null) return;
+            panel.Children.Add(new TextBlock
+            {
+                Text = (string?)list["footer"] ?? "", TextWrapping = TextWrapping.Wrap,
+                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = Res("TextFillColorSecondaryBrush"),
+            });
+            var rows = list["sources"]?.AsArray() ?? new JsonArray();
+            foreach (var r in rows) if (r != null) panel.Children.Add(BrokerRow(r, list, rows.Count, Fill));
+        }
+        Fill(BrokerCall(new JsonObject { ["fn"] = "brokerList" }));
+        dlg.SecondaryButtonClick += (_, a) => { a.Cancel = true; Fill(BrokerCall(new JsonObject { ["fn"] = "brokerResetOrder" })); };
+        await dlg.ShowAsync();
+    }
+
+    private static Brush StatusBrush(string? state) => state switch
+    {
+        "connected" => new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 0x08, 0x99, 0x81)),
+        "notSetUp" => Res("TextFillColorSecondaryBrush"),
+        _ => new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 0xF2, 0x36, 0x45)),
+    };
+
+    /// <summary>One broker: on / off, "2. Schwab", its status, help, order arrows, and (expanded) its setup.</summary>
+    private FrameworkElement BrokerRow(JsonNode r, JsonNode list, int count, Action<JsonNode?> fill)
+    {
+        var id = (string?)r["id"] ?? "";
+        var title = (string?)r["title"] ?? "";
+        var pos = (int?)r["position"] ?? 1;
+        var st = r["status"];
+
+        var header = new Grid { ColumnSpacing = 8, HorizontalAlignment = HorizontalAlignment.Stretch };
+        foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto })
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+        var on = new ToggleSwitch { IsOn = (bool?)r["enabled"] == true, OnContent = "", OffContent = "", MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
+        ToolTipService.SetToolTip(on, $"Use {title} when it's connected");
+        on.Toggled += (_, _) => fill(BrokerCall(new JsonObject { ["fn"] = "brokerSetEnabled", ["broker"] = id, ["enabled"] = on.IsOn }));
+        var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        names.Children.Add(new TextBlock { Text = $"{pos}. {title}", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
+        var statusText = new TextBlock { Text = (string?)st?["label"] ?? "", Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = StatusBrush((string?)st?["state"]) };
+        names.Children.Add(statusText);
+        var help = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 }, Flyout = HelpFlyout(r, list) };
+        ToolTipService.SetToolTip(help, $"How to get {title} API access");
+        AutomationNameOf(help, $"{title} setup help");
+        var up = new Button { Content = new FontIcon { Glyph = "", FontSize = 12 }, IsEnabled = pos > 1 };
+        ToolTipService.SetToolTip(up, "Use before the one above");
+        up.Click += (_, _) => fill(BrokerCall(new JsonObject { ["fn"] = "brokerMove", ["broker"] = id, ["delta"] = -1 }));
+        var down = new Button { Content = new FontIcon { Glyph = "", FontSize = 12 }, IsEnabled = pos < count };
+        ToolTipService.SetToolTip(down, "Use after the one below");
+        down.Click += (_, _) => fill(BrokerCall(new JsonObject { ["fn"] = "brokerMove", ["broker"] = id, ["delta"] = 1 }));
+        Grid.SetColumn(names, 1); Grid.SetColumn(help, 2); Grid.SetColumn(up, 3); Grid.SetColumn(down, 4);
+        header.Children.Add(on); header.Children.Add(names); header.Children.Add(help); header.Children.Add(up); header.Children.Add(down);
+
+        var body = new StackPanel { Spacing = 8 };
+        body.Children.Add(new TextBlock { Text = (string?)r["blurb"] ?? "", TextWrapping = TextWrapping.Wrap, Foreground = Res("TextFillColorSecondaryBrush") });
+        body.Children.Add(new TextBlock { Text = "Serves: " + ((string?)r["capabilityText"] ?? ""), Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"] });
+        if ((bool?)r["testedLive"] != true)
+        {
+            var warn = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            warn.Children.Add(new TextBlock { Text = (string?)list["untested"] ?? "", VerticalAlignment = VerticalAlignment.Center, Foreground = new SolidColorBrush(Microsoft.UI.Colors.Orange) });
+            warn.Children.Add(new HyperlinkButton { Content = "Report issues on GitHub", NavigateUri = new Uri((string?)list["issuesUrl"] ?? "https://github.com") });
+            body.Children.Add(warn);
+        }
+
+        // Inputs: plain, masked (never filled back in: the core gets only what the Credential Manager returns) or check boxes.
+        var inputs = new List<(string key, Control box)>();
+        foreach (var f in r["fields"]?.AsArray() ?? new JsonArray())
+        {
+            var key = (string?)f?["key"] ?? "";
+            var label = (string?)f?["label"] ?? "";
+            Control box = (string?)f?["kind"] switch
+            {
+                "secret" => new PasswordBox { Header = label },
+                "toggle" => new CheckBox { Content = label },
+                _ => new TextBox { Header = label, Text = (string?)f?["placeholder"] ?? "" },
+            };
+            inputs.Add((key, box));
+            body.Children.Add(box);
+        }
+        JsonObject Values()
+        {
+            var o = new JsonObject();
+            foreach (var (k, box) in inputs)
+            {
+                switch (box)
+                {
+                    case PasswordBox p: o[k] = p.Password; break;
+                    case CheckBox c: o[k] = c.IsChecked == true; break;
+                    case TextBox t: o[k] = t.Text; break;
+                }
+            }
+            return o;
+        }
+
+        var message = new TextBlock { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"] };
+        void Say(string s) { message.Text = s; message.Visibility = s.Length > 0 ? Visibility.Visible : Visibility.Collapsed; }
+        var code = new TextBox { Header = (string?)r["codeLabel"] ?? "Code", Visibility = (bool?)r["signingIn"] == true ? Visibility.Visible : Visibility.Collapsed };
+        var finish = new Button { Content = "Finish", Visibility = code.Visibility, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var connect = new Button { Content = (string?)r["connectLabel"] ?? "Connect", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var connected = (string?)st?["state"] != "notSetUp";
+        var test = new Button { Content = "Test connection", Visibility = connected ? Visibility.Visible : Visibility.Collapsed };
+        var disconnect = new Button { Content = $"Disconnect {title}", Visibility = test.Visibility };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        buttons.Children.Add(connect); buttons.Children.Add(test); buttons.Children.Add(disconnect);
+        var oauth = (string?)r["flow"] is "oauth1" or "oauth2";
+
+        // A blocking core call off the UI thread, then the answer back on it.
+        void Run(JsonObject req, Action<JsonNode?> done)
+        {
+            req["localDir"] = ConfigDir;
+            var json = req.ToJsonString();
+            _ = Task.Run(() => Native.Call(json)).ContinueWith(t => DispatcherQueue.TryEnqueue(() =>
+            {
+                JsonNode? v = null;
+                try { v = JsonNode.Parse(t.Result); } catch (Exception) { }
+                done(v);
+            }));
+        }
+        void Saved(JsonNode? v)
+        {
+            if ((string?)v?["credential"] is { } c)
+            {
+                try { VaultSet(id, c); }
+                catch (Exception e) { Say("Couldn't save to the Credential Manager: " + e.Message); return; }
+            }
+            Say((string?)v?["message"] ?? "Connected.");
+            openBroker = id;
+            fill(BrokerCall(new JsonObject { ["fn"] = "brokerList" }));
+        }
+        connect.Click += (_, _) =>
+        {
+            connect.IsEnabled = false;
+            Say("Working…");
+            Run(new JsonObject { ["fn"] = oauth ? "brokerBeginOAuth" : "brokerConnect", ["broker"] = id, ["values"] = Values() }, async v =>
+            {
+                connect.IsEnabled = true;
+                if ((string?)v?["error"] is { } e) { Say(e); return; }
+                if (!oauth) { Saved(v); return; }
+                if ((string?)v?["authorizeUrl"] is { } u) await Windows.System.Launcher.LaunchUriAsync(new Uri(u));
+                code.Visibility = Visibility.Visible;
+                finish.Visibility = Visibility.Visible;
+                Say((string?)v?["prompt"] ?? "");
+            });
+        };
+        finish.Click += (_, _) =>
+        {
+            finish.IsEnabled = false;
+            Run(new JsonObject { ["fn"] = "brokerFinishOAuth", ["broker"] = id, ["code"] = code.Text }, v =>
+            {
+                finish.IsEnabled = true;
+                if ((string?)v?["error"] is { } e) { Say(e); return; }
+                Saved(v);
+            });
+        };
+        test.Click += (_, _) =>
+        {
+            Say("Testing…");
+            Run(new JsonObject { ["fn"] = "brokerTest", ["broker"] = id }, v =>
+            {
+                Say((string?)v?["message"] ?? (string?)v?["error"] ?? "");
+                statusText.Text = (string?)v?["status"]?["label"] ?? statusText.Text;
+                statusText.Foreground = StatusBrush((string?)v?["status"]?["state"]);
+            });
+        };
+        disconnect.Click += (_, _) =>
+        {
+            var v = BrokerCall(new JsonObject { ["fn"] = "brokerDisconnect", ["broker"] = id });
+            if ((bool?)v?["deleteCredential"] == true) VaultDelete(id);
+            openBroker = id;
+            fill(BrokerCall(new JsonObject { ["fn"] = "brokerList" }));
+        };
+        body.Children.Add(code);
+        body.Children.Add(finish);
+        body.Children.Add(buttons);
+        body.Children.Add(message);
+
+        var ex = new Expander
+        {
+            Header = header, Content = body, IsExpanded = openBroker == id,
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        ex.Expanding += (_, _) => openBroker = id;
+        ex.Collapsed += (_, _) => { if (openBroker == id) openBroker = null; };
+        return ex;
+    }
+
+    private static void AutomationNameOf(UIElement e, string name) => Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(e, name);
+
+    /// <summary>The help flyout: how to get API access, step by step.</summary>
+    private static Flyout HelpFlyout(JsonNode r, JsonNode list)
+    {
+        var title = (string?)r["title"] ?? "";
+        var p = new StackPanel { Spacing = 8, MaxWidth = 360 };
+        p.Children.Add(new TextBlock { Text = $"Connect {title}", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
+        var k = 1;
+        foreach (var s in r["steps"]?.AsArray() ?? new JsonArray())
+            p.Children.Add(new TextBlock { Text = $"{k++}. {(string?)s}", TextWrapping = TextWrapping.Wrap });
+        var url = (string?)r["setupUrl"] ?? "";
+        var go = new Button { Content = $"Open {title}'s developer page" };
+        go.Click += async (_, _) => await Windows.System.Launcher.LaunchUriAsync(new Uri(url));
+        p.Children.Add(go);
+        p.Children.Add(new TextBlock
+        {
+            Text = (string?)list["helpFooter"] ?? "", TextWrapping = TextWrapping.Wrap,
+            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = Res("TextFillColorSecondaryBrush"),
+        });
+        return new Flyout { Content = p };
+    }
+}

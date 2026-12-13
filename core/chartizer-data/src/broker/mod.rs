@@ -1,0 +1,1295 @@
+//! Brokerage accounts as market-data sources (Brokers.swift, TokenBrokers.swift, OAuthBrokers.swift, ETrade.swift,
+//! IBKRBroker.swift), for the Linux, Windows and Android apps.
+//!
+//! Read-only market data: quotes, chart history, option chains and symbol search. No order, trade, account, balance,
+//! position or transfer endpoint is called or even written down in this module (`tests/broker.rs` checks the source;
+//! the one documented exception is IBKR's account list, which its gateway requires before market-data snapshots).
+//!
+//! Secrets: the core never persists a key or token. The shell loads each broker's credential (an opaque JSON string)
+//! from the OS's secure store at start and hands it over (`set_credential`); a connect or sign-in returns the new
+//! credential for the shell to store. Short-lived access tokens and pending sign-ins live in memory only.
+//!
+//! Routing: for each capability, the first connected, switched-on broker (in the person's order) that has it and
+//! carries the symbol serves it; when none does, or a request fails, the free feeds do (Yahoo, Coinbase).
+
+pub mod alpaca;
+pub mod etrade;
+pub mod http;
+pub mod ibkr;
+pub mod oauth;
+pub mod schwab;
+pub mod tastytrade;
+pub mod tradier;
+
+use crate::Quote;
+use chartizer_core::futures::Now;
+use chartizer_core::instrument::{
+    AlpacaTranslator, AssetClass, ETradeTranslator, Instrument, SchwabTranslator, SymbolTranslator, TastytradeTranslator,
+    TradierTranslator, HOME_VENUES,
+};
+use chartizer_core::option_chain::OptionChain;
+use chartizer_core::search::SearchHit;
+use chartizer_core::{Bar, Interval};
+use http::Transport;
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
+
+// MARK: - Brokers
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum BrokerId {
+    Etrade,
+    Tastytrade,
+    Schwab,
+    Tradier,
+    Alpaca,
+    Ibkr,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Capability {
+    Quotes,
+    Bars,
+    Options,
+    Search,
+}
+
+impl Capability {
+    pub fn id(self) -> &'static str {
+        match self {
+            Capability::Quotes => "quotes",
+            Capability::Bars => "bars",
+            Capability::Options => "options",
+            Capability::Search => "search",
+        }
+    }
+    pub fn title(self) -> &'static str {
+        match self {
+            Capability::Quotes => "quotes",
+            Capability::Bars => "chart history",
+            Capability::Options => "option chains",
+            Capability::Search => "symbol search",
+        }
+    }
+}
+
+/// How a broker connects: pasted keys, an OAuth 1 sign-in with a pasted code, an OAuth 2 sign-in with the pasted
+/// redirect address, or a gateway on this computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flow {
+    Key,
+    OAuth1,
+    OAuth2,
+    Gateway,
+}
+
+impl Flow {
+    pub fn id(self) -> &'static str {
+        match self {
+            Flow::Key => "key",
+            Flow::OAuth1 => "oauth1",
+            Flow::OAuth2 => "oauth2",
+            Flow::Gateway => "gateway",
+        }
+    }
+}
+
+/// One input of a broker's setup form. `kind`: "text", "secret" (masked) or "toggle".
+#[derive(Clone, Debug, PartialEq)]
+pub struct Field {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub kind: &'static str,
+    pub placeholder: &'static str,
+}
+
+const fn field(key: &'static str, label: &'static str, kind: &'static str, placeholder: &'static str) -> Field {
+    Field { key, label, kind, placeholder }
+}
+
+/// The shipped order (Defaults.dataSources).
+pub const DEFAULT_ORDER: [BrokerId; 6] =
+    [BrokerId::Ibkr, BrokerId::Schwab, BrokerId::Etrade, BrokerId::Tastytrade, BrokerId::Tradier, BrokerId::Alpaca];
+
+pub const ISSUES_URL: &str = "https://github.com/icypools/chartizer/issues";
+
+impl BrokerId {
+    pub const ALL: [BrokerId; 6] = [BrokerId::Etrade, BrokerId::Tastytrade, BrokerId::Schwab, BrokerId::Tradier, BrokerId::Alpaca, BrokerId::Ibkr];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            BrokerId::Etrade => "etrade",
+            BrokerId::Tastytrade => "tastytrade",
+            BrokerId::Schwab => "schwab",
+            BrokerId::Tradier => "tradier",
+            BrokerId::Alpaca => "alpaca",
+            BrokerId::Ibkr => "ibkr",
+        }
+    }
+
+    pub fn from_id(s: &str) -> Option<BrokerId> {
+        BrokerId::ALL.into_iter().find(|b| b.id() == s.trim().to_lowercase())
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            BrokerId::Etrade => "E*TRADE",
+            BrokerId::Tastytrade => "tastytrade",
+            BrokerId::Schwab => "Schwab",
+            BrokerId::Tradier => "Tradier",
+            BrokerId::Alpaca => "Alpaca",
+            BrokerId::Ibkr => "Interactive Brokers",
+        }
+    }
+
+    /// What this broker's market-data API offers.
+    pub fn capabilities(self) -> &'static [Capability] {
+        use Capability::*;
+        match self {
+            // No candle history: charts come from Yahoo.
+            BrokerId::Etrade => &[Quotes, Options, Search],
+            BrokerId::Tastytrade | BrokerId::Schwab | BrokerId::Tradier => &[Quotes, Bars, Options, Search],
+            BrokerId::Alpaca | BrokerId::Ibkr => &[Quotes, Bars],
+        }
+    }
+
+    pub fn has(self, c: Capability) -> bool {
+        self.capabilities().contains(&c)
+    }
+
+    /// IBKR's gateway is a Java program that runs on a computer: not on a phone.
+    pub fn desktop_only(self) -> Option<&'static str> {
+        (self == BrokerId::Ibkr).then_some("Desktop only: IBKR's Client Portal Gateway is a Java program that runs on a computer, not on a phone.")
+    }
+
+    pub fn flow(self) -> Flow {
+        match self {
+            BrokerId::Etrade => Flow::OAuth1,
+            BrokerId::Schwab => Flow::OAuth2,
+            BrokerId::Ibkr => Flow::Gateway,
+            _ => Flow::Key,
+        }
+    }
+
+    /// The setup form's inputs.
+    pub fn fields(self) -> Vec<Field> {
+        match self {
+            BrokerId::Etrade => vec![
+                field("consumerKey", "Consumer key", "text", ""),
+                field("consumerSecret", "Consumer secret", "secret", ""),
+                field("sandbox", "Sandbox keys (test data)", "toggle", ""),
+            ],
+            BrokerId::Schwab => vec![field("appKey", "App key", "text", ""), field("appSecret", "App secret", "secret", "")],
+            BrokerId::Tastytrade => vec![
+                field("clientSecret", "OAuth client secret", "secret", ""),
+                field("refreshToken", "Refresh token (from Create Grant)", "secret", ""),
+            ],
+            BrokerId::Tradier => vec![field("token", "API access token", "secret", "")],
+            BrokerId::Alpaca => vec![
+                field("keyID", "API key ID", "text", ""),
+                field("secret", "Secret key", "secret", ""),
+                field("feed", "Paid plan with full market data (SIP)", "toggle", ""),
+            ],
+            BrokerId::Ibkr => vec![field("gateway", "Gateway address", "text", ibkr::DEFAULT_GATEWAY)],
+        }
+    }
+
+    /// The button that starts a connection, and (sign-in flows) the box for what the broker's page gives back.
+    pub fn connect_label(self) -> &'static str {
+        match self {
+            BrokerId::Etrade => "Sign in at E*TRADE…",
+            BrokerId::Schwab => "Sign in at Schwab…",
+            _ => "Connect",
+        }
+    }
+    pub fn code_label(self) -> Option<&'static str> {
+        match self {
+            BrokerId::Etrade => Some("Code from E*TRADE"),
+            BrokerId::Schwab => Some("Address the browser ended on (https://127.0.0.1/?code=…)"),
+            _ => None,
+        }
+    }
+
+    /// One line for Settings: what the person needs and what they get.
+    pub fn blurb(self) -> &'static str {
+        match self {
+            BrokerId::Etrade => "Real-time quotes and option chains with greeks (accept E*TRADE's real-time market data agreement; otherwise quotes are delayed). No chart history: charts stay on Yahoo. Sign in again each day.",
+            BrokerId::Tastytrade => "Quotes, chart history, options, futures. Needs a funded account and a personal OAuth client (read scope).",
+            BrokerId::Schwab => "Real-time quotes, long chart history, options. Schwab asks you to sign in again every 7 days.",
+            BrokerId::Tradier => "Real-time quotes, chart history and options with a Tradier brokerage account's API token.",
+            BrokerId::Alpaca => "Free account: IEX real-time quotes (about 2–3 % of volume) and history; full market data is a paid plan.",
+            BrokerId::Ibkr => "Quotes and chart history through IBKR's Client Portal Gateway, running on this computer (IBKR Pro, with your market-data subscriptions).",
+        }
+    }
+
+    /// How to get access, step by step.
+    pub fn setup_steps(self) -> &'static [&'static str] {
+        match self {
+            BrokerId::Etrade => &[
+                "Sign in at E*TRADE's developer site and request a consumer key and secret (a sandbox key comes first; ask for a production key to see real data).",
+                "On etrade.com, accept the real-time market data agreement (otherwise quotes are delayed).",
+                "Paste the key and secret here (tick Sandbox for sandbox keys), click Sign in, approve on E*TRADE's page in your browser and paste the code it shows.",
+                "Sign in again each day: E*TRADE ends the session at midnight Eastern.",
+            ],
+            BrokerId::Tastytrade => &[
+                "On my.tastytrade.com, open your profile's API page and turn on API access (needs a funded account).",
+                "Create an OAuth application for personal use with the read scope, and copy its client secret.",
+                "Click Create Grant to get a refresh token.",
+                "Paste the client secret and the refresh token here and click Connect. It stays connected until you revoke the grant.",
+            ],
+            BrokerId::Schwab => &[
+                "Register at Schwab's developer portal with your Schwab login and create an app with the Market Data product; set its callback URL to https://127.0.0.1.",
+                "Wait until the app's status is Ready For Use (Schwab reviews it, usually within a few days).",
+                "Paste the app key and secret here, click Sign in, approve on Schwab's page in your browser, then copy the address the browser ends on (it fails to load; that's expected) and paste it.",
+                "Sign in again every 7 days: Schwab's refresh token lasts a week.",
+            ],
+            BrokerId::Tradier => &[
+                "Open a Tradier brokerage account (the free sandbox has delayed data only).",
+                "In Tradier's dashboard, open Settings → API Access and copy the account's access token.",
+                "Paste it here and click Connect. The token doesn't expire until you regenerate it.",
+            ],
+            BrokerId::Alpaca => &[
+                "Sign up at Alpaca (a free paper account is enough for market data).",
+                "In the dashboard, generate API keys and copy the key ID and the secret (shown once).",
+                "Paste both here. Tick Paid plan only with Alpaca's paid market-data plan (full SIP feed); the free plan is IEX.",
+            ],
+            BrokerId::Ibkr => &[
+                "Have an IBKR Pro account with the market-data subscriptions you want (data follows your IBKR subscriptions).",
+                "Download IBKR's Client Portal Gateway (needs Java), unzip it and start it: bin/run.sh root/conf.yaml (Windows: bin\\run.bat root\\conf.yaml).",
+                "Open https://localhost:5000 in your browser, accept the certificate warning, and sign in with your IBKR login (and two-factor).",
+                "Click Connect here. If the gateway signs out (after IBKR's nightly reset or a sign-in elsewhere), sign in again in the browser.",
+            ],
+        }
+    }
+
+    /// Where to start (opened in the browser).
+    pub fn setup_url(self) -> &'static str {
+        match self {
+            BrokerId::Etrade => "https://developer.etrade.com/getting-started",
+            BrokerId::Tastytrade => "https://developer.tastytrade.com",
+            BrokerId::Schwab => "https://developer.schwab.com",
+            BrokerId::Tradier => "https://dash.tradier.com/settings/api",
+            BrokerId::Alpaca => "https://app.alpaca.markets",
+            BrokerId::Ibkr => "https://www.interactivebrokers.com/campus/ibkr-api-page/cpapi-v1/",
+        }
+    }
+
+    /// No adapter has been run against a live account yet: only against the documented API and recorded responses.
+    pub fn tested_live(self) -> bool {
+        false
+    }
+
+    /// The keys a credential must hold for this broker to serve data.
+    fn required(self) -> &'static [&'static str] {
+        match self {
+            BrokerId::Etrade => &["consumerKey", "consumerSecret", "token", "tokenSecret"],
+            BrokerId::Schwab => &["appKey", "appSecret", "refreshToken"],
+            BrokerId::Tastytrade => &["clientSecret", "refreshToken"],
+            BrokerId::Tradier => &["token"],
+            BrokerId::Alpaca => &["keyID", "secret"],
+            BrokerId::Ibkr => &["gateway"],
+        }
+    }
+}
+
+/// The broker's symbol for a Chartizer symbol, or None when it doesn't carry it.
+pub fn broker_symbol(s: &str, b: BrokerId, now: Now) -> Option<String> {
+    let i = Instrument::parse(s, now)?;
+    match b {
+        // IBKR: the adapter looks up the conid itself; US stocks, ETFs and indices only.
+        BrokerId::Ibkr => (matches!(i.asset_class, AssetClass::Equity | AssetClass::Index)
+            && HOME_VENUES.contains(&i.venue.as_deref().unwrap_or("US")))
+        .then(|| i.symbol()),
+        _ => translator(b).and_then(|t| t.symbol(&i, now)),
+    }
+}
+
+fn translator(b: BrokerId) -> Option<Box<dyn SymbolTranslator>> {
+    Some(match b {
+        BrokerId::Etrade => Box::new(ETradeTranslator),
+        BrokerId::Tastytrade => Box::new(TastytradeTranslator),
+        BrokerId::Schwab => Box::new(SchwabTranslator),
+        BrokerId::Tradier => Box::new(TradierTranslator),
+        BrokerId::Alpaca => Box::new(AlpacaTranslator),
+        BrokerId::Ibkr => return None,
+    })
+}
+
+/// A broker's symbol back to Chartizer's (search hits).
+pub fn chart_symbol(s: &str, b: BrokerId, now: Now) -> String {
+    translator(b).and_then(|t| t.instrument(s, now)).map(|i| i.symbol()).unwrap_or_else(|| s.to_string())
+}
+
+// MARK: - Credentials, status, errors
+
+/// Everything a broker needs to sign requests: free-form string values (consumer key and secret, OAuth tokens, an API
+/// token…). Stored by the shell as one secure-store item per broker, as the JSON this serializes to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Creds(pub BTreeMap<String, String>);
+
+impl Creds {
+    pub fn get(&self, k: &str) -> Option<&str> {
+        self.0.get(k).map(String::as_str).filter(|v| !v.is_empty())
+    }
+    pub fn set(&mut self, k: &str, v: impl Into<String>) {
+        let v = v.into();
+        if v.is_empty() {
+            self.0.remove(k);
+        } else {
+            self.0.insert(k.to_string(), v);
+        }
+    }
+    pub fn with(mut self, k: &str, v: impl Into<String>) -> Creds {
+        self.set(k, v);
+        self
+    }
+    pub fn parse(s: &str) -> Creds {
+        let m = serde_json::from_str::<Value>(s).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        Creds(m.into_iter().filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_string()))).collect())
+    }
+    pub fn to_json_string(&self) -> String {
+        serde_json::to_string(&self.0).unwrap_or_default()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    /// The value with surrounding white space removed (pasted keys).
+    fn trimmed(values: &Map<String, Value>, k: &str) -> String {
+        values.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status {
+    NotSetUp,
+    Connected { until: Option<f64> },
+    NeedsSignIn(String),
+    Failed(String),
+}
+
+impl Status {
+    pub fn state(&self) -> &'static str {
+        match self {
+            Status::NotSetUp => "notSetUp",
+            Status::Connected { .. } => "connected",
+            Status::NeedsSignIn(_) => "needsSignIn",
+            Status::Failed(_) => "failed",
+        }
+    }
+    pub fn is_connected(&self) -> bool {
+        matches!(self, Status::Connected { .. })
+    }
+    /// "Connected for 6 more days", "Sign in again: …" (relative, so no time zone is needed).
+    pub fn label(&self, now: f64) -> String {
+        match self {
+            Status::NotSetUp => "Not connected".into(),
+            Status::Connected { until: None } => "Connected".into(),
+            Status::Connected { until: Some(u) } => {
+                let left = (u - now).max(0.0);
+                if left >= 2.0 * 86400.0 {
+                    format!("Connected for {} more days", (left / 86400.0).floor() as i64)
+                } else if left >= 2.0 * 3600.0 {
+                    format!("Connected for {} more hours", (left / 3600.0).floor() as i64)
+                } else {
+                    format!("Connected for {} more minutes", (left / 60.0).ceil().max(1.0) as i64)
+                }
+            }
+            Status::NeedsSignIn(why) => format!("Sign in again: {why}"),
+            Status::Failed(why) => format!("Error: {why}"),
+        }
+    }
+    pub fn to_json(&self, now: f64) -> Value {
+        let until = match self {
+            Status::Connected { until } => *until,
+            _ => None,
+        };
+        json!({"state": self.state(), "label": self.label(now), "until": until, "connected": self.is_connected()})
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum BrokerError {
+    Unsupported,
+    NotConnected,
+    Auth(String),
+    Http(u16, String),
+    Bad(String),
+    Network(String),
+}
+
+impl std::fmt::Display for BrokerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BrokerError::Unsupported => write!(f, "Not offered by this broker"),
+            BrokerError::NotConnected => write!(f, "Not connected"),
+            BrokerError::Auth(s) | BrokerError::Bad(s) => write!(f, "{s}"),
+            BrokerError::Http(c, s) => {
+                if s.is_empty() {
+                    write!(f, "HTTP {c}")
+                } else {
+                    write!(f, "HTTP {c}: {s}")
+                }
+            }
+            BrokerError::Network(s) => write!(f, "network: {s}"),
+        }
+    }
+}
+
+impl std::error::Error for BrokerError {}
+
+// MARK: - Per-call context
+
+/// Short-lived access tokens and other per-session values (E*TRADE's last use, IBKR conids), in memory only.
+#[derive(Default)]
+pub struct Tokens {
+    m: Mutex<HashMap<String, (String, f64)>>,
+}
+
+impl Tokens {
+    /// A value that hasn't expired.
+    pub fn get(&self, key: &str, now: f64) -> Option<String> {
+        self.m.lock().ok()?.get(key).filter(|(_, until)| *until > now).map(|(v, _)| v.clone())
+    }
+    /// A value good for `ttl` seconds (an access token: a minute less than it says, at least 30 s).
+    pub fn set(&self, key: &str, v: &str, ttl: f64, now: f64) {
+        if let Ok(mut m) = self.m.lock() {
+            m.insert(key.to_string(), (v.to_string(), now + ttl));
+        }
+    }
+    pub fn set_token(&self, key: &str, v: &str, expires_in: f64, now: f64) {
+        self.set(key, v, (expires_in - 60.0).max(30.0), now);
+    }
+    pub fn clear_prefix(&self, prefix: &str) {
+        if let Ok(mut m) = self.m.lock() {
+            m.retain(|k, _| !k.starts_with(prefix));
+        }
+    }
+}
+
+/// What an adapter call needs: the network, the broker's credential, the in-memory tokens and the time.
+#[derive(Clone)]
+pub struct Ctx {
+    pub http: Arc<dyn Transport>,
+    pub creds: Creds,
+    pub tokens: Arc<Tokens>,
+    pub now: f64,
+}
+
+impl Ctx {
+    pub fn new(http: Arc<dyn Transport>, creds: Creds, now: f64) -> Ctx {
+        Ctx { http, creds, tokens: Arc::new(Tokens::default()), now }
+    }
+    fn need(&self, k: &str) -> Result<&str, BrokerError> {
+        self.creds.get(k).ok_or(BrokerError::NotConnected)
+    }
+}
+
+// MARK: - Parsing helpers
+
+/// A number or numeric string.
+pub fn num(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// An array of objects, or one object where an array is expected (several brokers do that for one result).
+pub fn list(v: &Value) -> Vec<&Value> {
+    match v {
+        Value::Array(a) => a.iter().filter(|x| x.is_object()).collect(),
+        Value::Object(_) => vec![v],
+        _ => vec![],
+    }
+}
+
+pub fn str_of(v: &Value) -> Option<&str> {
+    v.as_str().filter(|s| !s.is_empty())
+}
+
+/// The largest supported bar size that divides the timeframe's minutes (Interval.base(from:)).
+pub fn base_minutes(interval: Interval, supported: &[i64]) -> i64 {
+    match interval.minutes() {
+        Some(m) => supported.iter().copied().filter(|s| m % s == 0).max().unwrap_or(1),
+        None => supported.iter().copied().max().unwrap_or(1),
+    }
+}
+
+/// The listed expiry nearest the one asked for; without one, the one about a month out (as the Options window opens).
+pub fn pick_expiry(expiries: &[f64], expiry: Option<f64>, now: f64) -> Option<f64> {
+    match expiry {
+        Some(x) => expiries.iter().copied().reduce(|a, b| if (b - x).abs() < (a - x).abs() { b } else { a }),
+        None => chartizer_core::option_chain::nearest_expiry(expiries, now, chartizer_core::options_view::DEFAULT_DAYS),
+    }
+}
+
+fn sort_contracts(v: &mut [chartizer_core::option_chain::OptionContract]) {
+    v.sort_by(|a, b| a.strike.total_cmp(&b.strike));
+}
+
+/// A chain in the shape every adapter returns (US equity options: Black-Scholes-Merton, 100 shares).
+#[allow(clippy::too_many_arguments)]
+pub fn chain(
+    chart_symbol: &str,
+    underlying: f64,
+    expiries: Vec<f64>,
+    expiry: f64,
+    mut calls: Vec<chartizer_core::option_chain::OptionContract>,
+    mut puts: Vec<chartizer_core::option_chain::OptionContract>,
+    source: &str,
+    rate: f64,
+    now: f64,
+) -> OptionChain {
+    sort_contracts(&mut calls);
+    sort_contracts(&mut puts);
+    OptionChain {
+        symbol: chart_symbol.to_string(),
+        underlying,
+        expiries,
+        expiry,
+        calls,
+        puts,
+        source: source.to_string(),
+        as_of: now,
+        rate,
+        yield_: 0.0,
+        model: chartizer_core::options::OptionModel::Bsm,
+        multiplier: 100.0,
+        currency: "USD".into(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn contract(
+    id: String,
+    right: chartizer_core::options::OptionRight,
+    strike: f64,
+    expiry: f64,
+    bid: Option<f64>,
+    ask: Option<f64>,
+    last: Option<f64>,
+    change: Option<f64>,
+    volume: Option<f64>,
+    open_interest: Option<f64>,
+    source_iv: Option<f64>,
+) -> chartizer_core::option_chain::OptionContract {
+    chartizer_core::option_chain::OptionContract {
+        id,
+        right,
+        strike,
+        expiry,
+        bid,
+        ask,
+        last,
+        change,
+        volume: volume.map(|v| v as i64),
+        open_interest: open_interest.map(|v| v as i64),
+        source_iv,
+        iv: None,
+        greeks: None,
+        theo: None,
+    }
+}
+
+// MARK: - Dispatch
+
+/// Quotes by broker symbol (upper-cased keys).
+pub fn quotes(b: BrokerId, ctx: &Ctx, syms: &[String]) -> Result<HashMap<String, Quote>, BrokerError> {
+    match b {
+        BrokerId::Etrade => etrade::quotes(ctx, syms),
+        BrokerId::Tastytrade => tastytrade::quotes(ctx, syms),
+        BrokerId::Schwab => schwab::quotes(ctx, syms),
+        BrokerId::Tradier => tradier::quotes(ctx, syms),
+        BrokerId::Alpaca => alpaca::quotes(ctx, syms),
+        BrokerId::Ibkr => ibkr::quotes(ctx, syms),
+    }
+}
+
+/// Bars for a broker symbol, at the broker's nearest bar size (the caller resamples).
+pub fn bars(b: BrokerId, ctx: &Ctx, sym: &str, interval: Interval) -> Result<Vec<Bar>, BrokerError> {
+    match b {
+        BrokerId::Tastytrade => tastytrade::bars(ctx, sym, interval),
+        BrokerId::Schwab => schwab::bars(ctx, sym, interval),
+        BrokerId::Tradier => tradier::bars(ctx, sym, interval),
+        BrokerId::Alpaca => alpaca::bars(ctx, sym, interval),
+        BrokerId::Ibkr => ibkr::bars(ctx, sym, interval),
+        BrokerId::Etrade => Err(BrokerError::Unsupported),
+    }
+}
+
+pub fn option_chain(b: BrokerId, ctx: &Ctx, underlying: &str, chart_symbol: &str, expiry: Option<f64>, rate: f64) -> Result<OptionChain, BrokerError> {
+    match b {
+        BrokerId::Etrade => etrade::option_chain(ctx, underlying, chart_symbol, expiry, rate),
+        BrokerId::Tastytrade => tastytrade::option_chain(ctx, underlying, chart_symbol, expiry, rate),
+        BrokerId::Schwab => schwab::option_chain(ctx, underlying, chart_symbol, expiry, rate),
+        BrokerId::Tradier => tradier::option_chain(ctx, underlying, chart_symbol, expiry, rate),
+        _ => Err(BrokerError::Unsupported),
+    }
+}
+
+pub fn search(b: BrokerId, ctx: &Ctx, q: &str) -> Result<Vec<SearchHit>, BrokerError> {
+    match b {
+        BrokerId::Etrade => etrade::search(ctx, q),
+        BrokerId::Tastytrade => tastytrade::search(ctx, q),
+        BrokerId::Schwab => schwab::search(ctx, q),
+        BrokerId::Tradier => tradier::search(ctx, q),
+        _ => Err(BrokerError::Unsupported),
+    }
+}
+
+// MARK: - Hub: credentials in memory, order, status, routing
+
+/// A sign-in between its two steps (in memory only, dropped after 15 minutes).
+#[derive(Clone, Debug)]
+struct Pending {
+    values: Creds,
+    state: String,
+    verifier: Option<String>,
+    started: f64,
+}
+
+#[derive(Default)]
+struct Hub {
+    creds: HashMap<BrokerId, Creds>,
+    statuses: HashMap<BrokerId, Status>,
+    order: Vec<BrokerId>,
+    off: HashSet<BrokerId>,
+    served: HashMap<String, HashMap<&'static str, String>>,
+    pending: HashMap<BrokerId, Pending>,
+    /// Bumped on every change the Settings page or the chart's source label should show.
+    version: u64,
+}
+
+fn hub() -> &'static Mutex<Hub> {
+    static H: OnceLock<Mutex<Hub>> = OnceLock::new();
+    H.get_or_init(|| Mutex::new(Hub { order: DEFAULT_ORDER.to_vec(), ..Default::default() }))
+}
+
+fn with_hub<R>(f: impl FnOnce(&mut Hub) -> R) -> R {
+    let mut g = hub().lock().unwrap_or_else(|e| e.into_inner());
+    f(&mut g)
+}
+
+fn tokens() -> Arc<Tokens> {
+    static T: OnceLock<Arc<Tokens>> = OnceLock::new();
+    T.get_or_init(|| Arc::new(Tokens::default())).clone()
+}
+
+static TRANSPORT: Mutex<Option<Arc<dyn Transport>>> = Mutex::new(None);
+
+/// Replaces the network for every broker (tests); None restores it.
+pub fn set_transport(t: Option<Arc<dyn Transport>>) {
+    if let Ok(mut g) = TRANSPORT.lock() {
+        *g = t;
+    }
+}
+
+fn transport(b: BrokerId) -> Arc<dyn Transport> {
+    if let Some(t) = TRANSPORT.lock().ok().and_then(|g| g.clone()) {
+        return t;
+    }
+    static NET: OnceLock<Arc<http::Net>> = OnceLock::new();
+    static LOCAL: OnceLock<Arc<http::LocalGateway>> = OnceLock::new();
+    if b == BrokerId::Ibkr {
+        LOCAL.get_or_init(|| Arc::new(http::LocalGateway::new())).clone()
+    } else {
+        NET.get_or_init(|| Arc::new(http::Net::new())).clone()
+    }
+}
+
+fn now_t() -> f64 {
+    crate::now().t
+}
+
+fn ctx_for(b: BrokerId, creds: Creds, now: f64) -> Ctx {
+    Ctx { http: transport(b), creds, tokens: tokens(), now }
+}
+
+fn usable(b: BrokerId, c: &Creds) -> bool {
+    b.required().iter().all(|k| c.get(k).is_some())
+}
+
+/// The status a credential implies when nothing has happened yet this session.
+fn implied_status(b: BrokerId, c: Option<&Creds>, now: f64) -> Status {
+    let Some(c) = c.filter(|c| usable(b, c)) else { return Status::NotSetUp };
+    match b {
+        BrokerId::Etrade => {
+            if c.get("tokenDay") == Some(etrade::et_day(now).as_str()) {
+                Status::Connected { until: Some(etrade::next_midnight_et(now)) }
+            } else {
+                Status::NeedsSignIn("E*TRADE ends each sign-in at midnight Eastern time".into())
+            }
+        }
+        BrokerId::Schwab => {
+            let issued = c.get("refreshIssued").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+            let until = issued + schwab::REFRESH_LIFETIME;
+            if until - 60.0 > now {
+                Status::Connected { until: Some(until) }
+            } else {
+                Status::NeedsSignIn("Schwab's sign-in lasts 7 days".into())
+            }
+        }
+        _ => Status::Connected { until: None },
+    }
+}
+
+fn status_in(h: &Hub, b: BrokerId, now: f64) -> Status {
+    let implied = implied_status(b, h.creds.get(&b), now);
+    match h.statuses.get(&b) {
+        // A sign-in that ran out overrides an older "connected".
+        Some(Status::Connected { .. }) if !implied.is_connected() => implied,
+        Some(s) if implied != Status::NotSetUp => s.clone(),
+        _ => implied,
+    }
+}
+
+pub fn status(b: BrokerId) -> Status {
+    let now = now_t();
+    with_hub(|h| status_in(h, b, now))
+}
+
+fn set_status(b: BrokerId, s: Status) {
+    with_hub(|h| {
+        if h.statuses.get(&b) != Some(&s) {
+            h.statuses.insert(b, s);
+            h.version += 1;
+        }
+    });
+}
+
+/// Puts the credential the shell loaded from the secure store in memory (None or empty: forgets it).
+pub fn set_credential(b: BrokerId, c: Option<Creds>) {
+    with_hub(|h| {
+        match c.filter(|c| !c.is_empty()) {
+            Some(c) => {
+                h.creds.insert(b, c);
+            }
+            None => {
+                h.creds.remove(&b);
+            }
+        }
+        h.statuses.remove(&b);
+        h.version += 1;
+    });
+    tokens().clear_prefix(&format!("{}:", b.id()));
+}
+
+/// Forgets the credential, tokens and any sign-in under way. The shell deletes its secure-store item.
+pub fn disconnect(b: BrokerId) {
+    set_credential(b, None);
+    with_hub(|h| {
+        h.pending.remove(&b);
+        h.served.retain(|_, m| {
+            m.retain(|_, s| s != b.title());
+            !m.is_empty()
+        });
+    });
+}
+
+pub fn version() -> u64 {
+    with_hub(|h| h.version)
+}
+
+pub fn order() -> Vec<BrokerId> {
+    with_hub(|h| h.order.clone())
+}
+
+pub fn disabled() -> HashSet<BrokerId> {
+    with_hub(|h| h.off.clone())
+}
+
+/// Order from a list of ids: unknown ids dropped, missing brokers appended in their shipped place.
+pub fn normalize_order(ids: &[String]) -> Vec<BrokerId> {
+    let mut o: Vec<BrokerId> = Vec::new();
+    for b in ids.iter().filter_map(|s| BrokerId::from_id(s)) {
+        if !o.contains(&b) {
+            o.push(b);
+        }
+    }
+    for b in DEFAULT_ORDER {
+        if !o.contains(&b) {
+            o.push(b);
+        }
+    }
+    o
+}
+
+pub fn set_order(o: Vec<BrokerId>, off: HashSet<BrokerId>) {
+    let ids: Vec<String> = o.iter().map(|b| b.id().to_string()).collect();
+    let o = normalize_order(&ids);
+    with_hub(|h| {
+        if h.order != o || h.off != off {
+            h.order = o;
+            h.off = off;
+            h.version += 1;
+        }
+    });
+}
+
+// Order and on / off live in prefs.json ("data.sources", "data.sources.off"), as on the Mac, so they sync with the
+// other preferences. Only these two keys are touched; the rest of the file is kept.
+const ORDER_KEY: &str = "data.sources";
+const OFF_KEY: &str = "data.sources.off";
+
+/// Reads the order and on / off from prefs.json in `dir`.
+pub fn load_order(dir: &Path) {
+    let v: Value = std::fs::read_to_string(dir.join("prefs.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let ids: Vec<String> = v[ORDER_KEY].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+    let off: HashSet<BrokerId> = v[OFF_KEY].as_array().map(|a| a.iter().filter_map(|x| x.as_str().and_then(BrokerId::from_id)).collect()).unwrap_or_default();
+    set_order(normalize_order(&ids), off);
+}
+
+/// Writes the order and on / off to prefs.json in `dir` (the shipped values remove the keys).
+pub fn save_order(dir: &Path) -> std::io::Result<()> {
+    let path = dir.join("prefs.json");
+    let mut m: Map<String, Value> =
+        std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    let (o, off) = (order(), disabled());
+    if o == DEFAULT_ORDER.to_vec() {
+        m.remove(ORDER_KEY);
+    } else {
+        m.insert(ORDER_KEY.into(), json!(o.iter().map(|b| b.id()).collect::<Vec<_>>()));
+    }
+    if off.is_empty() {
+        m.remove(OFF_KEY);
+    } else {
+        let mut ids: Vec<&str> = off.iter().map(|b| b.id()).collect();
+        ids.sort();
+        m.insert(OFF_KEY.into(), json!(ids));
+    }
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(path, serde_json::to_string_pretty(&Value::Object(m)).unwrap_or_default())
+}
+
+/// Connected, switched-on brokers offering `cap`, in the person's order, each with its call context.
+pub fn active(cap: Capability) -> Vec<(BrokerId, Ctx)> {
+    let now = now_t();
+    let picks: Vec<(BrokerId, Creds)> = with_hub(|h| {
+        h.order
+            .iter()
+            .copied()
+            .filter(|b| !h.off.contains(b) && b.has(cap))
+            .filter(|b| !matches!(status_in(h, *b, now), Status::NeedsSignIn(_) | Status::NotSetUp))
+            .filter_map(|b| h.creds.get(&b).filter(|c| usable(b, c)).map(|c| (b, c.clone())))
+            .collect()
+    });
+    picks.into_iter().map(|(b, c)| (b, ctx_for(b, c, now))).collect()
+}
+
+/// True when some broker could serve `cap` (no network).
+pub fn any_active(cap: Capability) -> bool {
+    !active(cap).is_empty()
+}
+
+fn record(symbol: &str, cap: Capability, source: &str) {
+    with_hub(|h| {
+        let e = h.served.entry(symbol.to_uppercase()).or_default();
+        if e.get(cap.id()).map(String::as_str) != Some(source) {
+            e.insert(cap.id(), source.to_string());
+            h.version += 1;
+        }
+    });
+}
+
+/// The free feed served `symbol` for `cap`: noted only while a broker is in play (for the source label).
+pub fn note_fallback(symbol: &str, cap: Capability) {
+    if any_active(Capability::Quotes) || any_active(cap) {
+        record(symbol, cap, "Yahoo");
+    }
+}
+
+/// A failed request: a refused sign-in asks for a new one; anything else is shown and the next source is tried.
+fn failed(b: BrokerId, e: &BrokerError) {
+    match e {
+        BrokerError::Auth(why) => set_status(b, Status::NeedsSignIn(why.clone())),
+        BrokerError::Unsupported => {}
+        e => set_status(b, Status::Failed(e.to_string())),
+    }
+}
+
+fn succeeded(b: BrokerId) {
+    let failed = with_hub(|h| matches!(h.statuses.get(&b), Some(Status::Failed(_))));
+    if failed {
+        with_hub(|h| {
+            h.statuses.remove(&b);
+            h.version += 1;
+        });
+    }
+}
+
+/// Which source served what for `symbol`: {"quotes": "Schwab", "bars": "Yahoo", …}.
+pub fn sources(symbol: &str) -> HashMap<&'static str, String> {
+    with_hub(|h| h.served.get(&symbol.to_uppercase()).cloned().unwrap_or_default())
+}
+
+/// "Schwab" or "E*TRADE quotes · Yahoo history", for the chart's source label; None when no broker is involved.
+pub fn label(symbol: &str) -> Option<String> {
+    let s = sources(symbol);
+    let q = s.get("quotes").or_else(|| s.get("bars"))?.clone();
+    let h = s.get("bars").cloned().unwrap_or_else(|| "Yahoo".into());
+    Some(if q == h { q } else { format!("{q} quotes · {h} history") })
+}
+
+/// Quotes from the brokers, in order, for the symbols they carry (chart symbol → quote). Symbols left out go to the
+/// free feeds.
+pub fn route_quotes(symbols: &[String]) -> HashMap<String, Quote> {
+    let mut out: HashMap<String, Quote> = HashMap::new();
+    let act = active(Capability::Quotes);
+    if act.is_empty() {
+        return out;
+    }
+    let now = crate::now();
+    for (b, ctx) in act {
+        let left: Vec<&String> = symbols.iter().filter(|s| !out.contains_key(*s)).collect();
+        if left.is_empty() {
+            break;
+        }
+        let mut map: HashMap<String, String> = HashMap::new();
+        for s in left {
+            if let Some(bs) = broker_symbol(s, b, now) {
+                map.insert(bs.to_uppercase(), s.clone());
+            }
+        }
+        if map.is_empty() {
+            continue;
+        }
+        let keys: Vec<String> = map.keys().cloned().collect();
+        match quotes(b, &ctx, &keys) {
+            Ok(q) => {
+                if !q.is_empty() {
+                    succeeded(b);
+                }
+                for (k, v) in q {
+                    if let Some(s) = map.get(&k.to_uppercase()) {
+                        out.insert(s.clone(), v);
+                        record(s, Capability::Quotes, b.title());
+                    }
+                }
+            }
+            Err(e) => failed(b, &e),
+        }
+    }
+    out
+}
+
+/// Bars from the first broker that has them for this symbol (resampled to the timeframe, not yet cleaned).
+pub fn route_bars(symbol: &str, interval: Interval) -> Option<Vec<Bar>> {
+    let now = crate::now();
+    for (b, ctx) in active(Capability::Bars) {
+        let Some(bs) = broker_symbol(symbol, b, now) else { continue };
+        match bars(b, &ctx, &bs, interval) {
+            Ok(v) if !v.is_empty() => {
+                succeeded(b);
+                record(symbol, Capability::Bars, b.title());
+                let mut v = v;
+                v.sort_by(|a, b| a.time.total_cmp(&b.time));
+                return Some(chartizer_core::bars::resample(&v, interval, chrono_tz::America::New_York));
+            }
+            Ok(_) => {}
+            Err(e) => failed(b, &e),
+        }
+    }
+    None
+}
+
+/// The option chain from the first connected broker that has one for this symbol, priced.
+pub fn route_option_chain(symbol: &str, expiry: Option<f64>, rate: f64) -> Option<OptionChain> {
+    let now = crate::now();
+    for (b, ctx) in active(Capability::Options) {
+        let Some(u) = broker_symbol(symbol, b, now) else { continue };
+        match option_chain(b, &ctx, &u, symbol, expiry, rate) {
+            Ok(mut c) if !c.calls.is_empty() || !c.puts.is_empty() => {
+                succeeded(b);
+                c.price(now.t);
+                record(symbol, Capability::Options, b.title());
+                return Some(c);
+            }
+            Ok(_) => {}
+            Err(e) => failed(b, &e),
+        }
+    }
+    None
+}
+
+/// Symbol search from the first connected broker with results, in Chartizer's symbols.
+pub fn route_search(q: &str) -> Vec<SearchHit> {
+    let now = crate::now();
+    for (b, ctx) in active(Capability::Search) {
+        if let Ok(hits) = search(b, &ctx, q) {
+            if !hits.is_empty() {
+                return hits.into_iter().map(|h| SearchHit { symbol: chart_symbol(&h.symbol, b, now), ..h }).collect();
+            }
+        }
+    }
+    vec![]
+}
+
+/// Which connected brokers would serve `symbol`, per capability, in order (Settings and the MCP-free shells' "why
+/// this source" line).
+pub fn route_info(symbol: &str) -> Value {
+    let now = crate::now();
+    let caps = [Capability::Quotes, Capability::Bars, Capability::Options, Capability::Search];
+    let mut out = Map::new();
+    for c in caps {
+        let list: Vec<Value> = active(c)
+            .into_iter()
+            .filter_map(|(b, _)| broker_symbol(symbol, b, now).map(|s| json!({"broker": b.id(), "title": b.title(), "brokerSymbol": s})))
+            .collect();
+        out.insert(c.id().into(), Value::Array(list));
+    }
+    json!({"symbol": symbol, "routes": out, "fallback": "Yahoo", "served": sources(symbol), "label": label(symbol)})
+}
+
+// MARK: - Connecting
+
+/// The result of a connect or a finished sign-in: the credential for the shell to put in the secure store.
+pub struct Connected {
+    pub creds: Creds,
+    pub message: String,
+}
+
+fn values_flag(values: &Map<String, Value>, k: &str) -> bool {
+    match values.get(k) {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => matches!(s.as_str(), "1" | "true" | "sip" | "yes"),
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0) != 0.0,
+        _ => false,
+    }
+}
+
+/// Key and gateway brokers: checks what can be checked, then keeps the credential in memory.
+pub fn connect(b: BrokerId, values: &Map<String, Value>) -> Result<Connected, BrokerError> {
+    let now = now_t();
+    let t = |k: &str| Creds::trimmed(values, k);
+    let (creds, message) = match b {
+        BrokerId::Tradier => {
+            let tok = t("token");
+            if tok.is_empty() {
+                return Err(BrokerError::Bad("Enter the API access token".into()));
+            }
+            (Creds::default().with("token", tok), "Saved.".to_string())
+        }
+        BrokerId::Alpaca => {
+            let (k, s) = (t("keyID"), t("secret"));
+            if k.is_empty() || s.is_empty() {
+                return Err(BrokerError::Bad("Enter the key ID and the secret".into()));
+            }
+            let feed = if values_flag(values, "feed") { "sip" } else { "iex" };
+            (Creds::default().with("keyID", k).with("secret", s).with("feed", feed), "Saved.".to_string())
+        }
+        BrokerId::Tastytrade => {
+            let (cs, rt) = (t("clientSecret"), t("refreshToken"));
+            if cs.is_empty() || rt.is_empty() {
+                return Err(BrokerError::Bad("Enter both values".into()));
+            }
+            let c = Creds::default().with("clientSecret", cs).with("refreshToken", rt);
+            tokens().clear_prefix("tastytrade:");
+            tastytrade::access_token(&ctx_for(b, c.clone(), now))?;
+            (c, "Connected.".to_string())
+        }
+        BrokerId::Ibkr => {
+            let g = t("gateway");
+            let g = if g.is_empty() { ibkr::DEFAULT_GATEWAY.to_string() } else { g };
+            if !http::is_loopback_url(&g) {
+                return Err(BrokerError::Bad("The gateway must run on this computer (https://localhost:5000)".into()));
+            }
+            let c = Creds::default().with("gateway", g);
+            ibkr::check_sign_in(&ctx_for(b, c.clone(), now))?;
+            (c, "Connected to the gateway. Keep it running while you use Chartizer.".to_string())
+        }
+        BrokerId::Etrade | BrokerId::Schwab => return Err(BrokerError::Bad(format!("Use {}", b.connect_label()))),
+    };
+    set_credential(b, Some(creds.clone()));
+    set_status(b, Status::Connected { until: None });
+    Ok(Connected { creds, message })
+}
+
+/// Sign-in, step 1: the page to open in the system browser. What step 2 needs (E*TRADE's request token and secret,
+/// Schwab's state and, where a broker supports it, the PKCE verifier) stays in memory here.
+pub fn begin_oauth(b: BrokerId, values: &Map<String, Value>) -> Result<Value, BrokerError> {
+    let now = now_t();
+    let t = |k: &str| Creds::trimmed(values, k);
+    let state = oauth::new_state();
+    let (url, values, verifier) = match b {
+        BrokerId::Etrade => {
+            let (ck, cs) = (t("consumerKey"), t("consumerSecret"));
+            if ck.is_empty() || cs.is_empty() {
+                return Err(BrokerError::Bad("Enter the consumer key and secret".into()));
+            }
+            let sandbox = values_flag(values, "sandbox");
+            let (tok, sec) = etrade::request_token(transport(b).as_ref(), &ck, &cs, sandbox, now)?;
+            let url = etrade::authorize_url(&ck, &tok);
+            let v = Creds::default()
+                .with("consumerKey", ck)
+                .with("consumerSecret", cs)
+                .with("sandbox", if sandbox { "1" } else { "" })
+                .with("requestToken", tok)
+                .with("requestSecret", sec);
+            (url, v, None)
+        }
+        BrokerId::Schwab => {
+            let (k, s) = (t("appKey"), t("appSecret"));
+            if k.is_empty() || s.is_empty() {
+                return Err(BrokerError::Bad("Enter the app key and secret".into()));
+            }
+            // Schwab documents no PKCE for its individual API, so none is sent (state only).
+            let pkce = if schwab::SUPPORTS_PKCE { Some(oauth::pkce()) } else { None };
+            let url = schwab::authorize_url(&k, &state, pkce.as_ref().map(|p| p.1.as_str()));
+            (url, Creds::default().with("appKey", k).with("appSecret", s), pkce.map(|p| p.0))
+        }
+        _ => return Err(BrokerError::Bad(format!("{} connects with a key, not a browser sign-in", b.title()))),
+    };
+    let pkce = verifier.is_some();
+    with_hub(|h| {
+        h.pending.insert(b, Pending { values, state: state.clone(), verifier, started: now });
+    });
+    let prompt = match b {
+        BrokerId::Etrade => "Sign in on E*TRADE's page in your browser, accept, and paste the code it shows.",
+        _ => "Approve on Schwab's page in your browser, then paste the address the browser ends on (it fails to load; that's expected).",
+    };
+    Ok(json!({"authorizeUrl": url, "state": state, "pkce": pkce, "prompt": prompt, "codeLabel": b.code_label()}))
+}
+
+/// Sign-in, step 2: the pasted code (or redirect address) → the credential, returned for the secure store.
+pub fn finish_oauth(b: BrokerId, code: &str) -> Result<Connected, BrokerError> {
+    let now = now_t();
+    let p = with_hub(|h| h.pending.get(&b).cloned()).filter(|p| now - p.started < 15.0 * 60.0);
+    let Some(p) = p else { return Err(BrokerError::Auth(format!("Start the {} sign-in first", b.title()))) };
+    let http = transport(b);
+    // Set after the credential (which clears the broker's in-memory tokens): Schwab's fresh access token.
+    let mut access: Option<(String, f64)> = None;
+    let (creds, message) = match b {
+        BrokerId::Etrade => {
+            let v = &p.values;
+            let get = |k: &str| v.get(k).unwrap_or("").to_string();
+            let sandbox = v.get("sandbox") == Some("1");
+            let (tok, sec) = etrade::access_token(
+                http.as_ref(),
+                &get("consumerKey"),
+                &get("consumerSecret"),
+                sandbox,
+                &get("requestToken"),
+                &get("requestSecret"),
+                code.trim(),
+                now,
+            )?;
+            let c = Creds::default()
+                .with("consumerKey", get("consumerKey"))
+                .with("consumerSecret", get("consumerSecret"))
+                .with("sandbox", if sandbox { "1" } else { "" })
+                .with("token", tok)
+                .with("tokenSecret", sec)
+                .with("tokenDay", etrade::et_day(now));
+            (c, "Connected until midnight Eastern.".to_string())
+        }
+        BrokerId::Schwab => {
+            let code = schwab::code_from(code, Some(&p.state))?;
+            let (k, s) = (p.values.get("appKey").unwrap_or(""), p.values.get("appSecret").unwrap_or(""));
+            let tok = schwab::exchange_code(http.as_ref(), k, s, &code, p.verifier.as_deref())?;
+            let c = Creds::default()
+                .with("appKey", k)
+                .with("appSecret", s)
+                .with("refreshToken", tok.refresh)
+                .with("refreshIssued", (now as i64).to_string());
+            access = Some((tok.access, tok.expires_in));
+            (c, "Connected for 7 days.".to_string())
+        }
+        _ => return Err(BrokerError::Bad(format!("{} connects with a key, not a browser sign-in", b.title()))),
+    };
+    with_hub(|h| {
+        h.pending.remove(&b);
+    });
+    set_credential(b, Some(creds.clone()));
+    match (b, access) {
+        (BrokerId::Schwab, Some((a, exp))) => tokens().set_token(schwab::ACCESS_KEY, &a, exp, now),
+        // A fresh E*TRADE token needs no renewal for 90 minutes.
+        (BrokerId::Etrade, _) => etrade::note_use(&tokens(), creds.get("token").unwrap_or(""), now),
+        _ => {}
+    }
+    let until = implied_status(b, Some(&creds), now);
+    set_status(b, until);
+    Ok(Connected { creds, message })
+}
+
+/// One quote through the broker (or the gateway's sign-in check): "Connected: SPY 512.30".
+pub fn test(b: BrokerId) -> Result<String, BrokerError> {
+    let now = crate::now();
+    let creds = with_hub(|h| h.creds.get(&b).cloned()).filter(|c| usable(b, c)).ok_or(BrokerError::NotConnected)?;
+    let ctx = ctx_for(b, creds, now.t);
+    if b == BrokerId::Ibkr {
+        ibkr::check_sign_in(&ctx).inspect_err(|e| failed(b, e))?;
+    }
+    let sym = broker_symbol("SPY", b, now).unwrap_or_else(|| "SPY".into());
+    match quotes(b, &ctx, std::slice::from_ref(&sym)) {
+        Ok(q) => {
+            let implied = implied_status(b, Some(&ctx.creds), now.t);
+            set_status(b, implied);
+            match q.get(&sym.to_uppercase()) {
+                Some(q) => Ok(format!("Connected: SPY {}", chartizer_core::format::fmt(q.price))),
+                None => Ok("Connected, but no quote for SPY came back (check your market-data subscriptions).".into()),
+            }
+        }
+        Err(e) => {
+            failed(b, &e);
+            Err(e)
+        }
+    }
+}
+
+/// Every broker for the Settings page: what it is, its form, its status, order and on / off. `mobile`: marks the
+/// desktop-only ones unavailable.
+pub fn sources_json(mobile: bool) -> Value {
+    let now = now_t();
+    let (order, off, statuses, pending) = with_hub(|h| {
+        let st: Vec<(BrokerId, Status)> = BrokerId::ALL.iter().map(|b| (*b, status_in(h, *b, now))).collect();
+        (h.order.clone(), h.off.clone(), st, h.pending.keys().copied().collect::<HashSet<_>>())
+    });
+    let shown: Vec<BrokerId> = order.into_iter().filter(|b| !mobile || b.desktop_only().is_none()).collect();
+    let mut rows: Vec<Value> = shown
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            let st = statuses.iter().find(|(x, _)| x == b).map(|(_, s)| s.clone()).unwrap_or(Status::NotSetUp);
+            row(*b, &st, now, Some(i + 1), !off.contains(b), true, pending.contains(b))
+        })
+        .collect();
+    if mobile {
+        for b in BrokerId::ALL.iter().filter(|b| b.desktop_only().is_some()) {
+            rows.push(row(*b, &Status::NotSetUp, now, None, false, false, false));
+        }
+    }
+    json!({
+        "sources": rows,
+        "footer": format!("Connected brokers serve quotes, charts and option chains for stocks, ETFs and indices, first to last; Yahoo fills in whatever they don't have. Read-only: Chartizer never places orders. Keys and sign-ins stay in this device's secure store.{}", if mobile { " Interactive Brokers is desktop only: its gateway runs on a computer." } else { "" }),
+        "helpFooter": "Market data only: Chartizer never places orders. Keys stay in this device's secure store.",
+        "untested": "Not yet tested with a live account.",
+        "issuesUrl": ISSUES_URL,
+        "version": version(),
+    })
+}
+
+fn row(b: BrokerId, st: &Status, now: f64, position: Option<usize>, enabled: bool, available: bool, signing_in: bool) -> Value {
+    json!({
+        "id": b.id(),
+        "title": b.title(),
+        "position": position,
+        "blurb": b.blurb(),
+        "steps": b.setup_steps(),
+        "setupUrl": b.setup_url(),
+        "capabilities": b.capabilities().iter().map(|c| c.id()).collect::<Vec<_>>(),
+        "capabilityText": b.capabilities().iter().map(|c| c.title()).collect::<Vec<_>>().join(", "),
+        "flow": b.flow().id(),
+        "fields": b.fields().iter().map(|f| json!({"key": f.key, "label": f.label, "kind": f.kind, "placeholder": f.placeholder})).collect::<Vec<_>>(),
+        "connectLabel": b.connect_label(),
+        "codeLabel": b.code_label(),
+        "signingIn": signing_in,
+        "status": st.to_json(now),
+        "enabled": enabled,
+        "available": available,
+        "unavailableReason": if available { None } else { b.desktop_only() },
+        "testedLive": b.tested_live(),
+    })
+}
