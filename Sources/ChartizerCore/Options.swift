@@ -101,22 +101,30 @@ struct OptionChain: Sendable {
     func put(_ k: Double) -> OptionContract? { puts.first { $0.strike == k } }
     func contract(_ r: OptionRight, _ k: Double) -> OptionContract? { r == .call ? call(k) : put(k) }
 
-    /// Implied volatility, greeks and theoretical value for every contract.
+    /// Implied volatility, greeks and theoretical value for every contract (option_chain.rs).
     mutating func price(now: Date = Date()) {
-        func fill(_ c: inout OptionContract) {
-            let t = OptionMath.years(c.expiry, from: now)
-            let iv = c.mid.flatMap { OptionMath.impliedVol(c.right, price: $0, s: underlying, k: c.strike, t: t, r: rate, q: carry) } ?? c.sourceIV
-            c.iv = iv
-            if let v = iv, v > 0 {
-                c.greeks = OptionMath.greeks(c.right, s: underlying, k: c.strike, t: t, r: rate, q: carry, vol: v)
-                c.theo = OptionMath.price(c.right, s: underlying, k: c.strike, t: t, r: rate, q: carry, vol: v)
-            }
+        let all = calls + puts
+        let rows = all.map { (c: OptionContract) -> [Any] in
+            [c.right == .call ? "C" : "P", RustCore.hex(c.strike), RustCore.hex(c.expiry.timeIntervalSince1970),
+             Self.opt(c.bid), Self.opt(c.ask), Self.opt(c.last), Self.opt(c.sourceIV)]
         }
-        var c = calls, p = puts
-        for i in c.indices { fill(&c[i]) }
-        for i in p.indices { fill(&p[i]) }
-        calls = c; puts = p
+        var a: [String: Any] = ["underlying": RustCore.hex(underlying), "rate": RustCore.hex(rate), "carry": RustCore.hex(carry)]
+        a["t"] = RustCore.hex(now.timeIntervalSince1970)
+        a["contracts"] = rows
+        guard let out = RustCore.call("optPrice", a)?["r"] as? [[Any]], out.count == all.count else { return }
+        func fill(_ c: inout OptionContract, _ r: [Any]) {
+            c.iv = RustCore.num(r[0])
+            if let d = RustCore.num(r[1]), let g = RustCore.num(r[2]), let th = RustCore.num(r[3]), let v = RustCore.num(r[4]),
+               let rho = RustCore.num(r[5]) {
+                c.greeks = OptionGreeks(delta: d, gamma: g, theta: th, vega: v, rho: rho)
+            }
+            if let t = RustCore.num(r[6]) { c.theo = t }
+        }
+        for i in calls.indices { fill(&calls[i], out[i]) }
+        for i in puts.indices { fill(&puts[i], out[calls.count + i]) }
     }
+
+    private static func opt(_ x: Double?) -> Any { x.map(RustCore.hex) ?? NSNull() }
 
     /// Strike nearest the underlying.
     var atmStrike: Double? { strikes.min { abs($0 - underlying) < abs($1 - underlying) } }
@@ -136,29 +144,26 @@ enum OptionVenue: Equatable {
     case futures(String)        // no chain; theoretical only
     case none
 
+    /// option_chain.rs, with the base the crypto directory gives (it comes first).
     static func of(_ raw: String) -> OptionVenue {
-        let s = raw.uppercased()
-        if Expr.parse(raw) != nil || CapSeries.of(raw) != nil || SymbolMap.fredSeries(raw) != nil { return .none }
-        let y0 = SymbolMap.yahoo(raw)
-        let quoted = ["-USD", "-USDT", "-USDC"].contains { y0.hasSuffix($0) }
-        let fromProduct: String? = SymbolMap.cryptoProduct(raw)?.split(separator: "-").first.map(String.init)
-        let fromYahoo: String? = quoted ? y0.split(separator: "-").first.map(String.init) : nil
-        let cryptoBase: String? = CryptoDirectory.shared.resolve(raw)?.base ?? fromProduct ?? fromYahoo
-        if let base = cryptoBase {
-            return ["BTC", "ETH"].contains(base) ? .deribit(base) : .none
+        var a = RustCore.clock(Date())
+        a["raw"] = raw
+        a["dir"] = CryptoDirectory.shared.resolve(raw)?.base ?? NSNull()
+        guard let r = RustCore.call("optVenue", a) else { return .none }
+        let v = (r["value"] as? String) ?? ""
+        switch r["kind"] as? String {
+        case "yahoo": return .yahoo(v)
+        case "deribit": return .deribit(v)
+        case "futures": return .futures(v)
+        default: return .none
         }
-        if s.hasSuffix("1!") || s.hasSuffix("2!") || s.hasSuffix("=F") { return .futures(raw) }
-        if SymbolMap.cnbcSymbol(raw) != nil || SymbolMap.dvolCurrency(raw) != nil || SymbolMap.unsupported(raw) { return .none }
-        // Yahoo lists S&P 500 index options under ^SPX (the chart uses ^GSPC).
-        let y = SymbolMap.yahoo(raw)
-        return .yahoo(y == "^GSPC" ? "^SPX" : y)
     }
 }
 
 actor OptionsProvider {
     static let shared = OptionsProvider()
     private var cache: [String: (Date, OptionChain)] = [:]
-    private var deribit: [String: (Date, [[String: Any]])] = [:]
+    private var deribit: [String: (Date, Data)] = [:]
 
     /// The chain for one expiry (the nearest when nil). Cached for 60 seconds.
     func chain(_ symbol: String, expiry: Date?, rate: Double, maxAge: TimeInterval = 60) async throws -> OptionChain {
@@ -186,103 +191,79 @@ actor OptionsProvider {
         var comps = URLComponents(string: "https://query2.finance.yahoo.com/v7/finance/options/\(y)")!
         // Yahoo dates an expiry at 00:00 UTC of its day.
         if let e = expiry { comps.queryItems = [.init(name: "date", value: String(Int(Self.utcDay(e).timeIntervalSince1970)))] }
-        let o = try await FinancialsProvider.shared.yahooJSON(comps)
-        guard let r = ((o["optionChain"] as? [String: Any])?["result"] as? [[String: Any]])?.first,
-              let dates = r["expirationDates"] as? [NSNumber], !dates.isEmpty else {
-            throw DataError.badResponse("No options for \(SymbolMap.display(symbol))")
-        }
-        let quote = r["quote"] as? [String: Any] ?? [:]
-        let spot = Self.num(quote["regularMarketPrice"]) ?? 0
-        let yieldPct = Self.num(quote["dividendYield"]) ?? (Self.num(quote["trailingAnnualDividendYield"]).map { $0 * 100 }) ?? 0
-        let opts = (r["options"] as? [[String: Any]])?.first ?? [:]
-        let exp = Self.closeOf(Date(timeIntervalSince1970: (Self.num(opts["expirationDate"]) ?? dates[0].doubleValue)))
-        func parse(_ a: Any?, _ right: OptionRight) -> [OptionContract] {
-            ((a as? [[String: Any]]) ?? []).compactMap { d in
-                guard let k = Self.num(d["strike"]), let id = d["contractSymbol"] as? String else { return nil }
-                return OptionContract(id: id, right: right, strike: k, expiry: exp,
-                                      bid: Self.num(d["bid"]), ask: Self.num(d["ask"]), last: Self.num(d["lastPrice"]),
-                                      change: Self.num(d["change"]), volume: Self.num(d["volume"]).map { Int($0) },
-                                      openInterest: Self.num(d["openInterest"]).map { Int($0) }, sourceIV: Self.num(d["impliedVolatility"]))
-            }
-        }
-        let marketTime = Self.num(quote["regularMarketTime"]).map { Date(timeIntervalSince1970: $0) } ?? Date()
-        return OptionChain(symbol: symbol, underlying: spot, expiries: dates.map { Self.closeOf(Date(timeIntervalSince1970: $0.doubleValue)) },
-                           expiry: exp, calls: parse(opts["calls"], .call), puts: parse(opts["puts"], .put),
-                           source: "Yahoo (15 min delayed)", asOf: marketTime, rate: rate, yield: yieldPct / 100,
-                           model: .bsm, multiplier: 100)
+        let d = try await FinancialsProvider.shared.yahooData(comps)
+        return try Self.parseYahoo(d, symbol: symbol, rate: rate, now: Date())
     }
 
-    /// US equity options stop trading at 16:00 New York time on their expiry day.
-    static func closeOf(_ utcMidnight: Date) -> Date {
-        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
-        let ymd = cal.dateComponents([.year, .month, .day], from: utcMidnight)
-        var ny = Calendar(identifier: .gregorian); ny.timeZone = TimeZone(identifier: "America/New_York")!
-        return ny.date(from: DateComponents(year: ymd.year, month: ymd.month, day: ymd.day, hour: 16)) ?? utcMidnight
+    /// A Yahoo v7 options answer to a chain (not priced yet; option_chain.rs).
+    static func parseYahoo(_ data: Data, symbol: String, rate: Double, now: Date) throws -> OptionChain {
+        let a: [String: Any] = ["body": data.base64EncodedString(), "symbol": symbol, "rate": RustCore.hex(rate),
+                                "t": RustCore.hex(now.timeIntervalSince1970)]
+        return try RustOptions.chain(RustCore.call("optYahoo", a))
     }
+
+    /// US equity options stop trading at 16:00 New York time on their expiry day (`utcMidnight`'s UTC date).
+    static func closeOf(_ utcMidnight: Date) -> Date { RustOptions.day("closeOf", utcMidnight) }
 
     /// 16:00 New York on the New York day of `d`.
-    static func closeOf(nyDay d: Date) -> Date {
-        var ny = Calendar(identifier: .gregorian); ny.timeZone = TimeZone(identifier: "America/New_York")!
-        let ymd = ny.dateComponents([.year, .month, .day], from: d)
-        return ny.date(from: DateComponents(year: ymd.year, month: ymd.month, day: ymd.day, hour: 16)) ?? d
-    }
+    static func closeOf(nyDay d: Date) -> Date { RustOptions.day("closeOfNy", d) }
 
-    static func utcDay(_ d: Date) -> Date {
-        var ny = Calendar(identifier: .gregorian); ny.timeZone = TimeZone(identifier: "America/New_York")!
-        let ymd = ny.dateComponents([.year, .month, .day], from: d)
-        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
-        return cal.date(from: ymd) ?? d
-    }
+    /// 00:00 UTC of the New York day of `d` (what Yahoo's `date` parameter wants).
+    static func utcDay(_ d: Date) -> Date { RustOptions.day("utcDay", d) }
 
     // MARK: Deribit
 
     private func deribitChain(_ symbol: String, _ cur: String, expiry: Date?) async throws -> OptionChain {
-        let rows: [[String: Any]]
-        if let (t, r) = deribit[cur], Date().timeIntervalSince(t) < 30 { rows = r } else {
+        let body: Data
+        if let (t, d) = deribit[cur], Date().timeIntervalSince(t) < 30 { body = d } else {
             let url = URL(string: "https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=\(cur)&kind=option")!
             let (d, resp) = try await URLSession.shared.data(from: url)
             guard (resp as? HTTPURLResponse)?.statusCode == 200,
-                  let o = try JSONSerialization.jsonObject(with: d) as? [String: Any], let r = o["result"] as? [[String: Any]] else {
+                  let o = try JSONSerialization.jsonObject(with: d) as? [String: Any], o["result"] is [[String: Any]] else {
                 throw DataError.badResponse("Deribit options didn't load")
             }
-            rows = r; deribit[cur] = (Date(), r)
+            body = d; deribit[cur] = (Date(), d)
         }
-        // BTC-26DEC26-100000-C, expiring 08:00 UTC.
-        let fmt = DateFormatter(); fmt.locale = Locale(identifier: "en_US_POSIX"); fmt.timeZone = TimeZone(identifier: "UTC")
-        fmt.dateFormat = "dMMMyy"
-        struct Row { let name: String; let exp: Date; let k: Double; let right: OptionRight; let d: [String: Any] }
-        let parsed: [Row] = rows.compactMap { d in
-            guard let n = d["instrument_name"] as? String else { return nil }
-            let p = n.split(separator: "-")
-            guard p.count == 4, let day = fmt.date(from: String(p[1]).capitalized), let k = Double(p[2]) else { return nil }
-            return Row(name: n, exp: day.addingTimeInterval(8 * 3600), k: k, right: p[3] == "C" ? .call : .put, d: d)
-        }
-        let expiries = Array(Set(parsed.map(\.exp))).filter { $0 > Date() }.sorted()
-        guard let first = expiries.first else { throw DataError.badResponse("No \(cur) options on Deribit") }
-        let exp = expiry.flatMap { e in expiries.min { abs($0.timeIntervalSince(e)) < abs($1.timeIntervalSince(e)) } } ?? first
-        let these = parsed.filter { $0.exp == exp }
-        let index = these.compactMap { Self.num($0.d["estimated_delivery_price"]) }.first ?? 0
-        let fwd = these.compactMap { Self.num($0.d["underlying_price"]) }.first ?? index
-        // Deribit quotes in coins; shown in dollars at the index price.
-        func usd(_ v: Any?) -> Double? { Self.num(v).map { $0 * index } }
-        func contract(_ r: Row) -> OptionContract {
-            OptionContract(id: r.name, right: r.right, strike: r.k, expiry: r.exp, bid: usd(r.d["bid_price"]), ask: usd(r.d["ask_price"]),
-                           last: usd(r.d["last"]) ?? usd(r.d["mark_price"]), change: nil,
-                           volume: Self.num(r.d["volume"]).map { Int($0.rounded()) }, openInterest: Self.num(r.d["open_interest"]).map { Int($0.rounded()) },
-                           sourceIV: Self.num(r.d["mark_iv"]).map { $0 / 100 })
-        }
-        return OptionChain(symbol: symbol, underlying: fwd, expiries: expiries, expiry: exp,
-                           calls: these.filter { $0.right == .call }.map(contract).sorted { $0.strike < $1.strike },
-                           puts: these.filter { $0.right == .put }.map(contract).sorted { $0.strike < $1.strike },
-                           source: "Deribit (live; forward for this expiry)", asOf: Date(), rate: 0, yield: 0,
-                           model: .black76, multiplier: 1)
+        return try Self.parseDeribit(body, symbol: symbol, cur: cur, expiry: expiry, now: Date())
     }
 
-    static func num(_ v: Any?) -> Double? {
-        if let n = v as? NSNumber { return n.doubleValue }
-        if let d = v as? [String: Any] { return num(d["raw"]) }
-        if let s = v as? String { return Double(s) }
-        return nil
+    /// Deribit's book summary (`{"result": [rows]}`) to the chain of the expiry nearest `expiry` (the first one ahead
+    /// of `now` when nil; option_chain.rs).
+    static func parseDeribit(_ data: Data, symbol: String, cur: String, expiry: Date?, now: Date) throws -> OptionChain {
+        var a: [String: Any] = ["body": data.base64EncodedString(), "symbol": symbol, "cur": cur, "t": RustCore.hex(now.timeIntervalSince1970)]
+        a["expiry"] = expiry.map { RustCore.hex($0.timeIntervalSince1970) } ?? NSNull()
+        return try RustOptions.chain(RustCore.call("optDeribit", a))
+    }
+}
+
+/// Chains from the Rust core's answers (swift_options.rs: numbers as bit patterns).
+enum RustOptions {
+    static func day(_ op: String, _ d: Date) -> Date {
+        let r = RustCore.call("optDay", ["op": op, "t": RustCore.hex(d.timeIntervalSince1970)])
+        return RustCore.num(r?["r"]).map { Date(timeIntervalSince1970: $0) } ?? d
+    }
+
+    private static func date(_ v: Any?) -> Date { Date(timeIntervalSince1970: RustCore.num(v) ?? 0) }
+
+    private static func contract(_ d: [String: Any]) -> OptionContract {
+        OptionContract(id: (d["id"] as? String) ?? "", right: (d["right"] as? String) == "C" ? .call : .put,
+                       strike: RustCore.num(d["strike"]) ?? 0, expiry: date(d["expiry"]),
+                       bid: RustCore.num(d["bid"]), ask: RustCore.num(d["ask"]), last: RustCore.num(d["last"]),
+                       change: RustCore.num(d["change"]), volume: (d["volume"] as? NSNumber)?.intValue,
+                       openInterest: (d["openInterest"] as? NSNumber)?.intValue, sourceIV: RustCore.num(d["sourceIV"]))
+    }
+
+    /// `{"chain"}` or `{"failed"}` (thrown as the data error it is).
+    static func chain(_ r: [String: Any]?) throws -> OptionChain {
+        guard let r else { throw DataError.badResponse("Options didn't load") }
+        guard let c = r["chain"] as? [String: Any] else { throw DataError.badResponse((r["failed"] as? String) ?? "Options didn't load") }
+        let calls = ((c["calls"] as? [[String: Any]]) ?? []).map(contract)
+        let puts = ((c["puts"] as? [[String: Any]]) ?? []).map(contract)
+        let expiries = ((c["expiries"] as? [Any]) ?? []).map(date)
+        return OptionChain(symbol: (c["symbol"] as? String) ?? "", underlying: RustCore.num(c["underlying"]) ?? 0, expiries: expiries,
+                           expiry: date(c["expiry"]), calls: calls, puts: puts, source: (c["source"] as? String) ?? "",
+                           asOf: date(c["asOf"]), rate: RustCore.num(c["rate"]) ?? 0, yield: RustCore.num(c["yield"]) ?? 0,
+                           model: (c["model"] as? String) == "black76" ? .black76 : .bsm, multiplier: RustCore.num(c["multiplier"]) ?? 1)
     }
 }
 

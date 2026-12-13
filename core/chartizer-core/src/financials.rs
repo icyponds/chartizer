@@ -276,7 +276,8 @@ fn hex_float(s: &str) -> Option<f64> {
 }
 
 /// An array whose elements are all objects (Swift's `as? [[String: Any]]`, which gives nothing when one isn't).
-fn objects(v: &Value) -> &[Value] {
+/// An array whose elements are all objects (Swift's `as? [[String: Any]]`), else empty.
+pub fn objects(v: &Value) -> &[Value] {
     match v.as_array() {
         Some(a) if a.iter().all(Value::is_object) => a,
         _ => &[],

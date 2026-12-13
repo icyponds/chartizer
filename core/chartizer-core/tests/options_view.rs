@@ -273,7 +273,7 @@ fn parses_yahoo_options() {
     assert!((c.yield_ - 0.005).abs() < 1e-12);
     assert_eq!(c.model, OptionModel::Bsm);
     assert_eq!(c.multiplier, 100.0);
-    assert_eq!(c.calls.iter().map(|q| q.strike).collect::<Vec<_>>(), vec![200.0, 210.0], "sorted");
+    assert_eq!(c.calls.iter().map(|q| q.strike).collect::<Vec<_>>(), vec![210.0, 200.0], "in Yahoo's order, as the Swift app keeps them");
     assert_eq!(c.strikes(), vec![190.0, 200.0, 210.0]);
     assert_eq!(c.put(190.0).unwrap().mid(), Some(0.3), "one-sided: the last trade under the ask");
     assert_eq!(c.call(200.0).unwrap().volume, Some(3100));

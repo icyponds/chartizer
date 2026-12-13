@@ -98,7 +98,7 @@ against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each 
   `scripts/build-rust-core.sh` builds `build/rust/ChartizerFFI.xcframework` (static, needs rustup + the Apple targets;
   skips slices whose sources didn't change), `./build.sh` and the Xcode project's "Rust core" build phase run it,
   Package.swift stops with a message when it is missing. Most platform-neutral logic has no Swift copy left (bars,
-  indicators, MAs, VWAP, symbol rules, instruments, time zones, futures names, option math and strategies, formula
+  indicators, MAs, VWAP, symbol rules, instruments, time zones, futures names, option math and strategies, option chain parsing and pricing, formula
   values, magnet, symbol search, financials parsing and merging (Swift only fetches), the financials sheet's logic, event marker layout): the Swift functions are thin wrappers. Only formula parsing / combining, volume profiles, the portfolio engine,
   financials keys / quarter labels, the curve shape and the Yahoo parse keep Swift code, used with
   `CHARTIZER_RUST_CORE_OFF=1` at run time (or when the Rust call fails); `CHARTIZER_RUST_DATA=0` for the Yahoo parse.

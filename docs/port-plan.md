@@ -218,7 +218,13 @@ hash order, a different order each launch. The other platforms now write the Mac
   Checked against the recorded Swift answers (fixtures/rust-core/testFinView.json: ~75,000 results, 0 differences)
   and in hidden copies (HEAD vs new: get_financials / get_estimates / get_events for 20 symbols, the 15 financials
   panels of KO / AAPL / COST and the chart with its bubbles pixel-identical).
-- [ ] Options chain / builder (options_view, presets, option_chain), futures curve (curve_view, CurveSpec), net volume
+- [x] Option chains (option_chain.rs): the Yahoo v7 and Deribit book-summary answers to a chain (Swift fetches the
+  bytes; Deribit names read as Swift's `dMMMyy` DateFormatter reads them, Yahoo's contract order kept), the IV /
+  greeks / theo of every contract, `OptionVenue.of` (the crypto directory's base first) and the expiry-day helpers
+  (`closeOf`, `utcDay`). Checked against the recorded Swift answers (fixtures/rust-core/testOptionChains.json:
+  ~11,800 results incl. ~570 malformed bodies, 0 differences).
+- [ ] Options builder (options_view, presets: StrategyPreset, apply preset / add legs / niceStep / realizedVol, the
+  view's strike lists, payoff range and zoom), futures curve (curve_view, CurveSpec), net volume
 
 ### 5. Feeds onto chartizer-data
 - [ ] Port what's missing first: FRED, CNBC and DVOL fetches, crypto market cap (CMC / Gecko), WTIRoll, Hyperliquid (markets, bars, contexts, perp stats), IndexCFD choice / freshness, FeedDelay, DataValidation

@@ -75,6 +75,25 @@ actor FinancialsProvider {
         return (d, (resp as? HTTPURLResponse)?.statusCode ?? 0)
     }
 
+    /// `yahooJSON`'s answer as the bytes fetched (a JSON object, else it's asked again with a new crumb).
+    func yahooData(_ comps: URLComponents) async throws -> Data {
+        var lastError: Error?
+        for attempt in 0..<2 {
+            do {
+                let crumb = try await getCrumb(force: attempt > 0)
+                var c = comps
+                c.queryItems = (c.queryItems ?? []) + [.init(name: "crumb", value: crumb)]
+                let url = c.url!
+                let (d, code) = try await get(url)
+                guard code == 200, (try JSONSerialization.jsonObject(with: d)) is [String: Any] else {
+                    throw DataError.badResponse("HTTP \(code) from \(url.host ?? "Yahoo")")
+                }
+                return d
+            } catch { lastError = error }
+        }
+        throw lastError ?? DataError.badResponse("Yahoo request failed")
+    }
+
     private func json(_ url: URL) async throws -> [String: Any] {
         let (d, code) = try await get(url)
         guard code == 200, let o = try JSONSerialization.jsonObject(with: d) as? [String: Any] else {

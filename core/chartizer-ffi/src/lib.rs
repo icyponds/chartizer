@@ -25,6 +25,7 @@ mod swift_search;
 mod swift_fin;
 mod swift_data;
 mod swift_feeds;
+mod swift_options;
 mod sync_call;
 
 fn s(p: *const c_char) -> String {
