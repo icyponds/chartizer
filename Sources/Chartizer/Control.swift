@@ -1157,8 +1157,14 @@ enum AppCommands {
         c.append(AppCommand(name: "select_watchlist", summary: "Show a watchlist.", params: [.req("list", .string, "Watchlist name")]) { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try list(s, a); s.selectedListID = s.watchlists[i].id; return s.watchlists[i].name
         })
-        c.append(AppCommand(name: "create_watchlist", summary: "New empty watchlist.", params: [.req("name", .string, "Name")]) { (s: Store, a: CommandArgs) async throws -> Any in
-            s.addList(try a.string("name")); return s.watchlists.map(\.name)
+        c.append(AppCommand(name: "create_watchlist", summary: "New watchlist, empty or with symbols (\"###NAME\" starts a section).",
+                            params: [.req("name", .string, "Name"), .opt("symbols", .array, "Symbols to start with", items: .string)]) { (s: Store, a: CommandArgs) async throws -> Any in
+            s.addList(try a.string("name"))
+            let syms = (a.raw["symbols"] as? [Any] ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            if !syms.isEmpty, let i = s.watchlists.indices.last {
+                s.watchlists[i].symbols = syms.map { $0.hasPrefix("###") ? $0 : $0.uppercased() }
+            }
+            return s.watchlists.map(\.name)
         })
         c.append(AppCommand(name: "rename_watchlist", summary: "Rename a watchlist.", params: [.req("list", .string, "Current name"), .req("new_name", .string, "New name")]) { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try list(s, a); s.renameList(s.watchlists[i].id, to: try a.string("new_name")); return s.watchlists.map(\.name)
@@ -1395,6 +1401,14 @@ enum AppCommands {
     /// Runs a command for an agent: toast and undo snapshot for changes.
     static func run(_ name: String, _ args: [String: Any], store: Store) async throws -> Any {
         guard let c = find(name) else { throw ControlError("Unknown command \(name)") }
+        // A parameter the command doesn't take was silently ignored (create_watchlist with symbols made an empty
+        // list): say so instead, with what it does take.
+        let unknown = args.keys.filter { k in !k.hasPrefix("_") && !c.params.contains { $0.name == k } }.sorted()
+        if !unknown.isEmpty {
+            let takes = c.params.map(\.name)
+            throw ControlError("\(name) doesn't take \(unknown.joined(separator: ", ")); "
+                + (takes.isEmpty ? "it takes no parameters" : "it takes: \(takes.joined(separator: ", "))"))
+        }
         if c.mutates && name != "undo" { store.snapshotForAgent() }
         let r = try await c.run(store, CommandArgs(raw: args))
         if c.mutates && name != "undo" { store.agentToast = AgentToast(text: "Changed by AI agent: " + name.replacingOccurrences(of: "_", with: " ")) }
