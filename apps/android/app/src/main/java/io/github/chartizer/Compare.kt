@@ -90,6 +90,7 @@ fun CompareDialog(model: ChartModel, demo: Boolean, onDismiss: () -> Unit) {
                 if (list != null) for (i in 0 until list.length()) {
                     val c = list.getJSONObject(i)
                     ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         leadingContent = { Box(Modifier.size(10.dp).background(hexColor(c.optString("color")), CircleShape)) },
                         headlineContent = { Text(c.optString("display"), fontWeight = FontWeight.SemiBold) },
                         supportingContent = { Text(changeText(c)) },

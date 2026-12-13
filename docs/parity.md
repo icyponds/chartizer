@@ -108,11 +108,11 @@ Enforce new platforms: no
 | Timeframes | ◐ | ◐ | ◐ | 2026-12-13 CI | 12 in the picker; no starred chips or custom ones |
 | Log and % scale | ✓ | ✓ | ✓ | 2026-12-13 CI | Invert, auto-scale toggle and ETH toggle not yet |
 | Indicators: add and remove, panes | ◐ | ◐ | ◐ | 2026-12-13 CI | All but the volume profiles and net dollar volume |
-| Indicator settings: inputs, color, source, reset, remove | ◐ | ◐ | ◐ | 2026-12-13 CI | Saved as Swift's Study shape (chart.json); line styles, levels, precision, offset and MA type not yet |
-| Moving averages editor: type, length, color, add, remove, reset to defaults | ◐ | ◐ | ◐ | 2026-12-13 CI | Source, offset, width and dashed are kept from saved files but not editable yet |
+| Indicator settings: inputs, color, source, MA type, offset, precision, line styles, levels, reset, remove | ✓ | ✓ | ✓ | 2026-12-13 CI | Saved as Swift's Study shape (chart.json) |
+| Moving averages editor: type, length, color, source, offset, width, dashed, add, remove, reset to defaults | ✓ | ✓ | ✓ | 2026-12-13 CI | |
 | Light / dark, chart themes | ◐ | ◐ | ◐ | 2026-12-13 CI | Follows the system with Paper / Paper Dark; other themes and the theme editor not yet |
-| Compare symbols, formulas | — | — | — | | |
-| Drawing tools | — | — | — | | |
+| Compare symbols, formulas | ✓ | ✓ | ✓ | 2026-12-13 CI | Formulas as chart symbols or compares; compares switch to % and are saved; legend chips with remove |
+| Drawing tools, magnet | ✓ | ✓ | ✓ | 2026-12-13 CI | All 11 tools, select / drag / delete / color, saved per symbol; no text notes, undo or the favorites editor yet |
 | Events (E / D), financials, options chain and strategies, futures curves, portfolios | — | — | — | | Core math is ported; UI not yet |
 | Multi-chart grid, layouts | — | — | — | | |
 | Settings and reset to defaults, sync | — | — | — | | |
