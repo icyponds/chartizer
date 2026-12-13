@@ -318,6 +318,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     var gridSheet by remember { mutableStateOf(popup == "grid") }
     var financials by remember { mutableStateOf(popup?.startsWith("financials") == true) }
     var curve by remember { mutableStateOf(popup == "curve") }
+    var options by remember { mutableStateOf(popup?.startsWith("options") == true) }
     val accent = MaterialTheme.colorScheme.primary
     LaunchedEffect(model.compares) { pct = model.compares.optBoolean("percent", pct) }
     val density = LocalDensity.current.density
@@ -354,6 +355,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                         DropdownMenuItem(text = { Text("Compare…") }, leadingIcon = { Icon(Icons.Filled.CompareArrows, null) }, onClick = { moreMenu = false; compareDialog = true })
                         DropdownMenuItem(text = { Text("Charts…") }, leadingIcon = { Icon(Icons.Filled.GridView, null) }, onClick = { moreMenu = false; gridSheet = true })
                         DropdownMenuItem(text = { Text("Layouts") }, leadingIcon = { Icon(Icons.Filled.Dashboard, null) }, onClick = { moreMenu = false; layoutMenu = true })
+                        DropdownMenuItem(text = { Text("Options") }, leadingIcon = { Icon(Icons.Filled.Functions, null) }, onClick = { moreMenu = false; options = true })
                         DropdownMenuItem(text = { Text("Futures curve") }, leadingIcon = { Icon(Icons.Filled.ShowChart, null) }, onClick = { moreMenu = false; curve = true })
                         DropdownMenuItem(text = { Text("Financials") }, leadingIcon = { Icon(Icons.Filled.BarChart, null) }, onClick = { moreMenu = false; financials = true })
                         DropdownMenuItem(text = { Text("Indicator and average settings") }, leadingIcon = { Icon(Icons.Filled.Tune, null) }, onClick = { moreMenu = false; settingsPage = 1 })
@@ -449,6 +451,8 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     if (settingsPage >= 0) ChartSettingsSheet(model, settingsPage) { settingsPage = -1 }
     if (gridSheet) GridSheet(model, demo) { gridSheet = false }
     // Debug hook: popup=financials, financials-overview, financials-annual.
+    // Debug hook: popup=options, or options:<preset name>.
+    if (options) OptionsSheet(model, demo, popup?.takeIf { it.startsWith("options:") }?.substringAfter(":")) { options = false }
     if (curve) CurveSheet(model, demo, extraOverlays) { curve = false }
     if (financials) FinancialsSheet(model, demo, if (popup == "financials-overview") "overview" else null, popup == "financials-annual") { financials = false }
     if (studySheet) {

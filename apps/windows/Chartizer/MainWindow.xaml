@@ -51,6 +51,9 @@
                 <Button x:Name="CurveButton" Click="Curve_Click" ToolTipService.ToolTip="Futures curve">
                     <FontIcon Glyph="&#xE9D9;" FontSize="14" />
                 </Button>
+                <Button x:Name="OptionsButton" Click="Options_Click" ToolTipService.ToolTip="Options (Ctrl+Shift+O)">
+                    <FontIcon Glyph="&#xE8FD;" FontSize="14" />
+                </Button>
                 <Button x:Name="PrefsButton" Click="MoreSettings_Click" ToolTipService.ToolTip="Settings (Ctrl+,)">
                     <FontIcon Glyph="&#xE713;" FontSize="14" />
                 </Button>
