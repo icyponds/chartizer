@@ -26,6 +26,8 @@ import androidx.compose.material.icons.filled.Functions
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -54,8 +56,15 @@ import java.util.UUID
 data class Row(val symbol: String, val name: String, val section: Boolean, val index: Int = 0)
 
 /** One chart (a core session handle) and the app's state around it. */
-class ChartModel(dark: Boolean, private val filesDir: File) {
-    val handle = Core.lib.cz_chart_new(if (dark) 1 else 0)
+class ChartModel(dark: Boolean, val filesDir: File) {
+    /** The active chart; Grid.kt holds them all in `cells`. */
+    var handle: com.sun.jna.Pointer = Core.lib.cz_chart_new(if (dark) 1 else 0)
+    val cells = mutableListOf(handle)
+    var active by mutableIntStateOf(0)
+    var preset by mutableStateOf(JSONObject("""{"groups":[1],"columns":false}"""))
+    var gridSync = JSONObject("""{"symbol":false,"interval":false,"crosshair":true,"time":false}""")
+    /** The frames drawn last (dp), for touches. */
+    var lastFrames: List<FloatArray> = emptyList()
     val lock = Mutex()
     var version by mutableIntStateOf(0)
     var legend by mutableStateOf("")
@@ -146,6 +155,7 @@ class ChartModel(dark: Boolean, private val filesDir: File) {
         loading = false
         cmd("compares")?.let { compares = JSONObject(it) }
         refresh()
+        if (symbol != null || iv != null) followActive(demo, kotlinx.coroutines.MainScope())
     }
 
     suspend fun refreshQuotes() {
@@ -246,6 +256,7 @@ fun App(model: ChartModel, extra: (String) -> String?) {
         // Debug hook: draw_demo places one of each favorite drawing tool (CI screenshots).
         if (extra("draw_demo") != null) { kotlinx.coroutines.delay(600); model.cmd("demoDrawings"); model.afterSettingsChange() }
         if (model.error != null && extra("demo_fallback") != null) model.load(null, null, true)
+        model.restoreGrid(extra("grid"), demo, this)
     }
     LaunchedEffect(Unit) {
         if (demo) return@LaunchedEffect
@@ -280,6 +291,9 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     var log by remember { mutableStateOf(false) }
     var pct by remember { mutableStateOf(false) }
     var compareDialog by remember { mutableStateOf(popup == "compare") }
+    var layoutMenu by remember { mutableStateOf(popup == "layouts") }
+    var gridSheet by remember { mutableStateOf(popup == "grid") }
+    val accent = MaterialTheme.colorScheme.primary
     LaunchedEffect(model.compares) { pct = model.compares.optBoolean("percent", pct) }
     val density = LocalDensity.current.density
     Column(Modifier.fillMaxSize()) {
@@ -304,6 +318,11 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                         }
                     }
                 }
+                Box {
+                    IconButton(onClick = { layoutMenu = true }) { Icon(Icons.Filled.Dashboard, "Layouts") }
+                    LayoutMenu(model, demo, layoutMenu) { layoutMenu = false }
+                }
+                IconButton(onClick = { gridSheet = true }) { Icon(Icons.Filled.GridView, "Charts") }
                 IconButton(onClick = { compareDialog = true }) { Icon(Icons.Filled.CompareArrows, "Compare") }
                 IconButton(onClick = { studySheet = true }) { Icon(Icons.Filled.Functions, "Indicators") }
                 IconButton(onClick = { settingsPage = 1 }) { Icon(Icons.Filled.Tune, "Moving averages and indicator settings") }
@@ -327,34 +346,58 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
             Surface(shape = MaterialTheme.shapes.large, tonalElevation = 1.dp, modifier = Modifier.fillMaxSize()) {
                 Canvas(
                     Modifier.fillMaxSize()
-                        .pointerInput(Unit) { chartGestures(model) }
+                        .pointerInput(Unit) { chartGestures(model, demo) }
                         .pointerInput(Unit) {
                             detectTapGestures(
                                 onDoubleTap = { if (model.drawState.isNull("tool") || !model.drawState.has("tool")) model.edit { Core.lib.cz_chart_reset_view(it) } },
                                 onTap = { p ->
-                                    val r = model.cmd("tap", "x" to (p.x / density).toDouble(), "y" to (p.y / density).toDouble(), "touch" to true)?.let { JSONObject(it) }
+                                    val (_, lx, ly) = model.cellAt(p.x / density, p.y / density)
+                                    val r = model.cmd("tap", "x" to lx, "y" to ly, "touch" to true)?.let { JSONObject(it) }
                                     if (r?.optBoolean("consumed") != true) model.edit { Core.lib.cz_chart_hover(it, -1.0, -1.0) }
                                     model.afterSettingsChange()
                                 },
-                                onLongPress = { p -> model.edit { Core.lib.cz_chart_hover(it, (p.x / density).toDouble(), (p.y / density).toDouble()) } },
+                                onLongPress = { p -> val (_, lx, ly) = model.cellAt(p.x / density, p.y / density); model.edit { Core.lib.cz_chart_hover(it, lx, ly) } },
                             )
                         }
                         .pointerInput(Unit) {
                             detectDragGesturesAfterLongPress { change, _ ->
-                                model.edit { Core.lib.cz_chart_hover(it, (change.position.x / density).toDouble(), (change.position.y / density).toDouble()) }
+                                val (_, lx, ly) = model.cellAt(change.position.x / density, change.position.y / density)
+                                model.edit { Core.lib.cz_chart_hover(it, lx, ly) }
                             }
                         }
                 ) {
                     if (model.version < 0) return@Canvas // redraw when the chart changes
                     val w = size.width / density
                     val h = size.height / density
-                    val json = if (model.lock.tryLock()) {
+                    // Every chart at its frame; the active one outlined when there are several.
+                    val frames = model.frames(w, h)
+                    model.lastFrames = frames
+                    val nc = drawContext.canvas.nativeCanvas
+                    if (model.lock.tryLock()) {
                         try {
-                            Core.lib.cz_chart_set_dark(model.handle, if (model.dark) 1 else 0)
-                            Core.take(Core.lib.cz_chart_render(model.handle, w.toDouble(), h.toDouble()))
+                            model.cells.forEachIndexed { i, hd ->
+                                val f = frames.getOrNull(i) ?: return@forEachIndexed
+                                Core.lib.cz_chart_set_dark(hd, if (model.dark) 1 else 0)
+                                val json = Core.take(Core.lib.cz_chart_render(hd, f[2].toDouble(), f[3].toDouble())) ?: return@forEachIndexed
+                                nc.save()
+                                nc.translate(f[0] * density, f[1] * density)
+                                nc.clipRect(0f, 0f, f[2] * density, f[3] * density)
+                                ChartPainter.paint(nc, json, density)
+                                if (i != model.active) {
+                                    val legend = Core.take(Core.lib.cz_chart_legend(hd)) ?: ""
+                                    nc.drawText(legend.substringBefore("    "), 8 * density, 16 * density, android.graphics.Paint().apply {
+                                        textSize = 11 * density; isAntiAlias = true
+                                        color = if (model.dark) android.graphics.Color.LTGRAY else android.graphics.Color.DKGRAY
+                                    })
+                                }
+                                nc.restore()
+                            }
                         } finally { model.lock.unlock() }
-                    } else null
-                    if (json != null) ChartPainter.paint(drawContext.canvas.nativeCanvas, json, density)
+                    }
+                    if (model.cells.size > 1) frames.getOrNull(model.active)?.let { f ->
+                        drawRect(accent, androidx.compose.ui.geometry.Offset(f[0] * density + 1, f[1] * density + 1),
+                            androidx.compose.ui.geometry.Size(f[2] * density - 2, f[3] * density - 2), style = androidx.compose.ui.graphics.drawscope.Stroke(2 * density))
+                    }
                 }
             }
             if (drawing) DrawingTools(model, Modifier.align(Alignment.CenterStart).padding(start = 6.dp))
@@ -369,6 +412,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
         }
     }
     if (settingsPage >= 0) ChartSettingsSheet(model, settingsPage) { settingsPage = -1 }
+    if (gridSheet) GridSheet(model, demo) { gridSheet = false }
     if (studySheet) {
         ModalBottomSheet(onDismissRequest = { studySheet = false }) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {

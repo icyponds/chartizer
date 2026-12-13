@@ -32,17 +32,21 @@ fun glyph(path: String): ImageVector =
  * One gesture on the chart: a drag that starts on the selected drawing moves it (a handle or the whole drawing);
  * otherwise one or two fingers pan and pinch-zoom the chart.
  */
-suspend fun PointerInputScope.chartGestures(model: ChartModel) {
+suspend fun PointerInputScope.chartGestures(model: ChartModel, demo: Boolean = false) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
-        val x = (down.position.x / density).toDouble()
-        val y = (down.position.y / density).toDouble()
+        // A touch on another chart makes it active; points are then in its own coordinates.
+        val (cell, x, y) = model.cellAt(down.position.x / density, down.position.y / density)
+        model.activate(cell)
+        val f = model.lastFrames.getOrNull(cell)
+        val ox = if (model.cells.size > 1 && f != null) f[0] else 0f
+        val oy = if (model.cells.size > 1 && f != null) f[1] else 0f
         val onDrawing = model.cmd("dragBegin", "x" to x, "y" to y, "touch" to true)?.let { JSONObject(it).optBoolean("dragging") } == true
         if (onDrawing) {
             var moved = false
             drag(down.id) { c ->
                 moved = true
-                model.cmd("dragTo", "x" to (c.position.x / density).toDouble(), "y" to (c.position.y / density).toDouble())
+                model.cmd("dragTo", "x" to (c.position.x / density - ox).toDouble(), "y" to (c.position.y / density - oy).toDouble())
                 model.refresh()
                 c.consume()
             }

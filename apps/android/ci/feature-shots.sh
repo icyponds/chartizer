@@ -26,3 +26,5 @@ adb shell "cmd uimode night no"
 shot compare --es compare "$(q 'QQQ,IWM,NVDA/AMD')"
 shot compare-dialog --es compare "$(q 'QQQ,AAPL/MSFT')" --es popup compare
 shot search-toyota --es search toyota
+shot grid-2x2 --es grid 2x2 --es interval D
+shot grid-sheet --es popup grid
