@@ -1,0 +1,324 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Text.Json;
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.UI.Xaml;
+using Microsoft.UI;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
+
+namespace Chartizer;
+
+/// <summary>A watchlist row: a symbol with its latest quote, or a section header ("###STOCKS").</summary>
+public sealed class Row : INotifyPropertyChanged
+{
+    public string Symbol { get; init; } = "";
+    public string Name { get; init; } = "";
+    public bool IsSection { get; init; }
+    public Style NameStyle => (Style)Application.Current.Resources[IsSection ? "CaptionTextBlockStyle" : "BodyStrongTextBlockStyle"];
+    public double NameOpacity => IsSection ? 0.6 : 1;
+    private string price = "", change = "";
+    private Brush? changeBrush;
+    public string Price { get => price; set { price = value; Changed(nameof(Price)); } }
+    public string Change { get => change; set { change = value; Changed(nameof(Change)); } }
+    public Brush? ChangeBrush { get => changeBrush; set { changeBrush = value; Changed(nameof(ChangeBrush)); } }
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void Changed(string n) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(n));
+}
+
+public sealed partial class MainWindow : Window
+{
+    private readonly IntPtr chart;
+    private readonly object chartLock = new();
+    private readonly ObservableCollection<Row> rows = new();
+    private readonly List<string> intervals = new();
+    private readonly List<(string Short, string Name)> studies = new();
+    private string lastOps = "[]";
+    private int loadToken;
+    private bool dragging;
+    private double dragX;
+    private readonly bool demo = Environment.GetEnvironmentVariable("CHARTIZER_DEMO") is { Length: > 0 };
+    private readonly string? screenshot = Environment.GetEnvironmentVariable("CHARTIZER_SCREENSHOT");
+    private readonly DispatcherTimer quoteTimer = new() { Interval = TimeSpan.FromSeconds(30) };
+
+    private static string Env(string k, string fallback) => Environment.GetEnvironmentVariable(k) is { Length: > 0 } v ? v : fallback;
+    private static string ConfigDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Chartizer");
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(TitleBar);
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(1440, 900));
+
+        chart = Native.cz_chart_new(IsDark);
+        Root.ActualThemeChanged += (_, _) => { Native.cz_chart_set_dark(chart, IsDark); Canvas.Invalidate(); FillQuotes(null); };
+
+        using (var cat = JsonDocument.Parse(Native.Catalog()))
+        {
+            foreach (var i in cat.RootElement.GetProperty("intervals").EnumerateArray()) intervals.Add(i.GetString()!);
+            foreach (var t in cat.RootElement.GetProperty("types").EnumerateArray()) TypeBox.Items.Add(t.GetString());
+            foreach (var s in cat.RootElement.GetProperty("studies").EnumerateArray()) studies.Add((s[0].GetString()!, s[1].GetString()!));
+        }
+        foreach (var i in intervals) IntervalBox.Items.Add(i);
+        var initialStudies = Env("CHARTIZER_STUDIES", "");
+        Native.cz_chart_set_studies(chart, initialStudies);
+        var on = initialStudies.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(s => s.ToUpperInvariant()).ToHashSet();
+        foreach (var (shortName, name) in studies)
+        {
+            var item = new ToggleMenuFlyoutItem { Text = name, IsChecked = on.Contains(shortName.ToUpperInvariant()) };
+            item.Click += (_, _) => { lock (chartLock) Native.cz_chart_toggle_study(chart, shortName, item.IsChecked); Canvas.Invalidate(); };
+            StudiesMenu.Items.Add(item);
+        }
+        TypeBox.SelectedIndex = 1;
+
+        Watchlist.ItemsSource = rows;
+        LoadWatchlist();
+
+        var hover = Env("CHARTIZER_HOVER", "").Split(',');
+        if (hover.Length == 2 && double.TryParse(hover[0], out var hx) && double.TryParse(hover[1], out var hy))
+            Native.cz_chart_hover(chart, hx, hy);
+
+        var interval = Env("CHARTIZER_INTERVAL", "W");
+        IntervalBox.SelectedIndex = Math.Max(0, intervals.IndexOf(interval)); // triggers the first load
+        Load(Env("CHARTIZER_SYMBOL", "SPY"), interval);
+        quoteTimer.Tick += (_, _) => RefreshQuotes();
+        quoteTimer.Start();
+        RefreshQuotes();
+        Closed += (_, _) => Native.cz_chart_free(chart);
+    }
+
+    private bool IsDark => Root.ActualTheme == ElementTheme.Dark
+        || (Root.ActualTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Dark);
+
+    // MARK: Watchlist
+
+    private void LoadWatchlist()
+    {
+        var path = Path.Combine(ConfigDir, "watchlists.json");
+        var stored = File.Exists(path) ? File.ReadAllText(path) : "";
+        var json = Native.Watchlists(stored, Convert.ToHexString(Guid.NewGuid().ToByteArray()));
+        if (stored.Length == 0)
+        {
+            Directory.CreateDirectory(ConfigDir);
+            File.WriteAllText(path, json);
+        }
+        using var doc = JsonDocument.Parse(json);
+        var lists = doc.RootElement.GetProperty("watchlists");
+        var selected = doc.RootElement.TryGetProperty("selectedListID", out var s) ? s.GetString() : null;
+        var list = lists.EnumerateArray().FirstOrDefault(l => l.GetProperty("id").GetString() == selected);
+        if (list.ValueKind == JsonValueKind.Undefined) list = lists[0];
+        rows.Clear();
+        foreach (var sym in list.GetProperty("symbols").EnumerateArray().Select(x => x.GetString() ?? ""))
+        {
+            if (sym.StartsWith("###")) rows.Add(new Row { Symbol = "", Name = sym[3..], IsSection = true });
+            else rows.Add(new Row { Symbol = sym, Name = Native.Display(sym) });
+        }
+    }
+
+    private async void RefreshQuotes()
+    {
+        if (demo) return;
+        var syms = string.Join(",", rows.Where(r => !r.IsSection).Select(r => r.Symbol));
+        var json = await Task.Run(() => Native.Quotes(syms));
+        FillQuotes(json);
+    }
+
+    private string? lastQuotes;
+
+    private void FillQuotes(string? json)
+    {
+        json ??= lastQuotes;
+        if (json == null) return;
+        lastQuotes = json;
+        using var doc = JsonDocument.Parse(json);
+        var up = new SolidColorBrush(IsDark ? ColorHelper.FromArgb(255, 0x4C, 0xC2, 0xA8) : ColorHelper.FromArgb(255, 0x08, 0x99, 0x81));
+        var down = new SolidColorBrush(IsDark ? ColorHelper.FromArgb(255, 0xF7, 0x70, 0x7B) : ColorHelper.FromArgb(255, 0xF2, 0x36, 0x45));
+        foreach (var r in rows)
+        {
+            if (r.IsSection || !doc.RootElement.TryGetProperty(r.Symbol, out var q)) continue;
+            double price = q[0].GetDouble(), prev = q[1].GetDouble();
+            var pc = prev != 0 ? (price - prev) / prev * 100 : 0;
+            r.Price = Native.FormatPrice(price);
+            r.Change = (pc >= 0 ? "+" : "") + pc.ToString("0.00") + "%";
+            r.ChangeBrush = pc >= 0 ? up : down;
+        }
+    }
+
+    private void Watchlist_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is Row { IsSection: false } r) Load(r.Symbol, null);
+    }
+
+    // MARK: Chart
+
+    private async void Load(string? symbol, string? interval)
+    {
+        var token = ++loadToken;
+        Legend.Text = $"{Native.Display(symbol ?? Native.Symbol(chart))}  ·  {interval ?? Native.Interval(chart)}   loading…";
+        var err = await Task.Run(() =>
+        {
+            lock (chartLock) return Native.Load(chart, symbol ?? "", interval ?? "", demo);
+        });
+        if (token != loadToken) return;
+        if (err != null)
+        {
+            Error.Message = err;
+            Error.IsOpen = true;
+            if (screenshot != null) lock (chartLock) Native.Load(chart, "", "", true);
+        }
+        else Error.IsOpen = false;
+        Legend.Text = Native.Legend(chart);
+        Canvas.Invalidate();
+        if (screenshot != null)
+        {
+            await Task.Delay(2500);
+            await SaveScreenshot(screenshot);
+            Application.Current.Exit();
+        }
+    }
+
+    private void Canvas_Draw(CanvasControl sender, CanvasDrawEventArgs args)
+    {
+        if (Monitor.TryEnter(chartLock))
+        {
+            try { lastOps = Native.Render(chart, sender.ActualWidth, sender.ActualHeight); }
+            finally { Monitor.Exit(chartLock); }
+        }
+        ChartPainter.Paint(args.DrawingSession, sender, lastOps);
+    }
+
+    private void Canvas_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        var p = e.GetCurrentPoint(Canvas).Position;
+        if (!Monitor.TryEnter(chartLock)) return;
+        try
+        {
+            if (dragging)
+            {
+                Native.cz_chart_pan(chart, p.X - dragX);
+                dragX = p.X;
+            }
+            Native.cz_chart_hover(chart, p.X, p.Y);
+            Legend.Text = Native.Legend(chart);
+        }
+        finally { Monitor.Exit(chartLock); }
+        Canvas.Invalidate();
+    }
+
+    private void Canvas_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        dragging = false;
+        lock (chartLock)
+        {
+            Native.cz_chart_hover(chart, -1, -1);
+            Legend.Text = Native.Legend(chart);
+        }
+        Canvas.Invalidate();
+    }
+
+    private void Canvas_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        dragging = true;
+        dragX = e.GetCurrentPoint(Canvas).Position.X;
+        Canvas.CapturePointer(e.Pointer);
+    }
+
+    private void Canvas_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        dragging = false;
+        Canvas.ReleasePointerCapture(e.Pointer);
+    }
+
+    private void Canvas_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        var pt = e.GetCurrentPoint(Canvas);
+        var delta = pt.Properties.MouseWheelDelta;
+        lock (chartLock)
+        {
+            if (pt.Properties.IsHorizontalMouseWheel) Native.cz_chart_pan(chart, -delta / 2.0);
+            else Native.cz_chart_zoom(chart, delta > 0 ? 0.9 : 1.1);
+        }
+        Canvas.Invalidate();
+        e.Handled = true;
+    }
+
+    private void Canvas_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        lock (chartLock) Native.cz_chart_reset_view(chart);
+        Canvas.Invalidate();
+    }
+
+    // MARK: Controls
+
+    private void SymbolBox_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        var s = args.QueryText.Trim();
+        if (s.Length == 0) return;
+        sender.Text = "";
+        Load(s, null);
+    }
+
+    private bool initialInterval = true;
+
+    private void IntervalBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (initialInterval) { initialInterval = false; return; }
+        if (IntervalBox.SelectedItem is string iv) Load(null, iv);
+    }
+
+    private void TypeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        lock (chartLock) Native.cz_chart_set_type(chart, (uint)Math.Max(0, TypeBox.SelectedIndex));
+        Canvas.Invalidate();
+    }
+
+    private void Scale_Click(object sender, RoutedEventArgs e)
+    {
+        lock (chartLock) Native.cz_chart_set_scale(chart, LogButton.IsChecked == true, PercentButton.IsChecked == true);
+        Canvas.Invalidate();
+    }
+
+    // MARK: Screenshots (debug hook CHARTIZER_SCREENSHOT)
+
+    private async Task SaveScreenshot(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        // The chart alone, rendered offscreen at 2x.
+        var w = (float)Canvas.ActualWidth; var h = (float)Canvas.ActualHeight;
+        using (var target = new CanvasRenderTarget(CanvasDevice.GetSharedDevice(), w, h, 192))
+        {
+            using (var ds = target.CreateDrawingSession())
+            {
+                string ops;
+                lock (chartLock) ops = Native.Render(chart, w, h);
+                ChartPainter.Paint(ds, target, ops);
+            }
+            await target.SaveAsync(Path.ChangeExtension(path, ".chart.png"));
+        }
+        // The whole window.
+        try
+        {
+            var rtb = new RenderTargetBitmap();
+            await rtb.RenderAsync(Root);
+            var pixels = await rtb.GetPixelsAsync();
+            using var stream = new InMemoryRandomAccessStream();
+            var enc = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
+            enc.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, (uint)rtb.PixelWidth, (uint)rtb.PixelHeight, 96, 96, pixels.ToArray());
+            await enc.FlushAsync();
+            stream.Seek(0);
+            var bytes = new byte[stream.Size];
+            await stream.AsStream().ReadAsync(bytes);
+            await File.WriteAllBytesAsync(path, bytes);
+        }
+        catch (Exception ex)
+        {
+            await File.WriteAllTextAsync(path + ".error.txt", ex.ToString());
+        }
+    }
+}

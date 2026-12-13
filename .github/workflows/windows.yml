@@ -1,0 +1,58 @@
+name: Windows app
+on:
+  push:
+    branches: [port/rust-core]
+    paths: ["core/**", "apps/windows/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - name: Rust core DLL
+        working-directory: core
+        run: cargo build --release -p chartizer-ffi
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build
+        working-directory: apps/windows/Chartizer
+        run: msbuild Chartizer.csproj /restore /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /v:minimal
+      - name: Screenshots
+        shell: pwsh
+        working-directory: apps/windows/Chartizer
+        run: |
+          $exe = Get-ChildItem -Recurse -Filter Chartizer.exe bin | Select-Object -First 1
+          Write-Host "app: $($exe.FullName)"
+          New-Item -ItemType Directory -Force shots | Out-Null
+          function Shot($name, $vars) {
+            foreach ($k in $vars.Keys) { Set-Item "env:$k" $vars[$k] }
+            $env:CHARTIZER_SCREENSHOT = "$PWD\shots\$name.png"
+            $p = Start-Process $exe.FullName -PassThru
+            if (-not $p.WaitForExit(90000)) {
+              Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+              $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+              [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+              $bmp.Save("$PWD\shots\$name.desktop.png")
+              $p.Kill()
+            }
+            foreach ($k in $vars.Keys) { Remove-Item "env:$k" }
+          }
+          Shot "spy-weekly" @{ CHARTIZER_SYMBOL = "SPY"; CHARTIZER_INTERVAL = "W"; CHARTIZER_HOVER = "700,300" }
+          Shot "btc-daily-studies" @{ CHARTIZER_SYMBOL = "COINBASE:BTCUSD"; CHARTIZER_INTERVAL = "D"; CHARTIZER_STUDIES = "BB,RSI,MACD" }
+          Shot "aapl-hourly-dark" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_DARK = "1"; CHARTIZER_STUDIES = "VWAP,RSI" }
+          Get-ChildItem shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-screenshots
+          path: apps/windows/Chartizer/shots/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chartizer-windows-x64
+          path: apps/windows/Chartizer/bin/x64/Release/
