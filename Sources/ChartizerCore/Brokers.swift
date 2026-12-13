@@ -341,7 +341,11 @@ final class BrokerHub: @unchecked Sendable {
 
     /// The adapter for a broker with credentials on this device, else nil.
     func adapter(_ b: BrokerID) -> (any BrokerAdapter)? {
-        let c = BrokerCredentials.load(b)
+        Self.makeAdapter(b, credentials: BrokerCredentials.load(b), transport: transport)
+    }
+
+    /// The adapter for given credentials (tests pass fake ones and a recording transport).
+    static func makeAdapter(_ b: BrokerID, credentials c: BrokerCredentials, transport: any HTTPTransport) -> (any BrokerAdapter)? {
         switch b {
         case .etrade: return ETradeClient(credentials: c, transport: transport)
         case .tastytrade: return TastytradeClient(credentials: c, transport: transport)

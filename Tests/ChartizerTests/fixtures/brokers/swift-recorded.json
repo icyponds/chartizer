@@ -1,0 +1,3801 @@
+{
+  "cases" : [
+    {
+      "args" : {
+        "symbols" : [
+          "AAPL",
+          "SPY",
+          "\/ESZ6",
+          "BRK.B"
+        ]
+      },
+      "broker" : "tradier",
+      "call" : "quotes",
+      "name" : "tradier.quotes",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:e1466187>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tradier.com\/v1\/markets\/quotes?symbols=AAPL,SPY,\/ESZ6,BRK.B"
+        }
+      ],
+      "result" : {
+        "AAPL" : {
+          "ext" : null,
+          "extLabel" : null,
+          "previousClose" : 248.5,
+          "price" : 251.25
+        },
+        "SPY" : {
+          "ext" : null,
+          "extLabel" : null,
+          "previousClose" : 600.10000000000002,
+          "price" : 600.10000000000002
+        }
+      }
+    },
+    {
+      "args" : {
+        "interval" : "D",
+        "symbol" : "AAPL"
+      },
+      "broker" : "tradier",
+      "call" : "bars",
+      "name" : "tradier.bars.D",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:e1466187>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tradier.com\/v1\/markets\/history?interval=daily&start=1996-12-13&symbol=AAPL"
+        }
+      ],
+      "result" : [
+        [
+          1796878800,
+          246,
+          249,
+          245,
+          248.5,
+          48000000
+        ],
+        [
+          1796965200,
+          248,
+          252,
+          247.5,
+          251.25,
+          51000000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "W",
+        "symbol" : "AAPL"
+      },
+      "broker" : "tradier",
+      "call" : "bars",
+      "name" : "tradier.bars.W",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:e1466187>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tradier.com\/v1\/markets\/history?interval=daily&start=1996-12-13&symbol=AAPL"
+        }
+      ],
+      "result" : [
+        [
+          1796878800,
+          246,
+          252,
+          245,
+          251.25,
+          99000000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "1m",
+        "symbol" : "AAPL"
+      },
+      "broker" : "tradier",
+      "call" : "bars",
+      "name" : "tradier.bars.1m",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:e1466187>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tradier.com\/v1\/markets\/timesales?interval=1min&session_filter=all&start=2026-12-03%2004:00&symbol=AAPL"
+        }
+      ],
+      "result" : [
+        [
+          1765463400,
+          248,
+          248.59999999999999,
+          247.90000000000001,
+          248.40000000000001,
+          120000
+        ],
+        [
+          1765463460,
+          248.40000000000001,
+          248.90000000000001,
+          248.30000000000001,
+          248.80000000000001,
+          90000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "5m",
+        "symbol" : "AAPL"
+      },
+      "broker" : "tradier",
+      "call" : "bars",
+      "name" : "tradier.bars.5m",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:e1466187>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tradier.com\/v1\/markets\/timesales?interval=5min&session_filter=all&start=2026-11-03%2004:00&symbol=AAPL"
+        }
+      ],
+      "result" : [
+        [
+          1765463400,
+          248,
+          248.90000000000001,
+          247.90000000000001,
+          248.80000000000001,
+          210000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "15m",
+        "symbol" : "AAPL"
+      },
+      "broker" : "tradier",
+      "call" : "bars",
+      "name" : "tradier.bars.15m",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:e1466187>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tradier.com\/v1\/markets\/timesales?interval=15min&session_filter=all&start=2026-11-03%2004:00&symbol=AAPL"
+        }
+      ],
+      "result" : [
+        [
+          1765463400,
+          248,
+          248.90000000000001,
+          247.90000000000001,
+          248.80000000000001,
+          210000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "30m",
+        "symbol" : "AAPL"
+      },
+      "broker" : "tradier",
+      "call" : "bars",
+      "name" : "tradier.bars.30m",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:e1466187>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tradier.com\/v1\/markets\/timesales?interval=15min&session_filter=all&start=2026-11-03%2004:00&symbol=AAPL"
+        }
+      ],
+      "result" : [
+        [
+          1765463400,
+          248,
+          248.90000000000001,
+          247.90000000000001,
+          248.80000000000001,
+          210000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "1h",
+        "symbol" : "AAPL"
+      },
+      "broker" : "tradier",
+      "call" : "bars",
+      "name" : "tradier.bars.1h",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:e1466187>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tradier.com\/v1\/markets\/timesales?interval=15min&session_filter=all&start=2026-11-03%2004:00&symbol=AAPL"
+        }
+      ],
+      "result" : [
+        [
+          1765463400,
+          248,
+          248.90000000000001,
+          247.90000000000001,
+          248.80000000000001,
+          210000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "4h",
+        "symbol" : "AAPL"
+      },
+      "broker" : "tradier",
+      "call" : "bars",
+      "name" : "tradier.bars.4h",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:e1466187>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tradier.com\/v1\/markets\/timesales?interval=15min&session_filter=all&start=2026-11-03%2004:00&symbol=AAPL"
+        }
+      ],
+      "result" : [
+        [
+          1765463400,
+          248,
+          248.90000000000001,
+          247.90000000000001,
+          248.80000000000001,
+          210000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "chartSymbol" : "AAPL",
+        "rate" : 0.040000000000000001,
+        "underlying" : "AAPL"
+      },
+      "broker" : "tradier",
+      "call" : "chain",
+      "name" : "tradier.chain",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:e1466187>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tradier.com\/v1\/markets\/options\/expirations?includeAllRoots=true&symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:e1466187>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tradier.com\/v1\/markets\/options\/chains?expiration=2026-12-18&greeks=true&symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:e1466187>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tradier.com\/v1\/markets\/quotes?symbols=AAPL"
+        }
+      ],
+      "result" : {
+        "calls" : [
+          {
+            "ask" : 5.2999999999999998,
+            "bid" : 5.0999999999999996,
+            "change" : 0.40000000000000002,
+            "expiry" : 1797627600,
+            "id" : "AAPL261218C00250000",
+            "last" : 5.2000000000000002,
+            "openInterest" : 8000,
+            "right" : "C",
+            "sourceIV" : 0.27500000000000002,
+            "strike" : 250,
+            "volume" : 1200
+          }
+        ],
+        "expiries" : [
+          1797627600,
+          1800046800
+        ],
+        "expiry" : 1797627600,
+        "multiplier" : 100,
+        "puts" : [
+          {
+            "ask" : 4.2000000000000002,
+            "bid" : 4,
+            "change" : null,
+            "expiry" : 1797627600,
+            "id" : "AAPL261218P00250000",
+            "last" : null,
+            "openInterest" : null,
+            "right" : "P",
+            "sourceIV" : null,
+            "strike" : 250,
+            "volume" : null
+          }
+        ],
+        "rate" : 0.040000000000000001,
+        "source" : "Tradier (real-time)",
+        "symbol" : "AAPL",
+        "underlying" : 251.25
+      }
+    },
+    {
+      "args" : {
+        "chartSymbol" : "AAPL",
+        "expiry" : 1800650397.5180988,
+        "rate" : 0.040000000000000001,
+        "underlying" : "AAPL"
+      },
+      "broker" : "tradier",
+      "call" : "chain",
+      "name" : "tradier.chain.expiry",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:e1466187>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tradier.com\/v1\/markets\/options\/expirations?includeAllRoots=true&symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:e1466187>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tradier.com\/v1\/markets\/options\/chains?expiration=2027-01-15&greeks=true&symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:e1466187>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tradier.com\/v1\/markets\/quotes?symbols=AAPL"
+        }
+      ],
+      "result" : {
+        "calls" : [
+          {
+            "ask" : 5.2999999999999998,
+            "bid" : 5.0999999999999996,
+            "change" : 0.40000000000000002,
+            "expiry" : 1800046800,
+            "id" : "AAPL261218C00250000",
+            "last" : 5.2000000000000002,
+            "openInterest" : 8000,
+            "right" : "C",
+            "sourceIV" : 0.27500000000000002,
+            "strike" : 250,
+            "volume" : 1200
+          }
+        ],
+        "expiries" : [
+          1797627600,
+          1800046800
+        ],
+        "expiry" : 1800046800,
+        "multiplier" : 100,
+        "puts" : [
+          {
+            "ask" : 4.2000000000000002,
+            "bid" : 4,
+            "change" : null,
+            "expiry" : 1800046800,
+            "id" : "AAPL261218P00250000",
+            "last" : null,
+            "openInterest" : null,
+            "right" : "P",
+            "sourceIV" : null,
+            "strike" : 250,
+            "volume" : null
+          }
+        ],
+        "rate" : 0.040000000000000001,
+        "source" : "Tradier (real-time)",
+        "symbol" : "AAPL",
+        "underlying" : 251.25
+      }
+    },
+    {
+      "args" : {
+        "query" : "aap l"
+      },
+      "broker" : "tradier",
+      "call" : "search",
+      "name" : "tradier.search",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:e1466187>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tradier.com\/v1\/markets\/lookup?q=aap%20l"
+        }
+      ],
+      "result" : [
+        [
+          "AAPL",
+          "Apple Inc",
+          "Q",
+          "stock"
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "symbols" : [
+          "AAPL",
+          "SPY",
+          "\/ESZ6",
+          "BRK.B"
+        ]
+      },
+      "broker" : "schwab",
+      "call" : "quotes",
+      "name" : "schwab.quotes",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
+          "headers" : [
+            [
+              "Authorization",
+              "Basic <h:cb6a7d97>"
+            ],
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.schwabapi.com\/v1\/oauth\/token"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:f5ce5fa1>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/quotes?fields=quote&indicative=false&symbols=AAPL,SPY,\/ESZ6,BRK.B"
+        }
+      ],
+      "result" : {
+        "$SPX" : {
+          "ext" : null,
+          "extLabel" : null,
+          "previousClose" : 6000,
+          "price" : 6050.5
+        },
+        "AAPL" : {
+          "ext" : null,
+          "extLabel" : null,
+          "previousClose" : 248.5,
+          "price" : 251.25
+        }
+      }
+    },
+    {
+      "args" : {
+        "interval" : "D",
+        "symbol" : "AAPL"
+      },
+      "broker" : "schwab",
+      "call" : "bars",
+      "name" : "schwab.bars.D",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
+          "headers" : [
+            [
+              "Authorization",
+              "Basic <h:cb6a7d97>"
+            ],
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.schwabapi.com\/v1\/oauth\/token"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:f5ce5fa1>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?frequency=1&frequencyType=daily&needExtendedHoursData=true&period=20&periodType=year&symbol=AAPL"
+        }
+      ],
+      "result" : [
+        [
+          1765519200,
+          248,
+          252,
+          247.5,
+          251.25,
+          51000000
+        ],
+        [
+          1765432800,
+          246,
+          249,
+          245,
+          248.5,
+          48000000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "W",
+        "symbol" : "AAPL"
+      },
+      "broker" : "schwab",
+      "call" : "bars",
+      "name" : "schwab.bars.W",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
+          "headers" : [
+            [
+              "Authorization",
+              "Basic <h:cb6a7d97>"
+            ],
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.schwabapi.com\/v1\/oauth\/token"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:f5ce5fa1>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?frequency=1&frequencyType=daily&needExtendedHoursData=true&period=20&periodType=year&symbol=AAPL"
+        }
+      ],
+      "result" : [
+        [
+          1765519200,
+          248,
+          252,
+          245,
+          248.5,
+          99000000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "1m",
+        "symbol" : "AAPL"
+      },
+      "broker" : "schwab",
+      "call" : "bars",
+      "name" : "schwab.bars.1m",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
+          "headers" : [
+            [
+              "Authorization",
+              "Basic <h:cb6a7d97>"
+            ],
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.schwabapi.com\/v1\/oauth\/token"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:f5ce5fa1>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797194397533&frequency=1&frequencyType=minute&needExtendedHoursData=true&startDate=1793133597533&symbol=AAPL"
+        }
+      ],
+      "result" : [
+        [
+          1765519200,
+          248,
+          252,
+          247.5,
+          251.25,
+          51000000
+        ],
+        [
+          1765432800,
+          246,
+          249,
+          245,
+          248.5,
+          48000000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "5m",
+        "symbol" : "AAPL"
+      },
+      "broker" : "schwab",
+      "call" : "bars",
+      "name" : "schwab.bars.5m",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
+          "headers" : [
+            [
+              "Authorization",
+              "Basic <h:cb6a7d97>"
+            ],
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.schwabapi.com\/v1\/oauth\/token"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:f5ce5fa1>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797194397533&frequency=5&frequencyType=minute&needExtendedHoursData=true&startDate=1774730397533&symbol=AAPL"
+        }
+      ],
+      "result" : [
+        [
+          1765519200,
+          248,
+          252,
+          247.5,
+          251.25,
+          51000000
+        ],
+        [
+          1765432800,
+          246,
+          249,
+          245,
+          248.5,
+          48000000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "15m",
+        "symbol" : "AAPL"
+      },
+      "broker" : "schwab",
+      "call" : "bars",
+      "name" : "schwab.bars.15m",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
+          "headers" : [
+            [
+              "Authorization",
+              "Basic <h:cb6a7d97>"
+            ],
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.schwabapi.com\/v1\/oauth\/token"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:f5ce5fa1>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797194397534&frequency=15&frequencyType=minute&needExtendedHoursData=true&startDate=1774730397534&symbol=AAPL"
+        }
+      ],
+      "result" : [
+        [
+          1765519200,
+          248,
+          252,
+          247.5,
+          251.25,
+          51000000
+        ],
+        [
+          1765432800,
+          246,
+          249,
+          245,
+          248.5,
+          48000000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "30m",
+        "symbol" : "AAPL"
+      },
+      "broker" : "schwab",
+      "call" : "bars",
+      "name" : "schwab.bars.30m",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
+          "headers" : [
+            [
+              "Authorization",
+              "Basic <h:cb6a7d97>"
+            ],
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.schwabapi.com\/v1\/oauth\/token"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:f5ce5fa1>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797194397534&frequency=30&frequencyType=minute&needExtendedHoursData=true&startDate=1774730397534&symbol=AAPL"
+        }
+      ],
+      "result" : [
+        [
+          1765519200,
+          248,
+          252,
+          247.5,
+          251.25,
+          51000000
+        ],
+        [
+          1765432800,
+          246,
+          249,
+          245,
+          248.5,
+          48000000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "1h",
+        "symbol" : "AAPL"
+      },
+      "broker" : "schwab",
+      "call" : "bars",
+      "name" : "schwab.bars.1h",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
+          "headers" : [
+            [
+              "Authorization",
+              "Basic <h:cb6a7d97>"
+            ],
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.schwabapi.com\/v1\/oauth\/token"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:f5ce5fa1>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797194397534&frequency=30&frequencyType=minute&needExtendedHoursData=true&startDate=1774730397534&symbol=AAPL"
+        }
+      ],
+      "result" : [
+        [
+          1765519200,
+          248,
+          252,
+          247.5,
+          251.25,
+          51000000
+        ],
+        [
+          1765432800,
+          246,
+          249,
+          245,
+          248.5,
+          48000000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "4h",
+        "symbol" : "AAPL"
+      },
+      "broker" : "schwab",
+      "call" : "bars",
+      "name" : "schwab.bars.4h",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
+          "headers" : [
+            [
+              "Authorization",
+              "Basic <h:cb6a7d97>"
+            ],
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.schwabapi.com\/v1\/oauth\/token"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:f5ce5fa1>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797194397534&frequency=30&frequencyType=minute&needExtendedHoursData=true&startDate=1774730397534&symbol=AAPL"
+        }
+      ],
+      "result" : [
+        [
+          1765519200,
+          248,
+          252,
+          247.5,
+          251.25,
+          51000000
+        ],
+        [
+          1765432800,
+          246,
+          249,
+          245,
+          248.5,
+          48000000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "chartSymbol" : "AAPL",
+        "rate" : 0.040000000000000001,
+        "underlying" : "AAPL"
+      },
+      "broker" : "schwab",
+      "call" : "chain",
+      "name" : "schwab.chain",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
+          "headers" : [
+            [
+              "Authorization",
+              "Basic <h:cb6a7d97>"
+            ],
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.schwabapi.com\/v1\/oauth\/token"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:f5ce5fa1>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/expirationchain?symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:f5ce5fa1>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/chains?contractType=ALL&fromDate=2026-12-18&includeUnderlyingQuote=true&symbol=AAPL&toDate=2026-12-18"
+        }
+      ],
+      "result" : {
+        "calls" : [
+          {
+            "ask" : 12.4,
+            "bid" : 12,
+            "change" : null,
+            "expiry" : 1797627600,
+            "id" : "AAPL261218C00240000",
+            "last" : null,
+            "openInterest" : null,
+            "right" : "C",
+            "sourceIV" : null,
+            "strike" : 240,
+            "volume" : null
+          },
+          {
+            "ask" : 5.2999999999999998,
+            "bid" : 5.0999999999999996,
+            "change" : 0.40000000000000002,
+            "expiry" : 1797627600,
+            "id" : "AAPL261218C00250000",
+            "last" : 5.2000000000000002,
+            "openInterest" : 8000,
+            "right" : "C",
+            "sourceIV" : 0.27500000000000002,
+            "strike" : 250,
+            "volume" : 1200
+          }
+        ],
+        "expiries" : [
+          1797627600,
+          1800046800
+        ],
+        "expiry" : 1797627600,
+        "multiplier" : 100,
+        "puts" : [
+          {
+            "ask" : 4.2000000000000002,
+            "bid" : 4,
+            "change" : null,
+            "expiry" : 1797627600,
+            "id" : "AAPL261218P00250000",
+            "last" : null,
+            "openInterest" : null,
+            "right" : "P",
+            "sourceIV" : 0.26000000000000001,
+            "strike" : 250,
+            "volume" : null
+          }
+        ],
+        "rate" : 0.040000000000000001,
+        "source" : "Schwab (real-time)",
+        "symbol" : "AAPL",
+        "underlying" : 251.25
+      }
+    },
+    {
+      "args" : {
+        "chartSymbol" : "AAPL",
+        "expiry" : 1800650397.5180988,
+        "rate" : 0.040000000000000001,
+        "underlying" : "AAPL"
+      },
+      "broker" : "schwab",
+      "call" : "chain",
+      "name" : "schwab.chain.expiry",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
+          "headers" : [
+            [
+              "Authorization",
+              "Basic <h:cb6a7d97>"
+            ],
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.schwabapi.com\/v1\/oauth\/token"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:f5ce5fa1>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/expirationchain?symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:f5ce5fa1>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/chains?contractType=ALL&fromDate=2027-01-15&includeUnderlyingQuote=true&symbol=AAPL&toDate=2027-01-15"
+        }
+      ],
+      "result" : {
+        "calls" : [
+          {
+            "ask" : 12.4,
+            "bid" : 12,
+            "change" : null,
+            "expiry" : 1800046800,
+            "id" : "AAPL261218C00240000",
+            "last" : null,
+            "openInterest" : null,
+            "right" : "C",
+            "sourceIV" : null,
+            "strike" : 240,
+            "volume" : null
+          },
+          {
+            "ask" : 5.2999999999999998,
+            "bid" : 5.0999999999999996,
+            "change" : 0.40000000000000002,
+            "expiry" : 1800046800,
+            "id" : "AAPL261218C00250000",
+            "last" : 5.2000000000000002,
+            "openInterest" : 8000,
+            "right" : "C",
+            "sourceIV" : 0.27500000000000002,
+            "strike" : 250,
+            "volume" : 1200
+          }
+        ],
+        "expiries" : [
+          1797627600,
+          1800046800
+        ],
+        "expiry" : 1800046800,
+        "multiplier" : 100,
+        "puts" : [
+          {
+            "ask" : 4.2000000000000002,
+            "bid" : 4,
+            "change" : null,
+            "expiry" : 1800046800,
+            "id" : "AAPL261218P00250000",
+            "last" : null,
+            "openInterest" : null,
+            "right" : "P",
+            "sourceIV" : 0.26000000000000001,
+            "strike" : 250,
+            "volume" : null
+          }
+        ],
+        "rate" : 0.040000000000000001,
+        "source" : "Schwab (real-time)",
+        "symbol" : "AAPL",
+        "underlying" : 251.25
+      }
+    },
+    {
+      "args" : {
+        "query" : "aap l"
+      },
+      "broker" : "schwab",
+      "call" : "search",
+      "name" : "schwab.search",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
+          "headers" : [
+            [
+              "Authorization",
+              "Basic <h:cb6a7d97>"
+            ],
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.schwabapi.com\/v1\/oauth\/token"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:f5ce5fa1>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/instruments?projection=symbol-regex&symbol=AAP%20L.*"
+        }
+      ],
+      "result" : [
+        [
+          "AAPL",
+          "Apple Inc",
+          "NASDAQ",
+          "EQUITY"
+        ],
+        [
+          "AAPU",
+          "Direxion AAPL Bull 2X",
+          "NASDAQ",
+          "ETF"
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "symbols" : [
+          "AAPL",
+          "SPY",
+          "\/ESZ6",
+          "BRK.B"
+        ]
+      },
+      "broker" : "tastytrade",
+      "call" : "quotes",
+      "name" : "tastytrade.quotes",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "body" : "client_secret=<h:eb6ce01b>&grant_type=refresh_token&refresh_token=<h:2c11396d>",
+          "headers" : [
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.tastyworks.com\/oauth\/token"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:cc65152f>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tastyworks.com\/market-data\/by-type?equity=AAPL&equity=SPY&future=\/ESZ6&equity=BRK.B"
+        }
+      ],
+      "result" : {
+        "\/ESZ6" : {
+          "ext" : null,
+          "extLabel" : null,
+          "previousClose" : 6000,
+          "price" : 6050.25
+        },
+        "AAPL" : {
+          "ext" : null,
+          "extLabel" : null,
+          "previousClose" : 248.5,
+          "price" : 251.25
+        }
+      }
+    },
+    {
+      "args" : {
+        "chartSymbol" : "AAPL",
+        "rate" : 0.040000000000000001,
+        "underlying" : "AAPL"
+      },
+      "broker" : "tastytrade",
+      "call" : "chain",
+      "name" : "tastytrade.chain",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "body" : "client_secret=<h:eb6ce01b>&grant_type=refresh_token&refresh_token=<h:2c11396d>",
+          "headers" : [
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.tastyworks.com\/oauth\/token"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:cc65152f>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tastyworks.com\/option-chains\/AAPL\/nested"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:cc65152f>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tastyworks.com\/market-data\/by-type?equity-option=AAPL%20%20261218C00250000&equity-option=AAPL%20%20261218P00250000&equity-option=AAPL%20%20261218C00240000&equity-option=AAPL%20%20261218P00240000&equity=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:cc65152f>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tastyworks.com\/market-data\/by-type?equity-option=AAPL%20%20261218C00250000&equity-option=AAPL%20%20261218P00250000&equity-option=AAPL%20%20261218C00240000&equity-option=AAPL%20%20261218P00240000"
+        }
+      ],
+      "result" : {
+        "calls" : [
+          {
+            "ask" : null,
+            "bid" : null,
+            "change" : null,
+            "expiry" : 1797627600,
+            "id" : "AAPL261218C00240000",
+            "last" : null,
+            "openInterest" : null,
+            "right" : "C",
+            "sourceIV" : null,
+            "strike" : 240,
+            "volume" : null
+          },
+          {
+            "ask" : null,
+            "bid" : null,
+            "change" : null,
+            "expiry" : 1797627600,
+            "id" : "AAPL261218C00250000",
+            "last" : null,
+            "openInterest" : null,
+            "right" : "C",
+            "sourceIV" : null,
+            "strike" : 250,
+            "volume" : null
+          }
+        ],
+        "expiries" : [
+          1797627600,
+          1800046800
+        ],
+        "expiry" : 1797627600,
+        "multiplier" : 100,
+        "puts" : [
+          {
+            "ask" : null,
+            "bid" : null,
+            "change" : null,
+            "expiry" : 1797627600,
+            "id" : "AAPL261218P00240000",
+            "last" : null,
+            "openInterest" : null,
+            "right" : "P",
+            "sourceIV" : null,
+            "strike" : 240,
+            "volume" : null
+          },
+          {
+            "ask" : null,
+            "bid" : null,
+            "change" : null,
+            "expiry" : 1797627600,
+            "id" : "AAPL261218P00250000",
+            "last" : null,
+            "openInterest" : null,
+            "right" : "P",
+            "sourceIV" : null,
+            "strike" : 250,
+            "volume" : null
+          }
+        ],
+        "rate" : 0.040000000000000001,
+        "source" : "tastytrade",
+        "symbol" : "AAPL",
+        "underlying" : 251.25
+      }
+    },
+    {
+      "args" : {
+        "chartSymbol" : "AAPL",
+        "expiry" : 1800650397.5180988,
+        "rate" : 0.040000000000000001,
+        "underlying" : "AAPL"
+      },
+      "broker" : "tastytrade",
+      "call" : "chain",
+      "name" : "tastytrade.chain.expiry",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "body" : "client_secret=<h:eb6ce01b>&grant_type=refresh_token&refresh_token=<h:2c11396d>",
+          "headers" : [
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.tastyworks.com\/oauth\/token"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:cc65152f>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tastyworks.com\/option-chains\/AAPL\/nested"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:cc65152f>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tastyworks.com\/market-data\/by-type?equity-option=AAPL%20%20270115C00250000&equity-option=AAPL%20%20270115P00250000&equity=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:cc65152f>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tastyworks.com\/market-data\/by-type?equity-option=AAPL%20%20270115C00250000&equity-option=AAPL%20%20270115P00250000"
+        }
+      ],
+      "result" : {
+        "calls" : [
+          {
+            "ask" : null,
+            "bid" : null,
+            "change" : null,
+            "expiry" : 1800046800,
+            "id" : "AAPL270115C00250000",
+            "last" : null,
+            "openInterest" : null,
+            "right" : "C",
+            "sourceIV" : null,
+            "strike" : 250,
+            "volume" : null
+          }
+        ],
+        "expiries" : [
+          1797627600,
+          1800046800
+        ],
+        "expiry" : 1800046800,
+        "multiplier" : 100,
+        "puts" : [
+          {
+            "ask" : null,
+            "bid" : null,
+            "change" : null,
+            "expiry" : 1800046800,
+            "id" : "AAPL270115P00250000",
+            "last" : null,
+            "openInterest" : null,
+            "right" : "P",
+            "sourceIV" : null,
+            "strike" : 250,
+            "volume" : null
+          }
+        ],
+        "rate" : 0.040000000000000001,
+        "source" : "tastytrade",
+        "symbol" : "AAPL",
+        "underlying" : 251.25
+      }
+    },
+    {
+      "args" : {
+        "query" : "aap l"
+      },
+      "broker" : "tastytrade",
+      "call" : "search",
+      "name" : "tastytrade.search",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "body" : "client_secret=<h:eb6ce01b>&grant_type=refresh_token&refresh_token=<h:2c11396d>",
+          "headers" : [
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.tastyworks.com\/oauth\/token"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:cc65152f>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tastyworks.com\/symbols\/search\/aap%20l"
+        }
+      ],
+      "result" : [
+        [
+          "BRK.B",
+          "Berkshire Hathaway Inc. Class B",
+          "tastytrade",
+          ""
+        ],
+        [
+          "AAPL",
+          "Apple Inc.",
+          "tastytrade",
+          ""
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "symbols" : [
+          "AAPL",
+          "SPY",
+          "\/ESZ6",
+          "BRK.B"
+        ]
+      },
+      "broker" : "etrade",
+      "call" : "quotes",
+      "name" : "etrade.quotes",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "OAuth realm=\"\",oauth_consumer_key=<h:da7e854b>,oauth_nonce=*,oauth_signature=*,oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=*,oauth_token=<h:6b3ac1e9>,oauth_version=\"1.0\""
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.etrade.com\/v1\/market\/quote\/AAPL,SPY,%2FESZ6,BRK.B.json?detailFlag=ALL&overrideSymbolCount=true"
+        }
+      ],
+      "result" : {
+        "AAPL" : {
+          "ext" : null,
+          "extLabel" : null,
+          "previousClose" : 248.5,
+          "price" : 251.25
+        },
+        "MSFT" : {
+          "ext" : null,
+          "extLabel" : null,
+          "previousClose" : 428,
+          "price" : 430.10000000000002
+        }
+      }
+    },
+    {
+      "args" : {
+        "chartSymbol" : "AAPL",
+        "rate" : 0.040000000000000001,
+        "underlying" : "AAPL"
+      },
+      "broker" : "etrade",
+      "call" : "chain",
+      "name" : "etrade.chain",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "OAuth realm=\"\",oauth_consumer_key=<h:da7e854b>,oauth_nonce=*,oauth_signature=*,oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=*,oauth_token=<h:6b3ac1e9>,oauth_version=\"1.0\""
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.etrade.com\/v1\/market\/optionexpiredate.json?expiryType=ALL&symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "OAuth realm=\"\",oauth_consumer_key=<h:da7e854b>,oauth_nonce=*,oauth_signature=*,oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=*,oauth_token=<h:6b3ac1e9>,oauth_version=\"1.0\""
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.etrade.com\/v1\/market\/optionchains.json?chainType=CALLPUT&expiryDay=18&expiryMonth=12&expiryYear=2026&includeWeekly=true&optionCategory=STANDARD&priceType=ALL&symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "OAuth realm=\"\",oauth_consumer_key=<h:da7e854b>,oauth_nonce=*,oauth_signature=*,oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=*,oauth_token=<h:6b3ac1e9>,oauth_version=\"1.0\""
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.etrade.com\/v1\/market\/quote\/AAPL.json?detailFlag=ALL&overrideSymbolCount=true"
+        }
+      ],
+      "result" : {
+        "calls" : [
+          {
+            "ask" : 12.4,
+            "bid" : 12,
+            "change" : null,
+            "expiry" : 1797627600,
+            "id" : "AAPL261218C00240000",
+            "last" : null,
+            "openInterest" : null,
+            "right" : "C",
+            "sourceIV" : null,
+            "strike" : 240,
+            "volume" : null
+          },
+          {
+            "ask" : 5.2999999999999998,
+            "bid" : 5.0999999999999996,
+            "change" : 0.40000000000000002,
+            "expiry" : 1797627600,
+            "id" : "AAPL261218C00250000",
+            "last" : 5.2000000000000002,
+            "openInterest" : 8000,
+            "right" : "C",
+            "sourceIV" : 0.27000000000000002,
+            "strike" : 250,
+            "volume" : 1200
+          }
+        ],
+        "expiries" : [
+          1797627600,
+          1800046800
+        ],
+        "expiry" : 1797627600,
+        "multiplier" : 100,
+        "puts" : [
+          {
+            "ask" : 4.2000000000000002,
+            "bid" : 4,
+            "change" : null,
+            "expiry" : 1797627600,
+            "id" : "AAPL261218P00250000",
+            "last" : 4.0999999999999996,
+            "openInterest" : 7000,
+            "right" : "P",
+            "sourceIV" : null,
+            "strike" : 250,
+            "volume" : 900
+          }
+        ],
+        "rate" : 0.040000000000000001,
+        "source" : "E*TRADE (real-time)",
+        "symbol" : "AAPL",
+        "underlying" : 251.25
+      }
+    },
+    {
+      "args" : {
+        "chartSymbol" : "AAPL",
+        "expiry" : 1800650397.5180988,
+        "rate" : 0.040000000000000001,
+        "underlying" : "AAPL"
+      },
+      "broker" : "etrade",
+      "call" : "chain",
+      "name" : "etrade.chain.expiry",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "OAuth realm=\"\",oauth_consumer_key=<h:da7e854b>,oauth_nonce=*,oauth_signature=*,oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=*,oauth_token=<h:6b3ac1e9>,oauth_version=\"1.0\""
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.etrade.com\/v1\/market\/optionexpiredate.json?expiryType=ALL&symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "OAuth realm=\"\",oauth_consumer_key=<h:da7e854b>,oauth_nonce=*,oauth_signature=*,oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=*,oauth_token=<h:6b3ac1e9>,oauth_version=\"1.0\""
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.etrade.com\/v1\/market\/optionchains.json?chainType=CALLPUT&expiryDay=15&expiryMonth=1&expiryYear=2027&includeWeekly=true&optionCategory=STANDARD&priceType=ALL&symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "OAuth realm=\"\",oauth_consumer_key=<h:da7e854b>,oauth_nonce=*,oauth_signature=*,oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=*,oauth_token=<h:6b3ac1e9>,oauth_version=\"1.0\""
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.etrade.com\/v1\/market\/quote\/AAPL.json?detailFlag=ALL&overrideSymbolCount=true"
+        }
+      ],
+      "result" : {
+        "calls" : [
+          {
+            "ask" : 12.4,
+            "bid" : 12,
+            "change" : null,
+            "expiry" : 1800046800,
+            "id" : "AAPL261218C00240000",
+            "last" : null,
+            "openInterest" : null,
+            "right" : "C",
+            "sourceIV" : null,
+            "strike" : 240,
+            "volume" : null
+          },
+          {
+            "ask" : 5.2999999999999998,
+            "bid" : 5.0999999999999996,
+            "change" : 0.40000000000000002,
+            "expiry" : 1800046800,
+            "id" : "AAPL261218C00250000",
+            "last" : 5.2000000000000002,
+            "openInterest" : 8000,
+            "right" : "C",
+            "sourceIV" : 0.27000000000000002,
+            "strike" : 250,
+            "volume" : 1200
+          }
+        ],
+        "expiries" : [
+          1797627600,
+          1800046800
+        ],
+        "expiry" : 1800046800,
+        "multiplier" : 100,
+        "puts" : [
+          {
+            "ask" : 4.2000000000000002,
+            "bid" : 4,
+            "change" : null,
+            "expiry" : 1800046800,
+            "id" : "AAPL261218P00250000",
+            "last" : 4.0999999999999996,
+            "openInterest" : 7000,
+            "right" : "P",
+            "sourceIV" : null,
+            "strike" : 250,
+            "volume" : 900
+          }
+        ],
+        "rate" : 0.040000000000000001,
+        "source" : "E*TRADE (real-time)",
+        "symbol" : "AAPL",
+        "underlying" : 251.25
+      }
+    },
+    {
+      "args" : {
+        "query" : "aap l"
+      },
+      "broker" : "etrade",
+      "call" : "search",
+      "name" : "etrade.search",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "OAuth realm=\"\",oauth_consumer_key=<h:da7e854b>,oauth_nonce=*,oauth_signature=*,oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=*,oauth_token=<h:6b3ac1e9>,oauth_version=\"1.0\""
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.etrade.com\/v1\/market\/lookup\/aap%20l.json"
+        }
+      ],
+      "result" : [
+        [
+          "AAPL",
+          "APPLE INC COM",
+          "E*TRADE",
+          "EQUITY"
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "symbols" : [
+          "AAPL",
+          "SPY",
+          "\/ESZ6",
+          "BRK.B"
+        ]
+      },
+      "broker" : "alpaca",
+      "call" : "quotes",
+      "name" : "alpaca.quotes",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "APCA-API-KEY-ID",
+              "<h:3339db81>"
+            ],
+            [
+              "APCA-API-SECRET-KEY",
+              "<h:b9835138>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/snapshots?feed=iex&symbols=AAPL,SPY,\/ESZ6,BRK.B"
+        }
+      ],
+      "result" : {
+        "AAPL" : {
+          "ext" : null,
+          "extLabel" : null,
+          "previousClose" : 248.5,
+          "price" : 251.25
+        },
+        "MSFT" : {
+          "ext" : null,
+          "extLabel" : null,
+          "previousClose" : 430.10000000000002,
+          "price" : 430.10000000000002
+        }
+      }
+    },
+    {
+      "args" : {
+        "interval" : "D",
+        "symbol" : "AAPL"
+      },
+      "broker" : "alpaca",
+      "call" : "bars",
+      "name" : "alpaca.bars.D",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "APCA-API-KEY-ID",
+              "<h:3339db81>"
+            ],
+            [
+              "APCA-API-SECRET-KEY",
+              "<h:b9835138>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=1996-12-20T20:39:57Z&timeframe=1Day"
+        },
+        {
+          "headers" : [
+            [
+              "APCA-API-KEY-ID",
+              "<h:3339db81>"
+            ],
+            [
+              "APCA-API-SECRET-KEY",
+              "<h:b9835138>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=1996-12-20T20:39:57Z&timeframe=1Day"
+        }
+      ],
+      "result" : [
+        [
+          1796878800,
+          246,
+          249,
+          245,
+          248.5,
+          48000000
+        ],
+        [
+          1796965200,
+          248,
+          252,
+          247.5,
+          251.25,
+          51000000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "W",
+        "symbol" : "AAPL"
+      },
+      "broker" : "alpaca",
+      "call" : "bars",
+      "name" : "alpaca.bars.W",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "APCA-API-KEY-ID",
+              "<h:3339db81>"
+            ],
+            [
+              "APCA-API-SECRET-KEY",
+              "<h:b9835138>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=1996-12-20T20:39:57Z&timeframe=1Day"
+        },
+        {
+          "headers" : [
+            [
+              "APCA-API-KEY-ID",
+              "<h:3339db81>"
+            ],
+            [
+              "APCA-API-SECRET-KEY",
+              "<h:b9835138>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=1996-12-20T20:39:57Z&timeframe=1Day"
+        }
+      ],
+      "result" : [
+        [
+          1796878800,
+          246,
+          252,
+          245,
+          251.25,
+          99000000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "1m",
+        "symbol" : "AAPL"
+      },
+      "broker" : "alpaca",
+      "call" : "bars",
+      "name" : "alpaca.bars.1m",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "APCA-API-KEY-ID",
+              "<h:3339db81>"
+            ],
+            [
+              "APCA-API-SECRET-KEY",
+              "<h:b9835138>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-11-29T06:15:57Z&timeframe=1Min"
+        },
+        {
+          "headers" : [
+            [
+              "APCA-API-KEY-ID",
+              "<h:3339db81>"
+            ],
+            [
+              "APCA-API-SECRET-KEY",
+              "<h:b9835138>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-11-29T06:15:57Z&timeframe=1Min"
+        }
+      ],
+      "result" : [
+        [
+          1796878800,
+          246,
+          249,
+          245,
+          248.5,
+          48000000
+        ],
+        [
+          1796965200,
+          248,
+          252,
+          247.5,
+          251.25,
+          51000000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "5m",
+        "symbol" : "AAPL"
+      },
+      "broker" : "alpaca",
+      "call" : "bars",
+      "name" : "alpaca.bars.5m",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "APCA-API-KEY-ID",
+              "<h:3339db81>"
+            ],
+            [
+              "APCA-API-SECRET-KEY",
+              "<h:b9835138>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-08-26T08:39:57Z&timeframe=5Min"
+        },
+        {
+          "headers" : [
+            [
+              "APCA-API-KEY-ID",
+              "<h:3339db81>"
+            ],
+            [
+              "APCA-API-SECRET-KEY",
+              "<h:b9835138>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-08-26T08:39:57Z&timeframe=5Min"
+        }
+      ],
+      "result" : [
+        [
+          1796878800,
+          246,
+          249,
+          245,
+          248.5,
+          48000000
+        ],
+        [
+          1796965200,
+          248,
+          252,
+          247.5,
+          251.25,
+          51000000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "15m",
+        "symbol" : "AAPL"
+      },
+      "broker" : "alpaca",
+      "call" : "bars",
+      "name" : "alpaca.bars.15m",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "APCA-API-KEY-ID",
+              "<h:3339db81>"
+            ],
+            [
+              "APCA-API-SECRET-KEY",
+              "<h:b9835138>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-08-26T08:39:57Z&timeframe=15Min"
+        },
+        {
+          "headers" : [
+            [
+              "APCA-API-KEY-ID",
+              "<h:3339db81>"
+            ],
+            [
+              "APCA-API-SECRET-KEY",
+              "<h:b9835138>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-08-26T08:39:57Z&timeframe=15Min"
+        }
+      ],
+      "result" : [
+        [
+          1796878800,
+          246,
+          249,
+          245,
+          248.5,
+          48000000
+        ],
+        [
+          1796965200,
+          248,
+          252,
+          247.5,
+          251.25,
+          51000000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "30m",
+        "symbol" : "AAPL"
+      },
+      "broker" : "alpaca",
+      "call" : "bars",
+      "name" : "alpaca.bars.30m",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "APCA-API-KEY-ID",
+              "<h:3339db81>"
+            ],
+            [
+              "APCA-API-SECRET-KEY",
+              "<h:b9835138>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-08-26T08:39:57Z&timeframe=30Min"
+        },
+        {
+          "headers" : [
+            [
+              "APCA-API-KEY-ID",
+              "<h:3339db81>"
+            ],
+            [
+              "APCA-API-SECRET-KEY",
+              "<h:b9835138>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-08-26T08:39:57Z&timeframe=30Min"
+        }
+      ],
+      "result" : [
+        [
+          1796878800,
+          246,
+          249,
+          245,
+          248.5,
+          48000000
+        ],
+        [
+          1796965200,
+          248,
+          252,
+          247.5,
+          251.25,
+          51000000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "1h",
+        "symbol" : "AAPL"
+      },
+      "broker" : "alpaca",
+      "call" : "bars",
+      "name" : "alpaca.bars.1h",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "APCA-API-KEY-ID",
+              "<h:3339db81>"
+            ],
+            [
+              "APCA-API-SECRET-KEY",
+              "<h:b9835138>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2024-12-13T20:39:57Z&timeframe=1Hour"
+        },
+        {
+          "headers" : [
+            [
+              "APCA-API-KEY-ID",
+              "<h:3339db81>"
+            ],
+            [
+              "APCA-API-SECRET-KEY",
+              "<h:b9835138>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2024-12-13T20:39:57Z&timeframe=1Hour"
+        }
+      ],
+      "result" : [
+        [
+          1796878800,
+          246,
+          249,
+          245,
+          248.5,
+          48000000
+        ],
+        [
+          1796965200,
+          248,
+          252,
+          247.5,
+          251.25,
+          51000000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "4h",
+        "symbol" : "AAPL"
+      },
+      "broker" : "alpaca",
+      "call" : "bars",
+      "name" : "alpaca.bars.4h",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "APCA-API-KEY-ID",
+              "<h:3339db81>"
+            ],
+            [
+              "APCA-API-SECRET-KEY",
+              "<h:b9835138>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2024-12-13T20:39:57Z&timeframe=1Hour"
+        },
+        {
+          "headers" : [
+            [
+              "APCA-API-KEY-ID",
+              "<h:3339db81>"
+            ],
+            [
+              "APCA-API-SECRET-KEY",
+              "<h:b9835138>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2024-12-13T20:39:57Z&timeframe=1Hour"
+        }
+      ],
+      "result" : [
+        [
+          1796878800,
+          246,
+          249,
+          245,
+          248.5,
+          48000000
+        ],
+        [
+          1796965200,
+          248,
+          252,
+          247.5,
+          251.25,
+          51000000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "symbols" : [
+          "AAPL",
+          "SPY",
+          "\/ESZ6",
+          "BRK.B"
+        ]
+      },
+      "broker" : "ibkr",
+      "call" : "quotes",
+      "name" : "ibkr.quotes",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/tickle"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/accounts"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/secdef\/search?secType=STK&symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/secdef\/search?secType=STK&symbol=SPY"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/secdef\/search?secType=STK&symbol=BRK%20B"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/marketdata\/snapshot?conids=265598&fields=31,7741,7295"
+        }
+      ],
+      "result" : {
+        "BRK.B" : {
+          "ext" : null,
+          "extLabel" : null,
+          "previousClose" : 248.5,
+          "price" : 251.25
+        }
+      }
+    },
+    {
+      "args" : {
+        "interval" : "D",
+        "symbol" : "AAPL"
+      },
+      "broker" : "ibkr",
+      "call" : "bars",
+      "name" : "ibkr.bars.D",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/secdef\/search?secType=STK&symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/marketdata\/history?bar=1d&conid=265598&outsideRth=true&period=3y"
+        }
+      ],
+      "result" : [
+        [
+          1765432800,
+          246,
+          249,
+          245,
+          248.5,
+          480000
+        ],
+        [
+          1765519200,
+          248,
+          252,
+          247.5,
+          251.25,
+          510000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "W",
+        "symbol" : "AAPL"
+      },
+      "broker" : "ibkr",
+      "call" : "bars",
+      "name" : "ibkr.bars.W",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/secdef\/search?secType=STK&symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/marketdata\/history?bar=1w&conid=265598&outsideRth=true&period=15y"
+        }
+      ],
+      "result" : [
+        [
+          1765432800,
+          246,
+          249,
+          245,
+          248.5,
+          480000
+        ],
+        [
+          1765519200,
+          248,
+          252,
+          247.5,
+          251.25,
+          510000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "1m",
+        "symbol" : "AAPL"
+      },
+      "broker" : "ibkr",
+      "call" : "bars",
+      "name" : "ibkr.bars.1m",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/secdef\/search?secType=STK&symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/marketdata\/history?bar=1min&conid=265598&outsideRth=true&period=1d"
+        }
+      ],
+      "result" : [
+        [
+          1765432800,
+          246,
+          249,
+          245,
+          248.5,
+          480000
+        ],
+        [
+          1765519200,
+          248,
+          252,
+          247.5,
+          251.25,
+          510000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "5m",
+        "symbol" : "AAPL"
+      },
+      "broker" : "ibkr",
+      "call" : "bars",
+      "name" : "ibkr.bars.5m",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/secdef\/search?secType=STK&symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/marketdata\/history?bar=5min&conid=265598&outsideRth=true&period=5d"
+        }
+      ],
+      "result" : [
+        [
+          1765432800,
+          246,
+          249,
+          245,
+          248.5,
+          480000
+        ],
+        [
+          1765519200,
+          248,
+          252,
+          247.5,
+          251.25,
+          510000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "15m",
+        "symbol" : "AAPL"
+      },
+      "broker" : "ibkr",
+      "call" : "bars",
+      "name" : "ibkr.bars.15m",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/secdef\/search?secType=STK&symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/marketdata\/history?bar=15min&conid=265598&outsideRth=true&period=10d"
+        }
+      ],
+      "result" : [
+        [
+          1765432800,
+          246,
+          249,
+          245,
+          248.5,
+          480000
+        ],
+        [
+          1765519200,
+          248,
+          252,
+          247.5,
+          251.25,
+          510000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "30m",
+        "symbol" : "AAPL"
+      },
+      "broker" : "ibkr",
+      "call" : "bars",
+      "name" : "ibkr.bars.30m",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/secdef\/search?secType=STK&symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/marketdata\/history?bar=30min&conid=265598&outsideRth=true&period=20d"
+        }
+      ],
+      "result" : [
+        [
+          1765432800,
+          246,
+          249,
+          245,
+          248.5,
+          480000
+        ],
+        [
+          1765519200,
+          248,
+          252,
+          247.5,
+          251.25,
+          510000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "1h",
+        "symbol" : "AAPL"
+      },
+      "broker" : "ibkr",
+      "call" : "bars",
+      "name" : "ibkr.bars.1h",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/secdef\/search?secType=STK&symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/marketdata\/history?bar=1h&conid=265598&outsideRth=true&period=2m"
+        }
+      ],
+      "result" : [
+        [
+          1765432800,
+          246,
+          249,
+          245,
+          248.5,
+          480000
+        ],
+        [
+          1765519200,
+          248,
+          252,
+          247.5,
+          251.25,
+          510000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "interval" : "4h",
+        "symbol" : "AAPL"
+      },
+      "broker" : "ibkr",
+      "call" : "bars",
+      "name" : "ibkr.bars.4h",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/secdef\/search?secType=STK&symbol=AAPL"
+        },
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/marketdata\/history?bar=4h&conid=265598&outsideRth=true&period=6m"
+        }
+      ],
+      "result" : [
+        [
+          1765432800,
+          246,
+          249,
+          245,
+          248.5,
+          480000
+        ],
+        [
+          1765519200,
+          248,
+          252,
+          247.5,
+          251.25,
+          510000
+        ]
+      ]
+    },
+    {
+      "args" : {
+        "symbols" : [
+          "AAPL"
+        ]
+      },
+      "broker" : "tradier",
+      "call" : "quotes",
+      "error" : "auth: the broker refused the sign-in (401)",
+      "name" : "tradier.quotes.401",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "Authorization",
+              "Bearer <h:e1466187>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.tradier.com\/v1\/markets\/quotes?symbols=AAPL"
+        }
+      ]
+    },
+    {
+      "args" : {
+        "symbols" : [
+          "AAPL"
+        ]
+      },
+      "broker" : "alpaca",
+      "call" : "quotes",
+      "error" : "http 500: server error",
+      "name" : "alpaca.quotes.500",
+      "now" : 1797194397.5180988,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "APCA-API-KEY-ID",
+              "<h:3339db81>"
+            ],
+            [
+              "APCA-API-SECRET-KEY",
+              "<h:b9835138>"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/snapshots?feed=iex&symbols=AAPL"
+        }
+      ]
+    },
+    {
+      "args" : {
+        "symbols" : [
+          "AAPL"
+        ]
+      },
+      "broker" : "etrade",
+      "call" : "quotes",
+      "error" : "auth: E*TRADE ends each sign-in at midnight Eastern time",
+      "name" : "etrade.quotes.staleDay",
+      "now" : 1797194397.5180988,
+      "requests" : [
+
+      ]
+    }
+  ],
+  "pure" : {
+    "blurbs" : {
+      "alpaca" : {
+        "blurb" : "Free account: IEX real-time quotes (about 2–3 % of volume) and history; full market data is a paid plan.",
+        "caps" : [
+          "quotes",
+          "bars"
+        ],
+        "steps" : [
+          "Sign up at Alpaca (a free paper-trading account is enough for market data).",
+          "In the dashboard, generate API keys and copy the key ID and the secret (shown once).",
+          "Paste both here. Tick Paid plan only with Alpaca's paid market-data plan (full SIP feed); the free plan is IEX."
+        ],
+        "title" : "Alpaca",
+        "url" : "https:\/\/app.alpaca.markets"
+      },
+      "etrade" : {
+        "blurb" : "Real-time quotes and option chains with greeks (accept E*TRADE's real-time market data agreement; otherwise quotes are delayed). No chart history: charts stay on Yahoo. Sign in again each day.",
+        "caps" : [
+          "quotes",
+          "options",
+          "search"
+        ],
+        "steps" : [
+          "Sign in at E*TRADE's developer site and request a consumer key and secret (a sandbox key comes first; ask for a production key to see real data).",
+          "On etrade.com, accept the real-time market data agreement (otherwise quotes are delayed).",
+          "Paste the key and secret here (tick Sandbox for sandbox keys), click Sign in, approve on E*TRADE's page and paste the code it shows.",
+          "Sign in again each day: E*TRADE ends the session at midnight Eastern."
+        ],
+        "title" : "E*TRADE",
+        "url" : "https:\/\/developer.etrade.com\/getting-started"
+      },
+      "ibkr" : {
+        "blurb" : "Quotes and chart history through IBKR's Client Portal Gateway, running on this Mac (IBKR Pro, with your market-data subscriptions).",
+        "caps" : [
+          "quotes",
+          "bars"
+        ],
+        "steps" : [
+          "Have an IBKR Pro account with the market-data subscriptions you want (data follows your IBKR subscriptions).",
+          "Download IBKR's Client Portal Gateway (needs Java), unzip it and start it in Terminal: bin\/run.sh root\/conf.yaml",
+          "Open https:\/\/localhost:5000 in your browser, accept the certificate warning, and sign in with your IBKR login (and two-factor).",
+          "Click Connect here. If the gateway signs out (after IBKR's nightly reset or a sign-in elsewhere), sign in again in the browser."
+        ],
+        "title" : "Interactive Brokers",
+        "url" : "https:\/\/www.interactivebrokers.com\/campus\/ibkr-api-page\/cpapi-v1\/"
+      },
+      "schwab" : {
+        "blurb" : "Real-time quotes, long chart history, options. Schwab asks you to sign in again every 7 days.",
+        "caps" : [
+          "quotes",
+          "bars",
+          "options",
+          "search"
+        ],
+        "steps" : [
+          "Register at Schwab's developer portal with your Schwab login and create an app with the Market Data product; set its callback URL to https:\/\/127.0.0.1.",
+          "Wait until the app's status is Ready For Use (Schwab reviews it, usually within a few days).",
+          "Paste the app key and secret here, click Sign in, approve in Schwab's page, then copy the address the browser ends on (it fails to load; that's expected) and paste it.",
+          "Sign in again every 7 days: Schwab's refresh token lasts a week."
+        ],
+        "title" : "Schwab",
+        "url" : "https:\/\/developer.schwab.com"
+      },
+      "tastytrade" : {
+        "blurb" : "Quotes, chart history, options, futures. Needs a funded account and a personal OAuth client (read scope).",
+        "caps" : [
+          "quotes",
+          "bars",
+          "options",
+          "search"
+        ],
+        "steps" : [
+          "On my.tastytrade.com, open your profile's API page and turn on API access (needs a funded account).",
+          "Create an OAuth application for personal use with the read scope, and copy its client secret.",
+          "Click Create Grant to get a refresh token.",
+          "Paste the client secret and the refresh token here and click Connect. It stays connected until you revoke the grant."
+        ],
+        "title" : "tastytrade",
+        "url" : "https:\/\/developer.tastytrade.com"
+      },
+      "tradier" : {
+        "blurb" : "Real-time quotes, chart history and options with a Tradier brokerage account's API token.",
+        "caps" : [
+          "quotes",
+          "bars",
+          "options",
+          "search"
+        ],
+        "steps" : [
+          "Open a Tradier brokerage account (the free sandbox has delayed data only).",
+          "In Tradier's dashboard, open Settings → API Access and copy the account's access token.",
+          "Paste it here and click Connect. The token doesn't expire until you regenerate it."
+        ],
+        "title" : "Tradier",
+        "url" : "https:\/\/dash.tradier.com\/settings\/api"
+      }
+    },
+    "brokerSymbol" : {
+      "^NDX" : {
+        "alpaca" : null,
+        "etrade" : "NDX",
+        "ibkr" : "^NDX",
+        "schwab" : "$NDX",
+        "tastytrade" : null,
+        "tradier" : "NDX"
+      },
+      "^SPX" : {
+        "alpaca" : null,
+        "etrade" : "SPX",
+        "ibkr" : "^SPX",
+        "schwab" : "$SPX",
+        "tastytrade" : null,
+        "tradier" : "SPX"
+      },
+      "^VIX" : {
+        "alpaca" : null,
+        "etrade" : "VIX",
+        "ibkr" : "^VIX",
+        "schwab" : "$VIX",
+        "tastytrade" : null,
+        "tradier" : "VIX"
+      },
+      "7203.T" : {
+        "alpaca" : "7203.T",
+        "etrade" : "7203.T",
+        "ibkr" : "7203.T",
+        "schwab" : "7203.T",
+        "tastytrade" : "7203\/T",
+        "tradier" : "7203.T"
+      },
+      "AAPL" : {
+        "alpaca" : "AAPL",
+        "etrade" : "AAPL",
+        "ibkr" : "AAPL",
+        "schwab" : "AAPL",
+        "tastytrade" : "AAPL",
+        "tradier" : "AAPL"
+      },
+      "AAPL261218C00200000" : {
+        "alpaca" : "AAPL261218C00200000",
+        "etrade" : "AAPL:2026:12:18:CALL:200",
+        "ibkr" : null,
+        "schwab" : "AAPL  261218C00200000",
+        "tastytrade" : "AAPL  261218C00200000",
+        "tradier" : "AAPL261218C00200000"
+      },
+      "BRK.B" : {
+        "alpaca" : "BRK.B",
+        "etrade" : "BRK.B",
+        "ibkr" : "BRK.B",
+        "schwab" : "BRK.B",
+        "tastytrade" : "BRK\/B",
+        "tradier" : "BRK.B"
+      },
+      "BTC-USD" : {
+        "alpaca" : "BTC\/USD",
+        "etrade" : null,
+        "ibkr" : null,
+        "schwab" : null,
+        "tastytrade" : "BTC\/USD",
+        "tradier" : null
+      },
+      "BTCUSD" : {
+        "alpaca" : "BTCUSD",
+        "etrade" : "BTCUSD",
+        "ibkr" : "BTCUSD",
+        "schwab" : "BTCUSD",
+        "tastytrade" : "BTCUSD",
+        "tradier" : "BTCUSD"
+      },
+      "CL1!" : {
+        "alpaca" : null,
+        "etrade" : null,
+        "ibkr" : null,
+        "schwab" : "\/CL",
+        "tastytrade" : null,
+        "tradier" : null
+      },
+      "ES1!" : {
+        "alpaca" : null,
+        "etrade" : null,
+        "ibkr" : null,
+        "schwab" : "\/ES",
+        "tastytrade" : null,
+        "tradier" : null
+      },
+      "ESZ2026" : {
+        "alpaca" : null,
+        "etrade" : null,
+        "ibkr" : null,
+        "schwab" : "\/ESZ26",
+        "tastytrade" : "\/ESZ6",
+        "tradier" : null
+      },
+      "ETH\/USD" : {
+        "alpaca" : null,
+        "etrade" : null,
+        "ibkr" : null,
+        "schwab" : null,
+        "tastytrade" : null,
+        "tradier" : null
+      },
+      "EURUSD=X" : {
+        "alpaca" : "EURUSD=X",
+        "etrade" : "EURUSD=X",
+        "ibkr" : "EURUSD=X",
+        "schwab" : "EURUSD=X",
+        "tastytrade" : "EURUSD=X",
+        "tradier" : "EURUSD=X"
+      },
+      "GC=F" : {
+        "alpaca" : null,
+        "etrade" : null,
+        "ibkr" : null,
+        "schwab" : "\/GC",
+        "tastytrade" : null,
+        "tradier" : null
+      },
+      "NDX" : {
+        "alpaca" : null,
+        "etrade" : "NDX",
+        "ibkr" : "NDX",
+        "schwab" : "$NDX",
+        "tastytrade" : null,
+        "tradier" : "NDX"
+      },
+      "QQQ" : {
+        "alpaca" : "QQQ",
+        "etrade" : "QQQ",
+        "ibkr" : "QQQ",
+        "schwab" : "QQQ",
+        "tastytrade" : "QQQ",
+        "tradier" : "QQQ"
+      },
+      "SPX" : {
+        "alpaca" : null,
+        "etrade" : "SPX",
+        "ibkr" : "SPX",
+        "schwab" : "$SPX",
+        "tastytrade" : null,
+        "tradier" : "SPX"
+      },
+      "SPY" : {
+        "alpaca" : "SPY",
+        "etrade" : "SPY",
+        "ibkr" : "SPY",
+        "schwab" : "SPY",
+        "tastytrade" : "SPY",
+        "tradier" : "SPY"
+      },
+      "VOD.L" : {
+        "alpaca" : "VOD.L",
+        "etrade" : "VOD.L",
+        "ibkr" : "VOD.L",
+        "schwab" : "VOD.L",
+        "tastytrade" : "VOD\/L",
+        "tradier" : "VOD.L"
+      },
+      "X:BTCUSD" : {
+        "alpaca" : null,
+        "etrade" : null,
+        "ibkr" : null,
+        "schwab" : null,
+        "tastytrade" : null,
+        "tradier" : null
+      }
+    },
+    "dxlink" : [
+      [
+        1765432800,
+        246,
+        249,
+        245,
+        248.5,
+        48000000
+      ],
+      [
+        1765519200,
+        248,
+        252,
+        247.5,
+        251.25,
+        "nan"
+      ]
+    ],
+    "ibkrHistory" : [
+      [
+        "1m",
+        "1min",
+        "1d",
+        1
+      ],
+      [
+        "2m",
+        "1min",
+        "1d",
+        1
+      ],
+      [
+        "3m",
+        "1min",
+        "1d",
+        1
+      ],
+      [
+        "5m",
+        "5min",
+        "5d",
+        5
+      ],
+      [
+        "10m",
+        "5min",
+        "5d",
+        5
+      ],
+      [
+        "15m",
+        "15min",
+        "10d",
+        15
+      ],
+      [
+        "30m",
+        "30min",
+        "20d",
+        30
+      ],
+      [
+        "45m",
+        "15min",
+        "10d",
+        15
+      ],
+      [
+        "1h",
+        "1h",
+        "2m",
+        60
+      ],
+      [
+        "2h",
+        "1h",
+        "2m",
+        60
+      ],
+      [
+        "3h",
+        "1h",
+        "2m",
+        60
+      ],
+      [
+        "4h",
+        "4h",
+        "6m",
+        240
+      ],
+      [
+        "6h",
+        "1h",
+        "2m",
+        60
+      ],
+      [
+        "8h",
+        "4h",
+        "6m",
+        240
+      ],
+      [
+        "12h",
+        "4h",
+        "6m",
+        240
+      ],
+      [
+        "D",
+        "1d",
+        "3y",
+        null
+      ],
+      [
+        "2D",
+        "1d",
+        "3y",
+        null
+      ],
+      [
+        "3D",
+        "1d",
+        "3y",
+        null
+      ],
+      [
+        "W",
+        "1w",
+        "15y",
+        null
+      ],
+      [
+        "2W",
+        "1w",
+        "15y",
+        null
+      ],
+      [
+        "M",
+        "1w",
+        "15y",
+        null
+      ],
+      [
+        "3M",
+        "1w",
+        "15y",
+        null
+      ],
+      [
+        "6M",
+        "1w",
+        "15y",
+        null
+      ],
+      [
+        "12M",
+        "1w",
+        "15y",
+        null
+      ]
+    ],
+    "ibkrNum" : [
+      [
+        "C189.50",
+        189.5
+      ],
+      [
+        "1,234.5",
+        1234.5
+      ],
+      [
+        "H",
+        null
+      ],
+      [
+        "12",
+        12
+      ],
+      [
+        "-3.5",
+        -3.5
+      ],
+      [
+        "abc12",
+        12
+      ]
+    ],
+    "oauth" : [
+      {
+        "extra" : {
+          "oauth_callback" : "oob"
+        },
+        "header" : "OAuth realm=\"\",oauth_callback=\"oob\",oauth_consumer_key=\"fake%20ck\",oauth_nonce=\"nonce0\",oauth_signature=\"e9IYBkGYBtdQ4mYSCUSqlPGlKQk%3D\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1797000000\",oauth_version=\"1.0\"",
+        "nonce" : "nonce0",
+        "timestamp" : 1797000000,
+        "token" : null,
+        "url" : "https:\/\/api.etrade.com\/v1\/market\/quote\/AAPL,BRK.B.json?detailFlag=ALL&overrideSymbolCount=true"
+      },
+      {
+        "extra" : {
+
+        },
+        "header" : "OAuth realm=\"\",oauth_consumer_key=\"fake%20ck\",oauth_nonce=\"nonce0\",oauth_signature=\"E4gHeGCw4RUxyOTa%2FDrqGfkV%2F4Q%3D\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1797000000\",oauth_token=\"tok%2Fen%2B%3D\",oauth_version=\"1.0\"",
+        "nonce" : "nonce0",
+        "timestamp" : 1797000000,
+        "token" : "tok\/en+=",
+        "url" : "https:\/\/api.etrade.com\/v1\/market\/quote\/AAPL,BRK.B.json?detailFlag=ALL&overrideSymbolCount=true"
+      },
+      {
+        "extra" : {
+          "oauth_verifier" : "AB 12"
+        },
+        "header" : "OAuth realm=\"\",oauth_consumer_key=\"fake%20ck\",oauth_nonce=\"nonce0\",oauth_signature=\"uJttxZpZNw1vLcd%2Fq%2Ff%2BCpv3KYI%3D\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1797000000\",oauth_token=\"tok\",oauth_verifier=\"AB%2012\",oauth_version=\"1.0\"",
+        "nonce" : "nonce0",
+        "timestamp" : 1797000000,
+        "token" : "tok",
+        "url" : "https:\/\/api.etrade.com\/v1\/market\/quote\/AAPL,BRK.B.json?detailFlag=ALL&overrideSymbolCount=true"
+      },
+      {
+        "extra" : {
+          "oauth_callback" : "oob"
+        },
+        "header" : "OAuth realm=\"\",oauth_callback=\"oob\",oauth_consumer_key=\"fake%20ck\",oauth_nonce=\"nonce1\",oauth_signature=\"LQAp5xU1zYQJl70tDT7AA7eU4Qg%3D\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1797000001\",oauth_version=\"1.0\"",
+        "nonce" : "nonce1",
+        "timestamp" : 1797000001,
+        "token" : null,
+        "url" : "https:\/\/apisb.etrade.com\/oauth\/request_token"
+      },
+      {
+        "extra" : {
+
+        },
+        "header" : "OAuth realm=\"\",oauth_consumer_key=\"fake%20ck\",oauth_nonce=\"nonce1\",oauth_signature=\"%2FA8dvhNYPGlNBznqaXyTxKQawF8%3D\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1797000001\",oauth_token=\"tok%2Fen%2B%3D\",oauth_version=\"1.0\"",
+        "nonce" : "nonce1",
+        "timestamp" : 1797000001,
+        "token" : "tok\/en+=",
+        "url" : "https:\/\/apisb.etrade.com\/oauth\/request_token"
+      },
+      {
+        "extra" : {
+          "oauth_verifier" : "AB 12"
+        },
+        "header" : "OAuth realm=\"\",oauth_consumer_key=\"fake%20ck\",oauth_nonce=\"nonce1\",oauth_signature=\"C4Y6SXR03i2R0KetjSBb8u3VXsY%3D\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1797000001\",oauth_token=\"tok\",oauth_verifier=\"AB%2012\",oauth_version=\"1.0\"",
+        "nonce" : "nonce1",
+        "timestamp" : 1797000001,
+        "token" : "tok",
+        "url" : "https:\/\/apisb.etrade.com\/oauth\/request_token"
+      },
+      {
+        "extra" : {
+          "oauth_callback" : "oob"
+        },
+        "header" : "OAuth realm=\"\",oauth_callback=\"oob\",oauth_consumer_key=\"fake%20ck\",oauth_nonce=\"nonce2\",oauth_signature=\"WBZCJmuBHzK%2Fr55NfR9zMVjBl1Y%3D\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1797000002\",oauth_version=\"1.0\"",
+        "nonce" : "nonce2",
+        "timestamp" : 1797000002,
+        "token" : null,
+        "url" : "https:\/\/api.etrade.com\/v1\/market\/lookup\/a%20b.json"
+      },
+      {
+        "extra" : {
+
+        },
+        "header" : "OAuth realm=\"\",oauth_consumer_key=\"fake%20ck\",oauth_nonce=\"nonce2\",oauth_signature=\"PEd8xM8LxxPv0bM0T5CIjY4qdi8%3D\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1797000002\",oauth_token=\"tok%2Fen%2B%3D\",oauth_version=\"1.0\"",
+        "nonce" : "nonce2",
+        "timestamp" : 1797000002,
+        "token" : "tok\/en+=",
+        "url" : "https:\/\/api.etrade.com\/v1\/market\/lookup\/a%20b.json"
+      },
+      {
+        "extra" : {
+          "oauth_verifier" : "AB 12"
+        },
+        "header" : "OAuth realm=\"\",oauth_consumer_key=\"fake%20ck\",oauth_nonce=\"nonce2\",oauth_signature=\"miJSP1OkCqhrsh21VvoDTCSrn0o%3D\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1797000002\",oauth_token=\"tok\",oauth_verifier=\"AB%2012\",oauth_version=\"1.0\"",
+        "nonce" : "nonce2",
+        "timestamp" : 1797000002,
+        "token" : "tok",
+        "url" : "https:\/\/api.etrade.com\/v1\/market\/lookup\/a%20b.json"
+      },
+      {
+        "extra" : {
+          "oauth_callback" : "oob"
+        },
+        "header" : "OAuth realm=\"\",oauth_callback=\"oob\",oauth_consumer_key=\"fake%20ck\",oauth_nonce=\"nonce3\",oauth_signature=\"9xOwubQXR0fhVQRT6foDiGfWV98%3D\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1797000003\",oauth_version=\"1.0\"",
+        "nonce" : "nonce3",
+        "timestamp" : 1797000003,
+        "token" : null,
+        "url" : "https:\/\/api.etrade.com\/oauth\/access_token"
+      },
+      {
+        "extra" : {
+
+        },
+        "header" : "OAuth realm=\"\",oauth_consumer_key=\"fake%20ck\",oauth_nonce=\"nonce3\",oauth_signature=\"NmKSEacCeVsyse6P%2BENYIQlxduw%3D\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1797000003\",oauth_token=\"tok%2Fen%2B%3D\",oauth_version=\"1.0\"",
+        "nonce" : "nonce3",
+        "timestamp" : 1797000003,
+        "token" : "tok\/en+=",
+        "url" : "https:\/\/api.etrade.com\/oauth\/access_token"
+      },
+      {
+        "extra" : {
+          "oauth_verifier" : "AB 12"
+        },
+        "header" : "OAuth realm=\"\",oauth_consumer_key=\"fake%20ck\",oauth_nonce=\"nonce3\",oauth_signature=\"hbuwdx8QMp97iOZ9I8l1NBsODr8%3D\",oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=\"1797000003\",oauth_token=\"tok\",oauth_verifier=\"AB%2012\",oauth_version=\"1.0\"",
+        "nonce" : "nonce3",
+        "timestamp" : 1797000003,
+        "token" : "tok",
+        "url" : "https:\/\/api.etrade.com\/oauth\/access_token"
+      }
+    ],
+    "schwabCode" : [
+      [
+        "https:\/\/127.0.0.1\/?code=C0.abc%40&session=xyz",
+        "C0.abc@"
+      ],
+      [
+        "  C0.abc  ",
+        "C0.abc"
+      ],
+      [
+        "has space",
+        null
+      ],
+      [
+        "",
+        null
+      ],
+      [
+        "https:\/\/127.0.0.1\/?x=1",
+        "https:\/\/127.0.0.1\/?x=1"
+      ],
+      [
+        "a%2Fb",
+        "a\/b"
+      ]
+    ],
+    "statusLabels" : [
+      "Not connected",
+      "Connected",
+      "Sign in again: why",
+      "Error: boom"
+    ],
+    "tastyType" : [
+      [
+        "AAPL",
+        "equity"
+      ],
+      [
+        "\/ESZ6",
+        "future"
+      ],
+      [
+        "AAPL  261218C00200000",
+        "equity-option"
+      ],
+      [
+        "BTC\/USD",
+        "cryptocurrency"
+      ],
+      [
+        "BRK\/B",
+        "equity"
+      ]
+    ]
+  },
+  "recordedAt" : 1797194397.5180988
+}
