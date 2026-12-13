@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.CandlestickChart
 import androidx.compose.material.icons.filled.Functions
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -157,6 +158,8 @@ class ChartModel(dark: Boolean, private val filesDir: File) {
     /** The indicators on the chart as the core describes them (Session::command "studies"). */
     var studyInfo by mutableStateOf(org.json.JSONArray())
     var averages by mutableStateOf(org.json.JSONArray())
+    /** Drawing tool, magnet and selection (Session::command "drawState"). */
+    var drawState by mutableStateOf(JSONObject())
     var maKinds = listOf<String>()
 
     /** A core command (Session::command); null while a load holds the chart. */
@@ -174,6 +177,7 @@ class ChartModel(dark: Boolean, private val filesDir: File) {
         cmd("studies")?.let { studyInfo = org.json.JSONArray(it) }
         cmd("averages")?.let { averages = org.json.JSONArray(it) }
         studies = (0 until studyInfo.length()).map { studyInfo.getJSONObject(it).getString("short").uppercase() }.toSet()
+        cmd("drawState")?.let { drawState = JSONObject(it) }
         refresh()
     }
 
@@ -223,6 +227,8 @@ fun App(model: ChartModel, extra: (String) -> String?) {
             Core.lib.cz_chart_hover(model.handle, it[0], it[1])
         }
         model.load(extra("symbol") ?: "SPY", extra("interval") ?: "W", demo)
+        // Debug hook: draw_demo places one of each favorite drawing tool (CI screenshots).
+        if (extra("draw_demo") != null) { kotlinx.coroutines.delay(600); model.cmd("demoDrawings"); model.afterSettingsChange() }
         if (model.error != null && extra("demo_fallback") != null) model.load(null, null, true)
     }
     LaunchedEffect(Unit) {
@@ -239,18 +245,19 @@ fun App(model: ChartModel, extra: (String) -> String?) {
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             if (tab == 0) WatchlistScreen(model, extra("popup")) { sym -> tab = 1; scope.launch { model.load(sym, null, demo) } }
-            else ChartScreen(model, demo, extra("popup"))
+            else ChartScreen(model, demo, extra("popup"), extra("draw_demo") != null)
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null) {
+fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDemo: Boolean = false) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var typeMenu by remember { mutableStateOf(false) }
     var studySheet by remember { mutableStateOf(false) }
+    var drawing by remember { mutableStateOf(drawDemo) }
     var settingsPage by remember { mutableIntStateOf(when (popup) { "studies" -> 0; "averages" -> 1; else -> -1 }) }
     var log by remember { mutableStateOf(false) }
     var pct by remember { mutableStateOf(false) }
@@ -279,6 +286,9 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null) {
                 }
                 IconButton(onClick = { studySheet = true }) { Icon(Icons.Filled.Functions, "Indicators") }
                 IconButton(onClick = { settingsPage = 1 }) { Icon(Icons.Filled.Tune, "Moving averages and indicator settings") }
+                IconToggleButton(checked = drawing, onCheckedChange = { drawing = it; if (!it) { model.cmd("setTool", "tool" to null); model.afterSettingsChange() } }) {
+                    Icon(Icons.Filled.Draw, "Drawing tools")
+                }
             },
         )
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -294,18 +304,15 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null) {
             Surface(shape = MaterialTheme.shapes.large, tonalElevation = 1.dp, modifier = Modifier.fillMaxSize()) {
                 Canvas(
                     Modifier.fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                model.edit {
-                                    Core.lib.cz_chart_pan(it, (pan.x / density).toDouble())
-                                    if (zoom != 1f) Core.lib.cz_chart_zoom(it, (1.0 / zoom))
-                                }
-                            }
-                        }
+                        .pointerInput(Unit) { chartGestures(model) }
                         .pointerInput(Unit) {
                             detectTapGestures(
-                                onDoubleTap = { model.edit { Core.lib.cz_chart_reset_view(it) } },
-                                onTap = { model.edit { Core.lib.cz_chart_hover(it, -1.0, -1.0) } },
+                                onDoubleTap = { if (model.drawState.isNull("tool") || !model.drawState.has("tool")) model.edit { Core.lib.cz_chart_reset_view(it) } },
+                                onTap = { p ->
+                                    val r = model.cmd("tap", "x" to (p.x / density).toDouble(), "y" to (p.y / density).toDouble(), "touch" to true)?.let { JSONObject(it) }
+                                    if (r?.optBoolean("consumed") != true) model.edit { Core.lib.cz_chart_hover(it, -1.0, -1.0) }
+                                    model.afterSettingsChange()
+                                },
                                 onLongPress = { p -> model.edit { Core.lib.cz_chart_hover(it, (p.x / density).toDouble(), (p.y / density).toDouble()) } },
                             )
                         }
@@ -327,6 +334,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null) {
                     if (json != null) ChartPainter.paint(drawContext.canvas.nativeCanvas, json, density)
                 }
             }
+            if (drawing) DrawingTools(model, Modifier.align(Alignment.CenterStart).padding(start = 6.dp))
             if (model.loading) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
             model.error?.let { e ->
                 Snackbar(Modifier.align(Alignment.BottomCenter).padding(12.dp)) { Text(e) }

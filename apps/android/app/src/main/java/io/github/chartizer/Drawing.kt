@@ -1,0 +1,109 @@
+package io.github.chartizer
+
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.unit.dp
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** A tool glyph from the core's shared path data (16 × 16), tinted like any icon. */
+fun glyph(path: String): ImageVector =
+    ImageVector.Builder(defaultWidth = 20.dp, defaultHeight = 20.dp, viewportWidth = 16f, viewportHeight = 16f)
+        .addPath(PathParser().parsePathString(path).toNodes(), fill = SolidColor(Color.Black))
+        .build()
+
+/**
+ * One gesture on the chart: a drag that starts on the selected drawing moves it (a handle or the whole drawing);
+ * otherwise one or two fingers pan and pinch-zoom the chart.
+ */
+suspend fun PointerInputScope.chartGestures(model: ChartModel) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val x = (down.position.x / density).toDouble()
+        val y = (down.position.y / density).toDouble()
+        val onDrawing = model.cmd("dragBegin", "x" to x, "y" to y, "touch" to true)?.let { JSONObject(it).optBoolean("dragging") } == true
+        if (onDrawing) {
+            var moved = false
+            drag(down.id) { c ->
+                moved = true
+                model.cmd("dragTo", "x" to (c.position.x / density).toDouble(), "y" to (c.position.y / density).toDouble())
+                model.refresh()
+                c.consume()
+            }
+            model.cmd("dragEnd")
+            if (moved) model.afterSettingsChange()
+            return@awaitEachGesture
+        }
+        do {
+            val event = awaitPointerEvent()
+            if (event.changes.any { it.positionChanged() }) {
+                val pan = event.calculatePan()
+                val zoom = event.calculateZoom()
+                model.edit {
+                    Core.lib.cz_chart_pan(it, (pan.x / density).toDouble())
+                    if (zoom != 1f) Core.lib.cz_chart_zoom(it, (1.0 / zoom))
+                }
+                event.changes.forEach { if (it.positionChanged()) it.consume() }
+            }
+        } while (event.changes.any { it.pressed })
+    }
+}
+
+/** The drawing tools over the chart's left edge: favorites, more tools, magnet, and color and delete for a selection. */
+@Composable
+fun DrawingTools(model: ChartModel, modifier: Modifier = Modifier) {
+    val tools = remember { model.cmd("tools")?.let { JSONArray(it) } ?: JSONArray() }
+    val magnetIcon = remember { model.cmd("icons")?.let { JSONObject(it).optString("magnet") } ?: "" }
+    val ds = model.drawState
+    var more by remember { mutableStateOf(false) }
+    fun setTool(name: String?) { model.cmd("setTool", "tool" to name); model.afterSettingsChange() }
+    Surface(modifier, shape = MaterialTheme.shapes.large, tonalElevation = 3.dp, shadowElevation = 2.dp) {
+        Column(Modifier.padding(2.dp)) {
+            for (i in 0 until tools.length()) {
+                val t = tools.getJSONObject(i)
+                if (!t.optBoolean("favorite")) continue
+                val name = t.getString("name")
+                IconToggleButton(checked = ds.optString("tool") == name, onCheckedChange = { setTool(if (it) name else null) }) {
+                    Icon(glyph(t.getString("icon")), name)
+                }
+            }
+            Box {
+                IconButton(onClick = { more = true }) { Icon(Icons.Filled.MoreVert, "More drawing tools") }
+                DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                    for (i in 0 until tools.length()) {
+                        val t = tools.getJSONObject(i)
+                        if (t.optBoolean("favorite")) continue
+                        DropdownMenuItem(text = { Text(t.getString("name")) }, leadingIcon = { Icon(glyph(t.getString("icon")), null) },
+                            onClick = { more = false; setTool(t.getString("name")) })
+                    }
+                }
+            }
+            HorizontalDivider(Modifier.width(40.dp).padding(vertical = 2.dp))
+            IconToggleButton(checked = ds.optBoolean("magnet"), onCheckedChange = { model.cmd("magnet", "on" to it); model.afterSettingsChange() }) {
+                Icon(glyph(magnetIcon), "Magnet")
+            }
+            if (!ds.isNull("selected") && ds.has("selected")) {
+                Box(Modifier.size(48.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                    ColorChoicePublic(ds.optString("color")) { model.cmd("setDrawingColor", "color" to it); model.afterSettingsChange() }
+                }
+                IconButton(onClick = { model.cmd("deleteSelected"); model.afterSettingsChange() }) { Icon(Icons.Filled.Delete, "Delete drawing") }
+            }
+        }
+    }
+}

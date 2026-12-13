@@ -19,3 +19,7 @@ SET='{"studies":[{"id":"A","kind":"Bollinger Bands","params":[20,2],"colorHex":"
 adb shell "cmd uimode night no"
 for p in lists row:3 add; do shot "watchlist-${p/:/-}" --es tab watchlist --es popup $p --es watchlist_ops "$(q "$OPS")"; done
 for p in studies averages; do shot "settings-$p" --es popup $p --es settings "$(q "$SET")"; done
+shot drawings --es draw_demo 1
+adb shell "cmd uimode night yes"
+shot drawings-dark --es draw_demo 1
+adb shell "cmd uimode night no"

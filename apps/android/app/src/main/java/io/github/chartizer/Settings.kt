@@ -50,6 +50,9 @@ private fun ColorChoice(hex: String?, onPick: (String) -> Unit) {
     }
 }
 
+@Composable
+fun ColorChoicePublic(hex: String?, onPick: (String) -> Unit) = ColorChoice(hex, onPick)
+
 /** A number field that reports valid values as they're typed. */
 @Composable
 private fun NumberField(label: String, value: Double, integer: Boolean, modifier: Modifier = Modifier, allowNegative: Boolean = false, onValue: (Double) -> Unit) {
