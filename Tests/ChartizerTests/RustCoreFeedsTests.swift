@@ -1,0 +1,64 @@
+import XCTest
+@testable import Chartizer
+
+/// FeedDelay and IndexCFD (chartizer_core::feeds): the delay badge of ~470 symbols under six index picks, the index
+/// names' kind and market, and each family's freshness line, against the Swift answers recorded before the Swift copy
+/// went (fixtures/rust-core/testFeeds.json; the picks and the broker passed in, as the core takes them).
+extension RustCoreTests {
+    static func feedsFixture() throws -> [String: Any] {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("fixtures/rust-core/testFeeds.json")
+        return try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
+    }
+
+    func testFeedDelaysAndIndexPicks() throws {
+        let fx = try Self.feedsFixture()
+        let clock: [String: Any] = ["t": fx["t"]!, "tz": fx["tz"]!]
+        var diffs: [String] = []
+        for row in fx["delays"] as! [[String: Any]] {
+            let raw = row["raw"] as! String
+            var a = clock
+            a["raw"] = raw
+            a["choice"] = row["choice"]!
+            a["live"] = row["live"]!
+            let kind = RustCore.call("indexKind", a)?["r"] as? String
+            if kind != row["kind"] as? String { diffs.append("kind \(raw) \(row): \(kind ?? "nil")") }
+            let fam = IndexCFD.family(raw)
+            let eff = kind.flatMap(IndexCFD.Kind.init(rawValue:)).flatMap { fam?.symbol($0) }
+            if eff != row["effective"] as? String { diffs.append("effective \(raw) \(row): \(eff ?? "nil")") }
+            a["effective"] = eff ?? NSNull()
+            let d = RustCore.call("feedDelay", a)!
+            let got: Any
+            switch d["kind"] as? String {
+            case "delayed": got = ["delayed", d["minutes"]!, d["source"]!, d["tooltip"]!]
+            case "eod": got = ["eod", d["source"]!, d["tooltip"]!]
+            default: got = NSNull()
+            }
+            if !(got as AnyObject).isEqual(row["delay"]!) { diffs.append("delay \(raw) \(row): \(got)") }
+        }
+        for row in fx["freshness"] as! [[String: Any]] {
+            var a = clock
+            a["family"] = row["family"]!
+            a["kind"] = row["kind"]!
+            a["via"] = row["via"]!
+            let out = RustCore.call("indexFreshness", a)?["r"] as? String
+            if out != row["out"] as? String { diffs.append("freshness \(row): \(out ?? "nil")") }
+            let auto = RustCore.call("indexAutomatic", ["family": row["family"]!, "live": !(row["via"] is NSNull)])?["r"] as? String
+            if auto != row["auto"] as? String { diffs.append("automatic \(row): \(auto ?? "nil")") }
+        }
+        XCTAssertEqual(diffs.count, 0, diffs.prefix(10).joined(separator: "\n"))
+    }
+
+    /// The wrappers: no pick saved and no broker in the test run, so automatic.
+    func testIndexWrappers() {
+        XCTAssertEqual(IndexCFD.families.map(\.name), ["Nasdaq 100", "S&P 500", "Dow Jones 30", "Russell 2000"])
+        XCTAssertEqual(IndexCFD.hip3Perps.map(\.1), ["XYZ100", "SP500"])
+        XCTAssertEqual(IndexCFD.family("oanda:nas100usd")?.name, "Nasdaq 100")
+        XCTAssertNil(IndexCFD.family("NAS100.P"))
+        XCTAssertEqual(IndexCFD.sourceTitle(IndexCFD.families[0], .perp), "Hyperliquid perp (trade.xyz XYZ100)")
+        XCTAssertEqual(IndexCFD.sourceTitle(IndexCFD.families[2], .futures), "CME YM futures")
+        XCTAssertEqual(FeedDelay.of("FRED:SOFR"), .endOfDay(source: "FRED"))
+        XCTAssertEqual(FeedDelay.of("SAP.DE"), .delayed(minutes: 15, source: "Yahoo/Xetra"))
+        XCTAssertNil(FeedDelay.of("AAPL"))
+        XCTAssertEqual(FeedDelay.of("ES1!")?.tooltip, "Delayed 10 min (Yahoo/CME)")
+    }
+}

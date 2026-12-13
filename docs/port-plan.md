@@ -214,6 +214,15 @@ hash order, a different order each launch. The other platforms now write the Mac
 
 ### 5. Feeds onto chartizer-data
 - [ ] Port what's missing first: FRED, CNBC and DVOL fetches, crypto market cap (CMC / Gecko), WTIRoll, Hyperliquid (markets, bars, contexts, perp stats), IndexCFD choice / freshness, FeedDelay, DataValidation
+  Done so far: FRED, CNBC and DVOL (fred.rs, cnbc.rs, dvol.rs), WTIRoll (wti.rs), FeedDelay and IndexCFD's pick,
+  automatic choice, titles and freshness (chartizer_core::feeds; chartizer-data index.rs routes index names on the
+  other platforms). Swift keeps thin wrappers (RustData.swift, core/chartizer-ffi/src/swift_data.rs, swift_feeds.rs);
+  IndexCFD keeps reading the saved pick and asking BrokerHub whether a connected broker carries the future (brokers
+  are step 6). Checked against the recorded Swift answers (core/chartizer-data/tests/{fred,cnbc,dvol,wti}.rs,
+  RustCoreFeedsTests). Transport: chartizer-data plans, pages, caches and parses; on Apple the bytes go through
+  URLSession (`cz_set_http` / `cz_http_reply`), because FRED drops connections whose TLS handshake isn't a browser's or
+  Apple's (ureq / rustls and curl time out) and URLSession follows the system's proxy, VPN and cellular rules; the
+  other platforms use ureq. Caches go to the folder the shell sets (`net::set_cache_dir`: Platform.cacheDir).
 - [ ] Route Yahoo fetch / quotes / events / splits, SEC earnings, Coinbase + Kraken / Binance / OKX, streams (socket may stay native on iOS, parsing moves), quote polling and the bad-tick guard, financials, options, curve, portfolio series, formulas
 - [ ] Remove the legacy TradierProvider
 

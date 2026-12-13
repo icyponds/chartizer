@@ -19,6 +19,7 @@ pub mod crypto;
 pub mod dvol;
 pub mod extras;
 pub mod fred;
+pub mod index;
 pub mod net;
 pub mod portfolio;
 pub mod stream;
@@ -191,6 +192,10 @@ pub fn bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>
 }
 
 fn leaf_bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
+    // An index name (NAS100, US500) shows the market picked for it: a perpetual, the future or the cash index.
+    if let Some(e) = index::effective(symbol) {
+        return leaf_bars(e, interval, extended);
+    }
     if symbols::crypto_product(symbol).is_some() {
         return crypto::bars(symbol, interval);
     }
@@ -245,6 +250,9 @@ fn quote_with(symbol: &str, brokers: bool) -> Result<Quote, DataError> {
             (Some(price), Some(previous_close)) => Ok(Quote { price, previous_close }),
             _ => Err(DataError::BadResponse(format!("No quote for {symbol}"))),
         };
+    }
+    if let Some(e) = index::effective(symbol) {
+        return quote_with(e, brokers);
     }
     if symbols::crypto_product(symbol).is_some() {
         return crypto::quote(symbol);
