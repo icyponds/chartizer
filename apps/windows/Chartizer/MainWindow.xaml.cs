@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
@@ -70,15 +71,22 @@ public sealed partial class MainWindow : Window
             foreach (var s in cat.RootElement.GetProperty("studies").EnumerateArray()) studies.Add((s[0].GetString()!, s[1].GetString()!));
         }
         foreach (var i in intervals) IntervalBox.Items.Add(i);
+        LoadChartSettings();
         var initialStudies = Env("CHARTIZER_STUDIES", "");
-        Native.cz_chart_set_studies(chart, initialStudies);
-        var on = initialStudies.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(s => s.ToUpperInvariant()).ToHashSet();
+        if (initialStudies.Length > 0) Native.cz_chart_set_studies(chart, initialStudies);
+        if (Env("CHARTIZER_SETTINGS", "") is { Length: > 0 } set)
+            Native.Command(chart, new JsonObject { ["cmd"] = "applySettings", ["settings"] = JsonNode.Parse(set) }.ToJsonString());
+        var settingsItem = new MenuFlyoutItem { Text = "Settings…", Icon = new FontIcon { Glyph = "\uE713" } };
+        settingsItem.Click += (_, _) => OpenChartSettings(0);
+        StudiesMenu.Items.Add(settingsItem);
+        StudiesMenu.Items.Add(new MenuFlyoutSeparator());
         foreach (var (shortName, name) in studies)
         {
-            var item = new ToggleMenuFlyoutItem { Text = name, IsChecked = on.Contains(shortName.ToUpperInvariant()) };
-            item.Click += (_, _) => { lock (chartLock) Native.cz_chart_toggle_study(chart, shortName, item.IsChecked ? 1 : 0); Canvas.Invalidate(); };
+            var item = new ToggleMenuFlyoutItem { Text = name, Tag = shortName };
+            item.Click += (_, _) => { lock (chartLock) Native.cz_chart_toggle_study(chart, shortName, item.IsChecked ? 1 : 0); SaveChartSettings(); Canvas.Invalidate(); };
             StudiesMenu.Items.Add(item);
         }
+        SyncStudiesMenu();
         TypeBox.SelectedIndex = 1;
 
         Watchlist.ItemsSource = rows;

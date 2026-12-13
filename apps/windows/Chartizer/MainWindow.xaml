@@ -37,6 +37,9 @@
                         <MenuFlyout x:Name="StudiesMenu" Placement="Bottom" />
                     </DropDownButton.Flyout>
                 </DropDownButton>
+                <Button Click="ChartSettings_Click" ToolTipService.ToolTip="Indicator and moving average settings">
+                    <FontIcon Glyph="&#xE713;" FontSize="14" />
+                </Button>
                 <ToggleButton x:Name="LogButton" Content="log" Click="Scale_Click" ToolTipService.ToolTip="Log scale" />
                 <ToggleButton x:Name="PercentButton" Content="%" Click="Scale_Click" ToolTipService.ToolTip="Percent scale" />
             </StackPanel>
@@ -53,9 +56,9 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Button x:Name="ListButton" Content="Watchlist" Click="ListButton_Click" Style="{StaticResource SubtleButtonStyle}"
+                <Button x:Name="ListButton" Content="Watchlist" Click="ListButton_Click" Background="Transparent" BorderThickness="0"
                         FontWeight="SemiBold" HorizontalAlignment="Left" ToolTipService.ToolTip="Watchlists" />
-                <Button x:Name="AddButton" Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Add symbol">
+                <Button x:Name="AddButton" Grid.Column="1" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="Add symbol">
                     <FontIcon Glyph="&#xE710;" FontSize="14" />
                     <Button.Flyout>
                         <Flyout x:Name="AddFlyout" Opening="AddFlyout_Opening" Placement="BottomEdgeAlignedRight">

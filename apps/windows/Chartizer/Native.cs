@@ -24,6 +24,7 @@ internal static partial class Native
     [LibraryImport(Lib)] internal static partial void cz_chart_reset_view(IntPtr h);
     [LibraryImport(Lib)] internal static partial void cz_chart_hover(IntPtr h, double x, double y);
     [LibraryImport(Lib)] private static partial IntPtr cz_chart_legend(IntPtr h);
+    [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)] private static partial IntPtr cz_chart_command(IntPtr h, string json);
     [LibraryImport(Lib)] private static partial IntPtr cz_chart_symbol(IntPtr h);
     [LibraryImport(Lib)] private static partial IntPtr cz_chart_interval(IntPtr h);
     [LibraryImport(Lib)] private static partial IntPtr cz_chart_render(IntPtr h, double width, double height);
@@ -45,6 +46,8 @@ internal static partial class Native
 
     internal static string? Load(IntPtr h, string symbol, string interval, bool demo) => Take(cz_chart_load(h, symbol, interval, demo ? 1 : 0));
     internal static string Legend(IntPtr h) => Take(cz_chart_legend(h)) ?? "";
+    /// <summary>A JSON command for the chart (Session::command in the core); returns its JSON answer.</summary>
+    internal static string Command(IntPtr h, string json) => Take(cz_chart_command(h, json)) ?? "null";
     internal static string Symbol(IntPtr h) => Take(cz_chart_symbol(h)) ?? "";
     internal static string Interval(IntPtr h) => Take(cz_chart_interval(h)) ?? "";
     internal static string Render(IntPtr h, double w, double hgt) => Take(cz_chart_render(h, w, hgt)) ?? "[]";

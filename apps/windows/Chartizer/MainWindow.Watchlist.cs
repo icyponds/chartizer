@@ -193,6 +193,8 @@ public sealed partial class MainWindow
         switch (Environment.GetEnvironmentVariable("CHARTIZER_POPUP"))
         {
             case "lists": ListMenu().ShowAt(ListButton); break;
+            case "studies": OpenChartSettings(0); break;
+            case "averages": OpenChartSettings(1); break;
             case "add": FlyoutBase.ShowAttachedFlyout(AddButton); AddButton.Flyout?.ShowAt(AddButton); break;
             case string r when r.StartsWith("row:") && int.TryParse(r[4..], out var i) && i < rows.Count:
                 if (Watchlist.ContainerFromIndex(i) is FrameworkElement c) RowMenu(rows[i]).ShowAt(c, new Windows.Foundation.Point(120, 20));
