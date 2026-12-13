@@ -164,7 +164,7 @@ fn book_and_quotes() {
     let last = |s: &str| *leaf.series[s].last().unwrap();
     let q: HashMap<String, Quote> = [("AAA", 1.0), ("BBB", 1.0)]
         .iter()
-        .map(|(s, _)| (s.to_string(), Quote { price: last(s).close, previous_close: last(s).open }))
+        .map(|(s, _)| (s.to_string(), Quote { price: last(s).close, previous_close: last(s).open, ..Default::default() }))
         .collect();
     let v = portfolio::quote("PF:QUOTED", &q, &leaf).unwrap();
     assert!((v.price - r.bars.last().unwrap().close).abs() < 1e-6);

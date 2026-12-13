@@ -4,7 +4,7 @@
 //! Untested with a live account: written against tastytrade's API reference and recorded responses (dummy values).
 
 use super::http::{json, Req};
-use super::oauth::{encode, form_body};
+use super::oauth::{encode, form_body, query_string};
 use super::{base_minutes, list, num, pick_expiry, str_of, BrokerError, Ctx};
 use crate::Quote;
 use chartizer_core::instrument::occ_parse;
@@ -39,8 +39,7 @@ pub fn access_token(ctx: &Ctx) -> Result<String, BrokerError> {
 }
 
 fn get(ctx: &Ctx, path: &str, q: &[(String, String)]) -> Result<Value, BrokerError> {
-    let qs = q.iter().map(|(k, v)| format!("{}={}", encode(k), encode(v))).collect::<Vec<_>>().join("&");
-    let url = format!("{BASE}{path}{}", if qs.is_empty() { String::new() } else { format!("?{qs}") });
+    let url = format!("{BASE}{path}{}", query_string(q));
     let r = Req::get(url).header("Authorization", format!("Bearer {}", access_token(ctx)?)).header("Accept", "application/json");
     json(ctx.http.as_ref(), &r).inspect_err(|e| {
         if matches!(e, BrokerError::Auth(_)) {
@@ -74,7 +73,13 @@ fn items(ctx: &Ctx, syms: &[String]) -> Result<Vec<Value>, BrokerError> {
 }
 
 pub fn quotes(ctx: &Ctx, syms: &[String]) -> Result<HashMap<String, Quote>, BrokerError> {
-    Ok(parse_quotes(&j!({"data": {"items": items(ctx, syms)?}})))
+    let mut out = HashMap::new();
+    for chunk in syms.chunks(100) {
+        for (k, q) in parse_quotes(&j!({"data": {"items": items(ctx, chunk)?}})) {
+            out.entry(k).or_insert(q);
+        }
+    }
+    Ok(out)
 }
 
 /// data.items[] {symbol, last, mark, prev-close…}.
@@ -86,7 +91,7 @@ pub fn parse_quotes(v: &Value) -> HashMap<String, Quote> {
             continue;
         }
         let prev = num(&d["prev-close"]).or_else(|| num(&d["prev_close"])).unwrap_or(last);
-        out.entry(s.to_uppercase()).or_insert(Quote { price: last, previous_close: prev });
+        out.insert(s.to_uppercase(), Quote { price: last, previous_close: prev, ..Default::default() });
     }
     out
 }
@@ -118,10 +123,19 @@ pub fn option_chain(ctx: &Ctx, underlying: &str, chart_symbol: &str, expiry: Opt
     let expiries: Vec<f64> = by_day.iter().map(|(d, _)| *d).collect();
     let target = pick_expiry(&expiries, expiry, ctx.now).ok_or_else(|| BrokerError::Bad(format!("tastytrade lists no options for {underlying}")))?;
     let legs: Vec<Leg> = by_day.into_iter().find(|(d, _)| *d == target).map(|(_, l)| l).unwrap_or_default();
-    let mut syms: Vec<String> = legs.iter().map(|l| l.0.clone()).collect();
+    let leg_syms: Vec<String> = legs.iter().map(|l| l.0.clone()).collect();
+    let mut syms = leg_syms.clone();
     syms.push(underlying.to_string());
-    let rows: HashMap<String, Value> = items(ctx, &syms)?.into_iter().filter_map(|d| Some((str_of(&d["symbol"])?.to_uppercase(), d.clone()))).collect();
-    Ok(build_chain(&legs, &rows, underlying, chart_symbol, expiries, target, rate, ctx.now))
+    let q = quotes(ctx, &syms)?;
+    let mut rows: HashMap<String, Value> = HashMap::new();
+    for chunk in leg_syms.chunks(100) {
+        for d in items(ctx, chunk)? {
+            if let Some(s) = str_of(&d["symbol"]) {
+                rows.insert(s.to_uppercase(), d.clone());
+            }
+        }
+    }
+    Ok(build_chain(&legs, &rows, &q, underlying, chart_symbol, expiries, target, rate, ctx.now))
 }
 
 /// data.items[].expirations[] {expiration-date, strikes[] {strike-price, call, put}} → (16:00 New York of each
@@ -150,6 +164,7 @@ pub fn parse_nested(v: &Value) -> Vec<(f64, Vec<Leg>)> {
 pub fn build_chain(
     legs: &[Leg],
     rows: &HashMap<String, Value>,
+    quotes: &HashMap<String, Quote>,
     underlying: &str,
     chart_symbol: &str,
     expiries: Vec<f64>,
@@ -167,7 +182,7 @@ pub fn build_chain(
             expiry,
             num(&d["bid"]),
             num(&d["ask"]),
-            num(&d["last"]).or_else(|| num(&d["mark"])).filter(|x| *x > 0.0),
+            quotes.get(&sym.to_uppercase()).map(|q| q.price),
             None,
             num(&d["volume"]),
             num(&d["open-interest"]),
@@ -179,12 +194,12 @@ pub fn build_chain(
             puts.push(c)
         }
     }
-    let u = rows.get(&underlying.to_uppercase()).and_then(|d| num(&d["last"]).or_else(|| num(&d["mark"]))).unwrap_or(0.0);
+    let u = quotes.get(&underlying.to_uppercase()).map(|q| q.price).unwrap_or(0.0);
     super::chain(chart_symbol, u, expiries, expiry, calls, puts, "tastytrade", rate, now)
 }
 
 pub fn search(ctx: &Ctx, q: &str) -> Result<Vec<SearchHit>, BrokerError> {
-    Ok(parse_search(&get(ctx, &format!("/symbols/search/{}", encode(q.trim())), &[])?))
+    Ok(parse_search(&get(ctx, &format!("/symbols/search/{}", encode(q)), &[])?))
 }
 
 pub fn parse_search(v: &Value) -> Vec<SearchHit> {
@@ -192,7 +207,7 @@ pub fn parse_search(v: &Value) -> Vec<SearchHit> {
         .into_iter()
         .filter_map(|d| {
             Some(SearchHit {
-                symbol: str_of(&d["symbol"])?.to_string(),
+                symbol: str_of(&d["symbol"])?.replace('/', "."),
                 name: d["description"].as_str().unwrap_or("").to_string(),
                 exchange: "tastytrade".into(),
                 kind: String::new(),
@@ -306,7 +321,7 @@ pub mod dxlink {
         for row in flat.chunks_exact(8) {
             let (Some(t), Some(o), Some(h), Some(l), Some(c)) = (num(&row[2]), num(&row[3]), num(&row[4]), num(&row[5]), num(&row[6])) else { continue };
             if o.is_finite() && c.is_finite() && o > 0.0 {
-                out.push(Bar { time: t / 1000.0, open: o, high: h, low: l, close: c, volume: num(&row[7]).filter(|v| v.is_finite()).unwrap_or(0.0) });
+                out.push(Bar { time: t / 1000.0, open: o, high: h, low: l, close: c, volume: num(&row[7]).unwrap_or(0.0) });
             }
         }
         out

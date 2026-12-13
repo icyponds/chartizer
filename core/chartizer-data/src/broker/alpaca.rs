@@ -4,7 +4,7 @@
 //! Untested with a live account: written against Alpaca's API reference and recorded responses (dummy values).
 
 use super::http::{json, Req};
-use super::oauth::encode;
+use super::oauth::{encode, sorted_query};
 use super::{base_minutes, list, num, str_of, BrokerError, Ctx};
 use crate::Quote;
 use chartizer_core::{Bar, Interval};
@@ -18,13 +18,9 @@ fn feed(ctx: &Ctx) -> &'static str {
 }
 
 fn get(ctx: &Ctx, path: &str, q: &[(&str, String)]) -> Result<Value, BrokerError> {
-    let mut q = q.to_vec();
-    q.sort();
-    let qs = q.iter().map(|(k, v)| format!("{}={}", encode(k), encode(v))).collect::<Vec<_>>().join("&");
-    let r = Req::get(format!("{BASE}{path}?{qs}"))
+    let r = Req::get(format!("{BASE}{path}{}", sorted_query(q)))
         .header("APCA-API-KEY-ID", ctx.need("keyID")?)
-        .header("APCA-API-SECRET-KEY", ctx.need("secret")?)
-        .header("Accept", "application/json");
+        .header("APCA-API-SECRET-KEY", ctx.need("secret")?);
     json(ctx.http.as_ref(), &r)
 }
 
@@ -38,7 +34,7 @@ pub fn parse_snapshots(v: &Value) -> HashMap<String, Quote> {
     if let Some(o) = v.as_object() {
         for (s, d) in o {
             let Some(last) = num(&d["latestTrade"]["p"]).or_else(|| num(&d["dailyBar"]["c"])) else { continue };
-            out.insert(s.to_uppercase(), Quote { price: last, previous_close: num(&d["prevDailyBar"]["c"]).unwrap_or(last) });
+            out.insert(s.to_uppercase(), Quote { price: last, previous_close: num(&d["prevDailyBar"]["c"]).unwrap_or(last), ..Default::default() });
         }
     }
     out

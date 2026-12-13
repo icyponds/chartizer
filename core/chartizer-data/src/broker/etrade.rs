@@ -13,7 +13,7 @@ use crate::Quote;
 use chartizer_core::option_chain::{self as oc, OptionChain};
 use chartizer_core::options::OptionRight;
 use chartizer_core::search::SearchHit;
-use chrono::{Datelike, TimeZone};
+use chrono::{Datelike, TimeZone, Timelike};
 use chrono_tz::America::New_York;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -42,8 +42,12 @@ fn last_use_key(token: &str) -> String {
 
 /// Notes a use of the access token (it needs renewing after 90 idle minutes).
 pub fn note_use(tokens: &Tokens, token: &str, now: f64) {
-    tokens.set(&last_use_key(token), "1", 90.0 * 60.0, now);
+    tokens.set(&last_use_key(token), &(now as i64).to_string(), 86400.0, now);
 }
+
+/// Set by a market request when the credential's "lastUse" should be saved again (more than 5 minutes old, as the
+/// Mac saves it): the shell stores the credential with this value (`swift_broker`'s "saveLastUse").
+pub const SAVE_LAST_USE: &str = "etrade:saveLastUse";
 
 fn signed(ctx: &Ctx, path: &str, query: &[(&str, String)]) -> Result<Req, BrokerError> {
     let mut q: Vec<(&str, String)> = query.to_vec();
@@ -65,11 +69,19 @@ fn get(ctx: &Ctx, path: &str, query: &[(&str, String)]) -> Result<Value, BrokerE
     if ctx.creds.get("tokenDay") != Some(et_day(ctx.now).as_str()) {
         return Err(BrokerError::Auth("E*TRADE ends each sign-in at midnight Eastern time".into()));
     }
+    // The last use: the credential's (saved by the shell, as the Mac keeps it in the Keychain) or a later one noted in
+    // memory. Renewed after 90 idle minutes; noted again (and saved) when over 5 minutes old.
     let token = ctx.need("token")?;
-    if ctx.tokens.get(&last_use_key(token), ctx.now).is_none() {
+    let saved = ctx.creds.get("lastUse").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+    let noted = ctx.tokens.get(&last_use_key(token), ctx.now).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+    let last = saved.max(noted);
+    if ctx.now - last > 90.0 * 60.0 {
         text(ctx.http.as_ref(), &signed(ctx, "/oauth/renew_access_token", &[])?)?;
     }
-    note_use(&ctx.tokens, token, ctx.now);
+    if ctx.now - last > 5.0 * 60.0 {
+        note_use(&ctx.tokens, token, ctx.now);
+        ctx.tokens.set(SAVE_LAST_USE, &(ctx.now as i64).to_string(), 60.0, ctx.now);
+    }
     json(ctx.http.as_ref(), &signed(ctx, path, query)?)
 }
 
@@ -120,7 +132,7 @@ pub fn quotes(ctx: &Ctx, syms: &[String]) -> Result<HashMap<String, Quote>, Brok
     for chunk in syms.chunks(50) {
         let path = format!("/v1/market/quote/{}.json", chunk.iter().map(|s| encode(s)).collect::<Vec<_>>().join(","));
         let v = get(ctx, &path, &[("detailFlag", "ALL".into()), ("overrideSymbolCount", "true".into())])?;
-        for (k, q) in parse_quotes(&v) {
+        for (k, q) in parse_quotes(&v, ctx.now) {
             out.entry(k).or_insert(q);
         }
     }
@@ -128,14 +140,22 @@ pub fn quotes(ctx: &Ctx, syms: &[String]) -> Result<HashMap<String, Quote>, Brok
 }
 
 /// QuoteResponse.QuoteData[]: Product.symbol, All.lastTrade / previousClose.
-pub fn parse_quotes(v: &Value) -> HashMap<String, Quote> {
+/// With the after-hours price when E*TRADE flags the quote as extended hours ("pre" before noon New York, else "post").
+pub fn parse_quotes(v: &Value, now: f64) -> HashMap<String, Quote> {
     let mut out = HashMap::new();
     for d in list(&v["QuoteResponse"]["QuoteData"]) {
         let (Some(sym), Some(last)) = (str_of(&d["Product"]["symbol"]), num(&d["All"]["lastTrade"])) else { continue };
         if last <= 0.0 {
             continue;
         }
-        out.insert(sym.to_uppercase(), Quote { price: last, previous_close: num(&d["All"]["previousClose"]).unwrap_or(last) });
+        let mut q = Quote { price: last, previous_close: num(&d["All"]["previousClose"]).unwrap_or(last), ..Default::default() };
+        let ah = d["ahFlag"].as_str() == Some("true") || d["ahFlag"].as_bool() == Some(true);
+        if let Some(ext) = num(&d["All"]["ExtendedHourQuoteDetail"]["lastPrice"]).filter(|x| ah && *x > 0.0) {
+            q.ext = Some(ext);
+            let hour = New_York.timestamp_opt(now as i64, 0).single().map(|t| t.hour()).unwrap_or(12);
+            q.ext_label = Some(if hour < 12 { "pre" } else { "post" });
+        }
+        out.insert(sym.to_uppercase(), q);
     }
     out
 }

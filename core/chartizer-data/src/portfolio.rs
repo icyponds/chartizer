@@ -244,5 +244,5 @@ pub fn quote(symbol: &str, quotes: &HashMap<String, super::Quote>, leaf: &dyn Le
         None => series(&p, Interval::D1, leaf).ok()?,
     };
     let qs: HashMap<String, (f64, f64)> = quotes.iter().map(|(k, q)| (k.clone(), (q.price, q.previous_close))).collect();
-    pf::quote(&p.engine(), &r, &qs).map(|(price, previous_close)| super::Quote { price, previous_close })
+    pf::quote(&p.engine(), &r, &qs).map(|(price, previous_close)| super::Quote { price, previous_close, ..Default::default() })
 }

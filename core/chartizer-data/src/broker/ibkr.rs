@@ -8,7 +8,7 @@
 //! ignored.
 
 use super::http::{json, Req};
-use super::oauth::encode;
+use super::oauth::sorted_query;
 use super::{base_minutes, list, num, BrokerError, Ctx};
 use crate::Quote;
 use chartizer_core::instrument::{IbkrTranslator, Instrument};
@@ -29,15 +29,12 @@ fn base(ctx: &Ctx) -> Result<String, BrokerError> {
 }
 
 fn get(ctx: &Ctx, path: &str, q: &[(&str, String)]) -> Result<Value, BrokerError> {
-    let mut q = q.to_vec();
-    q.sort();
-    let qs = q.iter().map(|(k, v)| format!("{}={}", encode(k), encode(v))).collect::<Vec<_>>().join("&");
-    let url = format!("{}{path}{}", base(ctx)?, if qs.is_empty() { String::new() } else { format!("?{qs}") });
-    json(ctx.http.as_ref(), &Req::get(url).header("Accept", "application/json"))
+    let url = format!("{}{path}{}", base(ctx)?, sorted_query(q));
+    json(ctx.http.as_ref(), &Req::get(url).header("Accept", "application/json").header("User-Agent", "Chartizer"))
 }
 
 fn post(ctx: &Ctx, path: &str) -> Result<Value, BrokerError> {
-    json(ctx.http.as_ref(), &Req::post(format!("{}{path}", base(ctx)?), Some(String::new())))
+    json(ctx.http.as_ref(), &Req::post(format!("{}{path}", base(ctx)?), None).header("User-Agent", "Chartizer"))
 }
 
 /// Signed in to the gateway in the browser?
@@ -139,7 +136,7 @@ pub fn parse_snapshot(v: &Value, by_conid: &HashMap<String, String>) -> HashMap<
             _ => continue,
         };
         let (Some(s), Some(last)) = (by_conid.get(&c), field(&d["31"])) else { continue };
-        out.insert(s.clone(), Quote { price: last, previous_close: field(&d["7741"]).unwrap_or(last) });
+        out.insert(s.clone(), Quote { price: last, previous_close: field(&d["7741"]).unwrap_or(last), ..Default::default() });
     }
     out
 }

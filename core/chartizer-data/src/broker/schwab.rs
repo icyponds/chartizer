@@ -7,7 +7,7 @@
 //! Untested with a live account: written against Schwab's API reference and recorded responses (dummy values).
 
 use super::http::{json, Req, Transport};
-use super::oauth::{basic, encode, form_body, query_param};
+use super::oauth::{basic, encode, form_body, query_param, sorted_query};
 use super::{base_minutes, list, num, pick_expiry, str_of, BrokerError, Ctx};
 use crate::Quote;
 use chartizer_core::option_chain::{self as oc, OptionChain};
@@ -111,10 +111,7 @@ fn access_token(ctx: &Ctx) -> Result<String, BrokerError> {
 }
 
 fn get(ctx: &Ctx, path: &str, q: &[(&str, String)]) -> Result<Value, BrokerError> {
-    let mut q = q.to_vec();
-    q.sort();
-    let qs = q.iter().map(|(k, v)| format!("{}={}", encode(k), encode(v))).collect::<Vec<_>>().join("&");
-    let r = Req::get(format!("{BASE}{path}?{qs}")).header("Authorization", format!("Bearer {}", access_token(ctx)?)).header("Accept", "application/json");
+    let r = Req::get(format!("{BASE}{path}{}", sorted_query(q))).header("Authorization", format!("Bearer {}", access_token(ctx)?)).header("Accept", "application/json");
     json(ctx.http.as_ref(), &r).inspect_err(|e| {
         if matches!(e, BrokerError::Auth(_)) {
             ctx.tokens.clear_prefix(ACCESS_KEY);
@@ -133,7 +130,7 @@ pub fn parse_quotes(v: &Value) -> HashMap<String, Quote> {
         for (s, d) in o {
             let q = &d["quote"];
             let Some(last) = num(&q["lastPrice"]).or_else(|| num(&q["mark"])) else { continue };
-            out.insert(s.to_uppercase(), Quote { price: last, previous_close: num(&q["closePrice"]).unwrap_or(last) });
+            out.insert(s.to_uppercase(), Quote { price: last, previous_close: num(&q["closePrice"]).unwrap_or(last), ..Default::default() });
         }
     }
     out
@@ -232,7 +229,7 @@ pub fn parse_chain(v: &Value, chart_symbol: &str, expiries: Vec<f64>, expiry: f6
 }
 
 pub fn search(ctx: &Ctx, q: &str) -> Result<Vec<SearchHit>, BrokerError> {
-    let v = get(ctx, "/instruments", &[("symbol", format!("{}.*", q.trim().to_uppercase())), ("projection", "symbol-regex".into())])?;
+    let v = get(ctx, "/instruments", &[("symbol", format!("{}.*", q.to_uppercase())), ("projection", "symbol-regex".into())])?;
     Ok(parse_instruments(&v))
 }
 

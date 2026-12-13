@@ -35,14 +35,14 @@ fn venue_ids_and_messages() {
 fn flashes_and_the_bad_tick_guard() {
     let mut b = Board::new();
     let t0 = Instant::now();
-    b.set("SPY", Quote { price: 500.0, previous_close: 490.0 }, t0);
+    b.set("SPY", Quote { price: 500.0, previous_close: 490.0, ..Default::default() }, t0);
     assert!(b.take_flashes().is_empty(), "the first quote doesn't flash");
-    b.set("SPY", Quote { price: 501.0, previous_close: 490.0 }, t0 + Duration::from_millis(10));
+    b.set("SPY", Quote { price: 501.0, previous_close: 490.0, ..Default::default() }, t0 + Duration::from_millis(10));
     assert_eq!(b.take_flashes().get("SPY"), Some(&true));
     // At most one per 250 ms.
-    b.set("SPY", Quote { price: 500.5, previous_close: 490.0 }, t0 + Duration::from_millis(100));
+    b.set("SPY", Quote { price: 500.5, previous_close: 490.0, ..Default::default() }, t0 + Duration::from_millis(100));
     assert!(b.take_flashes().is_empty());
-    b.set("SPY", Quote { price: 500.0, previous_close: 490.0 }, t0 + Duration::from_millis(400));
+    b.set("SPY", Quote { price: 500.0, previous_close: 490.0, ..Default::default() }, t0 + Duration::from_millis(400));
     assert_eq!(b.take_flashes().get("SPY"), Some(&false));
     // The guard: 12 % for stocks; three agreeing prices in a row get through.
     assert!(b.accept("SPY", 520.0));
@@ -50,11 +50,11 @@ fn flashes_and_the_bad_tick_guard() {
     assert!(!b.accept("SPY", 601.0));
     assert!(b.accept("SPY", 600.5));
     // Crypto gets 20 %.
-    b.set("COINBASE:BTCUSD", Quote { price: 100.0, previous_close: 100.0 }, t0);
+    b.set("COINBASE:BTCUSD", Quote { price: 100.0, previous_close: 100.0, ..Default::default() }, t0);
     assert!(b.accept("COINBASE:BTCUSD", 118.0));
     // Off in settings: no flashes.
     b.flash_enabled = false;
-    b.set("SPY", Quote { price: 510.0, previous_close: 490.0 }, t0 + Duration::from_secs(5));
+    b.set("SPY", Quote { price: 510.0, previous_close: 490.0, ..Default::default() }, t0 + Duration::from_secs(5));
     assert!(b.take_flashes().is_empty());
 }
 

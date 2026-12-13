@@ -37,10 +37,14 @@ impl std::fmt::Display for DataError {
 
 impl std::error::Error for DataError {}
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Quote {
     pub price: f64,
     pub previous_close: f64,
+    /// Pre-market / after-hours price (stocks) and its session, "pre" or "post" (Quote.ext / extLabel in Models.swift);
+    /// only E*TRADE's quotes carry one so far.
+    pub ext: Option<f64>,
+    pub ext_label: Option<&'static str>,
 }
 
 impl Quote {
@@ -215,7 +219,7 @@ fn quote_with(symbol: &str, brokers: bool) -> Result<Quote, DataError> {
         let price = e.eval(&|s| qs.get(s).map(|q| q.price));
         let prev = e.eval(&|s| qs.get(s).map(|q| q.previous_close));
         return match (price, prev) {
-            (Some(price), Some(previous_close)) => Ok(Quote { price, previous_close }),
+            (Some(price), Some(previous_close)) => Ok(Quote { price, previous_close, ..Default::default() }),
             _ => Err(DataError::BadResponse(format!("No quote for {symbol}"))),
         };
     }
@@ -300,7 +304,7 @@ fn yahoo_quote(symbol: &str) -> Result<Quote, DataError> {
     note_currency(symbol, m);
     let price = num(&m["regularMarketPrice"]).ok_or_else(|| DataError::BadResponse(format!("No price for {symbol}")))?;
     let prev = num(&m["chartPreviousClose"]).or_else(|| num(&m["previousClose"])).unwrap_or(price);
-    Ok(Quote { price, previous_close: prev })
+    Ok(Quote { price, previous_close: prev, ..Default::default() })
 }
 
 /// Quotes for many symbols, fetched in parallel; symbols that fail are left out. A portfolio ("PF:NAME") is valued
@@ -460,7 +464,7 @@ pub mod coinbase {
                 }
             }
         }
-        Ok(Quote { price: last, previous_close: open })
+        Ok(Quote { price: last, previous_close: open, ..Default::default() })
     }
 }
 

@@ -240,7 +240,15 @@ final class BrokerRecordTests: XCTestCase {
         let day = Date(timeIntervalSince1970: 1_797_181_200)
         let statuses: [BrokerStatus] = [.notSetUp, .connected(until: nil), .needsSignIn("why"), .failed("boom")]
         _ = day
-        return ["oauth": oauth, "dxlink": enc(DXLinkCandles.parseCompact(feed?["data"])),
+        var ascii = ""
+        for c in 0x20...0x7e { ascii.append(Character(UnicodeScalar(UInt8(c)))) }
+        let queryItems = [ascii, "é ü", "a+b", "a&b=c", "%41", "/ES Z6", "x\ny", "AAPL,SPY,/ESZ6,BRK.B", "2026-12-03 04:00", "AAP L.*"]
+            .map { (v: String) -> [String] in
+                var c = URLComponents(string: "https://h/p")!
+                c.queryItems = [URLQueryItem(name: v, value: v)]
+                return [v, c.percentEncodedQuery ?? ""]
+            }
+        return ["oauth": oauth, "queryItems": queryItems, "dxlink": enc(DXLinkCandles.parseCompact(feed?["data"])),
                 "schwabCode": codes.map { [$0, SchwabClient.code(from: $0) as Any? ?? NSNull()] },
                 "brokerSymbol": sym, "statusLabels": statuses.map(\.label),
                 "ibkrNum": ["C189.50", "1,234.5", "H", "12", "-3.5", "abc12"].map { [$0, opt(IBKRClient.num($0))] },

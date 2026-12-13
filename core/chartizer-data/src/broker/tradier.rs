@@ -3,7 +3,7 @@
 //! Untested with a live account: written against Tradier's API reference and recorded responses (dummy values).
 
 use super::http::{json, Req};
-use super::oauth::encode;
+use super::oauth::sorted_query;
 use super::{base_minutes, list, num, pick_expiry, str_of, BrokerError, Ctx};
 use crate::Quote;
 use chartizer_core::option_chain::{self as oc, OptionChain};
@@ -16,10 +16,7 @@ use std::collections::HashMap;
 const BASE: &str = "https://api.tradier.com/v1";
 
 fn get(ctx: &Ctx, path: &str, q: &[(&str, String)]) -> Result<Value, BrokerError> {
-    let mut q = q.to_vec();
-    q.sort();
-    let qs = q.iter().map(|(k, v)| format!("{}={}", encode(k), encode(v))).collect::<Vec<_>>().join("&");
-    let r = Req::get(format!("{BASE}{path}?{qs}")).header("Authorization", format!("Bearer {}", ctx.need("token")?)).header("Accept", "application/json");
+    let r = Req::get(format!("{BASE}{path}{}", sorted_query(q))).header("Authorization", format!("Bearer {}", ctx.need("token")?)).header("Accept", "application/json");
     json(ctx.http.as_ref(), &r)
 }
 
@@ -32,7 +29,7 @@ pub fn parse_quotes(v: &Value) -> HashMap<String, Quote> {
     let mut out = HashMap::new();
     for q in list(&v["quotes"]["quote"]) {
         let (Some(s), Some(last)) = (str_of(&q["symbol"]), num(&q["last"])) else { continue };
-        out.insert(s.to_uppercase(), Quote { price: last, previous_close: num(&q["prevclose"]).unwrap_or(last) });
+        out.insert(s.to_uppercase(), Quote { price: last, previous_close: num(&q["prevclose"]).unwrap_or(last), ..Default::default() });
     }
     out
 }
@@ -145,7 +142,7 @@ pub fn parse_chain(v: &Value, chart_symbol: &str, expiries: Vec<f64>, expiry: f6
 }
 
 pub fn search(ctx: &Ctx, q: &str) -> Result<Vec<SearchHit>, BrokerError> {
-    Ok(parse_lookup(&get(ctx, "/markets/lookup", &[("q", q.trim().into())])?))
+    Ok(parse_lookup(&get(ctx, "/markets/lookup", &[("q", q.into())])?))
 }
 
 pub fn parse_lookup(v: &Value) -> Vec<SearchHit> {

@@ -230,7 +230,7 @@ impl BrokerId {
             BrokerId::Etrade => &[
                 "Sign in at E*TRADE's developer site and request a consumer key and secret (a sandbox key comes first; ask for a production key to see real data).",
                 "On etrade.com, accept the real-time market data agreement (otherwise quotes are delayed).",
-                "Paste the key and secret here (tick Sandbox for sandbox keys), click Sign in, approve on E*TRADE's page in your browser and paste the code it shows.",
+                "Paste the key and secret here (tick Sandbox for sandbox keys), click Sign in, approve on E*TRADE's page and paste the code it shows.",
                 "Sign in again each day: E*TRADE ends the session at midnight Eastern.",
             ],
             BrokerId::Tastytrade => &[
@@ -242,7 +242,7 @@ impl BrokerId {
             BrokerId::Schwab => &[
                 "Register at Schwab's developer portal with your Schwab login and create an app with the Market Data product; set its callback URL to https://127.0.0.1.",
                 "Wait until the app's status is Ready For Use (Schwab reviews it, usually within a few days).",
-                "Paste the app key and secret here, click Sign in, approve on Schwab's page in your browser, then copy the address the browser ends on (it fails to load; that's expected) and paste it.",
+                "Paste the app key and secret here, click Sign in, approve in Schwab's page, then copy the address the browser ends on (it fails to load; that's expected) and paste it.",
                 "Sign in again every 7 days: Schwab's refresh token lasts a week.",
             ],
             BrokerId::Tradier => &[
@@ -251,7 +251,7 @@ impl BrokerId {
                 "Paste it here and click Connect. The token doesn't expire until you regenerate it.",
             ],
             BrokerId::Alpaca => &[
-                "Sign up at Alpaca (a free paper account is enough for market data).",
+                "Sign up at Alpaca (a free paper-trading account is enough for market data).",
                 "In the dashboard, generate API keys and copy the key ID and the secret (shown once).",
                 "Paste both here. Tick Paid plan only with Alpaca's paid market-data plan (full SIP feed); the free plan is IEX.",
             ],
@@ -262,6 +262,23 @@ impl BrokerId {
                 "Click Connect here. If the gateway signs out (after IBKR's nightly reset or a sign-in elsewhere), sign in again in the browser.",
             ],
         }
+    }
+
+    /// The Mac and iPhone's wording (BrokerID.blurb in the Swift app): the gateway runs "on this Mac".
+    pub fn blurb_apple(self) -> &'static str {
+        match self {
+            BrokerId::Ibkr => "Quotes and chart history through IBKR's Client Portal Gateway, running on this Mac (IBKR Pro, with your market-data subscriptions).",
+            b => b.blurb(),
+        }
+    }
+
+    /// The Mac and iPhone's steps (started in Terminal, no Windows line).
+    pub fn setup_steps_apple(self) -> Vec<&'static str> {
+        let mut v = self.setup_steps().to_vec();
+        if self == BrokerId::Ibkr {
+            v[1] = "Download IBKR's Client Portal Gateway (needs Java), unzip it and start it in Terminal: bin/run.sh root/conf.yaml";
+        }
+        v
     }
 
     /// Where to start (opened in the browser).
@@ -301,7 +318,7 @@ pub fn broker_symbol(s: &str, b: BrokerId, now: Now) -> Option<String> {
         // IBKR: the adapter looks up the conid itself; US stocks, ETFs and indices only.
         BrokerId::Ibkr => (matches!(i.asset_class, AssetClass::Equity | AssetClass::Index)
             && HOME_VENUES.contains(&i.venue.as_deref().unwrap_or("US")))
-        .then(|| i.symbol()),
+        .then(|| s.to_string()),
         _ => translator(b).and_then(|t| t.symbol(&i, now)),
     }
 }
@@ -518,11 +535,13 @@ pub fn base_minutes(interval: Interval, supported: &[i64]) -> i64 {
     }
 }
 
-/// The listed expiry nearest the one asked for; without one, the one about a month out (as the Options window opens).
+/// The listed expiry nearest the one asked for; without one, the first one ahead (else the first listed), as the Mac's
+/// adapters pick it (the Mac is the reference on every platform).
 pub fn pick_expiry(expiries: &[f64], expiry: Option<f64>, now: f64) -> Option<f64> {
+    let first = expiries.iter().copied().find(|e| *e > now).or(expiries.first().copied())?;
     match expiry {
         Some(x) => expiries.iter().copied().reduce(|a, b| if (b - x).abs() < (a - x).abs() { b } else { a }),
-        None => chartizer_core::option_chain::nearest_expiry(expiries, now, chartizer_core::options_view::DEFAULT_DAYS),
+        None => Some(first),
     }
 }
 
@@ -618,6 +637,30 @@ pub fn bars(b: BrokerId, ctx: &Ctx, sym: &str, interval: Interval) -> Result<Vec
         BrokerId::Ibkr => ibkr::bars(ctx, sym, interval),
         BrokerId::Etrade => Err(BrokerError::Unsupported),
     }
+}
+
+/// Bars for the chart, as the Mac's adapters return them: resampled to the timeframe unless the broker's bar size is
+/// already it (each adapter's own test, kept as the Mac had it).
+pub fn chart_bars(b: BrokerId, ctx: &Ctx, sym: &str, interval: Interval) -> Result<Vec<Bar>, BrokerError> {
+    let bars = bars(b, ctx, sym, interval)?;
+    let m = interval.minutes();
+    let keep = match b {
+        BrokerId::Tradier => interval == Interval::D1,
+        BrokerId::Alpaca => interval == Interval::D1 || (m.is_some_and(|m| m < 60) && m == Some(base_minutes(interval, &[1, 5, 15, 30]))),
+        BrokerId::Schwab => interval == Interval::D1 || (m.is_some() && m == Some(base_minutes(interval, &[1, 5, 10, 15, 30]))),
+        BrokerId::Ibkr => {
+            interval == Interval::D1 || interval == Interval::W1 || (m.is_some() && interval.is_intraday() && m == Some(base_minutes(interval, &[1, 5, 15, 30, 60, 240])))
+        }
+        BrokerId::Tastytrade => {
+            let (period, _) = tastytrade::candle_period(interval);
+            (period == "1d" || period == format!("{}m", m.unwrap_or(0))) && (interval == Interval::D1 || m.is_some())
+        }
+        BrokerId::Etrade => true,
+    };
+    if keep {
+        return Ok(bars);
+    }
+    Ok(chartizer_core::bars::resample(&bars, interval, chrono_tz::America::New_York))
 }
 
 pub fn option_chain(b: BrokerId, ctx: &Ctx, underlying: &str, chart_symbol: &str, expiry: Option<f64>, rate: f64) -> Result<OptionChain, BrokerError> {
@@ -1182,7 +1225,8 @@ pub fn finish_oauth(b: BrokerId, code: &str) -> Result<Connected, BrokerError> {
                 .with("sandbox", if sandbox { "1" } else { "" })
                 .with("token", tok)
                 .with("tokenSecret", sec)
-                .with("tokenDay", etrade::et_day(now));
+                .with("tokenDay", etrade::et_day(now))
+                .with("lastUse", (now as i64).to_string());
             (c, "Connected until midnight Eastern.".to_string())
         }
         BrokerId::Schwab => {
