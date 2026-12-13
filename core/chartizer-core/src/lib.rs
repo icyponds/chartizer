@@ -5,6 +5,7 @@
 pub mod bars;
 pub mod calendar;
 pub mod expr;
+pub mod format;
 pub mod indicators;
 pub mod model;
 pub mod net_volume;
@@ -13,6 +14,7 @@ pub mod portfolio;
 pub mod presets;
 pub mod sync;
 pub mod ta;
+pub mod theme;
 pub mod volume_profile;
 pub mod vwap;
 

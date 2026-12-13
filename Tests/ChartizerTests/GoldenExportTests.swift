@@ -515,4 +515,34 @@ final class GoldenExportTests: XCTestCase {
         }
         try write("sync.json", ["cases": cases])
     }
+
+    func testChartBasics() throws {
+        try XCTSkipIf(out == nil, "set GOLDEN_OUT to write goldens")
+        let enc = JSONEncoder(); enc.outputFormatting = [.sortedKeys]
+        let themes = try JSONSerialization.jsonObject(with: enc.encode(ChartTheme.builtIn))
+        let families = ChartTheme.builtInFamilies.map { ["id": $0.id, "name": $0.name, "light": $0.light.id, "dark": $0.dark.id] }
+        let style = try JSONSerialization.jsonObject(with: enc.encode(ChartStyle()))
+        var custom = ChartStyle(); custom.upBody = "#123456"; custom.lineColor = "#000000"; custom.downColor = "#abcdef"; custom.type = .hlcArea
+        let customJSON = try JSONSerialization.jsonObject(with: enc.encode(custom))
+        let applied = try ChartTheme.builtIn.map { t in try JSONSerialization.jsonObject(with: enc.encode(t.apply(custom))) }
+        let resolves = ChartTheme.builtIn.map { t in (Palette.series + Palette.movingAverages + [Palette.up, Palette.down, Palette.histUp, Palette.histDown,
+                       Palette.histUpSoft, Palette.histDownSoft, Palette.gray, "#123456", "#2962ff"]).map { t.resolve($0) } }
+        let partial = try JSONDecoder().decode(ChartStyle.self, from: Data(##"{"type":"Line","upBody":"#FF0000","thickness":"oops"}"##.utf8))
+        let values: [Double] = [0, 1, -1, 0.5, 0.02384, 0.00001234, 1e-12, 12.345, 1234.5, -1234.5678, 999_999.995, 1e9, 1.726e12, 312.4e9, -5e9, 99.999e9,
+                                100e9, .nan, .infinity, 0.1, 0.0001, 7.5e-5, 123456789, 1e15, -0.0, 2.675, 1.005, 0.000999]
+        let formats = values.map { v -> [String: Any] in
+            ["v": Self.f(v), "fmt": fmt(v), "compact": compact(v), "pct": pct(v), "change": fmtChange(v, price: 100), "change_big": fmtChange(v, price: 2e9),
+             "nice": Self.f(niceStep(abs(v)))]
+        }
+        let raws: [Double] = [0, -1, .nan, .infinity, 1, 1.4, 1.5, 2.9, 3, 6.9, 7, 9.99, 0.003, 12345, 0.15, 1e-9, 4.4e7]
+        let nice = raws.map { [Self.f($0), Self.f(niceStep($0))] }
+        let b = Self.bars(120, seed: 77)
+        // The built-in themes are also the Rust core's theme data (included at build time).
+        try write("themes.json", ["themes": themes, "families": families])
+        try write("chart.json", ["style": style, "custom": customJSON, "applied": applied,
+                                 "resolves": resolves, "partial": try JSONSerialization.jsonObject(with: enc.encode(partial)),
+                                 "formats": formats, "nice": nice, "bars": Self.j(b), "heikin_ashi": Self.j(heikinAshi(b)),
+                                 "scale": [[1.0, 0.0], [1.5, 0.1], [0.5, -0.3]].map { ps in
+                                     let r = PriceScale(stretch: ps[0], shift: ps[1]).apply((lo: 90, hi: 110)); return [Self.f(r.lo), Self.f(r.hi)] }])
+    }
 }
