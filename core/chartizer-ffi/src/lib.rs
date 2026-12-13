@@ -81,11 +81,20 @@ pub extern "C" fn cz_chart_load(h: *mut Session, symbol: *const c_char, interval
         if let Some(i) = Interval::from_name(&iv) {
             c.interval = i;
         }
+        // A new symbol's earnings and dividends load alongside its bars.
+        let events = (demo == 0 && c.events_symbol != c.symbol).then(|| {
+            let (sym, contact) = (c.symbol.clone(), sec_contact());
+            std::thread::spawn(move || chartizer_data::events(&sym, &contact))
+        });
         let bars = if demo != 0 {
             Ok(session::demo_bars(600, 42, c.interval))
         } else {
             chartizer_data::bars(&c.symbol, c.interval, session::defaults::EXTENDED_HOURS)
         };
+        if let Some(ev) = events {
+            let sym = c.symbol.clone();
+            c.set_events(&sym, ev.join().unwrap_or_default(), None);
+        }
         match bars {
             Ok(b) if !b.is_empty() => {
                 c.set_bars(b);
@@ -181,6 +190,13 @@ pub extern "C" fn cz_chart_command(h: *mut Session, json: *const c_char) -> *mut
 }
 
 /// Fetches the compare symbols not loaded for this timeframe yet, in parallel (generated bars for demos).
+/// The email the person gave for SEC EDGAR requests (settings), sent to SEC only.
+fn sec_contact() -> String {
+    SEC_CONTACT.lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+static SEC_CONTACT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
 fn load_compares(c: &mut Session, demo: bool) {
     let iv = c.interval;
     let missing = c.missing_compares();
@@ -216,6 +232,12 @@ pub extern "C" fn cz_call(json: *const c_char) -> *mut c_char {
     let v = serde_json::from_str::<Value>(&s(json)).unwrap_or_default();
     let file = || LayoutFile::parse(v["file"].as_str().unwrap_or(""));
     let r = match v["fn"].as_str().unwrap_or("") {
+        "setSecContact" => {
+            if let Ok(mut g) = SEC_CONTACT.lock() {
+                *g = v["contact"].as_str().unwrap_or("").trim().to_string();
+            }
+            Value::Null
+        }
         "gridPresets" => Value::Array(
             GridPreset::presets()
                 .into_iter()

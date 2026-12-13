@@ -163,19 +163,25 @@ pub fn load_cell(state: &Shared, ui: &Rc<Ui>, i: usize) {
         load(state, ui);
         return;
     }
-    let (symbol, interval) = {
+    let (symbol, interval, need_events) = {
         let st = state.borrow();
         let s = &st.grid.cells[i];
-        (s.symbol.clone(), s.interval)
+        (s.symbol.clone(), s.interval, s.events_symbol != s.symbol)
     };
     let demo = env("CHARTIZER_DEMO").is_some();
     let (state, ui) = (state.clone(), ui.clone());
     glib::spawn_future_local(async move {
         let (s2, seed) = (symbol.clone(), 42 + i as u64);
+        // Its earnings and dividends too, when the symbol is new to it.
         let r = gio::spawn_blocking(move || {
-            if demo { Ok(demo_bars(600, seed, interval)) } else { chartizer_data::bars(&s2, interval, true) }
+            let evs = (!demo && need_events).then(|| chartizer_data::events(&s2, ""));
+            (if demo { Ok(demo_bars(600, seed, interval)) } else { chartizer_data::bars(&s2, interval, true) }, evs)
         })
         .await;
+        let (r, events) = match r {
+            Ok((b, e)) => (Ok(b), e),
+            Err(e) => (Err(e), None),
+        };
         let mut st = state.borrow_mut();
         let st = &mut *st;
         let a = st.grid.active;
@@ -186,6 +192,9 @@ pub fn load_cell(state: &Shared, ui: &Rc<Ui>, i: usize) {
         if let Ok(Ok(bars)) = r {
             if !bars.is_empty() {
                 let missing = s.missing_compares();
+                if let Some(evs) = events {
+                    s.set_events(&symbol, evs, None);
+                }
                 s.set_bars(bars);
                 for (k, c) in missing.into_iter().enumerate() {
                     let b = if demo { Ok(demo_bars(600, 43 + k as u64, interval)) } else { chartizer_data::bars(&c, interval, true) };

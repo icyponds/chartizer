@@ -73,6 +73,9 @@ pub struct Session {
     compare_interval: Option<Interval>,
     /// The % scale was switched on by the first compare (and goes off with the last).
     percent_from_compare: bool,
+    /// Earnings and dividends of `events_symbol` (Store.events), and its next earnings date.
+    pub events: Vec<crate::events::ChartEvent>,
+    pub events_symbol: String,
 }
 
 /// Compare line colors, in order (ChartView.swift compareColors).
@@ -112,6 +115,8 @@ impl Session {
             compare_bars: Default::default(),
             compare_interval: None,
             percent_from_compare: false,
+            events: vec![],
+            events_symbol: String::new(),
         }
     }
 
@@ -243,6 +248,10 @@ impl Session {
         if self.compare_interval != Some(self.interval) {
             self.compare_bars.clear();
             self.compare_interval = Some(self.interval);
+        }
+        if self.events_symbol != self.symbol {
+            self.events.clear();
+            self.chart.next_earnings = None;
         }
         self.chart.close_only = is_close_only(&bars, crypto_product(&self.symbol).is_some());
         self.chart.bars = bars;
@@ -470,6 +479,48 @@ impl Session {
                 self.tap(x, y, false);
                 json!({"count": self.chart.drawings.len()})
             }
+            "events" => self.events_json(),
+            "setEvents" => {
+                let evs = v["events"].as_array().map(|a| a.iter().filter_map(crate::events::ChartEvent::from_json).collect()).unwrap_or_default();
+                let sym = v["symbol"].as_str().map(str::to_string).unwrap_or_else(|| self.symbol.clone());
+                self.set_events(&sym, evs, v["nextEarnings"].as_f64());
+                self.events_json()
+            }
+            // Every bubble on screen, left to right.
+            "eventSpots" => {
+                let (w, h) = self.size;
+                let plot = self.chart.plot_rect(w, h);
+                let spots = self.chart.frame(plot).map(|f| self.chart.marker_spots(&f, plot)).unwrap_or_default();
+                Value::Array(spots.iter().map(|s| s.to_json()).collect())
+            }
+            // The bubble at a point (for its card), or null.
+            "eventAt" => {
+                let (w, h) = self.size;
+                self.chart
+                    .marker_at(v["x"].as_f64().unwrap_or(-1.0), v["y"].as_f64().unwrap_or(-1.0), w, h, v["touch"].as_bool().unwrap_or(false))
+                    .map(|s| s.to_json())
+                    .unwrap_or(Value::Null)
+            }
+            // Quarterly earnings (beats and misses) and dividends on the loaded bars, for offline screenshots.
+            "demoEvents" => {
+                let b = &self.chart.bars;
+                let mut evs = vec![];
+                if let (Some(first), Some(last)) = (b.first(), b.last()) {
+                    let q = 91.0 * 86_400.0;
+                    let mut t = first.time + 20.0 * 86_400.0;
+                    let mut k = 0;
+                    while t <= last.time {
+                        evs.push(crate::events::ChartEvent { time: t, kind: crate::events::EventKind::Earnings, value: Some(1.0 + k as f64 * 0.05), estimate: Some(if k % 3 == 2 { 1.2 + k as f64 * 0.05 } else { 0.95 + k as f64 * 0.05 }) });
+                        evs.push(crate::events::ChartEvent { time: t + 35.0 * 86_400.0, kind: crate::events::EventKind::Dividend, value: Some(0.24), estimate: None });
+                        t += q;
+                        k += 1;
+                    }
+                    let next = last.time + 20.0 * 86_400.0;
+                    let sym = self.symbol.clone();
+                    self.set_events(&sym, evs, Some(next));
+                }
+                self.events_json()
+            }
             "compares" => self.compares_json(),
             "addCompare" => {
                 let ok = self.add_compare(v["symbol"].as_str().unwrap_or(""));
@@ -682,7 +733,25 @@ impl Session {
         })
     }
 
+    /// The symbol's earnings and dividends, and its next earnings date, for the E / D markers.
+    pub fn set_events(&mut self, symbol: &str, events: Vec<crate::events::ChartEvent>, next_earnings: Option<f64>) {
+        self.events_symbol = symbol.to_string();
+        self.events = events;
+        self.chart.next_earnings = next_earnings;
+        self.recompute();
+    }
+
+    fn events_json(&self) -> Value {
+        json!({
+            "symbol": self.events_symbol,
+            "events": self.events.iter().map(|e| e.to_json()).collect::<Vec<_>>(),
+            "nextEarnings": self.chart.next_earnings,
+        })
+    }
+
     pub fn recompute(&mut self) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(f64::MAX);
+        self.chart.event_index = crate::events::index_events(&self.chart.bars, &self.events, now.max(self.chart.bars.last().map(|b| b.time).unwrap_or(0.0)));
         let intraday = self.interval.is_intraday();
         self.chart.compares = self
             .compare_symbols

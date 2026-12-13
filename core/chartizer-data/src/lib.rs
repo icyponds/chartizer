@@ -130,6 +130,10 @@ pub fn fix_fx_daily_closes(bars: &[Bar], last: Option<f64>) -> Vec<Bar> {
 }
 
 fn chart(symbol: &str, range: &str, interval: &str, pre_post: bool) -> Result<Value, DataError> {
+    chart_with(symbol, range, interval, pre_post, "")
+}
+
+fn chart_with(symbol: &str, range: &str, interval: &str, pre_post: bool, extra: &str) -> Result<Value, DataError> {
     let ys = symbols::yahoo(symbol, now());
     let span = if range == "max" {
         // range=max is silently downsampled; explicit periods return the interval asked for.
@@ -138,7 +142,7 @@ fn chart(symbol: &str, range: &str, interval: &str, pre_post: bool) -> Result<Va
         format!("range={range}")
     };
     let url = format!(
-        "https://query1.finance.yahoo.com/v8/finance/chart/{}?{span}&interval={interval}&includePrePost={pre_post}",
+        "https://query1.finance.yahoo.com/v8/finance/chart/{}?{span}&interval={interval}&includePrePost={pre_post}{extra}",
         encode(&ys)
     );
     let v = get_json(&url)?;
@@ -379,6 +383,99 @@ pub fn search(q: &str, watchlist: &[String], online: bool) -> Vec<chartizer_core
     if let Ok(v) = get_json(&url) {
         for h in parse_yahoo_search(&v, now()) {
             add_hit(&mut out, h);
+        }
+    }
+    out
+}
+
+
+// MARK: Earnings and dividends (DataProvider.events)
+
+/// Dividends from Yahoo and earnings report dates from SEC EDGAR (8-K item 2.02), oldest first. Only for symbols Yahoo
+/// charts (not crypto, formulas or portfolios). `contact`: the email the person gave for SEC, which serves only
+/// clients that identify themselves; sent to SEC only.
+pub fn events(symbol: &str, contact: &str) -> Vec<chartizer_core::events::ChartEvent> {
+    if chartizer_core::expr::Expr::parse(symbol).is_some() || symbols::crypto_product(symbol).is_some() || symbol.starts_with("PORTFOLIO:") {
+        return vec![];
+    }
+    let (sym, c) = (symbol.to_string(), contact.to_string());
+    let sec = std::thread::spawn(move || sec_earnings(&sym, &c));
+    let mut out = yahoo_events(symbol);
+    out.extend(sec.join().unwrap_or_default());
+    out.sort_by(|a, b| a.time.total_cmp(&b.time));
+    out
+}
+
+fn yahoo_events(symbol: &str) -> Vec<chartizer_core::events::ChartEvent> {
+    use chartizer_core::events::{ChartEvent, EventKind};
+    // Weekly bars: with 3-month bars Yahoo keeps only one dividend per bar.
+    let Ok(r) = chart_with(symbol, "max", "1wk", false, "&events=div") else { return vec![] };
+    let mut out = vec![];
+    if let Some(d) = r["events"]["dividends"].as_object() {
+        for v in d.values() {
+            if let Some(t) = num(&v["date"]) {
+                out.push(ChartEvent { time: t, kind: EventKind::Dividend, value: num(&v["amount"]), estimate: None });
+            }
+        }
+    }
+    if let Some(d) = r["events"]["earnings"].as_object() {
+        for v in d.values() {
+            if let Some(t) = num(&v["date"]) {
+                let value = num(&v["epsActual"]).or_else(|| num(&v["actual"]));
+                let estimate = num(&v["epsEstimate"]).or_else(|| num(&v["estimate"]));
+                out.push(ChartEvent { time: t, kind: EventKind::Earnings, value, estimate });
+            }
+        }
+    }
+    out
+}
+
+fn sec_get(url: &str, contact: &str) -> Option<Value> {
+    let ua = if contact.trim().is_empty() { "Chartizer personal charting app".to_string() } else { format!("Chartizer {}", contact.trim()) };
+    let a = ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).user_agent(&ua).build();
+    a.get(url).set("Accept", "application/json").call().ok()?.into_json().ok()
+}
+
+/// SEC Central Index Keys by ticker (company_tickers.json, loaded once).
+fn sec_cik(ticker: &str, contact: &str) -> Option<u64> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CIK: OnceLock<Mutex<Option<HashMap<String, u64>>>> = OnceLock::new();
+    let m = CIK.get_or_init(|| Mutex::new(None));
+    let mut g = m.lock().ok()?;
+    if g.is_none() {
+        let v = sec_get("https://www.sec.gov/files/company_tickers.json", contact)?;
+        let map = v
+            .as_object()?
+            .values()
+            .filter_map(|e| Some((e["ticker"].as_str()?.to_uppercase(), num(&e["cik_str"])? as u64)))
+            .collect();
+        *g = Some(map);
+    }
+    let map = g.as_ref()?;
+    map.get(ticker).or_else(|| map.get(&ticker.replace('-', "."))).copied()
+}
+
+fn sec_earnings(symbol: &str, contact: &str) -> Vec<chartizer_core::events::ChartEvent> {
+    use chartizer_core::events::{ChartEvent, EventKind};
+    use chrono::TimeZone;
+    let ticker = symbols::yahoo(symbol, now());
+    if ticker.contains('=') || ticker.contains('^') || ticker.contains('.') && !ticker.ends_with(".B") && !ticker.ends_with(".A") {
+        return vec![];
+    }
+    let Some(id) = sec_cik(&ticker.to_uppercase(), contact) else { return vec![] };
+    let Some(v) = sec_get(&format!("https://data.sec.gov/submissions/CIK{id:010}.json"), contact) else { return vec![] };
+    let r = &v["filings"]["recent"];
+    let (Some(forms), Some(items), Some(dates)) = (r["form"].as_array(), r["items"].as_array(), r["filingDate"].as_array()) else { return vec![] };
+    let ny = chrono_tz::America::New_York;
+    let mut out = vec![];
+    for i in 0..forms.len().min(items.len()).min(dates.len()) {
+        if forms[i].as_str() != Some("8-K") || !items[i].as_str().unwrap_or("").contains("2.02") {
+            continue;
+        }
+        let Some(d) = dates[i].as_str().and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()) else { continue };
+        if let Some(t) = ny.from_local_datetime(&d.and_hms_opt(0, 0, 0).unwrap()).earliest() {
+            out.push(ChartEvent { time: t.timestamp() as f64, kind: EventKind::Earnings, value: None, estimate: None });
         }
     }
     out

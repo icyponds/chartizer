@@ -6,6 +6,7 @@
 //! has loaded, then quits), CHARTIZER_HOVER=x,y (a crosshair for screenshots), CHARTIZER_DARK=1.
 
 mod compare;
+mod events;
 mod grid;
 mod search;
 mod draw_tools;
@@ -139,6 +140,11 @@ pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
         drop(st);
         ui.area.queue_draw();
         compare::fetch(&state, &ui);
+        events::fetch(&state, &ui);
+        if env("CHARTIZER_EVENTS").as_deref() == Some("card") {
+            let (state, ui) = (state.clone(), ui.clone());
+            glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || events::debug_card(&state, &ui));
+        }
         // Debug hook: CHARTIZER_DRAW_DEMO places one of each favorite drawing tool (CI screenshots).
         if env("CHARTIZER_DRAW_DEMO").is_some() {
             let (state, ui) = (state.clone(), ui.clone());
@@ -498,6 +504,9 @@ fn build(app: &adw::Application) {
         click.connect_released(move |_, n, x, y| {
             if n == 1 {
                 ui.area.grab_focus();
+                if state.borrow().s.chart.active_tool.is_none() && events::click(&state, &ui, x, y) {
+                    return;
+                }
                 let (x, y) = grid::local(&state.borrow(), x, y);
                 let r = state.borrow_mut().s.tap(x, y, false);
                 if r["placed"].as_bool() == Some(true) {

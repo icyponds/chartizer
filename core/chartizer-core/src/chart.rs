@@ -161,6 +161,9 @@ pub struct Chart {
     pub pending: Vec<crate::drawings::ChartPoint>,
     /// Magnet mode: points snap to the nearest high, low, open or close.
     pub magnet: bool,
+    /// Earnings and dividends by bar (events::index_events), and the next earnings date.
+    pub event_index: Vec<(usize, crate::events::ChartEvent)>,
+    pub next_earnings: Option<f64>,
 }
 
 /// Visible bars and the mappings between bars, prices and points.
@@ -296,10 +299,12 @@ impl Chart {
             active_tool: None,
             pending: vec![],
             magnet: false,
+            event_index: vec![],
+            next_earnings: None,
         }
     }
 
-    fn tc(&self, hex: &str) -> Rgba {
+    pub(crate) fn tc(&self, hex: &str) -> Rgba {
         Rgba::hex(&self.theme.resolve(hex))
     }
 
@@ -505,6 +510,7 @@ impl Chart {
             }
         }
         self.render_drawings(&mut ops, &f, plot);
+        self.render_events(&mut ops, &f, plot);
         // Last price.
         let ink = self.tc(&t.line);
         let last = self.bars[self.bars.len() - 1];
