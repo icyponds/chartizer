@@ -1,7 +1,7 @@
 name: Android app
 on:
   push:
-    branches: [port/rust-core]
+    branches: [main, port/rust-core]
     paths: ["core/**", "apps/android/**", ".github/workflows/android.yml"]
   workflow_dispatch:
 permissions:

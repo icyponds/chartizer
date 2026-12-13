@@ -1,7 +1,7 @@
 name: Linux app
 on:
   push:
-    branches: [port/rust-core]
+    branches: [main, port/rust-core]
     paths: ["core/**", "apps/linux/**", ".github/workflows/linux.yml"]
   workflow_dispatch:
 permissions:
