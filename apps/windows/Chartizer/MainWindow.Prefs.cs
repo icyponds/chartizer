@@ -26,8 +26,13 @@ public sealed partial class MainWindow
         if (Environment.GetEnvironmentVariable("CHARTIZER_PREFS") is { Length: > 0 } j && JsonNode.Parse(j) is JsonObject d) ApplyPrefsAll(d);
         ApplyAppearance();
         Native.Call(new JsonObject { ["fn"] = "setSecContact", ["contact"] = (string?)Cmd(new { cmd = "prefs" })?["secContact"] ?? "" }.ToJsonString());
-        // Ctrl+, opens Settings.
-        PrefsButton.KeyboardAccelerators.Add(new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Modifiers = Windows.System.VirtualKeyModifiers.Control, Key = (Windows.System.VirtualKey)188 });
+        // Ctrl+, opens Settings (the comma key has no VirtualKey name, so no KeyboardAccelerator).
+        Root.PreviewKeyDown += (_, e) =>
+        {
+            var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
+                .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+            if (ctrl && (int)e.Key == 188) { e.Handled = true; _ = OpenPrefs(); }
+        };
     }
 
     private void SavePrefs()
