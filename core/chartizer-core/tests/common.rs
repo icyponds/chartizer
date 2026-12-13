@@ -32,11 +32,20 @@ pub fn bars(v: &Value) -> Vec<Bar> {
         .collect()
 }
 
-/// Exact match, NaN equal to NaN. Reports the first difference.
+/// Exact on Apple platforms, where `ln`, `exp`, `pow` and `erfc` come from the same C library Swift uses. Other
+/// platforms' math libraries round some results one bit differently, so there values must agree to 1e-9.
+pub fn same(g: f64, w: f64) -> bool {
+    if (g.is_nan() && w.is_nan()) || g == w {
+        return true;
+    }
+    !cfg!(target_vendor = "apple") && g.is_finite() && w.is_finite() && (g - w).abs() <= 1e-9 * g.abs().max(w.abs()).max(1.0)
+}
+
+/// Matches Swift (see `same`), NaN equal to NaN. Reports the first difference.
 pub fn assert_same(what: &str, got: &[f64], want: &[f64]) {
     assert_eq!(got.len(), want.len(), "{what}: length");
     for (i, (g, w)) in got.iter().zip(want).enumerate() {
-        let same = (g.is_nan() && w.is_nan()) || g == w;
+        let same = same(*g, *w);
         assert!(same, "{what}[{i}]: got {g:?}, Swift {w:?}");
     }
 }
