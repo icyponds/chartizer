@@ -105,34 +105,7 @@ import SwiftUI
         state = .syncing
         var changed: [String] = [], reload: Set<String> = []
         do {
-            try coordinatedCreate(dir)
-            try FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
-            for (name, localOnly) in Self.files {
-                let lURL = localDir.appendingPathComponent(name), rURL = dir.appendingPathComponent(name)
-                let bURL = baseDir.appendingPathComponent(name)
-                let L = try? Data(contentsOf: lURL)
-                let R = coordinatedRead(rURL)
-                let B = try? Data(contentsOf: bURL)
-                // Compared as JSON, so a file saved with keys in another order isn't a change.
-                let lr = Self.equal(L, R), lb = Self.equal(L, B), rb = Self.equal(R, B)
-                if lr { if let L, !lb { try L.write(to: bURL, options: .atomic) }; continue }
-                if lb, let R {                        // changed there only
-                    let merged = try keepLocalOnly(R, from: L, keys: localOnly)
-                    try merged.write(to: lURL, options: .atomic); try merged.write(to: bURL, options: .atomic)
-                    if merged != R { try coordinatedWrite(merged, to: rURL) }
-                    reload.insert(name); changed.append("\(name) ← iCloud")
-                } else if rb || R == nil, let L {     // changed here only (or the folder doesn't have it yet)
-                    try coordinatedWrite(L, to: rURL); try L.write(to: bURL, options: .atomic)
-                    changed.append("\(name) → iCloud")
-                } else if let L, let R {                  // changed on both sides: merge
-                    let lNewer = modified(lURL) >= modified(rURL)
-                    let merged = try Self.mergeJSON(base: B, local: L, remote: R, localNewer: lNewer, localOnly: localOnly)
-                    if merged != L { try merged.write(to: lURL, options: .atomic); reload.insert(name) }
-                    if merged != R { try coordinatedWrite(merged, to: rURL) }
-                    try merged.write(to: bURL, options: .atomic)
-                    changed.append("\(name) merged")
-                }
-            }
+            (changed, reload) = try Self.pass(local: localDir, folder: dir, base: baseDir)
             state = .idle; lastError = nil; lastSync = Date()
         } catch {
             state = .error; lastError = error.localizedDescription
@@ -142,6 +115,54 @@ import SwiftUI
         return changed
     }
 
+    /// One pass over every file between this device's folder `local`, the shared `folder` and the last synced versions
+    /// in `base`. Returns what changed and the local files to reload.
+    ///
+    /// Files are compared without this device's own keys (`localOnly`): two devices that differ only there (each has
+    /// another watchlist selected, say) are in sync. Comparing whole files made them rewrite the folder in turn on
+    /// every pass, each putting back its own keys.
+    static func pass(local localDir: URL, folder dir: URL, base baseDir: URL) throws -> (changed: [String], reload: Set<String>) {
+        var changed: [String] = [], reload: Set<String> = []
+        try coordinatedCreate(dir)
+        try FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
+        for (name, localOnly) in files {
+            let lURL = localDir.appendingPathComponent(name), rURL = dir.appendingPathComponent(name)
+            let bURL = baseDir.appendingPathComponent(name)
+            let L = try? Data(contentsOf: lURL)
+            let R = coordinatedRead(rURL)
+            let B = try? Data(contentsOf: bURL)
+            // Compared as JSON, so a file saved with keys in another order isn't a change.
+            let lr = equal(L, R, ignoring: localOnly), lb = equal(L, B, ignoring: localOnly), rb = equal(R, B, ignoring: localOnly)
+            if lr { if let L, !equal(L, B) { try L.write(to: bURL, options: .atomic) }; continue }
+            if lb, let R {                        // changed there only
+                let merged = try keepLocalOnly(R, from: L, keys: localOnly)
+                try merged.write(to: lURL, options: .atomic); try merged.write(to: bURL, options: .atomic)
+                if !equal(merged, R, ignoring: localOnly) { try coordinatedWrite(merged, to: rURL) }
+                reload.insert(name); changed.append("\(name) ← iCloud")
+            } else if rb || R == nil, let L {     // changed here only (or the folder doesn't have it yet)
+                try coordinatedWrite(L, to: rURL); try L.write(to: bURL, options: .atomic)
+                changed.append("\(name) → iCloud")
+            } else if let L, let R {                  // changed on both sides: merge
+                let lNewer = modified(lURL) >= modified(rURL)
+                let merged = try mergeJSON(base: B, local: L, remote: R, localNewer: lNewer, localOnly: localOnly)
+                if merged != L { try merged.write(to: lURL, options: .atomic); reload.insert(name) }
+                if !equal(merged, R, ignoring: localOnly) { try coordinatedWrite(merged, to: rURL) }
+                try merged.write(to: bURL, options: .atomic)
+                changed.append("\(name) merged")
+            }
+        }
+        return (changed, reload)
+    }
+
+    /// Equal as JSON; with `ignoring`, top-level keys of an object that are left out of the comparison.
+    static func equal(_ a: Data?, _ b: Data?, ignoring: Set<String>) -> Bool {
+        if ignoring.isEmpty || a == b { return equal(a, b) }
+        guard let a, let b, var x = try? JSONSerialization.jsonObject(with: a, options: [.fragmentsAllowed]) as? [String: Any],
+              var y = try? JSONSerialization.jsonObject(with: b, options: [.fragmentsAllowed]) as? [String: Any] else { return equal(a, b) }
+        for k in ignoring { x[k] = nil; y[k] = nil }
+        return same(x, y)
+    }
+
     static func equal(_ a: Data?, _ b: Data?) -> Bool {
         if a == b { return true }
         guard let a, let b, let x = try? JSONSerialization.jsonObject(with: a, options: [.fragmentsAllowed]),
@@ -149,12 +170,12 @@ import SwiftUI
         return same(x, y)
     }
 
-    private func modified(_ u: URL) -> Date {
+    private static func modified(_ u: URL) -> Date {
         (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
     }
 
     /// Takes the folder's version but keeps this device's own keys.
-    private func keepLocalOnly(_ remote: Data, from local: Data?, keys: Set<String>) throws -> Data {
+    private static func keepLocalOnly(_ remote: Data, from local: Data?, keys: Set<String>) throws -> Data {
         guard !keys.isEmpty, let local, var r = try? JSONSerialization.jsonObject(with: remote) as? [String: Any],
               let l = try? JSONSerialization.jsonObject(with: local) as? [String: Any] else { return remote }
         for k in keys { r[k] = l[k] }
@@ -163,7 +184,7 @@ import SwiftUI
 
     // MARK: File coordination (iCloud Drive may be writing the same file)
 
-    private func coordinatedRead(_ u: URL) -> Data? {
+    private static func coordinatedRead(_ u: URL) -> Data? {
         #if os(macOS) || os(iOS)
         try? FileManager.default.startDownloadingUbiquitousItem(at: u)
         #endif
@@ -172,7 +193,7 @@ import SwiftUI
         return out
     }
 
-    private func coordinatedWrite(_ d: Data, to u: URL) throws {
+    private static func coordinatedWrite(_ d: Data, to u: URL) throws {
         var err: NSError?, thrown: Error?
         NSFileCoordinator().coordinate(writingItemAt: u, options: .forReplacing, error: &err) { url in
             do {
@@ -187,7 +208,7 @@ import SwiftUI
         if let e = err ?? thrown { throw e }
     }
 
-    private func coordinatedCreate(_ dir: URL) throws {
+    private static func coordinatedCreate(_ dir: URL) throws {
         var err: NSError?, thrown: Error?
         NSFileCoordinator().coordinate(writingItemAt: dir, options: [], error: &err) {
             do { try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: true) } catch { thrown = error }
