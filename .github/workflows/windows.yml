@@ -41,12 +41,14 @@ jobs:
               $bmp.Save("$PWD\shots\$name.desktop.png")
               $p.Kill()
             }
+            Write-Host "$name exit code: $($p.ExitCode)"
             foreach ($k in $vars.Keys) { Remove-Item "env:$k" }
           }
           Shot "spy-weekly" @{ CHARTIZER_SYMBOL = "SPY"; CHARTIZER_INTERVAL = "W"; CHARTIZER_HOVER = "700,300" }
           Shot "btc-daily-studies" @{ CHARTIZER_SYMBOL = "COINBASE:BTCUSD"; CHARTIZER_INTERVAL = "D"; CHARTIZER_STUDIES = "BB,RSI,MACD" }
           Shot "aapl-hourly-dark" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_DARK = "1"; CHARTIZER_STUDIES = "VWAP,RSI" }
           Get-ChildItem shots
+          Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2} -MaxEvents 6 -ErrorAction SilentlyContinue | Format-List TimeCreated, ProviderName, Message | Out-String -Width 300 | Write-Host
       - uses: actions/upload-artifact@v4
         if: always()
         with:
