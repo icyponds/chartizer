@@ -1,0 +1,486 @@
+//! Symbol rules (Models.swift, `SymbolMap`): exchange-prefixed symbols ("NASDAQ:AAPL", "COINBASE:BTCUSD") to what
+//! each data source expects. Also the US session of a bar time (`USSession`), the crypto market-cap series names
+//! (CryptoCap.swift, `CapSeries.of`) and the CFD index names (IndexCFD.swift, the parts that need no settings).
+//! Strings are handled per Unicode scalar where Swift counts Characters; the two agree unless combining marks are
+//! involved.
+
+use crate::expr::Expr;
+use crate::futures::{self, FuturesInfo, Now};
+use crate::portfolio::GEO_PREFIX;
+use chrono::{TimeZone, Timelike, Utc};
+use chrono_tz::America::New_York;
+
+// MARK: - String helpers with Swift's semantics
+
+/// `split(separator: ":")`: empty pieces dropped.
+pub(crate) fn split<'a>(s: &'a str, c: char) -> Vec<&'a str> {
+    s.split(c).filter(|p| !p.is_empty()).collect()
+}
+pub(crate) fn count(s: &str) -> usize {
+    s.chars().count()
+}
+pub(crate) fn prefix(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+pub(crate) fn suffix(s: &str, n: usize) -> String {
+    s.chars().skip(count(s).saturating_sub(n)).collect()
+}
+pub(crate) fn drop_first(s: &str, n: usize) -> String {
+    s.chars().skip(n).collect()
+}
+pub(crate) fn drop_last(s: &str, n: usize) -> String {
+    s.chars().take(count(s).saturating_sub(n)).collect()
+}
+/// `trimmingCharacters(in: .whitespaces)`: tab and the space separators (not newlines).
+pub(crate) fn trim_ws(s: &str) -> &str {
+    s.trim_matches(|c: char| {
+        matches!(c, '\t' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}')
+    })
+}
+
+// MARK: - SymbolMap
+
+pub const CRYPTO_QUOTES: [&str; 5] = ["USD", "USDT", "USDC", "EUR", "BTC"];
+
+pub const CRYPTO_EXCHANGES: [&str; 17] = [
+    "COINBASE", "BINANCE", "BINANCEUS", "KRAKEN", "BITSTAMP", "GEMINI", "CRYPTO", "BITFINEX", "OKX", "BYBIT", "KUCOIN", "MEXC",
+    "GATEIO", "BITGET", "HTX", "CRYPTOCOM", "HYPERLIQUID",
+];
+
+/// A perpetual futures market: a ".P" suffix (HYPERLIQUID:HYPEUSD.P, OKX:BTCUSDT.P).
+pub fn is_perp(raw: &str) -> bool {
+    raw.to_uppercase().ends_with(".P")
+}
+
+/// Exchange prefix, base and quote of a crypto symbol ("KRAKEN:KASUSD" -> KRAKEN, KAS, USD; "BTC-USD" -> "", BTC, USD).
+pub fn crypto_parts(raw: &str) -> Option<(String, String, String)> {
+    let r = raw.to_uppercase();
+    let body = if r.ends_with(".P") { drop_last(&r, 2) } else { r };
+    let parts = split(&body, ':');
+    let exch = if parts.len() > 1 { parts[0] } else { "" };
+    let sym = parts.last().copied().unwrap_or("");
+    if sym.contains('-') {
+        let p = split(sym, '-');
+        return if p.len() == 2 && CRYPTO_QUOTES.contains(&p[1]) {
+            Some((exch.to_string(), p[0].to_string(), p[1].to_string()))
+        } else {
+            None
+        };
+    }
+    if !CRYPTO_EXCHANGES.contains(&exch) {
+        return None;
+    }
+    for q in ["USDT", "USDC", "USD", "EUR", "BTC"] {
+        if sym.ends_with(q) && count(sym) > q.len() {
+            return Some((exch.to_string(), drop_last(sym, q.len()), q.to_string()));
+        }
+    }
+    None
+}
+
+/// "BASE-QUOTE" (stablecoins shown as USD) if the symbol is crypto, else None.
+pub fn crypto_product(raw: &str) -> Option<String> {
+    let (_, b, q) = crypto_parts(raw)?;
+    Some(format!("{b}-{}", if q == "USDT" || q == "USDC" { "USD" } else { &q }))
+}
+
+const CURRENCIES: [&str; 25] = [
+    "USD", "EUR", "JPY", "GBP", "CHF", "CAD", "AUD", "NZD", "CNY", "CNH", "HKD", "SGD", "SEK", "NOK", "DKK", "MXN", "ZAR", "TRY",
+    "INR", "KRW", "BRL", "PLN", "ILS", "TWD", "THB",
+];
+
+pub(crate) fn is_currency(s: &str) -> bool {
+    CURRENCIES.contains(&s)
+}
+
+/// Display symbols that map to a different Yahoo ticker.
+pub fn yahoo_alias(sym: &str) -> Option<&'static str> {
+    Some(match sym {
+        "SPX500" => "^GSPC",
+        "NAS100" => "^NDX",
+        "US30" => "^DJI",
+        "NIKKEI" | "NI225" => "^N225",
+        "KOSPI" => "^KS11",
+        "MOVE" => "^MOVE",
+        "US03MY" => "^IRX",
+        "US05Y" => "^FVX",
+        "US30Y" => "^TYX",
+        "VX1!" => "^VIX",
+        "GOLD" => "GC=F",
+        "SILVER" => "SI=F",
+        "USOIL" => "CL=F",
+        "UKOIL" | "SPOTBRENT" => "BZ=F",
+        "NATURALGAS" => "NG=F",
+        "SOYBEAN" => "ZS=F",
+        "CORN" => "ZC=F",
+        "WHEAT" => "ZW=F",
+        "COPPER" => "HG=F",
+        "PLATINUM" => "PL=F",
+        _ => return None,
+    })
+}
+
+/// Yahoo ticker for a stock / ETF / index symbol. `now` picks the Nth nearest futures contract (CL2!).
+pub fn yahoo(raw: &str, now: Now) -> String {
+    let u = raw.to_uppercase();
+    let parts = split(&u, ':');
+    let exch = if parts.len() > 1 { parts[0] } else { "" };
+    let mut sym = parts.last().copied().unwrap_or("").to_string();
+    let index = match sym.as_str() {
+        "SPX" => Some("^GSPC"),
+        "NDX" => Some("^NDX"),
+        "DJI" => Some("^DJI"),
+        "VIX" => Some("^VIX"),
+        "RUT" => Some("^RUT"),
+        "IXIC" => Some("^IXIC"),
+        "DXY" => Some("DX-Y.NYB"),
+        "US10Y" | "TNX" => Some("^TNX"),
+        _ => None,
+    };
+    if let Some(i) = index {
+        if ["SP", "TVC", "CBOE", "NASDAQ", "DJ", "RUSSELL", "INDEX", ""].contains(&exch) {
+            return i.to_string();
+        }
+    }
+    if let Some(a) = yahoo_alias(&sym) {
+        if exch.is_empty()
+            || ["TVC", "CME", "CME_MINI", "CBOT", "COMEX", "NYMEX", "CBOE", "OANDA", "FX", "CAPITALCOM", "INDEX", "PEPPERSTONE", "TOCOM", "KRX"]
+                .contains(&exch)
+        {
+            return a.to_string();
+        }
+    }
+    match exch {
+        "TSX" => return sym.replace('.', "-") + ".TO",
+        "LSE" => return sym + ".L",
+        "HKEX" => return "0".repeat(4usize.saturating_sub(count(&sym))) + &sym + ".HK",
+        "SSE" => return sym + ".SS",
+        "SZSE" => return sym + ".SZ",
+        "KRX" => return sym + ".KS",
+        "TSE" => return sym + ".T",
+        "EURONEXT" => return sym + ".PA",
+        "MIL" => return sym + ".MI",
+        "XETR" => return sym + ".DE",
+        _ => {}
+    }
+    if sym.ends_with("1!") {
+        return drop_last(&sym, 2) + "=F"; // continuous futures: CL1! -> CL=F
+    }
+    if let Some(c) = futures::yahoo_contract(&sym, now) {
+        return c; // ZCZ6 -> ZCZ26.CBT, CL2! -> CLG27.NYM
+    }
+    // Currency pairs: EURUSD, FX:GBPJPY -> EURUSD=X.
+    if count(&sym) == 6 && is_currency(&prefix(&sym, 3)) && is_currency(&suffix(&sym, 3)) {
+        return sym + "=X";
+    }
+    // BRK.B -> BRK-B, but keep Yahoo's one-letter exchange suffixes (7203.T, VOD.L, SAP.F, ABC.V).
+    if let Some(dot) = sym.rfind('.') {
+        let after = &sym[dot + 1..];
+        if count(after) == 1 && !["T", "L", "F", "V"].contains(&after) {
+            sym = sym.replace('.', "-");
+        }
+    }
+    sym
+}
+
+/// Series that come from FRED (St. Louis Fed) rather than Yahoo.
+pub fn fred_alias(sym: &str) -> Option<&'static str> {
+    Some(match sym {
+        "US01Y" => "DGS1",
+        "US02Y" => "DGS2",
+        "US20Y" => "DGS20",
+        "DE10Y" => "IRLTLT01DEM156N",
+        "JP10Y" => "IRLTLT01JPM156N",
+        "GB10Y" => "IRLTLT01GBM156N",
+        "IT10Y" => "IRLTLT01ITM156N",
+        "FR10Y" => "IRLTLT01FRM156N",
+        _ => return None,
+    })
+}
+
+pub fn fred_series(raw: &str) -> Option<String> {
+    let u = raw.to_uppercase();
+    let parts = split(&u, ':');
+    if parts.len() == 2 && (parts[0] == "FRED" || parts[0] == "ECONOMICS") {
+        return Some(parts[1].to_string());
+    }
+    if parts.len() == 1 { fred_alias(parts[0]).map(String::from) } else { None }
+}
+
+/// CNBC symbol for US government bond yields.
+pub fn cnbc_us(sym: &str) -> Option<&'static str> {
+    Some(match sym {
+        "US01MY" | "US1M" => "US1M",
+        "US03MY" | "US3M" => "US3M",
+        "US06MY" | "US6M" => "US6M",
+        "US01Y" | "US1Y" => "US1Y",
+        "US02Y" | "US2Y" => "US2Y",
+        "US05Y" | "US5Y" => "US5Y",
+        "US07Y" | "US7Y" => "US7Y",
+        "US10Y" | "TNX" => "US10Y",
+        "US20Y" => "US20Y",
+        "US30Y" => "US30Y",
+        _ => return None,
+    })
+}
+
+/// CNBC symbol for government bond yields (real OHLC, unlike FRED's daily closes).
+pub fn cnbc_symbol(raw: &str) -> Option<String> {
+    let u = raw.to_uppercase();
+    let parts = split(&u, ':');
+    let exch = if parts.len() > 1 { parts[0] } else { "" };
+    if !["", "TVC", "CNBC", "BONDS"].contains(&exch) {
+        return None;
+    }
+    let sym = *parts.last()?;
+    if let Some(s) = cnbc_us(sym) {
+        return Some(s.to_string());
+    }
+    let p2 = prefix(sym, 2);
+    if count(sym) == 5 && sym.ends_with("10Y") && ["DE", "GB", "JP", "FR", "IT", "CA", "AU", "CN"].contains(&p2.as_str()) {
+        return Some(format!("{sym}-{p2}"));
+    }
+    None
+}
+
+/// Deribit volatility index currency for DVOL symbols.
+pub fn dvol_currency(raw: &str) -> Option<&'static str> {
+    let u = raw.to_uppercase();
+    if u == "DERIBIT:DVOL" || u == "DVOL" {
+        return Some("BTC");
+    }
+    if u == "DERIBIT:ETHDVOL" || u == "ETHDVOL" {
+        return Some("ETH");
+    }
+    None
+}
+
+/// Symbols with no free data source yet (computed crypto market caps).
+pub fn unsupported(raw: &str) -> bool {
+    let u = raw.to_uppercase();
+    u.starts_with("CRYPTOCAP:") && cap_series(&u).is_none()
+}
+
+/// Short name for display: every exchange prefix stripped ("FRED:SOFR - FRED:IORB" -> "SOFR - IORB").
+pub fn display(raw: &str) -> String {
+    if !raw.contains(':') {
+        return raw.to_string();
+    }
+    if raw.to_uppercase().starts_with(GEO_PREFIX) {
+        return drop_first(raw, count(GEO_PREFIX)) + " (geometric)";
+    }
+    // The regex [A-Za-z_]+: — a run of those characters followed by ':' goes, with the colon.
+    let c: Vec<char> = raw.chars().collect();
+    let word = |x: char| x.is_ascii_alphabetic() || x == '_';
+    let mut out = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        if word(c[i]) {
+            let mut j = i;
+            while j < c.len() && word(c[j]) {
+                j += 1;
+            }
+            if j < c.len() && c[j] == ':' {
+                i = j + 1;
+            } else {
+                out.extend(&c[i..j]);
+                i = j;
+            }
+        } else {
+            out.push(c[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// A company (stock/ETF on Yahoo) that can have earnings: not an index, future, FX pair, crypto, bond, macro series or
+/// formula.
+pub fn has_financials(raw: &str, now: Now) -> bool {
+    if crypto_product(raw).is_some()
+        || cap_series(raw).is_some()
+        || cnbc_symbol(raw).is_some()
+        || fred_series(raw).is_some()
+        || dvol_currency(raw).is_some()
+        || Expr::parse(raw).is_some()
+        || raw.ends_with('!')
+        || FuturesInfo::of(raw, now).is_some()
+    {
+        return false;
+    }
+    let y = yahoo(raw, now);
+    !y.starts_with('^') && !y.ends_with("=F") && !y.ends_with("=X") && !y.contains("-USD")
+}
+
+/// US-listed stock or ETF on Yahoo (has pre/post-market sessions).
+pub fn has_extended_session(raw: &str, now: Now) -> bool {
+    if crypto_product(raw).is_some()
+        || cap_series(raw).is_some()
+        || cnbc_symbol(raw).is_some()
+        || fred_series(raw).is_some()
+        || dvol_currency(raw).is_some()
+        || Expr::parse(raw).is_some()
+    {
+        return false;
+    }
+    let y = yahoo(raw, now);
+    !y.starts_with('^') && !y.ends_with("=F") && !y.ends_with("=X") && !y.contains('.')
+}
+
+/// Crypto market-cap series (CryptoCap.swift): "CRYPTOCAP:TOTAL", "CRYPTOCAP:BTC.D", or the bare dominance / TOTAL names.
+pub fn cap_series(raw: &str) -> Option<&'static str> {
+    const ALL: [&str; 13] = ["TOTAL", "TOTAL2", "TOTAL3", "OTHERS", "BTC.D", "ETH.D", "USDT.D", "USDC.D", "OTHERS.D", "BTC", "ETH", "USDT", "USDC"];
+    let up = raw.to_uppercase();
+    let u = trim_ws(&up);
+    if let Some(rest) = u.strip_prefix("CRYPTOCAP:") {
+        return ALL.iter().find(|s| **s == rest).copied();
+    }
+    let s = ALL.iter().find(|s| **s == u).copied()?;
+    if s.ends_with(".D") || ["TOTAL", "TOTAL2", "TOTAL3"].contains(&s) { Some(s) } else { None }
+}
+
+// MARK: - US session
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsSession {
+    Regular,
+    Pre,
+    Post,
+    Overnight,
+}
+
+impl UsSession {
+    pub fn name(self) -> &'static str {
+        match self {
+            UsSession::Regular => "regular",
+            UsSession::Pre => "pre",
+            UsSession::Post => "post",
+            UsSession::Overnight => "overnight",
+        }
+    }
+
+    /// Regular 9:30–16:00 New York time, pre 4:00–9:30, post 16:00–20:00, else overnight. `t`: seconds since 1970.
+    pub fn of(t: f64) -> UsSession {
+        let d = Utc.timestamp_opt(t.floor() as i64, 0).unwrap().with_timezone(&New_York);
+        match d.hour() * 60 + d.minute() {
+            570..=959 => UsSession::Regular,
+            240..=569 => UsSession::Pre,
+            960..=1199 => UsSession::Post,
+            _ => UsSession::Overnight,
+        }
+    }
+}
+
+// MARK: - CFD index names
+
+/// Where a CFD index name's prices come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexKind {
+    Perp,
+    Futures,
+    Cash,
+}
+
+impl IndexKind {
+    pub const ALL: [IndexKind; 3] = [IndexKind::Perp, IndexKind::Futures, IndexKind::Cash];
+    pub fn name(self) -> &'static str {
+        match self {
+            IndexKind::Perp => "perp",
+            IndexKind::Futures => "futures",
+            IndexKind::Cash => "cash",
+        }
+    }
+    pub fn title(self) -> &'static str {
+        match self {
+            IndexKind::Perp => "Perpetual",
+            IndexKind::Futures => "Futures",
+            IndexKind::Cash => "Cash index",
+        }
+    }
+}
+
+/// A stock index under its broker names (NAS100, US500 …) and its markets.
+#[derive(Clone, Copy, Debug)]
+pub struct IndexFamily {
+    pub name: &'static str,
+    pub aliases: &'static [&'static str],
+    pub cash: &'static str,
+    pub futures: Option<&'static str>,
+    pub perp: Option<&'static str>,
+}
+
+impl IndexFamily {
+    pub fn symbol(&self, k: IndexKind) -> Option<&'static str> {
+        match k {
+            IndexKind::Perp => self.perp,
+            IndexKind::Futures => self.futures,
+            IndexKind::Cash => Some(self.cash),
+        }
+    }
+    pub fn kinds(&self) -> Vec<IndexKind> {
+        IndexKind::ALL.into_iter().filter(|k| self.symbol(*k).is_some()).collect()
+    }
+}
+
+/// HIP-3 market -> the base it's listed under (HYPERLIQUID:<base>USD.P).
+pub const HIP3_PERPS: [(&str, &str); 2] = [("xyz:XYZ100", "XYZ100"), ("xyz:SP500", "SP500")];
+
+pub const INDEX_FAMILIES: [IndexFamily; 4] = [
+    IndexFamily {
+        name: "Nasdaq 100",
+        aliases: &["NAS100", "US100", "USTEC", "USTECH", "NDX100", "NAS100USD", "USTECH100"],
+        cash: "NDX",
+        futures: Some("NQ1!"),
+        perp: Some("HYPERLIQUID:XYZ100USD.P"),
+    },
+    IndexFamily {
+        name: "S&P 500",
+        aliases: &["US500", "SPX500", "SP500", "USA500", "SPX500USD", "US500USD"],
+        cash: "SPX",
+        futures: Some("ES1!"),
+        perp: Some("HYPERLIQUID:SP500USD.P"),
+    },
+    IndexFamily { name: "Dow Jones 30", aliases: &["US30", "DJ30", "WS30", "USA30", "US30USD"], cash: "DJI", futures: Some("YM1!"), perp: None },
+    IndexFamily {
+        name: "Russell 2000",
+        aliases: &["US2000", "RUSSELL2000", "US2K", "US2000USD"],
+        cash: "RUT",
+        futures: Some("RTY1!"),
+        perp: None,
+    },
+];
+
+/// The family of an index name, with or without a broker prefix (CAPITALCOM:NAS100, OANDA:NAS100USD).
+pub fn index_family(raw: &str) -> Option<&'static IndexFamily> {
+    let r = raw.to_uppercase();
+    if r.ends_with(".P") {
+        return None;
+    }
+    let parts = split(&r, ':');
+    if parts.len() > 2 {
+        return None;
+    }
+    let sym = *parts.last()?;
+    if parts.len() == 2
+        && ![
+            "CAPITALCOM", "OANDA", "PEPPERSTONE", "FOREXCOM", "FX", "ICMARKETS", "FPMARKETS", "EIGHTCAP", "BLACKBULL", "VANTAGE", "FXCM", "SAXO",
+            "IG", "TVC", "CURRENCYCOM", "TRADENATION", "BITGET",
+        ]
+        .contains(&parts[0])
+    {
+        return None;
+    }
+    INDEX_FAMILIES.iter().find(|f| f.aliases.contains(&sym))
+}
+
+/// "Hyperliquid perp (trade.xyz XYZ100)", "CME NQ futures", "Nasdaq 100 cash index".
+pub fn index_source_title(f: &IndexFamily, k: IndexKind) -> String {
+    match k {
+        IndexKind::Perp => {
+            let base = f.perp.and_then(crypto_parts).map(|p| p.1).unwrap_or_default();
+            format!("Hyperliquid perp (trade.xyz {base})")
+        }
+        IndexKind::Futures => format!("CME {} futures", f.futures.map(|s| s.replace("1!", "")).unwrap_or_default()),
+        IndexKind::Cash => format!("{} cash index", f.name),
+    }
+}
