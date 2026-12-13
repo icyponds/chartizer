@@ -34,6 +34,20 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         CODE_SIGN_STYLE: Automatic   # pick your team in Xcode to run on your phone; build-ios.sh builds unsigned
+  # Gesture checks in the running app (long-press, pinch, drag, menus): scripts/ios-ui-tests.sh.
+  ChartizerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: ChartizerMobile
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.icypools.chartizer.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: ChartizerMobile
+        CODE_SIGN_STYLE: Automatic
 schemes:
   # Shared, so opening the project in Xcode and pressing ⌘R runs the app in an iPhone simulator.
   Chartizer:
@@ -42,3 +56,7 @@ schemes:
         ChartizerMobile: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - ChartizerUITests

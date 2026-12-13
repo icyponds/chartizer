@@ -15,7 +15,7 @@ struct ChartizerMobileApp: App {
                 // Match system leaves the scheme to the system (SystemAppearanceReader reads it); otherwise the theme's.
                 .modifier(SystemAppearanceReader(store: store))
                 .preferredColorScheme(ThemeState.shared.followsSystem ? nil : ThemeState.shared.current.dark ? .dark : .light)
-                .onAppear { store.ensureWindow(Store.mainWindowID); CloudSync.shared.start(store: store); store.writeSelfTestIfAsked() }
+                .onAppear { store.ensureWindow(Store.mainWindowID); CloudSync.shared.start(store: store); store.writeSelfTestIfAsked(); UITestProbe.start(store) }
                 .onChange(of: phase) { _, p in if p == .active, CloudSync.shared.enabled { CloudSync.shared.syncNow() } }
         }
     }
@@ -436,6 +436,7 @@ struct ChartTab: View {
                     Button(role: .destructive) { store.compareSymbols = []; store.compareBars = [:] } label: { Label("Remove compares", systemImage: "xmark") }
                 }
             } label: { Image(systemName: "slider.horizontal.3") }
+            .accessibilityLabel("Chart menu")
             }
             .padding(.horizontal, 14).padding(.vertical, 8)
             .glassCapsule(interactive: true)

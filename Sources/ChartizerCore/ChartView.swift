@@ -317,6 +317,8 @@ struct ChartView: View {
             #endif
             .onKeyPress(.escape) { eventPopover = nil; pending = []; selected = nil; selectedSeries = nil; onToolFinished(); return .handled }
             .stableContextMenu { chartMenu() }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("chart")
         }
         .onAppear {
             // Debug hook for window captures: CHARTIZER_POPOVER=ma opens the moving-average settings, or an indicator's

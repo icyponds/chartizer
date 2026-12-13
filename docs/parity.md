@@ -2,38 +2,38 @@
 
 Every Mac feature and where it stands on iOS. `✓` done, `◐` partly, `✗` missing, `Mac-only` with the reason.
 Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the running iOS app and this file says so.
-"Verified on iOS" is the date it was last checked in the Simulator (with a screenshot or the smoke test), or `not yet`.
+"Verified on iOS" is the date it was last checked in the Simulator (with a screenshot, the smoke test or the gesture UI tests in `scripts/ios-ui-tests.sh`), or `not yet`.
 `scripts/check-dod.sh` fails on `✗` rows and on rows without the column, and counts the `not yet` ones.
 
 | Feature | iOS | Verified on iOS | Notes |
 |---|---|---|---|
 | Watchlists: lists, sections, collapse, reorder, remove | ✓ | 2026-12-12 sim | Swipe to remove, drag to reorder; an empty list says how to add symbols (Mac too) |
-| Watchlists: rename list or section, move a symbol between sections | ✓ | not yet | Long-press a section header or a ticker; Rename in the ⋯ menu |
+| Watchlists: rename list or section, move a symbol between sections | ✓ | 2026-12-13 UI test | Long-press a section header or a ticker; Rename in the ⋯ menu |
 | Watchlists: same lists as the Mac | ✓ | 2026-12-12 sim | iCloud Drive sync (Settings), or export / import |
 | Watchlist rows: logo, flag, last, change, extended hours | ✓ | 2026-12-12 sim | |
 | Watchlist rows: names under symbols (futures, econ, bonds, crypto) | ✓ | 2026-12-12 sim | Same names, "Spread" for formulas |
-| Watchlist tick flash | ✓ | not yet | Shared row code |
+| Watchlist tick flash | ✓ | 2026-12-13 UI test | Shared row code |
 | Watchlist tab strip (several lists side by side) | ✓ | 2026-12-12 sim | A row of list tabs above the list (and the picker in the title) |
 | Chart: candles, bars, line, area, baseline, Heikin-Ashi | ✓ | 2026-12-12 sim | |
 | Chart style: colors, sizes | ✓ | 2026-12-12 sim | |
 | Timeframes: all, starred ones as chips, outlined selection | ✓ | 2026-12-12 sim | |
 | Saved zoom per chart as candle width (holds across timeframes) | ✓ | 2026-12-12 sim | Pinch |
-| Zoom past the history (short histories) | ✓ | not yet | |
+| Zoom past the history (short histories) | ✓ | 2026-12-13 UI test | |
 | Log, %, invert, auto scale, ETH | ✓ | 2026-12-12 sim | Chart menu |
 | Indicators: add, settings, panes | ✓ | 2026-12-12 sim | Full-height list with search and Done: what's on the chart (tap to edit, swipe to remove), then the library |
 | Moving averages set | ✓ | 2026-12-12 sim | |
 | Compare symbols | ✓ | 2026-12-12 sim | Chart menu → Compare with…, or long-press / swipe a search result or watchlist row; remove from the legend |
-| Drawing tools, magnet mode (snap to OHLC) | ✓ | not yet | Pencil beside the timeframes: pick a tool, tap its points; tap a drawing to select it and drag its handles, long-press for Delete; magnet, lock and clear in the same bar |
+| Drawing tools, magnet mode (snap to OHLC) | ✓ | 2026-12-13 UI test | Pencil beside the timeframes: pick a tool, tap its points; tap a drawing to select it and drag its handles, long-press for Delete; magnet, lock and clear in the same bar |
 | E / D event bubbles and cards | ✓ | 2026-12-12 sim | Shared; larger touch target |
 | D badge (delayed data), EOD badge | ✓ | 2026-12-12 sim | Shared row code |
 | Multi-chart grid and per-chart timeframes | ✓ | 2026-12-12 sim | Chart menu → Charts: 1–3 stacked or 2 × 2 (iPad: side by side, 3 × 2 too); tap a chart to make it active; sync toggles |
-| Layouts: save, load, rename | ✓ | not yet | Chart menu → Layout; layouts sync with the Mac |
+| Layouts: save, load, rename | ✓ | 2026-12-13 UI test | Chart menu → Layout; layouts sync with the Mac |
 | Financials: all tabs | ✓ | 2026-12-12 sim | All five tabs fit the width (short names on the phone) |
 | Forward earnings estimates (multi-year) | ✓ | 2026-12-12 sim | Same financials sheet |
 | Futures curve and structure label | ✓ | 2026-12-12 sim | |
 | Options: chain, greeks, Columns | ✓ | 2026-12-12 sim | Greeks toggle on phone |
 | Options: 35 grouped strategies (delta-picked strikes), legs, payoff, saved strategies | ✓ | 2026-12-12 sim | Shared view |
-| Options: payoff zoom | ✓ | not yet | Pinch, drag, double-tap |
+| Options: payoff zoom | ✓ | 2026-12-13 UI test | Pinch, drag, double-tap |
 | Options: all strikes | ✓ | 2026-12-12 sim | "All" toggle |
 | Search: results, + per result (watchlist, section, another list; ✓ when already in the list), compare button, names for watchlist symbols, instant local results | ✓ | 2026-12-12 sim | Type-anywhere is Mac-only (no hardware keyboard needed on iOS); same + and compare buttons on each row |
 | Search: exchange column, flags, spot/perp tags | ✓ | 2026-12-12 sim | Exchange with flag and the type tag on the right of each result |
@@ -43,9 +43,9 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 | Settings sections: General, Appearance, Chart, Data Sources, Sync (AI Control) | ✓ | 2026-12-12 sim | Mac: tabs along the top of a resizable Settings window that opens centered; iPhone: a list of pages, as in the system Settings app. AI Control is Mac-only (no MCP server on iOS) |
 | Settings: preferences (flash, names, futures names…) | ✓ | 2026-12-12 sim | Flash, futures names, SEC email, data sources, sync, reset (AI control is Mac-only) |
 | Undo / redo of changes | ✓ | 2026-12-12 sim | Undo / redo glass buttons beside the timeframes while there is something to undo, and at the top of the chart and watchlist menus (Mac: ⌘Z, ⇧⌘Z) |
-| Price axis stretch: drag the axis (chart or indicator pane), double-click to fit; saved per chart | ✓ | not yet | Drag or pinch vertically on the axis; double-tap it to fit |
+| Price axis stretch: drag the axis (chart or indicator pane), double-click to fit; saved per chart | ✓ | 2026-12-13 UI test | Drag or pinch vertically on the axis; double-tap it to fit |
 | Date & price range label: change, bars and elapsed time (days on daily charts; d/h/m intraday) | ✓ | 2026-12-12 sim | Same label |
-| Menus mark the current choice with a checkmark (chart type, watchlist, layout, grid, crypto feed, timeframe, drawing tool) | ✓ | not yet | Same menus, same checkmarks |
+| Menus mark the current choice with a checkmark (chart type, watchlist, layout, grid, crypto feed, timeframe, drawing tool) | ✓ | 2026-12-13 UI test | Same menus, same checkmarks |
 | Volume profile style (filled / outline only / both), outline width, opacity sliders | ✓ | 2026-12-12 sim | Same indicator settings sheet |
 | Number fields: a Done key over the iPhone number pad, scroll to dismiss | ✓ | 2026-12-12 sim | Indicator, moving average and portfolio settings |
 | Moving averages: 8 types, source, offset, width, dash; every indicator's inputs, source, MA type, line styles, levels, decimals; save as my default / reset | ✓ | 2026-12-12 sim | Same settings as forms: tap a legend line, or Indicators → On the chart / Moving averages |
@@ -61,9 +61,9 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 | Volume profiles (visible range, fixed period) | ✓ | 2026-12-12 sim | Same settings, edited from the Indicators sheet |
 | VWAP: anchors (period, bars in view, date), ±σ bands, several at once | ✓ | 2026-12-12 sim | Same anchors and bands, edited from the Indicators sheet. Right-click "Anchor VWAP here" is Mac-only (no hover on touch): pick a date in the editor |
 | Brokerage data sources (IBKR first on the Mac, then Schwab, E*TRADE, tastytrade, Tradier, Alpaca), order, fallback to Yahoo | ✓ | 2026-12-12 sim | Same Data sources section in Settings; sign-ins are per device (Keychain, not synced) |
-| Broker setup help (ⓘ on each broker) | ✓ | not yet | Same popover |
+| Broker setup help (ⓘ on each broker) | ✓ | 2026-12-13 UI test | Same popover |
 | Interactive Brokers through the Client Portal Gateway | Mac-only | — | IBKR's gateway runs on the Mac and is reached at localhost; the iPhone can't reach it |
-| Rounded tick flash (toolbar price, watchlist prices) | ✓ | not yet | Same |
+| Rounded tick flash (toolbar price, watchlist prices) | ✓ | 2026-12-13 UI test | Same |
 | Watchlist: soft capsule highlight on the chart's symbol, a symbol picked elsewhere scrolled into view only if off-screen, clicks never scroll | ✓ | 2026-12-12 sim | Same highlight; on returning to the list it shows the chart's symbol |
 | Panels close with × at top left (and Esc / click outside on Mac, swipe on iOS) | ✓ | 2026-12-12 sim | Same header on both |
 | Chart themes (8 families, each light and dark), whole-chart palette | ✓ | 2026-12-12 sim | Chart style sheet; Settings → Appearance for mixing |

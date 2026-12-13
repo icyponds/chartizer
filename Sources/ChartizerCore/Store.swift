@@ -196,7 +196,8 @@ final class Store {
                     case "layout": self.saveLayoutAs(arg)
                     case "strategy":
                         // After the options sheet loaded its chain (CHARTIZER_SHEET=options).
-                        try? await Task.sleep(for: .seconds(6))
+                        try? await Task.sleep(for: .seconds(2))
+                        for _ in 0..<60 where self.options.chain == nil && self.options.spot <= 0 { try? await Task.sleep(for: .milliseconds(500)) }
                         if let p = StrategyPreset.allCases.first(where: { $0.rawValue.lowercased() == arg.replacingOccurrences(of: "_", with: " ").lowercased() }) { await self.applyPreset(p) }
                     default: break
                     }

@@ -55,6 +55,7 @@ private struct BrokerRow: View {
                         .foregroundStyle(status.isConnected ? Color(hex: "#089981") : (status == .notSetUp ? .secondary : Color(hex: "#F23645")))
                 }
                 Button { showHelp = true } label: { Image(systemName: "info.circle") }
+                    .accessibilityLabel("\(broker.title) setup help")
                     .tip("How to get \(broker.title) API access")
                     .popover(isPresented: $showHelp, arrowEdge: .trailing) { help }
                 Spacer()
@@ -105,9 +106,14 @@ private struct BrokerRow: View {
         }
         .font(.callout)
         .padding(14)
-        .frame(width: 340)
         #if os(iOS)
-        .presentationCompactAdaptation(.popover)
+        // iPhone: a 340 pt popover with its arrow on the trailing edge ran off the left of the screen; a sheet is
+        // the native form there. iPad keeps the popover.
+        .frame(maxWidth: Platform.phoneIdiom ? .infinity : 340, alignment: .leading)
+        .presentationDetents([.medium, .large])
+        .presentationCompactAdaptation(Platform.phoneIdiom ? .sheet : .popover)
+        #else
+        .frame(width: 340)
         #endif
     }
 

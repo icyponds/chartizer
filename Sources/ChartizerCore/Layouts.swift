@@ -29,9 +29,15 @@ struct ChartLayout: Codable, Identifiable, Equatable {
                     autoScale: Defaults.autoScale, extendedHours: Defaults.extendedHours)
     }
 
+    private static func sansIDs(_ m: [MovingAverage]) -> [MovingAverage] { m.map { var x = $0; x.id = ChartLayout.defaultID; return x } }
+    private static func sansIDs(_ s: [Study]) -> [Study] { s.map { var x = $0; x.id = ChartLayout.defaultID; return x } }
+
     /// Same chart setup, ignoring id and name (for the "modified" dot).
     func sameSetup(as o: ChartLayout) -> Bool {
-        interval == o.interval && chartStyle == o.chartStyle && studies == o.studies && movingAverages == o.movingAverages
+        // Compared without ids: the built-in Default makes its moving averages afresh (new ids) each time it's read,
+        // which kept it marked changed although nothing was.
+        interval == o.interval && chartStyle == o.chartStyle && Self.sansIDs(studies) == Self.sansIDs(o.studies)
+            && Self.sansIDs(movingAverages) == Self.sansIDs(o.movingAverages)
             && Set(hidden) == Set(o.hidden) && logScale == o.logScale && percentScale == o.percentScale && inverted == o.inverted
             && autoScale == o.autoScale && extendedHours == o.extendedHours && (layers ?? []) == (o.layers ?? [])
             && (symbol == nil || symbol == o.symbol) && (compares == nil || compares == o.compares)

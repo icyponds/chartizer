@@ -14,7 +14,7 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
 - `Sources/ChartizerMCP`: the stdio bridge for MCP clients.
 - `Sources/ChartizerMobile`: the iOS app's shell (tab bar: watchlists, chart, search, settings). Project in
   `ios/project.yml` (XcodeGen); `./build-ios.sh` builds an unsigned .ipa, `./build-ios.sh sim` a simulator app.
-  Debug hooks: `CHARTIZER_TAB=chart|search|settings`, `CHARTIZER_SHEET=options|financials|curve|indicators|style|portfolio|ma|study`, `CHARTIZER_SETTINGS_PAGE=<section>`, `CHARTIZER_OPTIONS_PAGE=strategy`, `CHARTIZER_SCROLL=bottom` (pass them with
+  Debug hooks: `CHARTIZER_TAB=chart|search|settings`, `CHARTIZER_SHEET=options|financials|curve|indicators|style|portfolio|ma|study`, `CHARTIZER_SETTINGS_PAGE=<section>`, `CHARTIZER_OPTIONS_PAGE=strategy`, `CHARTIZER_SCROLL=bottom`, `CHARTIZER_UITEST=<file>` (state probe for UI tests), `CHARTIZER_FAKE_TICKS=1` (pass them with
   `SIMCTL_CHILD_` in front to `xcrun simctl launch`). iOS has no MCP server.
 
 ## Rules
@@ -73,6 +73,8 @@ A feature or fix counts as done only when all four hold:
 missing from the README. Run `scripts/install-hooks.sh` once per clone: the commit-msg hook refuses a commit that
 changes the Mac app (`Sources/Chartizer`, the MCP server aside) without touching `Sources/ChartizerMobile` or
 `docs/parity.md` (or a `Parity: <reason>` line in the message for a Mac-only change), and the commit and push hooks run
-check-dod. `scripts/ios-smoke.sh` installs the iOS app on a fresh throwaway simulator, checks its first-run state
+check-dod. `scripts/ios-ui-tests.sh` runs the gesture UI tests (ios/UITests: long-press menus, layouts, drawing, pinch zoom,
+axis stretch, payoff zoom, broker help, tick flash) on a throwaway simulator; `SHOTS=<dir>` keeps their screenshots.
+`scripts/ios-smoke.sh` installs the iOS app on a fresh throwaway simulator, checks its first-run state
 against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each tab.
 

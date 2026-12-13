@@ -83,3 +83,11 @@ For each: quote, change, extended hours, chart on 1m / 1h / D / W / M, name and 
 
 | Date | Platforms | Found | Fixed in |
 |---|---|---|---|
+| 2026-12-13 | Mac, iOS | FX daily candles closed at the day's open (Yahoo) | 246488e |
+| 2026-12-13 | Mac, iOS | GOLD, USOIL and other `=F` / `^` aliases got the wrong asset class (broker routing) | 246488e |
+| 2026-12-13 | Mac | `CHARTIZER_VALIDATE` run took over the running copy's MCP socket | 850c5ed |
+| 2026-12-13 | iPhone | Dividends header crowded; futures search names kept their contract month | 850c5ed, 3854e59 |
+| 2026-12-13 | Mac, iOS | Undo of save/rename/delete layout left the layout list changed | 21518a1 |
+| 2026-12-13 | MCP | Unknown tool parameters ignored silently (`create_watchlist` with symbols made an empty list) | aca5c55 |
+| 2026-12-13 | Mac, iOS | Built-in Default layout always marked "(changed)" (moving averages got new ids on each read) | gesture-test commit |
+| 2026-12-13 | iPhone | Broker setup help popover ran off the left edge of the screen | gesture-test commit |

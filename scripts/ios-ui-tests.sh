@@ -1,0 +1,29 @@
+#!/bin/sh
+# iOS gesture tests (ios/UITests): long-presses, menus, pinches, drags and double-taps in the running app, on a fresh
+# throwaway simulator that is deleted afterwards. Screenshots from each test are exported to $SHOTS if set.
+# Usage: scripts/ios-ui-tests.sh [device type, default "iPhone 17 Pro"] [-only-testing:ChartizerUITests/GestureTests/testX]
+cd "$(dirname "$0")/.." || exit 1
+set -e
+(cd ios && xcodegen generate --quiet)
+RT=$(xcrun simctl list runtimes | grep -o 'com.apple.CoreSimulator.SimRuntime.iOS-[0-9-]*' | tail -1)
+DEV=$(xcrun simctl create chartizer-uitests "${1:-iPhone 17 Pro}" "$RT")
+OUT=$(mktemp -d)
+DD=$(mktemp -d)
+cleanup() { xcrun simctl shutdown "$DEV" >/dev/null 2>&1; xcrun simctl delete "$DEV" >/dev/null 2>&1; rm -rf "$OUT" "$DD"; }
+trap cleanup EXIT
+shift 2>/dev/null || true
+status=0
+xcodebuild test -quiet -project ios/ChartizerMobile.xcodeproj -scheme Chartizer -destination "id=$DEV" \
+  -derivedDataPath "$DD" -resultBundlePath "$OUT/r.xcresult" CODE_SIGNING_ALLOWED=NO "$@" || status=$?
+if [ -n "$SHOTS" ]; then
+  mkdir -p "$SHOTS"
+  xcrun xcresulttool export attachments --path "$OUT/r.xcresult" --output-path "$SHOTS" >/dev/null 2>&1 && echo "Screenshots in $SHOTS"
+fi
+[ $status = 0 ] || xcrun xcresulttool get test-results tests --path "$OUT/r.xcresult" 2>/dev/null | python3 -c '
+import json, sys
+def walk(n):
+    if n.get("nodeType") == "Failure Message": print("  " + n.get("name", "")[:400])
+    for c in n.get("children", []): walk(c)
+for t in json.load(sys.stdin).get("testNodes", []): walk(t)' || true
+[ $status = 0 ] && echo "iOS UI tests: OK" || echo "iOS UI tests: FAILED"
+exit $status

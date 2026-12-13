@@ -701,6 +701,8 @@ struct PayoffChart: View {
                 }
                 .onEnded { _ in pinch = nil })
             .onTapGesture(count: 2) { onView(nil) }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("payoffChart")
         }
         .onAppear(perform: installScroll)
         .onDisappear(perform: removeScroll)
