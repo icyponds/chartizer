@@ -1,0 +1,22 @@
+{
+  "areas" : {
+    "curve.contracts" : {
+      "h" : "b523f344e4a54eba",
+      "n" : 816
+    },
+    "curve.label" : {
+      "h" : "66dafaebdfa7f0ca",
+      "n" : 212
+    },
+    "curve.model" : {
+      "h" : "1af3b9faedf4a4db",
+      "n" : 664
+    },
+    "curve.spec" : {
+      "h" : "e62b842bd9bfc940",
+      "n" : 1568
+    }
+  },
+  "now" : 1797203538,
+  "zone" : "America\/New_York"
+}

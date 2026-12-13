@@ -4,7 +4,8 @@
 
 use crate::chart::{Anchor, Op, Rect, Rgba, Seg};
 use crate::fin_view::{axis_scale, GREEN, RED};
-use crate::format::fmt;
+use crate::format::{fmt, printf_f};
+use crate::ta::{max2, swift_max, swift_min};
 use crate::futures::{CurveSpec, CurveStructure};
 use serde_json::{json, Value};
 
@@ -28,9 +29,17 @@ impl CurveContract {
 
     /// "Mar '27".
     pub fn label(&self) -> String {
-        use chrono::TimeZone;
-        chrono::Utc.timestamp_opt(self.month as i64, 0).single().map(|d| d.format("%b '%y").to_string()).unwrap_or_default()
+        label_of(self.month)
     }
+}
+
+/// A contract month as the window names it, "Mar '27" (the month's abbreviation and two-digit year, in UTC).
+pub fn label_of(month: f64) -> String {
+    use chrono::TimeZone;
+    if !month.is_finite() {
+        return String::new();
+    }
+    chrono::Utc.timestamp_opt(month.floor() as i64, 0).single().map(|d| d.format("%b '%y").to_string()).unwrap_or_default()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -89,27 +98,117 @@ fn past(c: &CurveContract, o: Overlay, now: f64) -> Option<f64> {
     c.close_on_or_before(now - o.days() * DAY)
 }
 
-fn signed(v: f64) -> String {
-    format!("{v:+.2}")
+/// A text and its color: hex, "secondary", or None for the primary color.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cell {
+    pub text: String,
+    pub color: Option<&'static str>,
+}
+
+/// A summary tile.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tile {
+    pub title: String,
+    pub value: String,
+    pub color: Option<&'static str>,
+    pub help: String,
+}
+
+/// What the window shows besides the drawing (Swift's CurveModel): the summary tiles (two contracts or more), each
+/// contract's label and past closes (per overlay in `Overlay::ALL` order), the value axis for today plus the shown
+/// overlays, the tips (title, Last, then each shown overlay) and the table cells (vs 1W … 1Y).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Model {
+    pub tiles: Vec<Tile>,
+    pub labels: Vec<String>,
+    pub past: Vec<Vec<Option<f64>>>,
+    pub lo: f64,
+    pub hi: f64,
+    pub ticks: Vec<f64>,
+    pub tips: Vec<Vec<Cell>>,
+    pub table: Vec<Vec<Cell>>,
+}
+
+pub const SECONDARY: &str = "secondary";
+
+fn up_down(up: bool) -> Option<&'static str> {
+    Some(if up { GREEN } else { RED })
+}
+
+pub fn model(cs: &[CurveContract], shown: &[Overlay], now: f64) -> Model {
+    let labels: Vec<String> = cs.iter().map(|c| c.label()).collect();
+    let past: Vec<Vec<Option<f64>>> = Overlay::ALL.iter().map(|o| cs.iter().map(|c| self::past(c, *o, now)).collect()).collect();
+    let at = |i: usize, o: Overlay| past[Overlay::ALL.iter().position(|x| *x == o).unwrap()][i];
+    let mut tiles = vec![];
+    if cs.len() >= 2 {
+        let (m1, m2) = (cs[0].last, cs[1].last);
+        let far = if cs.len() >= 12 { &cs[11] } else { &cs[cs.len() - 1] };
+        let (near, whole) = (m2 - m1, far.last - m1);
+        let shape = CurveStructure::new(&cs.iter().map(|c| c.last).collect::<Vec<_>>());
+        let far_name = if cs.len() >= 12 { "M12".to_string() } else { format!("M{}", cs.len()) };
+        let help = format!(
+            "Of the {} month-to-month steps (first 12 contracts): {} up, {} down, {} flat (within ±0.1%). Contango or backwardation when 75% of the moves agree.",
+            shape.up + shape.down + shape.flat, shape.up, shape.down, shape.flat
+        );
+        let tile = |title: String, value: String, color: Option<&'static str>, help: String| Tile { title, value, color, help };
+        tiles = vec![
+            tile(format!("Front month ({})", labels[0]), fmt(m1), None, String::new()),
+            tile("M1–M2 spread".into(), printf_f(near, 2, true), up_down(near >= 0.0), String::new()),
+            tile(
+                format!("M1–{far_name} spread ({})", far.label()),
+                format!("{} ({}%)", printf_f(whole, 2, true), printf_f(whole / m1 * 100.0, 1, true)),
+                up_down(whole >= 0.0),
+                String::new(),
+            ),
+            tile("Structure".into(), shape.label.to_string(), None, help),
+        ];
+    }
+    let mut vals: Vec<f64> = cs.iter().map(|c| c.last).collect();
+    for o in shown {
+        vals.extend((0..cs.len()).filter_map(|i| at(i, *o)));
+    }
+    let (top, bottom) = if vals.is_empty() { (1.0, 0.0) } else { (swift_max(&vals), swift_min(&vals)) };
+    let span = max2(top - bottom, top * 0.002);
+    let (lo, hi, ticks) = axis_scale(bottom - span * 0.08, top + span * 0.08, 5);
+    let cell = |text: String, color: Option<&'static str>| Cell { text, color };
+    let mut tips = vec![];
+    let mut table = vec![];
+    for (i, c) in cs.iter().enumerate() {
+        let mut tip = vec![cell(format!("{} · {}", labels[i], c.symbol), None), cell(format!("Last  {}", fmt(c.last)), None)];
+        for o in shown {
+            tip.push(match at(i, *o) {
+                Some(p) => {
+                    let d = c.last - p;
+                    cell(format!("vs {}  {} ({}%)", o.id(), printf_f(d, 2, true), printf_f(d / p * 100.0, 1, true)), up_down(d >= 0.0))
+                }
+                None => cell(format!("vs {}  n/a", o.id()), Some(SECONDARY)),
+            });
+        }
+        tips.push(tip);
+        table.push(
+            Overlay::ALL
+                .iter()
+                .map(|o| match at(i, *o) {
+                    Some(p) => cell(format!("{}%", printf_f((c.last - p) / p * 100.0, 1, true)), up_down(c.last >= p)),
+                    None => cell("—".into(), Some(SECONDARY)),
+                })
+                .collect(),
+        );
+    }
+    Model { tiles, labels, past, lo, hi, ticks, tips, table }
+}
+
+/// Null for the primary and secondary colors (the shells pick those), else the hex.
+fn color_json(c: Option<&'static str>) -> Value {
+    match c {
+        Some(h) if h != SECONDARY => json!(h),
+        _ => Value::Null,
+    }
 }
 
 /// Summary tiles: [title, value, color hex or null, help].
 pub fn summary(cs: &[CurveContract]) -> Value {
-    if cs.len() < 2 {
-        return json!([]);
-    }
-    let (m1, m2) = (cs[0].last, cs[1].last);
-    let far = if cs.len() >= 12 { &cs[11] } else { &cs[cs.len() - 1] };
-    let (near, whole) = (m2 - m1, far.last - m1);
-    let shape = CurveStructure::new(&cs.iter().map(|c| c.last).collect::<Vec<_>>());
-    let col = |v: f64| if v >= 0.0 { GREEN } else { RED };
-    let farn = if cs.len() >= 12 { "M12".to_string() } else { format!("M{}", cs.len()) };
-    json!([
-        [format!("Front month ({})", cs[0].label()), fmt(m1), null, ""],
-        ["M1–M2 spread", signed(near), col(near), ""],
-        [format!("M1–{farn} spread ({})", far.label()), format!("{:+.2} ({:+.1}%)", whole, whole / m1 * 100.0), col(whole), ""],
-        ["Structure", shape.label, null, format!("Of the {} month-to-month steps (first 12 contracts): {} up, {} down, {} flat (within ±0.1%). Contango or backwardation when 75% of the moves agree.", shape.up + shape.down + shape.flat, shape.up, shape.down, shape.flat)],
-    ])
+    Value::Array(model(cs, &[], 0.0).tiles.into_iter().map(|t| json!([t.title, t.value, color_json(t.color), t.help])).collect())
 }
 
 /// Left and right margins of the plot (labels need room under the first dot; the axis on the right).
@@ -133,14 +232,7 @@ pub fn chart(cs: &[CurveContract], overlays: &[Overlay], now: f64, w: f64, h: f6
     let secondary = Rgba::hex(if dark { "#9598A1" } else { "#787B86" });
     let (top, bottom) = (10.0, 20.0);
     let plot = Rect { x: PLOT_LEFT, y: top, w: (w - AXIS_W - PLOT_LEFT).max(10.0), h: (h - top - bottom).max(10.0) };
-    let mut vals: Vec<f64> = cs.iter().map(|c| c.last).collect();
-    for o in overlays {
-        vals.extend(cs.iter().filter_map(|c| past(c, *o, now)));
-    }
-    let (mn, mx) = (vals.iter().cloned().fold(f64::INFINITY, f64::min), vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max));
-    let (mn, mx) = if vals.is_empty() { (0.0, 1.0) } else { (mn, mx) };
-    let span = (mx - mn).max(mx * 0.002);
-    let (lo, hi, ticks) = axis_scale(mn - span * 0.08, mx + span * 0.08, 5);
+    let Model { lo, hi, ticks, .. } = model(cs, overlays, now);
     let n = cs.len();
     let step = if n > 1 { plot.w / (n - 1) as f64 } else { plot.w };
     let y = |v: f64| plot.max_y() - (v - lo) / (hi - lo) * plot.h;
@@ -176,32 +268,20 @@ pub fn chart(cs: &[CurveContract], overlays: &[Overlay], now: f64, w: f64, h: f6
 
 /// The hovered contract's numbers: title, then [text, color or null] lines.
 pub fn tip(c: &CurveContract, overlays: &[Overlay], now: f64) -> Value {
-    let mut lines = vec![json!([format!("Last  {}", fmt(c.last)), null])];
-    for o in overlays {
-        lines.push(match past(c, *o, now) {
-            Some(p) => {
-                let d = c.last - p;
-                json!([format!("vs {}  {:+.2} ({:+.1}%)", o.id(), d, d / p * 100.0), if d >= 0.0 { GREEN } else { RED }])
-            }
-            None => json!([format!("vs {}  n/a", o.id()), null]),
-        });
-    }
-    json!({"title": format!("{} · {}", c.label(), c.symbol), "lines": lines})
+    let m = model(std::slice::from_ref(c), overlays, now);
+    let t = &m.tips[0];
+    json!({"title": t[0].text, "lines": t[1..].iter().map(|l| json!([l.text, color_json(l.color)])).collect::<Vec<_>>()})
 }
 
 /// Table rows: contract, symbol, last, and vs 1W / 1M / 3M / 1Y as [text, color or null].
 pub fn table(cs: &[CurveContract], now: f64) -> Value {
+    let m = model(cs, &[], now);
     let rows: Vec<Value> = cs
         .iter()
-        .map(|c| {
-            let vs: Vec<Value> = Overlay::ALL
-                .iter()
-                .map(|o| match past(c, *o, now) {
-                    Some(p) => json!([format!("{:+.1}%", (c.last - p) / p * 100.0), if c.last >= p { GREEN } else { RED }]),
-                    None => json!(["—", null]),
-                })
-                .collect();
-            json!({"label": c.label(), "symbol": c.symbol, "last": fmt(c.last), "vs": vs})
+        .enumerate()
+        .map(|(i, c)| {
+            let vs: Vec<Value> = m.table[i].iter().map(|v| json!([v.text, color_json(v.color)])).collect();
+            json!({"label": m.labels[i], "symbol": c.symbol, "last": fmt(c.last), "vs": vs})
         })
         .collect();
     json!({"columns": ["Contract", "Symbol", "Last", "vs 1W", "vs 1M", "vs 3M", "vs 1Y"], "rows": rows})
