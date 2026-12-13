@@ -22,6 +22,8 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
         "dvolQuotes" => Ok(quotes(v, chartizer_data::dvol::quote)),
         "wtiFix" => crate::swift_call::dec_bars(&v["bars"]).map(|b| json!({ "bars": enc_bars(&chartizer_data::wti::fix(&b)) })),
         "cnbcBars" => bars(chartizer_data::cnbc::bars(st(&v["symbol"]), interval(&v["interval"]).ok()?)),
+        "capBars" => bars(chartizer_data::cap::bars(st(&v["symbol"]), interval(&v["interval"]).ok()?)),
+        "capQuotes" => Ok(quotes(v, |s| chartizer_data::cap::quote(s).ok())),
         "cnbcQuotes" => Ok(batch(chartizer_data::cnbc::quotes(&symbols(v)))),
         _ => return None,
     })

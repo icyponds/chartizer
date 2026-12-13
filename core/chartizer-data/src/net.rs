@@ -229,3 +229,49 @@ pub fn query_encode(s: &str) -> String {
         })
         .collect()
 }
+
+/// ISO8601DateFormatter with `.withInternetDateTime` and `.withFractionalSeconds`: "2020-01-02T03:04:05.678Z" or with a
+/// "+01:00" offset; the fraction is required and cut to milliseconds; a day past the month's end or hour 24 roll over
+/// (as ICU's lenient calendar does). The seconds come out as Foundation computes them (milliseconds / 1000 made a time
+/// since 2001, then read back since 1970).
+pub fn iso8601_ms(s: &str) -> Option<f64> {
+    let b = s.as_bytes();
+    let digits = |r: std::ops::Range<usize>| -> Option<i64> {
+        let t = b.get(r)?;
+        if t.is_empty() || !t.iter().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        std::str::from_utf8(t).ok()?.parse().ok()
+    };
+    if b.len() < 21 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' || b[19] != b'.' {
+        return None;
+    }
+    let (y, mo, d, h, mi, sec) = (digits(0..4)?, digits(5..7)?, digits(8..10)?, digits(11..13)?, digits(14..16)?, digits(17..19)?);
+    let mut i = 20;
+    while i < b.len() && b[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == 20 {
+        return None;
+    }
+    let frac = &s[20..i];
+    let ms: i64 = format!("{:0<3}", &frac[..frac.len().min(3)]).parse().ok()?;
+    let offset = match &b[i..] {
+        [b'Z'] => 0,
+        [sign @ (b'+' | b'-'), _, _, b':', _, _] => {
+            let (oh, om) = (digits(i + 1..i + 3)?, digits(i + 4..i + 6)?);
+            if oh > 23 || om > 59 {
+                return None;
+            }
+            (oh * 3600 + om * 60) * if *sign == b'-' { -1 } else { 1 }
+        }
+        _ => return None,
+    };
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 24 || mi > 59 || sec > 59 {
+        return None;
+    }
+    let first = chrono::NaiveDate::from_ymd_opt(y as i32, mo as u32, 1)?;
+    let days = first.signed_duration_since(chrono::NaiveDate::from_ymd_opt(1970, 1, 1)?).num_days() + d - 1;
+    let ms_1970 = ((days * 86_400 + h * 3600 + mi * 60 + sec - offset) * 1000 + ms) as f64;
+    Some((ms_1970 / 1000.0 - 978_307_200.0) + 978_307_200.0)
+}

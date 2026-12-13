@@ -58,6 +58,16 @@ extension RustDataTests {
 extension RustDataTests {
     /// The roll fix through the bridge: fewer than two bars come back as they went; the May 2020 expiry's -37
     /// settlement takes the second month's (live: EIA's table, cached in a scratch folder by the test run).
+    func testLiveCryptoCap() async throws {
+        try XCTSkipUnless(live, "CHARTIZER_LIVE=1 (with CHARTIZER_CACHE_DIR set: the series are cached on disk)")
+        let t = try await CryptoCapProvider.shared.bars(.total, interval: .d1)
+        XCTAssertGreaterThan(t.count, 4000)
+        let d = try await CryptoCapProvider.shared.bars(.btcD, interval: .m15)
+        XCTAssertGreaterThan(d.count, 1000)
+        let q = try await CryptoCapProvider.shared.quote(.usdtD)
+        XCTAssertGreaterThan(q.price, 1)
+    }
+
     func testWTIFixShortInput() async {
         let one = [Bar(time: Date(timeIntervalSince1970: 1587355200), open: 18, high: 18, low: -40, close: -37.63, volume: 1)]
         let out = await WTIRoll.fix(one)
