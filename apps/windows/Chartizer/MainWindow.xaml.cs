@@ -58,6 +58,10 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
+        // Keep the header's controls clear of the caption buttons (minimize, maximize, close).
+        void Inset() => TitleBar.Padding = new Thickness(0, 0, AppWindow.TitleBar.RightInset / (Root.XamlRoot?.RasterizationScale ?? 1.0), 0);
+        Root.Loaded += (_, _) => Inset();
+        AppWindow.Changed += (_, e) => { if (e.DidSizeChange) Inset(); };
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1440, 900));
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "chartizer.ico"));
 

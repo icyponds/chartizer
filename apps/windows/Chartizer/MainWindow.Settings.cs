@@ -160,9 +160,90 @@ public sealed partial class MainWindow
                 box.SelectionChanged += (_, _) => { if (box.SelectedItem is string src) { Cmd(new { cmd = "updateStudy", id, source = src }); Changed(); } };
                 card.Children.Add(LabeledRow("Source", box));
             }
+            StyleRows(card, st, id);
             panel.Children.Add(Card(card));
         }
         return panel;
+    }
+
+    /// MA type, offset, precision, each output line (visible, color, width, dashed) and the guide levels.
+    private void StyleRows(StackPanel card, JsonNode st, string id)
+    {
+        void Send(JsonObject v) { v["cmd"] = "updateStudy"; v["id"] = id; Cmd(v); Changed(); }
+        if (st["maTypes"] is JsonArray mas)
+        {
+            var box = new ComboBox { ItemsSource = mas.Select(x => (string?)x ?? "").ToList(), SelectedItem = (string?)st["maType"], Width = 150 };
+            box.SelectionChanged += (_, _) => { if (box.SelectedItem is string m) Send(new JsonObject { ["maType"] = m }); };
+            card.Children.Add(LabeledRow("Moving average", box));
+        }
+        if (st["offset"] is JsonValue ov && ov.TryGetValue<int>(out var off))
+        {
+            var nb = new NumberBox { Value = off, Minimum = -500, Maximum = 500, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, Width = 150 };
+            nb.ValueChanged += (_, e) => { if (!double.IsNaN(e.NewValue)) Send(new JsonObject { ["offset"] = (int)Math.Round(e.NewValue) }); };
+            card.Children.Add(LabeledRow("Offset", nb));
+        }
+        if ((bool?)st["overlay"] == false)
+        {
+            var names = new List<string> { "Automatic" };
+            names.AddRange(Enumerable.Range(0, 9).Select(p => $"{p} decimals"));
+            var cur = st["precision"] is JsonValue pv && pv.TryGetValue<int>(out var p0) ? $"{p0} decimals" : "Automatic";
+            var box = new ComboBox { ItemsSource = names, SelectedItem = cur, Width = 150 };
+            box.SelectionChanged += (_, _) =>
+            {
+                var sel = box.SelectedItem as string ?? "Automatic";
+                Send(new JsonObject { ["precision"] = sel == "Automatic" ? null : JsonValue.Create(int.Parse(sel.Split(' ')[0])) });
+            };
+            card.Children.Add(LabeledRow("Precision", box));
+        }
+        var first = true;
+        foreach (var l in st["lines"]?.AsArray() ?? new JsonArray())
+        {
+            var name = (string?)l!["name"] ?? "";
+            JsonObject Line(string k, JsonNode? v) => new() { ["lines"] = new JsonObject { [name] = new JsonObject { [k] = v } } };
+            var body = new StackPanel { Spacing = 4 };
+            body.Children.Add(LabeledRow("Color", ColorButton((string?)l["color"], c => Send(Line("color", c)))));
+            var w = new NumberBox { Value = (double?)l["width"] ?? 1.2, Minimum = 0.5, Maximum = 6, SmallChange = 0.5, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, Width = 150 };
+            w.ValueChanged += (_, e) => { if (!double.IsNaN(e.NewValue)) Send(Line("width", e.NewValue)); };
+            body.Children.Add(LabeledRow("Width", w));
+            if ((bool?)l["dashable"] == true)
+            {
+                var d = new ToggleSwitch { IsOn = (bool?)l["dashed"] == true, OnContent = "Dashed", OffContent = "Solid", MinWidth = 0 };
+                d.Toggled += (_, _) => Send(Line("dashed", d.IsOn));
+                body.Children.Add(LabeledRow("Style", d));
+            }
+            var visible = new ToggleSwitch { IsOn = (bool?)l["hidden"] != true, OnContent = "", OffContent = "", MinWidth = 0 };
+            visible.Toggled += (_, _) => Send(Line("hidden", !visible.IsOn));
+            var head = new Grid();
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            head.Children.Add(new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center });
+            Grid.SetColumn(visible, 1);
+            head.Children.Add(visible);
+            card.Children.Add(new Expander
+            {
+                Header = head, Content = body, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                IsExpanded = first && Environment.GetEnvironmentVariable("CHARTIZER_POPUP") is { Length: > 0 },
+            });
+            first = false;
+        }
+        if (st["levels"] is JsonArray levels)
+        {
+            var text = new TextBox { Text = string.Join(", ", levels.Select(x => ((double?)x ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture))), Width = 150 };
+            text.LostFocus += (_, _) =>
+            {
+                var lv = new JsonArray();
+                foreach (var part in text.Text.Split(','))
+                    if (double.TryParse(part.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v)) lv.Add(v);
+                Send(new JsonObject { ["levels"] = lv });
+            };
+            card.Children.Add(LabeledRow("Levels", text));
+            var show = new ToggleSwitch { IsOn = (bool?)st["showLevels"] != false, MinWidth = 0 };
+            show.Toggled += (_, _) => Send(new JsonObject { ["showLevels"] = show.IsOn });
+            card.Children.Add(LabeledRow("Show levels", show));
+            var fill = new ToggleSwitch { IsOn = (bool?)st["levelFill"] == true, MinWidth = 0 };
+            fill.Toggled += (_, _) => Send(new JsonObject { ["levelFill"] = fill.IsOn });
+            card.Children.Add(LabeledRow("Shade between levels", fill));
+        }
     }
 
     private StackPanel AveragesPanel(Action rebuild)
@@ -190,23 +271,49 @@ public sealed partial class MainWindow
         Grid.SetColumn(buttons, 1);
         top.Children.Add(buttons);
         panel.Children.Add(top);
+        var sources = new List<string> { "close", "open", "high", "low", "hl2", "hlc3", "ohlc4" };
         for (var i = 0; i < list.Count; i++)
         {
             var ma = list[i]!.AsObject();
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-            row.Children.Add(ColorButton((string?)ma["colorHex"], c => { ma["colorHex"] = c; Push(false); }));
-            var kind = new ComboBox { ItemsSource = kinds, SelectedItem = (string?)ma["kind"], Width = 110 };
-            kind.SelectionChanged += (_, _) => { if (kind.SelectedItem is string k) { ma["kind"] = k; Push(false); } };
-            row.Children.Add(kind);
-            var len = new NumberBox { Value = (double?)ma["length"] ?? 20, Minimum = 1, Maximum = 2000, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, Width = 140 };
-            len.ValueChanged += (_, e) => { if (!double.IsNaN(e.NewValue)) { ma["length"] = (int)Math.Round(e.NewValue); Push(false); } };
-            row.Children.Add(len);
-            var del = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 } };
+            var title = new TextBlock { Text = $"{ma["kind"]} {ma["length"]}", VerticalAlignment = VerticalAlignment.Center };
+            void Set(string k, JsonNode? v) { ma[k] = v; title.Text = $"{ma["kind"]} {ma["length"]}"; Push(false); }
+            var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+            head.Children.Add(ColorButton((string?)ma["colorHex"], c => Set("colorHex", c)));
+            head.Children.Add(title);
+            var del = new Button { Content = new FontIcon { Glyph = "\uE74D", FontSize = 14 } };
             ToolTipService.SetToolTip(del, "Remove");
             var index = i;
             del.Click += (_, _) => { list.RemoveAt(index); Push(true); };
-            row.Children.Add(del);
-            panel.Children.Add(Card(row));
+            var header = new Grid();
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.Children.Add(head);
+            Grid.SetColumn(del, 1);
+            header.Children.Add(del);
+            var body = new StackPanel { Spacing = 4 };
+            var kind = new ComboBox { ItemsSource = kinds, SelectedItem = (string?)ma["kind"], Width = 150 };
+            kind.SelectionChanged += (_, _) => { if (kind.SelectedItem is string k) Set("kind", k); };
+            body.Children.Add(LabeledRow("Type", kind));
+            var len = new NumberBox { Value = (double?)ma["length"] ?? 20, Minimum = 1, Maximum = 2000, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, Width = 150 };
+            len.ValueChanged += (_, e) => { if (!double.IsNaN(e.NewValue)) Set("length", (int)Math.Round(e.NewValue)); };
+            body.Children.Add(LabeledRow("Length", len));
+            var src = new ComboBox { ItemsSource = sources, SelectedItem = (string?)ma["source"] ?? "close", Width = 150 };
+            src.SelectionChanged += (_, _) => { if (src.SelectedItem is string x) Set("source", x); };
+            body.Children.Add(LabeledRow("Source", src));
+            var off = new NumberBox { Value = (double?)ma["offset"] ?? 0, Minimum = -500, Maximum = 500, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, Width = 150 };
+            off.ValueChanged += (_, e) => { if (!double.IsNaN(e.NewValue)) Set("offset", (int)Math.Round(e.NewValue)); };
+            body.Children.Add(LabeledRow("Offset", off));
+            var width = new NumberBox { Value = (double?)ma["width"] ?? 1.2, Minimum = 0.5, Maximum = 6, SmallChange = 0.5, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, Width = 150 };
+            width.ValueChanged += (_, e) => { if (!double.IsNaN(e.NewValue)) Set("width", e.NewValue); };
+            body.Children.Add(LabeledRow("Width", width));
+            var dashed = new ToggleSwitch { IsOn = (bool?)ma["dashed"] == true, OnContent = "Dashed", OffContent = "Solid", MinWidth = 0 };
+            dashed.Toggled += (_, _) => Set("dashed", dashed.IsOn);
+            body.Children.Add(LabeledRow("Style", dashed));
+            panel.Children.Add(new Expander
+            {
+                Header = header, Content = body, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                IsExpanded = i == 0 && Environment.GetEnvironmentVariable("CHARTIZER_POPUP") is { Length: > 0 },
+            });
         }
         return panel;
     }
