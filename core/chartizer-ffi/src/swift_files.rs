@@ -5,6 +5,7 @@
 
 use crate::swift_call::{st, R};
 use chartizer_core::layouts as ly;
+use chartizer_core::portfolio as pf;
 use chartizer_core::portfolios as pfs;
 use chartizer_core::strategies as stg;
 use chartizer_core::sync;
@@ -21,6 +22,7 @@ const FNS: &[&str] = &[
     "layoutsText", "layoutsApply", "sameSetup", "gridNormalized", "gridMoved", "gridEqual", "gridPresets", "gridName",
     "strategiesLoad", "strategiesText", "strategySave", "strategyDelete", "portfoliosLoad", "portfoliosText", "portfolioName",
     "themesText", "themeUniqueName", "themeNormalize", "themeExport", "themeBuiltins", "themeApply", "themeColors",
+    "pfEditor", "pfNormalize", "pfLookup", "pfRows", "pfValue", "pfBook", "pfSymbolName",
 ];
 
 fn known(f: &str) -> bool {
@@ -177,6 +179,38 @@ fn run(f: &str, v: &Value) -> R {
             }
             Ok(json!({"colors": m}))
         }
+        "pfEditor" => {
+            let p = editor_portfolio(&v["portfolio"])?;
+            let problems: Vec<String> = p.problems().into_iter().map(String::from).collect();
+            let sym = p.symbol();
+            let (lw, sw, cw) = (p.long_weight(), p.short_weight(), p.cash_weight());
+            let g = pfs::g4;
+            Ok(json!({"problems": problems, "symbol": sym, "geoSymbol": p.geo_symbol(),
+                      "summary": format!("Long {} % · short {} % · cash {} %", g(lw), g(sw), g(cw)), "overLong": lw > 100.0001,
+                      "long": crate::swift_call::hex(lw), "short": crate::swift_call::hex(sw), "cash": crate::swift_call::hex(cw),
+                      "newWeight": crate::swift_call::hex(p.new_holding_weight())}))
+        }
+        "pfNormalize" => {
+            let mut p = editor_portfolio(&v["portfolio"])?;
+            pf::normalize(&mut p);
+            Ok(json!({"base": p.base, "holdings": p.holdings.iter().map(|h| json!({"symbol": h.symbol, "currency": h.currency})).collect::<Vec<_>>()}))
+        }
+        "pfLookup" => Ok(json!({"symbols": strings(&v["symbols"]).iter().map(|s| wl::swift_trim(s).to_uppercase()).collect::<Vec<_>>()})),
+        "pfRows" => {
+            let p = editor_portfolio(&v["portfolio"])?;
+            let (wn, pnl) = (nums(&v["weightsNow"]), nums(&v["pnl"]));
+            let rows: Vec<Value> = p.holdings.iter().enumerate().map(|(k, h)| {
+                let (start, now, pl, up) = pf::editor_row(h, wn.get(k).copied(), pnl.get(k).copied());
+                json!({"start": start, "now": now, "pnl": pl, "up": up})
+            }).collect();
+            Ok(json!({"rows": rows}))
+        }
+        "pfValue" => {
+            let (val, start) = (crate::swift_call::num(&v["value"])?, crate::swift_call::num(&v["start"])?);
+            Ok(json!({"text": pf::value_line(val, start), "gain": if start > 0.0 { crate::swift_call::hex((val / start - 1.0) * 100.0) } else { Value::Null }}))
+        }
+        "pfBook" => Ok(json!({"name": pf::book_name(st(&v["symbol"]))})),
+        "pfSymbolName" => Ok(json!({"r": pf::Portfolio::symbol_name(st(&v["name"]))})),
         other => Err(format!("unknown fn swift.{other}")),
     }
 }
@@ -253,4 +287,15 @@ fn apply_colors(t: &mut Value, colors: &[(String, String)]) -> Vec<String> {
         }
     }
     unknown
+}
+
+/// A portfolio as the editor sends it: `{"name","startValue","base","holdings":[{"symbol","weight","short","currency"}]}`
+/// (numbers as their bits, so NaN and infinities cross too).
+fn editor_portfolio(v: &Value) -> Result<pf::Portfolio, String> {
+    let holdings = v["holdings"].as_array().ok_or("holdings")?.iter().map(|h| {
+        Ok(pf::Holding { symbol: st(&h["symbol"]).into(), weight: crate::swift_call::num(&h["weight"])?, short: h["short"].as_bool().unwrap_or(false),
+                         currency: h["currency"].as_str().map(String::from) })
+    }).collect::<Result<Vec<_>, String>>()?;
+    Ok(pf::Portfolio { name: st(&v["name"]).into(), holdings, start: 0.0, start_value: crate::swift_call::num(&v["startValue"])?,
+                       rebalance: pf::Rebalance::Never, dividends: false, base: st(&v["base"]).into() })
 }

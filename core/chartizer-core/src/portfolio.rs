@@ -104,6 +104,10 @@ impl Portfolio {
     pub fn cash_weight(&self) -> f64 {
         100.0 - self.long_weight() + self.short_weight()
     }
+    /// The weight a new holding starts with: what longs leave, at least 1 % (Swift's max / min).
+    pub fn new_holding_weight(&self) -> f64 {
+        max2(1.0, min2(100.0, 100.0 - self.long_weight()))
+    }
 
     /// Problems that keep it from being charted.
     pub fn problems(&self) -> Vec<&'static str> {
@@ -114,7 +118,8 @@ impl Portfolio {
         if self.holdings.is_empty() {
             p.push("Add at least one holding.");
         }
-        if self.holdings.iter().any(|h| h.symbol.trim_matches(' ').is_empty()) {
+        // Swift's CharacterSet.whitespaces: tab and the space separators, not newlines.
+        if self.holdings.iter().any(|h| crate::watchlist::swift_trim(&h.symbol).is_empty()) {
             p.push("Every holding needs a symbol.");
         }
         if self.holdings.iter().any(|h| Self::is_portfolio(&h.symbol) || Expr::parse(&h.symbol).is_some()) {
@@ -131,6 +136,48 @@ impl Portfolio {
         }
         p
     }
+}
+
+/// Tidied as the editor's Save does: base upper-case (USD when empty), symbols trimmed and upper-cased, an empty
+/// currency is none. Trims Swift's CharacterSet.whitespaces (tab and space separators, not newlines).
+pub fn normalize(p: &mut Portfolio) {
+    let trim = crate::watchlist::swift_trim;
+    p.base = trim(&p.base).to_uppercase();
+    if p.base.is_empty() {
+        p.base = "USD".into();
+    }
+    for h in &mut p.holdings {
+        h.symbol = trim(&h.symbol).to_uppercase();
+        h.currency = h.currency.as_deref().map(|c| trim(c).to_string()).filter(|c| !c.is_empty());
+    }
+}
+
+/// The editor's "Now" figures for one holding: weight at the start ("−40.0 %"), weight now ("38.2 %"), P&L since the
+/// start ("+12.34", "–" when unknown) and whether it's up, as C printf formats them.
+pub fn editor_row(h: &Holding, weight_now: Option<f64>, pnl: Option<f64>) -> (String, String, String, bool) {
+    let start = format!("{}{} %", if h.short { "−" } else { "" }, crate::format::printf_f(h.weight, 1, false));
+    let now = format!("{} %", crate::format::printf_f(weight_now.unwrap_or(0.0) * 100.0, 1, false));
+    let signed = |v: f64| format!("{}{}", if v >= 0.0 { "+" } else { "−" }, crate::format::printf_f(v.abs(), 2, false));
+    (start, now, pnl.map(signed).unwrap_or_else(|| "–".into()), pnl.unwrap_or(0.0) >= 0.0)
+}
+
+/// "12345.67 (+23.46 %)": the value now and the return since the start.
+pub fn value_line(v: f64, start: f64) -> String {
+    let f = crate::format::printf_f;
+    format!("{} ({}{} %)", f(v, 2, false), if v >= start { "+" } else { "" }, f((v / start - 1.0) * 100.0, 2, false))
+}
+
+/// The name key behind "PF:NAME" or "PFGEO:NAME".
+/// Per Swift Character, as `hasPrefix` / `dropFirst` read it: "PF:" followed by a combining mark isn't the prefix.
+pub fn book_name(symbol: &str) -> Option<String> {
+    let u = crate::swift_json::characters(&symbol.to_uppercase());
+    for p in [GEO_PREFIX, PREFIX] {
+        let pc = crate::swift_json::characters(p);
+        if u.len() >= pc.len() && u[..pc.len()] == pc[..] {
+            return Some(u[pc.len()..].concat());
+        }
+    }
+    None
 }
 
 /// A dividend: ex-date and amount per share.

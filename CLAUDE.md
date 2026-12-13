@@ -96,7 +96,7 @@ against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each 
   skips slices whose sources didn't change), `./build.sh` and the Xcode project's "Rust core" build phase run it,
   Package.swift stops with a message when it is missing. Most platform-neutral logic has no Swift copy left (bars,
   indicators, MAs, VWAP, symbol rules, instruments, time zones, futures names, option math and strategies, formula
-  values, magnet): the Swift functions are thin wrappers. Only formula parsing / combining, volume profiles, portfolios,
+  values, magnet): the Swift functions are thin wrappers. Only formula parsing / combining, volume profiles, the portfolio engine,
   financials keys / quarter labels, the curve shape and the Yahoo parse keep Swift code, used with
   `CHARTIZER_RUST_CORE_OFF=1` at run time (or when the Rust call fails); `CHARTIZER_RUST_DATA=0` for the Yahoo parse.
 - Hot paths are direct C calls (`core/chartizer-ffi/src/swift_fast.rs`: a `[Bar]`'s storage crosses as is, a chart's
@@ -112,5 +112,6 @@ against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each 
   Swift reads / writes the bytes and keeps typed mirrors (FileModels.swift, core/chartizer-ffi/src/swift_files.rs);
   `chartizer_core::swift_json` writes Foundation's exact JSON. FileModelTests compares with the recorded Swift answers.
   The built-in themes are the core's (core/golden/themes.json, decoded by `BuiltInThemes`): edit them there.
+  The portfolio editor's logic and the "PF:" lookups are the core's too (`PortfolioEditor` in Portfolio.swift).
 - `docs/parity.md` has a Linux / Windows / Android table. check-dod enforces it once it says
   `Enforce new platforms: yes` (set when every row is ✓); until then it checks only the Mac / iOS table.

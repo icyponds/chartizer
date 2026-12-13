@@ -45,32 +45,19 @@ struct Portfolio: Codable, Hashable, Identifiable {
 
     static let prefix = "PF:", geoPrefix = "PFGEO:"
     /// The symbol it's charted as: letters, digits and _ only (a "-" would read as a formula).
-    static func symbolName(_ name: String) -> String {
-        let s = name.uppercased().map { $0.isLetter || $0.isNumber ? $0 : "_" }
-        return String(String(s).trimmingCharacters(in: CharacterSet(charactersIn: "_")).prefix(24))
-    }
+    static func symbolName(_ name: String) -> String { PortfolioEditor.symbolName(name) }
     var symbol: String { Self.prefix + Self.symbolName(name) }
     var geoSymbol: String { Self.geoPrefix + Self.symbolName(name) }
 
     static func isPortfolio(_ s: String) -> Bool { s.uppercased().hasPrefix(prefix) || s.uppercased().hasPrefix(geoPrefix) }
 
-    var longWeight: Double { holdings.filter { !$0.short }.reduce(0) { $0 + $1.weight } }
-    var shortWeight: Double { holdings.filter(\.short).reduce(0) { $0 + $1.weight } }
+    var longWeight: Double { PortfolioEditor.info(self).long }
+    var shortWeight: Double { PortfolioEditor.info(self).short }
     /// Cash at the start, in percent: what longs don't use plus what shorts bring in.
-    var cashWeight: Double { 100 - longWeight + shortWeight }
+    var cashWeight: Double { PortfolioEditor.info(self).cash }
 
     /// Problems that keep it from being charted.
-    var problems: [String] {
-        var p: [String] = []
-        if Self.symbolName(name).isEmpty { p.append("Give it a name (letters and digits).") }
-        if holdings.isEmpty { p.append("Add at least one holding.") }
-        if holdings.contains(where: { $0.symbol.trimmingCharacters(in: .whitespaces).isEmpty }) { p.append("Every holding needs a symbol.") }
-        if holdings.contains(where: { Self.isPortfolio($0.symbol) || Expr.parse($0.symbol) != nil }) { p.append("Holdings are plain symbols (not portfolios or formulas).") }
-        if holdings.contains(where: { !($0.weight > 0) }) { p.append("Every weight must be above 0 %.") }
-        if longWeight > 100.0001 { p.append("Longs add up to more than 100 % (no leverage).") }
-        if !(startValue > 0) { p.append("The starting value must be above 0.") }
-        return p
-    }
+    var problems: [String] { PortfolioEditor.info(self).problems }
 }
 
 /// The portfolios, readable from data loading (off the main actor) by symbol. Store keeps it current.
@@ -86,10 +73,7 @@ final class PortfolioBook: @unchecked Sendable {
     }
     /// The portfolio behind "PF:NAME" or "PFGEO:NAME".
     func portfolio(_ symbol: String) -> Portfolio? {
-        let u = symbol.uppercased()
-        let name = u.hasPrefix(Portfolio.geoPrefix) ? String(u.dropFirst(Portfolio.geoPrefix.count))
-            : u.hasPrefix(Portfolio.prefix) ? String(u.dropFirst(Portfolio.prefix.count)) : nil
-        return name.flatMap { n in lock.withLock { byName[n] } }
+        PortfolioEditor.bookName(symbol).flatMap { n in lock.withLock { byName[n] } }
     }
     /// The latest series computed for a portfolio (the panel's composition, MCP).
     func result(_ id: UUID) -> PortfolioResult? { lock.withLock { results[id.uuidString] } }
@@ -361,8 +345,7 @@ enum PortfoliosFile {
 
 extension Store {
     func portfolio(_ symbolOrName: String) -> Portfolio? {
-        let u = symbolOrName.uppercased()
-        return portfolios.first { $0.symbol == u || $0.geoSymbol == u || Portfolio.symbolName($0.name) == Portfolio.symbolName(symbolOrName) || $0.id.uuidString == u }
+        PortfolioEditor.find(symbolOrName, in: portfolios).map { portfolios[$0] }
     }
 
     /// A unique name: "Portfolio", "Portfolio 2"…
@@ -402,4 +385,126 @@ enum Currencies {
     static func name(_ code: String) -> String { Locale.current.localizedString(forCurrencyCode: code) ?? code }
     /// A quote currency as a major currency and the factor from the quoted unit: GBp (pence) → GBP × 0.01.
     static func major(_ raw: String) -> (String, Double) { RustCore.currencyMajor(raw) ?? (raw.uppercased(), 1) }
+}
+
+/// The portfolio editor's logic (PortfolioView) and the lookups by symbol (PortfolioBook, Store.portfolio): the Rust
+/// core's (portfolio.rs, swift_files.rs).
+enum PortfolioEditor {
+    /// One holding's figures in the "Now" section: weight at the start, weight now, P&L since the start.
+    struct Row: Equatable { var start: String; var now: String; var pnl: String; var up: Bool }
+
+    struct Info {
+        var problems: [String] = []
+        var summary = ""
+        var overLong = false
+        var long = 0.0, short = 0.0, cash = 100.0, newWeight = 1.0
+    }
+
+    static func args(_ p: Portfolio) -> [String: Any] {
+        let holdings: [[String: Any]] = p.holdings.map { h in
+            ["symbol": h.symbol, "weight": RustCore.hex(h.weight), "short": h.short, "currency": h.currency ?? NSNull()]
+        }
+        return ["id": p.id.uuidString, "name": p.name, "startValue": RustCore.hex(p.startValue), "base": p.base, "holdings": holdings]
+    }
+
+    /// Problems (with a clash of names among `all`), the weights and their summary.
+    static func info(_ p: Portfolio) -> Info {
+        guard let r = RustCore.call("pfEditor", ["portfolio": args(p)]) else { return Info() }
+        var i = Info()
+        i.problems = r["problems"] as? [String] ?? []
+        i.summary = r["summary"] as? String ?? ""
+        i.overLong = r["overLong"] as? Bool ?? false
+        i.long = RustCore.num(r["long"]) ?? 0
+        i.short = RustCore.num(r["short"]) ?? 0
+        i.cash = RustCore.num(r["cash"]) ?? 100
+        i.newWeight = RustCore.num(r["newWeight"]) ?? 1
+        return i
+    }
+
+    /// What keeps the draft from being charted, with a clash of names among the saved portfolios. Names compare here:
+    /// Swift's == treats canonically equivalent text as equal ("é" written either way).
+    static func problems(_ p: Portfolio, among all: [Portfolio]) -> [String] {
+        var out = info(p).problems
+        let sym = p.symbol
+        if all.contains(where: { $0.id != p.id && $0.symbol == sym }) { out.append("Another portfolio already has this name.") }
+        return out
+    }
+
+    /// "Long 60 % · short 0 % · cash 40 %", and whether longs pass 100 %.
+    static func weightSummary(_ p: Portfolio) -> (text: String, overLong: Bool) {
+        let i = info(p)
+        return (i.summary, i.overLong)
+    }
+
+    /// The weight a new holding starts with: what longs leave, at least 1 %.
+    static func newHoldingWeight(_ p: Portfolio) -> Double { info(p).newWeight }
+
+    /// Tidied as Save does: base upper-case (USD when empty), symbols trimmed and upper-cased, an empty currency none.
+    static func normalized(_ p: Portfolio) -> Portfolio {
+        guard let r = RustCore.call("pfNormalize", ["portfolio": args(p)]), let hs = r["holdings"] as? [[String: Any]],
+              hs.count == p.holdings.count else { return p }
+        var d = p
+        d.base = r["base"] as? String ?? p.base
+        for k in d.holdings.indices {
+            d.holdings[k].symbol = hs[k]["symbol"] as? String ?? ""
+            d.holdings[k].currency = hs[k]["currency"] as? String
+        }
+        return d
+    }
+
+    /// Symbols as their quotes are asked for ("" when blank).
+    static func lookupSymbols(_ s: [String]) -> [String] { RustCore.call("pfLookup", ["symbols": s])?["symbols"] as? [String] ?? s }
+    static func lookupSymbol(_ s: String) -> String { lookupSymbols([s]).first ?? s }
+
+    /// The holdings' symbols to look currencies up for, in order (blank ones left out).
+    static func symbols(_ p: Portfolio) -> [String] { lookupSymbols(p.holdings.map(\.symbol)).filter { !$0.isEmpty } }
+
+    static func rows(_ p: Portfolio, weightsNow: [Double], pnl: [Double]) -> [Row] {
+        let a: [String: Any] = ["portfolio": args(p), "weightsNow": weightsNow.map(RustCore.hex), "pnl": pnl.map(RustCore.hex)]
+        let rows = RustCore.call("pfRows", a)?["rows"] as? [[String: Any]] ?? []
+        return rows.map { r in
+            Row(start: r["start"] as? String ?? "", now: r["now"] as? String ?? "", pnl: r["pnl"] as? String ?? "", up: r["up"] as? Bool ?? true)
+        }
+    }
+
+    /// "12345.67 (+23.46 %)": the value now and the return since the start.
+    static func valueLine(_ v: Double, start: Double) -> String {
+        RustCore.call("pfValue", ["value": RustCore.hex(v), "start": RustCore.hex(start)])?["text"] as? String ?? ""
+    }
+
+    /// Return since the start, in percent.
+    static func gain(_ v: Double?, start: Double) -> Double? {
+        guard let v else { return nil }
+        return RustCore.num(RustCore.call("pfValue", ["value": RustCore.hex(v), "start": RustCore.hex(start)])?["gain"])
+    }
+
+    /// The name key behind "PF:NAME" or "PFGEO:NAME" (PortfolioBook).
+    static func bookName(_ symbol: String) -> String? { RustCore.call("pfBook", ["symbol": symbol])?["name"] as? String }
+
+    /// By chart symbol, name or id (Store.portfolio).
+    /// The comparison stays here for Swift's canonical string equality.
+    static func find(_ symbolOrName: String, in ps: [Portfolio]) -> Int? {
+        let u = symbolOrName.uppercased(), n = Portfolio.symbolName(symbolOrName)
+        return ps.firstIndex { p in
+            let k = Portfolio.symbolName(p.name)
+            return Portfolio.prefix + k == u || Portfolio.geoPrefix + k == u || k == n || p.id.uuidString == u
+        }
+    }
+
+    /// The symbol a name charts as (memoized: lists and lookups ask for it often).
+    static func symbolName(_ name: String) -> String {
+        if let s = names.withLock({ $0[name] }) { return s }
+        let s = RustCore.call("pfSymbolName", ["name": name])?["r"] as? String ?? ""
+        names.withLock { if $0.count > 2000 { $0.removeAll() }; $0[name] = s }
+        return s
+    }
+    private static let names = Locked<[String: String]>([:])
+}
+
+/// A value behind a lock.
+final class Locked<T>: @unchecked Sendable {
+    private var value: T
+    private let lock = NSLock()
+    init(_ v: T) { value = v }
+    func withLock<R>(_ f: (inout T) -> R) -> R { lock.lock(); defer { lock.unlock() }; return f(&value) }
 }

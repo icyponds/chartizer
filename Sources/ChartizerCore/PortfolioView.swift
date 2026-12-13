@@ -15,11 +15,7 @@ struct PortfolioView: View {
 
     private var saved: Portfolio? { store.portfolios.first { $0.id == selected } }
     private var dirty: Bool { saved.map { $0 != draft } ?? true }
-    private var problems: [String] {
-        var p = draft.problems
-        if store.portfolios.contains(where: { $0.id != draft.id && $0.symbol == draft.symbol }) { p.append("Another portfolio already has this name.") }
-        return p
-    }
+    private var problems: [String] { PortfolioEditor.problems(draft, among: store.portfolios) }
 
     var body: some View {
         #if os(iOS)
@@ -219,16 +215,17 @@ struct PortfolioView: View {
                         draft.holdings.removeAll { $0.id == h.id }
                     }
                 }
-                Button { draft.holdings.append(Holding(symbol: "", weight: max(1, min(100, 100 - draft.longWeight)))) } label: {
+                Button { draft.holdings.append(Holding(symbol: "", weight: PortfolioEditor.newHoldingWeight(draft))) } label: {
                     Label("Add Holding", systemImage: "plus.circle")
                 }
             } header: {
                 HStack {
                     Text("Holdings")
                     Spacer()
-                    Text(String(format: "Long %.4g %% · short %.4g %% · cash %.4g %%", draft.longWeight, draft.shortWeight, draft.cashWeight))
+                    let summary = PortfolioEditor.weightSummary(draft)
+                    Text(summary.text)
                         .monospacedDigit().textCase(nil)
-                        .foregroundStyle(draft.longWeight > 100.0001 ? Color.orange : .secondary)
+                        .foregroundStyle(summary.overLong ? Color.orange : .secondary)
                 }
             } footer: {
                 Text("Weights are percent of the starting value; what's left is cash. A short's proceeds are held as cash. Holdings in other currencies are converted to the base currency at each bar's FX rate; each holding's currency comes from its quotes (change it in its menu).")
@@ -268,29 +265,30 @@ struct PortfolioView: View {
 
     private func detected(_ symbol: String) -> String? {
         _ = currencyVersion
-        let s = symbol.trimmingCharacters(in: .whitespaces).uppercased()
+        let s = PortfolioEditor.lookupSymbol(symbol)
         return s.isEmpty ? nil : SymbolNames.shared.currency(s)
     }
 
     /// Asks for quotes of holdings whose currency isn't known yet (the quote says it).
     private func detectCurrencies() async {
         try? await Task.sleep(for: .milliseconds(500))   // typing
-        let unknown = draft.holdings.map { $0.symbol.trimmingCharacters(in: .whitespaces).uppercased() }
-            .filter { !$0.isEmpty && SymbolNames.shared.currency($0) == nil }
+        let unknown = PortfolioEditor.symbols(draft).filter { SymbolNames.shared.currency($0) == nil }
         guard !unknown.isEmpty, !Task.isCancelled else { return }
         _ = try? await store.dataProvider.quotes(symbols: unknown)
         currencyVersion += 1
     }
 
     private func composition(_ r: PortfolioResult) -> some View {
-        Section {
+        let rows = PortfolioEditor.rows(draft, weightsNow: r.weights.last ?? [], pnl: r.pnl)
+        return Section {
             ForEach(Array(draft.holdings.enumerated()), id: \.element.id) { k, h in
+                let row = rows[k]
                 HStack {
                     Text(SymbolMap.display(h.symbol)).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(String(format: "%@%.1f %%", h.short ? "−" : "", h.weight)).foregroundStyle(.secondary).frame(width: 70, alignment: .trailing)
-                    Text(String(format: "%.1f %%", (r.weights.last?[k] ?? 0) * 100)).frame(width: 70, alignment: .trailing)
-                    Text(r.pnl.indices.contains(k) ? signed(r.pnl[k]) : "–")
-                        .foregroundStyle((r.pnl[safe: k] ?? 0) >= 0 ? Color(hex: Palette.up) : Color(hex: Palette.down))
+                    Text(row.start).foregroundStyle(.secondary).frame(width: 70, alignment: .trailing)
+                    Text(row.now).frame(width: 70, alignment: .trailing)
+                    Text(row.pnl)
+                        .foregroundStyle(row.up ? Color(hex: Palette.up) : Color(hex: Palette.down))
                         .frame(width: 90, alignment: .trailing)
                 }
                 .monospacedDigit()
@@ -298,7 +296,7 @@ struct PortfolioView: View {
             if let v = r.bars.last?.close {
                 HStack {
                     Text("Value").frame(maxWidth: .infinity, alignment: .leading)
-                    Text(String(format: "%.2f (%@%.2f %%)", v, v >= draft.startValue ? "+" : "", (v / draft.startValue - 1) * 100)).monospacedDigit()
+                    Text(PortfolioEditor.valueLine(v, start: draft.startValue)).monospacedDigit()
                 }.font(.callout.weight(.semibold))
             }
         } header: {
@@ -314,7 +312,6 @@ struct PortfolioView: View {
         }
     }
 
-    private func signed(_ v: Double) -> String { (v >= 0 ? "+" : "−") + String(format: "%.2f", abs(v)) }
 
     private func pick(_ id: UUID?) {
         selected = id
@@ -333,8 +330,7 @@ struct PortfolioView: View {
     /// Return since the start, in percent, from its last computed series.
     private func gain(_ p: Portfolio) -> Double? {
         _ = currencyVersion
-        guard let v = PortfolioBook.shared.result(p.id)?.bars.last?.close, p.startValue > 0 else { return nil }
-        return (v / p.startValue - 1) * 100
+        return PortfolioEditor.gain(PortfolioBook.shared.result(p.id)?.bars.last?.close, start: p.startValue)
     }
 
     /// Charts a saved portfolio as it is (without the draft's edits) and closes.
@@ -352,10 +348,7 @@ struct PortfolioView: View {
     }
 
     private func save() {
-        draft.base = draft.base.trimmingCharacters(in: .whitespaces).uppercased()
-        if draft.base.isEmpty { draft.base = "USD" }
-        draft.holdings = draft.holdings.map { var h = $0; h.symbol = h.symbol.trimmingCharacters(in: .whitespaces).uppercased()
-            h.currency = h.currency.map { $0.trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 }; return h }
+        draft = PortfolioEditor.normalized(draft)
         if let i = store.portfolios.firstIndex(where: { $0.id == draft.id }) { store.portfolios[i] = draft } else { store.portfolios.append(draft) }
         selected = draft.id
     }

@@ -85,19 +85,17 @@ impl SavedPortfolio {
     /// Tidied as the editor's Save does: base upper-case (USD when empty), symbols trimmed and upper-cased, an empty
     /// currency is none.
     pub fn normalize(&mut self) {
-        self.base = self.base.trim().to_uppercase();
-        if self.base.is_empty() {
-            self.base = "USD".into();
-        }
-        for h in &mut self.holdings {
-            h.holding.symbol = h.holding.symbol.trim().to_uppercase();
-            h.holding.currency = h.holding.currency.as_ref().map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+        let mut e = self.engine();
+        portfolio::normalize(&mut e);
+        self.base = e.base;
+        for (h, n) in self.holdings.iter_mut().zip(e.holdings) {
+            h.holding = n;
         }
     }
 
     /// The weight a new holding starts with: what longs leave, at least 1 %.
     pub fn new_holding_weight(&self) -> f64 {
-        (100.0 - self.engine().long_weight()).min(100.0).max(1.0)
+        self.engine().new_holding_weight()
     }
 
     /// Parses one portfolio in the Swift shape. Missing keys get the Swift defaults (and fresh ids).
@@ -507,7 +505,7 @@ pub fn sync_watchlists(old: &PortfoliosFile, new: &PortfoliosFile, wl: &mut Watc
 /// C `%.4g` (the editor's weight summary).
 pub fn g4(v: f64) -> String {
     if v == 0.0 || !v.is_finite() {
-        return if v.is_finite() { "0".into() } else { format!("{v}") };
+        return if v.is_nan() { "nan".into() } else if v.is_finite() { "0".into() } else { format!("{v}") };
     }
     let e = format!("{:.3e}", v);
     let exp: i32 = e.split_once('e').map(|(_, x)| x.parse().unwrap_or(0)).unwrap_or(0);

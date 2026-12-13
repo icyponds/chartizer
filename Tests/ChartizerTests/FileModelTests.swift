@@ -565,6 +565,53 @@ enum ThemeCases {
     }
 }
 
+/// The portfolio editor's figures and the lookups by symbol, through PortfolioEditor (the Swift answers were recorded
+/// before the Rust core took them over).
+enum PortfolioEditorCases {
+    static let symbols = FileFixtures.tickers + ["  spy ", "\tqqq", "PF:X", "pfgeo:growth", "a-b", "", " ", "\u{a0}x", "aapl\n", "ß", "e\u{301}"]
+    static let numbers: [Double] = [0, -0.0, 1, 40, 60, 99.99995, 100, 100.0001, 100.0002, -5, 1e-9, 12.25, 0.05, 0.15, 2.5, 33.333333,
+                                    1e21, -1e-7, .nan, .infinity, -.infinity, 123456.785, 0.125]
+    static func d(_ v: Double) -> String { v.bitPattern == (-0.0).bitPattern ? "-0" : "\(v)" }
+
+    static func portfolio(_ r: inout SeededRNG) -> Portfolio {
+        var p = Portfolio(name: (FileFixtures.oddNames + ["Growth", "growth!", "Very long portfolio name here"]).randomElement(using: &r)!)
+        p.id = FileFixtures.uuid(&r)
+        p.startValue = ([10000, 0, -1, 12345.678] + numbers).randomElement(using: &r)!
+        p.base = ["USD", " eur ", "", "\tgbp", "GBp", "\n", "jpy\u{a0}", "usd\n"].randomElement(using: &r)!
+        p.holdings = (0..<Int.random(in: 0...5, using: &r)).map { _ in
+            Holding(id: FileFixtures.uuid(&r), symbol: symbols.randomElement(using: &r)!, weight: numbers.randomElement(using: &r)!,
+                    short: Bool.random(using: &r), currency: [nil, "EUR", "", " ", " jpy ", "\tGBp"].randomElement(using: &r)!)
+        }
+        return p
+    }
+
+    static func answers() -> [String: String] {
+        var out: [String: String] = [:]
+        var r = SeededRNG(20261214)
+        for k in 0..<400 {
+            let all = (0..<Int.random(in: 0...4, using: &r)).map { _ in portfolio(&r) }
+            var p = Bool.random(using: &r) && !all.isEmpty ? all.randomElement(using: &r)! : portfolio(&r)
+            if Bool.random(using: &r), let o = all.randomElement(using: &r) { p.name = o.name }
+            var log = PortfolioEditor.problems(p, among: all).joined(separator: "|") + "\n"
+            let w = PortfolioEditor.weightSummary(p)
+            log += w.text + " \(w.overLong) \(d(p.longWeight)) \(d(p.shortWeight)) \(d(p.cashWeight)) \(d(PortfolioEditor.newHoldingWeight(p)))\n"
+            let n = PortfolioEditor.normalized(p)
+            log += n.base + "|" + n.holdings.map { $0.symbol + ":" + ($0.currency ?? "nil") }.joined(separator: ",") + "\n"
+            log += PortfolioEditor.symbols(p).joined(separator: ",") + "|" + symbols.map(PortfolioEditor.lookupSymbol).joined(separator: ",") + "\n"
+            let wn = (0..<Int.random(in: 0...6, using: &r)).map { _ in numbers.randomElement(using: &r)! / 100 }
+            let pnl = (0..<Int.random(in: 0...6, using: &r)).map { _ in numbers.randomElement(using: &r)! * (Bool.random(using: &r) ? -1 : 1) }
+            log += PortfolioEditor.rows(p, weightsNow: wn, pnl: pnl).map { "\($0.start)/\($0.now)/\($0.pnl)/\($0.up)" }.joined(separator: ";") + "\n"
+            let v = numbers.randomElement(using: &r)!, st = ([10000] + numbers).randomElement(using: &r)!
+            log += PortfolioEditor.valueLine(v, start: st) + " " + (PortfolioEditor.gain(Bool.random(using: &r) ? v : nil, start: st).map(d) ?? "nil") + "\n"
+            let queries = symbols + all.flatMap { [$0.symbol, $0.geoSymbol, $0.name, $0.id.uuidString, $0.id.uuidString.lowercased(), "pf:" + $0.name] }
+            log += queries.map { (PortfolioEditor.bookName($0) ?? "nil") + "=" + (PortfolioEditor.find($0, in: all).map { "\($0)" } ?? "-") }.joined(separator: ",") + "\n"
+            log += all.map { Portfolio.symbolName($0.name) + " " + $0.symbol + " " + $0.geoSymbol + " \(Portfolio.isPortfolio($0.name))" }.joined(separator: ",")
+            out["editor.\(k)"] = log
+        }
+        return out
+    }
+}
+
 final class FileModelTests: XCTestCase {
     func check(_ area: String, _ answers: [String: String]) {
         guard let rec = FileFixtures.load(area) else { return XCTFail("no recorded Swift answers for \(area)") }
@@ -577,6 +624,13 @@ final class FileModelTests: XCTestCase {
     func testLayouts() { check("layouts", LayoutCases.answers(RustLayouts())) }
     func testFiles() { check("files", FilesCases.answers(RustFiles())) }
     func testSync() { check("sync", SyncCases.answers(RustSync())) }
+    func testPortfolioEditor() {
+        if ProcessInfo.processInfo.environment["RECORD_FILE_MODELS"] == "portfolio-editor" {
+            FileFixtures.save("portfolio-editor", PortfolioEditorCases.answers().mapValues(FileFixtures.fnv))
+        }
+        check("portfolio-editor", PortfolioEditorCases.answers())
+    }
+
     func testThemes() {
         if ProcessInfo.processInfo.environment["RECORD_FILE_MODELS"] == "themes" { FileFixtures.save("themes", ThemeCases.answers().mapValues(FileFixtures.fnv)) }
         check("themes", ThemeCases.answers())
