@@ -10,7 +10,8 @@ struct OptionsView: View {
     @StateVar private var dragWidth: Double?
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @StateVar private var page = 0
+    /// Debug: CHARTIZER_OPTIONS_PAGE=strategy opens the phone's strategy page.
+    @StateVar private var page = ProcessInfo.processInfo.environment["CHARTIZER_OPTIONS_PAGE"] == "strategy" ? 1 : 0
     #endif
 
     var body: some View {
@@ -400,15 +401,23 @@ struct StrategyBuilderView: View {
                                 expiry: o.chain?.expiry ?? o.strategy.firstExpiry ?? Date().addingTimeInterval(30 * 86400))
     }
 
+    /// Column widths of the legs table; narrower on a phone so a row fits 375–440 pt.
+    private struct LegCols { var qty, type, strike, expiry, price, iv: CGFloat }
+    private var cols: LegCols {
+        Platform.isPhone ? LegCols(qty: 64, type: 32, strike: 54, expiry: 52, price: 48, iv: 46)
+                         : LegCols(qty: 64, type: 46, strike: 70, expiry: 66, price: 64, iv: 52)
+    }
+
     private func legs(_ o: OptionsState) -> some View {
-        VStack(spacing: 4) {
+        let c = cols
+        return VStack(spacing: 4) {
             HStack(spacing: 6) {
-                Text("Qty").frame(width: 64, alignment: .leading)
-                Text("Type").frame(width: 46, alignment: .leading)
-                Text("Strike").frame(width: 70, alignment: .trailing)
-                Text("Expiry").frame(width: 66, alignment: .trailing)
-                Text("Price").frame(width: 64, alignment: .trailing)
-                Text("IV").frame(width: 52, alignment: .trailing)
+                Text("Qty").frame(width: c.qty, alignment: .leading)
+                Text("Type").frame(width: c.type, alignment: .leading)
+                Text("Strike").frame(width: c.strike, alignment: .trailing)
+                Text("Expiry").frame(width: c.expiry, alignment: .trailing)
+                Text("Price").frame(width: c.price, alignment: .trailing)
+                Text("IV").frame(width: c.iv, alignment: .trailing)
                 Spacer()
             }
             .font(.caption).foregroundStyle(.secondary)
@@ -422,20 +431,20 @@ struct StrategyBuilderView: View {
                     }
                     .padding(.horizontal, 4).padding(.vertical, 1)
                     .glassCapsule(interactive: true, tint: (l.quantity > 0 ? Color(hex: "#089981") : Color(hex: "#F23645")).opacity(0.5))
-                    .frame(width: 64, alignment: .leading)
-                    Text(l.kind.name).frame(width: 46, alignment: .leading)
+                    .frame(width: c.qty, alignment: .leading)
+                    Text(l.kind.name).lineLimit(1).minimumScaleFactor(0.8).frame(width: c.type, alignment: .leading)
                     Group {
                         if l.kind == .underlying { Text("") } else { strikeMenu(i, l, o) }
                     }
-                    .frame(width: 70, alignment: .trailing)
-                    Text(l.kind == .underlying ? "" : OptionDays.label(l.expiry)).lineLimit(1).frame(width: 66, alignment: .trailing)
+                    .frame(width: c.strike, alignment: .trailing)
+                    Text(l.kind == .underlying ? "" : OptionDays.label(l.expiry)).lineLimit(1).minimumScaleFactor(0.75).frame(width: c.expiry, alignment: .trailing)
                     TextField("", value: Binding(get: { l.price }, set: { if o.strategy.legs.indices.contains(i) { o.strategy.legs[i].price = $0 } }),
                               format: .number.precision(.fractionLength(2)))
-                        .multilineTextAlignment(.trailing).frame(width: 64).textFieldStyle(.roundedBorder)
-                    if l.kind == .underlying { Text("").frame(width: 52) } else {
+                        .multilineTextAlignment(.trailing).frame(width: c.price).textFieldStyle(.roundedBorder)
+                    if l.kind == .underlying { Text("").frame(width: c.iv) } else {
                         TextField("", value: Binding(get: { l.iv * 100 }, set: { if o.strategy.legs.indices.contains(i) { o.strategy.legs[i].iv = max($0, 1) / 100 } }),
                                   format: .number.precision(.fractionLength(1)))
-                            .multilineTextAlignment(.trailing).frame(width: 52).textFieldStyle(.roundedBorder)
+                            .multilineTextAlignment(.trailing).frame(width: c.iv).textFieldStyle(.roundedBorder)
                     }
                     Spacer()
                     Button { o.strategy.legs.remove(at: i) } label: { Image(systemName: "xmark.circle.fill") }
@@ -493,12 +502,12 @@ struct StrategyBuilderView: View {
         let maxDays = max(Double(OptionDays.dte(a.expiry ?? Date())), 0)
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("Date").foregroundStyle(.secondary).frame(width: 64, alignment: .leading)
+                Text("Date").foregroundStyle(.secondary).frame(minWidth: 64, alignment: .leading)
                 Slider(value: Binding(get: { min(o.daysForward, maxDays) }, set: { o.daysForward = $0.rounded() }), in: 0...max(maxDays, 1))
                 Text(o.daysForward == 0 ? "Today" : OptionDays.label(o.evaluationDate)).monospacedDigit().lineLimit(1).frame(width: 70, alignment: .trailing)
             }
             HStack {
-                Text("IV change").foregroundStyle(.secondary).frame(width: 64, alignment: .leading)
+                Text("IV change").foregroundStyle(.secondary).lineLimit(1).fixedSize().frame(minWidth: 64, alignment: .leading)
                 Slider(value: Binding(get: { o.ivShift }, set: { o.ivShift = ($0 * 20).rounded() / 20 }), in: -0.5...0.5)
                 Text(String(format: "%+.0f%%", o.ivShift * 100)).monospacedDigit().frame(width: 70, alignment: .trailing)
             }
@@ -542,7 +551,7 @@ struct StrategyBuilderView: View {
 
     private func stat(_ title: String, _ value: String, color: Color = .primary) -> some View {
         HStack { Text(title).foregroundStyle(.secondary); Spacer(); Text(value).monospacedDigit().foregroundStyle(color) }
-            .frame(minWidth: 190)
+            .frame(minWidth: Platform.isPhone ? 0 : 190)
     }
 }
 

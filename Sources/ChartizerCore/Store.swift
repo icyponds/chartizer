@@ -167,11 +167,13 @@ final class Store {
         }
         // CHARTIZER_DO=a,b,c sets up states a tap would reach (Simulator checks without touch input):
         // lists (sample Futures / Crypto / Macro lists), collapse:SECTION, type:<chart type>, log, pct, invert, noauto,
-        // zoom:<bars>, undo (a change so undo shows; runs after load). Applied 3 s after launch.
+        // zoom:<bars>, layout:<name>, strategy:<preset>, undo (a change so undo shows; runs after load). Applied 3 s after launch.
         if let actions = env["CHARTIZER_DO"]?.split(separator: ",").map(String.init) {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(3))
                 guard let self else { return }
+                // Select the list first so collapse acts on its sections.
+                @MainActor func pickList() { if let v = env["CHARTIZER_LIST"], let l = self.watchlists.first(where: { $0.name == v }) { self.selectedListID = l.id } }
                 for act in actions {
                     let parts = act.split(separator: ":", maxSplits: 1).map(String.init)
                     let arg = parts.count > 1 ? parts[1] : ""
@@ -182,7 +184,8 @@ final class Store {
                                           ("Macro", ["US10Y", "US02Y", "DXY", "SPY/QQQ", "NAS100"])] where !self.watchlists.contains(where: { $0.name == n }) {
                             self.watchlists.append(Watchlist(name: n, symbols: syms))
                         }
-                    case "collapse": if !self.isCollapsed(arg) { self.toggleCollapsed(arg) }
+                        pickList()
+                    case "collapse": pickList(); if !self.isCollapsed(arg) { self.toggleCollapsed(arg) }
                     case "type": if let t = ChartType.allCases.first(where: { $0.rawValue.lowercased().hasPrefix(arg.lowercased()) }) { self.chartStyle.type = t }
                     case "log": self.logScale = true
                     case "pct": self.percentScale = true
@@ -190,10 +193,15 @@ final class Store {
                     case "noauto": self.autoScale = false
                     case "zoom": if let z = Double(arg), let sym = self.selectedSymbol { self.zoomBars[sym] = z; self.priceScaleVersion += 1 }
                     case "undo": self.autoScale.toggle(); try? await Task.sleep(for: .seconds(1.2)); self.autoScale.toggle()
+                    case "layout": self.saveLayoutAs(arg)
+                    case "strategy":
+                        // After the options sheet loaded its chain (CHARTIZER_SHEET=options).
+                        try? await Task.sleep(for: .seconds(6))
+                        if let p = StrategyPreset.allCases.first(where: { $0.rawValue.lowercased() == arg.replacingOccurrences(of: "_", with: " ").lowercased() }) { await self.applyPreset(p) }
                     default: break
                     }
                 }
-                if let v = env["CHARTIZER_LIST"], let l = self.watchlists.first(where: { $0.name == v }) { self.selectedListID = l.id }
+                pickList()
             }
         }
         // CHARTIZER_SYMBOL_SEQ=A,B,C switches symbol every 5s (captures of symbol switching).
