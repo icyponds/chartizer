@@ -1,0 +1,44 @@
+[
+  {
+    "base" : "EUR",
+    "dividends" : true,
+    "holdings" : [
+      {
+        "id" : "0A9E4C2B-1111-4A3B-8C4D-5E6F70819201",
+        "short" : false,
+        "symbol" : "SPY",
+        "weight" : 60
+      },
+      {
+        "id" : "0A9E4C2B-2222-4A3B-8C4D-5E6F70819202",
+        "short" : false,
+        "symbol" : "TLT",
+        "weight" : 32.5
+      },
+      {
+        "currency" : "GBp",
+        "id" : "0A9E4C2B-3333-4A3B-8C4D-5E6F70819203",
+        "short" : true,
+        "symbol" : "VOD.L",
+        "weight" : 7.5
+      }
+    ],
+    "id" : "6B1D3C1E-8E0B-4F7A-9C55-0D2E6B0A1F01",
+    "name" : "Income\/Growth",
+    "rebalance" : "quarterly",
+    "start" : "2024-01-02T14:30:00Z",
+    "startValue" : 25000.5
+  },
+  {
+    "base" : "USD",
+    "dividends" : false,
+    "holdings" : [
+
+    ],
+    "id" : "6B1D3C1E-8E0B-4F7A-9C55-0D2E6B0A1F02",
+    "name" : "Café 2",
+    "rebalance" : "never",
+    "start" : "2025-01-01T00:00:00Z",
+    "startValue" : 10000
+  }
+]

@@ -227,7 +227,8 @@ fn load_compares(c: &mut Session, demo: bool) {
 /// `{"fn":"gridFrames","preset","w","h","gap","outer","inner"}`, `{"fn":"layoutsMenu","file"}`,
 /// `{"fn":"layoutsApply","file","op"}` (the new file text, or null when nothing changed), `{"fn":"layoutGet","file","id"}`,
 /// `{"fn":"sameSetup","a","b"}`, `{"fn":"financials","symbol","reportedOn"?}` (`Financials::to_json`, or
-/// `{"error"}`; blocks). `file` is layouts.json's text.
+/// `{"error"}`; blocks). `file` is layouts.json's text. Portfolios: `setPortfolios`, `portfolioView`, `portfolioEdit`
+/// (see `portfolio_call`).
 #[no_mangle]
 pub extern "C" fn cz_call(json: *const c_char) -> *mut c_char {
     let v = serde_json::from_str::<serde_json::Value>(&s(json)).unwrap_or_default();
@@ -340,9 +341,93 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
         }
         // The Options window: see `options_view_call`. Blocks (network) unless "demo".
         "optionsView" => options_view_call(&v),
+        // Portfolios: see `portfolio_call`.
+        "setPortfolios" | "portfolioView" | "portfolioEdit" => portfolio_call(v),
         other => json!({"error": format!("unknown fn {other}")}),
     };
     r
+}
+
+/// Portfolios (portfolios.json's text is `file`, in the Swift app's shape; see `chartizer_core::portfolios`).
+///
+/// - `{"fn":"setPortfolios","file"}` → `{"count","symbols":["PF:…"]}`: the portfolios "PF:NAME" / "PFGEO:NAME" chart
+///   (through `cz_chart_load`, compares and `cz_quotes`). Call at launch and whenever the file changes.
+/// - `{"fn":"portfolioView","file","id"?|"symbol"?,"draft"?,"fetch"?}` → `portfolios::view` (the editor's content),
+///   or `{"error"}`. `draft`: an unsaved portfolio in the Swift shape to show instead. `fetch` true blocks: builds the
+///   daily series of every portfolio not built yet (gains, "now") and asks for quotes of holdings whose currency isn't
+///   known; otherwise only what's already loaded is used.
+/// - `{"fn":"portfolioEdit","file","op","watchlists"?}` → `{"file","changed","id","watchlists","error"?}`: `op` as
+///   `PortfoliosFile::apply`; `file` is the new portfolios.json text, `id` the portfolio to show next, `watchlists`
+///   the new watchlists.json text when `watchlists` was given and changed (renames followed, the "Portfolios" list
+///   kept in step), else null. On a change the book is set too.
+fn portfolio_call(v: &serde_json::Value) -> serde_json::Value {
+    use chartizer_core::portfolios::{self, PortfoliosFile, SavedPortfolio};
+    use serde_json::{json, Value};
+    let file = PortfoliosFile::parse(v["file"].as_str().unwrap_or(""));
+    match v["fn"].as_str().unwrap_or("") {
+        "setPortfolios" => {
+            chartizer_data::set_portfolios(&file);
+            json!({"count": file.portfolios.len(), "symbols": file.portfolios.iter().map(SavedPortfolio::symbol).collect::<Vec<_>>()})
+        }
+        "portfolioView" => {
+            let p = if v["draft"].is_object() {
+                SavedPortfolio::from_json(&v["draft"])
+            } else if let Some(id) = v["id"].as_str() {
+                file.by_id(id).cloned()
+            } else if let Some(sym) = v["symbol"].as_str() {
+                file.find(sym).cloned()
+            } else {
+                file.portfolios.first().cloned()
+            };
+            let Some(p) = p else { return json!({"error": "No such portfolio"}) };
+            if v["fetch"].as_bool() == Some(true) {
+                use chartizer_data::portfolio::{self as dp, Net};
+                let unknown: Vec<String> = p
+                    .holdings
+                    .iter()
+                    .map(|h| h.holding.symbol.trim().to_uppercase())
+                    .filter(|s| !s.is_empty() && chartizer_data::currency(s).is_none())
+                    .collect();
+                let mut todo: Vec<&SavedPortfolio> = file.portfolios.iter().collect();
+                if !todo.iter().any(|q| q.fingerprint() == p.fingerprint()) {
+                    todo.push(&p);
+                }
+                std::thread::scope(|s| {
+                    s.spawn(|| chartizer_data::quotes(&unknown));
+                    for q in todo {
+                        if dp::result(q).is_none() && q.engine().problems().is_empty() {
+                            s.spawn(move || dp::series(q, chartizer_core::Interval::D1, &Net { extended: false }).ok());
+                        }
+                    }
+                });
+            }
+            let result = chartizer_data::portfolio::result(&p);
+            let gain = |id: &str| {
+                let q = file.by_id(id)?;
+                let r = chartizer_data::portfolio::result(q)?;
+                let v = r.bars.last()?.close;
+                (q.start_value > 0.0).then(|| (v / q.start_value - 1.0) * 100.0)
+            };
+            portfolios::view(&file, &p, result.as_ref(), &|s| chartizer_data::currency(s), &gain)
+        }
+        "portfolioEdit" => {
+            let mut new = file.clone();
+            match new.apply(&v["op"]) {
+                Ok(id) => {
+                    let changed = new != file;
+                    if changed {
+                        chartizer_data::set_portfolios(&new);
+                    }
+                    let wl = v["watchlists"].as_str().and_then(chartizer_core::watchlist::WatchlistFile::parse).and_then(|mut w| {
+                        portfolios::sync_watchlists(&file, &new, &mut w).then(|| w.to_json())
+                    });
+                    json!({"file": new.to_json(), "changed": changed, "id": id, "watchlists": wl})
+                }
+                Err(e) => json!({"file": file.to_json(), "changed": false, "id": Value::Null, "watchlists": Value::Null, "error": e}),
+            }
+        }
+        _ => Value::Null,
+    }
 }
 
 /// `{"fn":"optionsView","symbol","expiry"?,"demo"?,"w","h","dark","strategy"?,"ivShift"?,"date"?,"daysForward"?,
@@ -526,6 +611,34 @@ mod tests {
         cz_free(w2);
         cz_free(w);
         cz_chart_free(h);
+    }
+
+    #[test]
+    fn portfolios() {
+        use serde_json::json;
+        let wl = r#"{"version":1,"watchlists":[{"id":"L1","name":"Watchlist","symbols":["SPY"]}],"selectedListID":"L1"}"#;
+        let r = call(&json!({"fn": "portfolioEdit", "file": "", "watchlists": wl,
+            "op": {"op": "new", "id": "11111111-1111-4111-8111-111111111111", "name": "Sixty Forty"}}));
+        assert_eq!(r["changed"], true);
+        assert_eq!(r["id"], "11111111-1111-4111-8111-111111111111");
+        let file = r["file"].as_str().unwrap().to_string();
+        assert!(file.starts_with("[\n  {\n    \"base\" : \"USD\""), "{file}");
+        let w: serde_json::Value = serde_json::from_str(r["watchlists"].as_str().unwrap()).unwrap();
+        assert_eq!(w["watchlists"][1]["symbols"], json!(["PF:SIXTY_FORTY"]));
+        // The book is set: the symbol resolves (a clash of names is an error and changes nothing).
+        assert!(chartizer_data::portfolio::portfolio("PF:SIXTY_FORTY").is_some());
+        let r2 = call(&json!({"fn": "portfolioEdit", "file": file, "op": {"op": "new", "name": "x"}}));
+        let r3 = call(&json!({"fn": "portfolioEdit", "file": r2["file"], "op": {"op": "rename", "id": r2["id"], "name": "sixty-forty"}}));
+        assert_eq!(r3["changed"], false);
+        assert_eq!(r3["error"], "Another portfolio already has this name.");
+        let r = call(&json!({"fn": "portfolioEdit", "file": file, "op": {"op": "setHolding", "id": "11111111-1111-4111-8111-111111111111", "holding": 1, "weight": 50}}));
+        let v = call(&json!({"fn": "portfolioView", "file": r["file"], "symbol": "PF:SIXTY_FORTY"}));
+        assert_eq!(v["weightSummary"], "Long 110 % · short 0 % · cash -10 %");
+        assert_eq!(v["problems"], json!(["Longs add up to more than 100 % (no leverage)."]));
+        assert!(v["now"].is_null());
+        let s = call(&json!({"fn": "setPortfolios", "file": file}));
+        assert_eq!(s, json!({"count": 1, "symbols": ["PF:SIXTY_FORTY"]}));
+        assert_eq!(call(&json!({"fn": "portfolioView", "file": file, "id": "nope"}))["error"], "No such portfolio");
     }
 
     #[test]

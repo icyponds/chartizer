@@ -13,6 +13,9 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+pub mod portfolio;
+pub use portfolio::set_portfolios;
+
 #[derive(Debug)]
 pub enum DataError {
     Network(String),
@@ -168,6 +171,10 @@ fn encode(s: &str) -> String {
 /// A symbol's bars for a timeframe, cleaned and resampled: crypto from Coinbase, everything else from Yahoo.
 /// `extended`: pre- and post-market bars on intraday charts.
 pub fn bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
+    // Portfolios ("PF:NAME", "PFGEO:NAME"): built from their holdings (set the book with `set_portfolios`).
+    if chartizer_core::portfolio::Portfolio::is_portfolio(symbol) {
+        return portfolio::bars(symbol, interval, extended);
+    }
     if let Some(e) = chartizer_core::expr::Expr::parse(symbol) {
         return formula_bars(&e, interval, extended);
     }
@@ -183,6 +190,9 @@ fn leaf_bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar
 
 /// The latest price and previous close (crypto: change since 00:00 UTC, as in the Mac app).
 pub fn quote(symbol: &str) -> Result<Quote, DataError> {
+    if chartizer_core::portfolio::Portfolio::is_portfolio(symbol) {
+        return quotes(&[symbol.to_string()]).into_iter().next().map(|(_, q)| q).ok_or_else(|| DataError::BadResponse(format!("No quote for {symbol}")));
+    }
     if let Some(e) = chartizer_core::expr::Expr::parse(symbol) {
         let qs: std::collections::HashMap<String, Quote> = quotes(&e.symbols()).into_iter().collect();
         let price = e.eval(&|s| qs.get(s).map(|q| q.price));
@@ -196,6 +206,27 @@ pub fn quote(symbol: &str) -> Result<Quote, DataError> {
         return coinbase::quote(&product);
     }
     yahoo_quote(symbol)
+}
+
+fn currencies() -> &'static Mutex<HashMap<String, String>> {
+    static C: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn note_currency(symbol: &str, meta: &Value) {
+    if let (Some(c), Ok(mut m)) = (meta["currency"].as_str().filter(|c| !c.is_empty()), currencies().lock()) {
+        m.insert(symbol.trim().to_uppercase(), c.to_string());
+    }
+}
+
+/// The currency a symbol trades in ("USD", "GBp" for pence), as its quotes or bars said, when they have been loaded
+/// (crypto: the product's quote currency). No network.
+pub fn currency(symbol: &str) -> Option<String> {
+    let u = symbol.trim().to_uppercase();
+    if let Some(p) = symbols::crypto_product(&u) {
+        return p.split_once('-').map(|(_, q)| q.to_string());
+    }
+    currencies().lock().ok()?.get(&u).cloned()
 }
 
 /// A spread or ratio ("AAPL/COST", "(NVDA+AMD)/2"): each ticker's bars fetched in parallel, matched by time (by
@@ -224,6 +255,7 @@ fn formula_bars(e: &chartizer_core::expr::Expr, interval: Interval, extended: bo
 fn yahoo_bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
     let (range, iv) = yahoo_request(interval);
     let r = chart(symbol, range, iv, interval.is_intraday() && extended)?;
+    note_currency(symbol, &r["meta"]);
     let mut out = parse_yahoo_bars(&r);
     if iv == "1d" && symbols::yahoo(symbol, now()).ends_with("=X") {
         out = fix_fx_daily_closes(&out, num(&r["meta"]["regularMarketPrice"]));
@@ -236,13 +268,51 @@ fn yahoo_bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Ba
 fn yahoo_quote(symbol: &str) -> Result<Quote, DataError> {
     let r = chart(symbol, "1d", "1d", false)?;
     let m = &r["meta"];
+    note_currency(symbol, m);
     let price = num(&m["regularMarketPrice"]).ok_or_else(|| DataError::BadResponse(format!("No price for {symbol}")))?;
     let prev = num(&m["chartPreviousClose"]).or_else(|| num(&m["previousClose"])).unwrap_or(price);
     Ok(Quote { price, previous_close: prev })
 }
 
-/// Quotes for many symbols, fetched in parallel; symbols that fail are left out.
+/// Quotes for many symbols, fetched in parallel; symbols that fail are left out. A portfolio ("PF:NAME") is valued
+/// from its holdings' quotes (fetched with the rest) and the shares its series ended with.
 pub fn quotes(syms: &[String]) -> Vec<(String, Quote)> {
+    use chartizer_core::portfolio::Portfolio;
+    if !syms.iter().any(|s| Portfolio::is_portfolio(s)) {
+        return leaf_quotes(syms);
+    }
+    let pfs: Vec<(String, chartizer_core::portfolios::SavedPortfolio)> =
+        syms.iter().filter(|s| Portfolio::is_portfolio(s) && !portfolio::is_geo(s)).filter_map(|s| portfolio::portfolio(s).map(|p| (s.clone(), p))).collect();
+    let mut leaves: Vec<String> = syms.iter().filter(|s| !Portfolio::is_portfolio(s)).cloned().collect();
+    for (_, p) in &pfs {
+        for h in &p.holdings {
+            if !leaves.contains(&h.holding.symbol) {
+                leaves.push(h.holding.symbol.clone());
+            }
+        }
+    }
+    // The holdings' quotes, and each portfolio's daily series when nothing has built it yet, side by side.
+    let (fetched, _) = std::thread::scope(|s| {
+        let q = s.spawn(|| leaf_quotes(&leaves));
+        let builds: Vec<_> = pfs
+            .iter()
+            .filter(|(_, p)| portfolio::result(p).is_none())
+            .map(|(_, p)| s.spawn(move || portfolio::series(p, Interval::D1, &portfolio::Net { extended: false }).ok()))
+            .collect();
+        let b: Vec<_> = builds.into_iter().map(|h| h.join().ok().flatten()).collect();
+        (q.join().unwrap_or_default(), b)
+    });
+    let map: HashMap<String, Quote> = fetched.iter().cloned().collect();
+    let mut out: Vec<(String, Quote)> = fetched.into_iter().filter(|(k, _)| syms.contains(k)).collect();
+    for (s, _) in &pfs {
+        if let Some(q) = portfolio::quote(s, &map, &portfolio::Net { extended: false }) {
+            out.push((s.clone(), q));
+        }
+    }
+    out
+}
+
+fn leaf_quotes(syms: &[String]) -> Vec<(String, Quote)> {
     let handles: Vec<_> = syms
         .iter()
         .cloned()
@@ -397,7 +467,7 @@ pub fn search(q: &str, watchlist: &[String], online: bool) -> Vec<chartizer_core
 /// charts (not crypto, formulas or portfolios). `contact`: the email the person gave for SEC, which serves only
 /// clients that identify themselves; sent to SEC only.
 pub fn events(symbol: &str, contact: &str) -> Vec<chartizer_core::events::ChartEvent> {
-    if chartizer_core::expr::Expr::parse(symbol).is_some() || symbols::crypto_product(symbol).is_some() || symbol.starts_with("PORTFOLIO:") {
+    if chartizer_core::expr::Expr::parse(symbol).is_some() || symbols::crypto_product(symbol).is_some() || chartizer_core::portfolio::Portfolio::is_portfolio(symbol) {
         return vec![];
     }
     let (sym, c) = (symbol.to_string(), contact.to_string());

@@ -22,6 +22,7 @@ pub mod option_chain;
 pub mod options;
 pub mod options_view;
 pub mod portfolio;
+pub mod portfolios;
 pub mod prefs;
 pub mod presets;
 pub mod records;
