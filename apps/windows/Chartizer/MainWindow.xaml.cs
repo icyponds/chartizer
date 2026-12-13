@@ -239,7 +239,7 @@ public sealed partial class MainWindow : Window
         RefreshDrawTools();
         RefreshCompares();
         if (symbol != null || interval != null) FollowActive();
-        if (!drawDemoDone) { drawDemoDone = true; RestoreGrid(); await Task.Delay(300); DrawDemoIfAsked(); }
+        if (!drawDemoDone) { drawDemoDone = true; RestoreGrid(); await Task.Delay(300); DrawDemoIfAsked(); EventsDebug(); }
         if (screenshot != null)
         {
             await Task.Delay(2500);
@@ -327,6 +327,7 @@ public sealed partial class MainWindow : Window
         }
         if (!moved)
         {
+            if (Cmd(new { cmd = "drawState" })?["tool"] is null && EventClick(pressX, pressY, touch)) { Canvas.Invalidate(); return; }
             var r = Cmd(new { cmd = "tap", x = pressX, y = pressY, touch });
             if ((bool?)r?["placed"] == true) SaveChartSettings();
             RefreshDrawTools();

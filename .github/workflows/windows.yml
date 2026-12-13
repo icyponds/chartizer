@@ -56,6 +56,7 @@ jobs:
           Shot "compare" @{ CHARTIZER_SYMBOL = "SPY"; CHARTIZER_INTERVAL = "D"; CHARTIZER_COMPARE = "QQQ,IWM,NVDA/AMD" }
           Shot "grid-2x2" @{ CHARTIZER_GRID = "2x2"; CHARTIZER_INTERVAL = "D"; CHARTIZER_HOVER = "300,200" }
           Remove-Item "$env:APPDATA\Chartizer\grid.json" -ErrorAction SilentlyContinue
+          Shot "events-aapl" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "D" }
           Shot "formula" @{ CHARTIZER_SYMBOL = "(NVDA+AMD)/2"; CHARTIZER_INTERVAL = "D" }
           # Menus and flyouts are popups outside a XAML capture: take those from the desktop.
           function Desktop($name, $vars) {
@@ -83,6 +84,7 @@ jobs:
           '{"layouts":[{"id":"C0000000-0000-4000-8000-000000000001","name":"Swing","interval":"D","chartStyle":{"type":"Candles"},"studies":[],"movingAverages":[],"hidden":[],"logScale":false,"percentScale":false,"inverted":false,"autoScale":true,"extendedHours":true}],"current":"C0000000-0000-4000-8000-000000000001","includeSymbol":false}' | Set-Content "$env:APPDATA\Chartizer\layouts.json"
           Desktop "layouts-menu" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "layouts" }
           Remove-Item "$env:APPDATA\Chartizer\layouts.json" -ErrorAction SilentlyContinue
+          Desktop "events-card" @{ CHARTIZER_DEMO = "1"; CHARTIZER_EVENTS = "card" }
           Desktop "compare-flyout" @{ CHARTIZER_DEMO = "1"; CHARTIZER_COMPARE = "QQQ,AAPL/MSFT"; CHARTIZER_POPUP = "compare" }
           Get-ChildItem shots
           $crashes = Get-ChildItem shots -Filter *.crash.txt
