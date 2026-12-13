@@ -21,6 +21,8 @@ public sealed class Row : INotifyPropertyChanged
     public string Symbol { get; init; } = "";
     public string Name { get; init; } = "";
     public bool IsSection { get; init; }
+    /// <summary>Position in the list's symbols (sections included), for move operations.</summary>
+    public int Index { get; init; }
     public Style NameStyle => (Style)Application.Current.Resources[IsSection ? "CaptionTextBlockStyle" : "BodyStrongTextBlockStyle"];
     public double NameOpacity => IsSection ? 0.6 : 1;
     private string price = "", change = "";
@@ -81,6 +83,9 @@ public sealed partial class MainWindow : Window
 
         Watchlist.ItemsSource = rows;
         LoadWatchlist();
+        ApplyDebugWatchlistOps();
+        if (Environment.GetEnvironmentVariable("CHARTIZER_POPUP") is { Length: > 0 })
+            Root.Loaded += async (_, _) => { await Task.Delay(1500); OpenDebugPopup(); };
 
         var hover = Env("CHARTIZER_HOVER", "").Split(',');
         if (hover.Length == 2 && double.TryParse(hover[0], out var hx) && double.TryParse(hover[1], out var hy))
@@ -100,33 +105,51 @@ public sealed partial class MainWindow : Window
 
     // MARK: Watchlist
 
+    private string watchlistJson = "";
+    private string WatchlistPath => Path.Combine(ConfigDir, "watchlists.json");
+
     private void LoadWatchlist()
     {
-        var path = Path.Combine(ConfigDir, "watchlists.json");
-        var stored = File.Exists(path) ? File.ReadAllText(path) : "";
-        var json = Native.Watchlists(stored, Convert.ToHexString(Guid.NewGuid().ToByteArray()));
-        if (stored.Length == 0)
-        {
-            Directory.CreateDirectory(ConfigDir);
-            File.WriteAllText(path, json);
-        }
-        using var doc = JsonDocument.Parse(json);
+        var stored = File.Exists(WatchlistPath) ? File.ReadAllText(WatchlistPath) : "";
+        watchlistJson = Native.Watchlists(stored, Convert.ToHexString(Guid.NewGuid().ToByteArray()));
+        if (stored.Length == 0) SaveWatchlist();
+        ShowWatchlist();
+    }
+
+    private void SaveWatchlist()
+    {
+        Directory.CreateDirectory(ConfigDir);
+        File.WriteAllText(WatchlistPath, watchlistJson);
+    }
+
+    /// <summary>Rebuilds the rows and the list picker from watchlistJson.</summary>
+    private void ShowWatchlist()
+    {
+        using var doc = JsonDocument.Parse(watchlistJson);
         var lists = doc.RootElement.GetProperty("watchlists");
         var selected = doc.RootElement.TryGetProperty("selectedListID", out var s) ? s.GetString() : null;
         var list = lists.EnumerateArray().FirstOrDefault(l => l.GetProperty("id").GetString() == selected);
         if (list.ValueKind == JsonValueKind.Undefined) list = lists[0];
+        CurrentListId = list.GetProperty("id").GetString() ?? "";
+        CurrentListName = list.GetProperty("name").GetString() ?? "";
+        ListNames = lists.EnumerateArray().Select(l => (l.GetProperty("id").GetString() ?? "", l.GetProperty("name").GetString() ?? "")).ToList();
         rows.Clear();
+        var index = 0;
         foreach (var sym in list.GetProperty("symbols").EnumerateArray().Select(x => x.GetString() ?? ""))
         {
-            if (sym.StartsWith("###")) rows.Add(new Row { Symbol = "", Name = sym[3..], IsSection = true });
-            else rows.Add(new Row { Symbol = sym, Name = Native.Display(sym) });
+            if (sym.StartsWith("###")) rows.Add(new Row { Symbol = sym, Name = sym[3..], IsSection = true, Index = index });
+            else rows.Add(new Row { Symbol = sym, Name = Native.Display(sym), Index = index });
+            index++;
         }
+        ListButton.Content = CurrentListName;
+        FillQuotes(null);
     }
 
     private async void RefreshQuotes()
     {
         if (demo) return;
         var syms = string.Join(",", rows.Where(r => !r.IsSection).Select(r => r.Symbol));
+        if (syms.Length == 0) return;
         var json = await Task.Run(() => Native.Quotes(syms));
         FillQuotes(json);
     }
@@ -144,6 +167,7 @@ public sealed partial class MainWindow : Window
         foreach (var r in rows)
         {
             if (r.IsSection || !doc.RootElement.TryGetProperty(r.Symbol, out var q)) continue;
+            // (rows are rebuilt on every edit; quotes are filled in again from the last fetch)
             double price = q[0].GetDouble(), prev = q[1].GetDouble();
             var pc = prev != 0 ? (price - prev) / prev * 100 : 0;
             r.Price = Native.FormatPrice(price);

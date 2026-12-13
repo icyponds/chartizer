@@ -48,6 +48,23 @@ jobs:
           Shot "spy-weekly" @{ CHARTIZER_SYMBOL = "SPY"; CHARTIZER_INTERVAL = "W"; CHARTIZER_HOVER = "700,300" }
           Shot "btc-daily-studies" @{ CHARTIZER_SYMBOL = "COINBASE:BTCUSD"; CHARTIZER_INTERVAL = "D"; CHARTIZER_STUDIES = "BB,RSI,MACD" }
           Shot "aapl-hourly-dark" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_DARK = "1"; CHARTIZER_STUDIES = "VWAP,RSI" }
+          # Menus and flyouts are popups outside a XAML capture: take those from the desktop.
+          function Desktop($name, $vars) {
+            foreach ($k in $vars.Keys) { Set-Item "env:$k" $vars[$k] }
+            $p = Start-Process $exe.FullName -PassThru
+            Start-Sleep 12
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$PWD\shots\$name.png")
+            $p.Kill()
+            foreach ($k in $vars.Keys) { Remove-Item "env:$k" }
+          }
+          $ops = '[{"op":"newList","name":"Swing trades","id":"B0000000-0000-4000-8000-000000000001"},{"op":"addSection","name":"Semis"},{"op":"add","symbol":"NVDA","section":"SEMIS"},{"op":"add","symbol":"AMD"},{"op":"add","symbol":"TSM"},{"op":"addSection","name":"Energy"},{"op":"add","symbol":"XOM"},{"op":"add","symbol":"USOIL"}]'
+          Desktop "watchlist-lists" @{ CHARTIZER_DEMO = "1"; CHARTIZER_WATCHLIST_OPS = $ops; CHARTIZER_POPUP = "lists" }
+          Desktop "watchlist-row-menu" @{ CHARTIZER_DEMO = "1"; CHARTIZER_WATCHLIST_OPS = $ops; CHARTIZER_POPUP = "row:3" }
+          Desktop "watchlist-add" @{ CHARTIZER_DEMO = "1"; CHARTIZER_WATCHLIST_OPS = $ops; CHARTIZER_POPUP = "add" }
           Get-ChildItem shots
           Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2} -MaxEvents 6 -ErrorAction SilentlyContinue | Format-List TimeCreated, ProviderName, Message | Out-String -Width 300 | Write-Host
       - uses: actions/upload-artifact@v4

@@ -32,6 +32,8 @@ internal static partial class Native
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)] private static partial IntPtr cz_display(string symbol);
     [LibraryImport(Lib)] private static partial IntPtr cz_format_price(double v);
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)] private static partial IntPtr cz_watchlists(string json, string seed);
+    [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)] private static partial IntPtr cz_watchlist_apply(string json, string op);
+    [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)] private static partial IntPtr cz_uuid(string seed);
 
     private static string? Take(IntPtr p)
     {
@@ -51,4 +53,7 @@ internal static partial class Native
     internal static string Display(string symbol) => Take(cz_display(symbol)) ?? symbol;
     internal static string FormatPrice(double v) => Take(cz_format_price(v)) ?? v.ToString("0.00");
     internal static string Watchlists(string json, string seed) => Take(cz_watchlists(json, seed)) ?? "";
+    /// <summary>The edited watchlists.json, or null when the edit changed nothing.</summary>
+    internal static string? WatchlistApply(string json, string op) => Take(cz_watchlist_apply(json, op));
+    internal static string NewId() => Take(cz_uuid(Convert.ToHexString(Guid.NewGuid().ToByteArray()))) ?? Guid.NewGuid().ToString().ToUpperInvariant();
 }

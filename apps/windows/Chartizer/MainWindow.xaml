@@ -42,11 +42,39 @@
             </StackPanel>
         </Grid>
 
-        <!-- Watchlist on Mica. -->
-        <ListView x:Name="Watchlist" Grid.Row="1" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="Watchlist_ItemClick" Padding="4,0,4,8">
+        <!-- Watchlist on Mica: the list picker / menu and + above it. -->
+        <Grid Grid.Row="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid Margin="10,0,8,4" ColumnSpacing="6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="ListButton" Content="Watchlist" Click="ListButton_Click" Style="{StaticResource SubtleButtonStyle}"
+                        FontWeight="SemiBold" HorizontalAlignment="Left" ToolTipService.ToolTip="Watchlists" />
+                <Button x:Name="AddButton" Grid.Column="1" Style="{StaticResource SubtleButtonStyle}" ToolTipService.ToolTip="Add symbol">
+                    <FontIcon Glyph="&#xE710;" FontSize="14" />
+                    <Button.Flyout>
+                        <Flyout x:Name="AddFlyout" Opening="AddFlyout_Opening" Placement="BottomEdgeAlignedRight">
+                            <StackPanel Spacing="8" Width="240">
+                                <TextBlock Text="Add to watchlist" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBox x:Name="AddBox" PlaceholderText="Symbol or formula" KeyDown="AddBox_KeyDown" />
+                                <ComboBox x:Name="AddSection" HorizontalAlignment="Stretch" />
+                                <Button Content="Add" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch" Click="AddSymbol_Click" />
+                            </StackPanel>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+            </Grid>
+        <ListView x:Name="Watchlist" Grid.Row="1" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="Watchlist_ItemClick" Padding="4,0,4,8"
+                  CanDragItems="True" CanReorderItems="True" AllowDrop="True"
+                  DragItemsStarting="Watchlist_DragItemsStarting" DragItemsCompleted="Watchlist_DragItemsCompleted">
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="local:Row" xmlns:local="using:Chartizer">
-                    <Grid Padding="4,6" ColumnSpacing="8">
+                    <Grid Padding="4,6" ColumnSpacing="8" Background="Transparent" RightTapped="Row_RightTapped" Holding="Row_Holding">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -59,6 +87,7 @@
                 </DataTemplate>
             </ListView.ItemTemplate>
         </ListView>
+        </Grid>
 
         <!-- The chart on a solid card. -->
         <Border x:Name="ChartCard" Grid.Row="1" Grid.Column="1" Margin="0,0,8,8" CornerRadius="8" BorderThickness="1"
