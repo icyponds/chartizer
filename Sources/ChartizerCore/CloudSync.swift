@@ -31,9 +31,12 @@ import SwiftUI
     var enabled: Bool { LocalPrefs.shared.bool("sync.enabled") }
 
     /// The synced folder: CHARTIZER_SYNC_DIR (tests), the picked folder on iPhone, iCloud Drive/Chartizer on the Mac.
-    /// Test copies (another bundle id) use "Chartizer (test copy)" so they never touch the real files.
+    /// Test copies (another bundle id) use "Chartizer (test copy)" so they never touch the real files; with
+    /// CHARTIZER_DATA_DIR, <dir>/SyncFolder.
     var folder: URL? {
         if let p = ProcessInfo.processInfo.environment["CHARTIZER_SYNC_DIR"] { return URL(fileURLWithPath: p, isDirectory: true) }
+        // A test copy with its own data folder never writes into iCloud Drive.
+        if let d = Platform.dataDir { return d.appendingPathComponent("SyncFolder", isDirectory: true) }
         #if os(macOS)
         let name = Bundle.main.bundleIdentifier == "local.chartizer" ? "Chartizer" : "Chartizer (test copy)"
         return FileManager.default.homeDirectoryForCurrentUser

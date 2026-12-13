@@ -1449,7 +1449,7 @@ enum AppCommands {
 /// {"command": "list"} -> {"ok": true, "result": [tools]}, {"command": "<name>", "args": {...}} -> {"ok": …, "result"|"error"}.
 final class ControlServer: @unchecked Sendable {
     static let shared = ControlServer()
-    static var socketPath: String { LocalWatchlists.url.deletingLastPathComponent().appendingPathComponent("control.sock").path }
+    static let socketPath: String = Platform.socketPath(env: ProcessInfo.processInfo.environment, bundleID: Bundle.main.bundleIdentifier)
     private var listenFD: Int32 = -1
     private let lock = NSLock()
     weak var store: Store?

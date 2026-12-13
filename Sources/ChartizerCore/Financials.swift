@@ -377,7 +377,7 @@ actor SECFacts {
             var req = URLRequest(url: URL(string: String(format: "https://data.sec.gov/api/xbrl/companyfacts/CIK%010d.json", cik))!)
             req.timeoutInterval = 30
             for (k, v) in await SECEarnings.shared.requestHeaders { req.setValue(v, forHTTPHeaderField: k) }
-            if let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 {
+            if let (d, r) = try? await Platform.session.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 {
                 data = d
                 try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                 try? d.write(to: file)

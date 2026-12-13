@@ -217,7 +217,7 @@ actor OptionsProvider {
         let body: Data
         if let (t, d) = deribit[cur], Date().timeIntervalSince(t) < 30 { body = d } else {
             let url = URL(string: "https://www.deribit.com/api/v2/public/get_book_summary_by_currency?currency=\(cur)&kind=option")!
-            let (d, resp) = try await URLSession.shared.data(from: url)
+            let (d, resp) = try await Platform.session.data(from: url)
             guard (resp as? HTTPURLResponse)?.statusCode == 200,
                   let o = try JSONSerialization.jsonObject(with: d) as? [String: Any], o["result"] is [[String: Any]] else {
                 throw DataError.badResponse("Deribit options didn't load")

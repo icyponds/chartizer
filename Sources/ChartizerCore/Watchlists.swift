@@ -4,13 +4,8 @@ import Foundation
 /// ~/Library/Application Support/Chartizer/watchlists.json (same structure as in memory; "###NAME" rows are section
 /// headers). The Rust core reads and writes the file (watchlist.rs, FileModels.swift).
 enum LocalWatchlists {
-    static var url: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        // A copy of the app with another bundle id (e.g. a test build) keeps its own file.
-        let bid = Bundle.main.bundleIdentifier ?? "local.chartizer"
-        let folder = bid == "local.chartizer" ? "Chartizer" : bid
-        return base.appendingPathComponent(folder, isDirectory: true).appendingPathComponent("watchlists.json")
-    }
+    /// In the support folder (Platform.supportDir): a copy with another bundle id or CHARTIZER_DATA_DIR keeps its own.
+    static var url: URL { Platform.supportDir.appendingPathComponent("watchlists.json") }
 
     static func load() -> (lists: [Watchlist], selected: UUID?)? {
         (try? Data(contentsOf: url)).flatMap(decode)

@@ -125,7 +125,7 @@ final class LocalPrefs: @unchecked Sendable {
         // First run with this file: bring over what earlier versions kept in the app's preferences.
         for k in ["chart.eth", "tf.favorites", "chart.hidden", "watchlist.collapsed", "watchlist.colWidths",
                   "flashTicks", "aiControl", "secContact", "fin.tab", "curve.overlays"] {
-            if let v = UserDefaults.standard.object(forKey: k) { dict[k] = v }
+            if let v = Platform.defaults.object(forKey: k) { dict[k] = v }
         }
         if dict.isEmpty { resolve() } else { write() }
     }

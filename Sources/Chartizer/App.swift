@@ -1342,6 +1342,8 @@ struct WindowFrameSaver: NSViewRepresentable {
 /// willTerminate notification (Store).
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
+        // Test copies (CHARTIZER_DATA_DIR / CHARTIZER_HIDDEN) keep URL loading off ~/Library.
+        Platform.isolateTestCopyStorage()
         // The Dock's Quit and `tell application … to quit` arrive as a quit Apple Event, which AppKit answers with
         // "User canceled" while a sheet is open, before asking this delegate. Handle it here instead.
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleQuit(_:reply:)),

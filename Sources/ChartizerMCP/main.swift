@@ -5,9 +5,15 @@ import Darwin
 // Chartizer through its local control socket. Turn on Settings > "Allow AI control (MCP)" in the app first.
 // The tool list comes from the app, so every app command is available without changes here.
 // CHARTIZER_SOCKET overrides the socket path (default: ~/Library/Application Support/Chartizer/control.sock).
+// CHARTIZER_DATA_DIR=<dir> (a test copy's data folder, scripts/test-copy.sh) uses <dir>/control.sock.
 
-let socketPath = ProcessInfo.processInfo.environment["CHARTIZER_SOCKET"] ?? {
-    let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+let socketPath: String = {
+    let env = ProcessInfo.processInfo.environment
+    if let p = env["CHARTIZER_SOCKET"], !p.isEmpty { return p }
+    if let d = env["CHARTIZER_DATA_DIR"], !d.isEmpty {
+        return URL(fileURLWithPath: d, isDirectory: true).standardizedFileURL.appendingPathComponent("control.sock").path
+    }
+    let base: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     return base.appendingPathComponent("Chartizer/control.sock").path
 }()
 

@@ -47,18 +47,72 @@ extension Image {
 }
 
 enum Platform {
-    /// The app's cache folder (…/Caches/Chartizer). Test copies get their own: CHARTIZER_CACHE_DIR, or a folder in the
-    /// temporary directory for hidden copies (CHARTIZER_HIDDEN=1), so they never write into the installed app's cache.
-    static let cacheDir: URL = {
-        let env = ProcessInfo.processInfo.environment
+    // Where the app writes. The installed app (bundle id local.chartizer, no debug env vars) uses
+    // ~/Library/Application Support/Chartizer and ~/Library/Caches/Chartizer. A test copy started by
+    // scripts/test-copy.sh gets CHARTIZER_DATA_DIR=<folder>, and everything the app itself writes goes there instead:
+    // the support folder (watchlists, layouts, prefs.json, settings, portfolios, strategies, themes, sync state, the
+    // control socket), the cache folder (<folder>/Caches) and its own preferences; URL loading keeps nothing on disk.
+
+    /// CHARTIZER_DATA_DIR: a test copy's folder for everything it writes. nil in the installed app.
+    static let dataDir: URL? = dataDir(env: ProcessInfo.processInfo.environment)
+    static func dataDir(env: [String: String]) -> URL? {
+        guard let d = env["CHARTIZER_DATA_DIR"], !d.isEmpty else { return nil }
+        return URL(fileURLWithPath: d, isDirectory: true).standardizedFileURL
+    }
+
+    /// The support folder: …/Application Support/Chartizer (a copy with another bundle id: …/Application Support/<id>),
+    /// or CHARTIZER_DATA_DIR itself.
+    static let supportDir: URL = supportDir(env: ProcessInfo.processInfo.environment, bundleID: Bundle.main.bundleIdentifier)
+    static func supportDir(env: [String: String], bundleID: String?) -> URL {
+        if let d = dataDir(env: env) { return d }
+        let base: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let bid: String = bundleID ?? "local.chartizer"
+        let folder: String = bid == "local.chartizer" ? "Chartizer" : bid
+        return base.appendingPathComponent(folder, isDirectory: true)
+    }
+
+    /// The app's cache folder (…/Caches/Chartizer). Test copies get their own: CHARTIZER_CACHE_DIR, else
+    /// <CHARTIZER_DATA_DIR>/Caches, else a folder in the temporary directory for hidden copies (CHARTIZER_HIDDEN=1).
+    static let cacheDir: URL = cacheDir(env: ProcessInfo.processInfo.environment, bundleID: Bundle.main.bundleIdentifier)
+    static func cacheDir(env: [String: String], bundleID: String?) -> URL {
         if let d = env["CHARTIZER_CACHE_DIR"], !d.isEmpty { return URL(fileURLWithPath: d, isDirectory: true) }
+        if let d = dataDir(env: env) { return d.appendingPathComponent("Caches", isDirectory: true) }
         if env["CHARTIZER_HIDDEN"] == "1" {
-            let id: String = Bundle.main.bundleIdentifier ?? "test"
+            let id: String = bundleID ?? "test"
             return FileManager.default.temporaryDirectory.appendingPathComponent("chartizer-cache-" + id, isDirectory: true)
         }
         let caches: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         return caches.appendingPathComponent("Chartizer", isDirectory: true)
+    }
+
+    /// The MCP control socket: CHARTIZER_SOCKET, else control.sock in the support folder.
+    static func socketPath(env: [String: String], bundleID: String?) -> String {
+        if let p = env["CHARTIZER_SOCKET"], !p.isEmpty { return p }
+        return supportDir(env: env, bundleID: bundleID).appendingPathComponent("control.sock").path
+    }
+
+    /// A test copy (CHARTIZER_DATA_DIR or CHARTIZER_HIDDEN=1): no cookies, URL cache or HSTS store on disk.
+    static let isTestCopy: Bool = isTestCopy(env: ProcessInfo.processInfo.environment)
+    static func isTestCopy(env: [String: String]) -> Bool { dataDir(env: env) != nil || env["CHARTIZER_HIDDEN"] == "1" }
+
+    /// The session for plain requests: URLSession.shared in the installed app, an ephemeral one (memory only) in a
+    /// test copy, so it never creates ~/Library/Caches/<id> or ~/Library/HTTPStorages/<id>.
+    static let session: URLSession = isTestCopy ? URLSession(configuration: .ephemeral) : URLSession.shared
+
+    /// The app's own preferences: standard in the installed app; a test copy with CHARTIZER_DATA_DIR reads
+    /// <dir>/Preferences/defaults.plist instead (only earlier versions' keys are read from here, for migration).
+    static let defaults: UserDefaults = {
+        guard let d = dataDir else { return UserDefaults.standard }
+        let path: String = d.appendingPathComponent("Preferences", isDirectory: true).appendingPathComponent("defaults").path
+        return UserDefaults(suiteName: path) ?? UserDefaults.standard
     }()
+
+    /// Called first thing at launch: a test copy keeps the shared URL cache in memory (its default is
+    /// ~/Library/Caches/<bundle id>).
+    static func isolateTestCopyStorage() {
+        guard isTestCopy else { return }
+        URLCache.shared = URLCache(memoryCapacity: 8 << 20, diskCapacity: 0, directory: nil)
+    }
 
     #if os(macOS)
     static let isMac = true
