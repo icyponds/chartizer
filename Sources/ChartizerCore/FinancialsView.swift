@@ -26,9 +26,11 @@ struct FinancialsView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 PanelCloseButton()
-                TickerLogo(symbol: symbol)
-                Text(data?.name ?? SymbolMap.display(symbol)).font(.title3.weight(.semibold)).lineLimit(1)
-                Text(SymbolMap.display(symbol)).foregroundStyle(.secondary)
+                PanelSymbolSwitcher(symbol: symbol) {
+                    TickerLogo(symbol: symbol)
+                    Text(data?.name ?? SymbolMap.display(symbol)).font(.title3.weight(.semibold)).lineLimit(1)
+                    Text(SymbolMap.display(symbol)).foregroundStyle(.secondary)
+                }
                 Spacer()
             }
             if let data {

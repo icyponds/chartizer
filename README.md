@@ -59,6 +59,8 @@ extended-hours stock data, financials and futures curves, all from free data sou
   future (live from a connected broker that carries it, otherwise Yahoo, 10 minutes late) or the cash index. They're
   different series (funding, basis), so a chart shows one and the label says which; automatic is futures with such a
   broker, else the perpetual, else the cash index. The same menu adds one source as its own watchlist row.
+- Financials, Options and the futures curve: click the panel's title (company name ⌄) to switch to another symbol in
+  place: type to search, or pick from the current watchlist. The chart follows. `open_panel` takes a `symbol`.
 - Symbol search: each result has + (add to the watchlist, into a section, or to another list; a check when it's
   already there) and the compare button (the toolbar's ⊕). Return opens, ⌘Return compares, ⌥Return adds. Symbols
   already in a watchlist show their name and a list icon. `open_panel` with `search` takes a `query`.

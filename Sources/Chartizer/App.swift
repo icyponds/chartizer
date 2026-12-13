@@ -932,13 +932,13 @@ struct DetailView: View {
     private func attachPanels<V: View>(_ v: V) -> some View {
         v
         .sheet(isPresented: $showFinancials) {
-            if let s = store.selectedSymbol { FinancialsView(symbol: s).dismissOnOutsideClick() }
+            if let s = store.selectedSymbol { FinancialsView(symbol: s).environment(store).dismissOnOutsideClick() }
         }
         .sheet(isPresented: $showOptions) {
             if let s = store.selectedSymbol { OptionsView(symbol: s).environment(store).dismissOnOutsideClick() }
         }
         .background(Color.clear.sheet(isPresented: $showCurve) {
-            if let s = store.selectedSymbol { FuturesCurveView(symbol: s).dismissOnOutsideClick() }
+            if let s = store.selectedSymbol { FuturesCurveView(symbol: s).environment(store).dismissOnOutsideClick() }
         })
         .background(Color.clear.sheet(isPresented: $showPortfolio) { PortfolioView().environment(store) })
         .onChange(of: store.panelRequest) { _, r in

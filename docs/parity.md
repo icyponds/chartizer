@@ -72,6 +72,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 | Portfolios (PF:NAME, geometric index), editor with drift and P&L | ✓ | 2026-12-12 sim | Chart menu → Portfolios; briefcase on a portfolio chart; keyboard Done on the number pad |
 | Portfolios list (a click charts, the pencil edits; duplicate, delete), currency from quotes, Portfolios watchlist | ✓ | 2026-12-12 sim | "Saved · tap to chart" at the top of the panel with a pencil per portfolio; the title menu has New / Duplicate / Delete; long-press a row in the Portfolios list → Edit portfolio… |
 | Typed dates with calendar and presets (portfolio start, VWAP anchor) | ✓ | 2026-12-12 sim | The system's compact date picker plus the same presets menu |
+| Panel title switches symbol in place (Financials, Options, futures curve) | ✓ | 2026-12-12 sim | Same title button and search popover (shown as a sheet on the phone) |
 | Net Dollar Volume (portfolio net / gross / by holding, crypto venues, wash filter) | ✓ | 2026-12-12 sim | Same indicator and settings |
 | Select a line, volume, profile or pane by clicking it; Delete removes it | ✓ | 2026-12-12 sim | Tap it, then the Remove button (no Delete key); long-press a legend line → Remove |
 | Time zone of the time axis (exchange, UTC, local, any) | ✓ | 2026-12-12 sim | Tap the zone under the price axis, or Settings → Chart |

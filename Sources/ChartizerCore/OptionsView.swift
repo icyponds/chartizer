@@ -49,8 +49,10 @@ struct OptionsView: View {
     private func header(_ o: OptionsState) -> some View {
         HStack(spacing: 12) {
             PanelCloseButton()
-            TickerLogo(symbol: symbol)
-            Text("\(SymbolMap.display(symbol)) options").font(.title3.weight(.semibold)).lineLimit(1)
+            PanelSymbolSwitcher(symbol: symbol) {
+                TickerLogo(symbol: symbol)
+                Text("\(SymbolMap.display(symbol)) options").font(.title3.weight(.semibold)).lineLimit(1)
+            }
             if o.spot > 0 { Text(fmt(o.spot)).font(.title3.monospacedDigit()) }
             if !Platform.isMac {
                 // Phone: no room for the source line in the header (it's under the chain).

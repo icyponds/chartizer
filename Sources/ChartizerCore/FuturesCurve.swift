@@ -199,8 +199,10 @@ struct FuturesCurveView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 PanelCloseButton()
-                Text("\(spec?.name ?? SymbolMap.display(symbol)) futures curve").font(.title3.weight(.semibold))
-                    .lineLimit(1).minimumScaleFactor(0.7)
+                PanelSymbolSwitcher(symbol: symbol) {
+                    Text("\(spec?.name ?? SymbolMap.display(symbol)) futures curve").font(.title3.weight(.semibold))
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                }
                 Text(spec.map { "\($0.root) · \($0.exchange)" } ?? "").foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
             }

@@ -1154,8 +1154,10 @@ enum AppCommands {
         c.append(AppCommand(name: "open_panel", summary: "Open a panel for the chart's symbol: financials, curve (futures curve), search, settings; or 'none' to close.",
                    params: [.req("panel", .string, "Panel", choices: ["financials", "curve", "options", "portfolio", "search", "settings", "none"]),
                             .opt("tab", .string, "Financials tab", choices: ["Overview", "Earnings", "Estimates", "Dividends", "Statements"]),
-                            .opt("query", .string, "Search: text to put in the search field")]) { (s: Store, a: CommandArgs) async throws -> Any in
+                            .opt("query", .string, "Search: text to put in the search field"),
+                            .opt("symbol", .string, "Open it for this symbol (an open panel switches to it in place; the chart follows)")]) { (s: Store, a: CommandArgs) async throws -> Any in
             let p = try a.string("panel")
+            if let sym = a.optString("symbol")?.uppercased(), !sym.isEmpty, s.selectedSymbol != sym { s.selectedSymbol = sym }
             if p == "search", let q = a.optString("query") { s.searchText = q.uppercased() }
             if let t = a.optString("tab") { LocalPrefs.shared.set(t, forKey: "fin.tab") }
             if p == "search" { s.showSearch = true } else if p == "settings" { s.settingsOpenRequest += 1 }
