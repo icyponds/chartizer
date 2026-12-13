@@ -25,3 +25,6 @@ watchlists.json
 
 # Short-lived worktrees for parallel steps (removed when merged)
 /.worktrees/
+
+# Test copies of the app and all their data (scripts/test-copy.sh)
+/.test-copies/

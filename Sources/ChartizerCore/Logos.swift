@@ -167,7 +167,7 @@ actor LogoStore {
         for url in urls {
             var r = URLRequest(url: url, timeoutInterval: 12)
             r.setValue("Mozilla/5.0 (Macintosh) Chartizer", forHTTPHeaderField: "User-Agent")
-            guard let (d, resp) = try? await URLSession.shared.data(for: r),
+            guard let (d, resp) = try? await Platform.session.data(for: r),
                   (resp as? HTTPURLResponse)?.statusCode == 200, d.count > 100,
                   let small = Self.downsample(d, px: 36) else { continue }
             try? small.write(to: png)

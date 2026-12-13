@@ -195,7 +195,7 @@ final class CryptoDirectory: @unchecked Sendable {
         guard let u = URL(string: url) else { return nil }
         var req = URLRequest(url: u, timeoutInterval: 30)
         req.setValue("Chartizer/0.1", forHTTPHeaderField: "User-Agent")
-        guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        guard let (d, r) = try? await Platform.session.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return try? JSONSerialization.jsonObject(with: d)
     }
 
@@ -287,7 +287,7 @@ final class CryptoDirectory: @unchecked Sendable {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        guard let (d, r) = try? await Platform.session.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return try? JSONSerialization.jsonObject(with: d)
     }
 }
@@ -435,7 +435,7 @@ struct MultiCryptoProvider: DataProvider {
     private func json(_ url: String) async throws -> Any {
         var req = URLRequest(url: URL(string: url)!, timeoutInterval: 15)
         req.setValue("Chartizer/0.1", forHTTPHeaderField: "User-Agent")
-        let (d, r) = try await URLSession.shared.data(for: req)
+        let (d, r) = try await Platform.session.data(for: req)
         if let h = r as? HTTPURLResponse, h.statusCode != 200 { throw DataError.badResponse("HTTP \(h.statusCode) from \(req.url?.host ?? "")") }
         return try JSONSerialization.jsonObject(with: d)
     }

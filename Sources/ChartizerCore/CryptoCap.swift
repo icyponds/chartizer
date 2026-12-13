@@ -55,7 +55,7 @@ actor CryptoCapProvider {
             var r = URLRequest(url: url, timeoutInterval: 20)
             r.setValue("Mozilla/5.0 (Macintosh) Chartizer", forHTTPHeaderField: "User-Agent")
             r.setValue("application/json", forHTTPHeaderField: "Accept")
-            let (d, resp) = try await URLSession.shared.data(for: r)
+            let (d, resp) = try await Platform.session.data(for: r)
             guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw DataError.badResponse("HTTP error from \(url.host ?? "")") }
             return d
         }

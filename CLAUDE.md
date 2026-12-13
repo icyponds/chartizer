@@ -27,19 +27,31 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
 - Use `@StateVar` (alias of SwiftUI `State`) for view state.
 - Debug hooks for window captures: `CHARTIZER_SYMBOL`, `CHARTIZER_INTERVAL`, `CHARTIZER_LIST`, `CHARTIZER_SYMBOL_SEQ`, `CHARTIZER_POPOVER` (style, timezone, grid, ma or an indicator short name: those settings in a window of their own),
   `CHARTIZER_CURVE`, `CHARTIZER_DRAW_RANGES=n` (n overlapping date & price ranges on the latest bars), `CHARTIZER_THEME_EDIT=<custom theme id>` (the theme editor open in the style settings), `CHARTIZER_DO=a,b` (iOS checks without touch: lists, collapse:SECTION, type:<chart type>, log, pct, invert, noauto, zoom:<bars>, undo, edit), `CHARTIZER_FAKE_APPEARANCE=<file holding dark or light>` (stands in for the system's mode; post
-  AppleInterfaceThemeChangedNotification to apply a change). Test in a copy of the app with a different bundle id so the real settings aren't touched.
+  AppleInterfaceThemeChangedNotification to apply a change). Test in a copy made by `scripts/test-copy.sh` (below) so the real settings aren't touched.
 - Linked against the macOS 26+ SDK (build.sh records it with vtool), a copy launched in the background (`open -g`)
   opens no window until it gets a reopen event: `osascript -e 'tell application id "<bundle id>" to reopen'`.
-- Test copies keep their caches apart: with `CHARTIZER_HIDDEN=1` (or `CHARTIZER_CACHE_DIR=<dir>`) `Platform.cacheDir`
-  is a folder of their own, never the installed app's `~/Library/Caches/Chartizer`.
-- Test copies never show on the owner's screen: launch them with `open -n -g -j --env CHARTIZER_HIDDEN=1 …`. That
-  debug hook gives the copy no Dock icon, never activates it, and keeps its windows below the desktop picture with
-  mouse events ignored; `screencapture -l <window id>` and the MCP `screenshot` still capture them.
+- Test copies go through `scripts/test-copy.sh` only: `start <name> [app] [-- KEY=VALUE …]` copies the built app
+  (default `dist/Chartizer.app`; it builds nothing) to `.test-copies/<name>/` (gitignored) with bundle id
+  `local.chartizer.tc-<name>`, launches it hidden and prints its pid and control socket (drive it with
+  `CHARTIZER_SOCKET=<socket> …/chartizer-mcp`); `run <name> [app] [-- KEY=VALUE …]` runs one in the foreground (for
+  output such as `CHARTIZER_VALIDATE`) and cleans up; `stop <name>` quits it and removes its folder and everything
+  macOS made for that bundle id under `~/Library`; `clean` stops them all. Stop every copy you start before you finish.
+  Never launch a copy by hand with `open -n …` and `CHARTIZER_HIDDEN=1` alone: that still writes settings, caches and
+  URL storage under `~/Library/*/<bundle id>`. Never launch or touch the installed app (`local.chartizer`).
+- `CHARTIZER_DATA_DIR=<dir>` (set by the script) moves everything the app writes into `<dir>`: the support folder
+  (`Platform.supportDir`: watchlists, layouts, prefs.json, settings, portfolios, strategies, themes, sync state,
+  control.sock), the caches (`Platform.cacheDir` = `<dir>/Caches` unless `CHARTIZER_CACHE_DIR`) and the app's own
+  preferences (`Platform.defaults`), keychain items (`<dir>/keychain.json`, never the real keychain); URL loading in a test copy (`Platform.session`, `URLCache.shared`) is memory only.
+  Plain requests use `Platform.session`, never `URLSession.shared`. Without these env vars the installed app's paths
+  are unchanged (PlatformPathsTests).
+- `CHARTIZER_HIDDEN=1` (set by the script) keeps a copy off the owner's screen: no Dock icon, never activated, windows
+  below the desktop picture with mouse events ignored; `screencapture -l <window id>` and the MCP `screenshot` still
+  capture them.
 - Liquid Glass helpers live in Platform.swift (`glassCapsule`, `glassPanel`, `GlassGroup`, `glassButton`,
   `glassProminentButton`, `extendsUnderSidebar`), each with a material fallback before macOS 26 / iOS 26.
 - `CHARTIZER_SYNC_DIR=/tmp/x` points iCloud sync at a scratch folder (two test copies, or a copy and the simulator,
   can then sync with each other without touching iCloud Drive).
-- Data check: `CHARTIZER_VALIDATE=1 <copy of the app>/Contents/MacOS/Chartizer` prints bar counts, spacing, flat bars,
+- Data check: `scripts/test-copy.sh run v -- CHARTIZER_VALIDATE=1` prints bar counts, spacing, flat bars,
   bad candles, out-of-order times and spikes for every feed and timeframe (Validate.swift);
   `CHARTIZER_VALIDATE="SYMBOL|tf|time"` prints the bars around a time. Every series goes through `BarCleaner`.
 - Chart grid (Grid.swift): the live chart (Store state) is the active cell of `liveWindow`; other cells render from

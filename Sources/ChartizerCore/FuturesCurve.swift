@@ -154,7 +154,7 @@ actor CurveProvider {
         var req = URLRequest(url: c.url!)
         req.setValue("Mozilla/5.0 (Macintosh)", forHTTPHeaderField: "User-Agent")
         req.timeoutInterval = 15
-        guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
+        guard let (d, r) = try? await Platform.session.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
               let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
               let res = ((o["chart"] as? [String: Any])?["result"] as? [[String: Any]])?.first,
               let meta = res["meta"] as? [String: Any] else { return nil }

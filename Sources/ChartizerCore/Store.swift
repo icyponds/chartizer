@@ -132,7 +132,7 @@ final class Store {
         interval = Defaults.interval
         movingAverages = Defaults.movingAverages
         // Earlier versions kept these in the app's preferences; settings.json (read below) wins when present.
-        if let data = UserDefaults.standard.data(forKey: "settings.v3"),
+        if let data = Platform.defaults.data(forKey: "settings.v3"),
            let s = try? JSONDecoder().decode(Settings.self, from: data) {
             watchlists = s.watchlists
             selectedListID = s.selectedListID
@@ -929,7 +929,16 @@ final class Store {
 }
 
 enum Keychain {
+    /// A test copy with CHARTIZER_DATA_DIR keeps its secrets in <dir>/keychain.json: it never reads, replaces or
+    /// deletes the installed app's keychain items.
+    private static var testFile: URL? { Platform.dataDir?.appendingPathComponent("keychain.json") }
+    private static func testItems(_ f: URL) -> [String: String] {
+        guard let d = try? Data(contentsOf: f), let o = try? JSONSerialization.jsonObject(with: d) as? [String: String] else { return [:] }
+        return o
+    }
+
     static func read(_ key: String) -> String? {
+        if let f = testFile { return testItems(f)[key] }
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Chartizer",
                                 kSecAttrAccount as String: key, kSecReturnData as String: true]
         var out: AnyObject?
@@ -938,6 +947,13 @@ enum Keychain {
     }
 
     static func write(_ key: String, _ value: String) {
+        if let f = testFile {
+            var items: [String: String] = testItems(f)
+            items[key] = value.isEmpty ? nil : value
+            try? FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if let d = try? JSONSerialization.data(withJSONObject: items) { try? d.write(to: f, options: .atomic) }
+            return
+        }
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Chartizer",
                                 kSecAttrAccount as String: key]
         SecItemDelete(q as CFDictionary)
@@ -1051,7 +1067,7 @@ func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [Searc
         let y = SymbolMap.yahoo(uq)
         if let u = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(y.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? y)?range=5d&interval=1d") {
             var req = URLRequest(url: u, timeoutInterval: 6); req.setValue("Mozilla/5.0 (Macintosh)", forHTTPHeaderField: "User-Agent")
-            if let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 { continuous = d }
+            if let (d, r) = try? await Platform.session.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 { continuous = d }
         }
     }
     let crypto = CryptoDirectory.shared.search(raw)
@@ -1061,7 +1077,7 @@ func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [Searc
                         .init(name: "quotesCount", value: "20"), .init(name: "newsCount", value: "0")]
         var req = URLRequest(url: c.url!)
         req.setValue("Mozilla/5.0 (Macintosh)", forHTTPHeaderField: "User-Agent")
-        yahoo = try? await URLSession.shared.data(for: req).0
+        yahoo = try? await Platform.session.data(for: req).0
     }
     return searchAssemble(raw, watchlistSymbols: watchlistSymbols, continuous: continuous, crypto: crypto, yahoo: yahoo)
 }
