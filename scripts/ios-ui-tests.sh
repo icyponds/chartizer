@@ -10,12 +10,17 @@ DEV=$(xcrun simctl create chartizer-uitests "${1:-iPhone 17 Pro}" "$RT")
 OUT=$(mktemp -d)
 DD=$(mktemp -d)
 # xcodebuild can leave the device shutting down for a while, and delete fails until it has: retry.
+# The script's own result is kept: cleanup never changes the exit code.
 cleanup() {
+  rc=$?
   xcrun simctl shutdown "$DEV" >/dev/null 2>&1
-  for _ in 1 2 3 4 5 6 7 8 9 10; do xcrun simctl delete "$DEV" >/dev/null 2>&1 && break; sleep 3; done
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do xcrun simctl delete "$DEV" >/dev/null 2>&1 && break; sleep 3; done
+  xcrun simctl list devices 2>/dev/null | grep -q "$DEV" && echo "Note: could not delete the throwaway simulator $DEV"
   rm -rf "$OUT" "$DD"
+  exit $rc
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM
 shift 2>/dev/null || true
 status=0
 xcodebuild test -quiet -project ios/ChartizerMobile.xcodeproj -scheme Chartizer -destination "id=$DEV" \
