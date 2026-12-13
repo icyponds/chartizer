@@ -39,6 +39,7 @@ pub mod swift_json;
 pub mod sync;
 pub mod ta;
 pub mod theme;
+pub mod validate;
 pub mod volume_profile;
 pub mod vwap;
 pub mod watchlist;

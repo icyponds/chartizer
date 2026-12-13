@@ -222,7 +222,7 @@ hash order, a different order each launch. The other platforms now write the Mac
 
 ### 5. Feeds onto chartizer-data
 - [ ] Port what's missing first: FRED, CNBC and DVOL fetches, crypto market cap (CMC / Gecko), WTIRoll, Hyperliquid (markets, bars, contexts, perp stats), IndexCFD choice / freshness, FeedDelay, DataValidation
-  Done so far: FRED, CNBC and DVOL (fred.rs, cnbc.rs, dvol.rs), crypto market caps (cap.rs), Hyperliquid (hyperliquid.rs, a fifth `Venue`), WTIRoll (wti.rs), FeedDelay and IndexCFD's pick,
+  Done so far: FRED, CNBC and DVOL (fred.rs, cnbc.rs, dvol.rs), crypto market caps (cap.rs), Hyperliquid (hyperliquid.rs, a fifth `Venue`), WTIRoll (wti.rs), DataValidation's checks and table (chartizer_core::validate), FeedDelay and IndexCFD's pick,
   automatic choice, titles and freshness (chartizer_core::feeds; chartizer-data index.rs routes index names on the
   other platforms). Swift keeps thin wrappers (RustData.swift, core/chartizer-ffi/src/swift_data.rs, swift_feeds.rs);
   IndexCFD keeps reading the saved pick and asking BrokerHub whether a connected broker carries the future (brokers
