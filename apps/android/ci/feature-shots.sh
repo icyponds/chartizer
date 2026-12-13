@@ -23,3 +23,5 @@ shot drawings --es draw_demo 1
 adb shell "cmd uimode night yes"
 shot drawings-dark --es draw_demo 1
 adb shell "cmd uimode night no"
+shot compare --es compare "$(q 'QQQ,IWM,NVDA/AMD')"
+shot compare-dialog --es compare "$(q 'QQQ,AAPL/MSFT')" --es popup compare

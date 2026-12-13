@@ -94,6 +94,7 @@ public sealed partial class MainWindow : Window
         TypeBox.SelectedIndex = 1;
 
         BuildDrawTools();
+        BuildCompare();
         Watchlist.ItemsSource = rows;
         LoadWatchlist();
         ApplyDebugWatchlistOps();
@@ -222,6 +223,7 @@ public sealed partial class MainWindow : Window
         Legend.Text = Native.Legend(chart);
         Canvas.Invalidate();
         RefreshDrawTools();
+        RefreshCompares();
         if (!drawDemoDone) { drawDemoDone = true; await Task.Delay(300); DrawDemoIfAsked(); }
         if (screenshot != null)
         {

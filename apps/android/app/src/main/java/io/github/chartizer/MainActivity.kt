@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.CandlestickChart
 import androidx.compose.material.icons.filled.Functions
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -134,6 +135,7 @@ class ChartModel(dark: Boolean, private val filesDir: File) {
         val err = withContext(Dispatchers.IO) { lock.withLock { Core.take(Core.lib.cz_chart_load(handle, symbol ?: "", iv ?: "", if (demo) 1 else 0)) } }
         error = err
         loading = false
+        cmd("compares")?.let { compares = JSONObject(it) }
         refresh()
     }
 
@@ -160,6 +162,8 @@ class ChartModel(dark: Boolean, private val filesDir: File) {
     var averages by mutableStateOf(org.json.JSONArray())
     /** Drawing tool, magnet and selection (Session::command "drawState"). */
     var drawState by mutableStateOf(JSONObject())
+    /** Compare symbols with colors and changes, and the scale (Session::command "compares"). */
+    var compares by mutableStateOf(JSONObject())
     var maKinds = listOf<String>()
 
     /** A core command (Session::command); null while a load holds the chart. */
@@ -178,6 +182,7 @@ class ChartModel(dark: Boolean, private val filesDir: File) {
         cmd("averages")?.let { averages = org.json.JSONArray(it) }
         studies = (0 until studyInfo.length()).map { studyInfo.getJSONObject(it).getString("short").uppercase() }.toSet()
         cmd("drawState")?.let { drawState = JSONObject(it) }
+        cmd("compares")?.let { compares = JSONObject(it) }
         refresh()
     }
 
@@ -226,6 +231,8 @@ fun App(model: ChartModel, extra: (String) -> String?) {
         extra("hover")?.split(",")?.mapNotNull { it.trim().toDoubleOrNull() }?.takeIf { it.size == 2 }?.let {
             Core.lib.cz_chart_hover(model.handle, it[0], it[1])
         }
+        // Debug hook: compare=QQQ,AAPL/MSFT adds compares (CI screenshots); cz_chart_load fetches them.
+        extra("compare")?.split(",")?.forEach { model.cmd("addCompare", "symbol" to it) }
         model.load(extra("symbol") ?: "SPY", extra("interval") ?: "W", demo)
         // Debug hook: draw_demo places one of each favorite drawing tool (CI screenshots).
         if (extra("draw_demo") != null) { kotlinx.coroutines.delay(600); model.cmd("demoDrawings"); model.afterSettingsChange() }
@@ -261,6 +268,8 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     var settingsPage by remember { mutableIntStateOf(when (popup) { "studies" -> 0; "averages" -> 1; else -> -1 }) }
     var log by remember { mutableStateOf(false) }
     var pct by remember { mutableStateOf(false) }
+    var compareDialog by remember { mutableStateOf(popup == "compare") }
+    LaunchedEffect(model.compares) { pct = model.compares.optBoolean("percent", pct) }
     val density = LocalDensity.current.density
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
@@ -284,6 +293,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                         }
                     }
                 }
+                IconButton(onClick = { compareDialog = true }) { Icon(Icons.Filled.CompareArrows, "Compare") }
                 IconButton(onClick = { studySheet = true }) { Icon(Icons.Filled.Functions, "Indicators") }
                 IconButton(onClick = { settingsPage = 1 }) { Icon(Icons.Filled.Tune, "Moving averages and indicator settings") }
                 IconToggleButton(checked = drawing, onCheckedChange = { drawing = it; if (!it) { model.cmd("setTool", "tool" to null); model.afterSettingsChange() } }) {
@@ -300,6 +310,8 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
         }
         Text(model.legend, style = MaterialTheme.typography.bodySmall, maxLines = 1,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
+        CompareChips(model)
+        if (compareDialog) CompareDialog(model, demo) { compareDialog = false }
         Box(Modifier.fillMaxSize().padding(horizontal = 8.dp).padding(bottom = 8.dp)) {
             Surface(shape = MaterialTheme.shapes.large, tonalElevation = 1.dp, modifier = Modifier.fillMaxSize()) {
                 Canvas(

@@ -53,6 +53,8 @@ jobs:
           Shot "aapl-hourly-dark" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_DARK = "1"; CHARTIZER_STUDIES = "VWAP,RSI" }
           Shot "drawings" @{ CHARTIZER_DEMO = "1"; CHARTIZER_DRAW_DEMO = "1"; CHARTIZER_HOVER = "900,300" }
           Shot "drawings-dark" @{ CHARTIZER_DEMO = "1"; CHARTIZER_DRAW_DEMO = "1"; CHARTIZER_DARK = "1" }
+          Shot "compare" @{ CHARTIZER_SYMBOL = "SPY"; CHARTIZER_INTERVAL = "D"; CHARTIZER_COMPARE = "QQQ,IWM,NVDA/AMD" }
+          Shot "formula" @{ CHARTIZER_SYMBOL = "(NVDA+AMD)/2"; CHARTIZER_INTERVAL = "D" }
           # Menus and flyouts are popups outside a XAML capture: take those from the desktop.
           function Desktop($name, $vars) {
             Remove-Item env:CHARTIZER_SCREENSHOT -ErrorAction SilentlyContinue
@@ -74,6 +76,7 @@ jobs:
           $set = '{"studies":[{"id":"A","kind":"Bollinger Bands","params":[20,2],"colorHex":"#7E57C2"},{"id":"B","kind":"RSI","params":[9],"colorHex":"#E91E63","style":{"source":"hl2"}}],"movingAverages":[{"id":"1","kind":"EMA","length":21,"colorHex":"#FF9800"},{"id":"2","kind":"HMA","length":55,"colorHex":"#00897B","width":2},{"id":"3","kind":"SMA","length":200,"colorHex":"#212121"}]}'
           Desktop "settings-studies" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SETTINGS = $set; CHARTIZER_POPUP = "studies" }
           Desktop "settings-averages" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SETTINGS = $set; CHARTIZER_POPUP = "averages" }
+          Desktop "compare-flyout" @{ CHARTIZER_DEMO = "1"; CHARTIZER_COMPARE = "QQQ,AAPL/MSFT"; CHARTIZER_POPUP = "compare" }
           Get-ChildItem shots
           $crashes = Get-ChildItem shots -Filter *.crash.txt
           if ($crashes) { $crashes | ForEach-Object { Write-Host "::error::$($_.Name)"; Get-Content $_.FullName | Select-Object -First 8 }; exit 1 }

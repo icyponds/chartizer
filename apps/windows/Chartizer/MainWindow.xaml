@@ -37,6 +37,7 @@
                         <MenuFlyout x:Name="StudiesMenu" Placement="Bottom" />
                     </DropDownButton.Flyout>
                 </DropDownButton>
+                <Button x:Name="CompareButton" Content="Compare" ToolTipService.ToolTip="Compare with other symbols or formulas" />
                 <Button Click="ChartSettings_Click" ToolTipService.ToolTip="Indicator and moving average settings">
                     <FontIcon Glyph="&#xE713;" FontSize="14" />
                 </Button>
@@ -100,8 +101,10 @@
                     PointerMoved="Canvas_PointerMoved" PointerExited="Canvas_PointerExited"
                     PointerPressed="Canvas_PointerPressed" PointerReleased="Canvas_PointerReleased"
                     PointerWheelChanged="Canvas_PointerWheelChanged" DoubleTapped="Canvas_DoubleTapped" />
-                <TextBlock x:Name="Legend" Margin="12,8,0,0" FontFamily="Segoe UI Variable Text" FontSize="13"
-                           HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" />
+                <StackPanel Margin="12,8,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Spacing="2">
+                    <TextBlock x:Name="Legend" FontFamily="Segoe UI Variable Text" FontSize="13" IsHitTestVisible="False" />
+                    <StackPanel x:Name="CompareChips" Orientation="Horizontal" Spacing="12" />
+                </StackPanel>
                 <InfoBar x:Name="Error" Severity="Warning" IsOpen="False" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,40" />
             </Grid>
         </Border>
