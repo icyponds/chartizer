@@ -463,6 +463,32 @@ pub extern "C" fn cz_yahoo_bars(body: *const u8, len: usize, symbol: *const c_ch
     })
 }
 
+/// A symbol's Yahoo bars for a timeframe (`interval`: "5m", "D" …), fetched by chartizer-data through the app's
+/// transport (`cz_set_http`): as cz_yahoo_bars, but chartizer-data plans and sends the request. Blocks on the
+/// network: call it off the main thread. `extended`: pre- and post-market bars on intraday charts.
+#[no_mangle]
+pub extern "C" fn cz_yahoo_fetch_bars(symbol: *const c_char, interval_name: *const c_char, extended: i32, off: f64, out: *mut CzF64s, msg: *mut *mut c_char) -> i32 {
+    guarded(|| {
+        if out.is_null() || msg.is_null() {
+            return -1;
+        }
+        unsafe { *msg = std::ptr::null_mut() };
+        let Some(iv) = chartizer_core::Interval::from_name(text(interval_name)) else { return -1 };
+        match chartizer_data::yahoo_raw(text(symbol), iv, extended != 0) {
+            Ok((b, currency)) => {
+                if let Some(c) = currency {
+                    unsafe { *msg = string_out(&c) };
+                }
+                bars_out(&b, off, out)
+            }
+            Err(chartizer_data::DataError::BadResponse(m)) | Err(chartizer_data::DataError::Network(m)) => {
+                unsafe { *msg = string_out(&m) };
+                0
+            }
+        }
+    })
+}
+
 /// The Swift bridge's JSON functions (`{"fn":"swift.<name>", …}`, swift_call.rs) on their own, so the apps don't link
 /// the rest of `cz_call` (charts, data feeds, AI control) and the linker can leave it out.
 #[no_mangle]

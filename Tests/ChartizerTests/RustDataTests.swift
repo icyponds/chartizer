@@ -81,6 +81,23 @@ extension RustDataTests {
         XCTAssertGreaterThan(st["open_interest_usd"] as? Double ?? 0, 1e6)
     }
 
+    func testLiveYahooThroughRust() async throws {
+        try XCTSkipUnless(live, "CHARTIZER_LIVE=1")
+        let y = YahooProvider()
+        let d = try await y.bars(symbol: "AAPL", interval: .d1)
+        XCTAssertGreaterThan(d.count, 5000)
+        let m = try await y.bars(symbol: "EURUSD", interval: .m15)
+        XCTAssertGreaterThan(m.count, 1000)
+        do { _ = try await y.bars(symbol: "NOPE_NOT_A_TICKER", interval: .d1); XCTFail("no error") } catch {}
+        let ev = try await RoutedProvider(stocks: y).events(symbol: "AAPL")
+        XCTAssertTrue(ev.contains { $0.kind == .dividend } && ev.contains { $0.kind == .earnings })
+        let q = try await y.quotes(symbols: ["AAPL", "^GSPC", "EURUSD"])
+        XCTAssertEqual(q.count, 3)
+        XCTAssertGreaterThan(q["AAPL"]?.price ?? 0, 1)
+        let sp = try await y.splits(symbol: "AAPL")
+        XCTAssertTrue(sp.contains { $0.ratio == "4:1" })
+    }
+
     func testWTIFixShortInput() async {
         let one = [Bar(time: Date(timeIntervalSince1970: 1587355200), open: 18, high: 18, low: -40, close: -37.63, volume: 1)]
         let out = await WTIRoll.fix(one)

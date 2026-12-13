@@ -50,13 +50,6 @@ private func num(_ any: Any?) -> Double? {
     return nil
 }
 
-/// Tradier returns a single object instead of a one-element array; normalise.
-private func list(_ any: Any?) -> [[String: Any]] {
-    if let a = any as? [[String: Any]] { return a }
-    if let o = any as? [String: Any] { return [o] }
-    return []
-}
-
 // MARK: - Yahoo Finance (same feed openbb-yfinance uses). Free, unofficial, usually near real-time for US stocks.
 
 struct YahooProvider: DataProvider {
@@ -107,14 +100,12 @@ struct YahooProvider: DataProvider {
         }
         // Extended hours (pre/post-market) on intraday charts unless the "ETH" toggle is off.
         let eth = interval.isIntraday && LocalPrefs.shared.bool("chart.eth")
-        // The response read by the Rust core (chartizer-data's Yahoo parser); the request stays here (URLSession).
-        if RustCore.enabled, RustCore.dataFeeds {
-            let body = try await getData(chartURL(symbol, range: range, interval: iv, prePost: eth), headers: headers)
-            if let r = RustCore.yahooBars(body, symbol: symbol, fxFix: iv == "1d" && SymbolMap.yahoo(symbol).hasSuffix("=X")) {
-                let (out, currency) = try r.get()
-                SymbolNames.shared.noteCurrency(symbol, currency)
-                return resample(out, to: interval)
-            }
+        // Planned, fetched (through URLSession, RustData's transport) and read by chartizer-data; the Swift request and
+        // parse below are the fallback with CHARTIZER_RUST_DATA=0 or CHARTIZER_RUST_CORE_OFF=1.
+        if RustCore.enabled, RustCore.dataFeeds, let r = await RustData.yahooBars(symbol, interval: interval, extended: eth) {
+            let (out, currency) = try r.get()
+            SymbolNames.shared.noteCurrency(symbol, currency)
+            return resample(out, to: interval)
         }
         let r = try await chart(symbol, range: range, interval: iv, prePost: eth)
         SymbolNames.shared.noteCurrency(symbol, (r["meta"] as? [String: Any])?["currency"] as? String)
@@ -152,39 +143,49 @@ struct YahooProvider: DataProvider {
         }
     }
 
-    /// Dividends (and earnings, where Yahoo includes them) for the D / E markers under the chart.
+    /// Dividends (and earnings, where Yahoo includes them), oldest first: chartizer-data's yahoo_events.
     func events(symbol: String) async throws -> [ChartEvent] {
-        // Weekly bars: with 3-month bars Yahoo keeps only one dividend per bar (COST lost a year of payments).
-        let r = try await chart(symbol, range: "max", interval: "1wk", events: "div")
-        guard let ev = r["events"] as? [String: Any] else { return [] }
-        var out: [ChartEvent] = []
-        for case let d as [String: Any] in Array((ev["dividends"] as? [String: Any] ?? [:]).values) {
-            guard let t = num(d["date"]) else { continue }
-            out.append(ChartEvent(time: Date(timeIntervalSince1970: t), kind: .dividend, value: num(d["amount"]), estimate: nil))
+        Self.events(try await RustData.call("yahooEvents", ["symbol": symbol]))
+    }
+
+    /// The events of a data call's answer (`{"events": [[kind, time, value, estimate]]}`).
+    static func events(_ r: [String: Any]) -> [ChartEvent] {
+        ((r["events"] as? [[Any]]) ?? []).compactMap { a -> ChartEvent? in
+            guard a.count == 4, let kind = a[0] as? String, let t = RustCore.num(a[1]) else { return nil }
+            return ChartEvent(time: Date(timeIntervalSince1970: t), kind: kind == "dividend" ? .dividend : .earnings,
+                              value: RustCore.num(a[2]), estimate: RustCore.num(a[3]))
         }
-        for case let e as [String: Any] in Array((ev["earnings"] as? [String: Any] ?? [:]).values) {
-            guard let t = num(e["date"]) else { continue }
-            out.append(ChartEvent(time: Date(timeIntervalSince1970: t), kind: .earnings,
-                                  value: num(e["epsActual"]) ?? num(e["actual"]),
-                                  estimate: num(e["epsEstimate"]) ?? num(e["estimate"])))
-        }
-        return out.sorted { $0.time < $1.time }
     }
 
     /// Share splits, oldest first, as (date, factor): 2 for a 2-for-1, 0.125 for a 1-for-8 reverse split. Yahoo also
     /// books some spinoffs as splits with an odd ratio (GE: 1281:1000 for GE HealthCare); they're returned too.
+    /// chartizer-data's splits (one weekly chart with dividends and splits, kept 30 minutes).
     func splits(symbol: String) async throws -> [(date: Date, factor: Double, ratio: String)] {
-        let r = try await chart(symbol, range: "max", interval: "1wk", events: "split")
-        let raw = ((r["events"] as? [String: Any])?["splits"] as? [String: Any]) ?? [:]
-        return raw.values.compactMap { v -> (Date, Double, String)? in
-            guard let d = v as? [String: Any], let t = num(d["date"]), let n = num(d["numerator"]), let m = num(d["denominator"]), n > 0, m > 0
-            else { return nil }
-            return (Date(timeIntervalSince1970: t), n / m, (d["splitRatio"] as? String) ?? "\(Int(n)):\(Int(m))")
-        }.sorted { $0.0 < $1.0 }
+        let r = try await RustData.call("splits", ["symbol": symbol])
+        return ((r["splits"] as? [[Any]]) ?? []).compactMap { a -> (Date, Double, String)? in
+            guard a.count == 3, let t = RustCore.num(a[0]), let f = RustCore.num(a[1]), let ratio = a[2] as? String else { return nil }
+            return (Date(timeIntervalSince1970: t), f, ratio)
+        }
     }
 
     func quotes(symbols: [String]) async throws -> [String: Quote] {
-        try await withThrowingTaskGroup(of: (String, Quote?).self) { group in
+        // Fetched and read by chartizer-data (yahoo_quote_meta); the Swift requests below are the fallback with
+        // CHARTIZER_RUST_DATA=0 or CHARTIZER_RUST_CORE_OFF=1.
+        if RustCore.enabled, RustCore.dataFeeds, !symbols.isEmpty,
+           let r = (try? await RustData.call("yahooQuotes", ["symbols": symbols]))?["quotes"] as? [String: [String: Any]] {
+            var out: [String: Quote] = [:]
+            for (s, o) in r {
+                guard let price = RustCore.num(o["price"]), let prev = RustCore.num(o["prev"]) else { continue }
+                SymbolNames.shared.note(s, name: o["name"] as? String, exchange: o["exchange"] as? String)
+                SymbolNames.shared.noteCurrency(s, o["currency"] as? String)
+                var q = Quote(price: price, previousClose: prev)
+                q.ext = RustCore.num(o["ext"])
+                q.extLabel = o["extLabel"] as? String
+                out[s] = q
+            }
+            return out
+        }
+        return try await withThrowingTaskGroup(of: (String, Quote?).self) { group in
             for s in symbols {
                 group.addTask {
                     let ext = SymbolMap.hasExtendedSession(s)
@@ -213,66 +214,6 @@ struct YahooProvider: DataProvider {
         }
     }
 }
-
-// MARK: - Tradier. Official real-time with a (free) Tradier brokerage account token.
-
-struct TradierProvider: DataProvider {
-    let token: String
-    private var base: String { "https://api.tradier.com/v1" }
-    private var headers: [String: String] { ["Authorization": "Bearer \(token)", "Accept": "application/json"] }
-
-    private func url(_ path: String, _ items: [String: String]) -> URL {
-        var c = URLComponents(string: base + path)!
-        c.queryItems = items.map { .init(name: $0.key, value: $0.value) }
-        return c.url!
-    }
-
-    func bars(symbol: String, interval: Interval) async throws -> [Bar] {
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.timeZone = TimeZone(identifier: "America/New_York")
-        df.dateFormat = "yyyy-MM-dd"
-        if interval.isIntraday {
-            let base = interval.base(from: [1, 5, 15])
-            let start = Calendar.current.date(byAdding: .day, value: base == 1 ? -10 : -40, to: Date())!
-            let obj = try await getJSON(url("/markets/timesales", [
-                "symbol": SymbolMap.yahoo(symbol), "interval": "\(base)min",
-                "start": df.string(from: start) + " 09:30", "session_filter": "open"
-            ]), headers: headers)
-            let bars: [Bar] = list((obj["series"] as? [String: Any])?["data"]).compactMap { d in
-                guard let ts = num(d["timestamp"]), let o = num(d["open"]), let h = num(d["high"]),
-                      let l = num(d["low"]), let c = num(d["close"]) else { return nil }
-                return Bar(time: Date(timeIntervalSince1970: ts), open: o, high: h, low: l, close: c,
-                           volume: num(d["volume"]) ?? 0)
-            }
-            return resample(bars, to: interval)
-        }
-        let start = Calendar.current.date(byAdding: .year, value: -30, to: Date())!
-        let iv = interval.days != nil ? "daily" : interval.weeks != nil ? "weekly" : "monthly"
-        let obj = try await getJSON(url("/markets/history", [
-            "symbol": SymbolMap.yahoo(symbol), "interval": iv, "start": df.string(from: start)
-        ]), headers: headers)
-        let bars: [Bar] = list((obj["history"] as? [String: Any])?["day"]).compactMap { d in
-            guard let ds = d["date"] as? String, let t = df.date(from: ds),
-                  let o = num(d["open"]), let h = num(d["high"]), let l = num(d["low"]), let c = num(d["close"])
-            else { return nil }
-            return Bar(time: t, open: o, high: h, low: l, close: c, volume: num(d["volume"]) ?? 0)
-        }
-        return resample(bars, to: interval)
-    }
-
-    func quotes(symbols: [String]) async throws -> [String: Quote] {
-        guard !symbols.isEmpty else { return [:] }
-        let obj = try await getJSON(url("/markets/quotes", ["symbols": symbols.joined(separator: ",")]), headers: headers)
-        var out: [String: Quote] = [:]
-        for q in list((obj["quotes"] as? [String: Any])?["quote"]) {
-            guard let s = q["symbol"] as? String, let last = num(q["last"]) else { continue }
-            out[s] = Quote(price: last, previousClose: num(q["prevclose"]) ?? last)
-        }
-        return out
-    }
-}
-
 
 // MARK: - Coinbase Exchange public API (crypto). Free, no key, real-time.
 
@@ -419,7 +360,6 @@ struct DeribitDVOLProvider: DataProvider {
 actor SECEarnings {
     static let shared = SECEarnings()
     private var cik: [String: Int]?
-    private var cache: [String: [ChartEvent]] = [:]
     // SEC only serves clients that identify themselves with a contact email. The person enters theirs in
     // Settings; it is sent to SEC only.
     private var headers: [String: String] {
@@ -445,38 +385,9 @@ actor SECEarnings {
 
     var requestHeaders: [String: String] { headers }
 
-    func events(_ symbol: String) async -> [ChartEvent] {
-        let ticker = SymbolMap.yahoo(symbol)
-        if let c = cache[ticker] { return c }
-        if cik == nil {
-            if let obj = try? await getJSON(URL(string: "https://www.sec.gov/files/company_tickers.json")!, headers: headers) {
-                var m: [String: Int] = [:]
-                for case let v as [String: Any] in obj.values {
-                    if let t = v["ticker"] as? String, let c = num(v["cik_str"]) { m[t.uppercased()] = Int(c) }
-                }
-                cik = m
-            } else { cik = [:] }
-        }
-        guard let id = cik?[ticker] ?? cik?[ticker.replacingOccurrences(of: "-", with: ".")] else { return [] }
-        let url = URL(string: String(format: "https://data.sec.gov/submissions/CIK%010d.json", id))!
-        guard let obj = try? await getJSON(url, headers: headers),
-              let recent = (obj["filings"] as? [String: Any])?["recent"] as? [String: Any],
-              let forms = recent["form"] as? [String], let items = recent["items"] as? [String],
-              let dates = recent["filingDate"] as? [String] else { return [] }
-        let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.dateFormat = "yyyy-MM-dd"
-        df.timeZone = TimeZone(identifier: "America/New_York")
-        var out: [ChartEvent] = []
-        for i in forms.indices where i < items.count && i < dates.count {
-            guard forms[i] == "8-K", items[i].contains("2.02"), let d = df.date(from: dates[i]) else { continue }
-            out.append(ChartEvent(time: d, kind: .earnings, value: nil, estimate: nil))
-        }
-        out.sort { $0.time < $1.time }
-        cache[ticker] = out
-        return out
-    }
 }
 
-// MARK: - Router: crypto -> Coinbase/Kraken/Binance/OKX, everything else -> Yahoo (or Tradier when chosen).
+// MARK: - Router: crypto -> Coinbase/Kraken/Binance/OKX/Hyperliquid, everything else -> Yahoo.
 
 /// Every series goes through this: drops non-finite bars, sorts and dedupes times (keeping the latest copy), turns
 /// snapshot feeds into candles, repairs zero-volume bad prints and makes every candle hold its open and close
@@ -593,11 +504,11 @@ struct RoutedProvider: DataProvider {
         return out
     }
 
+    /// The D / E markers: Yahoo's dividends and earnings and SEC's earnings releases, from chartizer-data (events()).
     func events(symbol: String) async throws -> [ChartEvent] {
         guard !Portfolio.isPortfolio(symbol), Expr.parse(symbol) == nil, source(symbol) == .yahoo else { return [] }
-        async let div = (try? YahooProvider().events(symbol: symbol)) ?? []
-        async let earn = SECEarnings.shared.events(symbol)
-        return (await div + earn).sorted { $0.time < $1.time }
+        let contact = LocalPrefs.shared.string("secContact")
+        return YahooProvider.events(try await RustData.call("events", ["symbol": symbol, "contact": contact]))
     }
 
     /// Plain-ticker view of the router, used by expressions for their leaves.

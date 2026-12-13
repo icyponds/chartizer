@@ -237,8 +237,9 @@ hash order, a different order each launch. The other platforms now write the Mac
   URLSession (`cz_set_http` / `cz_http_reply`), because FRED's bot manager drops non-Apple, non-browser clients that send the
   app's User-Agent (ureq / rustls and curl; FRED is Apple-only for now, see fred.rs) and URLSession follows the system's proxy, VPN and cellular rules; the
   other platforms use ureq. Caches go to the folder the shell sets (`net::set_cache_dir`: Platform.cacheDir).
-- [ ] Route Yahoo fetch / quotes / events / splits, SEC earnings, Coinbase + Kraken / Binance / OKX, streams (socket may stay native on iOS, parsing moves), quote polling and the bad-tick guard, financials, options, curve, portfolio series, formulas
-- [ ] Remove the legacy TradierProvider
+- [x] Yahoo bars (cz_yahoo_fetch_bars: the chart request, parse and FX fix in chartizer-data, the bars cross as is), quotes (with the pre/post-market `ext` price, names and currency), events, splits and SEC report dates fetched by chartizer-data through URLSession (`net::send`); Swift's own fetch stays as the CHARTIZER_RUST_DATA=0 / RUST_CORE_OFF fallback for bars and quotes. Checked against Swift's reading (tests/yahoo_events.rs, tests/yahoo_quotes.rs) and with CHARTIZER_VALIDATE against the previous build
+- [ ] Route Coinbase + Kraken / Binance / OKX, streams (socket may stay native on iOS, parsing moves), quote polling and the bad-tick guard, financials, options, curve, portfolio series, formulas
+- [x] Remove the legacy TradierProvider (unused: Tradier is a broker source, step 6)
 
 ### 6. Brokers
 - [ ] All six adapters + OAuth1 signing + routing through broker_call; Keychain, the system-browser sign-in and the paste-back screen stay native. Read-only, with the no-order-endpoint test kept.
