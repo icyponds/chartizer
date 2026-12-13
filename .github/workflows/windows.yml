@@ -28,6 +28,7 @@ jobs:
         run: |
           $exe = Get-ChildItem -Recurse -Filter Chartizer.exe bin | Select-Object -First 1
           Write-Host "app: $($exe.FullName)"
+          Get-ChildItem $exe.Directory -Include *.pri,*.xbf,chartizer.dll,Microsoft.Graphics.Canvas.dll,Microsoft.WindowsAppRuntime.Bootstrap.dll -Recurse | ForEach-Object { Write-Host "  $($_.Name) $($_.Length)" }
           New-Item -ItemType Directory -Force shots | Out-Null
           function Shot($name, $vars) {
             foreach ($k in $vars.Keys) { Set-Item "env:$k" $vars[$k] }
