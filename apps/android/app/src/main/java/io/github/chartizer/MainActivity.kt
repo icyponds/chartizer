@@ -58,6 +58,8 @@ class ChartModel(dark: Boolean, private val filesDir: File) {
     var legend by mutableStateOf("")
     var error by mutableStateOf<String?>(null)
     var loading by mutableStateOf(false)
+    /** Follows the system; applied on every draw so a change during a load isn't lost. */
+    var dark by mutableStateOf(false)
     var interval by mutableStateOf("W")
     var studies by mutableStateOf(setOf<String>())
     var quotes by mutableStateOf(mapOf<String, Pair<Double, Double>>())
@@ -137,7 +139,8 @@ class MainActivity : ComponentActivity() {
             }
             MaterialTheme(colorScheme = scheme) {
                 val model = remember { ChartModel(dark, ctx.filesDir) }
-                LaunchedEffect(dark) { model.edit { Core.lib.cz_chart_set_dark(it, dark) } }
+                model.dark = dark
+                LaunchedEffect(dark) { android.util.Log.i("Chartizer", "dark mode: $dark") }
                 App(model, extra)
             }
         }
@@ -284,7 +287,10 @@ fun ChartScreen(model: ChartModel, demo: Boolean) {
                     val w = size.width / density
                     val h = size.height / density
                     val json = if (model.lock.tryLock()) {
-                        try { Core.take(Core.lib.cz_chart_render(model.handle, w.toDouble(), h.toDouble())) } finally { model.lock.unlock() }
+                        try {
+                            Core.lib.cz_chart_set_dark(model.handle, model.dark)
+                            Core.take(Core.lib.cz_chart_render(model.handle, w.toDouble(), h.toDouble()))
+                        } finally { model.lock.unlock() }
                     } else null
                     if (json != null) ChartPainter.paint(drawContext.canvas.nativeCanvas, json, density)
                 }
