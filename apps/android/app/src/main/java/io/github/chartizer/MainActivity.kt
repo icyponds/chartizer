@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -73,6 +74,9 @@ class ChartModel(dark: Boolean, val filesDir: File) {
     var loading by mutableStateOf(false)
     /** Follows the system; applied on every draw so a change during a load isn't lost. */
     var dark by mutableStateOf(false)
+    /** The Settings values (Prefs.kt), as the core reports them, and the appearance they pick. */
+    var prefs by mutableStateOf(JSONObject())
+    var appearance by mutableStateOf("system")
     var interval by mutableStateOf("W")
     var studies by mutableStateOf(setOf<String>())
     var quotes by mutableStateOf(mapOf<String, Pair<Double, Double>>())
@@ -220,15 +224,16 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val extra = { k: String -> intent.getStringExtra(k)?.takeIf { it.isNotEmpty() } }
         setContent {
-            val dark = extra("dark") != null || isSystemInDarkTheme()
             val ctx = LocalContext.current
+            val model = remember { ChartModel(false, ctx.filesDir).also { it.loadPrefs(extra("prefs")) } }
+            val system = extra("dark") != null || isSystemInDarkTheme()
+            val dark = when (model.appearance) { "light" -> false; "dark" -> true; else -> system }
             val scheme = when {
                 Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
                 dark -> darkColorScheme()
                 else -> lightColorScheme()
             }
             MaterialTheme(colorScheme = scheme) {
-                val model = remember { ChartModel(dark, ctx.filesDir) }
                 model.dark = dark
                 LaunchedEffect(dark) { android.util.Log.i("Chartizer", "dark mode: $dark") }
                 App(model, extra)
@@ -241,7 +246,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun App(model: ChartModel, extra: (String) -> String?) {
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableIntStateOf(if (extra("tab") == "watchlist") 0 else 1) }
+    var tab by remember { mutableIntStateOf(when (extra("tab")) { "watchlist" -> 0; "settings" -> 2; else -> 1 }) }
     val demo = extra("demo") != null
     LaunchedEffect(Unit) {
         // Debug hook: watchlist_ops, a JSON array of watchlist edits applied at start (CI screenshots).
@@ -268,11 +273,13 @@ fun App(model: ChartModel, extra: (String) -> String?) {
             NavigationBar {
                 NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("Watchlist") })
                 NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Filled.CandlestickChart, null) }, label = { Text("Chart") })
+                NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Filled.Settings, null) }, label = { Text("Settings") })
             }
         },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             if (tab == 0) WatchlistScreen(model, extra("popup")) { sym -> tab = 1; scope.launch { model.load(sym, null, demo) } }
+            else if (tab == 2) SettingsScreen(model, demo, extra("popup") == "zones")
             else ChartScreen(model, demo, extra("popup"), extra("draw_demo") != null, extra("search"), extra("events"))
         }
     }

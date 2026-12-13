@@ -30,3 +30,6 @@ shot grid-2x2 --es grid 2x2 --es interval D
 shot grid-sheet --es popup grid
 shot layouts-menu --es popup layouts
 shot events-card --es events card
+shot settings-tab --es tab settings
+shot settings-zones --es tab settings --es popup zones
+shot theme-midnight --es prefs "$(q '{"appearance":"dark","darkTheme":"midnight","chart.timeZone":"Asia/Tokyo"}')"

@@ -71,6 +71,7 @@ fun ChartModel.setPreset(p: JSONObject, demo: Boolean, scope: CoroutineScope) {
     val added = mutableListOf<Int>()
     while (cells.size < n) {
         val h = Core.lib.cz_chart_new(if (dark) 1 else 0)
+        commandOn(h, JSONObject().put("cmd", "applyPrefs").put("prefs", prefs))
         commandOn(h, JSONObject().put("cmd", "applyLayout").put("layout", model))
         cells.add(h)
         added.add(cells.size - 1)
