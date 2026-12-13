@@ -286,6 +286,21 @@ enum TA {
 }
 
 extension Study {
+    /// Every study of a chart on one bar set (the chart's recompute, once per data change): one call to the Rust core
+    /// for all of them, the same results as `compute` on each.
+    static func computeAll(_ studies: [Study], _ bars: [Bar], intraday: Bool, utcSessions: Bool = false) -> [StudyOutput] {
+        #if RUST_CORE
+        let batch = studies.indices.filter { studies[$0].kind != .vpVisible && studies[$0].kind != .vpFixed }
+        if RustCore.enabled, !batch.isEmpty,
+           let r = RustCore.studies(batch.map { studies[$0] }, bars, intraday: intraday, utc: utcSessions) {
+            var out = [StudyOutput?](repeating: nil, count: studies.count)
+            for (k, i) in batch.enumerated() { out[i] = r[k] }
+            return studies.indices.map { out[$0] ?? studies[$0].compute(bars, intraday: intraday, utcSessions: utcSessions) }
+        }
+        #endif
+        return studies.map { $0.compute(bars, intraday: intraday, utcSessions: utcSessions) }
+    }
+
     /// `utcSessions`: 24-hour markets (crypto) start a new VWAP session at 00:00 UTC instead of New York midnight.
     func compute(_ bars: [Bar], intraday: Bool, utcSessions: Bool = false) -> StudyOutput {
         #if RUST_CORE

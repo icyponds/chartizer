@@ -1,6 +1,6 @@
-//! The Swift apps' bridge (`Sources/ChartizerCore/RustCore.swift`, built with `CHARTIZER_RUST_CORE=1`): the
-//! platform-neutral functions the Mac and iOS apps can run on the Rust core instead of their own Swift copies, one
-//! `cz_call` each (`{"fn":"swift.<name>", …}`).
+//! The Swift apps' bridge (`Sources/ChartizerCore/RustCore.swift`, on by default): the
+//! platform-neutral functions the Mac and iOS apps run on the Rust core instead of their own Swift copies, one
+//! `cz_swift_call` each (`{"fn":"swift.<name>", …}`; the hot paths have direct calls in swift_fast.rs).
 //!
 //! Numbers never go through decimal text, so nothing is lost on the way: a scalar is its bit pattern as 16 hex digits
 //! (as in the golden files), an array of numbers is base64 of its little-endian bytes, and bars are base64 of six
@@ -89,7 +89,7 @@ fn dispatch(f: &str, v: &Value) -> R {
 
 // MARK: - Encoding
 
-fn hex(x: f64) -> Value {
+pub(crate) fn hex(x: f64) -> Value {
     Value::String(format!("{:016x}", x.to_bits()))
 }
 
@@ -126,12 +126,12 @@ fn st(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
-fn interval(v: &Value) -> Result<Interval, String> {
+pub(crate) fn interval(v: &Value) -> Result<Interval, String> {
     Interval::from_name(st(v)).ok_or_else(|| format!("interval {v}"))
 }
 
 /// An IANA zone the Swift side named (its TimeZone's identifier); unknown ones fail, and Swift keeps its own path.
-fn zone(v: &Value) -> Result<Tz, String> {
+pub(crate) fn zone(v: &Value) -> Result<Tz, String> {
     st(v).parse::<Tz>().map_err(|_| format!("time zone {v}"))
 }
 
@@ -171,7 +171,14 @@ fn dec_bars(v: &Value) -> Result<Vec<Bar>, String> {
 
 /// `{"study":{"kind","params","color","source"?,"maType"?,"vw"?:{"anchor"?,"bands","fill"}},"bars","intraday","utc"}`.
 fn study(v: &Value) -> R {
-    let s = &v["study"];
+    let study = study_from(&v["study"])?;
+    let out = study.compute_sessions(&dec_bars(&v["bars"])?, flag(&v["intraday"]), flag(&v["utc"]));
+    Ok(output_json(&out))
+}
+
+/// A study as the Swift side describes it: `{"kind","params","color","source"?,"maType"?,"vw"?}` (also the batch
+/// call's entries, swift_fast.rs).
+pub(crate) fn study_from(s: &Value) -> Result<Study, String> {
     let kind = StudyKind::from_name(st(&s["kind"])).ok_or_else(|| format!("kind {}", s["kind"]))?;
     let mut study = Study::new(kind);
     study.params = dec(&s["params"])?;
@@ -186,8 +193,7 @@ fn study(v: &Value) -> R {
     };
     study.style = (source.is_some() || ma_type.is_some()).then(|| StudyStyle { source, ma_type, ..Default::default() });
     study.vwap = if s["vw"].is_null() { None } else { Some(vwap::VwapOptions::from_json(&s["vw"]).map_err(|_| "vw")?) };
-    let out = study.compute_sessions(&dec_bars(&v["bars"])?, flag(&v["intraday"]), flag(&v["utc"]));
-    Ok(output_json(&out))
+    Ok(study)
 }
 
 fn output_json(o: &StudyOutput) -> Value {
@@ -464,7 +470,7 @@ fn symbol(v: &Value) -> R {
 
 // MARK: - Data
 
-fn data_num(v: &Value) -> Option<f64> {
+pub(crate) fn data_num(v: &Value) -> Option<f64> {
     match v {
         Value::Number(n) => n.as_f64(),
         Value::String(s) => s.parse().ok(),

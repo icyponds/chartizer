@@ -91,5 +91,17 @@ against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each 
   `CHARTIZER_SCREENSHOT`, `CHARTIZER_DEMO`, `CHARTIZER_SYMBOL`, `CHARTIZER_INTERVAL`, `CHARTIZER_STUDIES`,
   `CHARTIZER_HOVER`, `CHARTIZER_DARK`, `CHARTIZER_GRID=RxC` with `CHARTIZER_GRID_SIZES=0.7,0.3;0.4,0.6` (row shares, then
   each row's cell shares); Android takes them as intent extras) and uploads downloadable builds.
+- Mac and iOS run on the same Rust core by default (`Sources/ChartizerCore/RustCore.swift`, behind `#if RUST_CORE`):
+  `scripts/build-rust-core.sh` builds `build/rust/ChartizerFFI.xcframework` (static, needs rustup + the Apple targets;
+  skips slices whose sources didn't change), `./build.sh` and the Xcode project's "Rust core" build phase run it,
+  Package.swift links it when present. Opt-outs: `CHARTIZER_RUST_CORE=0` at build time (Swift-only app; build.sh uses
+  `.build/swift-only`), `CHARTIZER_RUST_CORE_OFF=1` at run time, `CHARTIZER_RUST_DATA=0` for the Yahoo parse. Every
+  switched Swift function keeps its own code as the fallback when the Rust call fails.
+- Hot paths are direct C calls (`core/chartizer-ffi/src/swift_fast.rs`: a `[Bar]`'s storage crosses as is, a chart's
+  studies in one `cz_studies` call, symbols memoized, Heikin-Ashi cached per bar set in `HeikinAshiCache`); cold ones
+  are JSON through `cz_swift_call` (swift_call.rs). The apps reference only those, so the linker drops the rest of the
+  C ABI. `swift test --filter RustCoreTests` checks Swift against Rust bit for bit; `testPerformance` times the hot paths
+  (`CHARTIZER_BENCH=1 swift test -c release -Xswiftc -enable-testing --filter RustCoreTests/testPerformance` fails if
+  one is slower than Swift). Goldens are written with the Rust core off (GOLDEN_VIA_RUST=1 writes Rust's).
 - `docs/parity.md` has a Linux / Windows / Android table. check-dod enforces it once it says
   `Enforce new platforms: yes` (set when every row is ✓); until then it checks only the Mac / iOS table.

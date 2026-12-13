@@ -5,6 +5,22 @@ import XCTest
 /// CurveSpec, IndexCFD) return for a broad list of real-world symbols. Runs only when asked:
 /// `GOLDEN_OUT=core/golden swift test --filter GoldenSymbolsTests`.
 final class GoldenSymbolsTests: XCTestCase {
+    // The goldens are the Swift code's answers (the reference the Rust core is checked against), so they are written with
+    // the Rust core off; GOLDEN_VIA_RUST=1 writes the Rust core's instead (to compare the two exports).
+    override func setUp() {
+        super.setUp()
+        #if RUST_CORE
+        RustCore.enabled = ProcessInfo.processInfo.environment["GOLDEN_VIA_RUST"] == "1"
+        #endif
+    }
+
+    override func tearDown() {
+        #if RUST_CORE
+        RustCore.enabled = ProcessInfo.processInfo.environment["CHARTIZER_RUST_CORE_OFF"] != "1"
+        #endif
+        super.tearDown()
+    }
+
     static let symbols: [String] = [
         // Stocks and ETFs
         "AAPL", "MSFT", "NVDA", "SPY", "QQQ", "IWM", "GLD", "BRK.B", "BRK-B", "BF.B", "GOLD", "CL", "GE", "ZS", "ES", "C", "F", "T",

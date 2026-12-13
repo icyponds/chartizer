@@ -1,13 +1,15 @@
 #!/bin/bash
-# Builds Chartizer.app into ./dist. Needs Xcode Command Line Tools (xcode-select --install).
-# CHARTIZER_RUST_CORE=1: the platform-neutral logic on the Rust core (scripts/build-rust-core.sh first; needs rustup),
-# built in .build/rust-core so the default build is never mixed with it. Off by default.
+# Builds Chartizer.app into ./dist. Needs Xcode Command Line Tools (xcode-select --install) and, for the Rust core
+# (on by default: the platform-neutral logic, core/), rustup with the macOS targets (scripts/build-rust-core.sh says
+# which are missing). CHARTIZER_RUST_CORE=0 builds the Swift-only app instead, in .build/swift-only so the two builds
+# never mix. CHARTIZER_RUST_CORE_OFF=1 at run time switches the Rust core off in a normal build.
 set -euo pipefail
 cd "$(dirname "$0")"
 BUILD=.build
-if [[ "${CHARTIZER_RUST_CORE:-}" == "1" ]]; then
+if [[ "${CHARTIZER_RUST_CORE:-}" == "0" ]]; then
+  BUILD=.build/swift-only
+else
   scripts/build-rust-core.sh macos
-  BUILD=.build/rust-core
 fi
 swift build -c release --arch arm64 --disable-index-store --scratch-path "$BUILD"
 APP=dist/Chartizer.app

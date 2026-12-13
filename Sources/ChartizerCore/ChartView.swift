@@ -737,9 +737,10 @@ struct ChartView: View {
         maLines = averages.map { $0.values(bars) }
         var so: [UUID: StudyOutput] = [:]
         let utc = SymbolMap.cryptoProduct(symbol) != nil || CapSeries.of(symbol) != nil || IndexCFD.perpBacked(symbol)
-        for s in studies {
-            so[s.id] = s.styled(s.kind == .netVolume ? NetVolumeService.output(s, symbol: symbol, interval: interval, bars: bars)
-                                                     : s.compute(bars, intraday: interval.isIntraday, utcSessions: utc))
+        let computed = studies.filter { $0.kind != .netVolume }
+        for (s, o) in zip(computed, Study.computeAll(computed, bars, intraday: interval.isIntraday, utcSessions: utc)) { so[s.id] = s.styled(o) }
+        for s in studies where s.kind == .netVolume {
+            so[s.id] = s.styled(NetVolumeService.output(s, symbol: symbol, interval: interval, bars: bars))
         }
         studyOut = so
         recomputeProfiles()
@@ -1279,7 +1280,7 @@ struct ChartView: View {
 
         switch type {
         case .candles, .hollow, .heikinAshi, .volumeCandles:
-            let src = type == .heikinAshi ? heikinAshi(bars) : bars
+            let src = type == .heikinAshi ? HeikinAshiCache.bars(bars) : bars
             let maxV = type == .volumeCandles ? max(range.map { bars[$0].volume }.max() ?? 0, 1) : 1
             // Group by color so each part is one fill or stroke per color.
             var bodies: [String: Path] = [:], hollowBodies: [String: Path] = [:], borders: [String: Path] = [:], wicks: [String: Path] = [:]

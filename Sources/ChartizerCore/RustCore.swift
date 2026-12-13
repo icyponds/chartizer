@@ -1,37 +1,82 @@
+#if RUST_CORE_MISSING
+#warning("Built without the Rust core: build/rust/ChartizerFFI.xcframework is missing. Run scripts/build-rust-core.sh (or ./build.sh), or set CHARTIZER_RUST_CORE=0 for the Swift-only app.")
+#endif
 #if RUST_CORE
 import Foundation
 import ChartizerFFI
 
 /// The Rust core (core/: chartizer-core, chartizer-data, through chartizer-ffi's C ABI) standing in for the Swift
-/// copies of the platform-neutral logic. Compiled only with `CHARTIZER_RUST_CORE=1` (see Package.swift, build.sh,
-/// build-ios.sh); the Swift functions that can run here check `RustCore.enabled` first and keep their own code as the
-/// fallback, used whenever the Rust side can't answer (an unknown time zone, a malformed request).
+/// copies of the platform-neutral logic. On by default (see Package.swift, build.sh, build-ios.sh, ios/project.yml;
+/// `CHARTIZER_RUST_CORE=0` at build time leaves it out). The Swift functions that can run here check `RustCore.enabled`
+/// first and keep their own code as the fallback, used whenever the Rust side can't answer (an unknown time zone, a
+/// malformed request, a panic).
 ///
-/// Requests are JSON (`cz_call`, `{"fn":"swift.<name>"}`, core/chartizer-ffi/src/swift_call.rs). Numbers never go
-/// through decimal text: scalars cross as their bit pattern (16 hex digits), arrays as base64 of their bytes, bars as
-/// six numbers each. Option math uses `cz_option_math` directly.
+/// The hot paths (bars, indicators, moving averages, symbols, option math, the Yahoo parse) are direct C calls
+/// (core/chartizer-ffi/src/swift_fast.rs): a `[Bar]` crosses as its own storage (six doubles a bar), results come back
+/// in one buffer, and a chart's studies are computed in one call. The rest goes as JSON (`cz_swift_call`,
+/// `{"fn":"swift.<name>"}`, swift_call.rs) where numbers never go through decimal text: scalars cross as their bit
+/// pattern (16 hex digits), arrays as base64 of their bytes.
 enum RustCore {
-    /// On in a RUST_CORE build unless `CHARTIZER_RUST_CORE_OFF=1`; the Swift-against-Rust tests switch it.
+    /// On unless `CHARTIZER_RUST_CORE_OFF=1` (the runtime escape hatch); the Swift-against-Rust tests switch it.
     nonisolated(unsafe) static var enabled = ProcessInfo.processInfo.environment["CHARTIZER_RUST_CORE_OFF"] != "1"
 
-    /// Yahoo's chart responses read by chartizer-data too, with `CHARTIZER_RUST_DATA=1`. Not by default: Foundation's JSON
-    /// reader rounds some 17-digit numbers (often prices below 1) one bit off the nearest double, which the Rust reader
-    /// returns, so those bars would differ from the Swift app's in the last bit (RustCoreTests.testYahooParse).
-    nonisolated(unsafe) static var dataFeeds = ProcessInfo.processInfo.environment["CHARTIZER_RUST_DATA"] == "1"
+    /// Yahoo's chart responses read by chartizer-data too, unless `CHARTIZER_RUST_DATA=0`. Foundation's JSON reader
+    /// rounds some 17-digit numbers (often prices below 1) one bit off the nearest double; the Rust reader returns the
+    /// nearest one (RustCoreTests.testYahooParse), so those bars can differ from the Swift path's in the last bit.
+    nonisolated(unsafe) static var dataFeeds = ProcessInfo.processInfo.environment["CHARTIZER_RUST_DATA"] != "0"
 
     /// The device's zone (what ExpressionProvider.bucket and a default Calendar use), for the functions that read one.
     static var deviceZone: String { TimeZone.current.identifier }
 
     // MARK: Transport
 
+    /// A `[Bar]`'s storage is what the direct calls read and write: six doubles a bar, the time being `Date`'s seconds
+    /// since 2001 (`refOffset` turns them into seconds since 1970 on the Rust side, the same addition
+    /// `timeIntervalSince1970` makes). Checked once; if Swift ever lays them out otherwise, the direct calls answer nil
+    /// and the Swift code runs.
+    static let rawBars: Bool = {
+        let d = Date(timeIntervalSinceReferenceDate: 12.5)
+        return MemoryLayout<Bar>.size == 48 && MemoryLayout<Bar>.stride == 48 && MemoryLayout<Date>.size == 8
+            && MemoryLayout<Bar>.offset(of: \Bar.time) == 0 && MemoryLayout<Bar>.offset(of: \Bar.open) == 8
+            && MemoryLayout<Bar>.offset(of: \Bar.high) == 16 && MemoryLayout<Bar>.offset(of: \Bar.low) == 24
+            && MemoryLayout<Bar>.offset(of: \Bar.close) == 32 && MemoryLayout<Bar>.offset(of: \Bar.volume) == 40
+            && withUnsafeBytes(of: d) { $0.load(as: Double.self) } == 12.5
+    }()
+    static let refOffset = Date.timeIntervalBetween1970AndReferenceDate
+
+    /// `f` with the bars' storage as doubles (nil for none).
+    @inline(__always) static func withBars<R>(_ b: [Bar], _ f: (UnsafePointer<Double>?) -> R) -> R {
+        b.withUnsafeBytes { f($0.baseAddress?.assumingMemoryBound(to: Double.self)) }
+    }
+
+    /// Bars from a Rust buffer (released here).
+    static func bars(_ v: CzF64s) -> [Bar] {
+        defer { cz_f64s_free(v) }
+        let n = v.len / 6
+        guard n > 0, let p = v.ptr else { return [] }
+        return [Bar](unsafeUninitializedCapacity: n) { buf, count in
+            UnsafeMutableRawPointer(buf.baseAddress!).copyMemory(from: p, byteCount: n * 48)
+            count = n
+        }
+    }
+
+    /// A direct call that answers bars in a buffer.
+    static func barCall(_ b: [Bar], _ f: (UnsafePointer<Double>?, Int, Double, UnsafeMutablePointer<CzF64s>) -> Int32) -> [Bar]? {
+        guard rawBars else { return nil }
+        var out = CzF64s(ptr: nil, len: 0, cap: 0)
+        let rc = withBars(b) { p in f(p, b.count, refOffset, &out) }
+        guard rc == 1 else { cz_f64s_free(out); return nil }
+        return bars(out)
+    }
+
     static func call(_ fn: String, _ args: [String: Any]) -> [String: Any]? {
         var req = args
         req["fn"] = "swift." + fn
         guard let data = try? JSONSerialization.data(withJSONObject: req),
               let text = String(data: data, encoding: .utf8) else { return nil }
-        guard let p = text.withCString({ cz_call($0) }) else { return nil }
+        guard let p = text.withCString({ cz_swift_call($0) }) else { return nil }
         defer { cz_free(p) }
-        let reply = Data(bytes: p, count: strlen(p))
+        let reply = Data(bytesNoCopy: p, count: strlen(p), deallocator: .none)
         guard let obj = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any], obj["error"] == nil else { return nil }
         return obj
     }
@@ -79,63 +124,131 @@ enum RustCore {
     // MARK: Bars
 
     static func clean(_ b: [Bar], despike: Bool, snapshots: Bool) -> [Bar]? {
-        bars("clean", ["bars": enc(b), "despike": despike, "snapshots": snapshots])
+        barCall(b) { cz_clean($0, $1, $2, despike ? 1 : 0, snapshots ? 1 : 0, $3) }
     }
 
     static func resample(_ b: [Bar], to iv: Interval, timeZone: TimeZone) -> [Bar]? {
-        bars("resample", ["bars": enc(b), "interval": iv.rawValue, "tz": timeZone.identifier])
+        iv.rawValue.withCString { i in timeZone.identifier.withCString { z in barCall(b) { cz_resample($0, $1, $2, i, z, $3) } } }
     }
 
-    static func aggregate(_ b: [Bar], size: Int) -> [Bar]? { bars("aggregate", ["bars": enc(b), "size": size]) }
+    static func aggregate(_ b: [Bar], size: Int) -> [Bar]? {
+        guard size >= 0 else { return nil }
+        return barCall(b) { cz_aggregate($0, $1, $2, size, $3) }
+    }
 
     static func candlesFromSamples(_ pts: [(Date, Double)]) -> [Bar]? {
-        bars("fromSamples", ["t": enc(pts.map { $0.0.timeIntervalSince1970 }), "v": enc(pts.map(\.1))])
+        guard rawBars else { return nil }
+        let t = pts.map { $0.0.timeIntervalSince1970 }, v = pts.map(\.1)
+        var out = CzF64s(ptr: nil, len: 0, cap: 0)
+        let rc = t.withUnsafeBufferPointer { tp in v.withUnsafeBufferPointer { vp in cz_from_samples(tp.baseAddress, vp.baseAddress, pts.count, refOffset, &out) } }
+        guard rc == 1 else { cz_f64s_free(out); return nil }
+        return bars(out)
     }
 
-    static func heikinAshi(_ b: [Bar]) -> [Bar]? { bars("heikinAshi", ["bars": enc(b)]) }
+    /// Written straight into the result's storage: no buffer in between.
+    static func heikinAshi(_ b: [Bar]) -> [Bar]? {
+        guard rawBars else { return nil }
+        guard !b.isEmpty else { return [] }
+        var rc: Int32 = -1
+        let out = [Bar](unsafeUninitializedCapacity: b.count) { buf, count in
+            rc = withBars(b) { cz_heikin_ashi($0, b.count, refOffset, UnsafeMutableRawPointer(buf.baseAddress!).assumingMemoryBound(to: Double.self)) }
+            count = rc == 1 ? b.count : 0
+        }
+        return rc == 1 ? out : nil
+    }
 
     // MARK: Indicators
 
     static func study(_ s: Study, _ b: [Bar], intraday: Bool, utc: Bool) -> StudyOutput? {
-        var st: [String: Any] = ["kind": s.kind.rawValue, "params": enc(s.params), "color": s.colorHex]
-        if let x = s.style?.source { st["source"] = x.rawValue }
-        if let x = s.style?.maType { st["maType"] = x.rawValue }
-        if let v = s.vw { st["vw"] = ["anchor": v.anchor ?? NSNull(), "bands": v.bands, "fill": v.fill] as [String: Any] }
-        guard let r = call("study", ["study": st, "bars": enc(b), "intraday": intraday, "utc": utc]) else { return nil }
-        return output(r)
+        studies([s], b, intraday: intraday, utc: utc)?.first
     }
 
-    static func output(_ r: [String: Any]) -> StudyOutput? {
-        var o = StudyOutput()
-        for l in r["lines"] as? [[String: Any]] ?? [] {
-            guard let name = l["name"] as? String, let values = dec(l["values"]), let color = l["color"] as? String,
-                  let width = num(l["width"]) else { return nil }
-            let style: StudyLine.Style
-            switch l["style"] as? String {
-            case "histogram": style = .histogram
-            case "dots": style = .dots
-            case "dashed": style = .dashed
-            case "stepped": style = .stepped
-            case "line": style = .line
-            default: return nil
+    /// A JSON string literal.
+    static func quoted(_ s: String) -> String {
+        var o = "\""
+        for u in s.unicodeScalars {
+            switch u {
+            case "\"": o += "\\\""
+            case "\\": o += "\\\\"
+            case _ where u.value < 0x20: o += String(format: "\\u%04x", u.value)
+            default: o.unicodeScalars.append(u)
             }
-            var line = StudyLine(name: name, values: values, colorHex: color, style: style, width: CGFloat(width))
-            line.colors = l["colors"] as? [String]
-            line.hidden = l["hidden"] as? Bool ?? false
-            o.lines.append(line)
         }
-        guard let levels = dec(r["levels"]) else { return nil }
-        o.levels = levels
-        if let rg = r["range"] as? [Any], rg.count == 2, let a = num(rg[0]), let b = num(rg[1]) { o.range = (a, b) }
-        for f in r["fills"] as? [[Any]] ?? [] {
-            guard f.count == 3, let i = (f[0] as? NSNumber)?.intValue, let j = (f[1] as? NSNumber)?.intValue, let c = f[2] as? String else { return nil }
-            o.fills.append((i, j, c))
+        return o + "\""
+    }
+
+    /// The study as swift_call.rs `study_from` reads it.
+    static func spec(_ s: Study) -> String {
+        var o = "{\"kind\":\(quoted(s.kind.rawValue)),\"params\":\"\(enc(s.params))\",\"color\":\(quoted(s.colorHex))"
+        if let x = s.style?.source { o += ",\"source\":\(quoted(x.rawValue))" }
+        if let x = s.style?.maType { o += ",\"maType\":\(quoted(x.rawValue))" }
+        if let v = s.vw {
+            o += ",\"vw\":{\"anchor\":\(v.anchor.map(quoted) ?? "null"),\"bands\":[\(v.bands.map { $0 ? "true" : "false" }.joined(separator: ","))],\"fill\":\(v.fill)}"
         }
-        return o
+        return o + "}"
+    }
+
+    /// Every study on the same bars in one call; nil when the Rust side can't answer them all.
+    static func studies(_ ss: [Study], _ b: [Bar], intraday: Bool, utc: Bool) -> [StudyOutput]? {
+        guard rawBars else { return nil }
+        let specs = "[" + ss.map(spec).joined(separator: ",") + "]"
+        guard let h = specs.withCString({ sp in withBars(b) { cz_studies(sp, $0, b.count, refOffset, intraday ? 1 : 0, utc ? 1 : 0) } }) else { return nil }
+        defer { cz_studies_free(h) }
+        guard let m = cz_studies_meta(h),
+              let meta = (try? JSONSerialization.jsonObject(with: Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: m), count: strlen(m), deallocator: .none))) as? [[String: Any]],
+              meta.count == ss.count else { return nil }
+        var outs: [StudyOutput] = []
+        outs.reserveCapacity(ss.count)
+        for (i, r) in meta.enumerated() {
+            var o = StudyOutput()
+            for (j, l) in (r["lines"] as? [[String: Any]] ?? []).enumerated() {
+                var len = 0
+                guard let name = l["name"] as? String, let color = l["color"] as? String, let width = num(l["width"]),
+                      let vp = cz_studies_values(h, i, j, &len) else { return nil }
+                let style: StudyLine.Style
+                switch l["style"] as? String {
+                case "histogram": style = .histogram
+                case "dots": style = .dots
+                case "dashed": style = .dashed
+                case "stepped": style = .stepped
+                case "line": style = .line
+                default: return nil
+                }
+                var line = StudyLine(name: name, values: Array(UnsafeBufferPointer(start: vp, count: len)), colorHex: color, style: style, width: CGFloat(width))
+                if let palette = l["palette"] as? [String] {
+                    var n = 0
+                    let cp = cz_studies_colors(h, i, j, &n)
+                    guard cp != nil || n == 0 else { return nil }
+                    let idx = UnsafeBufferPointer(start: cp, count: n)
+                    guard !idx.contains(where: { Int($0) >= palette.count }) else { return nil }
+                    line.colors = idx.map { palette[Int($0)] }
+                }
+                line.hidden = l["hidden"] as? Bool ?? false
+                o.lines.append(line)
+            }
+            let levels = (r["levels"] as? [Any] ?? []).compactMap(num)
+            guard levels.count == (r["levels"] as? [Any])?.count ?? 0 else { return nil }
+            o.levels = levels
+            if let rg = r["range"] as? [Any], rg.count == 2, let a = num(rg[0]), let b = num(rg[1]) { o.range = (a, b) }
+            for f in r["fills"] as? [[Any]] ?? [] {
+                guard f.count == 3, let a = (f[0] as? NSNumber)?.intValue, let b = (f[1] as? NSNumber)?.intValue, let c = f[2] as? String else { return nil }
+                o.fills.append((a, b, c))
+            }
+            outs.append(o)
+        }
+        return outs
     }
 
     static func movingAverage(_ kind: MovingAverage.Kind, _ x: [Double], _ n: Int, volume: [Double]) -> [Double]? {
-        call("ma", ["kind": kind.rawValue, "x": enc(x), "n": n, "volume": enc(volume)]).flatMap { dec($0["out"]) }
+        guard n >= 0 else { return nil }
+        var rc: Int32 = -1
+        let out = [Double](unsafeUninitializedCapacity: x.count) { buf, count in
+            rc = kind.rawValue.withCString { k in
+                x.withUnsafeBufferPointer { xp in volume.withUnsafeBufferPointer { vp in cz_ma(k, xp.baseAddress, x.count, n, vp.baseAddress, volume.count, buf.baseAddress) } }
+            }
+            count = rc == 1 ? x.count : 0
+        }
+        return rc == 1 ? out : nil
     }
 
     /// TA's building blocks (for the checks; the app reaches them through Study.compute).
@@ -181,33 +294,33 @@ enum RustCore {
 
     // MARK: Options
 
-    private static func math(_ op: Int32, _ right: OptionRight, _ a: [Double]) -> (Int32, [Double]) {
-        var out = [Double](repeating: 0, count: 5)
-        let rc = out.withUnsafeMutableBufferPointer {
-            cz_option_math(op, right == .call ? 1 : 0, a[0], a[1], a[2], a[3], a[4], a[5], $0.baseAddress)
+    private static func math(_ op: Int32, _ right: OptionRight, _ a: (Double, Double, Double, Double, Double, Double)) -> (Int32, (Double, Double, Double, Double, Double)) {
+        var out = (0.0, 0.0, 0.0, 0.0, 0.0)
+        let rc = withUnsafeMutableBytes(of: &out) {
+            cz_option_math(op, right == .call ? 1 : 0, a.0, a.1, a.2, a.3, a.4, a.5, $0.baseAddress!.assumingMemoryBound(to: Double.self))
         }
         return (rc, out)
     }
 
     static func price(_ right: OptionRight, s: Double, k: Double, t: Double, r: Double, q: Double, vol: Double) -> Double? {
-        let (rc, o) = math(0, right, [s, k, t, r, q, vol])
-        return rc == 1 ? o[0] : nil
+        let (rc, o) = math(0, right, (s, k, t, r, q, vol))
+        return rc == 1 ? o.0 : nil
     }
 
     static func greeks(_ right: OptionRight, s: Double, k: Double, t: Double, r: Double, q: Double, vol: Double) -> OptionGreeks? {
-        let (rc, o) = math(1, right, [s, k, t, r, q, vol])
-        return rc == 1 ? OptionGreeks(delta: o[0], gamma: o[1], theta: o[2], vega: o[3], rho: o[4]) : nil
+        let (rc, o) = math(1, right, (s, k, t, r, q, vol))
+        return rc == 1 ? OptionGreeks(delta: o.0, gamma: o.1, theta: o.2, vega: o.3, rho: o.4) : nil
     }
 
     /// `.some(nil)`: no volatility gives that price.
     static func impliedVol(_ right: OptionRight, price: Double, s: Double, k: Double, t: Double, r: Double, q: Double) -> Double?? {
-        let (rc, o) = math(2, right, [s, k, t, r, q, price])
-        return rc == 1 ? .some(o[0]) : rc == 0 ? .some(nil) : nil
+        let (rc, o) = math(2, right, (s, k, t, r, q, price))
+        return rc == 1 ? .some(o.0) : rc == 0 ? .some(nil) : nil
     }
 
     static func scalar(_ op: Int32, _ a: Double, _ b: Double = 0) -> Double? {
-        let (rc, o) = math(op, .call, [a, b, 0, 0, 0, 0])
-        return rc == 1 ? o[0] : nil
+        let (rc, o) = math(op, .call, (a, b, 0, 0, 0, 0))
+        return rc == 1 ? o.0 : nil
     }
 
     static func analyze(_ st: OptionStrategy, spot: Double, date: Date, ivShift: Double, range: ClosedRange<Double>?, points: Int) -> StrategyAnalysis? {
@@ -302,9 +415,47 @@ enum RustCore {
 
     // MARK: Symbols, curves, financials
 
-    /// SymbolMap's translations: the answer is a string, a flag, a number (hex) or null.
+    private static let symbolOps: [String: Int32] = [
+        "yahoo": 0, "display": 1, "fred": 2, "cnbc": 3, "dvol": 4, "cryptoProduct": 5, "isPerp": 6, "unsupported": 7,
+        "hasFinancials": 8, "hasExtended": 9, "multiplier": 10, "cap": 11, "yahooContract": 12,
+    ]
+    /// The ops that read only the symbol, whose answers are kept (the charts ask for the same few on every redraw).
+    private static let pureOps: Set<Int32> = [1, 2, 3, 4, 5, 6, 7, 11]
+    private struct SymbolKey: Hashable { let op: Int32; let raw: String }
+    private static let memoLock = NSLock()
+    nonisolated(unsafe) private static var memo: [SymbolKey: Any] = [:]
+
+    /// SymbolMap's translations: the answer is a string, a flag, a number or NSNull (none); nil when Rust can't answer.
     static func symbol(_ op: String, _ raw: String, now: Date = Date()) -> Any? {
-        call("symbol", ["op": op, "raw": raw, "t": hex(now.timeIntervalSince1970), "tz": deviceZone])?["r"]
+        guard let code = symbolOps[op] else { return nil }
+        let pure = pureOps.contains(code)
+        if pure {
+            memoLock.lock()
+            let hit = memo[SymbolKey(op: code, raw: raw)]
+            memoLock.unlock()
+            if let hit { return hit }
+        }
+        var str: UnsafeMutablePointer<CChar>?
+        var x = 0.0
+        let rc = raw.withCString { r in deviceZone.withCString { z in cz_symbol(code, r, now.timeIntervalSince1970, z, &str, &x) } }
+        let answer: Any
+        switch rc {
+        case 0: answer = NSNull()
+        case 1:
+            guard let str else { return nil }
+            answer = String(cString: str)
+            cz_free(str)
+        case 2: answer = x != 0
+        case 3: answer = x
+        default: return nil
+        }
+        if pure {
+            memoLock.lock()
+            if memo.count >= 4096 { memo.removeAll(keepingCapacity: true) }
+            memo[SymbolKey(op: code, raw: raw)] = answer
+            memoLock.unlock()
+        }
+        return answer
     }
 
     static func string(_ op: String, _ raw: String, now: Date = Date()) -> String? { symbol(op, raw, now: now) as? String }
@@ -316,6 +467,8 @@ enum RustCore {
     }
 
     static func flag(_ op: String, _ raw: String) -> Bool? { symbol(op, raw) as? Bool }
+
+    static func number(_ op: String, _ raw: String) -> Double? { symbol(op, raw) as? Double }
 
     static func curveStructure(_ prices: [Double]) -> (label: String, up: Int, down: Int, flat: Int)? {
         guard let r = call("curveStructure", ["prices": enc(prices)]), let l = r["label"] as? String, let u = (r["up"] as? NSNumber)?.intValue,
@@ -330,14 +483,19 @@ enum RustCore {
 
     /// A Yahoo chart response's bars (as it came, `body`), or Yahoo's error. nil: Rust couldn't read the request.
     static func yahooBars(_ body: Data, symbol: String, fxFix: Bool) -> Result<(bars: [Bar], currency: String?), DataError>? {
-        let req: [String: Any] = ["fn": "swift.yahooBars", "body": String(decoding: body, as: UTF8.self), "symbol": symbol, "fxFix": fxFix]
-        guard let data = try? JSONSerialization.data(withJSONObject: req), let text = String(data: data, encoding: .utf8),
-              let p = text.withCString({ cz_call($0) }) else { return nil }
-        defer { cz_free(p) }
-        guard let obj = (try? JSONSerialization.jsonObject(with: Data(bytes: p, count: strlen(p)))) as? [String: Any] else { return nil }
-        if let e = obj["error"] as? String { return e == "panic" ? nil : .failure(.badResponse(e)) }
-        guard let b = bars(obj["bars"]) else { return nil }
-        return .success((b, obj["currency"] as? String))
+        guard rawBars else { return nil }
+        var out = CzF64s(ptr: nil, len: 0, cap: 0)
+        var msg: UnsafeMutablePointer<CChar>?
+        let rc = body.withUnsafeBytes { raw in
+            symbol.withCString { cz_yahoo_bars(raw.baseAddress?.assumingMemoryBound(to: UInt8.self), body.count, $0, fxFix ? 1 : 0, refOffset, &out, &msg) }
+        }
+        let text = msg.map { String(cString: $0) }
+        if let msg { cz_free(msg) }
+        switch rc {
+        case 1: return .success((bars(out), text))
+        case 0: return .failure(.badResponse(text ?? "Unexpected response"))
+        default: cz_f64s_free(out); return nil
+        }
     }
 }
 #endif

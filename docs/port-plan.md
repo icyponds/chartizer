@@ -80,6 +80,14 @@ android/             Compose app (Kotlin): draws the draw list on a Compose Canv
 5. **Switch Mac and iOS to the core**: the Swift shells call the core through UniFFI, one module at a time, behind the
    same tests (64 unit, 8 UI, the smoke test, the MCP sweep). Only when everything matches, and never on the owner's
    running app before full parity.
+   **Done (default since this branch):** the Mac and iOS apps link the core as a static library
+   (`scripts/build-rust-core.sh` → `build/rust/ChartizerFFI.xcframework`) and every platform-neutral function the
+   Swift app had runs on it, with the Swift copy kept as the fallback (`CHARTIZER_RUST_CORE_OFF=1` at run time,
+   `CHARTIZER_RUST_CORE=0` at build time). Not UniFFI: a hand-written C ABI. The hot paths are direct calls with
+   pointers and lengths (`swift_fast.rs`: bars cross as Swift's own `[Bar]` storage, a chart's studies in one call,
+   Heikin-Ashi cached per bar set, symbol answers memoized), the rest JSON (`cz_swift_call`). On 5,000 bars the Rust
+   paths are at or below the Swift ones (RustCoreTests.testPerformance); the release profile (LTO, one codegen unit,
+   unwinding kept for catch_unwind) and the linker's dead stripping keep the Mac binary at ~7.6 MB (5.5 MB Swift-only).
 
 `docs/parity.md` gets Linux, Windows and Android columns as screens land. A row is verified only from a screenshot
 or a test in that platform's CI.
@@ -112,3 +120,54 @@ or a test in that platform's CI.
   the minimum (command-line tools, one system image).
 - Stop if free disk drops under 25 GB; clean `target/`, DerivedData and Gradle caches as work goes.
 - CI uses GitHub's free runners on the public repository. No secrets in CI, no paid resources, no store publishing.
+
+## Moving the rest of the logic into the Rust core
+
+Each piece moves in one commit: route Swift to the core, add an equivalence test against the Swift behaviour, then delete the Swift copy. Tests, check-dod, iOS checks on throwaway simulators and CI stay green at every commit. Speed, binary size and idle memory are tracked per step.
+
+Status at the start (port/rust-core): the Swift app calls Rust in 13 files (~60 call sites) for pure functions only. It never calls `cz_call`, `cz_control` or the chart session, so most of core/ is duplicated.
+
+### 1. Pure functions with an existing bridge, then delete the Swift fallbacks
+- [ ] USSession.of, isPerp, cryptoParts, Elapsed.format, Interval.base
+- [ ] ChartTimeZone (timezones.rs), Instrument / OCC / translators (instrument.rs)
+- [ ] SymbolNames + FuturesInfo labels (names.rs, futures.rs), Magnet (drawings.rs)
+- [ ] Volume profile helpers, calendar period start, OptionDays, Currencies.major, Color.normalizedHex
+- [ ] Expr.eval / bucket; OptionStrategy value / pnl / greeks / entryCost; OptionMath intrinsic / years
+- [ ] StudyKind metadata, IndicatorDefaults, PriceSource, MovingAverage values / title, Study.styled
+- [ ] Delete the Swift fallbacks: TA, per-study compute, VWAPCalc, BarCleaner, resample / aggregate / candles / Heikin-Ashi, symbol rules, option math
+
+### 2. File models through existing core families
+- [ ] Watchlists + edits + LocalWatchlists (watchlist.rs)
+- [ ] Layouts + grid math (layouts.rs, grid_call); WindowsFile and multi-window state stay shell-side
+- [ ] Portfolios file + editor + PortfolioBook (portfolios.rs, portfolio data)
+- [ ] Themes: built-ins, custom themes, import / export (theme.rs); appearance observer stays native
+- [ ] Sync merge (sync.rs); bookmarks, NSFileCoordinator and the iCloud container stay native
+- [ ] Option strategies file (new Rust model; only the sync merge knows strategies.json today)
+
+### 3. Preferences and settings
+- [ ] Extend prefs.rs from 10 to all ~28 keys (chart.layers, crypto.feeds, curve.overlays, data.sources, draw.*, fin.tab, index.feeds, options.*, settings.section, sync.*, themes.families, watchlist.*)
+- [ ] Store UIState (settings.json) onto session settings; DateField; FirstRun
+
+### 4. View logic already in the core
+- [ ] Financials (fin_view, parsing, SEC facts, quarters), options chain / builder (options_view, presets, option_chain), futures curve (curve_view, CurveSpec), search, event markers, net volume
+
+### 5. Feeds onto chartizer-data
+- [ ] Port what's missing first: FRED, CNBC and DVOL fetches, crypto market cap (CMC / Gecko), WTIRoll, Hyperliquid (markets, bars, contexts, perp stats), IndexCFD choice / freshness, FeedDelay, DataValidation
+- [ ] Route Yahoo fetch / quotes / events / splits, SEC earnings, Coinbase + Kraken / Binance / OKX, streams (socket may stay native on iOS, parsing moves), quote polling and the bad-tick guard, financials, options, curve, portfolio series, formulas
+- [ ] Remove the legacy TradierProvider
+
+### 6. Brokers
+- [ ] All six adapters + OAuth1 signing + routing through broker_call; Keychain, the system-browser sign-in and the paste-back screen stay native. Read-only, with the no-order-endpoint test kept.
+
+### 7. Chart onto the core session and draw list (largest, riskiest)
+- [ ] Port Layers (visual order) first
+- [ ] ChartView geometry, scales, pan / zoom, hit tests, drawings, events, profiles, legend onto session.rs; Swift paints the draw list with Core Graphics and forwards gestures
+
+### 8. AI control
+- [ ] Port the 46 Swift-only commands to control.rs (windows / tabs / panes stay shell-side), make Control.swift a thin adapter over cz_control, replace Sources/ChartizerMCP with chartizer-mcp, move AgentSnapshot undo (add redo). Keys, sign-ins and the AI-control switch stay unchangeable via MCP.
+
+### 9. Finish
+- [ ] Remove CHARTIZER_RUST_CORE_OFF and every remaining Swift fallback
+
+### Stays native
+Keychain; system-browser launch and paste-back for sign-ins; file pickers, security-scoped / iCloud bookmarks, NSFileCoordinator; appearance observer and Locale currency names; image fetch / decode and logo ink; drawing and gestures; the window / tab registry; the MCP socket server; possibly URLSession websockets on iOS.

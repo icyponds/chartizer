@@ -2,8 +2,8 @@
 import XCTest
 @testable import Chartizer
 
-/// The Swift code against the Rust core on the same inputs (built with CHARTIZER_RUST_CORE=1):
-/// `CHARTIZER_RUST_CORE=1 swift test --filter RustCoreTests`. For every function the app switches to Rust, the Swift
+/// The Swift code against the Rust core on the same inputs (any build with the Rust core, the default):
+/// `swift test --filter RustCoreTests`. For every function the app switches to Rust, the Swift
 /// result (RustCore.enabled off) must equal the Rust core's to the last bit (Apple's libm on both sides), and the
 /// switched function (RustCore.enabled on) must return the Rust core's answer.
 final class RustCoreTests: XCTestCase {
@@ -144,6 +144,12 @@ final class RustCoreTests: XCTestCase {
         add(bands, "hourly", intraday: true)
         var legacy = Study(.vwap); legacy.vw = nil
         add(legacy, "daily")
+        // A chart's studies in one call (ChartView.recompute): the same as each on its own.
+        let batch = StudyKind.allCases.filter { $0 != .vpVisible && $0 != .vpFixed }.map { Study($0) } + [bands, legacy]
+        for (name, intraday, utc) in [("main", false, false), ("intraday", true, false), ("intraday", true, true), ("empty", false, false)] {
+            check("studies", "all \(name) utc \(utc)", swift: { Study.computeAll(batch, series[name]!, intraday: intraday, utcSessions: utc) },
+                  rust: { RustCore.studies(batch, series[name]!, intraday: intraday, utc: utc) }) { a, b in a.count == b.count && zip(a, b).allSatisfy { same($0, $1) } }
+        }
         // Moving averages (chart MA lines).
         let v = b.map(\.volume)
         for k in MovingAverage.Kind.allCases {
@@ -473,16 +479,37 @@ final class RustCoreTests: XCTestCase {
         report()
     }
 
-    /// What a call costs: the chart's per-frame and per-tick work on a long series.
-    func testOverhead() {
-        let b = Self.bars(5000, seed: 3)
-        func time(_ f: () -> Void) -> Double { let t = Date(); for _ in 0..<20 { f() }; return Date().timeIntervalSince(t) / 20 * 1000 }
-        let ha = (swiftOnly { time { _ = heikinAshi(b) } }, time { _ = heikinAshi(b) })
-        let rsi = (swiftOnly { time { _ = Study(.rsi).compute(b, intraday: false) } }, time { _ = Study(.rsi).compute(b, intraday: false) })
-        let ich = (swiftOnly { time { _ = Study(.ichimoku).compute(b, intraday: false) } }, time { _ = Study(.ichimoku).compute(b, intraday: false) })
-        let disp = (swiftOnly { time { for _ in 0..<100 { _ = SymbolMap.display("NASDAQ:AAPL") } } }, time { for _ in 0..<100 { _ = SymbolMap.display("NASDAQ:AAPL") } })
-        print(String(format: "RustCoreTests overhead (ms, Swift vs Rust): heikinAshi 5000 bars %.2f vs %.2f; RSI %.2f vs %.2f; Ichimoku %.2f vs %.2f; 100 × display %.3f vs %.3f",
-                     ha.0, ha.1, rsi.0, rsi.1, ich.0, ich.1, disp.0, disp.1))
+    /// What a call costs on the chart's hot paths (5,000 bars), Swift (RustCore off) against the Rust core:
+    /// `CHARTIZER_BENCH=1 swift test -c release -Xswiftc -enable-testing --filter RustCoreTests/testPerformance`.
+    /// Prints the median of many runs; fails (with CHARTIZER_BENCH=1) when a path is over 1.2× Swift and 0.1 ms slower.
+    func testPerformance() {
+        let b = Self.bars(5000, seed: 3), intra = Self.bars(5000, seed: 4, t0: 1_709_900_000, step: 300)
+        let studies = StudyKind.allCases.filter { $0 != .vpVisible && $0 != .vpFixed && $0 != .netVolume }.map { Study($0) }
+        func median(_ runs: Int, _ f: () -> Void) -> Double {
+            f()
+            var t = [Double]()
+            for _ in 0..<runs { let s = DispatchTime.now().uptimeNanoseconds; f(); t.append(Double(DispatchTime.now().uptimeNanoseconds - s) / 1e6) }
+            return t.sorted()[runs / 2]
+        }
+        let cases: [(String, () -> Void)] = [
+            ("heikinAshi", { _ = heikinAshi(b) }),
+            ("heikinAshi per frame", { _ = RustCore.enabled ? HeikinAshiCache.bars(b) : heikinAshi(b) }),
+            ("RSI", { _ = Study(.rsi).compute(b, intraday: false) }),
+            ("\(studies.count) studies", { _ = Study.computeAll(studies, b, intraday: false) }),
+            ("resample 5m→1h", { _ = resample(intra, to: .h1) }),
+            ("BarCleaner", { _ = BarCleaner.clean(b, despike: true) }),
+            ("display ×100", { for _ in 0..<100 { _ = SymbolMap.display("NASDAQ:AAPL") } }),
+            ("greeks ×1000", { for i in 0..<1000 { _ = OptionMath.greeks(.call, s: 100, k: 80 + Double(i % 40), t: 0.25, r: 0.04, q: 0.01, vol: 0.3) } }),
+        ]
+        var lines = [String](), slow = [String]()
+        for (name, f) in cases {
+            let runs = 41
+            let sw = swiftOnly { median(runs, f) }, rs = median(runs, f)
+            lines.append(String(format: "%@ %.3f vs %.3f (%.2f×)", name, sw, rs, rs / sw))
+            if rs > sw * 1.2 && rs - sw > 0.1 { slow.append(name) }
+        }
+        print("RustCoreTests performance (ms, Swift vs Rust): " + lines.joined(separator: "; "))
+        if ProcessInfo.processInfo.environment["CHARTIZER_BENCH"] == "1" { XCTAssert(slow.isEmpty, "slower than Swift: \(slow)") }
     }
 }
 #endif

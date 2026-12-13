@@ -3,7 +3,7 @@ name = "chartizer-ffi"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
-description = "C ABI over the Chartizer core and data feeds, for the Windows (C#) and Android (Kotlin) shells."
+description = "C ABI over the Chartizer core and data feeds, for the Mac and iOS (Swift), Windows (C#) and Android (Kotlin) shells."
 
 [lib]
 name = "chartizer_ffi"

@@ -133,7 +133,8 @@ style, and scale options. Pinch to zoom, drag to pan, long-press a watchlist row
 Settings and watchlists are saved on the device. AI control (MCP) is in the Mac app only: iOS apps can't
 host a local server for other apps.
 
-Build (needs Xcode with the iOS platform, and `brew install xcodegen`):
+Build (needs Xcode with the iOS platform, `brew install xcodegen`, and rustup with the iOS targets: see
+[Build](#build); the Xcode project builds the Rust core in a build phase):
 
 ```sh
 ./build-ios.sh          # unsigned dist/Chartizer-iOS.ipa, for sideloading
@@ -162,13 +163,25 @@ stays per device. **Export settings…** / **Import…** do the same through a s
 
 ## Build
 
-Requires macOS 14+ and the Swift toolchain (Xcode or Command Line Tools).
+Requires macOS 14+, the Swift toolchain (Xcode or Command Line Tools) and Rust: the charting logic (indicators, bar
+cleaning, symbols, options math, portfolios, the Yahoo parser) is the same Rust core (`core/`) on every platform,
+linked into the Mac and iPhone apps as a static library. Install [rustup](https://rustup.rs), then the Apple targets:
 
 ```sh
-./build.sh          # builds dist/Chartizer.app
+rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+```
+
+```sh
+./build.sh          # builds dist/Chartizer.app (builds the Rust core first: scripts/build-rust-core.sh)
 ./clean.sh          # removes .build, dist and the generated iOS project (build output only)
 open dist/Chartizer.app
 ```
+
+`CHARTIZER_RUST_CORE=0 ./build.sh` (or `./build-ios.sh`) builds the Swift-only app, without Rust. Plain `swift build` /
+`swift test` link the Rust core once `scripts/build-rust-core.sh` (or `./build.sh`) has built
+`build/rust/ChartizerFFI.xcframework`; before that they build Swift-only and say so in a compiler warning. At run time
+`CHARTIZER_RUST_CORE_OFF=1` switches the Rust core off (the Swift code it replaces is still there, and also answers
+whenever a Rust call fails), and `CHARTIZER_RUST_DATA=0` keeps the Yahoo parse in Swift.
 
 
 ### Checks

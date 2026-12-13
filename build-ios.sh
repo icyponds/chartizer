@@ -4,8 +4,9 @@
 # (AltStore, SideStore, Sideloadly or Xcode; see README, "iPhone and iPad").
 #   ./build-ios.sh          device build → dist/Chartizer-iOS.ipa
 #   ./build-ios.sh sim      simulator build → dist/Chartizer-iOS-sim.app (xcrun simctl install booted …)
-# CHARTIZER_RUST_CORE=1: the platform-neutral logic on the Rust core (scripts/build-rust-core.sh ios first; needs
-# rustup), linked through build settings given here, so ios/project.yml is the same either way. Off by default.
+# The Rust core (on by default) is built by the project's "Rust core" build phase (scripts/build-rust-core.sh, needs
+# rustup with the iOS targets). CHARTIZER_RUST_CORE=0 builds the Swift-only app (the project's CHARTIZER_RUST_CORE
+# build setting, ios/project.yml).
 set -euo pipefail
 cd "$(dirname "$0")"
 DD=$(mktemp -d /tmp/chartizer-ios.XXXXXX)          # DerivedData, deleted when done to keep the disk small
@@ -13,12 +14,7 @@ trap 'rm -rf "$DD"' EXIT
 (cd ios && xcodegen generate --quiet)
 mkdir -p dist
 RUST=()
-if [[ "${CHARTIZER_RUST_CORE:-}" == "1" ]]; then
-  scripts/build-rust-core.sh ios
-  SLICE=$PWD/build/rust/ChartizerFFI.xcframework/$([[ "${1:-}" == "sim" ]] && echo ios-arm64_x86_64-simulator || echo ios-arm64)
-  RUST=("SWIFT_ACTIVE_COMPILATION_CONDITIONS=\$(inherited) RUST_CORE" "SWIFT_INCLUDE_PATHS=$SLICE/Headers"
-        "LIBRARY_SEARCH_PATHS=\$(inherited) $SLICE" "OTHER_LDFLAGS=\$(inherited) -lchartizer_ffi -liconv -framework CoreFoundation")
-fi
+[[ "${CHARTIZER_RUST_CORE:-}" == "0" ]] && RUST=(CHARTIZER_RUST_CORE=0)
 if [[ "${1:-}" == "sim" ]]; then
   xcodebuild -quiet -project ios/ChartizerMobile.xcodeproj -scheme Chartizer -configuration Release \
     -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DD" ${RUST[@]+"${RUST[@]}"} build

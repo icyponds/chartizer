@@ -1,0 +1,386 @@
+//! Direct C functions for the Swift apps' hot paths (`Sources/ChartizerCore/RustCore.swift`): bars and series cross as
+//! pointers and lengths, with no JSON or base64 on the way. The cold, rarely called functions stay on `cz_swift_call`
+//! (swift_call.rs).
+//!
+//! Bars are six doubles each, in the order of Swift's `Bar` (time, open, high, low, close, volume), so the Swift side
+//! hands its `[Bar]` storage over as it is. `off` is added to each time on the way in and taken off on the way out:
+//! Swift's `Date` keeps seconds since 2001 (`off` = 978307200, which makes them seconds since 1970 exactly as
+//! `timeIntervalSince1970` computes them), or 0 when the caller already passes 1970 times.
+//!
+//! Every function catches panics. Return codes: 1 an answer, 0 none (where "none" is an answer), -1 failed: the Swift
+//! side then keeps its own result.
+
+use crate::swift_call::{self, data_num, interval, study_from, zone};
+use chartizer_core::futures::{self, Now};
+use chartizer_core::indicators::{MaKind, StudyOutput};
+use chartizer_core::{bars, symbols as sm, theme, Bar};
+use serde_json::{json, Value};
+use std::ffi::{c_char, CStr, CString};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+/// A Rust-owned buffer of doubles handed to the caller, released with `cz_f64s_free`.
+#[repr(C)]
+pub struct CzF64s {
+    pub ptr: *mut f64,
+    pub len: usize,
+    pub cap: usize,
+}
+
+impl CzF64s {
+    fn from(v: Vec<f64>) -> CzF64s {
+        let mut v = std::mem::ManuallyDrop::new(v);
+        CzF64s { ptr: v.as_mut_ptr(), len: v.len(), cap: v.capacity() }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn cz_f64s_free(v: CzF64s) {
+    if !v.ptr.is_null() {
+        drop(unsafe { Vec::from_raw_parts(v.ptr, v.len, v.cap) });
+    }
+}
+
+fn guarded(f: impl FnOnce() -> i32) -> i32 {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(-1)
+}
+
+fn slice<'a, T>(p: *const T, n: usize) -> &'a [T] {
+    if p.is_null() || n == 0 { &[] } else { unsafe { std::slice::from_raw_parts(p, n) } }
+}
+
+fn text<'a>(p: *const c_char) -> &'a str {
+    if p.is_null() { "" } else { unsafe { CStr::from_ptr(p) }.to_str().unwrap_or("") }
+}
+
+fn bars_in(p: *const f64, n: usize, off: f64) -> Vec<Bar> {
+    slice(p, n * 6)
+        .chunks_exact(6)
+        .map(|c| Bar { time: c[0] + off, open: c[1], high: c[2], low: c[3], close: c[4], volume: c[5] })
+        .collect()
+}
+
+fn write_bars(b: &[Bar], off: f64, dst: &mut [f64]) {
+    for (d, x) in dst.chunks_exact_mut(6).zip(b) {
+        d.copy_from_slice(&[x.time - off, x.open, x.high, x.low, x.close, x.volume]);
+    }
+}
+
+fn bars_out(b: &[Bar], off: f64, out: *mut CzF64s) -> i32 {
+    if out.is_null() {
+        return -1;
+    }
+    let mut v = vec![0.0; b.len() * 6];
+    write_bars(b, off, &mut v);
+    unsafe { *out = CzF64s::from(v) };
+    1
+}
+
+fn string_out(s: &str) -> *mut c_char {
+    CString::new(s.replace('\0', "")).map(CString::into_raw).unwrap_or(std::ptr::null_mut())
+}
+
+// MARK: - Bars
+
+/// Heikin-Ashi bars of `n` bars into `out` (room for `n` bars).
+#[no_mangle]
+pub extern "C" fn cz_heikin_ashi(bars: *const f64, n: usize, off: f64, out: *mut f64) -> i32 {
+    guarded(|| {
+        if out.is_null() && n > 0 {
+            return -1;
+        }
+        let ha = theme::heikin_ashi(&bars_in(bars, n, off));
+        if n > 0 {
+            write_bars(&ha, off, unsafe { std::slice::from_raw_parts_mut(out, n * 6) });
+        }
+        1
+    })
+}
+
+/// BarCleaner.clean.
+#[no_mangle]
+pub extern "C" fn cz_clean(bars: *const f64, n: usize, off: f64, despike: i32, snapshots: i32, out: *mut CzF64s) -> i32 {
+    guarded(|| bars_out(&bars::clean(&bars_in(bars, n, off), despike != 0, snapshots != 0), off, out))
+}
+
+/// resample(bars, to: interval, timeZone: tz): -1 for an unknown interval or zone.
+#[no_mangle]
+pub extern "C" fn cz_resample(bars: *const f64, n: usize, off: f64, iv: *const c_char, tz: *const c_char, out: *mut CzF64s) -> i32 {
+    guarded(|| {
+        let (Ok(iv), Ok(tz)) = (interval(&json!(text(iv))), zone(&json!(text(tz)))) else { return -1 };
+        bars_out(&bars::resample(&bars_in(bars, n, off), iv, tz), off, out)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn cz_aggregate(bars: *const f64, n: usize, off: f64, size: usize, out: *mut CzF64s) -> i32 {
+    guarded(|| bars_out(&bars::aggregate(&bars_in(bars, n, off), size), off, out))
+}
+
+/// candlesFromSamples: `t` (seconds since 1970) and `v`, `n` each.
+#[no_mangle]
+pub extern "C" fn cz_from_samples(t: *const f64, v: *const f64, n: usize, off: f64, out: *mut CzF64s) -> i32 {
+    guarded(|| {
+        let pts: Vec<(f64, f64)> = slice(t, n).iter().copied().zip(slice(v, n).iter().copied()).collect();
+        bars_out(&bars::candles_from_samples(&pts), off, out)
+    })
+}
+
+/// A moving average (MovingAverage.Kind's name) of `x` (`n` values) into `out` (`n` values).
+#[no_mangle]
+pub extern "C" fn cz_ma(kind: *const c_char, x: *const f64, n: usize, len: usize, volume: *const f64, nvol: usize, out: *mut f64) -> i32 {
+    guarded(|| {
+        let Some(k) = MaKind::from_name(text(kind)) else { return -1 };
+        let r = k.compute(slice(x, n), len, slice(volume, nvol));
+        if r.len() != n || (out.is_null() && n > 0) {
+            return -1;
+        }
+        if n > 0 {
+            unsafe { std::slice::from_raw_parts_mut(out, n) }.copy_from_slice(&r);
+        }
+        1
+    })
+}
+
+// MARK: - Studies
+
+/// A chart's studies computed on one bar set (`cz_studies`).
+pub struct CzStudies {
+    meta: CString,
+    outs: Vec<StudyOutput>,
+    /// Per study, per line: the index of each bar's color in the line's palette (lines with per-bar colors only).
+    colors: Vec<Vec<Vec<u8>>>,
+}
+
+/// Every study in `specs` (a JSON array of `{"kind","params","color","source"?,"maType"?,"vw"?}`, swift_call.rs
+/// `study_from`) on the same `n` bars. NULL when a spec can't be read. The values stay in the handle:
+/// `cz_studies_meta` describes the lines, `cz_studies_values` / `cz_studies_colors` give their data.
+#[no_mangle]
+pub extern "C" fn cz_studies(specs: *const c_char, bars: *const f64, n: usize, off: f64, intraday: i32, utc: i32) -> *mut CzStudies {
+    catch_unwind(AssertUnwindSafe(|| {
+        let v: Value = serde_json::from_str(text(specs)).ok()?;
+        let studies = v.as_array()?.iter().map(study_from).collect::<Result<Vec<_>, _>>().ok()?;
+        let b = bars_in(bars, n, off);
+        let outs: Vec<StudyOutput> = studies.iter().map(|s| s.compute_sessions(&b, intraday != 0, utc != 0)).collect();
+        let mut colors = Vec::with_capacity(outs.len());
+        let mut too_many = false;
+        let meta: Vec<Value> = outs
+            .iter()
+            .map(|o| {
+                let mut cs = Vec::with_capacity(o.lines.len());
+                let lines: Vec<Value> = o
+                    .lines
+                    .iter()
+                    .map(|l| {
+                        let mut m = json!({"name": l.name, "color": l.color, "style": l.style.name(), "width": swift_call::hex(l.width),
+                                           "hidden": l.hidden});
+                        let mut idx = Vec::new();
+                        if let Some(c) = &l.colors {
+                            let mut palette: Vec<&str> = Vec::new();
+                            idx.reserve(c.len());
+                            for s in c {
+                                let i = palette.iter().position(|p| p == s).unwrap_or_else(|| {
+                                    palette.push(s);
+                                    palette.len() - 1
+                                });
+                                idx.push(i as u8);
+                            }
+                            too_many |= palette.len() > 256;
+                            m["palette"] = json!(palette);
+                        }
+                        cs.push(idx);
+                        m
+                    })
+                    .collect();
+                colors.push(cs);
+                json!({
+                    "lines": lines,
+                    "levels": o.levels.iter().map(|x| swift_call::hex(*x)).collect::<Vec<_>>(),
+                    "range": o.range.map(|r| json!([swift_call::hex(r.0), swift_call::hex(r.1)])).unwrap_or(Value::Null),
+                    "fills": o.fills.iter().map(|f| json!([f.0, f.1, f.2])).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        // More than 256 colors on one line can't be indexed by a byte: let Swift compute it.
+        if too_many {
+            return None;
+        }
+        let meta = CString::new(Value::Array(meta).to_string()).ok()?;
+        Some(Box::into_raw(Box::new(CzStudies { meta, outs, colors })))
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// `[{"lines":[{"name","color","style","width"(hex),"hidden","palette"?}],"levels":[hex],"range":[hex,hex]|null,
+/// "fills":[[i,j,color]]}, …]`, one per study; owned by the handle.
+#[no_mangle]
+pub extern "C" fn cz_studies_meta(h: *const CzStudies) -> *const c_char {
+    if h.is_null() { std::ptr::null() } else { unsafe { &*h }.meta.as_ptr() }
+}
+
+/// A line's values (`*len` of them), owned by the handle.
+#[no_mangle]
+pub extern "C" fn cz_studies_values(h: *const CzStudies, study: usize, line: usize, len: *mut usize) -> *const f64 {
+    let Some(l) = (unsafe { h.as_ref() }).and_then(|h| h.outs.get(study)).and_then(|o| o.lines.get(line)) else { return std::ptr::null() };
+    if !len.is_null() {
+        unsafe { *len = l.values.len() };
+    }
+    l.values.as_ptr()
+}
+
+/// A line's per-bar colors as indices into its palette (`*len` of them; NULL when it has none), owned by the handle.
+#[no_mangle]
+pub extern "C" fn cz_studies_colors(h: *const CzStudies, study: usize, line: usize, len: *mut usize) -> *const u8 {
+    let Some(c) = (unsafe { h.as_ref() }).and_then(|h| h.colors.get(study)).and_then(|s| s.get(line)) else { return std::ptr::null() };
+    if !len.is_null() {
+        unsafe { *len = c.len() };
+    }
+    if c.is_empty() { std::ptr::null() } else { c.as_ptr() }
+}
+
+#[no_mangle]
+pub extern "C" fn cz_studies_free(h: *mut CzStudies) {
+    if !h.is_null() {
+        drop(unsafe { Box::from_raw(h) });
+    }
+}
+
+// MARK: - Symbols
+
+/// SymbolMap's translations. `op`: 0 yahoo, 1 display, 2 fred, 3 cnbc, 4 dvol, 5 cryptoProduct, 6 isPerp, 7 unsupported,
+/// 8 hasFinancials, 9 hasExtended, 10 multiplier, 11 cap, 12 yahooContract. `now` (seconds since 1970) and `tz` (an IANA
+/// zone) are read by 0, 8, 9, 10 and 12. Returns 0 none, 1 a string in `*str` (free with cz_free), 2 a flag in `*num`
+/// (0 / 1), 3 a number in `*num`, -1 failed.
+#[no_mangle]
+pub extern "C" fn cz_symbol(op: i32, raw: *const c_char, now: f64, tz: *const c_char, str: *mut *mut c_char, num: *mut f64) -> i32 {
+    guarded(|| {
+        if str.is_null() || num.is_null() {
+            return -1;
+        }
+        let raw = text(raw);
+        let t = || zone(&json!(text(tz))).ok().map(|z| Now::new(now, z));
+        let s = |x: String| {
+            unsafe { *str = string_out(&x) };
+            1
+        };
+        let o = |x: Option<String>| x.map(s).unwrap_or(0);
+        let f = |x: bool| {
+            unsafe { *num = if x { 1.0 } else { 0.0 } };
+            2
+        };
+        match op {
+            0 => t().map(|n| s(sm::yahoo(raw, n))).unwrap_or(-1),
+            1 => s(sm::display(raw)),
+            2 => o(sm::fred_series(raw)),
+            3 => o(sm::cnbc_symbol(raw)),
+            4 => o(sm::dvol_currency(raw).map(String::from)),
+            5 => o(sm::crypto_product(raw)),
+            6 => f(sm::is_perp(raw)),
+            7 => f(sm::unsupported(raw)),
+            8 => t().map(|n| f(sm::has_financials(raw, n))).unwrap_or(-1),
+            9 => t().map(|n| f(sm::has_extended_session(raw, n))).unwrap_or(-1),
+            10 => t()
+                .map(|n| {
+                    unsafe { *num = futures::multiplier(raw, n) };
+                    3
+                })
+                .unwrap_or(-1),
+            11 => o(sm::cap_series(raw).map(String::from)),
+            12 => t().map(|n| o(futures::yahoo_contract(raw, n))).unwrap_or(-1),
+            _ => -1,
+        }
+    })
+}
+
+// MARK: - Data
+
+/// A Yahoo v8 chart response as it came (`body`, `len` bytes). 1: its bars in `*out` and the currency (or NULL) in
+/// `*msg`; 0: Yahoo's error (or "Unexpected response", "No data for SYMBOL") in `*msg`; -1 failed. Free `*msg` with cz_free.
+/// `fx_fix`: daily FX bars, which carry the open as their close.
+#[no_mangle]
+pub extern "C" fn cz_yahoo_bars(body: *const u8, len: usize, symbol: *const c_char, fx_fix: i32, off: f64, out: *mut CzF64s, msg: *mut *mut c_char) -> i32 {
+    guarded(|| {
+        if out.is_null() || msg.is_null() {
+            return -1;
+        }
+        unsafe { *msg = std::ptr::null_mut() };
+        let fail = |m: String| {
+            unsafe { *msg = string_out(&m) };
+            0
+        };
+        let Ok(body) = serde_json::from_slice::<Value>(slice(body, len)) else { return fail("Unexpected response".into()) };
+        if !body.is_object() {
+            return fail("Unexpected response".into());
+        }
+        let result = &body["chart"]["result"][0];
+        if !result.is_object() {
+            let m = body["chart"]["error"]["description"].as_str().map(String::from);
+            return fail(m.unwrap_or_else(|| format!("No data for {}", text(symbol))));
+        }
+        let mut b = chartizer_data::parse_yahoo_bars(result);
+        if fx_fix != 0 {
+            b = chartizer_data::fix_fx_daily_closes(&b, data_num(&result["meta"]["regularMarketPrice"]));
+        }
+        if let Some(c) = result["meta"]["currency"].as_str() {
+            unsafe { *msg = string_out(c) };
+        }
+        bars_out(&b, off, out)
+    })
+}
+
+/// The Swift bridge's JSON functions (`{"fn":"swift.<name>", …}`, swift_call.rs) on their own, so the apps don't link
+/// the rest of `cz_call` (charts, data feeds, AI control) and the linker can leave it out.
+#[no_mangle]
+pub extern "C" fn cz_swift_call(json: *const c_char) -> *mut c_char {
+    let v = serde_json::from_str::<Value>(text(json)).unwrap_or_default();
+    string_out(&swift_call::call(&v).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bars_round_trip_with_the_offset() {
+        let raw = [100.0, 1.0, 2.0, 0.5, 1.5, 10.0, 200.0, 1.5, 3.0, 1.0, 2.5, 20.0];
+        let b = bars_in(raw.as_ptr(), 2, 978307200.0);
+        assert_eq!(b[1].time, 200.0 + 978307200.0);
+        let mut out = CzF64s { ptr: std::ptr::null_mut(), len: 0, cap: 0 };
+        assert_eq!(bars_out(&b, 978307200.0, &mut out), 1);
+        assert_eq!(unsafe { std::slice::from_raw_parts(out.ptr, out.len) }, &raw);
+        cz_f64s_free(out);
+        let mut ha = [0.0; 12];
+        assert_eq!(cz_heikin_ashi(raw.as_ptr(), 2, 0.0, ha.as_mut_ptr()), 1);
+        assert_eq!(ha[4], (1.0 + 2.0 + 0.5 + 1.5) / 4.0);
+        assert_eq!(cz_heikin_ashi(std::ptr::null(), 0, 0.0, std::ptr::null_mut()), 1);
+    }
+
+    #[test]
+    fn studies_and_symbols() {
+        let raw: Vec<f64> = (0..300).flat_map(|i| {
+            let c = 100.0 + (i as f64 * 0.3).sin() * 5.0;
+            [i as f64 * 86400.0, c - 0.5, c + 1.0, c - 1.0, c, 1000.0]
+        }).collect();
+        let specs = CString::new(r##"[{"kind":"RSI","params":"","color":"#7E57C2"},{"kind":"MACD","params":"","color":"#2962FF"}]"##).unwrap();
+        let h = cz_studies(specs.as_ptr(), raw.as_ptr(), 300, 0.0, 0, 0);
+        assert!(!h.is_null());
+        let meta: Value = serde_json::from_str(unsafe { CStr::from_ptr(cz_studies_meta(h)) }.to_str().unwrap()).unwrap();
+        assert_eq!(meta.as_array().unwrap().len(), 2);
+        let mut len = 0;
+        assert!(!cz_studies_values(h, 0, 0, &mut len).is_null());
+        assert_eq!(len, 300);
+        assert!(cz_studies_values(h, 5, 0, &mut len).is_null());
+        cz_studies_free(h);
+        let bad = CString::new(r#"[{"kind":"nope"}]"#).unwrap();
+        assert!(cz_studies(bad.as_ptr(), raw.as_ptr(), 300, 0.0, 0, 0).is_null());
+
+        let (mut s, mut n) = (std::ptr::null_mut(), 0.0);
+        let sym = CString::new("NASDAQ:AAPL").unwrap();
+        assert_eq!(cz_symbol(1, sym.as_ptr(), 0.0, std::ptr::null(), &mut s, &mut n), 1);
+        assert_eq!(unsafe { CStr::from_ptr(s) }.to_str().unwrap(), "AAPL");
+        crate::cz_free(s);
+        assert_eq!(cz_symbol(0, sym.as_ptr(), 0.0, std::ptr::null(), &mut s, &mut n), -1); // no zone
+        assert_eq!(cz_symbol(99, sym.as_ptr(), 0.0, std::ptr::null(), &mut s, &mut n), -1);
+    }
+}

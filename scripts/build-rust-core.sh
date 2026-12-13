@@ -1,54 +1,110 @@
 #!/bin/bash
-# Builds the Rust core's C ABI (core/chartizer-ffi) as a static library for the Mac and iOS apps and packages it as
-# build/rust/ChartizerFFI.xcframework (gitignored), with the hand-written header in core/chartizer-ffi/include.
-# build.sh / build-ios.sh run it when CHARTIZER_RUST_CORE=1 (off by default: the apps then don't link it at all).
-#   scripts/build-rust-core.sh          every slice: macOS (arm64 + x86_64), iOS device (arm64), simulator (arm64 + x86_64)
-#   scripts/build-rust-core.sh macos    the macOS slice only;   scripts/build-rust-core.sh ios   the two iOS slices
-# Needs rustup with the targets: rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios
-#   aarch64-apple-ios-sim x86_64-apple-ios. Cargo's output goes to core/target (or $CARGO_TARGET_DIR).
+# Builds the Rust core's C ABI (core/chartizer-ffi) as a static library for the Mac and iOS apps: one fat library per
+# platform in build/rust/lib/<macos|ios|ios-simulator>, packaged as build/rust/ChartizerFFI.xcframework (gitignored)
+# with the hand-written header in core/chartizer-ffi/include. ./build.sh, ./build-ios.sh and the Xcode project
+# (ios/project.yml) run it before they compile; a slice whose sources haven't changed isn't rebuilt.
+#   scripts/build-rust-core.sh                 every slice: macOS (arm64 + x86_64), iOS device (arm64), simulator (arm64 + x86_64)
+#   scripts/build-rust-core.sh macos           the macOS slice only
+#   scripts/build-rust-core.sh ios             the two iOS slices;   ios-device / ios-simulator   one of them
+# Needs rustup (https://rustup.rs) with the Apple targets:
+#   rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+# Cargo's output goes to core/target (or $CARGO_TARGET_DIR).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 WHAT=${1:-all}
+
+# Run in a clean environment: Xcode's build settings (SDKROOT, *_DEPLOYMENT_TARGET, …) would otherwise reach cargo and
+# break its host builds (build scripts, proc macros). rustup's usual place goes first on PATH (Xcode's PATH lacks it).
+if [ -z "${CHARTIZER_RUST_ENV:-}" ]; then
+  keep=(HOME="$HOME" PATH="$HOME/.cargo/bin:$PATH" TMPDIR="${TMPDIR:-/tmp}" CHARTIZER_RUST_ENV=1)
+  for v in USER LANG DEVELOPER_DIR CARGO_HOME RUSTUP_HOME RUSTUP_TOOLCHAIN CARGO_TARGET_DIR; do
+    [ -n "${!v:-}" ] && keep+=("$v=${!v}")
+  done
+  exec env -i "${keep[@]}" "$ROOT/scripts/build-rust-core.sh" "$@"
+fi
+
 OUT=build/rust
 INC=core/chartizer-ffi/include
 TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/core/target}
 
+case $WHAT in
+  macos) slices=(macos) ;;
+  ios) slices=(ios ios-simulator) ;;
+  ios-device) slices=(ios) ;;
+  ios-simulator) slices=(ios-simulator) ;;
+  all) slices=(macos ios ios-simulator) ;;
+  *) echo "usage: $0 [all|macos|ios|ios-device|ios-simulator]" >&2; exit 2 ;;
+esac
+targets_of() {
+  case $1 in
+    macos) echo aarch64-apple-darwin x86_64-apple-darwin ;;
+    ios) echo aarch64-apple-ios ;;
+    ios-simulator) echo aarch64-apple-ios-sim x86_64-apple-ios ;;
+  esac
+}
+
 # The header is hand-written (no cbindgen needed): every exported function must be declared in it.
 missing=0
 for f in $(grep -ho 'pub extern "C" fn [a-z_0-9]*' core/chartizer-ffi/src/*.rs | awk '{print $5}'); do
-  grep -q "[ *]$f(" "$INC/chartizer_ffi.h" || { echo "$INC/chartizer_ffi.h: $f is missing" >&2; missing=1; }
+  grep -q "[ *]$f(" "$INC/chartizer_ffi.h" || { echo "error: $INC/chartizer_ffi.h: $f is missing" >&2; missing=1; }
 done
 [ $missing = 0 ] || exit 1
 
+# Only the slices whose sources changed since they were built.
+inputs=(core/Cargo.toml core/Cargo.lock core/chartizer-core core/chartizer-data core/chartizer-ffi scripts/build-rust-core.sh)
+stale=()
+for name in "${slices[@]}"; do
+  lib=$OUT/lib/$name/libchartizer_ffi.a
+  if [ ! -f "$lib" ] || [ -n "$(find "${inputs[@]}" -newer "$lib" -type f \( -name '*.rs' -o -name '*.toml' -o -name '*.lock' -o -name '*.h' -o -name '*.sh' \) -print -quit)" ]; then
+    stale+=("$name")
+  fi
+done
+if [ ${#stale[@]} = 0 ] && [ -f "$OUT/ChartizerFFI.xcframework/Info.plist" ]; then
+  exit 0
+fi
+
+if [ ${#stale[@]} -gt 0 ]; then
+  need=()
+  for name in "${stale[@]}"; do need+=($(targets_of "$name")); done
+  if ! command -v cargo >/dev/null 2>&1 || ! command -v rustup >/dev/null 2>&1; then
+    echo "error: the Rust core needs rustup (https://rustup.rs), then: rustup target add ${need[*]}" >&2
+    echo "error: or build the Swift-only app: CHARTIZER_RUST_CORE=0 ./build.sh (./build-ios.sh)" >&2
+    exit 1
+  fi
+  installed=$(rustup target list --installed 2>/dev/null || true)
+  absent=()
+  for t in "${need[@]}"; do grep -qx "$t" <<<"$installed" || absent+=("$t"); done
+  if [ ${#absent[@]} -gt 0 ]; then
+    echo "error: the Rust core needs these targets: rustup target add ${absent[*]}" >&2
+    echo "error: or build the Swift-only app: CHARTIZER_RUST_CORE=0 ./build.sh (./build-ios.sh)" >&2
+    exit 1
+  fi
+fi
+
 build() {   # target → its static library's path
   local t=$1
+  # The apps' deployment targets, for the C and assembly parts of dependencies (cc) as well as rustc. Not
+  # MACOSX_DEPLOYMENT_TARGET: cargo would apply it to the host's proc macros too, which dyld then refuses to load.
   case $t in
-    *-apple-darwin) export MACOSX_DEPLOYMENT_TARGET=14.0 ;;
     *-apple-ios*) export IPHONEOS_DEPLOYMENT_TARGET=17.0 ;;
+    *-apple-darwin) export "CFLAGS_${t//-/_}=-mmacosx-version-min=14.0" ;;
   esac
   (cd core && cargo rustc -q -p chartizer-ffi --lib --release --target "$t" --crate-type staticlib) >&2
   echo "$TARGET_DIR/$t/release/libchartizer_ffi.a"
 }
 
-slice() {   # name, targets… → $OUT/lib/<name>/libchartizer_ffi.a (one fat library per platform)
-  local name=$1; shift
-  local libs=()
-  for t in "$@"; do libs+=("$(build "$t")"); done
+for name in "${stale[@]}"; do
+  libs=()
+  for t in $(targets_of "$name"); do libs+=("$(build "$t")"); done
   mkdir -p "$OUT/lib/$name"
-  lipo -create "${libs[@]}" -output "$OUT/lib/$name/libchartizer_ffi.a"
-  strip -S -x "$OUT/lib/$name/libchartizer_ffi.a" 2>/dev/null || true
-}
+  lipo -create "${libs[@]}" -output "$OUT/lib/$name/libchartizer_ffi.a.tmp"
+  strip -S -x "$OUT/lib/$name/libchartizer_ffi.a.tmp" 2>/dev/null || true
+  mv "$OUT/lib/$name/libchartizer_ffi.a.tmp" "$OUT/lib/$name/libchartizer_ffi.a"
+done
 
-case $WHAT in
-  macos) slice macos aarch64-apple-darwin x86_64-apple-darwin ;;
-  ios) slice ios aarch64-apple-ios; slice ios-simulator aarch64-apple-ios-sim x86_64-apple-ios ;;
-  all) slice macos aarch64-apple-darwin x86_64-apple-darwin
-       slice ios aarch64-apple-ios; slice ios-simulator aarch64-apple-ios-sim x86_64-apple-ios ;;
-  *) echo "usage: $0 [all|macos|ios]" >&2; exit 2 ;;
-esac
-
-# The xcframework holds every slice built so far (SwiftPM reads its macOS slice, Xcode the iOS ones).
+# The xcframework holds every slice built so far (SwiftPM reads its macOS slice; the Xcode project links the iOS
+# slices from build/rust/lib directly).
 args=()
 for name in macos ios ios-simulator; do
   if [ -f "$OUT/lib/$name/libchartizer_ffi.a" ]; then args+=(-library "$OUT/lib/$name/libchartizer_ffi.a" -headers "$INC"); fi

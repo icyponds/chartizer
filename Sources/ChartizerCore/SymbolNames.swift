@@ -149,7 +149,7 @@ extension SymbolMap {
     /// Contract multiplier of a future (dollars per point of its quoted price); 1 when unknown.
     static func futuresMultiplier(_ s: String) -> Double {
         #if RUST_CORE
-        if RustCore.enabled, let r = RustCore.num(RustCore.symbol("multiplier", s)) { return r }
+        if RustCore.enabled, let r = RustCore.number("multiplier", s) { return r }
         #endif
         let m: [String: Double] = [
             "ES": 50, "MES": 5, "NQ": 20, "MNQ": 2, "YM": 5, "MYM": 0.5, "RTY": 50, "M2K": 5, "EMD": 100, "NKD": 5,

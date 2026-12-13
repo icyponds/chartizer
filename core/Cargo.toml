@@ -6,5 +6,11 @@ resolver = "2"
 edition = "2021"
 license = "MIT"
 
+# Small and fast on every platform: one optimized unit across the crates (LTO), unwinding kept because the C ABI
+# catches panics (catch_unwind) and answers an error instead of aborting the app. The Apple static library is
+# stripped of local symbols by scripts/build-rust-core.sh, the apps' binaries by build.sh / Xcode.
 [profile.release]
 opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "unwind"

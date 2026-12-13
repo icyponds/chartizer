@@ -17,6 +17,7 @@ pub mod control;
 mod crypto_call;
 mod grid_call;
 mod swift_call;
+mod swift_fast;
 mod sync_call;
 
 fn s(p: *const c_char) -> String {
@@ -428,7 +429,7 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
             let syms: Vec<String> = v["symbols"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
             chartizer_core::names::names_json(&syms, v["futuresNames"].as_bool().unwrap_or(true), chartizer_core::names::now())
         }
-        // The Mac and iOS apps built with CHARTIZER_RUST_CORE=1 (swift_call.rs).
+        // The Mac and iOS apps (swift_call.rs; they call it through cz_swift_call).
         f if f.starts_with("swift.") => swift_call::call(v),
         other => json!({"error": format!("unknown fn {other}")}),
     };
@@ -615,7 +616,7 @@ fn options_view_call(v: &serde_json::Value) -> serde_json::Value {
     })
 }
 
-/// OptionMath for the Swift apps (built with CHARTIZER_RUST_CORE=1), without text in between: `op` 0 price, 1 greeks
+/// OptionMath for the Swift apps (RustCore.swift), without text in between: `op` 0 price, 1 greeks
 /// (delta, gamma, theta, vega, rho into `out[0..5]`), 2 implied volatility (`x` the price; returns 0 when there is none),
 /// 3 ncdf(`s`), 4 npdf(`s`), 5 years(expiry `s`, from `k`). `x` is the volatility for 0 and 1. Returns 1, or -1 for an
 /// unknown op.
