@@ -93,6 +93,12 @@ public sealed partial class MainWindow : Window
         SyncStudiesMenu();
         TypeBox.SelectedIndex = 1;
 
+        // A narrower watchlist in small windows, so the chart's controls fit beside the caption buttons.
+        Root.SizeChanged += (_, e) =>
+        {
+            var w = new GridLength(e.NewSize.Width < 1150 ? 230 : 280);
+            SideColumn.Width = TitleSideColumn.Width = w;
+        };
         BuildDrawTools();
         BuildCompare();
         Watchlist.ItemsSource = rows;

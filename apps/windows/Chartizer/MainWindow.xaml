@@ -21,7 +21,7 @@
         <!-- Title bar: app name over the watchlist, the chart's controls over the chart. -->
         <Grid x:Name="TitleBar" Grid.ColumnSpan="2" Background="Transparent">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="280" />
+                <ColumnDefinition x:Name="TitleSideColumn" Width="280" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" Spacing="10" Margin="16,0,0,0" VerticalAlignment="Center">
@@ -29,9 +29,9 @@
                 <TextBlock Text="Chartizer" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
             </StackPanel>
             <StackPanel x:Name="Controls" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="8,0,0,0">
-                <AutoSuggestBox x:Name="SymbolBox" PlaceholderText="Symbol" Width="180" QueryIcon="Find" QuerySubmitted="SymbolBox_QuerySubmitted" />
+                <AutoSuggestBox x:Name="SymbolBox" PlaceholderText="Symbol" Width="150" QueryIcon="Find" QuerySubmitted="SymbolBox_QuerySubmitted" />
                 <ComboBox x:Name="IntervalBox" Width="86" SelectionChanged="IntervalBox_SelectionChanged" ToolTipService.ToolTip="Timeframe" />
-                <ComboBox x:Name="TypeBox" Width="170" SelectionChanged="TypeBox_SelectionChanged" ToolTipService.ToolTip="Chart type" />
+                <ComboBox x:Name="TypeBox" Width="140" SelectionChanged="TypeBox_SelectionChanged" ToolTipService.ToolTip="Chart type" />
                 <DropDownButton x:Name="StudiesButton" Content="Indicators">
                     <DropDownButton.Flyout>
                         <MenuFlyout x:Name="StudiesMenu" Placement="Bottom" />
@@ -41,8 +41,6 @@
                 <Button Click="ChartSettings_Click" ToolTipService.ToolTip="Indicator and moving average settings">
                     <FontIcon Glyph="&#xE713;" FontSize="14" />
                 </Button>
-                <ToggleButton x:Name="LogButton" Content="log" Click="Scale_Click" ToolTipService.ToolTip="Log scale" />
-                <ToggleButton x:Name="PercentButton" Content="%" Click="Scale_Click" ToolTipService.ToolTip="Percent scale" />
             </StackPanel>
         </Grid>
 
@@ -104,6 +102,11 @@
                 <StackPanel Margin="12,8,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Spacing="2">
                     <TextBlock x:Name="Legend" FontFamily="Segoe UI Variable Text" FontSize="13" IsHitTestVisible="False" />
                     <StackPanel x:Name="CompareChips" Orientation="Horizontal" Spacing="12" />
+                </StackPanel>
+                <!-- Scale toggles in the chart's corner, under the price axis (as on the Mac). -->
+                <StackPanel Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,6,4">
+                    <ToggleButton x:Name="LogButton" Content="log" Click="Scale_Click" ToolTipService.ToolTip="Log scale" Padding="6,1" MinHeight="0" FontSize="12" />
+                    <ToggleButton x:Name="PercentButton" Content="%" Click="Scale_Click" ToolTipService.ToolTip="Percent scale" Padding="6,1" MinHeight="0" FontSize="12" />
                 </StackPanel>
                 <InfoBar x:Name="Error" Severity="Warning" IsOpen="False" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,40" />
             </Grid>
