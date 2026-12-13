@@ -270,7 +270,7 @@ fn build(app: &adw::Application) {
     header.pack_start(&iv_drop);
     header.pack_start(&type_drop);
     header.pack_start(&ind_btn);
-    let settings_btn = gtk::Button::builder().icon_name("document-properties-symbolic").tooltip_text("Indicator and moving average settings").build();
+    let settings_btn = gtk::Button::builder().icon_name("emblem-system-symbolic").tooltip_text("Indicator and moving average settings").build();
     header.pack_start(&settings_btn);
     header.pack_end(&pct_btn);
     header.pack_end(&log_btn);

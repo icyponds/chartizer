@@ -44,8 +44,8 @@ fn color_button(hex_value: &str, changed: impl Fn(String) + 'static) -> gtk::Col
 /// The dialog, opened on `page` ("studies" or "averages").
 pub fn open(state: &Shared, ui: &Rc<Ui>, page: &str) {
     let dialog = adw::PreferencesDialog::builder().title("Chart settings").search_enabled(false).build();
-    let studies = adw::PreferencesPage::builder().title("Indicators").icon_name("utilities-system-monitor-symbolic").name("studies").build();
-    let averages = adw::PreferencesPage::builder().title("Moving averages").icon_name("format-justify-fill-symbolic").name("averages").build();
+    let studies = adw::PreferencesPage::builder().title("Indicators").icon_name("emblem-system-symbolic").name("studies").build();
+    let averages = adw::PreferencesPage::builder().title("Moving averages").icon_name("view-list-symbolic").name("averages").build();
     dialog.add(&studies);
     dialog.add(&averages);
     fill_studies(state, ui, &studies);
