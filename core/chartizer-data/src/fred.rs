@@ -1,5 +1,14 @@
 //! FRED (St. Louis Fed) economic series (FREDProvider in DataProvider.swift): the free CSV download, no key, daily at
 //! best. One fetch per series every 15 minutes.
+//!
+//! FRED sits behind Akamai's bot manager, which drops (HTTP/2 stream reset, or no answer on HTTP/1.1) requests whose
+//! client fingerprint doesn't match the User-Agent: an honest app User-Agent ("Chartizer personal charting app") is
+//! answered for Apple's URLSession and browsers, but not for ureq / rustls, curl or Python's urllib (checked
+//! 2026-12-13: only a few command-line tool User-Agents get through from those, and passing as one would be getting
+//! around the bot check, which the apps don't do). So on the Mac and iOS the request goes through URLSession (the
+//! transport in net.rs); on Linux, Windows and Android a FRED series fails with the network error, and the bond yields
+//! that have FRED as a fallback keep CNBC and Yahoo. FRED's official API (api.stlouisfed.org) would work everywhere
+//! but needs each user's own free API key: a setting the apps don't have yet.
 
 use crate::{net, DataError, Quote};
 use chartizer_core::bars::resample;

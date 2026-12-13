@@ -30,11 +30,15 @@ fn swift_doubles() {
     assert_eq!(d("."), None);
 }
 
-/// Live: `cargo test -p chartizer-data --test fred -- --ignored` (FRED answers only some TLS stacks: on the Mac and
-/// iOS the request goes through URLSession).
+/// Live: `cargo test -p chartizer-data --test fred -- --ignored`. Without the Apple transport (URLSession) FRED's bot
+/// manager drops the request (see fred.rs): this checks that it still does, so the doc stays true, and that the error
+/// is a network error rather than a bad parse. On the Mac and iOS RustDataTests.testLiveFRED loads it.
 #[test]
 #[ignore]
-fn live() {
-    let b = chartizer_data::fred::bars("FRED:DGS10", chartizer_core::Interval::D1).unwrap();
-    assert!(b.len() > 1000);
+fn live_without_apple_transport_is_dropped() {
+    match chartizer_data::fred::bars("FRED:DGS10", chartizer_core::Interval::D1) {
+        Err(chartizer_data::DataError::Network(_)) => {}
+        Ok(b) => panic!("FRED answered ureq ({} bars): update fred.rs and the routing notes", b.len()),
+        Err(e) => panic!("unexpected: {e}"),
+    }
 }
