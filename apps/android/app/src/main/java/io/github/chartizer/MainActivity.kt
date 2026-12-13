@@ -181,7 +181,7 @@ fun App(model: ChartModel, extra: (String) -> String?) {
 @Composable
 fun WatchlistScreen(model: ChartModel, open: (String) -> Unit) {
     Column {
-        TopAppBar(title = { Text("Watchlist") })
+        TopAppBar(title = { Text("Watchlist") }, windowInsets = WindowInsets(0, 0, 0, 0))
         LazyColumn(Modifier.fillMaxSize()) {
             items(model.rows) { r ->
                 if (r.section) {
@@ -223,6 +223,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean) {
     val density = LocalDensity.current.density
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
+            windowInsets = WindowInsets(0, 0, 0, 0),
             title = {
                 OutlinedTextField(
                     value = query, onValueChange = { query = it }, singleLine = true,
@@ -252,7 +253,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean) {
             FilterChip(selected = log, onClick = { log = !log; model.edit { Core.lib.cz_chart_set_scale(it, log, pct) } }, label = { Text("log") })
             FilterChip(selected = pct, onClick = { pct = !pct; model.edit { Core.lib.cz_chart_set_scale(it, log, pct) } }, label = { Text("%") })
         }
-        Text(model.legend, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, maxLines = 1,
+        Text(model.legend, style = MaterialTheme.typography.bodySmall, maxLines = 1,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
         Box(Modifier.fillMaxSize().padding(horizontal = 8.dp).padding(bottom = 8.dp)) {
             Surface(shape = MaterialTheme.shapes.large, tonalElevation = 1.dp, modifier = Modifier.fillMaxSize()) {

@@ -302,9 +302,11 @@ public sealed partial class MainWindow : Window
             }
             await target.SaveAsync(Path.ChangeExtension(path, ".chart.png"));
         }
-        // The whole window.
+        // The whole window. Mica isn't part of a XAML capture, so the capture gets the solid color Mica falls back to.
         try
         {
+            Root.Background = (Brush)Application.Current.Resources["SolidBackgroundFillColorBaseBrush"];
+            await Task.Delay(300);
             var rtb = new RenderTargetBitmap();
             await rtb.RenderAsync(Root);
             var pixels = await rtb.GetPixelsAsync();
