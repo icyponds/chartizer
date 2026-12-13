@@ -138,6 +138,7 @@ jobs:
           ls -la shots
           test -s shots/demo-offline.png
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: linux-screenshots
           path: apps/linux/shots/
