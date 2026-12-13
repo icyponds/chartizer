@@ -43,6 +43,28 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
         "splits" => Ok(json!({ "splits": chartizer_data::splits(st(&v["symbol"])).iter().map(|s| json!([hex(s.date), hex(s.factor), s.ratio])).collect::<Vec<_>>() })),
         "yahooQuotes" => Ok(yahoo_quotes(&symbols(v))),
         "cnbcQuotes" => Ok(batch(chartizer_data::cnbc::quotes(&symbols(v)))),
+        // A company's financials: Yahoo (crumb session), SEC filings and Nasdaq forecasts fetched and merged.
+        "finLoad" => Ok(match chartizer_data::financials(st(&v["symbol"]), st(&v["contact"])) {
+            Ok(f) => json!({ "r": crate::swift_fin::fin_json(&f) }),
+            Err(e) => json!({ "failed": e.to_string() }),
+        }),
+        // A Yahoo API answer through the crumb session (the options chain's v7 call), as the bytes fetched.
+        "yahooCrumbData" => Ok(match chartizer_data::yahoo_crumb_bytes(st(&v["url"])) {
+            Ok(b) => json!({ "body": B64.encode(b) }),
+            Err(e) => json!({ "failed": e.to_string() }),
+        }),
+        // One futures contract's daily closes for the curve: `{"c": {last, closes: [[t, close]]} | null}`.
+        "curveContract" => {
+            let (sym, month) = (st(&v["symbol"]), crate::swift_call::num(&v["month"]).ok()?);
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+            Ok(json!({ "c": chartizer_data::curve_contract(sym, month, now).map(|c| json!({
+                "last": hex(c.last), "closes": c.closes.iter().map(|(t, x)| json!([hex(*t), hex(*x)])).collect::<Vec<_>>() })) }))
+        }
+        // Deribit's option book summary for a currency (`{"result": rows}`, kept 30 seconds).
+        "deribitBook" => Ok(match chartizer_data::deribit_rows(st(&v["cur"])) {
+            Ok(rows) => json!({ "body": B64.encode(json!({ "result": rows }).to_string()) }),
+            Err(e) => json!({ "failed": e.to_string() }),
+        }),
         _ => return crate::swift_crypto::dispatch(f, v),
     })
 }

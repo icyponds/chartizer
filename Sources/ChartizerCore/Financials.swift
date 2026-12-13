@@ -77,6 +77,12 @@ actor FinancialsProvider {
 
     /// `yahooJSON`'s answer as the bytes fetched (a JSON object, else it's asked again with a new crumb).
     func yahooData(_ comps: URLComponents) async throws -> Data {
+        // chartizer-data's crumb session (yahoo_crumb_bytes) when the data feeds run on the core.
+        if RustCore.enabled, RustCore.dataFeeds, let url = comps.url {
+            let r = try await RustData.call("yahooCrumbData", ["url": url.absoluteString])
+            guard let b = (r["body"] as? String).flatMap({ Data(base64Encoded: $0) }) else { throw DataError.badResponse("Unexpected response") }
+            return b
+        }
         var lastError: Error?
         for attempt in 0..<2 {
             do {
@@ -129,6 +135,15 @@ actor FinancialsProvider {
     func load(_ raw: String) async throws -> Financials {
         let sym = SymbolMap.yahoo(raw)
         if let (t, f) = cache[sym], Date().timeIntervalSince(t) < 30 * 60 { return f }
+        // Fetched and merged by chartizer-data (financials(): Yahoo in its crumb session, SEC filings kept a day on
+        // disk, Nasdaq); the Swift fetches below are the CHARTIZER_RUST_DATA=0 / RUST_CORE_OFF path.
+        if RustCore.enabled, RustCore.dataFeeds {
+            let r = try await RustData.call("finLoad", ["symbol": raw, "contact": LocalPrefs.shared.string("secContact")])
+            guard let o = r["r"] as? [String: Any] else { throw DataError.badResponse("No financial data for \(SymbolMap.display(raw))") }
+            let f = RustFinancials.financials(o)
+            cache[sym] = (Date(), f)
+            return f
+        }
         async let series = timeseries(sym)
         async let summary = quoteSummary(sym)
         async let filings = SECFacts.shared.series(raw)

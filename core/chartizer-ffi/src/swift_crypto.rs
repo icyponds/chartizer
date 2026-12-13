@@ -1,7 +1,8 @@
 //! The Mac and iOS apps' crypto exchanges on chartizer-data (step 5): the market lists (downloaded a day at a time,
 //! cached in Platform.cacheDir), routing a symbol to an exchange, the Feed menu's markets, search hits, bars (with
 //! the older history stitched in front and where it came from), quotes and perpetual stats. Swift keeps the feed
-//! choices (prefs.json) and hands Rust the market a symbol is set to; CryptoVenues.swift wraps these calls.
+//! choices (prefs.json) and hands Rust the market a symbol is set to; CryptoVenues.swift wraps these calls. The
+//! websockets stay URLSession's (CryptoStream.swift); their subscribe messages and trades are the core's (stream.rs).
 
 use crate::swift_call::{enc_bars, hex, interval, st, R};
 use chartizer_core::crypto::{Directory, Pair, Venue};
@@ -60,6 +61,27 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
             }
             None => json!({}),
         }),
+        "tickGuard" => {
+            let num = |x: &Value| crate::swift_call::num(x).ok();
+            let mut held: Vec<f64> = v["held"].as_array().into_iter().flatten().filter_map(num).collect();
+            let p = num(&v["p"]).unwrap_or(f64::NAN);
+            let (ok, out) = chartizer_data::stream::tick_guard(p, num(&v["ref"]), v["crypto"].as_bool().unwrap_or(false), &mut held);
+            Ok(json!({ "ok": ok, "out": out, "held": held.iter().map(|x| hex(*x)).collect::<Vec<_>>() }))
+        }
+        // The websockets stay URLSession's; their messages are built and read here.
+        "streamSubscribe" => {
+            let venue = Venue::from_code(st(&v["venue"]))?;
+            let ids: Vec<String> = v["ids"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect();
+            let mut next = v["nextID"].as_u64().unwrap_or(1);
+            let msgs = chartizer_data::stream::subscribe_messages(venue, &ids, v["on"].as_bool().unwrap_or(true), &mut next);
+            Ok(json!({ "messages": msgs, "nextID": next }))
+        }
+        // `{"trades": [[market id, price, size, time | null]]}` (numbers as bit patterns).
+        "streamTrades" => {
+            let venue = Venue::from_code(st(&v["venue"]))?;
+            let t = chartizer_data::stream::parse_trades(venue, st(&v["text"]));
+            Ok(json!({ "trades": t.iter().map(|t| json!([t.id, hex(t.price), hex(t.size), t.time.map(hex)])).collect::<Vec<_>>() }))
+        }
         _ => return None,
     })
 }

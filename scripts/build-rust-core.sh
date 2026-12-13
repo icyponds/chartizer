@@ -90,7 +90,8 @@ build() {   # target → its static library's path
     *-apple-ios*) export IPHONEOS_DEPLOYMENT_TARGET=17.0 ;;
     *-apple-darwin) export "CFLAGS_${t//-/_}=-mmacosx-version-min=14.0" ;;
   esac
-  (cd core && cargo rustc -q -p chartizer-ffi --lib --release --target "$t" --crate-type staticlib) >&2
+  # No ureq: URLSession sends every request (cz_set_http, cz_broker_set_http).
+  (cd core && cargo rustc -q -p chartizer-ffi --lib --release --no-default-features --target "$t" --crate-type staticlib) >&2
   echo "$TARGET_DIR/$t/release/libchartizer_ffi.a"
 }
 

@@ -91,7 +91,7 @@ fn period_json(p: &FinPeriod) -> Value {
     })
 }
 
-fn fin_json(f: &Financials) -> Value {
+pub(crate) fn fin_json(f: &Financials) -> Value {
     json!({
         "name": f.name, "currency": f.currency, "marketCap": opt(f.market_cap), "trailingPE": opt(f.trailing_pe),
         "forwardPE": opt(f.forward_pe), "trailingEPS": opt(f.trailing_eps), "forwardEPS": opt(f.forward_eps),

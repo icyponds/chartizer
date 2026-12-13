@@ -7,6 +7,7 @@ use crate::DataError;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
+#[cfg(feature = "native-http")]
 use std::time::Duration;
 
 /// One HTTP request, as the transport sees it.
@@ -39,6 +40,7 @@ fn host(url: &str) -> &str {
     url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or("")
 }
 
+#[cfg(feature = "native-http")]
 fn ureq_send(r: &Request) -> Result<(u16, Vec<u8>), String> {
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(r.timeout)).build();
     let mut req = agent.request(r.method, r.url);
@@ -57,6 +59,73 @@ fn ureq_send(r: &Request) -> Result<(u16, Vec<u8>), String> {
     let code = resp.status();
     let mut out = Vec::new();
     std::io::Read::read_to_end(&mut resp.into_reader(), &mut out).map_err(|e| e.to_string())?;
+    Ok((code, out))
+}
+
+#[cfg(not(feature = "native-http"))]
+fn ureq_send(_: &Request) -> Result<(u16, Vec<u8>), String> {
+    Err("no HTTP transport set".into())
+}
+
+/// Cookie-keeping agents per named session (the ureq path; the shells keep their own, see `send_in`).
+#[cfg(feature = "native-http")]
+fn session_agents() -> &'static std::sync::Mutex<std::collections::HashMap<String, ureq::Agent>> {
+    static A: OnceLock<std::sync::Mutex<std::collections::HashMap<String, ureq::Agent>>> = OnceLock::new();
+    A.get_or_init(Default::default)
+}
+
+/// The header that names a request's session for the shell's transport, and the one that asks for a fresh session
+/// first. URLSession keeps each named session's cookies in its own in-memory jar; the shell removes these headers.
+pub const SESSION_HEADER: &str = "X-Chartizer-Session";
+pub const SESSION_RESET_HEADER: &str = "X-Chartizer-Session-Reset";
+
+/// A request in a named session that keeps its cookies (Yahoo's anonymous crumb session): `reset` starts a new one
+/// (fresh cookies) first. Through the shell's transport the session travels as `SESSION_HEADER`; on the ureq path
+/// each session is an agent with its own cookie store.
+pub fn send_in(session: &str, reset: bool, r: &Request) -> Result<(u16, Vec<u8>), DataError> {
+    let has_transport = transport().read().map(|g| g.is_some()).unwrap_or(false);
+    if has_transport {
+        let mut headers: Vec<(&str, &str)> = r.headers.to_vec();
+        headers.push((SESSION_HEADER, session));
+        if reset {
+            headers.push((SESSION_RESET_HEADER, "1"));
+        }
+        return send(&Request { method: r.method, url: r.url, headers: &headers, body: r.body.clone(), timeout: r.timeout });
+    }
+    #[cfg(not(feature = "native-http"))]
+    {
+        let _ = reset;
+        Err(DataError::Network("no HTTP transport set".into()))
+    }
+    #[cfg(feature = "native-http")]
+    send_in_ureq(session, reset, r)
+}
+
+#[cfg(feature = "native-http")]
+fn send_in_ureq(session: &str, reset: bool, r: &Request) -> Result<(u16, Vec<u8>), DataError> {
+    let agent = {
+        let mut g = session_agents().lock().unwrap_or_else(|e| e.into_inner());
+        if reset {
+            g.remove(session);
+        }
+        g.entry(session.to_string()).or_insert_with(|| ureq::AgentBuilder::new().build()).clone()
+    };
+    let mut req = agent.request(r.method, r.url).timeout(Duration::from_secs(r.timeout));
+    for (k, v) in r.headers {
+        req = req.set(k, v);
+    }
+    let resp = match &r.body {
+        Some(b) => req.send_bytes(b),
+        None => req.call(),
+    };
+    let resp = match resp {
+        Ok(x) => x,
+        Err(ureq::Error::Status(_, x)) => x,
+        Err(e) => return Err(DataError::Network(e.to_string())),
+    };
+    let code = resp.status();
+    let mut out = Vec::new();
+    std::io::Read::read_to_end(&mut resp.into_reader(), &mut out).map_err(|e| DataError::Network(e.to_string()))?;
     Ok((code, out))
 }
 

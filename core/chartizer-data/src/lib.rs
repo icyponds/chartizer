@@ -766,67 +766,69 @@ fn sec_earnings(symbol: &str, contact: &str) -> Vec<chartizer_core::events::Char
 
 const SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
 
-/// The anonymous Yahoo session: an agent keeping the fc.yahoo.com cookie in memory, and the crumb that goes with it.
-struct YahooSession {
-    agent: ureq::Agent,
-    crumb: Option<String>,
+/// The anonymous Yahoo session's crumb (its cookies live in the "yahoo" session: `net::send_in`).
+fn yahoo_crumb_state() -> &'static std::sync::Mutex<Option<String>> {
+    static S: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    &S
 }
 
-fn yahoo_session() -> &'static std::sync::Mutex<YahooSession> {
-    use std::sync::{Mutex, OnceLock};
-    static S: OnceLock<Mutex<YahooSession>> = OnceLock::new();
-    S.get_or_init(|| {
-        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent(SAFARI_UA).build();
-        Mutex::new(YahooSession { agent, crumb: None })
-    })
+/// A GET in the Yahoo session with Safari's User-Agent (FinancialsProvider.get): status and body.
+fn yahoo_session_get(url: &str, reset: bool, accept_json: bool) -> Result<(u16, Vec<u8>), DataError> {
+    let mut headers = vec![("User-Agent", SAFARI_UA)];
+    if accept_json {
+        headers.push(("Accept", "application/json"));
+    }
+    net::send_in("yahoo", reset, &net::Request { method: "GET", url, headers: &headers, body: None, timeout: 15 })
 }
 
-fn session_agent() -> ureq::Agent {
-    yahoo_session().lock().map(|s| s.agent.clone()).unwrap_or_else(|e| e.into_inner().agent.clone())
-}
-
-fn agent_json(a: &ureq::Agent, url: &str) -> Result<Value, DataError> {
-    let r = a.get(url).call().map_err(|e| match e {
-        ureq::Error::Status(code, _) => DataError::BadResponse(format!("HTTP {code} from {}", host(url))),
-        e => DataError::Network(e.to_string()),
-    })?;
-    r.into_json::<Value>().map_err(|e| DataError::BadResponse(e.to_string()))
+/// A GET in the Yahoo session read as a JSON object (else "HTTP <code> from <host>").
+fn session_json(url: &str) -> Result<Value, DataError> {
+    let (code, body) = yahoo_session_get(url, false, false)?;
+    match net::json(&body) {
+        Some(v) if code == 200 && v.is_object() => Ok(v),
+        _ => Err(DataError::BadResponse(format!("HTTP {code} from {}", host(url)))),
+    }
 }
 
 fn host(url: &str) -> &str {
     url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or("Yahoo")
 }
 
-/// The session crumb, fetched anonymously (fc.yahoo.com sets the cookie, getcrumb returns the crumb for it).
+/// The session crumb, fetched anonymously (fc.yahoo.com sets the cookie, getcrumb returns the crumb for it); `force`
+/// starts a new session (fresh cookies).
 fn yahoo_crumb(force: bool) -> Result<String, DataError> {
-    let mut s = yahoo_session().lock().map_err(|_| DataError::BadResponse("Yahoo session unavailable".into()))?;
-    if let (Some(c), false) = (&s.crumb, force) {
+    let mut s = yahoo_crumb_state().lock().map_err(|_| DataError::BadResponse("Yahoo session unavailable".into()))?;
+    if let (Some(c), false) = (&*s, force) {
         return Ok(c.clone());
     }
-    if force {
-        // A new session: fresh cookies.
-        s.agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent(SAFARI_UA).build();
-    }
-    let _ = s.agent.get("https://fc.yahoo.com").call(); // answers 404, but sets the session cookie
-    let (code, body) = match s.agent.get("https://query1.finance.yahoo.com/v1/test/getcrumb").call() {
-        Ok(r) => (r.status(), r.into_string().unwrap_or_default()),
-        Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
-        Err(e) => return Err(DataError::Network(e.to_string())),
-    };
-    let c = body.trim().to_string();
+    let _ = yahoo_session_get("https://fc.yahoo.com", force, false); // answers 404, but sets the session cookie
+    let (code, body) = yahoo_session_get("https://query1.finance.yahoo.com/v1/test/getcrumb", false, false)?;
+    let c = String::from_utf8_lossy(&body).trim().to_string();
     if code != 200 || c.is_empty() || c.contains('<') {
         return Err(DataError::BadResponse(format!("Yahoo refused the session (HTTP {code})")));
     }
-    s.crumb = Some(c.clone());
+    *s = Some(c.clone());
     Ok(c)
 }
 
-/// A Yahoo API call with the session crumb appended to `url` (which already has a query), retried once with a new
+/// A Yahoo API call with the session crumb added to `url`'s query, retried once with a new
 /// session.
 pub fn yahoo_crumb_json(url: &str) -> Result<Value, DataError> {
+    yahoo_crumb_bytes(url).and_then(|b| net::json(&b).ok_or_else(|| DataError::BadResponse("Unexpected response".into())))
+}
+
+/// `yahoo_crumb_json`'s answer as the bytes fetched (a JSON object, else it's asked again with a new crumb).
+pub fn yahoo_crumb_bytes(url: &str) -> Result<Vec<u8>, DataError> {
     let mut last = DataError::BadResponse("Yahoo request failed".into());
     for attempt in 0..2 {
-        let r = yahoo_crumb(attempt > 0).and_then(|c| agent_json(&session_agent(), &format!("{url}&crumb={}", encode(&c))));
+        let r = yahoo_crumb(attempt > 0).and_then(|c| {
+            let u = format!("{url}{}crumb={}", if url.contains('?') { "&" } else { "?" }, encode(&c));
+            let (code, body) = yahoo_session_get(&u, false, false)?;
+            match net::json(&body) {
+                Some(v) if code == 200 && v.is_object() => Ok(body),
+                _ => Err(DataError::BadResponse(format!("HTTP {code} from {}", host(&u)))),
+            }
+        });
         match r {
             Ok(v) => return Ok(v),
             Err(e) => last = e,
@@ -843,9 +845,8 @@ fn fin_timeseries(sym: &str) -> Result<chartizer_core::financials::Series, DataE
         now().t as i64,
         s = encode(sym)
     );
-    // No session needed; its own agent so it doesn't wait for the crumb.
-    let a = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent(SAFARI_UA).build();
-    Ok(parse_timeseries(&agent_json(&a, &url)?))
+    // In the session (as the Mac did), but without waiting for the crumb.
+    Ok(parse_timeseries(&session_json(&url)?))
 }
 
 fn fin_summary(sym: &str) -> Result<chartizer_core::financials::Financials, DataError> {
@@ -853,12 +854,17 @@ fn fin_summary(sym: &str) -> Result<chartizer_core::financials::Financials, Data
         "https://query2.finance.yahoo.com/v10/finance/quoteSummary/{}?modules=price,summaryDetail,defaultKeyStatistics,earningsTrend,earningsHistory,calendarEvents,earnings",
         encode(sym)
     );
-    let v = yahoo_crumb_json(&url)?;
-    let r = &v["quoteSummary"]["result"][0];
-    if !r.is_object() {
-        return Err(DataError::BadResponse(format!("No summary for {sym}")));
+    // An answer without a result is asked again with a new session (FinancialsProvider.quoteSummary).
+    for attempt in 0..2 {
+        let v = yahoo_crumb(attempt > 0).and_then(|c| session_json(&format!("{url}&crumb={}", encode(&c))));
+        if let Ok(v) = v {
+            let r = &v["quoteSummary"]["result"][0];
+            if r.is_object() {
+                return Ok(chartizer_core::financials::parse_summary(r));
+            }
+        }
     }
-    Ok(chartizer_core::financials::parse_summary(r))
+    Err(DataError::BadResponse(format!("No summary for {sym}")))
 }
 
 fn nasdaq_forecasts(sym: &str) -> Vec<chartizer_core::financials::Forecast> {
@@ -867,9 +873,8 @@ fn nasdaq_forecasts(sym: &str) -> Vec<chartizer_core::financials::Forecast> {
         return vec![];
     }
     let url = format!("https://api.nasdaq.com/api/analyst/{}/earnings-forecast", encode(sym));
-    let a = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent(SAFARI_UA).build();
-    match a.get(&url).set("Accept", "application/json").call() {
-        Ok(r) => r.into_json::<Value>().map(|v| parse_nasdaq(&v)).unwrap_or_default(),
+    match yahoo_session_get(&url, false, true) {
+        Ok((_, body)) => net::json(&body).filter(Value::is_object).map(|v| parse_nasdaq(&v)).unwrap_or_default(),
         Err(_) => vec![],
     }
 }
@@ -889,7 +894,26 @@ fn sec_series(symbol: &str, contact: &str) -> chartizer_core::financials::Series
     if let Some(m) = mem.lock().ok().and_then(|g| g.get(&cik).cloned()) {
         return m;
     }
-    let Some(v) = sec_get(&format!("https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010}.json"), contact) else { return Default::default() };
+    // The raw answer is kept on disk for a day (net::cache_dir()/sec, as the Mac kept it); a stale copy beats nothing.
+    let file = net::cache_dir().map(|d| d.join("sec").join(format!("CIK{cik:010}.json")));
+    let fresh = file.as_ref().and_then(|f| std::fs::metadata(f).ok()?.modified().ok()?.elapsed().ok()).map(|a| a.as_secs() < 86_400).unwrap_or(false);
+    let disk = || file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| net::json(&b));
+    let v = if fresh { disk() } else { None };
+    let v = v.or_else(|| {
+        let url = format!("https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010}.json");
+        let ua = if contact.trim().is_empty() { "Chartizer personal charting app".to_string() } else { format!("Chartizer {}", contact.trim()) };
+        match net::get(&url, &[("User-Agent", &ua), ("Accept", "application/json")], 30) {
+            Ok(b) => {
+                if let Some(f) = &file {
+                    let _ = std::fs::create_dir_all(f.parent().unwrap());
+                    let _ = std::fs::write(f, &b);
+                }
+                net::json(&b)
+            }
+            Err(_) => disk(),
+        }
+    });
+    let Some(v) = v else { return Default::default() };
     let out = chartizer_core::financials::parse_sec_facts(&v, now().t);
     if let Ok(mut g) = mem.lock() {
         g.insert(cik, out.clone());
@@ -960,7 +984,7 @@ fn yahoo_options(symbol: &str, ticker: &str, expiry: Option<f64>, rate: f64) -> 
     parse_yahoo(&v, symbol, rate, now().t).map_err(DataError::BadResponse)
 }
 
-fn deribit_rows(cur: &str) -> Result<Vec<Value>, DataError> {
+pub fn deribit_rows(cur: &str) -> Result<Vec<Value>, DataError> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     static MEM: OnceLock<Mutex<HashMap<String, (f64, Vec<Value>)>>> = OnceLock::new();
@@ -1039,21 +1063,37 @@ pub fn options(symbol: &str, expiry: Option<f64>) -> Result<chartizer_core::opti
 // MARK: - Futures curves
 
 /// One contract's year of daily closes, or None when Yahoo has nothing recent for it (expired or not yet listed).
-fn curve_contract(symbol: &str, month: f64, now: f64) -> Option<chartizer_core::curve_view::CurveContract> {
-    let v = get_json(&format!("https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=1y&interval=1d")).ok()?;
-    let res = &v["chart"]["result"][0];
-    let ts = res["timestamp"].as_array()?;
-    let cl = res["indicators"]["quote"][0]["close"].as_array().cloned().unwrap_or_default();
-    let closes: Vec<(f64, f64)> = ts.iter().zip(cl.iter()).filter_map(|(t, c)| Some((t.as_f64()?, c.as_f64()?))).collect();
+/// One futures contract's year of daily closes (CurveProvider.fetch): a Yahoo chart answer read as the Mac read it
+/// (times that aren't numbers dropped before pairing with the closes, a `meta` object required). None for an expired
+/// contract (nothing in the last 10 days) or no price.
+pub fn parse_curve_contract(v: &Value, symbol: &str, month: f64, now: f64) -> Option<chartizer_core::curve_view::CurveContract> {
+    let res = net::objects(&v["chart"]["result"])?.into_iter().next()?;
+    let meta = res.get("meta")?.as_object()?;
+    // `as? NSNumber`: numbers and booleans.
+    let n = |x: &Value| match x {
+        Value::Number(n) => n.as_f64(),
+        Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+        _ => None,
+    };
+    let ts: Vec<f64> = res.get("timestamp").and_then(Value::as_array).map(|a| a.iter().filter_map(n).collect()).unwrap_or_default();
+    let quote = res.get("indicators").and_then(|i| net::objects(&i["quote"])).and_then(|q| q.into_iter().next().cloned());
+    let cl: Vec<Value> = quote.as_ref().and_then(|q| q.get("close")).and_then(Value::as_array).cloned().unwrap_or_default();
+    let closes: Vec<(f64, f64)> = ts.iter().enumerate().filter(|(i, _)| *i < cl.len()).filter_map(|(i, t)| Some((*t, n(&cl[i])?))).collect();
     // The daily bar's close (settlement), not regularMarketPrice, which for thin back months can be a stale print.
-    let last = closes.last().map(|c| c.1).or_else(|| num(&res["meta"]["regularMarketPrice"]))?;
+    let last = closes.last().map(|c| c.1).or_else(|| meta.get("regularMarketPrice").and_then(n))?;
     if !last.is_finite() || closes.last().is_some_and(|(t, _)| now - t > 10.0 * 86_400.0) {
         return None;
     }
     Some(chartizer_core::curve_view::CurveContract { symbol: symbol.into(), month, last, closes })
 }
 
-/// The listed contracts of a curve with their prices, front month first (6 requests at a time, cached 5 minutes).
+/// `parse_curve_contract` on the contract's Yahoo chart (a year of daily bars).
+pub fn curve_contract(symbol: &str, month: f64, now: f64) -> Option<chartizer_core::curve_view::CurveContract> {
+    let url = format!("https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=1y&interval=1d");
+    let v = net::json(&net::get(&url, &[("User-Agent", "Mozilla/5.0 (Macintosh)")], 15).ok()?)?;
+    parse_curve_contract(&v, symbol, month, now)
+}
+
 pub fn curve(spec: &chartizer_core::futures::CurveSpec) -> Vec<chartizer_core::curve_view::CurveContract> {
     use chartizer_core::curve_view::CurveContract;
     type Cache = Mutex<HashMap<&'static str, (std::time::Instant, Vec<CurveContract>)>>;
