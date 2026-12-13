@@ -28,3 +28,4 @@ shot compare-dialog --es compare "$(q 'QQQ,AAPL/MSFT')" --es popup compare
 shot search-toyota --es search toyota
 shot grid-2x2 --es grid 2x2 --es interval D
 shot grid-sheet --es popup grid
+shot layouts-menu --es popup layouts

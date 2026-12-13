@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -292,6 +293,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     var pct by remember { mutableStateOf(false) }
     var compareDialog by remember { mutableStateOf(popup == "compare") }
     var layoutMenu by remember { mutableStateOf(popup == "layouts") }
+    var moreMenu by remember { mutableStateOf(false) }
     var gridSheet by remember { mutableStateOf(popup == "grid") }
     val accent = MaterialTheme.colorScheme.primary
     LaunchedEffect(model.compares) { pct = model.compares.optBoolean("percent", pct) }
@@ -318,16 +320,20 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                         }
                     }
                 }
-                Box {
-                    IconButton(onClick = { layoutMenu = true }) { Icon(Icons.Filled.Dashboard, "Layouts") }
-                    LayoutMenu(model, demo, layoutMenu) { layoutMenu = false }
-                }
-                IconButton(onClick = { gridSheet = true }) { Icon(Icons.Filled.GridView, "Charts") }
-                IconButton(onClick = { compareDialog = true }) { Icon(Icons.Filled.CompareArrows, "Compare") }
                 IconButton(onClick = { studySheet = true }) { Icon(Icons.Filled.Functions, "Indicators") }
-                IconButton(onClick = { settingsPage = 1 }) { Icon(Icons.Filled.Tune, "Moving averages and indicator settings") }
                 IconToggleButton(checked = drawing, onCheckedChange = { drawing = it; if (!it) { model.cmd("setTool", "tool" to null); model.afterSettingsChange() } }) {
                     Icon(Icons.Filled.Draw, "Drawing tools")
+                }
+                // The rest in the overflow menu, so the search field keeps its room on a phone.
+                Box {
+                    IconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                    DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                        DropdownMenuItem(text = { Text("Compare…") }, leadingIcon = { Icon(Icons.Filled.CompareArrows, null) }, onClick = { moreMenu = false; compareDialog = true })
+                        DropdownMenuItem(text = { Text("Charts…") }, leadingIcon = { Icon(Icons.Filled.GridView, null) }, onClick = { moreMenu = false; gridSheet = true })
+                        DropdownMenuItem(text = { Text("Layouts") }, leadingIcon = { Icon(Icons.Filled.Dashboard, null) }, onClick = { moreMenu = false; layoutMenu = true })
+                        DropdownMenuItem(text = { Text("Indicator and average settings") }, leadingIcon = { Icon(Icons.Filled.Tune, null) }, onClick = { moreMenu = false; settingsPage = 1 })
+                    }
+                    LayoutMenu(model, demo, layoutMenu) { layoutMenu = false }
                 }
             },
         )
