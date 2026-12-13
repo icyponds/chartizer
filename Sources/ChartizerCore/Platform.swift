@@ -47,6 +47,19 @@ extension Image {
 }
 
 enum Platform {
+    /// The app's cache folder (…/Caches/Chartizer). Test copies get their own: CHARTIZER_CACHE_DIR, or a folder in the
+    /// temporary directory for hidden copies (CHARTIZER_HIDDEN=1), so they never write into the installed app's cache.
+    static let cacheDir: URL = {
+        let env = ProcessInfo.processInfo.environment
+        if let d = env["CHARTIZER_CACHE_DIR"], !d.isEmpty { return URL(fileURLWithPath: d, isDirectory: true) }
+        if env["CHARTIZER_HIDDEN"] == "1" {
+            let id: String = Bundle.main.bundleIdentifier ?? "test"
+            return FileManager.default.temporaryDirectory.appendingPathComponent("chartizer-cache-" + id, isDirectory: true)
+        }
+        let caches: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        return caches.appendingPathComponent("Chartizer", isDirectory: true)
+    }()
+
     #if os(macOS)
     static let isMac = true
     #else

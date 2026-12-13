@@ -760,7 +760,7 @@ actor WTIRoll {
 
     private func contract2() async -> [String: Double] {
         if let c2, Date().timeIntervalSince(fetched) < 86400 { return c2 }
-        let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Chartizer/eia-rclc2.json")
+        let cache = Platform.cacheDir.appendingPathComponent("eia-rclc2.json")
         if c2 == nil, let d = try? Data(contentsOf: cache), let m = try? JSONDecoder().decode([String: Double].self, from: d) {
             c2 = m
             if let a = try? FileManager.default.attributesOfItem(atPath: cache.path)[.modificationDate] as? Date { fetched = a }

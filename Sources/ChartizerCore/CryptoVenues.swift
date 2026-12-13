@@ -41,8 +41,7 @@ final class CryptoDirectory: @unchecked Sendable {
     private var refreshTask: Task<Void, Never>?
 
     private var cacheURL: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Chartizer/crypto-markets.json")
+        Platform.cacheDir.appendingPathComponent("crypto-markets.json")
     }
 
     private init() {

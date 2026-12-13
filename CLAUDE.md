@@ -30,6 +30,8 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
   AppleInterfaceThemeChangedNotification to apply a change). Test in a copy of the app with a different bundle id so the real settings aren't touched.
 - Linked against the macOS 26+ SDK (build.sh records it with vtool), a copy launched in the background (`open -g`)
   opens no window until it gets a reopen event: `osascript -e 'tell application id "<bundle id>" to reopen'`.
+- Test copies keep their caches apart: with `CHARTIZER_HIDDEN=1` (or `CHARTIZER_CACHE_DIR=<dir>`) `Platform.cacheDir`
+  is a folder of their own, never the installed app's `~/Library/Caches/Chartizer`.
 - Test copies never show on the owner's screen: launch them with `open -n -g -j --env CHARTIZER_HIDDEN=1 …`. That
   debug hook gives the copy no Dock icon, never activates it, and keeps its windows below the desktop picture with
   mouse events ignored; `screencapture -l <window id>` and the MCP `screenshot` still capture them.

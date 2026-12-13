@@ -122,7 +122,7 @@ extension Expr {
 actor LogoStore {
     static let shared = LogoStore()
     private let dir: URL = {
-        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Chartizer/logos", isDirectory: true)
+        let d = Platform.cacheDir.appendingPathComponent("logos", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }()

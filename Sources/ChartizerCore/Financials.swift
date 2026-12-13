@@ -343,8 +343,7 @@ struct EventDetailView: View {
 actor SECFacts {
     static let shared = SECFacts()
     private var mem: [Int: [String: [(Date, Double)]]] = [:]
-    private let dir: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Chartizer/sec", isDirectory: true)
+    private let dir: URL = Platform.cacheDir.appendingPathComponent("sec", isDirectory: true)
 
     func series(_ symbol: String) async -> [String: [(Date, Double)]] {
         guard SymbolMap.hasFinancials(symbol), let cik = await SECEarnings.shared.cikNumber(symbol) else { return [:] }

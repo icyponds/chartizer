@@ -36,7 +36,7 @@ actor CryptoCapProvider {
     struct G: Codable { var t: Double; var total: Double; var btcD: Double; var ethD: Double }
     struct P: Codable { var t: Double; var v: Double }
 
-    private let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Chartizer/cryptocap")
+    private let dir = Platform.cacheDir.appendingPathComponent("cryptocap")
     private var mem: [String: (Date, Data)] = [:]
     private var inflight: [String: Task<Data, Error>] = [:]
 
