@@ -126,7 +126,7 @@ public sealed partial class MainWindow
                 var info = new List<string> { (string?)h["display"] ?? "" };
                 if ((string?)h["shown"] is { Length: > 0 } cur) info.Add(cur);
                 if ((double?)h["weightNow"] is double wn) info.Add($"now {wn:0.0}%");
-                if ((double?)h["pnl"] is double pnl) info.Add($"P&L {pnl:+0.0;-0.0}%");
+                if ((double?)h["pnl"] is double pnl) info.Add($"P&L {pnl:+#,0.00;-#,0.00}");
                 var desc = new TextBlock { Text = string.Join("  ·  ", info), Foreground = Secondary, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
                 var rm = new Button { Content = new FontIcon { Glyph = "", FontSize = 12 } };
                 ToolTipService.SetToolTip(rm, "Remove this holding");

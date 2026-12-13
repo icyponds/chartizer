@@ -112,7 +112,7 @@ fun PortfoliosSheet(model: ChartModel, onChart: (String) -> Unit, onDismiss: () 
                 }
                 val info = listOfNotNull(h.optString("shown").takeIf { it.isNotEmpty() && it != "null" },
                     if (h.has("weightNow") && !h.isNull("weightNow")) "now %.1f%%".format(h.getDouble("weightNow")) else null,
-                    if (h.has("pnl") && !h.isNull("pnl")) "P&L %+.1f%%".format(h.getDouble("pnl")) else null)
+                    if (h.has("pnl") && !h.isNull("pnl")) "P&L %+,.2f".format(h.getDouble("pnl")) else null)
                 if (info.isNotEmpty()) Text(info.joinToString("  ·  "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text(v.optString("weightSummary"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -263,7 +263,7 @@ fn editor(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, body: &gtk::Box, v:
             subtitle.push(format!("now {n:.1}%"));
         }
         if let Some(p) = h["pnl"].as_f64() {
-            subtitle.push(format!("P&L {p:+.1}%"));
+            subtitle.push(format!("P&L {p:+.2}"));
         }
         row.set_title(&glib::markup_escape_text(&subtitle.join("  ·  ")));
         row.add_prefix(&sym);

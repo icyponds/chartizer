@@ -61,7 +61,7 @@ public sealed partial class MainWindow
         legsHead.Children.Add(clear);
         foreach (var el in new UIElement[] { legsHead, legs, payoff, daysLabel, daysSlider, ivLabel, ivSlider, stats, note }) strategyPanel.Children.Add(el);
         var emptyPanel = new TextBlock { Text = "No strategy yet. Pick one from Strategies, or click a call or put to buy it (right-click to sell).", TextWrapping = TextWrapping.Wrap, Foreground = Secondary, Margin = new Thickness(0, 24, 0, 0) };
-        var side = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, Width = 420 };
+        var side = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, Width = 340 };
 
         bool busy = false, again = false;
         async Task Refresh()
@@ -259,7 +259,7 @@ public sealed partial class MainWindow
             {
                 var cell = row[side];
                 var panel = new Grid { Padding = new Thickness(0, 3, 0, 3) };
-                for (int i = 0; i < n; i++) panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
+                for (int i = 0; i < n; i++) panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(58) });
                 if (cell != null && (bool?)cell["inStrategy"] == true) panel.Background = held;
                 else if (itm) panel.Background = tint;
                 for (int i = 0; i < n; i++)
