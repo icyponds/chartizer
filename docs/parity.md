@@ -91,7 +91,11 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 The Linux (GTK 4 / libadwaita), Windows (WinUI 3 / Mica) and Android (Compose / Material 3) apps run on the Rust core
 in `core/` (see docs/port-plan.md). `✓` done, `◐` partly, `—` not built yet. "Verified" is the date of the CI run whose
 screenshots showed it (workflows `linux.yml`, `windows.yml`, `android.yml`; artifacts `*-screenshots`). This table
-isn't part of the iOS definition-of-done check; a feature reaches parity on a platform when its cell is `✓`.
+isn't part of the iOS definition-of-done check yet; a feature reaches parity on a platform when its cell is `✓`.
+When every row is `✓`, the line below changes to `Enforce new platforms: yes` and `scripts/check-dod.sh` checks this
+table too.
+
+Enforce new platforms: no
 
 | Feature | Linux | Windows | Android | Verified | Notes |
 |---|---|---|---|---|---|

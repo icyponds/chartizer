@@ -78,3 +78,17 @@ axis stretch, payoff zoom, broker help, tick flash) on a throwaway simulator; `S
 `scripts/ios-smoke.sh` installs the iOS app on a fresh throwaway simulator, checks its first-run state
 against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each tab.
 
+
+## Multi-platform port (branch port/rust-core)
+
+- `core/`: the Rust core (Cargo workspace). `chartizer-core` is the platform-neutral logic, checked against the
+  Swift app with golden files in `core/golden` (exported by `GOLDEN_OUT=$PWD/core/golden swift test --filter Golden`;
+  exact on Apple, within 1e-9 elsewhere). `chartizer-data` the market data feeds, `chartizer-ffi` the C ABI
+  (`chartizer_ffi`, flags as ints, strings freed with `cz_free`), `chartizer-raster` a PNG painter for the draw list.
+- `apps/linux` (GTK 4 / libadwaita, Rust), `apps/windows` (WinUI 3 / Mica, C# over the C ABI), `apps/android`
+  (Compose / Material 3, Kotlin over JNA). Each paints the core's chart draw list with its own 2D API.
+- CI (`.github/workflows/{core,linux,windows,android}.yml`) builds each app, takes screenshots (debug hooks
+  `CHARTIZER_SCREENSHOT`, `CHARTIZER_DEMO`, `CHARTIZER_SYMBOL`, `CHARTIZER_INTERVAL`, `CHARTIZER_STUDIES`,
+  `CHARTIZER_HOVER`, `CHARTIZER_DARK`; Android takes them as intent extras) and uploads downloadable builds.
+- `docs/parity.md` has a Linux / Windows / Android table. check-dod enforces it once it says
+  `Enforce new platforms: yes` (set when every row is ✓); until then it checks only the Mac / iOS table.

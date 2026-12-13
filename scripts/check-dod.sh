@@ -14,6 +14,13 @@ if [ -f docs/parity.md ]; then
   # Every row has the "Verified on iOS" column (Feature | iOS | Verified on iOS | Notes).
   bad=$(echo "$ios" | grep '^| ' | awk -F'|' 'NF != 6')
   [ -n "$bad" ] && { echo "docs/parity.md rows without the Verified on iOS column:"; echo "$bad" | cut -c1-90 | sed 's/^/  /'; status=1; }
+  # The new-platform table counts too once the port reaches parity: parity.md then says "Enforce new platforms: yes"
+  # and every cell there must be ✓ (or a reasoned exception).
+  if grep -q '^Enforce new platforms: yes' docs/parity.md; then
+    port=$(sed -n '/^## New platforms/,$p' docs/parity.md | grep '^| ' | grep -v '^| Feature\|^|---')
+    open=$(echo "$port" | awk -F'|' '{ for (i = 3; i <= 5; i++) if ($i ~ /◐|—|✗/) { print $2; break } }')
+    [ -n "$open" ] && { echo "docs/parity.md: features not yet on Linux / Windows / Android:"; echo "$open" | sed 's/^ */  - /'; status=1; }
+  fi
   todo=$(echo "$ios" | grep -c '| not yet |')
   [ "$todo" -gt 0 ] && echo "docs/parity.md: $todo row(s) not yet verified in the running iOS app"
 else
