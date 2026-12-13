@@ -1,0 +1,8 @@
+//! Chartizer's core, ported from the Swift app (`Sources/ChartizerCore`). Every module is checked against golden files
+//! written by the Swift code (`core/golden`, see `Tests/ChartizerTests/GoldenExportTests.swift`): same inputs, same
+//! numbers. Order of floating-point operations follows the Swift code so results match to the last bit.
+
+pub mod model;
+pub mod ta;
+
+pub use model::Bar;
