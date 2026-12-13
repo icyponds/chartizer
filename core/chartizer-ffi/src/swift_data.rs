@@ -1,0 +1,91 @@
+//! The Mac and iOS apps' data feeds on chartizer-data (step 5 of docs/port-plan.md): the fetching, paging, caching and
+//! reading of each source run here, one `cz_swift_call` per bars / quotes request (`{"fn":"swift.<source>Bars"}` …),
+//! made off the main thread by RustData.swift. The bytes travel through the app's URLSession (`cz_set_http`): Swift
+//! is handed each request as JSON and answers with `cz_http_reply` before its callback returns.
+
+use crate::swift_call::{enc_bars, hex, interval, st, R};
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
+use chartizer_data::{net, DataError, Quote};
+use serde_json::{json, Map, Value};
+use std::ffi::{c_char, c_void, CStr, CString};
+
+pub fn dispatch(f: &str, v: &Value) -> Option<R> {
+    Some(match f {
+        "dataInit" => {
+            net::set_cache_dir(st(&v["cacheDir"]));
+            Ok(json!({}))
+        }
+        "fredBars" => bars(chartizer_data::fred::bars(st(&v["symbol"]), interval(&v["interval"]).ok()?)),
+        "fredQuotes" => Ok(quotes(v, chartizer_data::fred::quote)),
+        "dvolBars" => bars(chartizer_data::dvol::bars(st(&v["symbol"]), interval(&v["interval"]).ok()?)),
+        "dvolQuotes" => Ok(quotes(v, chartizer_data::dvol::quote)),
+        "cnbcBars" => bars(chartizer_data::cnbc::bars(st(&v["symbol"]), interval(&v["interval"]).ok()?)),
+        "cnbcQuotes" => Ok(batch(chartizer_data::cnbc::quotes(&symbols(v)))),
+        _ => return None,
+    })
+}
+
+/// `{"bars"}`, or `{"failed": message}` for the source's own error (Swift throws it as DataError.badResponse).
+pub(crate) fn bars(r: Result<Vec<chartizer_core::Bar>, DataError>) -> R {
+    Ok(match r {
+        Ok(b) => json!({ "bars": enc_bars(&b) }),
+        Err(DataError::BadResponse(m)) | Err(DataError::Network(m)) => json!({ "failed": m }),
+    })
+}
+
+pub(crate) fn symbols(v: &Value) -> Vec<String> {
+    v["symbols"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect()
+}
+
+/// `{"quotes": {symbol: [price, previous close]}}` for the symbols that have one, asked one at a time.
+pub(crate) fn quotes(v: &Value, f: impl Fn(&str) -> Option<Quote>) -> Value {
+    batch(symbols(v).into_iter().filter_map(|s| f(&s).map(|q| (s, q))).collect())
+}
+
+pub(crate) fn batch(q: std::collections::HashMap<String, Quote>) -> Value {
+    let out: Map<String, Value> = q.into_iter().map(|(s, q)| (s, json!([hex(q.price), hex(q.previous_close)]))).collect();
+    json!({ "quotes": out })
+}
+
+// MARK: - URLSession as the transport
+
+/// Swift's request handler: given a slot and the request (`{"method","url","headers":{…},"body"?: base64,"timeout"}`),
+/// it performs it and calls `cz_http_reply` with the slot before returning.
+pub type CzHttp = extern "C" fn(slot: *mut c_void, request: *const c_char);
+
+struct Slot(Option<Result<(u16, Vec<u8>), String>>);
+
+/// Sends chartizer-data's HTTP requests through the app (NULL: back to ureq).
+#[no_mangle]
+pub extern "C" fn cz_set_http(f: Option<CzHttp>) {
+    net::set_transport(f.map(|f| {
+        Box::new(move |r: &net::Request| {
+            let headers: Map<String, Value> = r.headers.iter().map(|(k, v)| (k.to_string(), Value::String(v.to_string()))).collect();
+            let mut req = json!({ "method": r.method, "url": r.url, "headers": headers, "timeout": r.timeout });
+            if let Some(b) = &r.body {
+                req["body"] = Value::String(B64.encode(b));
+            }
+            let text = CString::new(req.to_string()).map_err(|e| e.to_string())?;
+            let mut slot = Slot(None);
+            f(&mut slot as *mut Slot as *mut c_void, text.as_ptr());
+            slot.0.unwrap_or_else(|| Err("no answer".into()))
+        }) as net::Transport
+    }));
+}
+
+/// A request's answer: its status and body, or (status < 0) the error's description in `error`.
+#[no_mangle]
+pub extern "C" fn cz_http_reply(slot: *mut c_void, status: i32, body: *const u8, len: usize, error: *const c_char) {
+    if slot.is_null() {
+        return;
+    }
+    let slot = unsafe { &mut *(slot as *mut Slot) };
+    slot.0 = Some(if status < 0 {
+        let e = if error.is_null() { "network error".to_string() } else { unsafe { CStr::from_ptr(error) }.to_string_lossy().into_owned() };
+        Err(e)
+    } else {
+        let b = if body.is_null() || len == 0 { vec![] } else { unsafe { std::slice::from_raw_parts(body, len) }.to_vec() };
+        Ok((status as u16, b))
+    });
+}

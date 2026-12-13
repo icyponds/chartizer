@@ -87,6 +87,11 @@ int32_t cz_ma_values(const char *kind, const char *source, int64_t len, int64_t 
 int32_t cz_yahoo_bars(const uint8_t *body, size_t len, const char *symbol, int32_t fx_fix, double off, CzF64s *out, char **msg);
 /* cz_call's "swift.*" functions alone (the apps link only these, not the rest of cz_call). */
 char *cz_swift_call(const char *json);
+/* chartizer-data's HTTP through the app: the handler performs the request (JSON: method, url, headers, body (base64),
+   timeout) and calls cz_http_reply with the slot before it returns; status < 0 for an error (its text in error). */
+typedef void (*CzHttp)(void *slot, const char *request);
+void cz_set_http(CzHttp handler);
+void cz_http_reply(void *slot, int32_t status, const uint8_t *body, size_t len, const char *error);
 
 char *cz_search(const char *query, const char *watchlist, int32_t online);
 char *cz_catalog(void);

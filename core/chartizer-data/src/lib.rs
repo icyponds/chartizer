@@ -14,8 +14,12 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 pub mod broker;
+pub mod cnbc;
 pub mod crypto;
+pub mod dvol;
 pub mod extras;
+pub mod fred;
+pub mod net;
 pub mod portfolio;
 pub mod stream;
 pub use portfolio::set_portfolios;
@@ -189,6 +193,22 @@ fn leaf_bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar
     if symbols::crypto_product(symbol).is_some() {
         return crypto::bars(symbol, interval);
     }
+    // The free feeds the Mac app routes by symbol (RoutedProvider.source). Bond yields from CNBC, else FRED or Yahoo
+    // (^TNX) when CNBC is down; spike repair for CNBC, none for FRED's rates.
+    if symbols::cnbc_symbol(symbol).is_some() {
+        let raw = match cnbc::bars(symbol, interval) {
+            Ok(b) if !b.is_empty() => b,
+            _ if symbols::fred_series(symbol).is_some() => fred::bars(symbol, interval)?,
+            _ => return yahoo_bars(symbol, interval, extended),
+        };
+        return Ok(clean(&raw, true, false));
+    }
+    if symbols::fred_series(symbol).is_some() {
+        return Ok(clean(&fred::bars(symbol, interval)?, false, false));
+    }
+    if symbols::dvol_currency(symbol).is_some() {
+        return Ok(clean(&dvol::bars(symbol, interval)?, false, false));
+    }
     // A connected broker first (Settings > Data sources), Yahoo for the rest.
     if let Some(b) = broker::route_bars(symbol, interval) {
         return Ok(clean(&b, true, interval.is_intraday()));
@@ -221,6 +241,15 @@ fn quote_with(symbol: &str, brokers: bool) -> Result<Quote, DataError> {
     }
     if symbols::crypto_product(symbol).is_some() {
         return crypto::quote(symbol);
+    }
+    if symbols::cnbc_symbol(symbol).is_some() {
+        return cnbc::quotes(&[symbol.to_string()]).remove(symbol).ok_or_else(|| DataError::BadResponse(format!("No quote for {symbol}")));
+    }
+    if symbols::fred_series(symbol).is_some() {
+        return fred::quote(symbol).ok_or_else(|| DataError::BadResponse(format!("No quote for {symbol}")));
+    }
+    if symbols::dvol_currency(symbol).is_some() {
+        return dvol::quote(symbol).ok_or_else(|| DataError::BadResponse(format!("No quote for {symbol}")));
     }
     if brokers {
         if let Some(q) = broker::route_quotes(&[symbol.to_string()]).remove(symbol) {
