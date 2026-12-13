@@ -116,6 +116,8 @@ against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each 
   The portfolio editor's logic and the "PF:" lookups are the core's too (`PortfolioEditor` in Portfolio.swift).
   prefs.json too: the core knows every key, its type and default (prefs.rs), reads and writes the file
   (swift_prefs.rs); `LocalPrefs` keeps the dictionary and file I/O, PrefsModelTests compares with the recorded Swift reads.
-  settings.json's text and rules, the first-run report and indicator templates are in ui_state.rs (SettingsModelTests).
+  settings.json is read and written by ui_state.rs (Swift's decoder's rules; Swift builds `Store.UIState` from the
+  core's normalized text), with the first-run report and indicator templates (SettingsModelTests, SettingsReadTests).
+  The other platforms save it as chart.json in the Mac's encoding (`sync::overlay`).
 - `docs/parity.md` has a Linux / Windows / Android table. check-dod enforces it once it says
   `Enforce new platforms: yes` (set when every row is ✓); until then it checks only the Mac / iOS table.

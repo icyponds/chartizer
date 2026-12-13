@@ -531,15 +531,11 @@ pub fn local_stamp(local_dir: &Path) -> String {
         .join(";")
 }
 
-/// `new`'s keys written over the JSON object in `file`, keeping keys this app doesn't know (another device's).
+/// chart.json (the Mac's settings.json, synced under that name): `new`'s keys written over the JSON object in `file`,
+/// keeping keys this app doesn't know (another device's), with the keys the Mac needs and in the Mac's encoding
+/// (ui_state.rs `overlay_settings`).
 pub fn overlay(file: &str, new: &Value) -> String {
-    let mut m: Map<String, Value> = serde_json::from_str::<Value>(file).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
-    if let Value::Object(o) = new {
-        for (k, v) in o {
-            m.insert(k.clone(), v.clone());
-        }
-    }
-    serde_json::to_string_pretty(&Value::Object(m)).unwrap_or_default()
+    crate::ui_state::overlay_settings(file, new)
 }
 
 // MARK: - The sync switch and status (device only: `<local dir>/sync.json`, never synced)

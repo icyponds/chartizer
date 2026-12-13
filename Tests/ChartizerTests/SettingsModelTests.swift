@@ -209,3 +209,71 @@ final class IndicatorDefaultsModelTests: XCTestCase {
         XCTAssertEqual(answers.filter { rec[$0.key] != FileFixtures.fnv($0.value) }.map(\.key).sorted(), [])
     }
 }
+
+/// Reading settings.json: the core's reading (ui_state.rs `settings_load`, which the app's typed state is built from)
+/// against Foundation's `JSONDecoder` on Store.UIState itself, on valid files bent every way: keys missing, null or of
+/// another type, numbers as whole or fractional doubles, lower-case and broken UUIDs, unknown enum values and keys,
+/// trailing commas, repeated keys, numbers out of a double's range.
+@MainActor enum SettingsReadCases {
+    static func mutate(_ v: Any, _ r: inout SeededRNG, depth: Int = 0) -> Any? {
+        let swaps: [Any?] = [nil, NSNull(), "x", 6, 6.5, 6.0, true, [Any](), [String: Any](), "11111111-2222-4333-8444-55555555555a", "Candles",
+                             "EMA", "bogus", -1, 1e20, [1, 2], ["a"], ["k": 1.5]]
+        if depth > 0 && Int.random(in: 0..<4, using: &r) == 0 { return swaps.randomElement(using: &r)! }
+        if var o = v as? [String: Any], !o.isEmpty {
+            let k = o.keys.sorted().randomElement(using: &r)!
+            if let n = mutate(o[k]!, &r, depth: depth + 1) { o[k] = n } else { o[k] = nil }
+            if Int.random(in: 0..<6, using: &r) == 0 { o["unknownKey"] = 1 }
+            return o
+        }
+        if var a = v as? [Any], !a.isEmpty {
+            let i = Int.random(in: 0..<a.count, using: &r)
+            if let n = mutate(a[i], &r, depth: depth + 1) { a[i] = n } else { a.remove(at: i) }
+            return a
+        }
+        if let s = v as? String, s.count == 36, s.contains("-") { return [s.lowercased(), String(s.dropLast()), s + "0"].randomElement(using: &r)! }
+        if let n = v as? NSNumber, !(v is Bool) { return [n.doubleValue + 0.5, n.doubleValue.rounded(), 1e300, -0.0].randomElement(using: &r)! }
+        return swaps.randomElement(using: &r)!
+    }
+
+    static func texts() -> [String] {
+        var r = SeededRNG(8080)
+        var out = SettingsCases.texts + ["{\"locked\":false,\"logScale\":false,\"percentScale\":false,\"inverted\":false,\"autoScale\":true,\"compareSymbols\":[],\"drawings\":{},}",
+                                         "{\"locked\":false,\"locked\":true,\"logScale\":false,\"percentScale\":false,\"inverted\":false,\"autoScale\":true,\"compareSymbols\":[],\"drawings\":{}}",
+                                         "\u{FEFF}{\"locked\":false,\"logScale\":false,\"percentScale\":false,\"inverted\":false,\"autoScale\":true,\"compareSymbols\":[],\"drawings\":{}}",
+                                         "{\"locked\":false,\"logScale\":false,\"percentScale\":false,\"inverted\":false,\"autoScale\":true,\"compareSymbols\":[],\"drawings\":{},\"watchlistWidth\":1e-400}",
+                                         "{\"locked\":false,\"logScale\":false,\"percentScale\":false,\"inverted\":false,\"autoScale\":true,\"compareSymbols\":[],\"drawings\":{},\"zoom\":{\"a\":1e400}}"]
+        for _ in 0..<400 {
+            let u = SettingsCases.state(&r)
+            guard let t = RustCore.encoded(u), let o = try? JSONSerialization.jsonObject(with: Data(t.utf8)) else { continue }
+            var m: Any = o
+            for _ in 0..<Int.random(in: 0...3, using: &r) { m = mutate(m, &r) ?? m }
+            if let d = try? JSONSerialization.data(withJSONObject: m, options: [.fragmentsAllowed]) { out.append(String(decoding: d, as: UTF8.self)) }
+        }
+        return out
+    }
+}
+
+final class SettingsReadTests: XCTestCase {
+    @MainActor func testReadsAsSwiftsDecoder() {
+        var bad: [String] = [], read = 0
+        for t in SettingsReadCases.texts() {
+            let swift = (try? JSONDecoder().decode(Store.UIState.self, from: Data(t.utf8))).flatMap(Store.settingsText)
+            let core = Store.decodeUIState(Data(t.utf8)).flatMap(Store.settingsText)
+            if swift != nil { read += 1 }
+            if swift != core { bad.append(t) }
+        }
+        XCTAssertEqual(bad, [])
+        XCTAssertGreaterThan(read, 100, "enough files still readable after the changes")
+    }
+
+    /// The enums' raw values the core checks settings.json against are the Swift enums' cases.
+    func testEnumValues() {
+        guard let e = RustCore.call("uiEnums", [:]) else { return XCTFail("no answer") }
+        func eq(_ k: String, _ v: [String]) { XCTAssertEqual(e[k] as? [String], v, k) }
+        eq("StudyKind", StudyKind.allCases.map(\.rawValue)); eq("MovingAverage.Kind", MovingAverage.Kind.allCases.map(\.rawValue))
+        eq("PriceSource", PriceSource.allCases.map(\.rawValue)); eq("DrawingTool", DrawingTool.allCases.map(\.rawValue))
+        eq("ChartType", ChartType.allCases.map(\.rawValue)); eq("Interval", Interval.allCases.map(\.rawValue))
+        eq("ProviderKind", ProviderKind.allCases.map(\.rawValue)); eq("AppearanceMode", AppearanceMode.allCases.map(\.rawValue))
+        eq("VPStyle", VPStyle.allCases.map(\.rawValue)); eq("NetVolumeOptions.Mode", NetVolumeOptions.Mode.allCases.map(\.rawValue))
+    }
+}

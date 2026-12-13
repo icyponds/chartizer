@@ -722,7 +722,7 @@ final class Store {
 
     private func loadUIState() {
         // Missing or unreadable file: keep the defaults.
-        if let d = try? Data(contentsOf: Self.settingsURL), let u = try? JSONDecoder().decode(UIState.self, from: d) {
+        if let d = try? Data(contentsOf: Self.settingsURL), let u = Self.decodeUIState(d) {
             locked = u.locked; logScale = u.logScale; inverted = u.inverted; autoScale = u.autoScale
             drawings = u.drawings
             compareSymbols = u.compareSymbols
@@ -744,7 +744,7 @@ final class Store {
     /// settings.json without what is per device (symbol, timeframe, compares, panel width), after a sync.
     func reloadSharedUIState() {
         MagnetState.shared.reload()
-        guard let d = try? Data(contentsOf: Self.settingsURL), let u = try? JSONDecoder().decode(UIState.self, from: d) else { return }
+        guard let d = try? Data(contentsOf: Self.settingsURL), let u = Self.decodeUIState(d) else { return }
         if locked != u.locked { locked = u.locked }
         if logScale != u.logScale { logScale = u.logScale }
         if inverted != u.inverted { inverted = u.inverted }
@@ -763,6 +763,13 @@ final class Store {
         guard let w else { return nil }
         let r = RustCore.call("uiSavedWidth", ["width": w.bitPattern])
         return (r?["width"] as? NSNumber).map { Double(bitPattern: $0.uint64Value) }
+    }
+
+    /// settings.json read as before (ui_state.rs `settings_load`: Swift's decoder's rules); the typed state is built from
+    /// the core's normalized text, nil when the file can't be read.
+    nonisolated static func decodeUIState(_ d: Data) -> UIState? {
+        guard let t = RustCore.call("uiLoad", ["text": String(decoding: d, as: UTF8.self)])?["state"] as? String else { return nil }
+        return try? JSONDecoder().decode(UIState.self, from: Data(t.utf8))
     }
 
     /// settings.json's text (ui_state.rs `settings_text`: Swift's encoder, pretty printed with sorted keys).

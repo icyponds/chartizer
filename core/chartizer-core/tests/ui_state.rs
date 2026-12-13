@@ -38,3 +38,47 @@ fn first_run_report() {
     let r = u::first_run_report(&s, &lists);
     assert_eq!(r["differences"], json!(["right margin: 0", "visual order: [\"a\\'b\"]"]));
 }
+
+#[test]
+fn reads_settings_as_swifts_decoder() {
+    let base = r#"{"locked":false,"logScale":false,"percentScale":false,"inverted":false,"autoScale":true,"compareSymbols":[],"drawings":{}"#;
+    let load = |extra: &str| u::settings_load(&format!("{base}{extra}}}"));
+    assert!(load("").is_some());
+    assert!(u::settings_load(r#"{"locked":false}"#).is_none(), "a non-optional key missing");
+    assert!(load(r#","interval":"bogus""#).is_none(), "an unknown enum value");
+    assert!(load(r#","watchlistWidth":"x""#).is_none(), "an optional of the wrong type");
+    assert!(load(r#","watchlistWidth":1e-400"#).is_none(), "too small for a double");
+    assert_eq!(load(r#","watchlistWidth":null,"x":1"#).unwrap().get("watchlistWidth"), None);
+    let s = load(r#","chartStyle":{"type":"nope","thickness":0.5,"upBody":3}"#).unwrap();
+    assert_eq!(s["chartStyle"]["type"], "Candles");
+    assert_eq!(s["chartStyle"]["thickness"], 0.5);
+    assert_eq!(s["chartStyle"]["upBody"], "#FFFFFF");
+    let m = load(r##","movingAverages":[{"id":"11111111-2222-4333-8444-55555555555a","kind":"EMA","length":20.0,"colorHex":"#1"}]"##).unwrap();
+    assert_eq!(m["movingAverages"][0]["id"], "11111111-2222-4333-8444-55555555555A");
+    assert_eq!(m["movingAverages"][0]["length"], 20);
+    assert!(load(r##","movingAverages":[{"id":"x","kind":"EMA","length":20,"colorHex":"#1"}]"##).is_none());
+    assert!(load(r##","movingAverages":[{"id":"11111111-2222-4333-8444-555555555555","kind":"EMA","length":20.5,"colorHex":"#1"}]"##).is_none());
+}
+
+#[test]
+fn shells_write_a_settings_json_the_mac_reads() {
+    use chartizer_core::session::{demo_bars, Session};
+    use chartizer_core::Interval;
+    let mut s = Session::new(false);
+    s.interval = Interval::D1;
+    s.set_bars(demo_bars(300, 1, Interval::D1));
+    s.command(&json!({"cmd": "addStudy", "kind": "RSI"}));
+    s.command(&json!({"cmd": "addStudy", "kind": "VWAP"}));
+    s.add_compare("QQQ");
+    let text = chartizer_core::sync::overlay("", &s.settings_json());
+    let state = u::settings_load(&text).expect("the Mac can read what the shells save");
+    assert_eq!(state["studies"].as_array().unwrap().len(), 2);
+    assert_eq!(state["compareSymbols"], json!(["QQQ"]));
+    // Written as the Mac writes it: what the Mac reads back and saves gives the same bytes (but for the shells' own keys).
+    let mut mac = state.clone();
+    mac["magnet"] = serde_json::from_str::<serde_json::Value>(&text).unwrap()["magnet"].clone();
+    assert_eq!(u::settings_text(&mac), text);
+    // Another device's keys survive.
+    let again = chartizer_core::sync::overlay(&text.replace("\"locked\" : false", "\"locked\" : true"), &s.settings_json());
+    assert_eq!(u::settings_load(&again).unwrap()["locked"], true);
+}

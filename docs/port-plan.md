@@ -178,15 +178,16 @@ hash order, a different order each launch. The other platforms now write the Mac
   core's `resolved` map. PrefsModelTests checks the answers on ~1,600 files against the recorded Swift ones
   (fixtures/file-models/prefs.json) and every former Defaults.swift value. Other platforms' `Prefs::merge_into` now
   writes the Mac's bytes too.
-- [ ] Store UIState (settings.json) onto session settings; DateField; FirstRun. Done so far (ui_state.rs, swift_prefs.rs,
-  SettingsModelTests against the recorded Swift answers in fixtures/file-models/settings.json and indicator-defaults.json):
-  settings.json's text, the averages' de-duplication, the themes an older file gives (the old theme's family is still
-  looked up in Swift, custom themes included), the saved price scale and watchlist width, the first-run report
-  (Store.firstRunReport; ChartStyle's shipped defaults are `prefs::shipped()["chartStyle"]`), and IndicatorDefaults'
-  templates. Left: reading settings.json in the core (Swift's `JSONDecoder` still decodes the typed mirror, which
-  needs the Codable Study / Drawing / MovingAverage / ChartStyle rules in the core) and session.rs writing the Mac's
-  settings.json on the other platforms. DateField stays native: its parsing and formatting follow the device's locale
-  (DateFormatter styles), like the Locale currency names.
+- [x] Store UIState (settings.json) onto session settings; DateField; FirstRun (ui_state.rs, swift_prefs.rs): settings.json
+  is read as Swift's `JSONDecoder` read Store.UIState (the synthesized decoders' rules for Study, Drawing,
+  MovingAverage and their options, ChartStyle's lenient decoder, UUIDs in any case, `JSONDecoder`'s number rules) and
+  Swift builds its typed state from the core's normalized text; the file's text, the averages' de-duplication, the
+  themes an older file gives (the old theme's family is looked up in Swift, custom themes included), the saved price
+  scale and watchlist width, the first-run report (ChartStyle's shipped defaults are `prefs::shipped()["chartStyle"]`)
+  and IndicatorDefaults' templates are the core's. SettingsModelTests checks them against the recorded Swift answers
+  (fixtures/file-models/settings.json, indicator-defaults.json) and the reading against `JSONDecoder` itself on ~400
+  bent files. Linux, Windows and Android save chart.json (synced as settings.json) in the Mac's encoding with the keys
+  the Mac needs (`sync::overlay`); their own extra key (`magnet`) is kept beside them. DateField stays native (below).
 
 ### 4. View logic already in the core
 - [ ] Financials (fin_view, parsing, SEC facts, quarters), options chain / builder (options_view, presets, option_chain), futures curve (curve_view, CurveSpec), search, event markers, net volume
@@ -210,4 +211,5 @@ hash order, a different order each launch. The other platforms now write the Mac
 - [ ] Remove CHARTIZER_RUST_CORE_OFF and every remaining Swift fallback
 
 ### Stays native
-Keychain; system-browser launch and paste-back for sign-ins; file pickers, security-scoped / iCloud bookmarks, NSFileCoordinator; appearance observer and Locale currency names; image fetch / decode and logo ink; drawing and gestures; the window / tab registry; the MCP socket server; possibly URLSession websockets on iOS.
+Keychain; system-browser launch and paste-back for sign-ins; DateField (dates typed and shown in the device's locale
+through DateFormatter's styles); file pickers, security-scoped / iCloud bookmarks, NSFileCoordinator; appearance observer and Locale currency names; image fetch / decode and logo ink; drawing and gestures; the window / tab registry; the MCP socket server; possibly URLSession websockets on iOS.

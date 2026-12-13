@@ -85,5 +85,9 @@ fn remote_flow() {
 fn overlay() {
     let r = c(json!({"fn":"syncOverlay","file": r#"{"chartStyle":{"x":1},"studies":[1]}"#, "value": {"studies": []}}));
     let v: Value = serde_json::from_str(r["text"].as_str().unwrap()).unwrap();
-    assert_eq!(v, json!({"chartStyle":{"x":1},"studies":[]}));
+    // Another device's keys are kept, and the keys the Mac's settings.json needs are added.
+    assert_eq!(v["chartStyle"], json!({"x":1}));
+    assert_eq!(v["studies"], json!([]));
+    assert_eq!(v["locked"], json!(false));
+    assert_eq!(v["drawings"], json!({}));
 }

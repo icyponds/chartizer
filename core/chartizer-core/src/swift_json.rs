@@ -261,8 +261,18 @@ pub fn foundation_compare(a: &str, b: &str) -> Ordering {
 /// JSON text read the way `JSONSerialization.jsonObject(with:)` reads it: a byte order mark and one trailing comma in an
 /// object or array are allowed, and of keys repeated in an object the first one counts. None where it fails.
 pub fn parse_serialization(text: &str) -> Option<Value> {
+    parse(text, false)
+}
+
+/// JSON text read the way `JSONDecoder` reads it: as `parse_serialization`, but a number too small for a double (1e-400)
+/// fails instead of reading as 0.
+pub fn parse_decoder(text: &str) -> Option<Value> {
+    parse(text, true)
+}
+
+fn parse(text: &str, strict: bool) -> Option<Value> {
     let t = text.strip_prefix('\u{FEFF}').unwrap_or(text);
-    let mut p = Parser { b: t.as_bytes(), s: t, i: 0 };
+    let mut p = Parser { b: t.as_bytes(), s: t, i: 0, strict };
     let v = p.value(0)?;
     p.ws();
     (p.i == p.b.len()).then_some(v)
@@ -272,6 +282,7 @@ struct Parser<'a> {
     b: &'a [u8],
     s: &'a str,
     i: usize,
+    strict: bool,
 }
 
 impl Parser<'_> {
@@ -391,7 +402,11 @@ impl Parser<'_> {
         // serde_json checks the grammar (no leading zeros, "1.", ".5", "+1") and gives integers as i64 / u64.
         match serde_json::from_str::<Value>(tok).ok()? {
             Value::Number(n) => {
-                if n.as_f64().is_some_and(f64::is_finite) {
+                let mantissa = tok.split(['e', 'E']).next().unwrap_or("");
+                let underflow = n.as_f64() == Some(0.0) && mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b));
+                if self.strict && underflow {
+                    None
+                } else if n.as_f64().is_some_and(f64::is_finite) {
                     Some(Value::Number(n))
                 } else {
                     None

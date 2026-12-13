@@ -251,8 +251,16 @@ fn remote_mode_retries_a_failed_write() {
 fn overlay_keeps_other_devices_keys() {
     let t = sync::overlay(r##"{"chartStyle": {"up": "#FFF"}, "studies": [1]}"##, &json!({"studies": [], "magnet": true}));
     let v: Value = serde_json::from_str(&t).unwrap();
-    assert_eq!(v, json!({"chartStyle": {"up": "#FFF"}, "studies": [], "magnet": true}));
-    assert_eq!(serde_json::from_str::<Value>(&sync::overlay("", &json!({"a": 1}))).unwrap(), json!({"a": 1}));
+    // The keys the Mac's settings.json needs are added when missing, so the Mac can read the file.
+    let mac = json!({"locked": false, "logScale": false, "percentScale": false, "inverted": false, "autoScale": true, "compareSymbols": [], "drawings": {}});
+    let mut want = mac.clone();
+    for (k, x) in [("chartStyle", json!({"up": "#FFF"})), ("studies", json!([])), ("magnet", json!(true))] {
+        want[k] = x;
+    }
+    assert_eq!(v, want);
+    let mut a = mac.clone();
+    a["a"] = json!(1);
+    assert_eq!(serde_json::from_str::<Value>(&sync::overlay("", &json!({"a": 1}))).unwrap(), a);
 }
 
 #[test]
