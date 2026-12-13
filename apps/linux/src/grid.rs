@@ -412,12 +412,14 @@ fn preset_icon(p: &GridPreset) -> gtk::DrawingArea {
 
 /// The Layout menu: switch, save, save as, rename, delete, include the symbol.
 pub fn layout_button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
-    let b = gtk::MenuButton::builder().label("Layout").tooltip_text("Saved layouts").build();
+    // One menu, refilled in place when it opens (a new model would replace the popover as it opens).
+    let menu = gio::Menu::new();
+    let b = gtk::MenuButton::builder().label("Layout").tooltip_text("Saved layouts").menu_model(&menu).build();
     let rebuild: Rc<dyn Fn()> = {
-        let (state, b) = (state.clone(), b.clone());
+        let state = state.clone();
         Rc::new(move || {
             let st = state.borrow();
-            let menu = gio::Menu::new();
+            menu.remove_all();
             let names = gio::Menu::new();
             let m = st.grid.layouts.menu();
             let current = m["current"].as_str().unwrap_or("").to_string();
@@ -444,7 +446,6 @@ pub fn layout_button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
             }
             actions.append(Some("Include symbol"), Some("win.layout-include-symbol"));
             menu.append_section(None, &actions);
-            b.set_menu_model(Some(&menu));
         })
     };
     rebuild();
