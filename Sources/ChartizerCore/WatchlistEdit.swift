@@ -129,3 +129,75 @@ struct SectionNameSheet: View {
 
 
 // MARK: - Click outside to close
+
+extension Store {
+    /// Adds a symbol to any watchlist (not the automatic Portfolios list), in a section or at the end.
+    func add(_ raw: String, toList id: UUID, section: String?) {
+        let s = raw.trimmingCharacters(in: .whitespaces).uppercased()
+        guard !s.isEmpty, let i = watchlists.firstIndex(where: { $0.id == id }), !watchlists[i].isPortfolios,
+              !watchlists[i].symbols.contains(s) else { return }
+        watchlists[i].add(s, toSection: section)
+        Task { await refreshQuotes() }
+    }
+}
+
+/// A search result's buttons: + (add to the current watchlist, into a section, or to another list; a check when it's
+/// already in the list) and compare (the toolbar's compare icon).
+struct SearchHitButtons: View {
+    @Environment(Store.self) private var store
+    let symbol: String
+    var onDone: () -> Void = {}
+    /// Replaces the default compare (add it and call onDone), e.g. to show the chart afterwards on iPhone.
+    var onCompare: ((String) -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: 2) {
+            let list = store.currentList
+            if let list, list.symbols.contains(symbol.uppercased()) {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.secondary).frame(width: 26, height: 22)
+                    .help("In \(list.name)")
+            } else {
+                Menu {
+                    if let list, !list.isPortfolios {
+                        Section("Add to \(list.name)") {
+                            ForEach(list.sections, id: \.self) { s in
+                                Button(s.capitalized) { store.add(symbol, toSection: s); onDone() }
+                            }
+                            Button(list.sections.isEmpty ? "Add" : "End of list") { store.add(symbol, toSection: nil); onDone() }
+                        }
+                    }
+                    let others = store.watchlists.filter { $0.id != list?.id && !$0.isPortfolios }
+                    if !others.isEmpty {
+                        Menu("Other watchlist") {
+                            ForEach(others) { w in
+                                if w.sections.isEmpty {
+                                    Button(w.name) { store.add(symbol, toList: w.id, section: nil); onDone() }
+                                        .disabled(w.symbols.contains(symbol.uppercased()))
+                                } else {
+                                    Menu(w.name) {
+                                        ForEach(w.sections, id: \.self) { s in Button(s.capitalized) { store.add(symbol, toList: w.id, section: s); onDone() } }
+                                        Button("End of list") { store.add(symbol, toList: w.id, section: nil); onDone() }
+                                    }
+                                    .disabled(w.symbols.contains(symbol.uppercased()))
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "plus").frame(width: 26, height: 22)
+                }
+                .borderlessMenu()
+                .menuIndicator(.hidden)
+                #if os(macOS)
+                .fixedSize()
+                #endif
+                .help("Add to watchlist (⌥Return)")
+            }
+            Button { if let onCompare { onCompare(symbol) } else { store.addCompare(symbol); onDone() } } label: {
+                Image(systemName: "plus.circle").frame(width: 26, height: 22)
+            }
+            .buttonStyle(.borderless)
+            .help("Compare with the chart (⌘Return)")
+        }
+    }
+}

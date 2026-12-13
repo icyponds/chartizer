@@ -573,17 +573,16 @@ struct SearchTab: View {
                         .swipeActions(edge: .leading) {
                             Button { compare(h.symbol) } label: { Label("Compare", systemImage: "plus.forwardslash.minus") }.tint(.accentColor)
                         }
-                        let inList = store.currentList?.symbols.contains(h.symbol) ?? false
-                        Button { if !inList { store.addSymbol(h.symbol) } } label: {
-                            Image(systemName: inList ? "checkmark.circle.fill" : "plus.circle").font(.title3)
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel(inList ? "In \(store.currentList?.name ?? "watchlist")" : "Add to \(store.currentList?.name ?? "watchlist")")
+                        // Same buttons as on the Mac: + (watchlist, section, other list) and compare (the chart's compare icon).
+                        SearchHitButtons(symbol: h.symbol, onCompare: { compare($0) })
+                            .font(.title3)
                     }
                 }
             }
             .listStyle(.plain)
             .navigationTitle("Search")
+            // Debug: CHARTIZER_QUERY=<text> fills the search field for screenshots.
+            .onAppear { if text.isEmpty, let q = ProcessInfo.processInfo.environment["CHARTIZER_QUERY"] { text = q.uppercased() } }
             .searchable(text: Binding(get: { text }, set: { text = $0.uppercased() }),
                         placement: .navigationBarDrawer(displayMode: .always), prompt: "Ticker, name, or AAPL/COST")
             .textInputAutocapitalization(.characters)

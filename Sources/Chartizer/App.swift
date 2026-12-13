@@ -687,15 +687,16 @@ struct SearchPanel: View {
     private func dismiss() { store.showSearch = false }
     @StateVar private var hits: [SearchHit] = []
     @StateVar private var pick = 0
+    @StateVar private var hovered: String?
     @FocusState private var focused: Bool
 
     var body: some View {
         @Bindable var store = store
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(spacing: 10) {
+                PanelCloseButton { dismiss() }
                 Text(store.searchForCompare ? "Compare symbol" : "Symbol search").font(.headline)
                 Spacer()
-                Toggle("Compare", isOn: $store.searchForCompare).toggleStyle(.checkbox)
             }
             // Tickers read best in capitals: what's typed shows in uppercase (name searches don't care about case).
             TextField("Ticker, name, or a formula like AAPL/COST or (NVDA+AMD)/2",
@@ -705,6 +706,12 @@ struct SearchPanel: View {
                 .focused($focused)
                 .onSubmit { choose(hits.indices.contains(pick) && Expr.parse(store.searchText) == nil ? hits[pick].symbol : store.searchText) }
                 .onKeyPress(.downArrow) { pick = min(pick + 1, max(hits.count - 1, 0)); return .handled }
+                // ⌘Return compares, ⌥Return adds to the watchlist (at the end), whatever the panel was opened for.
+                .onKeyPress(.return, phases: .down) { k in
+                    if k.modifiers.contains(.command) { compare(currentChoice); return .handled }
+                    if k.modifiers.contains(.option) { store.add(currentChoice, toSection: nil); store.searchText = ""; dismiss(); return .handled }
+                    return .ignored
+                }
                 .onKeyPress(.upArrow) { pick = max(pick - 1, 0); return .handled }
             if Expr.parse(store.searchText) != nil {
                 Text("Formula: press Return to chart it. Any tickers with + − × ÷ and parentheses work.")
@@ -717,6 +724,10 @@ struct SearchPanel: View {
                     HStack(spacing: 2) {
                         Text(SymbolMap.display(h.symbol)).fontWeight(.semibold).lineLimit(1).truncationMode(.tail)
                         DelayBadge(symbol: h.symbol)
+                        if store.watchlists.contains(where: { $0.symbols.contains(h.symbol) }) {
+                            Image(systemName: "list.bullet").font(.system(size: 9)).foregroundStyle(.secondary)
+                                .help("In your watchlists: \(store.watchlists.filter { $0.symbols.contains(h.symbol) }.map(\.name).joined(separator: ", "))")
+                        }
                     }.frame(width: 120, alignment: .leading)
                     Text(h.name).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
                     Text(h.exchange).foregroundStyle(.secondary).font(.caption).lineLimit(1).truncationMode(.tail)
@@ -728,23 +739,27 @@ struct SearchPanel: View {
                                 .background(Capsule().fill(Color.secondary.opacity(0.15)))
                         }
                     }.frame(width: 64, alignment: .trailing)
+                    SearchHitButtons(symbol: h.symbol, onDone: { store.searchText = ""; dismiss() })
+                        .opacity(k == pick || hovered == h.id ? 1 : 0)
+                        .frame(width: 56)
                 }
                 .contentShape(Rectangle())
-                .listRowBackground(k == pick ? Color.accentColor.opacity(0.15) : Color.clear)
+                .onHover { hovered = $0 ? h.id : (hovered == h.id ? nil : hovered) }
+                .listRowBackground(Capsule().fill(k == pick ? Color.accentColor.opacity(0.22) : Color.clear).padding(.horizontal, 2))
                 .onTapGesture { choose(h.symbol) }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .frame(height: 300)
             HStack {
-                Text("Return: open · ⌘K: search · ⇧⌘K: compare").font(.caption).foregroundStyle(.secondary)
+                Text(store.searchForCompare ? "Return: compare · ⌥Return: add to watchlist · Esc: close"
+                                            : "Return: open · ⌘Return: compare · ⌥Return: add to watchlist · Esc: close")
+                    .font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                AddToWatchlistMenu(symbol: { currentChoice }, onDone: { dismiss() }).environment(store)
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).glassButton()
             }
         }
         .padding(18)
-        .frame(width: 640)
+        .frame(width: 700)
         .onAppear {
             focused = true
             // Typed-to-open: the first letter is already in the field. Put the caret after it instead of selecting
@@ -777,6 +792,12 @@ struct SearchPanel: View {
 
     private var currentChoice: String {
         hits.indices.contains(pick) && Expr.parse(store.searchText) == nil ? hits[pick].symbol : store.searchText
+    }
+
+    private func compare(_ raw: String) {
+        let s = raw.trimmingCharacters(in: .whitespaces).uppercased()
+        guard !s.isEmpty else { return }
+        store.addCompare(s); store.searchText = ""; dismiss()
     }
 
     private func choose(_ raw: String) {

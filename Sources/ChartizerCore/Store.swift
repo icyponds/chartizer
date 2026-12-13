@@ -1039,7 +1039,8 @@ func searchSymbolsLocal(_ q: String, watchlistSymbols: [String] = []) -> [Search
         }
     }
     for s in watchlistSymbols where !s.hasPrefix("###") && SymbolMap.display(s).lowercased().hasPrefix(lq) {
-        add(SearchHit(symbol: s, name: CapSeries.of(s)?.name ?? "In your watchlists", exchange: ExchangeName.of(s), kind: instrumentKind(s)))
+        add(SearchHit(symbol: s, name: CapSeries.of(s)?.name ?? SymbolNames.shared.describe(s)?.name ?? SymbolNames.shared.legendLabel(s) ?? "",
+                      exchange: ExchangeName.of(s), kind: instrumentKind(s)))
     }
     return out
 }
@@ -1049,7 +1050,12 @@ func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [Searc
     guard !raw.isEmpty else { return [] }
     let lq = raw.lowercased(), uq = raw.uppercased()
     var out: [SearchHit] = []
-    func add(_ h: SearchHit) { if !out.contains(where: { $0.symbol == h.symbol }) { out.append(h) } }
+    func add(_ h: SearchHit) {
+        // A watchlist symbol whose name isn't known yet takes the name a later source gives it.
+        if let i = out.firstIndex(where: { $0.symbol == h.symbol }) {
+            if out[i].name.isEmpty, !h.name.isEmpty { out[i] = SearchHit(symbol: out[i].symbol, name: h.name, exchange: h.exchange, kind: out[i].kind.isEmpty ? h.kind : out[i].kind) }
+        } else { out.append(h) }
+    }
 
     // 1. Built-in instruments.
     for (sym, name, kind, words) in builtIn {
@@ -1074,7 +1080,8 @@ func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [Searc
     }
     // 3. Symbols already in the watchlists.
     for s in watchlistSymbols where !s.hasPrefix("###") && SymbolMap.display(s).lowercased().hasPrefix(lq) {
-        add(SearchHit(symbol: s, name: CapSeries.of(s)?.name ?? "In your watchlists", exchange: ExchangeName.of(s), kind: instrumentKind(s)))
+        add(SearchHit(symbol: s, name: CapSeries.of(s)?.name ?? SymbolNames.shared.describe(s)?.name ?? SymbolNames.shared.legendLabel(s) ?? "",
+                      exchange: ExchangeName.of(s), kind: instrumentKind(s)))
     }
     // 3b. Crypto: every exchange that lists the coin, best first (Coinbase, Kraken, Binance, OKX).
     for p in CryptoDirectory.shared.search(raw) {
