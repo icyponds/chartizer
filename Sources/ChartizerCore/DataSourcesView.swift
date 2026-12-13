@@ -184,8 +184,8 @@ private struct BrokerSetup: View {
                     run {
                         var c = BrokerCredentials(); c["gateway"] = a.isEmpty ? IBKRClient.defaultGateway : a.trimmingCharacters(in: .whitespaces)
                         #if os(macOS)
-                        guard let client = IBKRClient(credentials: c, transport: URLSessionTransport()) else { return "Enter the gateway's address." }
-                        try await client.checkSignIn()
+                        guard let g = c["gateway"] else { return "Enter the gateway's address." }
+                        try await IBKRClient.checkSignIn(gateway: g)
                         #endif
                         c.save(.ibkr); BrokerHub.shared.setStatus(.ibkr, .connected(until: nil))
                         return "Connected to the gateway. Keep it running while you use Chartizer."

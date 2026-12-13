@@ -3,10 +3,14 @@ import CryptoKit
 @testable import Chartizer
 
 /// What the broker adapters send and what they make of the answers, for every broker, recorded from the Swift adapters
-/// before their logic moved to the Rust core (fixtures/brokers/swift-recorded.json; `BROKER_RECORD=1 swift test
-/// --filter BrokerRecordTests` writes it). Each case: the canned answers (dummy values from
+/// before their logic moved to the Rust core (fixtures/brokers/swift-recorded.json, written by this test's recording
+/// mode at commit 0c733ca, the last with the Swift adapters). Each case: the canned answers (dummy values from
 /// core/chartizer-data/tests/fixtures/broker, or inline), the requests made (method, URL, headers with every secret
-/// replaced by a short hash, body) and the parsed result. Fake credentials only, no network, no Keychain.
+/// replaced by a short hash, body), the parsed result or error, and for the sign-in flows what was saved. The test
+/// replays every case through today's adapters (the core's, through RustBrokerClient and the sign-in wrappers) at the
+/// recorded time and wants the same: 0 differences. Fake credentials only, no network, no Keychain (BrokerSecrets is a
+/// dictionary here). The core checks itself against the same file (core/chartizer-data/tests/broker_swift.rs,
+/// swift_broker.rs).
 final class BrokerRecordTests: XCTestCase {
     static let fixtureDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("fixtures/brokers")
     static let cannedDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -108,70 +112,7 @@ final class BrokerRecordTests: XCTestCase {
         let args: [String: Any]
     }
 
-    static let schwabCreds = ["appKey": "fake-app-key", "appSecret": "fake-app-secret", "refreshToken": "fake-refresh"]
-    static let tastyCreds = ["clientSecret": "fake-client-secret", "refreshToken": "fake-refresh"]
     static let tastyToken = #"{"access_token":"fake-access","expires_in":900}"#
-
-    static func cases(now: Date) -> [Case] {
-        let etCreds = ["consumerKey": "fake-ck", "consumerSecret": "fake-cs", "token": "fake-token", "tokenSecret": "fake-ts",
-                       "tokenDay": ETradeClient.etDay(now), "lastUse": String(Int(now.timeIntervalSince1970))]
-        let alpaca = ["keyID": "fake-key-id", "secret": "fake-secret"]
-        let ibkr = ["gateway": "https://localhost:5000/"]
-        let tradierRoutes: [(String, Int, String)] = [
-            ("/markets/quotes", 200, canned("tradier_quotes.json")), ("/markets/history", 200, canned("tradier_history.json")),
-            ("/markets/timesales", 200, canned("tradier_timesales.json")),
-            ("/markets/options/expirations", 200, canned("tradier_expirations.json")),
-            ("/markets/options/chains", 200, canned("tradier_chain.json")), ("/markets/lookup", 200, canned("tradier_lookup.json")),
-        ]
-        let schwabRoutes: [(String, Int, String)] = [
-            ("/oauth/token", 200, canned("schwab_token.json")), ("/quotes", 200, canned("schwab_quotes.json")),
-            ("/pricehistory", 200, canned("schwab_candles.json")), ("/expirationchain", 200, canned("schwab_expirations.json")),
-            ("/chains", 200, canned("schwab_chain.json")),
-            ("/instruments", 200, #"{"instruments":[{"symbol":"AAPL","description":"Apple Inc","exchange":"NASDAQ","assetType":"EQUITY"},{"symbol":"AAPU","description":"Direxion AAPL Bull 2X","exchange":"NASDAQ","assetType":"ETF"}]}"#),
-        ]
-        let tastyRoutes: [(String, Int, String)] = [
-            ("/oauth/token", 200, tastyToken), ("/market-data/by-type", 200, canned("tastytrade_quotes.json")),
-            ("/option-chains/", 200, canned("tastytrade_nested.json")), ("/symbols/search/", 200, canned("tastytrade_search.json")),
-        ]
-        let etRoutes: [(String, Int, String)] = [
-            ("/v1/market/quote/", 200, canned("etrade_quote.json")), ("/optionexpiredate", 200, canned("etrade_expiries.json")),
-            ("/optionchains", 200, canned("etrade_chain.json")), ("/v1/market/lookup/", 200, canned("etrade_lookup.json")),
-        ]
-        let alpacaRoutes: [(String, Int, String)] = [
-            ("/v2/stocks/snapshots", 200, canned("alpaca_snapshots.json")), ("page_token=", 200, canned("alpaca_bars_page2.json")),
-            ("/bars", 200, canned("alpaca_bars_page1.json")),
-        ]
-        let ibkrRoutes: [(String, Int, String)] = [
-            ("/tickle", 200, "{}"), ("/iserver/accounts", 200, #"{"accounts":["DU0000000"]}"#),
-            ("/iserver/secdef/search", 200, canned("ibkr_search.json")), ("/iserver/marketdata/snapshot", 200, canned("ibkr_snapshot.json")),
-            ("/iserver/marketdata/history", 200, canned("ibkr_history.json")),
-        ]
-        let later = now.addingTimeInterval(40 * 86400).timeIntervalSince1970
-        var out: [Case] = []
-        func add(_ n: String, _ b: BrokerID, _ c: String, _ cr: [String: String], _ r: [(String, Int, String)], _ a: [String: Any]) {
-            out.append(Case(name: n, broker: b, call: c, creds: cr, routes: r, args: a))
-        }
-        for (b, cr, r) in [(BrokerID.tradier, ["token": "fake-token"], tradierRoutes), (.schwab, schwabCreds.merging(["refreshIssued": String(Int(now.timeIntervalSince1970) - 3600)]) { _, b in b }, schwabRoutes),
-                           (.tastytrade, tastyCreds, tastyRoutes), (.etrade, etCreds, etRoutes), (.alpaca, alpaca, alpacaRoutes),
-                           (.ibkr, ibkr, ibkrRoutes)] {
-            add("\(b.rawValue).quotes", b, "quotes", cr, r, ["symbols": ["AAPL", "SPY", "/ESZ6", "BRK.B"]])
-            if b.capabilities.contains(.bars), b != .tastytrade {
-                for i in [Interval.d1, .w1, .m1, .m5, .m15, .m30, .h1, .h4] {
-                    add("\(b.rawValue).bars.\(i.rawValue)", b, "bars", cr, r, ["symbol": "AAPL", "interval": i.rawValue])
-                }
-            }
-            if b.capabilities.contains(.options) {
-                add("\(b.rawValue).chain", b, "chain", cr, r, ["underlying": "AAPL", "chartSymbol": "AAPL", "rate": 0.04])
-                add("\(b.rawValue).chain.expiry", b, "chain", cr, r, ["underlying": "AAPL", "chartSymbol": "AAPL", "rate": 0.04, "expiry": later])
-            }
-            if b.capabilities.contains(.search) { add("\(b.rawValue).search", b, "search", cr, r, ["query": "aap l"]) }
-        }
-        // Failures: a refused sign-in (401) and a server error.
-        add("tradier.quotes.401", .tradier, "quotes", ["token": "fake-token"], [("/markets/quotes", 401, "nope")], ["symbols": ["AAPL"]])
-        add("alpaca.quotes.500", .alpaca, "quotes", alpaca, [("/v2/stocks", 500, "server error")], ["symbols": ["AAPL"]])
-        add("etrade.quotes.staleDay", .etrade, "quotes", etCreds.merging(["tokenDay": "2000-01-01"]) { _, b in b }, etRoutes, ["symbols": ["AAPL"]])
-        return out
-    }
 
     static func errorText(_ e: Error) -> String {
         switch e {
@@ -187,8 +128,7 @@ final class BrokerRecordTests: XCTestCase {
     /// One case through the adapters as they are now; nil adapter → "no adapter".
     static func run(_ c: Case, now: Date) async -> [String: Any] {
         let rec = Recorder(c.routes)
-        await AccessTokens.shared.clear(c.broker)
-        await SymbolResolver.shared.forget()
+        forgetTokens()
         var o: [String: Any] = ["name": c.name, "broker": c.broker.rawValue, "call": c.call, "args": c.args,
                                 "now": now.timeIntervalSince1970, "creds": c.creds,
                                 "routes": c.routes.map { (r: (String, Int, String)) -> [Any] in [r.0, r.1, r.2] }]
@@ -209,55 +149,6 @@ final class BrokerRecordTests: XCTestCase {
         } catch { o["error"] = errorText(error) }
         o["requests"] = rec.requests
         return o
-    }
-
-    /// Answers without the network: OAuth 1 headers with a fixed nonce and time, DXLink's compact candles, Schwab's
-    /// pasted code, the broker symbol for each Chartizer symbol, the status labels.
-    static func pureCases() -> [String: Any] {
-        var oauth: [[String: Any]] = []
-        let urls = ["https://api.etrade.com/v1/market/quote/AAPL,BRK.B.json?detailFlag=ALL&overrideSymbolCount=true",
-                    "https://apisb.etrade.com/oauth/request_token", "https://api.etrade.com/v1/market/lookup/a%20b.json",
-                    "https://api.etrade.com/oauth/access_token"]
-        for (i, u) in urls.enumerated() {
-            for (token, extra) in [(String?.none, ["oauth_callback": "oob"]), ("tok/en+=", [:]), ("tok", ["oauth_verifier": "AB 12"])] {
-                let h = OAuth1.header(method: "GET", url: URL(string: u)!, consumerKey: "fake ck", consumerSecret: "fake&cs",
-                                      token: token, tokenSecret: token == nil ? nil : "s~e*c", extra: extra, nonce: "nonce\(i)",
-                                      timestamp: 1_797_000_000 + i)
-                oauth.append(["url": u, "token": token as Any? ?? NSNull(), "extra": extra, "nonce": "nonce\(i)",
-                              "timestamp": 1_797_000_000 + i, "header": h])
-            }
-        }
-        let feed = (try? JSONSerialization.jsonObject(with: Data(canned("dxlink_feed.json").utf8))) as? [String: Any]
-        let codes = ["https://127.0.0.1/?code=C0.abc%40&session=xyz", "  C0.abc  ", "has space", "", "https://127.0.0.1/?x=1", "a%2Fb"]
-        let symbols = ["AAPL", "BRK.B", "^SPX", "SPX", "ES1!", "ESZ2026", "BTC-USD", "BTCUSD", "EURUSD=X", "7203.T", "VOD.L", "SPY",
-                       "AAPL261218C00200000", "CL1!", "GC=F", "^VIX", "QQQ", "NDX", "^NDX", "X:BTCUSD", "ETH/USD"]
-        var sym: [String: [String: Any]] = [:]
-        for s in symbols {
-            var m: [String: Any] = [:]
-            for b in BrokerID.allCases { m[b.rawValue] = BrokerHub.brokerSymbol(s, b) as Any? ?? NSNull() }
-            sym[s] = m
-        }
-        let day = Date(timeIntervalSince1970: 1_797_181_200)
-        let statuses: [BrokerStatus] = [.notSetUp, .connected(until: nil), .needsSignIn("why"), .failed("boom")]
-        _ = day
-        var ascii = ""
-        for c in 0x20...0x7e { ascii.append(Character(UnicodeScalar(UInt8(c)))) }
-        let queryItems = [ascii, "é ü", "a+b", "a&b=c", "%41", "/ES Z6", "x\ny", "AAPL,SPY,/ESZ6,BRK.B", "2026-12-03 04:00", "AAP L.*"]
-            .map { (v: String) -> [String] in
-                var c = URLComponents(string: "https://h/p")!
-                c.queryItems = [URLQueryItem(name: v, value: v)]
-                return [v, c.percentEncodedQuery ?? ""]
-            }
-        return ["oauth": oauth, "queryItems": queryItems, "dxlink": enc(DXLinkCandles.parseCompact(feed?["data"])),
-                "schwabCode": codes.map { [$0, SchwabClient.code(from: $0) as Any? ?? NSNull()] },
-                "brokerSymbol": sym, "statusLabels": statuses.map(\.label),
-                "ibkrNum": ["C189.50", "1,234.5", "H", "12", "-3.5", "abc12"].map { [$0, opt(IBKRClient.num($0))] },
-                "ibkrHistory": Interval.allCases.map { i -> [Any] in
-                    let r = IBKRClient.historyRequest(i); return [i.rawValue, r.bar, r.period, opt(r.minutes)] },
-                "tastyType": ["AAPL", "/ESZ6", "AAPL  261218C00200000", "BTC/USD", "BRK/B"].map { [$0, TastytradeClient.type($0)] },
-                "blurbs": Dictionary(uniqueKeysWithValues: BrokerID.allCases.map { b -> (String, Any) in
-                    (b.rawValue, ["title": b.title, "blurb": b.blurb, "steps": b.setupSteps, "url": b.setupURL.absoluteString,
-                                  "caps": BrokerCapability.allCases.filter { b.capabilities.contains($0) }.map(\.rawValue)]) })]
     }
 
     // MARK: Sign-in flows (credentials in memory: BrokerSecrets.store)
@@ -327,7 +218,7 @@ final class BrokerRecordTests: XCTestCase {
             store.write(k, String(decoding: try! JSONSerialization.data(withJSONObject: ["values": v], options: [.sortedKeys]), as: UTF8.self))
         }
         BrokerSecrets.store = store
-        for b in BrokerID.allCases { await AccessTokens.shared.clear(b) }
+        forgetTokens()
         let rec = Recorder(c.routes)
         var o: [String: Any] = ["name": c.name, "flow": c.flow, "args": c.args, "now": now.timeIntervalSince1970,
                                 "stored": c.stored, "routes": c.routes.map { (r: (String, Int, String)) -> [Any] in [r.0, r.1, r.2] }]
@@ -342,14 +233,11 @@ final class BrokerRecordTests: XCTestCase {
             case "schwabFinish":
                 try await SchwabClient.finishSignIn(appKey: a("appKey"), appSecret: a("appSecret"), pasted: a("pasted"), transport: rec)
                 o["result"] = "ok"
-                o["accessToken"] = await AccessTokens.shared.get(.schwab) as Any? ?? NSNull()
             case "tastyConnect":
                 try await TastytradeClient.connect(clientSecret: a("clientSecret"), refreshToken: a("refreshToken"), transport: rec)
                 o["result"] = "ok"
-                o["accessToken"] = await AccessTokens.shared.get(.tastytrade) as Any? ?? NSNull()
             default:
-                var cr = BrokerCredentials(); cr["gateway"] = a("gateway")
-                try await IBKRClient(credentials: cr, transport: rec)!.checkSignIn()
+                try await IBKRClient.checkSignIn(gateway: a("gateway"), transport: rec)
                 o["result"] = "ok"
             }
         } catch { o["error"] = errorText(error) }
@@ -359,26 +247,98 @@ final class BrokerRecordTests: XCTestCase {
         return o
     }
 
-    /// Requests whose time-of-day parts can't match to the millisecond (computed from the clock at request time).
-    static func normalize(_ any: Any) -> Any { any }
+    /// Access tokens, conids and E*TRADE's notes were forgotten before each recorded case; IBKR's once-a-minute
+    /// keep-alive was not.
+    static func forgetTokens() {
+        for p in ["schwab:", "tastytrade:", "ibkr:conid:", "etrade:"] { _ = RustCore.call("brokerForget", ["prefix": p]) }
+    }
+
+    /// Differences between two JSON values: numbers as doubles; Schwab's startDate / endDate within 5 s and saved
+    /// times within 2 s (Swift read the clock at request time, the core takes the call's).
+    static func diff(_ path: String, _ a: Any?, _ b: Any?, _ out: inout [String]) {
+        switch (a, b) {
+        case (let x as NSNumber, let y as NSNumber) where !(x is NSString):
+            if x.doubleValue != y.doubleValue && !(x.doubleValue.isNaN && y.doubleValue.isNaN) { out.append("\(path): \(x) | \(y)") }
+        case (let x as [String: Any], let y as [String: Any]):
+            for k in Set(x.keys).union(y.keys) { diff(path + "." + k, x[k], y[k], &out) }
+        case (let x as [Any], let y as [Any]):
+            guard x.count == y.count else { out.append("\(path): \(x.count) items | \(y.count)"); return }
+            for (i, (p, q)) in zip(x, y).enumerated() { diff("\(path)[\(i)]", p, q, &out) }
+        case (let x as String, let y as String):
+            guard x != y else { return }
+            let savedTime: Bool = path.hasSuffix("lastUse") || path.hasSuffix("refreshIssued")
+            if savedTime, let p = Double(x), let q = Double(y), abs(p - q) <= 2 { return }
+            if sameButClock(x, y) { return }
+            out.append("\(path): \(x) | \(y)")
+        case (nil, nil), (is NSNull, is NSNull), (nil, is NSNull), (is NSNull, nil): break
+        default: out.append("\(path): \(String(describing: a)) | \(String(describing: b))")
+        }
+    }
+
+    static func sameButClock(_ a: String, _ b: String) -> Bool {
+        let pa = a.split(separator: "?", maxSplits: 1).map(String.init), pb = b.split(separator: "?", maxSplits: 1).map(String.init)
+        guard pa.count == 2, pb.count == 2, pa[0] == pb[0] else { return false }
+        let xa = pa[1].split(separator: "&").map(String.init), xb = pb[1].split(separator: "&").map(String.init)
+        guard xa.count == xb.count else { return false }
+        return zip(xa, xb).allSatisfy { (p: String, q: String) -> Bool in
+            if p == q { return true }
+            let kp = p.split(separator: "=", maxSplits: 1).map(String.init), kq = q.split(separator: "=", maxSplits: 1).map(String.init)
+            guard kp.count == 2, kq.count == 2, kp[0] == kq[0], ["startDate", "endDate"].contains(kp[0]),
+                  let m = Int64(kp[1]), let n = Int64(kq[1]) else { return false }
+            return abs(m - n) <= 5000
+        }
+    }
+
+    /// Round-trips through JSON so both sides have the same types.
+    static func normal(_ o: Any) -> Any {
+        (try? JSONSerialization.jsonObject(with: JSONSerialization.data(withJSONObject: o, options: [.fragmentsAllowed]), options: [.fragmentsAllowed])) ?? o
+    }
 
     override func setUp() { BrokerSecrets.store = MemorySecretStore() }
 
     func testRecordedBrokerBehaviour() async throws {
         let file = Self.fixtureDir.appendingPathComponent("swift-recorded.json")
-        if ProcessInfo.processInfo.environment["BROKER_RECORD"] == "1" {
-            let now = Date()
-            var all: [[String: Any]] = []
-            for c in Self.cases(now: now) { all.append(await Self.run(c, now: now)) }
-            let pure = Self.pureCases()
-            var signIns: [[String: Any]] = []
-            for c in Self.signIns() { signIns.append(await Self.runSignIn(c, now: now)) }
-            try FileManager.default.createDirectory(at: Self.fixtureDir, withIntermediateDirectories: true)
-            let d = try JSONSerialization.data(withJSONObject: ["recordedAt": now.timeIntervalSince1970, "cases": all, "pure": pure, "signIns": signIns],
-                                               options: [.prettyPrinted, .sortedKeys])
-            try d.write(to: file)
-            return
+        let rec = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        let cases = try XCTUnwrap(rec["cases"] as? [[String: Any]])
+        XCTAssertEqual(cases.count, 53)
+        var diffs: [String] = []
+        defer { RustBroker.nowOverride = nil }
+        for c in cases {
+            let name = c["name"] as! String
+            let now = c["now"] as! Double
+            RustBroker.nowOverride = now
+            let routes = (c["routes"] as! [[Any]]).map { (r: [Any]) -> (String, Int, String) in (r[0] as! String, (r[1] as! NSNumber).intValue, r[2] as! String) }
+            let one = Case(name: name, broker: BrokerID(rawValue: c["broker"] as! String)!, call: c["call"] as! String,
+                           creds: c["creds"] as! [String: String], routes: routes, args: c["args"] as! [String: Any])
+            let got = Self.normal(await Self.run(one, now: Date(timeIntervalSince1970: now))) as! [String: Any]
+            for k in ["result", "error", "requests"] { Self.diff(name + "." + k, c[k], got[k], &diffs) }
         }
-        guard FileManager.default.fileExists(atPath: file.path) else { throw XCTSkip("no recording yet") }
+        let signIns = try XCTUnwrap(rec["signIns"] as? [[String: Any]])
+        XCTAssertEqual(signIns.count, 21)
+        let byName = Dictionary(uniqueKeysWithValues: Self.signIns().map { ($0.name, $0) })
+        for c in signIns {
+            let name = c["name"] as! String
+            let now = c["now"] as! Double
+            RustBroker.nowOverride = now
+            let s = try XCTUnwrap(byName[name])
+            let got = Self.normal(await Self.runSignIn(s, now: Date(timeIntervalSince1970: now))) as! [String: Any]
+            for k in ["result", "error", "requests", "after"] { Self.diff(name + "." + k, c[k], got[k], &diffs) }
+        }
+        let pure = try XCTUnwrap(rec["pure"] as? [String: Any])
+        for (s, m) in (pure["brokerSymbol"] as? [String: [String: Any]]) ?? [:] {
+            for (b, want) in m {
+                Self.diff("brokerSymbol \(s) \(b)", want, BrokerHub.brokerSymbol(s, BrokerID(rawValue: b)!) as Any? ?? NSNull(), &diffs)
+            }
+        }
+        for (b, t) in (pure["blurbs"] as? [String: Any]) ?? [:] {
+            let id = BrokerID(rawValue: b)!
+            let caps = BrokerCapability.allCases.filter { id.capabilities.contains($0) }.map(\.rawValue)
+            let got: [String: Any] = ["title": id.title, "blurb": id.blurb, "steps": id.setupSteps, "url": id.setupURL.absoluteString, "caps": caps]
+            Self.diff("blurbs \(b)", t, got, &diffs)
+        }
+        let statuses: [BrokerStatus] = [.notSetUp, .connected(until: nil), .needsSignIn("why"), .failed("boom")]
+        Self.diff("statusLabels", pure["statusLabels"], statuses.map(\.label), &diffs)
+        for d in diffs.prefix(40) { print("broker difference: " + d) }
+        XCTAssertEqual(diffs.count, 0, "differences from the recorded Swift adapters: \(diffs.prefix(10))")
     }
 }

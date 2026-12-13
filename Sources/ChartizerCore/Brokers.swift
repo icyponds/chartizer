@@ -1,5 +1,5 @@
 import Foundation
-import CryptoKit
+import ChartizerFFI
 
 // Brokerage accounts as market-data sources (read-only: no order endpoint is ever called or even written down here).
 //
@@ -21,103 +21,26 @@ enum BrokerID: String, CaseIterable, Codable, Sendable, Identifiable {
         #endif
     }
 
-    var title: String {
-        switch self {
-        case .etrade: "E*TRADE"
-        case .tastytrade: "tastytrade"
-        case .schwab: "Schwab"
-        case .tradier: "Tradier"
-        case .alpaca: "Alpaca"
-        case .ibkr: "Interactive Brokers"
-        }
-    }
-
-    var translator: any SymbolTranslator {
-        switch self {
-        case .etrade: RuleTranslator.etrade
-        case .tastytrade: RuleTranslator.tastytrade
-        case .schwab: RuleTranslator.schwab
-        case .tradier: RuleTranslator.tradier
-        case .alpaca: RuleTranslator.alpaca
-        case .ibkr: IBKRTranslator()
-        }
-    }
+    /// Titles, texts, capabilities and addresses: the core's (`BrokerId` in chartizer_data::broker, the Mac's wording).
+    private var info: [String: Any] { RustBroker.info[rawValue] ?? [:] }
+    var title: String { info["title"] as? String ?? rawValue }
 
     /// What this broker's market-data API offers.
     var capabilities: Set<BrokerCapability> {
-        switch self {
-        case .etrade: [.quotes, .options, .search]          // no candle history: charts come from Yahoo
-        case .tastytrade, .schwab, .tradier: [.quotes, .bars, .options, .search]
-        case .alpaca, .ibkr: [.quotes, .bars]
-        }
+        Set(((info["capabilities"] as? [String]) ?? []).compactMap { (s: String) -> BrokerCapability? in BrokerCapability(rawValue: s) })
     }
 
     /// One line for Settings: what the person needs and what they get.
-    var blurb: String {
-        switch self {
-        case .etrade: "Real-time quotes and option chains with greeks (accept E*TRADE's real-time market data agreement; otherwise quotes are delayed). No chart history: charts stay on Yahoo. Sign in again each day."
-        case .tastytrade: "Quotes, chart history, options, futures. Needs a funded account and a personal OAuth client (read scope)."
-        case .schwab: "Real-time quotes, long chart history, options. Schwab asks you to sign in again every 7 days."
-        case .tradier: "Real-time quotes, chart history and options with a Tradier brokerage account's API token."
-        case .alpaca: "Free account: IEX real-time quotes (about 2–3 % of volume) and history; full market data is a paid plan."
-        case .ibkr: "Quotes and chart history through IBKR's Client Portal Gateway, running on this Mac (IBKR Pro, with your market-data subscriptions)."
-        }
-    }
+    var blurb: String { info["blurb"] as? String ?? "" }
 
     /// How to get access, step by step (the ⓘ next to each broker).
-    var setupSteps: [String] {
-        switch self {
-        case .etrade: [
-            "Sign in at E*TRADE's developer site and request a consumer key and secret (a sandbox key comes first; ask for a production key to see real data).",
-            "On etrade.com, accept the real-time market data agreement (otherwise quotes are delayed).",
-            "Paste the key and secret here (tick Sandbox for sandbox keys), click Sign in, approve on E*TRADE's page and paste the code it shows.",
-            "Sign in again each day: E*TRADE ends the session at midnight Eastern.",
-        ]
-        case .tastytrade: [
-            "On my.tastytrade.com, open your profile's API page and turn on API access (needs a funded account).",
-            "Create an OAuth application for personal use with the read scope, and copy its client secret.",
-            "Click Create Grant to get a refresh token.",
-            "Paste the client secret and the refresh token here and click Connect. It stays connected until you revoke the grant.",
-        ]
-        case .schwab: [
-            "Register at Schwab's developer portal with your Schwab login and create an app with the Market Data product; set its callback URL to https://127.0.0.1.",
-            "Wait until the app's status is Ready For Use (Schwab reviews it, usually within a few days).",
-            "Paste the app key and secret here, click Sign in, approve in Schwab's page, then copy the address the browser ends on (it fails to load; that's expected) and paste it.",
-            "Sign in again every 7 days: Schwab's refresh token lasts a week.",
-        ]
-        case .tradier: [
-            "Open a Tradier brokerage account (the free sandbox has delayed data only).",
-            "In Tradier's dashboard, open Settings → API Access and copy the account's access token.",
-            "Paste it here and click Connect. The token doesn't expire until you regenerate it.",
-        ]
-        case .alpaca: [
-            "Sign up at Alpaca (a free paper-trading account is enough for market data).",
-            "In the dashboard, generate API keys and copy the key ID and the secret (shown once).",
-            "Paste both here. Tick Paid plan only with Alpaca's paid market-data plan (full SIP feed); the free plan is IEX.",
-        ]
-        case .ibkr: [
-            "Have an IBKR Pro account with the market-data subscriptions you want (data follows your IBKR subscriptions).",
-            "Download IBKR's Client Portal Gateway (needs Java), unzip it and start it in Terminal: bin/run.sh root/conf.yaml",
-            "Open https://localhost:5000 in your browser, accept the certificate warning, and sign in with your IBKR login (and two-factor).",
-            "Click Connect here. If the gateway signs out (after IBKR's nightly reset or a sign-in elsewhere), sign in again in the browser.",
-        ]
-        }
-    }
+    var setupSteps: [String] { info["steps"] as? [String] ?? [] }
 
     /// Where to start (opened in the browser).
-    var setupURL: URL {
-        switch self {
-        case .etrade: URL(string: "https://developer.etrade.com/getting-started")!
-        case .tastytrade: URL(string: "https://developer.tastytrade.com")!
-        case .schwab: URL(string: "https://developer.schwab.com")!
-        case .tradier: URL(string: "https://dash.tradier.com/settings/api")!
-        case .alpaca: URL(string: "https://app.alpaca.markets")!
-        case .ibkr: URL(string: "https://www.interactivebrokers.com/campus/ibkr-api-page/cpapi-v1/")!
-        }
-    }
+    var setupURL: URL { URL(string: info["url"] as? String ?? "https://example.invalid")! }
 
     /// No adapter has been run against a live account yet: only against the documented API and recorded responses.
-    var testedLive: Bool { false }
+    var testedLive: Bool { info["testedLive"] as? Bool ?? false }
 }
 
 enum BrokerCapability: String, CaseIterable, Codable, Sendable {
@@ -227,92 +150,6 @@ struct URLSessionTransport: HTTPTransport {
     func data(for request: URLRequest) async throws -> (Data, URLResponse) { try await Self.session.data(for: request) }
 }
 
-extension HTTPTransport {
-    /// JSON body of a 2xx response; 401 becomes an auth error so the hub can ask for a new sign-in.
-    func json(_ req: URLRequest) async throws -> Any {
-        let (d, r) = try await data(for: req)
-        let code = (r as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 401 { throw BrokerError.auth("the broker refused the sign-in (401)") }
-        guard (200..<300).contains(code) else {
-            throw BrokerError.http(code, String(decoding: d.prefix(200), as: UTF8.self))
-        }
-        if d.isEmpty { return [String: Any]() }
-        return try JSONSerialization.jsonObject(with: d)
-    }
-    func text(_ req: URLRequest) async throws -> String {
-        let (d, r) = try await data(for: req)
-        let code = (r as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 401 { throw BrokerError.auth("the broker refused the sign-in (401)") }
-        guard (200..<300).contains(code) else { throw BrokerError.http(code, String(decoding: d.prefix(200), as: UTF8.self)) }
-        return String(decoding: d, as: UTF8.self)
-    }
-}
-
-func brokerNum(_ a: Any?) -> Double? {
-    if let n = a as? NSNumber { return n.doubleValue }
-    if let s = a as? String { return Double(s) }
-    return nil
-}
-
-/// A single object where an array is expected (several brokers do that for one result).
-func brokerList(_ a: Any?) -> [[String: Any]] {
-    if let l = a as? [[String: Any]] { return l }
-    if let o = a as? [String: Any] { return [o] }
-    return []
-}
-
-// MARK: - OAuth 1.0a (E*TRADE)
-
-/// RFC 5849 HMAC-SHA1 request signing.
-enum OAuth1 {
-    /// RFC 3986 unreserved characters stay; everything else is percent-encoded.
-    static func encode(_ s: String) -> String {
-        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-        return s.addingPercentEncoding(withAllowedCharacters: unreserved) ?? s
-    }
-
-    /// The Authorization header for a request. `extra` holds oauth_* parameters beyond the standard ones
-    /// (oauth_callback, oauth_verifier); `params` the query or form parameters, which are signed too.
-    static func header(method: String, url: URL, params: [String: String] = [:], consumerKey: String, consumerSecret: String,
-                       token: String? = nil, tokenSecret: String? = nil, extra: [String: String] = [:],
-                       nonce: String = UUID().uuidString.replacingOccurrences(of: "-", with: ""),
-                       timestamp: Int = Int(Date().timeIntervalSince1970)) -> String {
-        var oauth: [String: String] = ["oauth_consumer_key": consumerKey, "oauth_nonce": nonce,
-                                       "oauth_signature_method": "HMAC-SHA1", "oauth_timestamp": String(timestamp),
-                                       "oauth_version": "1.0"]
-        if let token { oauth["oauth_token"] = token }
-        oauth.merge(extra) { _, b in b }
-        let sig = signature(method: method, url: url, params: params.merging(oauth) { a, _ in a },
-                            consumerSecret: consumerSecret, tokenSecret: tokenSecret)
-        oauth["oauth_signature"] = sig
-        return "OAuth realm=\"\"," + oauth.sorted { $0.key < $1.key }.map { "\($0.key)=\"\(encode($0.value))\"" }.joined(separator: ",")
-    }
-
-    static func signature(method: String, url: URL, params: [String: String], consumerSecret: String, tokenSecret: String?) -> String {
-        var c = URLComponents(url: url, resolvingAgainstBaseURL: false)!
-        var all = params
-        for q in c.queryItems ?? [] { all[q.name] = q.value ?? "" }
-        c.query = nil; c.fragment = nil
-        let base = c.url!.absoluteString
-        let pairs: [String] = all.map { (k: String, v: String) -> String in encode(k) + "=" + encode(v) }
-        let paramString = pairs.sorted().joined(separator: "&")
-        let text = [method.uppercased(), encode(base), encode(paramString)].joined(separator: "&")
-        let key = encode(consumerSecret) + "&" + encode(tokenSecret ?? "")
-        let mac = HMAC<Insecure.SHA1>.authenticationCode(for: Data(text.utf8), using: SymmetricKey(data: Data(key.utf8)))
-        return Data(mac).base64EncodedString()
-    }
-
-    /// "oauth_token=…&oauth_token_secret=…" → dictionary.
-    static func form(_ s: String) -> [String: String] {
-        var out: [String: String] = [:]
-        for pair in s.split(separator: "&") {
-            let kv = pair.split(separator: "=", maxSplits: 1).map(String.init)
-            if kv.count == 2 { out[kv[0]] = kv[1].removingPercentEncoding ?? kv[1] }
-        }
-        return out
-    }
-}
-
 // MARK: - Adapters
 
 protocol BrokerAdapter: Sendable {
@@ -376,19 +213,10 @@ final class BrokerHub: @unchecked Sendable {
 
     /// The adapter for given credentials (tests pass fake ones and a recording transport).
     static func makeAdapter(_ b: BrokerID, credentials c: BrokerCredentials, transport: any HTTPTransport) -> (any BrokerAdapter)? {
-        switch b {
-        case .etrade: return ETradeClient(credentials: c, transport: transport)
-        case .tastytrade: return TastytradeClient(credentials: c, transport: transport)
-        case .schwab: return SchwabClient(credentials: c, transport: transport)
-        case .tradier: return TradierClient(credentials: c, transport: transport)
-        case .alpaca: return AlpacaClient(credentials: c, transport: transport)
-        case .ibkr:
-            #if os(iOS)
-            return nil
-            #else
-            return IBKRClient(credentials: c, transport: transport)
-            #endif
-        }
+        #if os(iOS)
+        if b == .ibkr { return nil }
+        #endif
+        return RustBrokerClient(b, credentials: c, transport: transport)
     }
 
     /// Connected, switched-on brokers offering `cap`, in the person's order.
@@ -418,6 +246,7 @@ final class BrokerHub: @unchecked Sendable {
 
     func disconnect(_ b: BrokerID) {
         BrokerCredentials().save(b)
+        RustBroker.forget(b)
         lock.withLock { statuses[b] = nil }
         notify(config: true)
     }
@@ -429,12 +258,10 @@ final class BrokerHub: @unchecked Sendable {
         }
     }
 
-    /// The broker's symbol for a Chartizer symbol, or nil when it doesn't carry it.
+    /// The broker's symbol for a Chartizer symbol, or nil when it doesn't carry it (the core's rules; IBKR: US stocks,
+    /// ETFs and indices, looked up by conid in the adapter).
     static func brokerSymbol(_ s: String, _ b: BrokerID) -> String? {
-        guard let i = Instrument.parse(s) else { return nil }
-        // IBKR: the adapter looks up the conid itself; US stocks, ETFs and indices only.
-        if b == .ibkr { return [.equity, .index].contains(i.assetClass) && Instrument.homeVenues.contains(i.venue ?? "US") ? s : nil }
-        return b.translator.symbol(for: i)
+        RustCore.call("brokerSymbol", ["broker": b.rawValue, "symbol": s, "now": Date().timeIntervalSince1970])?["symbol"] as? String
     }
 }
 
@@ -509,5 +336,199 @@ extension BrokerHub {
             if let hits = try? await a.search(q), !hits.isEmpty { return hits }
         }
         return []
+    }
+}
+
+// MARK: - The core's adapters (swift_broker.rs)
+
+/// Brokers run in the Rust core: it builds every request and reads every answer; this shell sends the requests with
+/// URLSession (or a test's transport) and keeps the Keychain, the browser and the paste-back screen. The core's calls
+/// block while a request is out, so they run on a queue of their own, never on Swift's cooperative threads; each request
+/// is answered there through the call's transport.
+enum RustBroker {
+    static let queue = DispatchQueue(label: "chartizer.broker", qos: .userInitiated, attributes: .concurrent)
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var transports: [Int: any HTTPTransport] = [:]
+    nonisolated(unsafe) private static var nextID = 0
+    /// Tests replay a recording made at a given time.
+    nonisolated(unsafe) static var nowOverride: Double?
+
+    private static let installed: Bool = {
+        cz_broker_set_http(brokerHTTPCallback)
+        return true
+    }()
+
+    static func transport(_ id: Int) -> (any HTTPTransport)? { lock.withLock { transports[id] } }
+
+    /// A broker call through the core with this transport.
+    static func call(_ fn: String, _ args: [String: Any], transport: any HTTPTransport) async -> [String: Any]? {
+        _ = installed
+        let id = lock.withLock { () -> Int in nextID += 1; transports[nextID] = transport; return nextID }
+        defer { lock.withLock { transports[id] = nil } }
+        var a = args
+        a["call"] = id
+        if a["now"] == nil { a["now"] = lock.withLock { nowOverride } ?? Date().timeIntervalSince1970 }
+        let req = a
+        return await withCheckedContinuation { (cont: CheckedContinuation<[String: Any]?, Never>) in
+            queue.async { cont.resume(returning: RustCore.call(fn, req)) }
+        }
+    }
+
+    /// Titles, texts and capabilities by broker id.
+    static let info: [String: [String: Any]] = {
+        let list = (RustCore.call("brokerInfo", [:])?["brokers"] as? [[String: Any]]) ?? []
+        var out: [String: [String: Any]] = [:]
+        for b in list { if let id = b["id"] as? String { out[id] = b } }
+        return out
+    }()
+
+    static func usable(_ b: BrokerID, _ c: BrokerCredentials) -> Bool {
+        RustCore.call("brokerUsable", ["broker": b.rawValue, "credential": c.values])?["usable"] as? Bool ?? false
+    }
+
+    /// Drops a broker's in-memory access tokens (disconnect).
+    static func forget(_ b: BrokerID) { _ = RustCore.call("brokerForget", ["broker": b.rawValue]) }
+
+    static func error(_ e: [String: Any]) -> Error {
+        let text = e["text"] as? String ?? ""
+        switch e["kind"] as? String {
+        case "auth": return BrokerError.auth(text)
+        case "http": return BrokerError.http((e["code"] as? NSNumber)?.intValue ?? 0, text)
+        case "unsupported": return BrokerError.unsupported
+        case "notConnected": return BrokerError.notConnected
+        case "network": return TransportFailure(text: text)
+        default: return BrokerError.bad(text)
+        }
+    }
+
+    /// Runs a call and turns a broker error into a thrown one.
+    static func run(_ fn: String, _ args: [String: Any], transport: any HTTPTransport) async throws -> [String: Any] {
+        guard let r = await call(fn, args, transport: transport) else { throw BrokerError.bad("The broker call failed") }
+        if let e = r["brokerError"] as? [String: Any] { throw error(e) }
+        return r
+    }
+}
+
+/// A request that got no answer (network, TLS): its own words.
+struct TransportFailure: LocalizedError {
+    let text: String
+    var errorDescription: String? { text }
+}
+
+/// Sends one of the core's requests (JSON) through the call's transport and answers `{"status","body"}` or `{"error"}`
+/// in a malloc'd string (the core frees it). Runs on RustBroker.queue; waits for the transport.
+private let brokerHTTPCallback: @convention(c) (UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>? = { p in
+    func answer(_ o: [String: Any]) -> UnsafeMutablePointer<CChar>? {
+        let d = (try? JSONSerialization.data(withJSONObject: o)) ?? Data(#"{"error":"answer"}"#.utf8)
+        return strdup(String(decoding: d, as: UTF8.self))
+    }
+    guard let p, let req = (try? JSONSerialization.jsonObject(with: Data(bytes: p, count: strlen(p)))) as? [String: Any],
+          let urlText = req["url"] as? String, let url = URL(string: urlText) else { return answer(["error": "bad request"]) }
+    let transport = RustBroker.transport((req["call"] as? NSNumber)?.intValue ?? -1) ?? URLSessionTransport()
+    var r = URLRequest(url: url)
+    r.httpMethod = req["method"] as? String ?? "GET"
+    for h in (req["headers"] as? [[String]]) ?? [] where h.count == 2 { r.setValue(h[1], forHTTPHeaderField: h[0]) }
+    if let b = req["body"] as? String { r.httpBody = Data(b.utf8) }
+    final class Box: @unchecked Sendable { var value: [String: Any] = ["error": "no answer"] }
+    let box = Box()
+    let done = DispatchSemaphore(value: 0)
+    let request = r
+    Task.detached {
+        do {
+            let (d, resp) = try await transport.data(for: request)
+            box.value = ["status": (resp as? HTTPURLResponse)?.statusCode ?? 0, "body": String(decoding: d, as: UTF8.self)]
+        } catch {
+            box.value = ["error": error.localizedDescription]
+        }
+        done.signal()
+    }
+    done.wait()
+    return answer(box.value)
+}
+
+/// One adapter for every broker: the core's.
+struct RustBrokerClient: BrokerAdapter {
+    let broker: BrokerID
+    let credentials: BrokerCredentials
+    let transport: any HTTPTransport
+
+    init?(_ b: BrokerID, credentials c: BrokerCredentials, transport t: any HTTPTransport) {
+        var c = c
+        // Also picks up the Tradier token saved by earlier versions (Keychain item "tradier").
+        if b == .tradier, c["token"] == nil, let legacy = BrokerSecrets.store.read("tradier"), !legacy.isEmpty { c["token"] = legacy }
+        guard RustBroker.usable(b, c) else { return nil }
+        broker = b; credentials = c
+        transport = b == .ibkr && t is URLSessionTransport ? LocalGatewayTransport() : t
+    }
+
+    private func run(_ fn: String, _ args: [String: Any]) async throws -> [String: Any] {
+        var a = args
+        a["broker"] = broker.rawValue
+        a["credential"] = credentials.values
+        guard let r = await RustBroker.call(fn, a, transport: transport) else { throw BrokerError.bad("The broker call failed") }
+        // E*TRADE: the last use, saved in the Keychain when the core says so (only for the token still saved).
+        if let t = r["saveLastUse"] as? String {
+            var c = BrokerCredentials.load(broker)
+            if c["token"] == credentials["token"] { c["lastUse"] = t; c.save(broker) }
+        }
+        if let e = r["brokerError"] as? [String: Any] { throw RustBroker.error(e) }
+        return r
+    }
+
+    func quotes(_ symbols: [String]) async throws -> [String: Quote] {
+        let r = try await run("brokerQuotes", ["symbols": symbols])
+        var out: [String: Quote] = [:]
+        for (s, v) in (r["quotes"] as? [String: [String: Any]]) ?? [:] {
+            guard let p = RustCore.num(v["p"]), let c = RustCore.num(v["c"]) else { continue }
+            out[s] = Quote(price: p, previousClose: c, ext: RustCore.num(v["x"]), extLabel: v["xl"] as? String)
+        }
+        return out
+    }
+
+    func bars(_ symbol: String, interval: Interval) async throws -> [Bar] {
+        guard broker.capabilities.contains(.bars) else { throw BrokerError.unsupported }
+        if broker == .tastytrade {
+            // DXLink: the core gives the address and the messages; the websocket stays here.
+            let plan = try await run("brokerDxlinkPlan", ["symbol": symbol, "interval": interval.rawValue])
+            guard let u = (plan["url"] as? String).flatMap(URL.init(string:)), let msgs = plan["messages"] as? [String] else {
+                throw BrokerError.bad("No DXLink token")
+            }
+            let texts = try await DXLinkCandles.fetch(url: u, messages: msgs)
+            let r = try await run("brokerDxlinkBars", ["messages": texts, "interval": interval.rawValue])
+            return RustCore.bars(r["bars"]) ?? []
+        }
+        let r = try await run("brokerBars", ["symbol": symbol, "interval": interval.rawValue])
+        return RustCore.bars(r["bars"]) ?? []
+    }
+
+    func optionChain(underlying: String, chartSymbol: String, expiry: Date?, rate: Double) async throws -> OptionChain {
+        guard broker.capabilities.contains(.options) else { throw BrokerError.unsupported }
+        var a: [String: Any] = ["underlying": underlying, "chartSymbol": chartSymbol, "rate": rate]
+        if let expiry { a["expiry"] = expiry.timeIntervalSince1970 }
+        let r = try await run("brokerChain", a)
+        guard let c = r["chain"] as? [String: Any] else { throw BrokerError.bad("No chain") }
+        func contract(_ d: [String: Any]) -> OptionContract? {
+            guard let id = d["id"] as? String, let k = RustCore.num(d["strike"]), let e = RustCore.num(d["expiry"]) else { return nil }
+            return OptionContract(id: id, right: (d["right"] as? String) == "C" ? .call : .put, strike: k,
+                                  expiry: Date(timeIntervalSince1970: e), bid: RustCore.num(d["bid"]), ask: RustCore.num(d["ask"]),
+                                  last: RustCore.num(d["last"]), change: RustCore.num(d["change"]),
+                                  volume: (d["volume"] as? NSNumber)?.intValue, openInterest: (d["openInterest"] as? NSNumber)?.intValue,
+                                  sourceIV: RustCore.num(d["sourceIV"]))
+        }
+        let calls = ((c["calls"] as? [[String: Any]]) ?? []).compactMap(contract)
+        let puts = ((c["puts"] as? [[String: Any]]) ?? []).compactMap(contract)
+        let expiries = ((c["expiries"] as? [Any]) ?? []).compactMap { (x: Any) -> Date? in RustCore.num(x).map { Date(timeIntervalSince1970: $0) } }
+        return OptionChain(symbol: c["symbol"] as? String ?? chartSymbol, underlying: RustCore.num(c["underlying"]) ?? 0,
+                           expiries: expiries, expiry: Date(timeIntervalSince1970: RustCore.num(c["expiry"]) ?? 0),
+                           calls: calls, puts: puts, source: c["source"] as? String ?? broker.title, asOf: Date(), rate: rate,
+                           yield: 0, model: .bsm, multiplier: RustCore.num(c["multiplier"]) ?? 100)
+    }
+
+    func search(_ query: String) async throws -> [SearchHit] {
+        guard broker.capabilities.contains(.search) else { throw BrokerError.unsupported }
+        let r = try await run("brokerSearch", ["query": query])
+        return ((r["hits"] as? [[String]]) ?? []).compactMap { (h: [String]) -> SearchHit? in
+            h.count == 4 ? SearchHit(symbol: h[0], name: h[1], exchange: h[2], kind: h[3]) : nil
+        }
     }
 }

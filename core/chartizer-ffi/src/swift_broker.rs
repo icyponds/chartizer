@@ -232,7 +232,11 @@ pub fn call_with(f: &str, v: &Value, http: Arc<dyn Transport>) -> Result<Value, 
             json!({"bars": enc_bars(&tastytrade::dxlink_bars(&texts, i))})
         }
         "brokerForget" => {
-            tokens().clear_prefix(&format!("{}:", b()?.id()));
+            // `prefix`: only those values (tests: IBKR's conids but not its keep-alive time).
+            match v["prefix"].as_str() {
+                Some(p) => tokens().clear_prefix(p),
+                None => tokens().clear_prefix(&format!("{}:", b()?.id())),
+            }
             json!({"ok": true})
         }
         "brokerUsable" => json!({"usable": broker::usable(b()?, &creds(v))}),
