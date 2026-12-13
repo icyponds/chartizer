@@ -3,7 +3,8 @@
 //! table under it.
 
 use crate::chart::{Anchor, Op, Rect, Rgba, Seg};
-use crate::financials::{fiscal_year_label, quarter_label, FinPeriod, Financials};
+use crate::events::ChartEvent;
+use crate::financials::{fiscal_year_label, quarter_label, FinPeriod, Financials, Split};
 use crate::format::compact;
 use serde_json::{json, Value};
 
@@ -22,6 +23,8 @@ pub fn eps(v: f64) -> String {
 pub enum Format {
     Eps,
     Compact,
+    /// "0.96" (dividends per share).
+    Money,
 }
 
 impl Format {
@@ -29,6 +32,7 @@ impl Format {
         match self {
             Format::Eps => eps(v),
             Format::Compact => compact(v),
+            Format::Money => format!("{v:.2}"),
         }
     }
 }
@@ -304,6 +308,10 @@ pub fn demo(now: f64) -> Financials {
         next_earnings_is_estimate: true,
         dividend_yield: Some(0.0052),
         dividend_rate: Some(0.96),
+        ex_dividend_date: Some(((now + 20.0 * 86_400.0) / 86_400.0).floor() * 86_400.0),
+        dividend_pay_date: Some(((now + 34.0 * 86_400.0) / 86_400.0).floor() * 86_400.0),
+        payout_ratio: Some(0.148),
+        from_sec: true,
         estimate_sources: vec!["Yahoo".into()],
         ..Default::default()
     };
@@ -313,7 +321,7 @@ pub fn demo(now: f64) -> Financials {
         let mut p = if i < 12 { FinPeriod::new(end) } else { FinPeriod::estimate(end) };
         let est = base * if i % 4 == 2 { 1.06 } else { 0.96 };
         p.eps_est = Some(Estimate { avg: Some(est), high: Some(est * 1.08), low: Some(est * 0.93), count: Some(28) });
-        p.rev_est = Some(Estimate { avg: Some(est * 4.1e10), high: None, low: None, count: Some(24) });
+        p.rev_est = Some(Estimate { avg: Some(est * 4.1e10), high: Some(est * 4.3e10), low: Some(est * 3.95e10), count: Some(24) });
         if i < 12 {
             p.eps_actual = Some(base);
             p.eps_gaap = Some(base * 0.91);
@@ -335,5 +343,422 @@ pub fn demo(now: f64) -> Financials {
         p.rev_est = Some(Estimate::avg(sum(&|p| p.rev_est.as_ref().and_then(|e| e.avg)) * 4.0 / qs.len().max(1) as f64));
         f.annual.push(p);
     }
+    // Income statement lines (as the SEC series give them) for the reported periods.
+    for (prefix, periods) in [("quarterly", f.quarterly.clone()), ("annual", f.annual.clone())] {
+        for p in periods.iter().filter(|p| !p.is_estimate) {
+            let (Some(rev), Some(e)) = (p.revenue, p.eps_gaap) else { continue };
+            let wobble = 1.0 + ((p.end / 86_400.0) as i64 % 7) as f64 * 0.006;
+            for (k, v) in [("TotalRevenue", rev), ("GrossProfit", rev * 0.452 * wobble), ("OperatingIncome", rev * 0.305 * wobble), ("NetIncome", rev * 0.248 * wobble), ("DilutedEPS", e)] {
+                f.statements.entry(format!("{prefix}{k}")).or_default().push((p.end, v));
+            }
+        }
+    }
     f
+}
+
+/// Visible slice of `all`: `window` groups ending `shift` before the latest (shift clamped). (visible, shift, max shift)
+fn window_of(all: &[BarGroup], shift: usize, window: usize) -> (Vec<BarGroup>, usize, usize) {
+    let max_shift = all.len().saturating_sub(window);
+    let s = shift.min(max_shift);
+    let end = all.len() - s;
+    (all[end.saturating_sub(window)..end].to_vec(), s, max_shift)
+}
+
+fn secondary(dark: bool) -> Rgba {
+    Rgba::hex(if dark { "#9598A1" } else { "#787B86" })
+}
+
+// MARK: Estimates (EstimatesTab): actuals, then the consensus fan
+
+/// A point of the estimates chart: an actual value or a forecast period's consensus.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FanPoint {
+    pub label: String,
+    pub actual: Option<f64>,
+    pub est: Option<crate::financials::Estimate>,
+}
+
+/// The last reported values (6 quarters or 4 years), then every forecast period with a consensus. Actual EPS is
+/// adjusted by quarter, GAAP by year.
+pub fn fan_points(f: &Financials, revenue: bool, annual: bool, phone: bool) -> Vec<FanPoint> {
+    let mut ps: Vec<&FinPeriod> = (if annual { &f.annual } else { &f.quarterly }).iter().collect();
+    ps.sort_by(|a, b| a.end.total_cmp(&b.end));
+    let actuals: Vec<FanPoint> = ps
+        .iter()
+        .filter(|p| !p.is_estimate)
+        .filter_map(|p| {
+            let v = if revenue { p.revenue } else if annual { p.eps_gaap } else { p.eps_actual };
+            v.map(|v| FanPoint { label: period_label(p.end, annual, phone), actual: Some(v), est: None })
+        })
+        .collect();
+    let keep = if annual { 4 } else { 6 };
+    let mut out: Vec<FanPoint> = actuals[actuals.len().saturating_sub(keep)..].to_vec();
+    out.extend(ps.iter().filter(|p| p.is_estimate).filter_map(|p| {
+        let e = if revenue { p.rev_est.clone() } else { p.eps_est.clone() };
+        e.filter(|e| e.avg.is_some()).map(|e| FanPoint { label: period_label(p.end, annual, phone), actual: None, est: Some(e) })
+    }));
+    out
+}
+
+/// The estimates chart (FanChart): the actual line in blue, then from the last actual a fan to each forecast period's
+/// high (green) and low (red) around the dashed orange average, over a shaded forecast zone; axis on the right.
+pub fn fan_chart(points: &[FanPoint], f: Format, w: f64, h: f64, dark: bool, hover: Option<usize>) -> Vec<Op> {
+    let sec = secondary(dark);
+    let (top, bottom) = (12.0, 18.0);
+    let plot = Rect { x: 0.0, y: top, w: (w - AXIS_W).max(10.0), h: (h - top - bottom).max(10.0) };
+    let vals: Vec<f64> = points
+        .iter()
+        .flat_map(|p| [p.actual, p.est.as_ref().and_then(|e| e.avg), p.est.as_ref().and_then(|e| e.high), p.est.as_ref().and_then(|e| e.low)])
+        .flatten()
+        .collect();
+    let mn = vals.iter().cloned().fold(f64::INFINITY, f64::min);
+    let mx = vals.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+    let (mn, mx) = if vals.is_empty() { (0.0, 1.0) } else { (mn, mx) };
+    let pad = (mx - mn) * 0.1;
+    let (lo, hi, ticks) = axis_scale(mn - pad, mx + pad, 4);
+    let n = points.len().max(1);
+    let slot = plot.w / n as f64;
+    let y = |v: f64| plot.max_y() - (v - lo) / (hi - lo) * plot.h;
+    let x = |i: usize| plot.x + slot * (i as f64 + 0.5);
+    let dot = |cx: f64, cy: f64| Seg::Ellipse(Rect { x: cx - 3.5, y: cy - 3.5, w: 7.0, h: 7.0 });
+    let mut ops = vec![];
+    for t in &ticks {
+        let yy = y(*t);
+        ops.push(Op::Stroke { path: vec![Seg::Move(plot.x, yy), Seg::Line(plot.max_x(), yy)], color: sec.opacity(0.12), width: 1.0, dash: vec![] });
+        ops.push(Op::Text { text: f.apply(*t), x: plot.max_x() + 6.0, y: yy, anchor: Anchor::Leading, size: 10.0, bold: false, mono: false, color: sec });
+    }
+    let last_actual = points.iter().rposition(|p| p.actual.is_some());
+    if let Some(fi) = points.iter().position(|p| p.actual.is_none()) {
+        ops.push(Op::Fill { path: vec![Seg::Rect(Rect { x: plot.x + slot * fi as f64, y: top, w: slot * (n - fi) as f64, h: plot.h })], color: sec.opacity(0.05) });
+    }
+    let fc: Vec<usize> = (0..points.len()).filter(|i| points[*i].actual.is_none() && points[*i].est.as_ref().and_then(|e| e.avg).is_some()).collect();
+    if !fc.is_empty() {
+        let (mut hp, mut lp, mut ap) = (vec![], vec![], vec![]);
+        if let Some(a) = last_actual {
+            let p = (x(a), y(points[a].actual.unwrap_or(0.0)));
+            hp.push(p);
+            lp.push(p);
+            ap.push(p);
+        }
+        for &i in &fc {
+            let e = points[i].est.as_ref().unwrap();
+            let avg = e.avg.unwrap_or(0.0);
+            hp.push((x(i), y(e.high.unwrap_or(avg))));
+            lp.push((x(i), y(e.low.unwrap_or(avg))));
+            ap.push((x(i), y(avg)));
+        }
+        let line = |pts: &[(f64, f64)]| pts.iter().enumerate().map(|(k, p)| if k == 0 { Seg::Move(p.0, p.1) } else { Seg::Line(p.0, p.1) }).collect::<Vec<_>>();
+        let mut band = line(&hp);
+        band.extend(lp.iter().rev().map(|p| Seg::Line(p.0, p.1)));
+        band.push(Seg::Close);
+        ops.push(Op::Fill { path: band, color: Rgba::hex(ORANGE).opacity(0.10) });
+        ops.push(Op::Stroke { path: line(&hp), color: Rgba::hex(GREEN).opacity(0.8), width: 1.2, dash: vec![2.0, 2.0] });
+        ops.push(Op::Stroke { path: line(&lp), color: Rgba::hex(RED).opacity(0.8), width: 1.2, dash: vec![2.0, 2.0] });
+        ops.push(Op::Stroke { path: line(&ap), color: Rgba::hex(ORANGE), width: 2.0, dash: vec![5.0, 3.0] });
+        let skip = usize::from(last_actual.is_some());
+        ops.push(Op::Fill { path: ap[skip..].iter().map(|p| dot(p.0, p.1)).collect(), color: Rgba::hex(ORANGE) });
+    }
+    let act: Vec<(f64, f64)> = points.iter().enumerate().filter_map(|(i, p)| p.actual.map(|v| (x(i), y(v)))).collect();
+    if !act.is_empty() {
+        let path = act.iter().enumerate().map(|(k, p)| if k == 0 { Seg::Move(p.0, p.1) } else { Seg::Line(p.0, p.1) }).collect();
+        ops.push(Op::Stroke { path, color: Rgba::hex(BLUE), width: 2.0, dash: vec![] });
+        ops.push(Op::Fill { path: act.iter().map(|p| dot(p.0, p.1)).collect(), color: Rgba::hex(BLUE) });
+    }
+    if let Some(hv) = hover.filter(|i| *i < points.len()) {
+        ops.push(Op::Stroke { path: vec![Seg::Move(x(hv), top), Seg::Line(x(hv), plot.max_y())], color: sec.opacity(0.4), width: 1.0, dash: vec![3.0, 3.0] });
+    }
+    for (i, p) in points.iter().enumerate() {
+        ops.push(Op::Text { text: p.label.clone(), x: x(i), y: plot.max_y() + 10.0, anchor: Anchor::Center, size: 10.0, bold: false, mono: false, color: if p.actual.is_none() { Rgba::hex(ORANGE) } else { sec } });
+    }
+    ops
+}
+
+/// The estimates card: `revenue` false for EPS. JSON: {"metric","annual","points":[{label, forecast, actual, avg,
+/// high, low, count, tip}], "rows":[{title, cells:[text|null]}] (Actual, Average, High, Low, # est., one cell per
+/// point), "legend":[[title, color, dashed]], "height", "axisWidth", "footnote", "empty"} and the chart's ops.
+#[allow(clippy::too_many_arguments)]
+pub fn estimates_parts(f: &Financials, revenue: bool, annual: bool, w: f64, dark: bool, hover: Option<usize>, phone: bool) -> (Value, Vec<Op>) {
+    let pts = fan_points(f, revenue, annual, phone);
+    let fm = if revenue { Format::Compact } else { Format::Eps };
+    let empty = pts.iter().all(|p| p.actual.is_none() && p.est.as_ref().and_then(|e| e.avg).is_none());
+    let t = |v: Option<f64>| v.map(|v| fm.apply(v));
+    let points: Vec<Value> = pts
+        .iter()
+        .map(|p| {
+            let e = p.est.clone().unwrap_or_default();
+            let mut tip = vec![p.label.clone()];
+            if let Some(a) = p.actual {
+                tip.push(format!("Actual  {}", fm.apply(a)));
+            }
+            for (k, v) in [("Average", e.avg), ("High", e.high), ("Low", e.low)] {
+                if let Some(v) = v {
+                    tip.push(format!("{k}  {}", fm.apply(v)));
+                }
+            }
+            if let Some(c) = e.count {
+                tip.push(format!("{c} analysts"));
+            }
+            json!({"label": p.label, "forecast": p.actual.is_none(), "actual": p.actual, "avg": e.avg, "high": e.high, "low": e.low, "count": e.count, "tip": tip.join("\n")})
+        })
+        .collect();
+    let row = |title: &str, cell: &dyn Fn(&FanPoint) -> Option<String>| json!({"title": title, "cells": pts.iter().map(cell).collect::<Vec<_>>()});
+    let rows = vec![
+        row("Actual", &|p| t(p.actual)),
+        row("Average", &|p| t(p.est.as_ref().and_then(|e| e.avg))),
+        row("High", &|p| t(p.est.as_ref().and_then(|e| e.high))),
+        row("Low", &|p| t(p.est.as_ref().and_then(|e| e.low))),
+        row("# est.", &|p| p.est.as_ref().and_then(|e| e.count).map(|c| c.to_string())),
+    ];
+    // Every period with a published consensus, nothing extrapolated: the sources and the horizon they reach.
+    let periods = if annual { &f.annual } else { &f.quarterly };
+    let n = periods.iter().filter(|p| p.is_estimate && (if revenue { p.rev_est.as_ref() } else { p.eps_est.as_ref() }).and_then(|e| e.avg).is_some()).count();
+    let src = if f.estimate_sources.is_empty() { "Yahoo Finance".to_string() } else { f.estimate_sources.iter().map(|s| if s == "Yahoo" { "Yahoo Finance" } else { s.as_str() }).collect::<Vec<_>>().join(" and ") };
+    let unit = match (annual, n == 1) {
+        (true, true) => "fiscal year",
+        (true, false) => "fiscal years",
+        (false, true) => "quarter",
+        (false, false) => "quarters",
+    };
+    let mut note = if n == 0 {
+        "No consensus published for this company.".to_string()
+    } else {
+        format!("Consensus from {src}: every {} analysts have published ({n} {unit} ahead). Nothing is extrapolated.", if annual { "year" } else { "quarter" })
+    };
+    if revenue && n > 0 {
+        note += " Free revenue consensus stops sooner than EPS.";
+    }
+    if !revenue {
+        note += if annual { " Actual annual EPS is GAAP from SEC filings; estimates are adjusted." } else { " Actual quarterly EPS is adjusted (as reported to analysts)." };
+    }
+    let v = json!({
+        "metric": if revenue { "revenue" } else { "eps" }, "annual": annual, "points": points, "rows": rows,
+        "legend": [["Actual", BLUE, false], ["Average estimate", ORANGE, true], ["High", GREEN, false], ["Low", RED, false]],
+        "height": 260, "axisWidth": AXIS_W, "footnote": note, "empty": empty.then_some("No estimates available"),
+    });
+    (v, if empty { vec![] } else { fan_chart(&pts, fm, w, 260.0, dark, hover) })
+}
+
+/// `estimates_parts` with the draw list serialized as "ops".
+pub fn estimates(f: &Financials, revenue: bool, annual: bool, w: f64, dark: bool, hover: Option<usize>, phone: bool) -> Value {
+    let (mut v, ops) = estimates_parts(f, revenue, annual, w, dark, hover, phone);
+    v["ops"] = json!(crate::session::ops_json(&ops));
+    v
+}
+
+// MARK: Dividends
+
+/// Dividends summed by calendar quarter or year of the ex-date (UTC), the current year labelled YTD; quarters with no
+/// payment between the first and the last show as zero (a skipped or cut dividend shows).
+pub fn dividend_groups(divs: &[ChartEvent], annual: bool, now: f64) -> Vec<BarGroup> {
+    use chrono::{Datelike, TimeZone};
+    let ym = |t: f64| chrono::Utc.timestamp_opt(t.floor() as i64, 0).single().map(|d| (d.year(), d.month())).unwrap_or((1970, 1));
+    let key = |t: f64| {
+        let (y, m) = ym(t);
+        (y, if annual { 0 } else { (m as i32 - 1) / 3 + 1 })
+    };
+    let mut sums: std::collections::BTreeMap<(i32, i32), f64> = Default::default();
+    for d in divs {
+        *sums.entry(key(d.time)).or_default() += d.value.unwrap_or(0.0);
+    }
+    let mut keys: Vec<(i32, i32)> = sums.keys().cloned().collect();
+    if !annual {
+        if let (Some(&f), Some(&l)) = (keys.first(), keys.last()) {
+            keys.clear();
+            let (mut y, mut q) = f;
+            while (y, q) <= l {
+                keys.push((y, q));
+                q += 1;
+                if q > 4 {
+                    q = 1;
+                    y += 1;
+                }
+            }
+        }
+    }
+    let this_year = ym(now).0;
+    keys.iter()
+        .map(|k| {
+            let label = if annual {
+                if k.0 == this_year { format!("{} YTD", k.0) } else { k.0.to_string() }
+            } else {
+                format!("Q{} '{:02}", k.1, k.0.rem_euclid(100))
+            };
+            BarGroup { label, reported: Some(sums.get(k).cloned().unwrap_or(0.0)), estimate: None, forecast: false }
+        })
+        .collect()
+}
+
+/// Undoes the split adjustment: each payment times the factors of the splits after it.
+pub fn as_paid(divs: &[ChartEvent], splits: &[Split]) -> Vec<ChartEvent> {
+    divs.iter().map(|d| ChartEvent { value: Some(d.value.unwrap_or(0.0) * splits.iter().filter(|s| s.date > d.time).map(|s| s.factor).product::<f64>()), ..d.clone() }).collect()
+}
+
+/// Payments more than twice the median of the eight around them: special dividends.
+pub fn specials(divs: &[ChartEvent]) -> Vec<ChartEvent> {
+    let v: Vec<f64> = divs.iter().map(|d| d.value.unwrap_or(0.0)).collect();
+    (0..v.len())
+        .filter_map(|i| {
+            let lo = i.saturating_sub(4);
+            let mut w: Vec<f64> = v[lo..(i + 5).min(v.len())].iter().enumerate().filter(|(k, _)| *k != i.min(4)).map(|(_, x)| *x).collect();
+            if w.len() < 3 {
+                return None;
+            }
+            w.sort_by(f64::total_cmp);
+            let med = w[w.len() / 2];
+            (med > 0.0 && v[i] > med * 2.0).then(|| divs[i].clone())
+        })
+        .collect()
+}
+
+fn month_year(t: f64) -> String {
+    use chrono::TimeZone;
+    chrono::Utc.timestamp_opt(t as i64, 0).single().map(|d| d.format("%b %Y").to_string()).unwrap_or_default()
+}
+
+/// The dividends tab. JSON in the metric card's shape ("title" Dividends per share, "bases" Adjusted / As paid when a
+/// split came after a payment, "basis", "annual", "shift", "maxShift", "groups", "height", "axisWidth",
+/// "showEstimate" false, "showSurprise" false, "note") plus "stats" ([[title, value]]: yield, annual dividend, payout
+/// ratio, ex-dividend and payment dates), "recent" ([{date, amount, special}], newest first, 8) and "empty" (the
+/// "doesn't pay a dividend" line, or null); and the chart's ops.
+#[allow(clippy::too_many_arguments)]
+pub fn dividends_parts(f: &Financials, divs: &[ChartEvent], splits: &[Split], annual: bool, basis: usize, shift: usize, window: usize, w: f64, dark: bool, hover: Option<usize>, now: f64) -> (Value, Vec<Op>) {
+    if divs.is_empty() && f.dividend_rate.is_none() {
+        let v = json!({"empty": format!("{} doesn't pay a dividend.", f.name.clone().unwrap_or_else(|| "This company".into())), "stats": [], "recent": [], "groups": [], "bases": [], "basis": 0, "annual": annual, "shift": 0, "maxShift": 0, "title": "Dividends per share", "height": 210, "axisWidth": AXIS_W, "showEstimate": false, "showSurprise": false, "note": null});
+        return (v, vec![]);
+    }
+    let pct = |v: f64, d: usize| format!("{:.*}%", d, v * 100.0);
+    let stats = [
+        ("Dividend yield", f.dividend_yield.map(|y| pct(y, 2))),
+        ("Annual dividend", f.dividend_rate.map(|r| format!("{r:.2}"))),
+        ("Payout ratio", f.payout_ratio.map(|r| pct(r, 0))),
+        ("Ex-dividend date", f.ex_dividend_date.map(day)),
+        ("Payment date", f.dividend_pay_date.map(day)),
+    ];
+    let relevant: Vec<&Split> = splits.iter().filter(|s| divs.iter().any(|d| d.time < s.date)).collect();
+    let bases: Vec<&str> = if relevant.is_empty() { vec![] } else { vec!["Adjusted", "As paid"] };
+    let basis = if bases.is_empty() { 0 } else { basis.min(1) };
+    let paid;
+    let series = if basis == 1 {
+        paid = as_paid(divs, splits);
+        &paid[..]
+    } else {
+        divs
+    };
+    let all = dividend_groups(series, annual, now);
+    let (visible, s, max_shift) = window_of(&all, shift, window);
+    let mut note = "By ex-dividend date. ".to_string();
+    if relevant.is_empty() {
+        note += "No splits since the first payment.";
+    } else if basis == 1 {
+        note += "As paid: the amount per share at the time, before later splits.";
+    } else {
+        let older = relevant.len() as i64 - 4;
+        let kinds: Vec<String> = relevant[relevant.len().saturating_sub(4)..]
+            .iter()
+            .map(|s| {
+                let kind = if s.factor < 1.0 {
+                    "reverse split"
+                } else if s.factor.round() == s.factor || (1.0 / s.factor).round() == 1.0 / s.factor {
+                    "split"
+                } else {
+                    "spinoff or distribution booked as a split"
+                };
+                format!("{} {kind} ({})", s.ratio, month_year(s.date))
+            })
+            .collect();
+        note += &format!("Adjusted to today's shares for {}", kinds.join(", "));
+        note += &if older > 0 { format!(", and {older} earlier split{}.", if older == 1 { "" } else { "s" }) } else { ".".into() };
+    }
+    let sp = specials(divs);
+    if !sp.is_empty() {
+        let list: Vec<String> = sp[sp.len().saturating_sub(3)..].iter().map(|d| format!("{} {:.2}", day(d.time), d.value.unwrap_or(0.0))).collect();
+        note += &format!(" Includes special dividends: {}.", list.join(", "));
+    }
+    let special_times: Vec<f64> = sp.iter().map(|d| d.time).collect();
+    let recent: Vec<Value> = divs.iter().rev().take(8).map(|d| json!({"date": day(d.time), "amount": format!("{:.4}", d.value.unwrap_or(0.0)), "special": special_times.contains(&d.time)})).collect();
+    let fm = Format::Money;
+    let v = json!({
+        "title": "Dividends per share", "bases": bases, "basis": basis, "annual": annual, "shift": s, "maxShift": max_shift,
+        "groups": visible.iter().map(|g| g.to_json(fm)).collect::<Vec<_>>(),
+        "height": 210, "axisWidth": AXIS_W, "showEstimate": false, "showSurprise": false, "note": note,
+        "stats": stats.iter().map(|(k, v)| json!([k, v.clone().unwrap_or("—".into())])).collect::<Vec<_>>(),
+        "recent": recent, "empty": null,
+    });
+    (v, bar_chart(&visible, fm, w, 210.0, dark, hover, false))
+}
+
+/// `dividends_parts` with the draw list serialized as "ops".
+#[allow(clippy::too_many_arguments)]
+pub fn dividends(f: &Financials, divs: &[ChartEvent], splits: &[Split], annual: bool, basis: usize, shift: usize, window: usize, w: f64, dark: bool, hover: Option<usize>, now: f64) -> Value {
+    let (mut v, ops) = dividends_parts(f, divs, splits, annual, basis, shift, window, w, dark, hover, now);
+    v["ops"] = json!(if ops.is_empty() { String::new() } else { crate::session::ops_json(&ops) });
+    v
+}
+
+// MARK: Statements (StatementsTab): the income statement from SEC filings
+
+/// The income statement, the last 10 quarters or 8 years. JSON: {"title","annual","columns":[period labels, oldest
+/// first],"rows":[{title, strong (a line item; false for margins), cells:[{text|null, negative}]}],"footnote","empty"}.
+pub fn statements(f: &Financials, annual: bool, phone: bool) -> Value {
+    use crate::financials::key;
+    use std::collections::BTreeMap;
+    let prefix = if annual { "annual" } else { "quarterly" };
+    let series = |k: &str| -> BTreeMap<String, f64> {
+        let mut m = BTreeMap::new();
+        for (d, v) in f.statements.get(&format!("{prefix}{k}")).into_iter().flatten() {
+            m.entry(key(*d)).or_insert(*v);
+        }
+        m
+    };
+    let (rev, gp, op, ni, ep) = (series("TotalRevenue"), series("GrossProfit"), series("OperatingIncome"), series("NetIncome"), series("DilutedEPS"));
+    let mut dates: BTreeMap<String, f64> = BTreeMap::new();
+    let base = f.statements.get(&format!("{prefix}TotalRevenue")).or_else(|| f.statements.get(&format!("{prefix}NetIncome")));
+    for (d, _) in base.into_iter().flatten() {
+        dates.entry(key(*d)).or_insert(*d);
+    }
+    let all: Vec<&String> = dates.keys().collect();
+    let keys: Vec<&String> = all[all.len().saturating_sub(if annual { 8 } else { 10 })..].to_vec();
+    let margin = |m: &BTreeMap<String, f64>, k: &str| -> Option<String> {
+        let (a, r) = (m.get(k)?, rev.get(k)?);
+        (*r != 0.0).then(|| format!("{:.1}%", a / r * 100.0))
+    };
+    let money = |m: &BTreeMap<String, f64>, k: &str| m.get(k).map(|v| compact(*v));
+    type Cell<'a> = Box<dyn Fn(&str) -> Option<String> + 'a>;
+    let rows: Vec<(&str, Cell, bool)> = vec![
+        ("Revenue", Box::new(|k| money(&rev, k)), true),
+        ("Gross profit", Box::new(|k| money(&gp, k)), true),
+        ("Gross margin", Box::new(|k| margin(&gp, k)), false),
+        ("Operating income", Box::new(|k| money(&op, k)), true),
+        ("Operating margin", Box::new(|k| margin(&op, k)), false),
+        ("Net income", Box::new(|k| money(&ni, k)), true),
+        ("Net margin", Box::new(|k| margin(&ni, k)), false),
+        ("EPS diluted (GAAP)", Box::new(|k| ep.get(k).map(|v| eps(*v))), true),
+    ];
+    json!({
+        "title": "Income statement", "annual": annual,
+        "columns": keys.iter().map(|k| period_label(dates[*k], annual, phone)).collect::<Vec<_>>(),
+        "rows": rows.iter().map(|(t, cell, strong)| json!({"title": t, "strong": strong, "cells": keys.iter().map(|k| {
+            let v = cell(k);
+            json!({"text": v, "negative": v.as_deref().is_some_and(|s| s.starts_with('-'))})
+        }).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+        "footnote": "Source: SEC EDGAR 10-Q / 10-K filings (XBRL). Q4 values are the fiscal year minus Q1–Q3.",
+        "empty": keys.is_empty().then_some("No statement data (SEC filings are only available for US-listed filers)."),
+    })
+}
+
+/// Generated dividends for offline screenshots: 12 years of quarterly payments growing each year, a 4:1 split three
+/// years ago (payments before it in today's shares, as Yahoo gives them) and one special dividend.
+pub fn demo_dividends(now: f64) -> (Vec<ChartEvent>, Vec<Split>) {
+    use crate::events::EventKind;
+    let q = 91.31 * 86_400.0;
+    let last = now - 30.0 * 86_400.0;
+    let mut divs = vec![];
+    for i in 0..48 {
+        let t = last - (47 - i) as f64 * q;
+        let year = i / 4;
+        let amount = 0.12 * 1.08f64.powi(year) * if i == 30 { 4.0 } else { 1.0 };
+        divs.push(ChartEvent { time: t, kind: EventKind::Dividend, value: Some((amount * 10_000.0).round() / 10_000.0), estimate: None });
+    }
+    let splits = vec![Split { date: last - 12.5 * q, factor: 4.0, ratio: "4:1".into() }];
+    (divs, splits)
 }

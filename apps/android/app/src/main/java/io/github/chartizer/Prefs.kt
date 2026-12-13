@@ -31,10 +31,13 @@ fun ChartModel.applyPrefsAll(p: JSONObject) {
     appearance = prefs.optString("appearance", "system")
 }
 
-/** prefs.json at start, then the `prefs` extra (a debug hook for CI screenshots; not saved). */
-fun ChartModel.loadPrefs(extra: String?) {
+/** themes.json and prefs.json at start, then the `prefs` extra (a debug hook for CI screenshots; not saved).
+ *  Debug hook: popup=theme-demo or theme-edit adds a sample custom theme and picks it (Themes.kt). */
+fun ChartModel.loadPrefs(extra: String?, popup: String? = null) {
+    loadCustomThemes()
     if (prefsFile.exists()) runCatching { JSONObject(prefsFile.readText()) }.getOrNull()?.let { applyPrefsAll(it) }
     extra?.let { e -> runCatching { JSONObject(e) }.getOrNull()?.let { applyPrefsAll(it) } }
+    if (popup == "theme-demo" || popup == "theme-edit") customThemeDemo()
     applyPrefsAll(JSONObject())
     call(JSONObject().put("fn", "setSecContact").put("contact", prefs.optString("secContact")))
 }
@@ -50,10 +53,11 @@ fun ChartModel.setPref(change: JSONObject) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(model: ChartModel, demo: Boolean, startOnZones: Boolean = false) {
+fun SettingsScreen(model: ChartModel, demo: Boolean, startOnZones: Boolean = false, startOnThemeEditor: Boolean = false) {
     val scope = rememberCoroutineScope()
     val p = model.prefs
-    val choices = remember(p.toString()) { model.cmd("choices")?.let { JSONObject(it) } ?: JSONObject() }
+    var editTheme by remember { mutableStateOf(if (startOnThemeEditor) model.themeForEditorHook() else null) }
+    val choices = remember(p.toString(), customThemesRevision.intValue) { model.cmd("choices")?.let { JSONObject(it) } ?: JSONObject() }
     var picker by remember { mutableStateOf<String?>(if (startOnZones) "zone" else null) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item { Text("Settings", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp)) }
@@ -78,6 +82,7 @@ fun SettingsScreen(model: ChartModel, demo: Boolean, startOnZones: Boolean = fal
                 ListItem(headlineContent = { Text(title) }, supportingContent = { Text(name) }, modifier = Modifier.clickable { picker = key })
             }
         }
+        item { CustomThemesSection(model) { editTheme = it } }
         item { SectionTitle("Time") }
         item { ListItem(headlineContent = { Text("Time zone") }, supportingContent = { Text(p.optString("timeZoneTitle")) }, modifier = Modifier.clickable { picker = "zone" }) }
         item {
@@ -142,6 +147,7 @@ fun SettingsScreen(model: ChartModel, demo: Boolean, startOnZones: Boolean = fal
         "zone" -> ZoneSheet(model, onDismiss = { picker = null }) { model.setPref(JSONObject().put("chart.timeZone", it)); picker = null }
         else -> {}
     }
+    editTheme?.let { id -> key(id) { ThemeEditorSheet(model, id) { editTheme = null } } }
 }
 
 @Composable

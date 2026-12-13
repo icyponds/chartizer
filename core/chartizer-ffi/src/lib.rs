@@ -301,12 +301,21 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
             }
             r
         }
-        // The Financials window's content: {"fn":"finView","symbol","tab":"overview"|"eps"|"revenue","annual","basis",
-        // "shift","window","w","dark","hover","phone","demo"}.
+        // The Financials window's content: {"fn":"finView","symbol","tab":"overview"|"eps"|"revenue"|"estimates"|
+        // "dividends"|"statements","annual","basis","shift","window","w","dark","hover","phone","demo"}; "estimates"
+        // also takes "metric":"eps"|"revenue". Shapes: fin_view::overview / metric / estimates / dividends /
+        // statements, plus "name" and "source".
         "finView" => {
             use chartizer_core::fin_view;
-            let fin = if v["demo"].as_bool() == Some(true) {
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+            let demo = v["demo"].as_bool() == Some(true);
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+            let sym = v["symbol"].as_str().unwrap_or("").trim().to_string();
+            // Dividends come from their own request, in parallel with the financials.
+            let divs = (v["tab"].as_str() == Some("dividends")).then(|| {
+                let sym = sym.clone();
+                std::thread::spawn(move || if demo { fin_view::demo_dividends(now) } else { chartizer_data::dividends(&sym) })
+            });
+            let fin = if demo {
                 Ok(fin_view::demo(now))
             } else {
                 chartizer_data::financials(v["symbol"].as_str().unwrap_or("").trim(), &sec_contact())
@@ -330,6 +339,24 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
                             hover,
                             phone,
                         ),
+                        "estimates" => fin_view::estimates(&f, v["metric"].as_str() == Some("revenue"), v["annual"].as_bool().unwrap_or(false), w, dark, hover, phone),
+                        "dividends" => {
+                            let (d, s) = divs.and_then(|h| h.join().ok()).unwrap_or_default();
+                            fin_view::dividends(
+                                &f,
+                                &d,
+                                &s,
+                                v["annual"].as_bool().unwrap_or(false),
+                                v["basis"].as_u64().unwrap_or(0) as usize,
+                                v["shift"].as_u64().unwrap_or(0) as usize,
+                                v["window"].as_u64().unwrap_or(if phone { 6 } else { 10 }) as usize,
+                                w,
+                                dark,
+                                hover,
+                                now,
+                            )
+                        }
+                        "statements" => fin_view::statements(&f, v["annual"].as_bool().unwrap_or(false), phone),
                         _ => fin_view::overview(&f, w, dark, phone),
                     };
                     r["name"] = json!(f.name);
@@ -343,6 +370,8 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
         "optionsView" => options_view_call(&v),
         // Portfolios: see `portfolio_call`.
         "setPortfolios" | "portfolioView" | "portfolioEdit" => portfolio_call(v),
+        // Custom themes: see `themes_call`.
+        f if f.starts_with("theme") => themes_call(v),
         other => json!({"error": format!("unknown fn {other}")}),
     };
     r
@@ -665,5 +694,72 @@ mod tests {
         assert_eq!(v["payoff"]["priceRange"][0], 500.0);
         let v = call(serde_json::json!({"fn": "optionsView", "symbol": "SPY", "demo": true}));
         assert!(v["payoff"].is_null() && v["presets"].is_array());
+    }
+}
+
+/// Custom themes (themes.json, the Swift app's shape). The shell loads the file once with
+/// `{"fn":"themesLoad","file"}`; every edit returns `{"file","themes","colorKeys","theme"?}` (save `file` to
+/// themes.json, then re-apply prefs so charts redraw) or `{"error"}`. `themes` holds each theme's editor view
+/// (`CustomTheme::to_view`). Edits: `themeCreate {"name"?,"from"?}` (family id, Paper by default),
+/// `themeDuplicate {"id"}`, `themeRename {"id","name"}`, `themeSetColor {"id","dark","key","color"}` (key as in
+/// `colorKeys`, "ma1"…"ma8", "series1"…"series15"), `themeSetMonospaced {"id","dark","on"}`, `themeReset {"id"}`
+/// (colors back to the family it came from), `themeDelete {"id"}`, `themeImport {"text"}`, and `themeDemo` (a sample
+/// theme for screenshots, not meant to be saved). `themesList` reads; `themeExport {"id"}` gives `{"text","name"}`.
+fn themes_call(v: &serde_json::Value) -> serde_json::Value {
+    use chartizer_core::theme::{self, CustomThemes};
+    use serde_json::json;
+    let id = v["id"].as_str().unwrap_or("");
+    let dark = v["dark"].as_bool().unwrap_or(false);
+    let view = |picked: Option<theme::CustomTheme>| {
+        let c = theme::custom();
+        let mut o = json!({
+            "file": c.to_json(),
+            "themes": c.themes.iter().map(|t| t.to_view()).collect::<Vec<_>>(),
+            "colorKeys": theme::color_keys_json(),
+        });
+        if let Some(t) = picked {
+            o["theme"] = t.to_view();
+        }
+        o
+    };
+    let missing = || json!({"error": "No such theme."});
+    match v["fn"].as_str().unwrap_or("") {
+        "themesLoad" => {
+            theme::set_custom(CustomThemes::parse(v["file"].as_str().unwrap_or("[]")));
+            view(None)
+        }
+        "themesList" => view(None),
+        "themeCreate" => {
+            let t = theme::edit_custom(|c| c.create(v["name"].as_str().unwrap_or("My theme"), v["from"].as_str().unwrap_or("paper")));
+            view(Some(t))
+        }
+        "themeDemo" => {
+            let t = theme::edit_custom(|c| c.theme("Sunset").cloned().unwrap_or_else(|| c.demo()));
+            view(Some(t))
+        }
+        "themeDuplicate" => theme::edit_custom(|c| c.duplicate(id)).map(|t| view(Some(t))).unwrap_or_else(missing),
+        "themeRename" => theme::edit_custom(|c| c.rename(id, v["name"].as_str().unwrap_or(""))).map(|t| view(Some(t))).unwrap_or_else(missing),
+        "themeSetColor" => {
+            let mut m = serde_json::Map::new();
+            m.insert(v["key"].as_str().unwrap_or("").to_string(), v["color"].clone());
+            match theme::edit_custom(|c| c.set_colors(id, dark, &m)) {
+                Ok(t) => view(Some(t)),
+                Err(e) => json!({"error": e}),
+            }
+        }
+        "themeSetMonospaced" => theme::edit_custom(|c| c.set_monospaced(id, dark, v["on"].as_bool().unwrap_or(false))).map(|t| view(Some(t))).unwrap_or_else(missing),
+        "themeReset" => theme::edit_custom(|c| c.reset(id)).map(|t| view(Some(t))).unwrap_or_else(missing),
+        "themeDelete" => {
+            if theme::edit_custom(|c| c.delete(id)) { view(None) } else { missing() }
+        }
+        "themeExport" => match theme::custom().theme(id) {
+            Some(t) => json!({"text": theme::custom().export(id), "name": t.name}),
+            None => missing(),
+        },
+        "themeImport" => match theme::edit_custom(|c| c.import(v["text"].as_str().unwrap_or(""))) {
+            Ok(t) => view(Some(t)),
+            Err(e) => json!({"error": e}),
+        },
+        other => json!({"error": format!("unknown fn {other}")}),
     }
 }

@@ -20,10 +20,13 @@ public sealed partial class MainWindow
 
     private void LoadPrefs()
     {
+        // Custom themes first, so prefs naming one of them keep it.
+        LoadThemes();
         if (File.Exists(PrefsPath))
             try { if (JsonNode.Parse(File.ReadAllText(PrefsPath)) is JsonObject p) ApplyPrefsAll(p); } catch (JsonException) { }
         // Debug hook: CHARTIZER_PREFS, a prefs object applied at start (CI screenshots; not saved).
         if (Environment.GetEnvironmentVariable("CHARTIZER_PREFS") is { Length: > 0 } j && JsonNode.Parse(j) is JsonObject d) ApplyPrefsAll(d);
+        ThemeDemoHook();
         ApplyAppearance();
         InitPortfolios();
         Native.Call(new JsonObject { ["fn"] = "setSecContact", ["contact"] = (string?)Cmd(new { cmd = "prefs" })?["secContact"] ?? "" }.ToJsonString());
@@ -96,6 +99,7 @@ public sealed partial class MainWindow
             var items = choices["themes"]!.AsArray().Where(t => (bool?)t!["dark"] == dark).Select(t => ((string)t!["id"]!, (string)t["name"]!)).ToList();
             panel.Children.Add(Combo(title, items, (string?)prefs[key] ?? "", id => SetPref(new JsonObject { [key] = id })));
         }
+        AddThemesSection(panel, choices);
 
         panel.Children.Add(Header("Time"));
         var zone = new AutoSuggestBox { Header = "Time zone", PlaceholderText = (string?)prefs["timeZoneTitle"], QueryIcon = new SymbolIcon(Symbol.Find) };
@@ -152,7 +156,11 @@ public sealed partial class MainWindow
             XamlRoot = Root.XamlRoot,
         };
         dlg.Resources["ContentDialogMaxWidth"] = 560.0;
-        if (await dlg.ShowAsync() == ContentDialogResult.Secondary)
+        prefsDialog = dlg;
+        var result = await dlg.ShowAsync();
+        prefsDialog = null;
+        if (await RunPendingThemeEdit()) return;
+        if (result == ContentDialogResult.Secondary)
         {
             var reset = Cmd(new { cmd = "resetPrefs" })!;
             ApplyPrefsAll(reset);

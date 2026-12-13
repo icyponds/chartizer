@@ -398,3 +398,423 @@ impl PriceScale {
         (mid - half, mid + half)
     }
 }
+
+// MARK: - Custom themes (Theme.swift CustomTheme / CustomThemes)
+
+/// Custom theme ids start with this; their variants are `<id>-light` and `<id>-dark`.
+pub const CUSTOM_PREFIX: &str = "custom-";
+
+/// A theme the person made: a light and a dark variant, started from a built-in or another custom theme. Saved as an
+/// array of these in themes.json (the Swift app's shape: `{"id","name","light":ChartTheme,"dark":ChartTheme}`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CustomTheme {
+    pub id: String,
+    pub name: String,
+    pub light: ChartTheme,
+    pub dark: ChartTheme,
+    /// The family it was made from, for "Reset colors" (the Swift app doesn't keep it; Paper when missing).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+}
+
+/// Editable colors: key (also the export key), title and group, in the editor's order.
+pub const COLOR_KEYS: [(&str, &str, &str); 27] = [
+    ("background", "Background", "Chart"),
+    ("text", "Text", "Chart"),
+    ("axis", "Grid lines", "Chart"),
+    ("separator", "Pane dividers", "Chart"),
+    ("guide", "Crosshair and guides", "Chart"),
+    ("tag", "Price tags", "Chart"),
+    ("hover", "Hover", "Chart"),
+    ("upBody", "Up candle body", "Candles"),
+    ("downBody", "Down candle body", "Candles"),
+    ("upBorder", "Up candle border", "Candles"),
+    ("downBorder", "Down candle border", "Candles"),
+    ("upWick", "Up wick", "Candles"),
+    ("downWick", "Down wick", "Candles"),
+    ("line", "Line chart", "Candles"),
+    ("up", "Up (signals, bars)", "Candles"),
+    ("down", "Down (signals, bars)", "Candles"),
+    ("volUp", "Volume up", "Volume"),
+    ("volDown", "Volume down", "Volume"),
+    ("histUpSoft", "Histogram up, faded", "Volume"),
+    ("histDownSoft", "Histogram down, faded", "Volume"),
+    ("changeUp", "Change up (legend)", "Volume"),
+    ("changeDown", "Change down (legend)", "Volume"),
+    ("profileUp", "Profile up", "Volume profile"),
+    ("profileDown", "Profile down", "Volume profile"),
+    ("profileOutline", "Profile outline", "Volume profile"),
+    ("poc", "Point of control", "Volume profile"),
+    ("valueArea", "Value area", "Volume profile"),
+];
+
+/// "#abc", "abc123", " #AABBCC " → "#AABBCC"; None when it isn't a 3- or 6-digit hex color.
+pub fn normalized_hex(s: &str) -> Option<String> {
+    let mut h = s.trim().to_uppercase();
+    if let Some(r) = h.strip_prefix('#') {
+        h = r.to_string();
+    }
+    if h.len() == 3 {
+        h = h.chars().flat_map(|c| [c, c]).collect();
+    }
+    (h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit())).then(|| format!("#{h}"))
+}
+
+impl ChartTheme {
+    fn color_mut(&mut self, key: &str) -> Option<&mut String> {
+        Some(match key {
+            "background" => &mut self.background,
+            "text" => &mut self.text,
+            "axis" => &mut self.axis,
+            "separator" => &mut self.separator,
+            "guide" => &mut self.guide,
+            "tag" => &mut self.tag,
+            "hover" => &mut self.hover,
+            "upbody" => &mut self.up_body,
+            "downbody" => &mut self.down_body,
+            "upborder" => &mut self.up_border,
+            "downborder" => &mut self.down_border,
+            "upwick" => &mut self.up_wick,
+            "downwick" => &mut self.down_wick,
+            "line" => &mut self.line,
+            "up" => &mut self.up,
+            "down" => &mut self.down,
+            "volup" => &mut self.vol_up,
+            "voldown" => &mut self.vol_down,
+            "histupsoft" => &mut self.hist_up_soft,
+            "histdownsoft" => &mut self.hist_down_soft,
+            "changeup" => &mut self.change_up,
+            "changedown" => &mut self.change_down,
+            "profileup" => &mut self.profile_up,
+            "profiledown" => &mut self.profile_down,
+            "profileoutline" => &mut self.profile_outline,
+            "poc" => &mut self.poc,
+            "valuearea" => &mut self.value_area,
+            _ => return None,
+        })
+    }
+
+    /// Sets colors by key ("background", "ma1"…"ma8", "series1"…"series15"); returns the keys it didn't take
+    /// (unknown, or not a hex color).
+    pub fn apply_colors(&mut self, colors: &serde_json::Map<String, Value>) -> Vec<String> {
+        let mut unknown = vec![];
+        for (k, v) in colors {
+            let Some(hex) = v.as_str().and_then(normalized_hex) else {
+                unknown.push(k.clone());
+                continue;
+            };
+            let lk = k.to_lowercase();
+            let idx = |p: &str, n: usize| lk.strip_prefix(p).and_then(|r| r.parse::<usize>().ok()).filter(|i| (1..=n).contains(i));
+            if let Some(f) = self.color_mut(&lk) {
+                *f = hex;
+            } else if let Some(i) = idx("ma", 8) {
+                while self.moving_averages.len() < 8 {
+                    self.moving_averages.push("#888888".into());
+                }
+                self.moving_averages[i - 1] = hex;
+            } else if let Some(i) = idx("series", 15) {
+                while self.series.len() < 15 {
+                    self.series.push(palette::SERIES[self.series.len()].into());
+                }
+                self.series[i - 1] = hex;
+            } else {
+                unknown.push(k.clone());
+            }
+        }
+        unknown
+    }
+
+    /// Every editable color by key (the export's color sets).
+    pub fn colors(&self) -> serde_json::Map<String, Value> {
+        let mut t = self.clone();
+        let mut m = serde_json::Map::new();
+        for (k, _, _) in COLOR_KEYS {
+            m.insert(k.into(), Value::String(t.color_mut(&k.to_lowercase()).cloned().unwrap_or_default()));
+        }
+        for (i, c) in self.moving_averages.iter().enumerate() {
+            m.insert(format!("ma{}", i + 1), Value::String(c.clone()));
+        }
+        for (i, c) in self.series.iter().enumerate() {
+            m.insert(format!("series{}", i + 1), Value::String(c.clone()));
+        }
+        m
+    }
+}
+
+impl CustomTheme {
+    /// Variant ids follow the family id (`<id>-light`, `<id>-dark`) so `ChartTheme::family` finds the family.
+    pub fn normalize(&mut self) {
+        self.light.id = format!("{}-light", self.id);
+        self.light.dark = false;
+        self.light.name = format!("{} Light", self.name);
+        self.dark.id = format!("{}-dark", self.id);
+        self.dark.dark = true;
+        self.dark.name = format!("{} Dark", self.name);
+    }
+
+    pub fn variant(&self, dark: bool) -> &ChartTheme {
+        if dark { &self.dark } else { &self.light }
+    }
+
+    pub fn variant_mut(&mut self, dark: bool) -> &mut ChartTheme {
+        if dark { &mut self.dark } else { &mut self.light }
+    }
+
+    /// The editor's view: id, name, base, and each variant with its colors by key.
+    pub fn to_view(&self) -> Value {
+        let v = |t: &ChartTheme| serde_json::json!({"id": t.id, "name": t.name, "monospaced": t.monospaced, "colors": t.colors(), "background": t.background, "up": t.up_body, "down": t.down_body, "line": t.line});
+        serde_json::json!({"id": self.id, "name": self.name, "base": self.base.clone().unwrap_or_else(|| "paper".into()), "light": v(&self.light), "dark": v(&self.dark)})
+    }
+}
+
+/// The editor's color groups: `[{"group","keys":[{"key","title"}]}]`, then moving averages (ma1…8) and series (series1…15).
+pub fn color_keys_json() -> Value {
+    let mut groups: Vec<Value> = vec![];
+    for g in ["Chart", "Candles", "Volume", "Volume profile"] {
+        let keys: Vec<Value> = COLOR_KEYS.iter().filter(|e| e.2 == g).map(|e| serde_json::json!({"key": e.0, "title": e.1})).collect();
+        groups.push(serde_json::json!({"group": g, "keys": keys}));
+    }
+    let ma: Vec<Value> = (1..=8).map(|i| serde_json::json!({"key": format!("ma{i}"), "title": format!("Moving average {i}")})).collect();
+    let se: Vec<Value> = (1..=15).map(|i| serde_json::json!({"key": format!("series{i}"), "title": format!("Color {i}")})).collect();
+    groups.push(serde_json::json!({"group": "Moving averages", "keys": ma}));
+    groups.push(serde_json::json!({"group": "Indicator and compare colors", "keys": se}));
+    Value::Array(groups)
+}
+
+/// The person's custom themes: themes.json's contents.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CustomThemes {
+    pub themes: Vec<CustomTheme>,
+}
+
+impl CustomThemes {
+    /// themes.json's text (the Swift app's array). Entries that don't read are skipped.
+    pub fn parse(text: &str) -> CustomThemes {
+        let arr: Vec<Value> = serde_json::from_str(text).unwrap_or_default();
+        let themes = arr
+            .into_iter()
+            .filter_map(|v| serde_json::from_value::<CustomTheme>(v).ok())
+            .filter(|t| t.id.starts_with(CUSTOM_PREFIX))
+            .map(|mut t| {
+                t.normalize();
+                t
+            })
+            .collect();
+        CustomThemes { themes }
+    }
+
+    /// The file's text, as the Swift app writes it (pretty, sorted keys).
+    pub fn to_json(&self) -> String {
+        serde_json::to_value(&self.themes).and_then(|v| serde_json::to_string_pretty(&v)).unwrap_or_else(|_| "[]".into())
+    }
+
+    /// By id, name or a variant's id (case-insensitive).
+    pub fn theme(&self, id: &str) -> Option<&CustomTheme> {
+        let k = id.to_lowercase();
+        self.themes.iter().find(|t| t.id == k || t.name.to_lowercase() == k || t.light.id == k || t.dark.id == k)
+    }
+
+    fn index(&self, id: &str) -> Option<usize> {
+        let k = self.theme(id)?.id.clone();
+        self.themes.iter().position(|t| t.id == k)
+    }
+
+    /// A variant by its id (`custom-xxxx-light` / `-dark`).
+    pub fn variant(&self, id: &str) -> Option<&ChartTheme> {
+        self.themes.iter().flat_map(|t| [&t.light, &t.dark]).find(|t| t.id == id)
+    }
+
+    /// A unique name: "My theme", "My theme 2"… (also unlike the built-in families).
+    pub fn unique_name(&self, base: &str, except: Option<&str>) -> String {
+        let base = if base.trim().is_empty() { "My theme" } else { base.trim() };
+        let taken = |n: &str| {
+            let l = n.to_lowercase();
+            families().iter().any(|f| f.name.to_lowercase() == l) || self.themes.iter().any(|t| Some(t.id.as_str()) != except && t.name.to_lowercase() == l)
+        };
+        let mut n = base.to_string();
+        let mut k = 2;
+        while taken(&n) {
+            n = format!("{base} {k}");
+            k += 1;
+        }
+        n
+    }
+
+    /// The light and dark variants of a family (built-in or custom) by id or name.
+    pub fn family_variants(&self, id: &str) -> Option<(ChartTheme, ChartTheme)> {
+        let k = id.to_lowercase();
+        if let Some(f) = families().iter().find(|f| f.id == k || f.name.to_lowercase() == k) {
+            return Some((named(&f.light).clone(), named(&f.dark).clone()));
+        }
+        if let Some(t) = builtin().iter().find(|t| t.id == k) {
+            return self.family_variants(t.family());
+        }
+        self.theme(id).map(|t| (t.light.clone(), t.dark.clone()))
+    }
+
+    /// A new theme copying a family's two variants (Paper when unknown).
+    pub fn create(&mut self, name: &str, from: &str) -> CustomTheme {
+        let (light, dark) = self.family_variants(from).unwrap_or_else(|| (named("paper").clone(), named("paper-dark").clone()));
+        let base = self.theme(from).map(|t| t.base.clone()).unwrap_or_else(|| families().iter().find(|f| f.id == from.to_lowercase()).map(|f| f.id.clone()).or_else(|| builtin().iter().find(|t| t.id == from).map(|t| t.family().to_string())));
+        let mut id;
+        loop {
+            id = format!("{CUSTOM_PREFIX}{}", crate::watchlist::new_id().replace('-', "")[..8].to_lowercase());
+            if self.theme(&id).is_none() {
+                break;
+            }
+        }
+        let mut t = CustomTheme { id, name: self.unique_name(name, None), light, dark, base };
+        t.normalize();
+        self.themes.push(t.clone());
+        t
+    }
+
+    /// A copy named "<name> 2"…
+    pub fn duplicate(&mut self, id: &str) -> Option<CustomTheme> {
+        let t = self.theme(id)?.clone();
+        Some(self.create(&t.name, &t.id))
+    }
+
+    pub fn rename(&mut self, id: &str, name: &str) -> Option<CustomTheme> {
+        let i = self.index(id)?;
+        if !name.trim().is_empty() {
+            let n = self.unique_name(name, Some(&self.themes[i].id.clone()));
+            self.themes[i].name = n;
+            self.themes[i].normalize();
+        }
+        Some(self.themes[i].clone())
+    }
+
+    /// Colors by key on one variant. Err with the keys it didn't take.
+    pub fn set_colors(&mut self, id: &str, dark: bool, colors: &serde_json::Map<String, Value>) -> Result<CustomTheme, String> {
+        let i = self.index(id).ok_or_else(|| "No such theme.".to_string())?;
+        let bad = self.themes[i].variant_mut(dark).apply_colors(colors);
+        if !bad.is_empty() {
+            return Err(format!("Not a color or not a theme color: {}", bad.join(", ")));
+        }
+        Ok(self.themes[i].clone())
+    }
+
+    pub fn set_monospaced(&mut self, id: &str, dark: bool, on: bool) -> Option<CustomTheme> {
+        let i = self.index(id)?;
+        self.themes[i].variant_mut(dark).monospaced = on;
+        Some(self.themes[i].clone())
+    }
+
+    /// Every color back to the family it was made from (Paper when not known); name and id stay.
+    pub fn reset(&mut self, id: &str) -> Option<CustomTheme> {
+        let i = self.index(id)?;
+        let base = self.themes[i].base.clone().unwrap_or_else(|| "paper".into());
+        let (l, d) = self.family_variants(&base).filter(|_| !base.starts_with(CUSTOM_PREFIX)).unwrap_or_else(|| (named("paper").clone(), named("paper-dark").clone()));
+        self.themes[i].light = l;
+        self.themes[i].dark = d;
+        self.themes[i].normalize();
+        Some(self.themes[i].clone())
+    }
+
+    pub fn delete(&mut self, id: &str) -> bool {
+        match self.index(id) {
+            Some(i) => {
+                self.themes.remove(i);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// One theme as JSON: `{"chartizerTheme":1,"name","light":{colors},"dark":{colors},"monospaced"}`.
+    pub fn export(&self, id: &str) -> Option<String> {
+        let t = self.theme(id)?;
+        let o = serde_json::json!({"chartizerTheme": 1, "name": t.name, "light": t.light.colors(), "dark": t.dark.colors(), "monospaced": t.light.monospaced});
+        serde_json::to_string_pretty(&o).ok()
+    }
+
+    /// Reads an exported theme into a new one; missing colors come from Paper.
+    pub fn import(&mut self, text: &str) -> Result<CustomTheme, String> {
+        const BAD: &str = "That file isn't a Chartizer theme (it needs \"light\" and \"dark\" color sets).";
+        let o: Value = serde_json::from_str(text).map_err(|_| BAD.to_string())?;
+        let (Some(light), Some(dark)) = (o["light"].as_object(), o["dark"].as_object()) else {
+            return Err(BAD.into());
+        };
+        if !light.values().chain(dark.values()).all(Value::is_string) {
+            return Err(BAD.into());
+        }
+        self.create(o["name"].as_str().unwrap_or("Imported theme"), "paper");
+        let i = self.themes.len() - 1;
+        let th = &mut self.themes[i];
+        th.base = None;
+        th.light.apply_colors(light);
+        th.dark.apply_colors(dark);
+        if let Some(m) = o["monospaced"].as_bool() {
+            th.light.monospaced = m;
+            th.dark.monospaced = m;
+        }
+        Ok(th.clone())
+    }
+
+    /// A sample theme for screenshots: Synthwave's variants with warm candles and a deep plum background.
+    pub fn demo(&mut self) -> CustomTheme {
+        let t = self.create("Sunset", "synthwave");
+        let mut c = serde_json::Map::new();
+        for (k, v) in [("background", "#2B1B3D"), ("upBody", "#FFB347"), ("downBody", "#5B2A86"), ("upBorder", "#FFB347"), ("downBorder", "#C77DFF"), ("upWick", "#FFB347"), ("downWick", "#C77DFF"), ("line", "#FFB347"), ("volUp", "#FF8C42"), ("volDown", "#7B2CBF")] {
+            c.insert(k.into(), Value::String(v.into()));
+        }
+        let _ = self.set_colors(&t.id, true, &c);
+        c.insert("background".into(), Value::String("#FFF4E6".into()));
+        c.insert("downBody".into(), Value::String("#7B2CBF".into()));
+        self.set_colors(&t.id, false, &c).unwrap_or(t)
+    }
+}
+
+/// The custom themes every chart draws from (None until the shell loads themes.json).
+static CUSTOM: std::sync::RwLock<Option<CustomThemes>> = std::sync::RwLock::new(None);
+
+/// The loaded custom themes (empty before the shell loads them).
+pub fn custom() -> CustomThemes {
+    CUSTOM.read().ok().and_then(|g| g.clone()).unwrap_or_default()
+}
+
+/// Replaces the custom themes charts draw from.
+pub fn set_custom(t: CustomThemes) {
+    if let Ok(mut g) = CUSTOM.write() {
+        *g = Some(t);
+    }
+}
+
+/// Whether the shell has loaded themes.json (until then a missing custom theme isn't dropped from the settings).
+pub fn custom_loaded() -> bool {
+    CUSTOM.read().map(|g| g.is_some()).unwrap_or(false)
+}
+
+/// A built-in or custom theme variant by id.
+pub fn lookup(id: &str) -> Option<ChartTheme> {
+    if let Some(t) = builtin().iter().find(|t| t.id == id) {
+        return Some(t.clone());
+    }
+    CUSTOM.read().ok()?.as_ref()?.variant(id).cloned()
+}
+
+/// Families for the pickers, built-in then custom: `{"id","name","light","dark","custom"}` (variants as theme objects).
+pub fn all_families_json() -> Vec<Value> {
+    let mut out: Vec<Value> = families().iter().map(|f| serde_json::json!({"id": f.id, "name": f.name, "light": f.light, "dark": f.dark, "custom": false})).collect();
+    for t in custom().themes {
+        out.push(serde_json::json!({"id": t.id, "name": t.name, "light": t.light.id, "dark": t.dark.id, "custom": true}));
+    }
+    out
+}
+
+/// Every theme variant, built-in then custom.
+pub fn all_themes() -> Vec<ChartTheme> {
+    let mut v = builtin().to_vec();
+    for t in custom().themes {
+        v.push(t.light);
+        v.push(t.dark);
+    }
+    v
+}
+
+/// Changes the loaded custom themes in place (loading an empty set first if none was).
+pub fn edit_custom<R>(f: impl FnOnce(&mut CustomThemes) -> R) -> R {
+    let mut g = CUSTOM.write().unwrap_or_else(|e| e.into_inner());
+    f(g.get_or_insert_with(CustomThemes::default))
+}

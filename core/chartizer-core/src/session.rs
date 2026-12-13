@@ -138,7 +138,17 @@ impl Session {
     }
 
     fn apply_theme(&mut self) {
-        self.chart.theme = theme::named(self.prefs.theme_id(self.system_dark)).clone();
+        // A custom theme that was deleted (here, elsewhere or by sync) falls back to Paper's variant.
+        if theme::custom_loaded() {
+            if theme::lookup(&self.prefs.light_theme).is_none() {
+                self.prefs.light_theme = defaults::LIGHT_THEME.into();
+            }
+            if theme::lookup(&self.prefs.dark_theme).is_none() {
+                self.prefs.dark_theme = defaults::DARK_THEME.into();
+            }
+        }
+        let fallback = if self.is_dark() { defaults::DARK_THEME } else { defaults::LIGHT_THEME };
+        self.chart.theme = theme::lookup(self.prefs.theme_id(self.system_dark)).unwrap_or_else(|| theme::named(fallback).clone());
     }
 
     /// The chart's time zone for the current symbol.
@@ -167,11 +177,8 @@ impl Session {
     /// The pickers' choices: theme families, and time zones (Exchange, UTC, Local, recent ones, then all or a search).
     fn choices(&self, v: &Value) -> Value {
         use crate::timezones as tz;
-        let fams: Vec<Value> = theme::families()
-            .iter()
-            .map(|f| json!({"id": f.id, "name": f.name, "light": f.light, "dark": f.dark}))
-            .collect();
-        let themes: Vec<Value> = theme::builtin().iter().map(|t| json!({"id": t.id, "name": t.name, "dark": t.dark, "background": t.background, "up": t.up_body, "down": t.down_body, "line": t.line})).collect();
+        let fams: Vec<Value> = theme::all_families_json();
+        let themes: Vec<Value> = theme::all_themes().iter().map(|t| json!({"id": t.id, "name": t.name, "dark": t.dark, "background": t.background, "up": t.up_body, "down": t.down_body, "line": t.line, "custom": t.id.starts_with(theme::CUSTOM_PREFIX)})).collect();
         let q = v["query"].as_str().unwrap_or("");
         let mut zones: Vec<Value> = vec![];
         if q.is_empty() {

@@ -634,3 +634,40 @@ pub fn assemble(summary: Option<Financials>, mut ts: Series, sec: Series, foreca
     add_forecasts(&mut f, forecasts);
     Some(f)
 }
+
+// MARK: Dividends and splits (YahooProvider.events / splits)
+
+/// A stock split: `factor` new shares per old one (numerator / denominator; below 1 for a reverse split).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Split {
+    pub date: f64,
+    pub factor: f64,
+    /// "4:1".
+    pub ratio: String,
+}
+
+/// Yahoo chart `result[0]` with `events=div|split` to the dividends (amount > 0) and splits, each oldest first.
+pub fn parse_dividends_splits(r: &Value) -> (Vec<crate::events::ChartEvent>, Vec<Split>) {
+    use crate::events::{ChartEvent, EventKind};
+    let mut divs: Vec<ChartEvent> = r["events"]["dividends"]
+        .as_object()
+        .into_iter()
+        .flat_map(|m| m.values())
+        .filter_map(|v| {
+            let (t, a) = (num(&v["date"])?, num(&v["amount"])?);
+            (a > 0.0).then_some(ChartEvent { time: t, kind: EventKind::Dividend, value: Some(a), estimate: None })
+        })
+        .collect();
+    divs.sort_by(|a, b| a.time.total_cmp(&b.time));
+    let mut splits: Vec<Split> = r["events"]["splits"]
+        .as_object()
+        .into_iter()
+        .flat_map(|m| m.values())
+        .filter_map(|v| {
+            let (t, n, d) = (num(&v["date"])?, num(&v["numerator"])?, num(&v["denominator"])?);
+            (n > 0.0 && d > 0.0).then(|| Split { date: t, factor: n / d, ratio: v["splitRatio"].as_str().map(String::from).unwrap_or_else(|| format!("{}:{}", n as i64, d as i64)) })
+        })
+        .collect();
+    splits.sort_by(|a, b| a.date.total_cmp(&b.date));
+    (divs, splits)
+}

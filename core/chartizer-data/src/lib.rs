@@ -502,6 +502,33 @@ fn yahoo_events(symbol: &str) -> Vec<chartizer_core::events::ChartEvent> {
     out
 }
 
+/// Dividends (amount > 0) and splits for the Financials window's Dividends tab, oldest first: one weekly Yahoo chart
+/// over the full history (3-month bars keep only one dividend each). Empty for symbols Yahoo doesn't chart; cached in
+/// memory for 30 minutes.
+pub fn dividends(symbol: &str) -> (Vec<chartizer_core::events::ChartEvent>, Vec<chartizer_core::financials::Split>) {
+    use chartizer_core::events::ChartEvent;
+    use chartizer_core::financials::{parse_dividends_splits, Split};
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    type Entry = (f64, Vec<ChartEvent>, Vec<Split>);
+    static CACHE: OnceLock<Mutex<HashMap<String, Entry>>> = OnceLock::new();
+    if chartizer_core::expr::Expr::parse(symbol).is_some() || symbols::crypto_product(symbol).is_some() || chartizer_core::portfolio::Portfolio::is_portfolio(symbol) {
+        return (vec![], vec![]);
+    }
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some((t, d, s)) = cache.lock().ok().and_then(|g| g.get(symbol).cloned()) {
+        if now().t - t < 30.0 * 60.0 {
+            return (d, s);
+        }
+    }
+    let Ok(r) = chart_with(symbol, "max", "1wk", false, "&events=div%7Csplit") else { return (vec![], vec![]) };
+    let (d, s) = parse_dividends_splits(&r);
+    if let Ok(mut g) = cache.lock() {
+        g.insert(symbol.to_string(), (now().t, d.clone(), s.clone()));
+    }
+    (d, s)
+}
+
 fn sec_get(url: &str, contact: &str) -> Option<Value> {
     let ua = if contact.trim().is_empty() { "Chartizer personal charting app".to_string() } else { format!("Chartizer {}", contact.trim()) };
     let a = ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).user_agent(&ua).build();

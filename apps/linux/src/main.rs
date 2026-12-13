@@ -18,6 +18,7 @@ mod lists;
 mod paint;
 mod prefs;
 mod settings;
+mod themes;
 
 use adw::prelude::*;
 use chartizer_core::chart::AXIS_WIDTH;
@@ -683,6 +684,7 @@ fn build(app: &adw::Application) {
             "grid" => grid_btn.popup(),
             "layouts" => layout_btn.popup(),
             "prefs" => prefs::open(&state, &ui),
+            "theme-edit" => themes::open_editor_hook(&state, &ui),
             "financials" => financials::open(&state, &ui),
             "curve" => curve::open(&state, &ui),
             "options" => options::open(&state, &ui),

@@ -199,6 +199,7 @@ public sealed partial class MainWindow
             case "compare": CompareButton.Flyout?.ShowAt(CompareButton); break;
             case "grid": GridFlyout().ShowAt(GridButton); break;
             case "prefs": _ = OpenPrefs(); break;
+            case "theme-edit": _ = OpenThemeEditorHook(); break;
             case "curve": _ = OpenCurve(); break;
             case "portfolios": _ = OpenPortfolios(); break;
             case "options": _ = OpenOptions(Environment.GetEnvironmentVariable("CHARTIZER_OPTIONS_PRESET")); break;

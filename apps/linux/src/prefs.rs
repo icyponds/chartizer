@@ -23,6 +23,8 @@ pub fn apply_all(state: &Shared, v: &Value) {
 
 /// prefs.json at start (and the appearance it sets).
 pub fn load(state: &Shared) {
+    // Custom themes first, so prefs naming one of them keep it.
+    crate::themes::load();
     if let Some(v) = std::fs::read_to_string(path()).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
         apply_all(state, &v);
     }
@@ -30,6 +32,7 @@ pub fn load(state: &Shared) {
     if let Some(v) = env("CHARTIZER_PREFS").and_then(|j| serde_json::from_str::<Value>(&j).ok()) {
         apply_all(state, &v);
     }
+    crate::themes::demo_hook(state);
     apply_appearance(state);
 }
 
@@ -53,7 +56,7 @@ pub fn apply_appearance(state: &Shared) {
     adw::StyleManager::default().set_color_scheme(scheme);
 }
 
-fn set(state: &Shared, ui: &Rc<Ui>, v: Value) {
+pub(crate) fn set(state: &Shared, ui: &Rc<Ui>, v: Value) {
     let z = v.get("chart.timeZone").cloned();
     apply_all(state, &v);
     if let Some(z) = z {
@@ -87,13 +90,18 @@ fn combo(title: &str, items: &[(String, String)], current: &str) -> adw::ComboRo
 
 /// Opens the Settings window.
 pub fn open(state: &Shared, ui: &Rc<Ui>) {
+    open_dialog(state, ui);
+}
+
+pub(crate) fn open_dialog(state: &Shared, ui: &Rc<Ui>) -> adw::PreferencesDialog {
     let dialog = adw::PreferencesDialog::new();
     dialog.set_title("Settings");
     fill(&dialog, state, ui);
     dialog.present(Some(&ui.window));
+    dialog
 }
 
-fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>) {
+pub(crate) fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>) {
     while let Some(p) = dialog.visible_page() {
         dialog.remove(&p);
     }
@@ -135,6 +143,7 @@ fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>) {
         look.add(&row);
     }
     general.add(&look);
+    general.add(&crate::themes::group(dialog, state, ui));
 
     // Time: the chart's zone (search all zones), this device's time under it, empty bars on the right, extended hours.
     let time = adw::PreferencesGroup::builder().title("Time").build();

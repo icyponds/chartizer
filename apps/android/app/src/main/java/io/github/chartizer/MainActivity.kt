@@ -236,7 +236,7 @@ class MainActivity : ComponentActivity() {
         val extra = { k: String -> intent.getStringExtra(k)?.takeIf { it.isNotEmpty() } }
         setContent {
             val ctx = LocalContext.current
-            val model = remember { ChartModel(false, ctx.filesDir).also { it.loadPrefs(extra("prefs")); it.initPortfolios() } }
+            val model = remember { ChartModel(false, ctx.filesDir).also { it.loadPrefs(extra("prefs"), extra("popup")); it.initPortfolios() } }
             val system = extra("dark") != null || isSystemInDarkTheme()
             val dark = when (model.appearance) { "light" -> false; "dark" -> true; else -> system }
             val scheme = when {
@@ -290,7 +290,7 @@ fun App(model: ChartModel, extra: (String) -> String?) {
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             if (tab == 0) WatchlistScreen(model, extra("popup")) { sym -> tab = 1; scope.launch { model.load(sym, null, demo) } }
-            else if (tab == 2) SettingsScreen(model, demo, extra("popup") == "zones")
+            else if (tab == 2) SettingsScreen(model, demo, extra("popup") == "zones", extra("popup") == "theme-edit")
             else ChartScreen(model, demo, extra("popup"), extra("draw_demo") != null, extra("search"), extra("events"), extra("overlays"))
         }
     }
@@ -461,12 +461,12 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     }
     if (settingsPage >= 0) ChartSettingsSheet(model, settingsPage) { settingsPage = -1 }
     if (gridSheet) GridSheet(model, demo) { gridSheet = false }
-    // Debug hook: popup=financials, financials-overview, financials-annual.
+    // Debug hook: popup=financials, financials-overview | -estimates | -dividends | -statements, financials-annual.
     // Debug hook: popup=options, or options:<preset name>.
     if (options) OptionsSheet(model, demo, popup?.takeIf { it.startsWith("options:") }?.substringAfter(":")) { options = false }
     if (portfolios) PortfoliosSheet(model, onChart = { sym -> portfolios = false; scope.launch { model.load(sym, null, false) } }) { portfolios = false }
     if (curve) CurveSheet(model, demo, extraOverlays) { curve = false }
-    if (financials) FinancialsSheet(model, demo, if (popup == "financials-overview") "overview" else null, popup == "financials-annual") { financials = false }
+    if (financials) FinancialsSheet(model, demo, popup?.removePrefix("financials-")?.takeIf { it in listOf("overview", "estimates", "dividends", "statements") }, popup == "financials-annual") { financials = false }
     if (studySheet) {
         ModalBottomSheet(onDismissRequest = { studySheet = false }) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {

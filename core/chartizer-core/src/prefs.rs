@@ -68,10 +68,12 @@ impl Prefs {
         if let Some(a) = s("appearance").filter(|a| ["system", "light", "dark"].contains(&a.as_str())) {
             self.appearance = a;
         }
-        if let Some(t) = s("lightTheme").filter(|t| crate::theme::builtin().iter().any(|x| &x.id == t)) {
+        // Built-in ids, or a custom theme's variant (dropped later if that theme doesn't exist).
+        let known = |t: &String| crate::theme::builtin().iter().any(|x| &x.id == t) || t.starts_with(crate::theme::CUSTOM_PREFIX);
+        if let Some(t) = s("lightTheme").filter(known) {
             self.light_theme = t;
         }
-        if let Some(t) = s("darkTheme").filter(|t| crate::theme::builtin().iter().any(|x| &x.id == t)) {
+        if let Some(t) = s("darkTheme").filter(known) {
             self.dark_theme = t;
         }
         if let Some(z) = s("chart.timeZone").filter(|z| crate::timezones::is_valid(z)) {

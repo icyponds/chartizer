@@ -60,6 +60,7 @@ jobs:
           Shot "events-aapl" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "D" }
           Shot "theme-midnight-tokyo" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_PREFS = '{"appearance":"dark","darkTheme":"midnight","chart.timeZone":"Asia/Tokyo"}' }
           Shot "formula" @{ CHARTIZER_SYMBOL = "(NVDA+AMD)/2"; CHARTIZER_INTERVAL = "D" }
+          Shot "theme-custom-dark" @{ CHARTIZER_DEMO = "1"; CHARTIZER_THEME_DEMO = "1"; CHARTIZER_STUDIES = "BB,RSI"; CHARTIZER_PREFS = '{"appearance":"dark"}' }
           # Menus and flyouts are popups outside a XAML capture: take those from the desktop.
           function Desktop($name, $vars) {
             Remove-Item env:CHARTIZER_SCREENSHOT -ErrorAction SilentlyContinue
@@ -88,9 +89,13 @@ jobs:
           Remove-Item "$env:APPDATA\Chartizer\layouts.json" -ErrorAction SilentlyContinue
           Desktop "events-card" @{ CHARTIZER_DEMO = "1"; CHARTIZER_EVENTS = "card" }
           Desktop "prefs" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "prefs" }
+          Desktop "theme-editor" @{ CHARTIZER_DEMO = "1"; CHARTIZER_THEME_DEMO = "1"; CHARTIZER_POPUP = "theme-edit" }
           Desktop "financials-eps" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "financials" }
           Desktop "financials-overview" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "financials"; CHARTIZER_FIN_TAB = "overview" }
           Desktop "financials-annual-dark" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "financials"; CHARTIZER_FIN_ANNUAL = "1"; CHARTIZER_DARK = "1" }
+          Desktop "financials-estimates" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "financials"; CHARTIZER_FIN_TAB = "estimates" }
+          Desktop "financials-dividends" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "financials"; CHARTIZER_FIN_TAB = "dividends" }
+          Desktop "financials-statements" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "financials"; CHARTIZER_FIN_TAB = "statements" }
           Desktop "curve-crude" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SYMBOL = "CL1!"; CHARTIZER_POPUP = "curve"; CHARTIZER_CURVE_OVERLAYS = "1M,1Y" }
           Desktop "options-chain" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "options" }
           Desktop "options-condor-dark" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "options"; CHARTIZER_OPTIONS_PRESET = "Iron condor"; CHARTIZER_DARK = "1" }
