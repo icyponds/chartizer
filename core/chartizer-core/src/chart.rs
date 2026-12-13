@@ -8,7 +8,7 @@ use crate::format::{fmt, nice_step, pane_label, pct};
 use crate::indicators::{LineStyle, StudyOutput};
 use crate::model::Interval;
 use crate::ta::{max2, min2};
-use crate::theme::{heikin_ashi, ChartStyle, ChartTheme, ChartType, PriceScale};
+use crate::theme::{heikin_ashi, palette, ChartStyle, ChartTheme, ChartType, PriceScale};
 use crate::Bar;
 use chrono::{Datelike, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
@@ -154,6 +154,13 @@ pub struct Chart {
     /// How many of `panes` sit above the price chart.
     pub panes_above: usize,
     pub hover: Option<(f64, f64)>,
+    /// The symbol's drawings, the selected one, and the tool being placed with the points placed so far.
+    pub drawings: Vec<crate::drawings::Drawing>,
+    pub selected: Option<String>,
+    pub active_tool: Option<crate::drawings::DrawingTool>,
+    pub pending: Vec<crate::drawings::ChartPoint>,
+    /// Magnet mode: points snap to the nearest high, low, open or close.
+    pub magnet: bool,
 }
 
 /// Visible bars and the mappings between bars, prices and points.
@@ -233,6 +240,9 @@ fn local(t: f64, tz: Tz) -> chrono::DateTime<Tz> {
     Utc.timestamp_opt(t.floor() as i64, 0).single().unwrap_or_default().with_timezone(&tz)
 }
 
+#[path = "chart_drawings.rs"]
+mod chart_drawings;
+
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -281,6 +291,11 @@ impl Chart {
             panes: vec![],
             panes_above: 0,
             hover: None,
+            drawings: vec![],
+            selected: None,
+            active_tool: None,
+            pending: vec![],
+            magnet: false,
         }
     }
 
@@ -489,6 +504,7 @@ impl Chart {
                 self.study(&mut ops, out, &f, &|v| f.y(v, None), None);
             }
         }
+        self.render_drawings(&mut ops, &f, plot);
         // Last price.
         let ink = self.tc(&t.line);
         let last = self.bars[self.bars.len() - 1];

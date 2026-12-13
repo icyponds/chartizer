@@ -5,6 +5,7 @@
 pub mod bars;
 pub mod calendar;
 pub mod chart;
+pub mod drawings;
 pub mod expr;
 pub mod format;
 pub mod futures;

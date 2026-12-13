@@ -114,6 +114,7 @@ dependencies = [
  "ab_glyph",
  "chartizer-core",
  "png",
+ "serde_json",
  "tiny-skia",
 ]
 

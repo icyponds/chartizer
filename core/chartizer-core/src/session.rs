@@ -5,6 +5,7 @@ use crate::chart::{moving_average, Chart, Pane, SeriesLine};
 use crate::format::{fmt, fmt_change};
 use crate::indicators::{MaKind, PriceSource, StudyKind};
 use crate::records::{MovingAverage, StudyRecord};
+use crate::drawings::{index_of, time_at_index, ChartPoint, Drawing, DrawingTool};
 use crate::watchlist::new_id;
 use serde_json::{json, Value};
 use crate::symbols::{crypto_product, display};
@@ -62,6 +63,19 @@ pub struct Session {
     pub averages: Vec<MovingAverage>,
     /// Last size rendered, for hit testing and pane heights.
     pub size: (f64, f64),
+    /// Drawings by symbol (Store.drawings); the chart holds the current symbol's.
+    pub drawings: std::collections::BTreeMap<String, Vec<Drawing>>,
+    drawings_symbol: String,
+    drag: Option<DrawingDrag>,
+}
+
+/// A drawing being dragged: one of its points (a handle) or all of them (the body).
+#[derive(Clone, Debug)]
+struct DrawingDrag {
+    id: String,
+    handle: Option<usize>,
+    start: ChartPoint,
+    original: Drawing,
 }
 
 impl Default for Session {
@@ -82,6 +96,9 @@ impl Session {
             studies: vec![],
             averages: MovingAverage::defaults(|_| new_id()),
             size: (1000.0, 700.0),
+            drawings: Default::default(),
+            drawings_symbol: String::new(),
+            drag: None,
         }
     }
 
@@ -94,7 +111,122 @@ impl Session {
     }
 
     /// New bars for the current symbol and timeframe: the view goes back to the latest bar.
+    /// Keeps the chart's drawings in step with the symbol shown (called before anything that reads them).
+    pub fn sync_drawings(&mut self) {
+        if self.drawings_symbol == self.symbol {
+            return;
+        }
+        let old = std::mem::take(&mut self.chart.drawings);
+        if !self.drawings_symbol.is_empty() {
+            if old.is_empty() {
+                self.drawings.remove(&self.drawings_symbol);
+            } else {
+                self.drawings.insert(self.drawings_symbol.clone(), old);
+            }
+        }
+        self.chart.drawings = self.drawings.get(&self.symbol).cloned().unwrap_or_default();
+        self.chart.selected = None;
+        self.chart.pending.clear();
+        self.drag = None;
+        self.drawings_symbol = self.symbol.clone();
+    }
+
+    /// Writes the chart's drawings back into the by-symbol map.
+    fn store_drawings(&mut self) {
+        if self.chart.drawings.is_empty() {
+            self.drawings.remove(&self.symbol);
+        } else {
+            self.drawings.insert(self.symbol.clone(), self.chart.drawings.clone());
+        }
+    }
+
+    fn frame(&self) -> Option<crate::chart::Frame> {
+        self.chart.frame(self.chart.plot_rect(self.size.0, self.size.1))
+    }
+
+    /// A click or tap at (x, y): places a point of the tool being drawn, else selects the drawing there (or clears
+    /// the selection). `touch` widens the hit area.
+    pub fn tap(&mut self, x: f64, y: f64, touch: bool) -> Value {
+        self.sync_drawings();
+        let Some(f) = self.frame() else { return json!({"consumed": false}) };
+        if let Some(tool) = self.chart.active_tool {
+            if !f.plot.contains(x, y) {
+                return json!({"consumed": false});
+            }
+            let p = self.chart.chart_point(x, y, &f);
+            self.chart.pending.push(p);
+            if self.chart.pending.len() >= tool.clicks() {
+                let d = Drawing::placed(tool, &self.chart.pending);
+                self.chart.selected = Some(d.id.clone());
+                self.chart.drawings.push(d);
+                self.chart.pending.clear();
+                self.chart.active_tool = None;
+                self.store_drawings();
+                return json!({"consumed": true, "placed": true, "selected": self.chart.selected});
+            }
+            return json!({"consumed": true, "pending": self.chart.pending.len()});
+        }
+        let hit = self.chart.hit_drawing(x, y, &f, if touch { 28.0 } else { 10.0 });
+        self.chart.selected = hit.map(|i| self.chart.drawings[i].id.clone());
+        json!({"consumed": hit.is_some(), "selected": self.chart.selected})
+    }
+
+    /// Starts dragging a handle of the selected drawing, or its body; false when (x, y) is on neither, so the
+    /// shell pans instead.
+    pub fn drag_begin(&mut self, x: f64, y: f64, touch: bool) -> bool {
+        self.sync_drawings();
+        let Some(f) = self.frame() else { return false };
+        let Some(id) = self.chart.selected.clone() else { return false };
+        let Some(d) = self.chart.drawings.iter().find(|d| d.id == id).cloned() else { return false };
+        let reach = if touch { 22.0 } else { 8.0 };
+        let handle = self.chart.handles(&d, &f).iter().position(|h| (h.0 - x).hypot(h.1 - y) <= reach);
+        let on_body = self.chart.hit_drawing(x, y, &f, if touch { 28.0 } else { 10.0 }).map(|i| self.chart.drawings[i].id == id).unwrap_or(false);
+        if handle.is_none() && !on_body {
+            return false;
+        }
+        let start = ChartPoint { time: time_at_index(&self.chart.bars, f.f_index(x)), price: f.price_at(y) };
+        self.drag = Some(DrawingDrag { id, handle, start, original: d });
+        true
+    }
+
+    pub fn drag_to(&mut self, x: f64, y: f64) {
+        let (Some(dr), Some(f)) = (self.drag.clone(), self.frame()) else { return };
+        let Some(i) = self.chart.drawings.iter().position(|d| d.id == dr.id) else { return };
+        let mut d = dr.original.clone();
+        match dr.handle {
+            Some(h) => {
+                let p = self.chart.chart_point(x, y, &f);
+                match h {
+                    0 => d.a = p,
+                    1 => d.b = p,
+                    _ => d.c = Some(p),
+                }
+                // One-point tools keep both points together.
+                if d.tool.clicks() == 1 {
+                    d.b = d.a;
+                }
+            }
+            None => {
+                let bars = &self.chart.bars;
+                let di = (f.f_index(x) - index_of(bars, dr.start.time)).round();
+                let dp = f.price_at(y) - dr.start.price;
+                let shift = |p: ChartPoint| ChartPoint { time: time_at_index(bars, index_of(bars, p.time) + di), price: p.price + dp };
+                d.a = shift(d.a);
+                d.b = shift(d.b);
+                d.c = d.c.map(shift);
+            }
+        }
+        self.chart.drawings[i] = d;
+    }
+
+    pub fn drag_end(&mut self) {
+        if self.drag.take().is_some() {
+            self.store_drawings();
+        }
+    }
+
     pub fn set_bars(&mut self, bars: Vec<Bar>) {
+        self.sync_drawings();
         self.chart.close_only = is_close_only(&bars, crypto_product(&self.symbol).is_some());
         self.chart.bars = bars;
         self.chart.interval = self.interval;
@@ -219,6 +351,78 @@ impl Session {
                 self.averages_json()
             }
             "maKinds" => json!(MaKind::ALL.iter().map(|k| k.name()).collect::<Vec<_>>()),
+            "tools" => json!(DrawingTool::ALL
+                .iter()
+                .enumerate()
+                .map(|(i, t)| json!({"name": t.name(), "clicks": t.clicks(), "favorite": i < DrawingTool::FAVORITES, "icon": crate::drawings::icon_path(&t.icon())}))
+                .collect::<Vec<_>>()),
+            "icons" => json!({"magnet": crate::drawings::icon_path(&crate::drawings::magnet_icon())}),
+            "drawState" => {
+                self.sync_drawings();
+                json!({
+                    "tool": self.chart.active_tool.map(|t| t.name()),
+                    "pending": self.chart.pending.len(),
+                    "magnet": self.chart.magnet,
+                    "selected": self.chart.selected,
+                    "count": self.chart.drawings.len(),
+                    "color": self.chart.selected.as_ref().and_then(|s| self.chart.drawings.iter().find(|d| &d.id == s)).map(|d| d.color.clone()),
+                })
+            }
+            "setTool" => {
+                self.sync_drawings();
+                self.chart.active_tool = v.get("tool").and_then(Value::as_str).and_then(DrawingTool::from_name);
+                self.chart.pending.clear();
+                self.chart.selected = None;
+                json!({"tool": self.chart.active_tool.map(|t| t.name())})
+            }
+            "magnet" => {
+                if let Some(on) = v.get("on").and_then(Value::as_bool) {
+                    self.chart.magnet = on;
+                }
+                json!({"magnet": self.chart.magnet})
+            }
+            "tap" => {
+                let (x, y) = (v["x"].as_f64().unwrap_or(-1.0), v["y"].as_f64().unwrap_or(-1.0));
+                self.tap(x, y, v["touch"].as_bool().unwrap_or(false))
+            }
+            "dragBegin" => json!({"dragging": self.drag_begin(v["x"].as_f64().unwrap_or(-1.0), v["y"].as_f64().unwrap_or(-1.0), v["touch"].as_bool().unwrap_or(false))}),
+            "dragTo" => {
+                self.drag_to(v["x"].as_f64().unwrap_or(0.0), v["y"].as_f64().unwrap_or(0.0));
+                json!({})
+            }
+            "dragEnd" => {
+                self.drag_end();
+                json!({})
+            }
+            "deleteSelected" => {
+                self.sync_drawings();
+                if let Some(sel) = self.chart.selected.take() {
+                    self.chart.drawings.retain(|d| d.id != sel);
+                    self.store_drawings();
+                }
+                json!({"count": self.chart.drawings.len()})
+            }
+            "clearDrawings" => {
+                self.sync_drawings();
+                self.chart.drawings.clear();
+                self.chart.selected = None;
+                self.store_drawings();
+                json!({"count": 0})
+            }
+            "setDrawingColor" => {
+                self.sync_drawings();
+                if let (Some(sel), Some(c)) = (self.chart.selected.clone(), v.get("color").and_then(Value::as_str)) {
+                    if let Some(d) = self.chart.drawings.iter_mut().find(|d| d.id == sel) {
+                        d.color = c.to_string();
+                    }
+                    self.store_drawings();
+                }
+                json!({})
+            }
+            "drawings" => {
+                self.sync_drawings();
+                Value::Array(self.chart.drawings.iter().map(Drawing::to_json).collect())
+            }
             "settings" => self.settings_json(),
             "applySettings" => {
                 self.apply_settings(v.get("settings").unwrap_or(&Value::Null));
@@ -230,9 +434,19 @@ impl Session {
 
     /// What the shells save: `{"studies": […], "movingAverages": […]}` in the Swift app's shapes.
     pub fn settings_json(&self) -> Value {
+        let mut drawings = self.drawings.clone();
+        if !self.drawings_symbol.is_empty() {
+            if self.chart.drawings.is_empty() {
+                drawings.remove(&self.drawings_symbol);
+            } else {
+                drawings.insert(self.drawings_symbol.clone(), self.chart.drawings.clone());
+            }
+        }
         json!({
             "studies": self.studies.iter().map(StudyRecord::to_json).collect::<Vec<_>>(),
             "movingAverages": self.averages_json(),
+            "drawings": drawings.iter().map(|(k, v)| (k.clone(), Value::Array(v.iter().map(Drawing::to_json).collect()))).collect::<serde_json::Map<_, _>>(),
+            "magnet": self.chart.magnet,
         })
     }
 
@@ -247,6 +461,19 @@ impl Session {
         }
         if let Some(m) = v.get("movingAverages") {
             self.set_averages(m);
+        }
+        if let Some(d) = v.get("drawings").and_then(Value::as_object) {
+            self.drawings = d
+                .iter()
+                .map(|(k, a)| (k.clone(), a.as_array().map(|a| a.iter().filter_map(Drawing::from_json).collect()).unwrap_or_default()))
+                .filter(|(_, v): &(String, Vec<Drawing>)| !v.is_empty())
+                .collect();
+            self.drawings_symbol.clear();
+            self.chart.drawings.clear();
+            self.sync_drawings();
+        }
+        if let Some(m) = v.get("magnet").and_then(Value::as_bool) {
+            self.chart.magnet = m;
         }
         self.recompute();
     }
@@ -308,6 +535,7 @@ impl Session {
     }
 
     pub fn render(&mut self, w: f64, h: f64) -> Vec<crate::chart::Op> {
+        self.sync_drawings();
         self.size = (w, h);
         self.chart.render(w, h)
     }
