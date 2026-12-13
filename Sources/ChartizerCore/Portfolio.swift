@@ -329,18 +329,33 @@ enum PortfolioEngine {
 }
 
 /// portfolios.json, next to the watchlists; synced through iCloud like them.
+/// The file's model is portfolios.rs in the Rust core: it reads the file as Swift's decoder did and writes the text.
 enum PortfoliosFile {
     static var url: URL { LocalWatchlists.url.deletingLastPathComponent().appendingPathComponent("portfolios.json") }
-    static func load() -> [Portfolio] {
-        guard let d = try? Data(contentsOf: url) else { return [] }
+    static func load() -> [Portfolio] { (try? Data(contentsOf: url)).map(decode) ?? [] }
+
+    /// The portfolios in a file's contents (none when it can't be read).
+    static func decode(_ d: Data) -> [Portfolio] {
+        guard let t = RustCore.call("portfoliosLoad", ["text": String(decoding: d, as: UTF8.self)])?["text"] as? String else { return [] }
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        return (try? dec.decode([Portfolio].self, from: d)) ?? []
+        return (try? dec.decode([Portfolio].self, from: Data(t.utf8))) ?? []
     }
+
+    static func text(_ p: [Portfolio]) -> String? {
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+        guard let d = try? enc.encode(p) else { return nil }
+        return RustCore.call("portfoliosText", ["list": String(decoding: d, as: UTF8.self)])?["text"] as? String
+    }
+
     static func save(_ p: [Portfolio]) {
-        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]; enc.dateEncodingStrategy = .iso8601
-        guard let d = try? enc.encode(p) else { return }
+        guard let t = text(p) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? d.write(to: url, options: .atomic)
+        try? Data(t.utf8).write(to: url, options: .atomic)
+    }
+
+    /// A unique name ("Portfolio", "Portfolio 2"…), or with `copyOf` a copy's ("NAME copy", "NAME copy 2"…).
+    static func name(_ base: String, copyOf: String? = nil, among p: [Portfolio]) -> String {
+        RustCore.call("portfolioName", ["names": p.map(\.name), "base": base, "copyOf": copyOf ?? NSNull()])?["r"] as? String ?? base
     }
 }
 
@@ -351,11 +366,7 @@ extension Store {
     }
 
     /// A unique name: "Portfolio", "Portfolio 2"…
-    func newPortfolioName(_ base: String = "Portfolio") -> String {
-        var n = base, k = 2
-        while portfolios.contains(where: { Portfolio.symbolName($0.name) == Portfolio.symbolName(n) }) { n = "\(base) \(k)"; k += 1 }
-        return n
-    }
+    func newPortfolioName(_ base: String = "Portfolio") -> String { PortfoliosFile.name(base, among: portfolios) }
 
     /// After portfolios change: the book that data loading reads, cached bars, and a renamed portfolio's symbol wherever
     /// it's in use.
@@ -381,21 +392,7 @@ extension Store {
     }
 
     /// Keeps the "Portfolios" watchlist equal to the saved portfolios: there once one exists, gone when none is left.
-    func syncPortfoliosList() {
-        let syms = portfolios.map(\.symbol)
-        if let i = watchlists.firstIndex(where: \.isPortfolios) {
-            if syms.isEmpty {
-                if watchlists.count > 1 {
-                    watchlists.remove(at: i)
-                    if selectedListID == Watchlist.portfoliosID { selectedListID = watchlists.first?.id }
-                }
-            } else if watchlists[i].symbols != syms || watchlists[i].name != "Portfolios" {
-                watchlists[i].symbols = syms; watchlists[i].name = "Portfolios"
-            }
-        } else if !syms.isEmpty {
-            watchlists.append(Watchlist(id: Watchlist.portfoliosID, name: "Portfolios", symbols: syms))
-        }
-    }
+    func syncPortfoliosList() { applyListEdit(["op": "syncPortfolios", "symbols": portfolios.map(\.symbol)]) }
 }
 
 /// Currencies a portfolio can be based in, and the minor units some exchanges quote in.

@@ -5,57 +5,46 @@ import SwiftUI
 
 extension Watchlist {
     static func isHeader(_ s: String) -> Bool { s.hasPrefix("###") }
-    static func header(_ name: String) -> String { "###" + name.trimmingCharacters(in: .whitespaces).uppercased() }
 
-    var sections: [String] { symbols.filter(Self.isHeader).map { String($0.dropFirst(3)) } }
+    var sections: [String] { RustCore.call("wlSections", ["symbols": symbols])?["sections"] as? [String] ?? [] }
 
     func section(of symbol: String) -> String? {
-        guard let i = symbols.firstIndex(of: symbol) else { return nil }
-        return symbols[..<i].last(where: Self.isHeader).map { String($0.dropFirst(3)) }
-    }
-
-    /// Index just past the last row of a section (where a new ticker for that section goes).
-    private func endIndex(ofSection name: String) -> Int? {
-        guard let h = symbols.firstIndex(of: "###" + name) else { return nil }
-        return symbols[(h + 1)...].firstIndex(where: Self.isHeader) ?? symbols.count
+        RustCore.call("wlSections", ["symbols": symbols, "of": symbol])?["of"] as? String
     }
 
     /// Adds a ticker at the end of a section, or at the very end of the list when section is nil.
     mutating func add(_ symbol: String, toSection name: String?) {
-        guard !symbol.isEmpty, !symbols.contains(symbol) else { return }
-        if let name, let at = endIndex(ofSection: name) { symbols.insert(symbol, at: at) } else { symbols.append(symbol) }
+        apply(["op": "add", "symbol": symbol, "section": name ?? NSNull()])
     }
 
     mutating func move(_ symbol: String, toSection name: String?) {
-        guard symbols.contains(symbol) else { return }
-        symbols.removeAll { $0 == symbol }
-        add(symbol, toSection: name)
+        apply(["op": "move", "symbol": symbol, "section": name ?? NSNull()])
     }
 
     /// New section at the end, or right above `before` (a ticker row).
     mutating func addSection(_ name: String, before: String? = nil) {
-        let h = Self.header(name)
-        guard h.count > 3, !symbols.contains(h) else { return }
-        if let b = before, let i = symbols.firstIndex(of: b) { symbols.insert(h, at: i) } else { symbols.append(h) }
+        apply(["op": "addSection", "name": name, "before": before ?? NSNull()])
     }
 
-    mutating func renameSection(_ old: String, to new: String) {
-        let h = Self.header(new)
-        guard h.count > 3, !symbols.contains(h), let i = symbols.firstIndex(of: "###" + old) else { return }
-        symbols[i] = h
-    }
+    mutating func renameSection(_ old: String, to new: String) { apply(["op": "renameSection", "old": old, "name": new]) }
 
     /// Removes the header only; its tickers join the section above.
-    mutating func removeSection(_ name: String) { symbols.removeAll { $0 == "###" + name } }
+    mutating func removeSection(_ name: String) { apply(["op": "removeSection", "name": name]) }
 
     /// Removes the header and every ticker in the section.
-    mutating func deleteSectionAndTickers(_ name: String) {
-        guard let h = symbols.firstIndex(of: "###" + name), let end = endIndex(ofSection: name) else { return }
-        symbols.removeSubrange(h..<end)
-    }
+    mutating func deleteSectionAndTickers(_ name: String) { apply(["op": "deleteSection", "name": name]) }
 }
 
 extension Store {
+    /// One of the list edits in watchlist.rs (`Lists::apply`) on the watchlists and the selection.
+    @discardableResult func applyListEdit(_ op: [String: Any]) -> String? {
+        var l = watchlists, sel = selectedListID
+        let shown = Watchlist.apply(op, lists: &l, selected: &sel)
+        if l != watchlists { watchlists = l }
+        if sel != selectedListID { selectedListID = sel }
+        return shown
+    }
+
     func editCurrentList(_ change: (inout Watchlist) -> Void) {
         guard let i = watchlists.firstIndex(where: { $0.id == currentList?.id }) else { return }
         change(&watchlists[i])
@@ -64,10 +53,7 @@ extension Store {
     /// Adds a ticker (or formula) to the current list, in a section or at the end, and opens it.
     func add(_ raw: String, toSection section: String?) {
         // Keep spaces inside formulas ("US10Y - US02Y"); plain tickers have none.
-        let s = raw.trimmingCharacters(in: .whitespaces).uppercased()
-        guard !s.isEmpty else { return }
-        editCurrentList { $0.add(s, toSection: section) }
-        selectedSymbol = s
+        if let s = applyListEdit(["op": "add", "raw": raw, "section": section ?? NSNull()]) { selectedSymbol = s }
     }
 }
 
@@ -133,11 +119,9 @@ struct SectionNameSheet: View {
 extension Store {
     /// Adds a symbol to any watchlist (not the automatic Portfolios list), in a section or at the end.
     func add(_ raw: String, toList id: UUID, section: String?) {
-        let s = raw.trimmingCharacters(in: .whitespaces).uppercased()
-        guard !s.isEmpty, let i = watchlists.firstIndex(where: { $0.id == id }), !watchlists[i].isPortfolios,
-              !watchlists[i].symbols.contains(s) else { return }
-        watchlists[i].add(s, toSection: section)
-        Task { await refreshQuotes() }
+        let before = watchlists
+        applyListEdit(["op": "addToList", "raw": raw, "list": id.uuidString, "section": section ?? NSNull()])
+        if watchlists != before { Task { await refreshQuotes() } }
     }
 }
 

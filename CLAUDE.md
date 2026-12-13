@@ -108,5 +108,8 @@ against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each 
   (`CHARTIZER_BENCH=1 swift test -c release -Xswiftc -enable-testing --filter RustCoreTests/testPerformance` fails if
   one is slower). Goldens: the parts with Swift code are written with the Rust core off (GOLDEN_VIA_RUST=1 writes
   Rust's); the rest come from the Rust core and must export unchanged.
+- Saved files (watchlists, layouts, portfolios, strategies, custom themes) and the sync merge are modelled in the core:
+  Swift reads / writes the bytes and keeps typed mirrors (FileModels.swift, core/chartizer-ffi/src/swift_files.rs);
+  `chartizer_core::swift_json` writes Foundation's exact JSON. FileModelTests compares with the recorded Swift answers.
 - `docs/parity.md` has a Linux / Windows / Android table. check-dod enforces it once it says
   `Enforce new platforms: yes` (set when every row is ✓); until then it checks only the Mac / iOS table.

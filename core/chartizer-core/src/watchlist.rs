@@ -71,8 +71,9 @@ impl WatchlistFile {
         let f: WatchlistFile = serde_json::from_str(json).ok()?;
         if f.watchlists.is_empty() { None } else { Some(f) }
     }
+    /// As the Mac app writes it (Swift's `JSONEncoder`, `.prettyPrinted`, properties in declaration order).
     pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).unwrap_or_default()
+        file_text(&self.watchlists, self.selected_list_id.as_deref())
     }
 }
 
@@ -260,5 +261,290 @@ impl WatchlistFile {
             _ => {}
         }
         *self != before
+    }
+}
+
+// MARK: - The Swift app's file and edits, exactly (LocalWatchlists, Watchlist's section edits, Store's list editing)
+
+use crate::swift_json;
+use serde_json::{json, Value};
+
+/// A UUID as Swift's `UUID(uuidString:)` reads it (hex digits of either case, hyphens at 8, 13, 18 and 23), in the
+/// upper-case form Swift writes; None when Swift wouldn't read it.
+pub fn swift_uuid(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    if b.len() != 36 {
+        return None;
+    }
+    for (i, c) in b.iter().enumerate() {
+        let ok = if matches!(i, 8 | 13 | 18 | 23) { *c == b'-' } else { c.is_ascii_hexdigit() };
+        if !ok {
+            return None;
+        }
+    }
+    Some(s.to_ascii_uppercase())
+}
+
+/// Swift's `CharacterSet.whitespaces`: tab and the space separators (Zs).
+pub fn is_swift_space(c: char) -> bool {
+    matches!(c, '\t' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}')
+}
+
+/// `trimmingCharacters(in: .whitespaces)`.
+pub fn swift_trim(s: &str) -> &str {
+    s.trim_matches(is_swift_space)
+}
+
+/// Swift's `Watchlist.header`: "###" + the trimmed name upper-cased; None when that adds no character to "###"
+/// (Swift's `h.count > 3`).
+pub fn swift_header(name: &str) -> Option<String> {
+    let n = swift_trim(name).to_uppercase();
+    let h = format!("###{n}");
+    if swift_json::characters(&h).len() > 3 { Some(h) } else { None }
+}
+
+fn list_json(w: &Watchlist) -> Value {
+    json!({"id": w.id, "name": w.name, "symbols": w.symbols})
+}
+
+fn list_from(v: &Value) -> Option<Watchlist> {
+    Some(Watchlist {
+        id: swift_uuid(v.get("id")?.as_str()?)?,
+        name: v.get("name")?.as_str()?.to_string(),
+        symbols: v.get("symbols")?.as_array()?.iter().map(|s| s.as_str().map(String::from)).collect::<Option<Vec<_>>>()?,
+    })
+}
+
+/// Swift's `JSONDecoder` reading an `Int` (whole numbers, also written with a fraction or an exponent).
+fn swift_int(v: &Value) -> bool {
+    v.as_i64().is_some() || v.as_u64().is_some() || v.as_f64().is_some_and(|f| f.fract() == 0.0 && f.abs() < 9.2e18)
+}
+
+/// `LocalWatchlists.load`: the lists and the selected list's id, or None when the file can't be read as Swift's
+/// decoder reads it (every key required, ids valid UUIDs) or holds no list.
+pub fn parse_swift(text: &str) -> Option<(Vec<Watchlist>, Option<String>)> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let o = v.as_object()?;
+    if !swift_int(o.get("version")?) {
+        return None;
+    }
+    let lists = o.get("watchlists")?.as_array()?.iter().map(list_from).collect::<Option<Vec<_>>>()?;
+    let selected = match o.get("selectedListID") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(swift_uuid(s)?),
+        Some(_) => return None,
+    };
+    if lists.is_empty() { None } else { Some((lists, selected)) }
+}
+
+/// `LocalWatchlists.save`'s text (version 1, the lists, the selected id when there is one). Swift's `JSONEncoder`
+/// without `.sortedKeys` wrote the keys in its per-process hash order, so any order is what the Swift app writes;
+/// this writes them sorted, as with `.sortedKeys`, so the file stays the same from one save to the next.
+pub fn file_text(lists: &[Watchlist], selected: Option<&str>) -> String {
+    let mut top = json!({"version": 1, "watchlists": lists.iter().map(list_json).collect::<Vec<_>>()});
+    if let Some(s) = selected {
+        top["selectedListID"] = json!(s);
+    }
+    swift_json::encoder(&top, true)
+}
+
+impl Watchlist {
+    /// SwiftUI's `move(fromOffsets:toOffset:)` on the rows.
+    pub fn move_offsets(&mut self, from: &[usize], to: usize) {
+        let mut idx: Vec<usize> = from.iter().copied().filter(|i| *i < self.symbols.len()).collect();
+        idx.sort();
+        idx.dedup();
+        let moving: Vec<String> = idx.iter().map(|i| self.symbols[*i].clone()).collect();
+        let before = idx.iter().filter(|i| **i < to).count();
+        for i in idx.iter().rev() {
+            self.symbols.remove(*i);
+        }
+        let at = to.saturating_sub(before).min(self.symbols.len());
+        for (k, s) in moving.into_iter().enumerate() {
+            self.symbols.insert(at + k, s);
+        }
+    }
+
+    /// One of `Watchlist`'s section edits as Swift does it: `add` (`symbol`, `section`?), `move` (`symbol`,
+    /// `section`?), `addSection` (`name`, `before`?), `renameSection` (`old`, `name`), `removeSection` (`name`),
+    /// `deleteSection` (`name`).
+    pub fn swift_edit(&mut self, op: &Value) {
+        let st = |k: &str| op.get(k).and_then(Value::as_str).map(String::from);
+        let name = st("name").unwrap_or_default();
+        match op.get("op").and_then(Value::as_str).unwrap_or("") {
+            "add" => self.add(&st("symbol").unwrap_or_default(), st("section").as_deref()),
+            "move" => self.move_to_section(&st("symbol").unwrap_or_default(), st("section").as_deref()),
+            "addSection" => {
+                if let Some(h) = swift_header(&name).filter(|h| !self.symbols.contains(h)) {
+                    match st("before").and_then(|b| self.symbols.iter().position(|s| *s == b)) {
+                        Some(i) => self.symbols.insert(i, h),
+                        None => self.symbols.push(h),
+                    }
+                }
+            }
+            "renameSection" => {
+                if let Some(h) = swift_header(&name).filter(|h| !self.symbols.contains(h)) {
+                    let old = format!("###{}", st("old").unwrap_or_default());
+                    if let Some(i) = self.symbols.iter().position(|s| *s == old) {
+                        self.symbols[i] = h;
+                    }
+                }
+            }
+            "removeSection" => self.remove_section(&name),
+            "deleteSection" => {
+                if self.symbols.iter().any(|s| *s == format!("###{name}")) {
+                    self.delete_section_and_tickers(&name)
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The lists and the selection the Swift Store holds (`watchlists`, `selectedListID`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lists {
+    pub lists: Vec<Watchlist>,
+    pub selected: Option<String>,
+}
+
+impl Lists {
+    pub fn from_json(v: &Value) -> Option<Lists> {
+        let lists = v.get("lists")?.as_array()?.iter().map(list_from).collect::<Option<Vec<_>>>()?;
+        let selected = v.get("selected").and_then(Value::as_str).and_then(swift_uuid);
+        Some(Lists { lists, selected })
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({"lists": self.lists.iter().map(list_json).collect::<Vec<_>>(), "selected": self.selected})
+    }
+
+    /// Store.currentList: the selected list, else the first.
+    pub fn current(&self) -> Option<usize> {
+        self.selected.as_ref().and_then(|id| self.lists.iter().position(|w| &w.id == id)).or(if self.lists.is_empty() { None } else { Some(0) })
+    }
+
+    fn index(&self, id: Option<&str>) -> Option<usize> {
+        let id = swift_uuid(id?)?;
+        self.lists.iter().position(|w| w.id == id)
+    }
+
+    /// One of Store's list edits as Swift does it. Returns the symbol to show, when the edit opens one.
+    ///
+    /// `addSymbol` (`raw`: spaces dropped), `add` (`raw`, `section`?: into the current list, spaces inside kept),
+    /// `addToList` (`raw`, `list`, `section`?), `remove` (`symbol`), `moveRows` (`from`: offsets, `to`), `edit`
+    /// (`edit`: a section edit of the current list), `addList` (`name`, `id`), `moveList` (`id`, `by`),
+    /// `renameList` (`id`, `name`), `deleteList` (`id`), `deleteCurrentList`, `syncPortfolios` (`symbols`: the
+    /// portfolios' chart symbols).
+    pub fn apply(&mut self, op: &Value) -> Option<String> {
+        let st = |k: &str| op.get(k).and_then(Value::as_str).map(String::from);
+        let cur = self.current();
+        let editable = |l: &Lists, i: usize| !l.lists[i].is_portfolios();
+        match op.get("op").and_then(Value::as_str).unwrap_or("") {
+            "addSymbol" => {
+                let s: String = swift_trim(&st("raw").unwrap_or_default()).to_uppercase().replace(' ', "");
+                let i = cur?;
+                if s.is_empty() || self.lists[i].symbols.contains(&s) || !editable(self, i) {
+                    return None;
+                }
+                self.lists[i].symbols.push(s.clone());
+                return Some(s);
+            }
+            "add" => {
+                let s = swift_trim(&st("raw").unwrap_or_default()).to_uppercase();
+                if s.is_empty() {
+                    return None;
+                }
+                if let Some(i) = cur {
+                    self.lists[i].add(&s, st("section").as_deref());
+                }
+                return Some(s);
+            }
+            "addToList" => {
+                let s = swift_trim(&st("raw").unwrap_or_default()).to_uppercase();
+                let i = self.index(st("list").as_deref())?;
+                if s.is_empty() || !editable(self, i) || self.lists[i].symbols.contains(&s) {
+                    return None;
+                }
+                self.lists[i].add(&s, st("section").as_deref());
+            }
+            "remove" => {
+                let i = cur?;
+                if editable(self, i) {
+                    self.lists[i].remove(&st("symbol").unwrap_or_default());
+                }
+            }
+            "moveRows" => {
+                let i = cur?;
+                if editable(self, i) {
+                    let from: Vec<usize> = op["from"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64().map(|x| x as usize)).collect()).unwrap_or_default();
+                    self.lists[i].move_offsets(&from, op["to"].as_u64().unwrap_or(0) as usize);
+                }
+            }
+            "edit" => {
+                let i = cur?;
+                self.lists[i].swift_edit(&op["edit"]);
+            }
+            "addList" => {
+                let name = st("name").unwrap_or_default();
+                let id = swift_uuid(&st("id").unwrap_or_default())?;
+                self.lists.push(Watchlist { id: id.clone(), name: if name.is_empty() { "New list".into() } else { name }, symbols: vec![] });
+                self.selected = Some(id);
+            }
+            "moveList" => {
+                let i = self.index(st("id").as_deref())?;
+                let j = i as i64 + op["by"].as_i64().unwrap_or(0);
+                if j >= 0 && (j as usize) < self.lists.len() {
+                    self.lists.swap(i, j as usize);
+                }
+            }
+            "renameList" => {
+                let n = swift_trim(&st("name").unwrap_or_default()).to_string();
+                let i = self.index(st("id").as_deref())?;
+                if !n.is_empty() && editable(self, i) {
+                    self.lists[i].name = n;
+                }
+            }
+            "deleteList" => {
+                let id = swift_uuid(&st("id").unwrap_or_default())?;
+                if self.lists.len() > 1 && id != PORTFOLIOS_ID {
+                    self.lists.retain(|w| w.id != id);
+                    if self.lists.is_empty() || self.selected.as_deref() == Some(&id) {
+                        self.selected = self.lists.first().map(|w| w.id.clone());
+                    }
+                }
+            }
+            "deleteCurrentList" => {
+                let i = cur?;
+                let id = self.lists[i].id.clone();
+                if self.lists.len() > 1 && id != PORTFOLIOS_ID {
+                    self.lists.retain(|w| w.id != id);
+                    self.selected = self.lists.first().map(|w| w.id.clone());
+                }
+            }
+            "syncPortfolios" => {
+                let syms: Vec<String> = op["symbols"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+                match self.lists.iter().position(|w| w.is_portfolios()) {
+                    Some(i) if syms.is_empty() => {
+                        if self.lists.len() > 1 {
+                            self.lists.remove(i);
+                            if self.selected.as_deref() == Some(PORTFOLIOS_ID) {
+                                self.selected = self.lists.first().map(|w| w.id.clone());
+                            }
+                        }
+                    }
+                    Some(i) => {
+                        if self.lists[i].symbols != syms || self.lists[i].name != "Portfolios" {
+                            self.lists[i].symbols = syms;
+                            self.lists[i].name = "Portfolios".into();
+                        }
+                    }
+                    None if !syms.is_empty() => self.lists.push(Watchlist { id: PORTFOLIOS_ID.into(), name: "Portfolios".into(), symbols: syms }),
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+        None
     }
 }

@@ -610,82 +610,47 @@ pub fn view(
 
 // MARK: - Swift's JSONEncoder output (.prettyPrinted, .sortedKeys)
 
-/// `v` as Swift's `JSONEncoder` with `.prettyPrinted` and `.sortedKeys` writes it: two-space indents, `"key" : value`,
-/// keys in order, `/` escaped, empty arrays and objects with a blank line inside.
+/// `v` as Swift's `JSONEncoder` with `.prettyPrinted` and `.sortedKeys` writes it (crate::swift_json).
 pub fn swift_json(v: &Value) -> String {
-    let mut s = String::new();
-    write_value(&mut s, v, 0);
-    s
+    crate::swift_json::encoder(v, true)
 }
 
-fn write_string(out: &mut String, s: &str) {
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '/' => out.push_str("\\/"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{08}' => out.push_str("\\b"),
-            '\u{0C}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
+// MARK: - portfolios.json as the Swift app reads it (PortfoliosFile.load: Swift's decoder, every key required)
 
-fn write_number(out: &mut String, n: &serde_json::Number) {
-    if let Some(i) = n.as_i64() {
-        out.push_str(&i.to_string());
-    } else if let Some(f) = n.as_f64() {
-        // Swift writes a whole double without a fraction ("60"), else its shortest form.
-        if f.fract() == 0.0 && f.abs() < 1e15 {
-            out.push_str(&format!("{}", f as i64));
-        } else {
-            out.push_str(&format!("{f}"));
-        }
+fn strict_holding(v: &Value) -> Option<()> {
+    let o = v.as_object()?;
+    watchlist::swift_uuid(o.get("id")?.as_str()?)?;
+    o.get("symbol")?.as_str()?;
+    o.get("weight")?.as_f64()?;
+    o.get("short")?.as_bool()?;
+    match o.get("currency") {
+        None | Some(Value::Null) | Some(Value::String(_)) => Some(()),
+        _ => None,
     }
 }
 
-fn write_value(out: &mut String, v: &Value, depth: usize) {
-    let pad = |d: usize| "  ".repeat(d);
-    match v {
-        Value::Null => out.push_str("null"),
-        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) => write_number(out, n),
-        Value::String(s) => write_string(out, s),
-        Value::Array(a) => {
-            out.push_str("[\n");
-            if a.is_empty() {
-                out.push('\n');
-            }
-            for (i, x) in a.iter().enumerate() {
-                out.push_str(&pad(depth + 1));
-                write_value(out, x, depth + 1);
-                out.push_str(if i + 1 < a.len() { ",\n" } else { "\n" });
-            }
-            out.push_str(&pad(depth));
-            out.push(']');
+fn strict_portfolio(v: &Value) -> Option<()> {
+    let o = v.as_object()?;
+    watchlist::swift_uuid(o.get("id")?.as_str()?)?;
+    o.get("name")?.as_str()?;
+    for h in o.get("holdings")?.as_array()? {
+        strict_holding(h)?;
+    }
+    crate::strategies::parse_iso(o.get("start")?.as_str()?)?;
+    o.get("startValue")?.as_f64()?;
+    Rebalance::from_name(o.get("rebalance")?.as_str()?)?;
+    o.get("dividends")?.as_bool()?;
+    o.get("base")?.as_str()?;
+    Some(())
+}
+
+impl PortfoliosFile {
+    /// The file as `PortfoliosFile.load` reads it: None (no portfolios) when Swift's decoder would fail.
+    pub fn parse_swift(text: &str) -> Option<PortfoliosFile> {
+        let v: Value = serde_json::from_str(text).ok()?;
+        for p in v.as_array()? {
+            strict_portfolio(p)?;
         }
-        Value::Object(m) => {
-            out.push_str("{\n");
-            if m.is_empty() {
-                out.push('\n');
-            }
-            let mut keys: Vec<&String> = m.keys().collect();
-            keys.sort();
-            for (i, k) in keys.iter().enumerate() {
-                out.push_str(&pad(depth + 1));
-                write_string(out, k);
-                out.push_str(" : ");
-                write_value(out, &m[*k], depth + 1);
-                out.push_str(if i + 1 < keys.len() { ",\n" } else { "\n" });
-            }
-            out.push_str(&pad(depth));
-            out.push('}');
-        }
+        Some(PortfoliosFile::parse(text))
     }
 }

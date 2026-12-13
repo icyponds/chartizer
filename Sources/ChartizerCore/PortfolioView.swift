@@ -346,9 +346,7 @@ struct PortfolioView: View {
     private func duplicate(_ p: Portfolio) {
         var c = p
         c.id = UUID()
-        var name = p.name + " copy", n = 2
-        while store.portfolios.contains(where: { Portfolio.symbolName($0.name) == Portfolio.symbolName(name) }) { name = "\(p.name) copy \(n)"; n += 1 }
-        c.name = name
+        c.name = PortfoliosFile.name(p.name, copyOf: p.name, among: store.portfolios)
         store.portfolios.append(c)
         pick(c.id)
     }

@@ -74,8 +74,15 @@ pub struct Portfolio {
 impl Portfolio {
     /// The symbol it's charted as: letters, digits and _ only (a "-" would read as a formula), at most 24.
     pub fn symbol_name(name: &str) -> String {
-        let s: String = name.to_uppercase().chars().map(|c| if c.is_alphabetic() || c.is_numeric() { c } else { '_' }).collect();
-        s.trim_matches('_').chars().take(24).collect()
+        // Per Swift Character (a letter or digit keeps its combining marks), as Portfolio.symbolName.
+        let s: String = crate::swift_json::characters(&name.to_uppercase())
+            .into_iter()
+            .map(|c| {
+                let f = c.chars().next().unwrap_or('_');
+                if f.is_alphabetic() || f.is_numeric() { c } else { "_".to_string() }
+            })
+            .collect();
+        crate::swift_json::characters(s.trim_matches('_')).into_iter().take(24).collect()
     }
     pub fn symbol(&self) -> String {
         format!("{PREFIX}{}", Self::symbol_name(&self.name))

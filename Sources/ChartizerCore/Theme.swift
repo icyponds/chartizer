@@ -327,8 +327,9 @@ struct CustomTheme: Codable, Identifiable, Equatable, Sendable {
 
     /// Variant ids follow the family id (<id>-light, <id>-dark) so ChartTheme.family finds the family.
     mutating func normalize() {
-        light.id = id + "-light"; light.dark = false; light.name = name + " Light"
-        dark.id = id + "-dark"; dark.dark = true; dark.name = name + " Dark"
+        guard let e = RustCore.encoded(self), let t = RustCore.call("themeNormalize", ["theme": e])?["theme"] as? String,
+              let n = try? JSONDecoder().decode(CustomTheme.self, from: Data(t.utf8)) else { return }
+        self = n
     }
 
     /// Editable colors, by key (also the MCP and export keys).
@@ -392,10 +393,14 @@ struct CustomTheme: Codable, Identifiable, Equatable, Sendable {
     func set(_ f: [CustomTheme]) {
         families = f
         ThemeState.shared.revision += 1
-        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let d = try? enc.encode(f) else { return }
+        guard let t = Self.text(f) else { return }
         try? FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? d.write(to: Self.url, options: .atomic)
+        try? Data(t.utf8).write(to: Self.url, options: .atomic)
+    }
+
+    /// themes.json's text (the Rust core writes it as Swift's encoder did).
+    static func text(_ f: [CustomTheme]) -> String? {
+        RustCore.encoded(f).flatMap { RustCore.call("themesText", ["list": $0])?["text"] as? String }
     }
 
     func theme(_ id: String) -> CustomTheme? {
@@ -404,11 +409,10 @@ struct CustomTheme: Codable, Identifiable, Equatable, Sendable {
     }
 
     /// A unique name: "My theme", "My theme 2"…
-    func uniqueName(_ base: String) -> String {
-        var n = base, k = 2
-        let builtIn = Set(ChartTheme.builtInFamilies.map { $0.name.lowercased() })
-        while families.contains(where: { $0.name.lowercased() == n.lowercased() }) || builtIn.contains(n.lowercased()) { n = "\(base) \(k)"; k += 1 }
-        return n
+    func uniqueName(_ base: String) -> String { Self.uniqueName(base, among: families) }
+
+    static func uniqueName(_ base: String, among families: [CustomTheme]) -> String {
+        RustCore.call("themeUniqueName", ["names": families.map(\.name), "base": base])?["r"] as? String ?? base
     }
 
     /// A new theme copying a family's two variants.
@@ -429,11 +433,11 @@ struct CustomTheme: Codable, Identifiable, Equatable, Sendable {
     func delete(_ id: String) { set(families.filter { $0.id != id }) }
 
     // Export / import: one theme as JSON ({"name", "light": {colors}, "dark": {colors}, "chartizerTheme": 1}).
-    func export(_ t: CustomTheme) -> Data {
-        let o: [String: Any] = ["chartizerTheme": 1, "name": t.name,
-                                "light": CustomTheme.colors(of: t.light), "dark": CustomTheme.colors(of: t.dark),
-                                "monospaced": t.light.monospaced]
-        return (try? JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys])) ?? Data()
+    func export(_ t: CustomTheme) -> Data { Self.export(t) }
+
+    static func export(_ t: CustomTheme) -> Data {
+        guard let e = RustCore.encoded(t), let s = RustCore.call("themeExport", ["theme": e])?["text"] as? String else { return Data() }
+        return Data(s.utf8)
     }
 
     /// Reads an exported theme; missing colors come from Paper. Returns the new theme.

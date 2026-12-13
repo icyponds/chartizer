@@ -48,7 +48,7 @@ pub fn equal(a: &Value, b: &Value) -> bool {
 }
 
 /// Merges `local` and `remote` (JSON text) against `base`, the version both started from. `local_only` keys of a
-/// top-level object keep the local value.
+/// top-level object keep the local value. Written as the Mac's `JSONSerialization` writes it (crate::swift_json).
 pub fn merge_json(base: Option<&str>, local: &str, remote: &str, local_newer: bool, local_only: &[&str]) -> serde_json::Result<String> {
     let b: Option<Value> = base.and_then(|s| serde_json::from_str(s).ok());
     let l: Value = serde_json::from_str(local)?;
@@ -66,7 +66,7 @@ pub fn merge_json(base: Option<&str>, local: &str, remote: &str, local_newer: bo
             }
         }
     }
-    serde_json::to_string_pretty(&m)
+    Ok(crate::swift_json::serialization(&m))
 }
 
 pub fn merge(b: Option<&Value>, l: &Value, r: &Value, local_newer: bool) -> Value {
@@ -332,7 +332,7 @@ fn keep_local_only(remote: &str, local: Option<&str>, keys: &[&str]) -> serde_js
             }
         }
     }
-    serde_json::to_string_pretty(&Value::Object(r))
+    Ok(crate::swift_json::serialization(&Value::Object(r)))
 }
 
 /// The three-way sync of one file, as CloudSync.syncNow: unchanged on both sides (base refreshed); changed in the
@@ -344,8 +344,9 @@ pub fn plan(name: &str, v: &Versions) -> Result<Plan, String> {
     let (lr, lb, rb) = (same_shared(l, r, keys), same_shared(l, b, keys), same_shared(r, b, keys));
     let mut p = Plan::default();
     if lr {
+        // The base is refreshed when it differs at all, this device's own keys included (as CloudSync.pass).
         if let Some(l) = l {
-            if !lb {
+            if !equal_text(Some(l), b) {
                 p.base = Some(l.to_string());
             }
         }
@@ -373,7 +374,8 @@ pub fn plan(name: &str, v: &Versions) -> Result<Plan, String> {
     }
     if let (Some(l), Some(r)) = (l, r) {
         let merged = merge_json(b, l, r, v.local_newer, keys).map_err(|e| format!("{name}: {e}"))?;
-        if !equal_text(Some(&merged), Some(l)) {
+        // Written back here whenever the text differs (also only in formatting), as CloudSync.pass.
+        if merged != l {
             p.local = Some(merged.clone());
         }
         if !same_shared(Some(&merged), Some(r), keys) {
@@ -616,4 +618,24 @@ impl SyncState {
 
 pub fn now_secs() -> f64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+}
+
+// MARK: - The Mac's export file (CloudSync.exportBundle / importBundle)
+
+/// Every synced file that reads as JSON, in one document: `{"chartizer": 1, "files": {name: contents}}`.
+pub fn export_bundle(files: &[(String, String)]) -> String {
+    let mut m = Map::new();
+    for (name, text) in files {
+        if let Ok(v) = serde_json::from_str::<Value>(text) {
+            m.insert(name.clone(), v);
+        }
+    }
+    crate::swift_json::serialization(&serde_json::json!({"chartizer": 1, "files": Value::Object(m)}))
+}
+
+/// The files of an exported document, each as the text a merge reads; None when it isn't one.
+pub fn import_bundle(text: &str) -> Option<Vec<(String, String)>> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let files = v.as_object()?.get("files")?.as_object()?;
+    Some(FILES.iter().filter_map(|(name, _)| files.get(*name).map(|x| (name.to_string(), crate::swift_json::serialization(x)))).collect())
 }

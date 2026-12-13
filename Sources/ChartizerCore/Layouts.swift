@@ -29,18 +29,11 @@ struct ChartLayout: Codable, Identifiable, Equatable {
                     autoScale: Defaults.autoScale, extendedHours: Defaults.extendedHours)
     }
 
-    private static func sansIDs(_ m: [MovingAverage]) -> [MovingAverage] { m.map { var x = $0; x.id = ChartLayout.defaultID; return x } }
-    private static func sansIDs(_ s: [Study]) -> [Study] { s.map { var x = $0; x.id = ChartLayout.defaultID; return x } }
-
-    /// Same chart setup, ignoring id and name (for the "modified" dot).
+    /// Same chart setup, ignoring id and name (for the "modified" dot): layouts.rs `swift_same_setup`. Compared
+    /// without ids: the built-in Default makes its moving averages afresh (new ids) each time it's read.
     func sameSetup(as o: ChartLayout) -> Bool {
-        // Compared without ids: the built-in Default makes its moving averages afresh (new ids) each time it's read,
-        // which kept it marked changed although nothing was.
-        interval == o.interval && chartStyle == o.chartStyle && Self.sansIDs(studies) == Self.sansIDs(o.studies)
-            && Self.sansIDs(movingAverages) == Self.sansIDs(o.movingAverages)
-            && Set(hidden) == Set(o.hidden) && logScale == o.logScale && percentScale == o.percentScale && inverted == o.inverted
-            && autoScale == o.autoScale && extendedHours == o.extendedHours && (layers ?? []) == (o.layers ?? [])
-            && (symbol == nil || symbol == o.symbol) && (compares == nil || compares == o.compares)
+        guard let a = RustCore.encoded(self), let b = RustCore.encoded(o) else { return false }
+        return RustCore.call("sameSetup", ["a": a, "b": b])?["r"] as? Bool ?? false
     }
 }
 
@@ -48,11 +41,14 @@ enum LayoutFile {
     struct Contents: Codable { var layouts: [ChartLayout]; var current: UUID?; var includeSymbol: Bool? }
     static var url: URL { LocalWatchlists.url.deletingLastPathComponent().appendingPathComponent("layouts.json") }
     static func load() -> Contents? { (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(Contents.self, from: $0) } }
+    /// The file's text (layouts.rs `swift_layouts_text`).
+    static func text(_ c: Contents) -> String? {
+        RustCore.encoded(c).flatMap { RustCore.call("layoutsText", ["contents": $0])?["text"] as? String }
+    }
     static func save(_ c: Contents) {
-        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let d = try? enc.encode(c) else { return }
+        guard let t = text(c) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? d.write(to: url, options: .atomic)
+        try? Data(t.utf8).write(to: url, options: .atomic)
     }
 }
 
@@ -84,36 +80,44 @@ extension Store {
         if let s = l.symbol { selectedSymbol = s }
         if let c = l.compares { compareSymbols = c; compareBars = [:]; Task { await loadCompares() } }
         interval = l.interval
-        currentLayoutID = l.id
+        applyLayoutEdit(["op": "select", "id": l.id.uuidString])
         saveLayouts()
+    }
+
+    /// One of the layout edits in layouts.rs (`swift_layouts_apply`) on the saved layouts and the current id.
+    func applyLayoutEdit(_ op: [String: Any]) {
+        guard let text = RustCore.encoded(layouts),
+              let r = RustCore.call("layoutsApply", ["layouts": text, "current": currentLayoutID.uuidString, "op": op]),
+              let lt = r["layouts"] as? String, let l = try? JSONDecoder().decode([ChartLayout].self, from: Data(lt.utf8)),
+              let cur = (r["current"] as? String).flatMap(UUID.init(uuidString:)) else { return }
+        if l != layouts { layouts = l }
+        if cur != currentLayoutID { currentLayoutID = cur }
     }
 
     /// Overwrites the current layout (not the built-in default).
     func saveCurrentLayout() {
-        guard let i = layouts.firstIndex(where: { $0.id == currentLayoutID }) else { return }
-        let old = layouts[i]
+        guard let old = layouts.first(where: { $0.id == currentLayoutID }) else { return }
         var l = captureLayout(name: old.name, includeSymbol: old.symbol != nil || layoutIncludesSymbol)
-        l.id = old.id
         l.grid = multiGridSnapshot()
-        layouts[i] = l
+        guard let lt = RustCore.encoded(l) else { return }
+        applyLayoutEdit(["op": "save", "layout": lt])
         saveLayouts()
     }
 
     func saveLayoutAs(_ name: String) {
         var l = captureLayout(name: name, includeSymbol: layoutIncludesSymbol)
         l.grid = multiGridSnapshot()
-        layouts.append(l)
-        currentLayoutID = l.id
+        guard let lt = RustCore.encoded(l) else { return }
+        applyLayoutEdit(["op": "saveAs", "layout": lt])
         saveLayouts()
     }
 
     func renameLayout(_ id: UUID, to name: String) {
-        if let i = layouts.firstIndex(where: { $0.id == id }) { layouts[i].name = name; saveLayouts() }
+        if layouts.contains(where: { $0.id == id }) { applyLayoutEdit(["op": "rename", "id": id.uuidString, "name": name]); saveLayouts() }
     }
 
     func deleteLayout(_ id: UUID) {
-        layouts.removeAll { $0.id == id }
-        if currentLayoutID == id { currentLayoutID = ChartLayout.defaultID }
+        applyLayoutEdit(["op": "delete", "id": id.uuidString])
         saveLayouts()
     }
 

@@ -445,3 +445,117 @@ pub fn same_setup(a: &Value, b: &Value) -> bool {
     }
     x == y2
 }
+
+// MARK: - The Swift app's grid math and layouts.json, exactly (Grid.swift ChartGridView / ChartWindowState, Layouts.swift)
+
+/// ChartGridView.normalized: `v` scaled to sum to 1 when it has `n` shares all above 0, else even shares.
+pub fn swift_normalized(v: &[f64], n: usize) -> Vec<f64> {
+    if v.len() != n || !v.iter().all(|x| *x > 0.0) {
+        return vec![1.0 / n as f64; n];
+    }
+    let s = v.iter().fold(0.0, |a, x| a + x);
+    v.iter().map(|x| x / s).collect()
+}
+
+/// ChartGridView.moved: the divider before item `k` moved by `d`, both sides kept at 8% or more. Unchanged for a `k`
+/// that has no divider.
+pub fn swift_moved(v: &[f64], k: usize, d: f64) -> Vec<f64> {
+    let mut v = v.to_vec();
+    if k == 0 || k >= v.len() {
+        return v;
+    }
+    let dd = crate::ta::min2(crate::ta::max2(d, MIN_SHARE - v[k - 1]), v[k] - MIN_SHARE);
+    v[k - 1] += dd;
+    v[k] -= dd;
+    v
+}
+
+/// ChartWindowState.equalShares.
+pub fn swift_equal_shares(groups: &[usize]) -> (Vec<f64>, Vec<Vec<f64>>) {
+    (vec![1.0 / groups.len() as f64; groups.len()], groups.iter().map(|k| vec![1.0 / *k as f64; *k]).collect())
+}
+
+/// layouts.json's text (LayoutFile.save: `{"current", "includeSymbol", "layouts"}`, Swift's encoder, sorted keys).
+pub fn swift_layouts_text(contents: &Value) -> String {
+    crate::swift_json::encoder(contents, true)
+}
+
+/// Store's layout edits on `layouts` (saved layouts, Swift's shape) and the current id, as Layouts.swift does them:
+/// `saveAs` (`layout`, with its new id and name: appended and made current), `save` (`layout`: replaces the current
+/// saved layout, keeping its id and name), `rename` (`id`, `name`), `delete` (`id`: the current one falls back to
+/// Default), `select` (`id`). Returns whether anything was done.
+pub fn swift_layouts_apply(layouts: &mut Vec<Value>, current: &mut String, op: &Value) -> bool {
+    let id = op["id"].as_str().unwrap_or("").to_ascii_uppercase();
+    match op["op"].as_str().unwrap_or("") {
+        "saveAs" => {
+            let l = op["layout"].clone();
+            let Some(lid) = l["id"].as_str().map(str::to_string) else { return false };
+            layouts.push(l);
+            *current = lid;
+            true
+        }
+        "save" => {
+            let Some(i) = layouts.iter().position(|l| l["id"].as_str() == Some(current.as_str())) else { return false };
+            let mut l = op["layout"].clone();
+            l["id"] = layouts[i]["id"].clone();
+            l["name"] = layouts[i]["name"].clone();
+            layouts[i] = l;
+            true
+        }
+        "rename" => match layouts.iter_mut().find(|l| l["id"].as_str() == Some(id.as_str())) {
+            Some(l) => {
+                l["name"] = op["name"].clone();
+                true
+            }
+            None => false,
+        },
+        "delete" => {
+            layouts.retain(|l| l["id"].as_str() != Some(id.as_str()));
+            if *current == id {
+                *current = DEFAULT_LAYOUT_ID.to_string();
+            }
+            true
+        }
+        "select" => {
+            *current = id;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// ChartLayout.sameSetup (`a` against `b`, both in Swift's shape): the same chart setup, ignoring ids, names and the
+/// grid; hidden series as a set; no layers equal to none; `a` without a symbol (or compares) matches any.
+pub fn swift_same_setup(a: &Value, b: &Value) -> bool {
+    let sans_ids = |v: &Value| -> Value {
+        Value::Array(
+            v.as_array()
+                .map(|x| {
+                    x.iter()
+                        .map(|e| {
+                            let mut e = e.clone();
+                            if let Some(o) = e.as_object_mut() {
+                                o.remove("id");
+                            }
+                            e
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        )
+    };
+    let set = |v: &Value| -> std::collections::BTreeSet<String> {
+        v.as_array().map(|x| x.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default()
+    };
+    let layers = |v: &Value| if v.is_null() { json!([]) } else { v.clone() };
+    let opt = |k: &str| a.get(k).is_none_or(Value::is_null) || a[k] == b[k];
+    a["interval"] == b["interval"]
+        && a["chartStyle"] == b["chartStyle"]
+        && sans_ids(&a["studies"]) == sans_ids(&b["studies"])
+        && sans_ids(&a["movingAverages"]) == sans_ids(&b["movingAverages"])
+        && set(&a["hidden"]) == set(&b["hidden"])
+        && ["logScale", "percentScale", "inverted", "autoScale", "extendedHours"].iter().all(|k| a[*k] == b[*k])
+        && layers(&a["layers"]) == layers(&b["layers"])
+        && opt("symbol")
+        && opt("compares")
+}

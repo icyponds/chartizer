@@ -13,28 +13,18 @@ struct GridPreset: Codable, Hashable {
     var groups: [Int]
     var columns = false
     var count: Int { groups.reduce(0, +) }
-    var name: String {
-        if groups.count > 1, Set(groups).count == 1, !columns { return "\(groups.count) × \(groups[0])" }
-        return groups.map(String.init).joined(separator: columns ? " | " : " / ")
-    }
+    /// "2 × 2", "1 / 2", "1 | 3" (layouts.rs).
+    var name: String { RustCore.call("gridName", ["preset": ["groups": groups, "columns": columns]])?["r"] as? String ?? "" }
     static let single = GridPreset(groups: [1])
     static func custom(rows: Int, cols: Int) -> GridPreset {
         GridPreset(groups: Array(repeating: max(1, cols), count: max(1, rows)))
     }
     static let maxCells = 32
-    static let presets: [(Int, [GridPreset])] = [
-        (1, [.single]),
-        (2, [.init(groups: [2]), .init(groups: [1, 1])]),
-        (3, [.init(groups: [3]), .init(groups: [1, 1, 1]), .init(groups: [1, 2]), .init(groups: [2, 1]),
-             .init(groups: [1, 2], columns: true), .init(groups: [2, 1], columns: true)]),
-        (4, [.init(groups: [2, 2]), .init(groups: [4]), .init(groups: [1, 1, 1, 1]), .init(groups: [1, 3]),
-             .init(groups: [3, 1]), .init(groups: [1, 3], columns: true)]),
-        (6, [.init(groups: [3, 3]), .init(groups: [2, 2, 2])]),
-        (8, [.init(groups: [4, 4]), .init(groups: [2, 2, 2, 2])]),
-        (9, [.init(groups: [3, 3, 3])]),
-        (12, [.init(groups: [4, 4, 4]), .init(groups: [3, 3, 3, 3])]),
-        (16, [.init(groups: [4, 4, 4, 4])]),
-    ]
+    /// The presets offered, by number of charts (layouts.rs `GridPreset::presets`).
+    static let presets: [(Int, [GridPreset])] = ((RustCore.call("gridPresets", [:])?["r"] as? [[Any]]) ?? []).compactMap { e in
+        guard e.count == 2, let n = e[0] as? Int, let ps = e[1] as? [[String: Any]] else { return nil }
+        return (n, ps.compactMap { p in (p["groups"] as? [Int]).map { GridPreset(groups: $0, columns: p["columns"] as? Bool ?? false) } })
+    }
 }
 
 /// What the charts of one window follow from each other. Drawings belong to the symbol, so they show on every
@@ -83,8 +73,9 @@ struct ChartWindowState: Codable, Identifiable, Equatable {
     }
 
     static func equalShares(_ p: GridPreset) -> (outer: [Double], inner: [[Double]]) {
-        (Array(repeating: 1 / Double(p.groups.count), count: p.groups.count),
-         p.groups.map { Array(repeating: 1 / Double($0), count: $0) })
+        guard let r = RustCore.call("gridEqual", ["groups": p.groups]), let o = (r["outer"] as? [Any])?.compactMap(RustCore.num),
+              let i = (r["inner"] as? [[Any]])?.map({ $0.compactMap(RustCore.num) }) else { return ([1], [[1]]) }
+        return (o, i)
     }
 
     /// Cell index of group g, position k.
@@ -557,20 +548,18 @@ struct ChartGridView: View {
         if horizontal { HStack(spacing: 0, content: c) } else { VStack(spacing: 0, content: c) }
     }
 
-    private func normalized(_ v: [Double], _ n: Int) -> [Double] {
-        guard v.count == n, v.allSatisfy({ $0 > 0 }) else { return Array(repeating: 1 / Double(n), count: n) }
-        let s = v.reduce(0, +)
-        return v.map { $0 / s }
+    /// Shares that fit `n` items and sum to 1; even when missing or mismatched (layouts.rs `swift_normalized`).
+    static func normalized(_ v: [Double], _ n: Int) -> [Double] {
+        (RustCore.call("gridNormalized", ["v": v.map(RustCore.hex), "n": n])?["r"] as? [Any])?.compactMap(RustCore.num)
+            ?? Array(repeating: 1 / Double(n), count: n)
     }
 
-    /// Moves the divider before item `k` by `d` (a share of the whole), keeping both sides at least 8%.
-    private func moved(_ v: [Double], at k: Int, by d: Double) -> [Double] {
-        var v = v
-        let lo = 0.08
-        let dd = min(max(d, lo - v[k - 1]), v[k] - lo)
-        v[k - 1] += dd; v[k] -= dd
-        return v
+    /// Moves the divider before item `k` by `d` (a share of the whole), keeping both sides at least 8% (layouts.rs).
+    static func moved(_ v: [Double], at k: Int, by d: Double) -> [Double] {
+        (RustCore.call("gridMoved", ["v": v.map(RustCore.hex), "k": k, "d": RustCore.hex(d)])?["r"] as? [Any])?.compactMap(RustCore.num) ?? v
     }
+    private func normalized(_ v: [Double], _ n: Int) -> [Double] { Self.normalized(v, n) }
+    private func moved(_ v: [Double], at k: Int, by d: Double) -> [Double] { Self.moved(v, at: k, by: d) }
 }
 
 /// Crosshair and visible-range sharing between the charts of one window (not saved).

@@ -677,18 +677,12 @@ final class Store {
     // MARK: Watchlist editing
 
     func addSymbol(_ raw: String) {
-        let s = raw.trimmingCharacters(in: .whitespaces).uppercased().replacingOccurrences(of: " ", with: "")
-        guard !s.isEmpty, let i = watchlists.firstIndex(where: { $0.id == currentList?.id }),
-              !watchlists[i].symbols.contains(s), !watchlists[i].isPortfolios else { return }
-        watchlists[i].symbols.append(s)
+        guard let s = applyListEdit(["op": "addSymbol", "raw": raw]) else { return }
         selectedSymbol = s
         Task { await refreshQuotes() }
     }
 
-    func removeSymbol(_ s: String) {
-        guard let i = watchlists.firstIndex(where: { $0.id == currentList?.id }), !watchlists[i].isPortfolios else { return }
-        watchlists[i].symbols.removeAll { $0 == s }
-    }
+    func removeSymbol(_ s: String) { applyListEdit(["op": "remove", "symbol": s]) }
 
     // MARK: View state saved across launches (~/Library/Application Support/Chartizer/settings.json)
 
@@ -895,42 +889,18 @@ final class Store {
         LocalPrefs.shared.set(colWidths.map(Double.init), forKey: "watchlist.colWidths")
     }
 
-    func moveSymbols(from: IndexSet, to: Int) {
-        guard let i = watchlists.firstIndex(where: { $0.id == currentList?.id }), !watchlists[i].isPortfolios else { return }
-        watchlists[i].symbols.move(fromOffsets: from, toOffset: to)
-    }
+    func moveSymbols(from: IndexSet, to: Int) { applyListEdit(["op": "moveRows", "from": Array(from), "to": to]) }
 
-    func addList(_ name: String) {
-        let w = Watchlist(name: name.isEmpty ? "New list" : name, symbols: [])
-        watchlists.append(w)
-        selectedListID = w.id
-    }
+    func addList(_ name: String) { applyListEdit(["op": "addList", "name": name, "id": UUID().uuidString]) }
 
     /// Reorders the list strip; the order is saved with the lists.
-    func moveList(_ id: UUID, by delta: Int) {
-        guard let i = watchlists.firstIndex(where: { $0.id == id }) else { return }
-        let j = i + delta
-        guard j >= 0, j < watchlists.count else { return }
-        watchlists.swapAt(i, j)
-    }
+    func moveList(_ id: UUID, by delta: Int) { applyListEdit(["op": "moveList", "id": id.uuidString, "by": delta]) }
 
-    func renameList(_ id: UUID, to name: String) {
-        let n = name.trimmingCharacters(in: .whitespaces)
-        guard !n.isEmpty, let i = watchlists.firstIndex(where: { $0.id == id }), !watchlists[i].isPortfolios else { return }
-        watchlists[i].name = n
-    }
+    func renameList(_ id: UUID, to name: String) { applyListEdit(["op": "renameList", "id": id.uuidString, "name": name]) }
 
-    func deleteList(_ id: UUID) {
-        guard watchlists.count > 1, id != Watchlist.portfoliosID else { return }
-        watchlists.removeAll { $0.id == id }
-        if currentList == nil || selectedListID == id { selectedListID = watchlists.first?.id }
-    }
+    func deleteList(_ id: UUID) { applyListEdit(["op": "deleteList", "id": id.uuidString]) }
 
-    func deleteCurrentList() {
-        guard watchlists.count > 1, let id = currentList?.id, id != Watchlist.portfoliosID else { return }
-        watchlists.removeAll { $0.id == id }
-        selectedListID = watchlists.first?.id
-    }
+    func deleteCurrentList() { applyListEdit(["op": "deleteCurrentList"]) }
 }
 
 enum Keychain {

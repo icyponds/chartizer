@@ -519,18 +519,45 @@ enum StrategyPreset: String, CaseIterable, Identifiable {
 
 // MARK: - Saved strategies (strategies.json)
 
+/// The file's model is strategies.rs in the Rust core: it reads the file as Swift's decoder did and writes the text.
 enum StrategiesFile {
     static var url: URL { LocalWatchlists.url.deletingLastPathComponent().appendingPathComponent("strategies.json") }
-    static func load() -> [OptionStrategy] {
-        guard let d = try? Data(contentsOf: url) else { return [] }
-        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        return (try? dec.decode([OptionStrategy].self, from: d)) ?? []
+    static func load() -> [OptionStrategy] { (try? Data(contentsOf: url)).map(decode) ?? [] }
+
+    /// The strategies in a file's contents (none when it can't be read).
+    static func decode(_ d: Data) -> [OptionStrategy] {
+        guard let t = RustCore.call("strategiesLoad", ["text": String(decoding: d, as: UTF8.self)])?["text"] as? String else { return [] }
+        return list(t) ?? []
     }
+
+    static func list(_ text: String) -> [OptionStrategy]? {
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+        return try? dec.decode([OptionStrategy].self, from: Data(text.utf8))
+    }
+
+    static func encoded<T: Encodable>(_ v: T) -> String? {
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+        return (try? enc.encode(v)).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    static func text(_ s: [OptionStrategy]) -> String? {
+        encoded(s).flatMap { RustCore.call("strategiesText", ["list": $0])?["text"] as? String }
+    }
+
     static func save(_ s: [OptionStrategy]) {
-        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]; enc.dateEncodingStrategy = .iso8601
-        guard let d = try? enc.encode(s) else { return }
+        guard let t = text(s) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? d.write(to: url, options: .atomic)
+        try? Data(t.utf8).write(to: url, options: .atomic)
+    }
+
+    /// Store.saveStrategy's change to `saved` (strategies.rs `save_as`): replaces the one with that name and symbol
+    /// (keeping its id) or adds it with `id`. Returns the strategy as saved.
+    static func save(_ strategy: OptionStrategy, name: String, created: Date, id: UUID, in saved: inout [OptionStrategy]) -> OptionStrategy? {
+        guard let l = encoded(saved), let s = encoded(strategy), let c = encoded([created]).map({ String($0.dropFirst(2).dropLast(2)) }),
+              let r = RustCore.call("strategySave", ["list": l, "strategy": s, "name": name, "created": c, "id": id.uuidString]),
+              let nl = (r["list"] as? String).flatMap(list), let st = (r["strategy"] as? String).flatMap({ list("[" + $0 + "]") })?.first else { return nil }
+        saved = nl
+        return st
     }
 }
 
@@ -760,8 +787,9 @@ extension Store {
 
     func saveStrategy(name: String) {
         let o = options
-        var s = o.strategy; s.name = name; s.created = Date()
-        if let i = o.saved.firstIndex(where: { $0.name == name && $0.symbol == s.symbol }) { s.id = o.saved[i].id; o.saved[i] = s } else { s.id = UUID(); o.saved.append(s) }
+        var saved = o.saved
+        guard let s = StrategiesFile.save(o.strategy, name: name, created: Date(), id: UUID(), in: &saved) else { return }
+        o.saved = saved
         o.strategy = s
         o.persist()
     }

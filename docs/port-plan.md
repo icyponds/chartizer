@@ -143,12 +143,21 @@ Expr.parse / combine, VolumeProfile.build / fixed, PortfolioEngine, financials k
 the Yahoo parse (step 9). FuturesInfo month names are now always English (they used the device locale).
 
 ### 2. File models through existing core families
-- [ ] Watchlists + edits + LocalWatchlists (watchlist.rs)
-- [ ] Layouts + grid math (layouts.rs, grid_call); WindowsFile and multi-window state stay shell-side
-- [ ] Portfolios file + editor + PortfolioBook (portfolios.rs, portfolio data)
-- [ ] Themes: built-ins, custom themes, import / export (theme.rs); appearance observer stays native
-- [ ] Sync merge (sync.rs); bookmarks, NSFileCoordinator and the iCloud container stay native
-- [ ] Option strategies file (new Rust model; only the sync merge knows strategies.json today)
+- [x] Watchlists + edits + LocalWatchlists (watchlist.rs)
+- [x] Layouts + grid math (layouts.rs, grid_call); WindowsFile and multi-window state stay shell-side
+- [ ] Portfolios file + editor + PortfolioBook (portfolios.rs, portfolio data): the file and new / copy names done;
+  the editor (PortfolioView) and PortfolioBook still Swift
+- [ ] Themes: built-ins, custom themes, import / export (theme.rs); appearance observer stays native: themes.json's
+  text, unique names, normalize and export done; built-ins, resolve / apply, colors / apply-colors and import still Swift
+- [x] Sync merge (sync.rs); bookmarks, NSFileCoordinator and the iCloud container stay native
+- [x] Option strategies file (strategies.rs)
+
+Done so far: the files' text comes from the core (`chartizer_core::swift_json`: Foundation's `JSONEncoder` and
+`JSONSerialization` output byte for byte, including JSONSerialization's `%.17g` numbers and its key order), Swift only
+reads and writes the bytes (FileModels.swift, swift_files.rs). FileModelTests checks every answer against the Swift
+code's, recorded before it was deleted (Tests/ChartizerTests/fixtures/file-models: watchlists, layouts, sync, files).
+watchlists.json is now written with sorted keys: Swift's encoder without `.sortedKeys` wrote them in its per-process
+hash order, a different order each launch. The other platforms now write the Mac's bytes too (watchlists, sync merges).
 
 ### 3. Preferences and settings
 - [ ] Extend prefs.rs from 10 to all ~28 keys (chart.layers, crypto.feeds, curve.overlays, data.sources, draw.*, fin.tab, index.feeds, options.*, settings.section, sync.*, themes.families, watchlist.*)

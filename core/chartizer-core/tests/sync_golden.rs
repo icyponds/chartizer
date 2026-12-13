@@ -20,6 +20,8 @@ fn merge_matches_swift() {
         let lo: Vec<&str> = c["local_only"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
         let got = merge_json(c["base"].as_str(), c["local"].as_str().unwrap(), c["remote"].as_str().unwrap(), c["local_newer"].as_bool().unwrap(), &lo)
             .unwrap();
+        // Byte for byte the text the Mac wrote.
+        assert_eq!(got, c["out"].as_str().unwrap(), "merge {c}");
         let got: Value = serde_json::from_str(&got).unwrap();
         let want: Value = serde_json::from_str(c["out"].as_str().unwrap()).unwrap();
         assert!(strict(&got, &want), "merge {c}\n got {got}\nwant {want}");

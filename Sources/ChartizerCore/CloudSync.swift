@@ -12,17 +12,12 @@ import SwiftUI
 @MainActor final class CloudSync {
     static let shared = CloudSync()
 
-    /// Files that sync, with the keys that stay per device (what this screen shows, panel widths, the sync switch).
-    static let files: [(name: String, localOnly: Set<String>)] = [
-        ("watchlists.json", ["selectedListID"]),
-        ("layouts.json", ["current"]),
-        ("strategies.json", []),
-        ("portfolios.json", []),
-        ("themes.json", []),
-        ("settings.json", ["symbol", "interval", "watchlistWidth", "compareSymbols", "provider", "zoom"]),
-        ("prefs.json", ["watchlist.colWidths", "aiControl", "sync.enabled", "sync.bookmark", "options.columns", "options.columns.phone",
-                        "fin.tab"]),
-    ]
+    /// Files that sync, with the keys that stay per device (what this screen shows, panel widths, the sync switch):
+    /// sync.rs `FILES`.
+    static let files: [(name: String, localOnly: Set<String>)] = ((RustCore.call("syncFiles", [:])?["files"] as? [[Any]]) ?? []).compactMap { f in
+        guard f.count == 2, let n = f[0] as? String, let lo = f[1] as? [String] else { return nil }
+        return (n, Set(lo))
+    }
 
     enum State: String { case off, idle, syncing, error, needsFolder }
     private(set) var state: State = .off
@@ -116,7 +111,8 @@ import SwiftUI
     }
 
     /// One pass over every file between this device's folder `local`, the shared `folder` and the last synced versions
-    /// in `base`. Returns what changed and the local files to reload.
+    /// in `base`. Returns what changed and the local files to reload. What to write is sync.rs `plan` (the three-way
+    /// comparison and merge); the reads and writes stay here (iCloud Drive's file coordination).
     ///
     /// Files are compared without this device's own keys (`localOnly`): two devices that differ only there (each has
     /// another watchlist selected, say) are in sync. Comparing whole files made them rewrite the folder in turn on
@@ -125,61 +121,41 @@ import SwiftUI
         var changed: [String] = [], reload: Set<String> = []
         try coordinatedCreate(dir)
         try FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
-        for (name, localOnly) in files {
+        for (name, _) in files {
             let lURL = localDir.appendingPathComponent(name), rURL = dir.appendingPathComponent(name)
             let bURL = baseDir.appendingPathComponent(name)
-            let L = try? Data(contentsOf: lURL)
-            let R = coordinatedRead(rURL)
-            let B = try? Data(contentsOf: bURL)
-            // Compared as JSON, so a file saved with keys in another order isn't a change.
-            let lr = equal(L, R, ignoring: localOnly), lb = equal(L, B, ignoring: localOnly), rb = equal(R, B, ignoring: localOnly)
-            if lr { if let L, !equal(L, B) { try L.write(to: bURL, options: .atomic) }; continue }
-            if lb, let R {                        // changed there only
-                let merged = try keepLocalOnly(R, from: L, keys: localOnly)
-                try merged.write(to: lURL, options: .atomic); try merged.write(to: bURL, options: .atomic)
-                if !equal(merged, R, ignoring: localOnly) { try coordinatedWrite(merged, to: rURL) }
-                reload.insert(name); changed.append("\(name) ← iCloud")
-            } else if rb || R == nil, let L {     // changed here only (or the folder doesn't have it yet)
-                try coordinatedWrite(L, to: rURL); try L.write(to: bURL, options: .atomic)
-                changed.append("\(name) → iCloud")
-            } else if let L, let R {                  // changed on both sides: merge
-                let lNewer = modified(lURL) >= modified(rURL)
-                let merged = try mergeJSON(base: B, local: L, remote: R, localNewer: lNewer, localOnly: localOnly)
-                if merged != L { try merged.write(to: lURL, options: .atomic); reload.insert(name) }
-                if !equal(merged, R, ignoring: localOnly) { try coordinatedWrite(merged, to: rURL) }
-                try merged.write(to: bURL, options: .atomic)
-                changed.append("\(name) merged")
+            let text = { (d: Data?) -> Any in d.map { String(decoding: $0, as: UTF8.self) } ?? NSNull() }
+            let L = try? Data(contentsOf: lURL), R = coordinatedRead(rURL), B = try? Data(contentsOf: bURL)
+            let req: [String: Any] = ["name": name, "local": text(L), "remote": text(R), "base": text(B),
+                                      "localNewer": L != nil && R != nil && modified(lURL) >= modified(rURL)]
+            guard let p = RustCore.call("syncPlan", req) else {
+                throw NSError(domain: "Chartizer", code: 2, userInfo: [NSLocalizedDescriptionKey: "\(name) can't be merged"])
             }
+            let data = { (k: String) in (p[k] as? String).map { Data($0.utf8) } }
+            let toLocal = data("local"), toRemote = data("remote"), toBase = data("base")
+            switch p["change"] as? String {
+            case "← folder":
+                if let d = toLocal { try d.write(to: lURL, options: .atomic) }
+                if let d = toBase { try d.write(to: bURL, options: .atomic) }
+                if let d = toRemote { try coordinatedWrite(d, to: rURL) }
+                changed.append("\(name) ← iCloud")
+            case "→ folder":
+                if let d = toRemote { try coordinatedWrite(d, to: rURL) }
+                if let d = toBase { try d.write(to: bURL, options: .atomic) }
+                changed.append("\(name) → iCloud")
+            default:
+                if let d = toLocal { try d.write(to: lURL, options: .atomic) }
+                if let d = toRemote { try coordinatedWrite(d, to: rURL) }
+                if let d = toBase { try d.write(to: bURL, options: .atomic) }
+                if p["change"] as? String == "merged" { changed.append("\(name) merged") }
+            }
+            if toLocal != nil { reload.insert(name) }
         }
         return (changed, reload)
     }
 
-    /// Equal as JSON; with `ignoring`, top-level keys of an object that are left out of the comparison.
-    static func equal(_ a: Data?, _ b: Data?, ignoring: Set<String>) -> Bool {
-        if ignoring.isEmpty || a == b { return equal(a, b) }
-        guard let a, let b, var x = try? JSONSerialization.jsonObject(with: a, options: [.fragmentsAllowed]) as? [String: Any],
-              var y = try? JSONSerialization.jsonObject(with: b, options: [.fragmentsAllowed]) as? [String: Any] else { return equal(a, b) }
-        for k in ignoring { x[k] = nil; y[k] = nil }
-        return same(x, y)
-    }
-
-    static func equal(_ a: Data?, _ b: Data?) -> Bool {
-        if a == b { return true }
-        guard let a, let b, let x = try? JSONSerialization.jsonObject(with: a, options: [.fragmentsAllowed]),
-              let y = try? JSONSerialization.jsonObject(with: b, options: [.fragmentsAllowed]) else { return false }
-        return same(x, y)
-    }
-
     private static func modified(_ u: URL) -> Date {
         (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-    }
-
-    /// Takes the folder's version but keeps this device's own keys.
-    private static func keepLocalOnly(_ remote: Data, from local: Data?, keys: Set<String>) throws -> Data {
-        guard !keys.isEmpty, let local, var r = try? JSONSerialization.jsonObject(with: remote) as? [String: Any],
-              let l = try? JSONSerialization.jsonObject(with: local) as? [String: Any] else { return remote }
-        for k in keys { r[k] = l[k] }
-        return try JSONSerialization.data(withJSONObject: r, options: [.prettyPrinted, .sortedKeys])
     }
 
     // MARK: File coordination (iCloud Drive may be writing the same file)
@@ -216,126 +192,46 @@ import SwiftUI
         if let e = err ?? thrown { throw e }
     }
 
-    // MARK: Three-way JSON merge
+    // MARK: Three-way JSON merge (sync.rs)
 
     static func mergeJSON(base: Data?, local: Data, remote: Data, localNewer: Bool, localOnly: Set<String> = []) throws -> Data {
-        let b = base.flatMap { try? JSONSerialization.jsonObject(with: $0, options: [.fragmentsAllowed]) }
-        let l = try JSONSerialization.jsonObject(with: local, options: [.fragmentsAllowed])
-        let r = try JSONSerialization.jsonObject(with: remote, options: [.fragmentsAllowed])
-        var m = merge(b, l, r, localNewer)
-        if var d = m as? [String: Any], let ld = l as? [String: Any] { for k in localOnly { d[k] = ld[k] }; m = d }
-        return try JSONSerialization.data(withJSONObject: m, options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed])
-    }
-
-    private static func same(_ a: Any?, _ b: Any?) -> Bool {
-        switch (a, b) {
-        case (nil, nil): return true
-        case let (x?, y?): return (x as AnyObject).isEqual(y)
-        default: return false
+        let req: [String: Any] = ["base": base.map { String(decoding: $0, as: UTF8.self) } ?? NSNull(), "local": String(decoding: local, as: UTF8.self),
+                                  "remote": String(decoding: remote, as: UTF8.self), "localNewer": localNewer, "localOnly": localOnly.sorted()]
+        guard let t = RustCore.call("syncMerge", req)?["text"] as? String else {
+            throw NSError(domain: "Chartizer", code: 3, userInfo: [NSLocalizedDescriptionKey: "Not JSON"])
         }
-    }
-
-    static func merge(_ b: Any?, _ l: Any?, _ r: Any?, _ localNewer: Bool) -> Any? {
-        if same(l, r) { return l }
-        if same(l, b) { return r }
-        if same(r, b) { return l }
-        // Both changed.
-        if let ld = l as? [String: Any], let rd = r as? [String: Any] {
-            let bd = b as? [String: Any] ?? [:]
-            var out: [String: Any] = [:]
-            for k in Set(ld.keys).union(rd.keys) {
-                switch (ld[k], rd[k]) {
-                case (nil, let rv?): if !same(rv, bd[k]) || bd[k] == nil { out[k] = rv }      // deleted here, kept if edited there
-                case (let lv?, nil): if !same(lv, bd[k]) || bd[k] == nil { out[k] = lv }
-                case let (lv?, rv?): out[k] = merge(bd[k], lv, rv, localNewer)
-                default: break
-                }
-            }
-            return out
-        }
-        if let la = l as? [Any], let ra = r as? [Any] {
-            if let m = mergeByID(b as? [Any] ?? [], la, ra, localNewer) { return m }
-            if let m = mergeStrings(b as? [Any] ?? [], la, ra, localNewer) { return m }
-        }
-        return localNewer ? l : r
-    }
-
-    /// Arrays of objects with an "id" (watchlists, layouts, strategies): merged item by item.
-    private static func mergeByID(_ b: [Any], _ l: [Any], _ r: [Any], _ localNewer: Bool) -> [Any]? {
-        func byID(_ a: [Any]) -> [(String, Any)]? {
-            var out: [(String, Any)] = []
-            for x in a { guard let d = x as? [String: Any], let id = d["id"] as? String else { return nil }; out.append((id, x)) }
-            return out
-        }
-        guard var lb = byID(l), let rb = byID(r) else { return nil }
-        let bb = Dictionary(byID(b) ?? [], uniquingKeysWith: { a, _ in a })
-        // First sync between two devices: items with the same name but different ids (each device's starter
-        // "Watchlist", say) are the same item; they take the folder's id and their contents are combined. Items
-        // without a name (moving averages) are the same item when everything but the id is equal, so each device's
-        // default set doesn't end up on both twice.
-        if bb.isEmpty {
-            let rIDs = Set(rb.map(\.0))
-            func sansID(_ x: Any) -> NSDictionary? { (x as? [String: Any]).map { var d = $0; d["id"] = nil; return d as NSDictionary } }
-            for (k, (id, item)) in lb.enumerated() where !rIDs.contains(id) {
-                let name = (item as? [String: Any])?["name"] as? String
-                guard let match = rb.first(where: { r in
-                          if let name { return (r.1 as? [String: Any])?["name"] as? String == name }
-                          return sansID(r.1).map { $0.isEqual(sansID(item)) } ?? false
-                      }),
-                      !lb.contains(where: { $0.0 == match.0 }), var d = item as? [String: Any] else { continue }
-                d["id"] = match.0
-                lb[k] = (match.0, d)
-            }
-        }
-        let lm = Dictionary(lb, uniquingKeysWith: { a, _ in a }), rm = Dictionary(rb, uniquingKeysWith: { a, _ in a })
-        let order = (localNewer ? lb + rb : rb + lb).map(\.0)
-        var seen = Set<String>(), out: [Any] = []
-        for id in order where seen.insert(id).inserted {
-            switch (lm[id], rm[id]) {
-            case let (lv?, rv?): if let m = merge(bb[id], lv, rv, localNewer) { out.append(m) }
-            case (let lv?, nil): if bb[id] == nil || !same(lv, bb[id]) { out.append(lv) }   // removed there unless edited here
-            case (nil, let rv?): if bb[id] == nil || !same(rv, bb[id]) { out.append(rv) }
-            default: break
-            }
-        }
-        return out
-    }
-
-    /// Arrays of strings (a watchlist's symbols): additions and removals from both sides.
-    private static func mergeStrings(_ b: [Any], _ l: [Any], _ r: [Any], _ localNewer: Bool) -> [Any]? {
-        guard let ls = l as? [String], let rs = r as? [String] else { return nil }
-        let bs = Set(b as? [String] ?? [])
-        let first = localNewer ? ls : rs, other = localNewer ? rs : ls
-        let otherSet = Set(other), firstSet = Set(first)
-        var out = first.filter { !(bs.contains($0) && !otherSet.contains($0)) }   // drop what the other side removed
-        for (i, s) in other.enumerated() where !firstSet.contains(s) && !bs.contains(s) {   // add what the other side added
-            let anchor = i > 0 ? out.firstIndex(of: other[i - 1]).map { $0 + 1 } : 0
-            out.insert(s, at: min(anchor ?? out.count, out.count))
-        }
-        return out
+        return Data(t.utf8)
     }
 
     // MARK: Export / import (without iCloud)
 
-    /// Every synced file in one JSON document.
-    func exportBundle() throws -> Data {
-        var files: [String: Any] = [:]
-        for (name, _) in Self.files {
-            if let d = try? Data(contentsOf: localDir.appendingPathComponent(name)),
-               let o = try? JSONSerialization.jsonObject(with: d, options: [.fragmentsAllowed]) { files[name] = o }
+    /// Every synced file in one JSON document (sync.rs `export_bundle`).
+    func exportBundle() throws -> Data { try Self.exportBundle(localDir: localDir) }
+
+    static func exportBundle(localDir: URL) throws -> Data {
+        let files: [[String]] = Self.files.compactMap { f in
+            (try? Data(contentsOf: localDir.appendingPathComponent(f.name))).map { [f.name, String(decoding: $0, as: UTF8.self)] }
         }
-        return try JSONSerialization.data(withJSONObject: ["chartizer": 1, "files": files], options: [.prettyPrinted, .sortedKeys])
+        guard let t = RustCore.call("syncExport", ["files": files])?["text"] as? String else { throw CocoaError(.fileWriteUnknown) }
+        return Data(t.utf8)
     }
 
     /// Merges an exported document into this device's files (nothing here is dropped). Returns the files changed.
     @discardableResult func importBundle(_ data: Data) throws -> [String] {
-        guard let o = try JSONSerialization.jsonObject(with: data) as? [String: Any], let files = o["files"] as? [String: Any] else {
+        let changed = try Self.importBundle(data, localDir: localDir)
+        if !changed.isEmpty { store?.reloadSynced(Set(changed)) }
+        return changed
+    }
+
+    static func importBundle(_ data: Data, localDir: URL) throws -> [String] {
+        guard let files = RustCore.call("syncImport", ["text": String(decoding: data, as: UTF8.self)])?["files"] as? [[String]] else {
             throw NSError(domain: "Chartizer", code: 1, userInfo: [NSLocalizedDescriptionKey: "Not a Chartizer settings file"])
         }
         var changed: [String] = []
-        for (name, localOnly) in Self.files {
-            guard let incoming = files[name] else { continue }
-            let rd = try JSONSerialization.data(withJSONObject: incoming, options: [.prettyPrinted, .sortedKeys, .fragmentsAllowed])
+        let files0 = Self.files
+        for f in files where f.count == 2 {
+            let name = f[0], rd = Data(f[1].utf8)
+            let localOnly = files0.first { $0.name == name }?.localOnly ?? []
             let u = localDir.appendingPathComponent(name)
             let merged: Data
             if let ld = try? Data(contentsOf: u) {
@@ -346,7 +242,6 @@ import SwiftUI
             try merged.write(to: u, options: .atomic)
             changed.append(name)
         }
-        if !changed.isEmpty { store?.reloadSynced(Set(changed)) }
         return changed
     }
 

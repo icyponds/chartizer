@@ -1,0 +1,188 @@
+//! The Swift apps' saved files (`cz_swift_call`, `{"fn":"swift.<name>", …}`): the models of watchlists.json,
+//! layouts.json, portfolios.json, themes.json and strategies.json, their edits, and the sync folder's merge. Swift reads
+//! and writes the bytes (and keeps bookmarks, NSFileCoordinator and the iCloud container); the text comes from here,
+//! byte for byte what the Swift app wrote before (chartizer_core::swift_json).
+
+use crate::swift_call::{st, R};
+use chartizer_core::layouts as ly;
+use chartizer_core::portfolios as pfs;
+use chartizer_core::strategies as stg;
+use chartizer_core::sync;
+use chartizer_core::theme;
+use chartizer_core::watchlist::{self as wl, Lists, Watchlist};
+use serde_json::{json, Value};
+
+pub fn dispatch(f: &str, v: &Value) -> Option<R> {
+    known(f).then(|| run(f, v))
+}
+
+const FNS: &[&str] = &[
+    "wlLoad", "wlSave", "wlDefaults", "wlApply", "wlSections", "syncPlan", "syncMerge", "syncEqual", "syncExport", "syncImport", "syncFiles",
+    "layoutsText", "layoutsApply", "sameSetup", "gridNormalized", "gridMoved", "gridEqual", "gridPresets", "gridName",
+    "strategiesLoad", "strategiesText", "strategySave", "strategyDelete", "portfoliosLoad", "portfoliosText", "portfolioName",
+    "themesText", "themeUniqueName", "themeNormalize", "themeExport",
+];
+
+fn known(f: &str) -> bool {
+    FNS.contains(&f)
+}
+
+fn run(f: &str, v: &Value) -> R {
+    match f {
+        "wlLoad" => Ok(match wl::parse_swift(st(&v["text"])) {
+            Some((lists, selected)) => Lists { lists, selected }.to_json(),
+            None => json!({"lists": null}),
+        }),
+        "wlSave" => Lists::from_json(v).ok_or_else(|| "lists".to_string()).map(|l| json!({"text": wl::file_text(&l.lists, l.selected.as_deref())})),
+        "wlDefaults" => Ok(Lists { lists: wl::defaults(wl::swift_uuid(st(&v["id"])).unwrap_or_else(wl::new_id)), selected: None }.to_json()),
+        "wlApply" => Lists::from_json(v).ok_or_else(|| "lists".to_string()).map(|mut l| {
+            let shown = l.apply(&v["op"]);
+            let mut out = l.to_json();
+            out["symbol"] = json!(shown);
+            out
+        }),
+        "wlSections" => {
+            let w = Watchlist { id: String::new(), name: String::new(), symbols: strings(&v["symbols"]) };
+            Ok(json!({"sections": w.sections(), "of": v["of"].as_str().map(|s| w.section_of(s))}))
+        }
+        "syncPlan" => {
+            let o = |k: &str| v[k].as_str().map(String::from);
+            let vs = sync::Versions { local: o("local"), remote: o("remote"), base: o("base"), local_newer: v["localNewer"].as_bool().unwrap_or(true) };
+            sync::plan(st(&v["name"]), &vs).map(|p| json!({"local": p.local, "remote": p.remote, "base": p.base, "change": p.change}))
+        }
+        "syncMerge" => {
+            let lo = strings(&v["localOnly"]);
+            let lo: Vec<&str> = lo.iter().map(String::as_str).collect();
+            sync::merge_json(v["base"].as_str(), st(&v["local"]), st(&v["remote"]), v["localNewer"].as_bool().unwrap_or(true), &lo)
+                .map(|t| json!({"text": t}))
+                .map_err(|e| e.to_string())
+        }
+        "syncEqual" => {
+            let lo = strings(&v["ignoring"]);
+            let lo: Vec<&str> = lo.iter().map(String::as_str).collect();
+            Ok(json!({"r": sync::same_shared(v["a"].as_str(), v["b"].as_str(), &lo)}))
+        }
+        "syncExport" => {
+            let files: Vec<(String, String)> = v["files"].as_array().map(|a| a.iter().filter_map(|f| Some((f[0].as_str()?.to_string(), f[1].as_str()?.to_string()))).collect()).unwrap_or_default();
+            Ok(json!({"text": sync::export_bundle(&files)}))
+        }
+        "syncImport" => sync::import_bundle(st(&v["text"])).map(|f| json!({"files": f.iter().map(|(n, t)| json!([n, t])).collect::<Vec<_>>()})).ok_or_else(|| "Not a Chartizer settings file".to_string()),
+        "syncFiles" => Ok(json!({"files": sync::FILES.iter().map(|(n, lo)| json!([n, lo])).collect::<Vec<_>>()})),
+        "layoutsText" => Ok(json!({"text": ly::swift_layouts_text(&parsed(&v["contents"])?)})),
+        "layoutsApply" => {
+            let mut layouts = parsed(&v["layouts"])?.as_array().cloned().unwrap_or_default();
+            let mut current = st(&v["current"]).to_string();
+            let mut op = v["op"].clone();
+            if op["layout"].is_string() {
+                op["layout"] = parsed(&op["layout"])?;
+            }
+            let done = ly::swift_layouts_apply(&mut layouts, &mut current, &op);
+            Ok(json!({"layouts": Value::Array(layouts).to_string(), "current": current, "done": done}))
+        }
+        "sameSetup" => Ok(json!({"r": ly::swift_same_setup(&parsed(&v["a"])?, &parsed(&v["b"])?)})),
+        "gridNormalized" => Ok(json!({"r": hexes(&ly::swift_normalized(&nums(&v["v"]), v["n"].as_u64().unwrap_or(0) as usize))})),
+        "gridMoved" => Ok(json!({"r": hexes(&ly::swift_moved(&nums(&v["v"]), v["k"].as_u64().unwrap_or(0) as usize, crate::swift_call::num(&v["d"])?))})),
+        "gridEqual" => {
+            let g: Vec<usize> = v["groups"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64().map(|x| x as usize)).collect()).unwrap_or_default();
+            let (o, i) = ly::swift_equal_shares(&g);
+            Ok(json!({"outer": hexes(&o), "inner": i.iter().map(|x| hexes(x)).collect::<Vec<_>>()}))
+        }
+        "gridPresets" => Ok(json!({"r": ly::GridPreset::presets().iter().map(|(n, ps)| json!([n, ps.iter().map(|p| p.to_json()).collect::<Vec<_>>()])).collect::<Vec<_>>()})),
+        "gridName" => Ok(json!({"r": ly::GridPreset::from_json(&v["preset"]).map(|p| p.name()).unwrap_or_default()})),
+        "strategiesLoad" => Ok(json!({"text": stg::parse(st(&v["text"])).map(|l| to_list(&l))})),
+        "strategiesText" => Ok(json!({"text": stg::to_text(&strategies(&v["list"])?)})),
+        "strategySave" => {
+            let mut l = strategies(&v["list"])?;
+            let s = stg::SavedStrategy::from_json(&parsed(&v["strategy"])?).ok_or("strategy")?;
+            let created = stg::parse_iso(st(&v["created"])).ok_or("created")?;
+            let saved = stg::save_as(&mut l, s, st(&v["name"]), created, st(&v["id"]));
+            Ok(json!({"list": to_list(&l), "strategy": saved.to_value().to_string()}))
+        }
+        "strategyDelete" => {
+            let mut l = strategies(&v["list"])?;
+            stg::delete(&mut l, st(&v["id"]));
+            Ok(json!({"list": to_list(&l)}))
+        }
+        "portfoliosLoad" => Ok(json!({"text": pfs::PortfoliosFile::parse_swift(st(&v["text"])).map(|f| f.to_value().to_string())})),
+        "portfoliosText" => {
+            let f = pfs::PortfoliosFile::parse_swift(&parsed(&v["list"])?.to_string()).ok_or("portfolios")?;
+            Ok(json!({"text": f.to_json()}))
+        }
+        "portfolioName" => {
+            let f = pfs::PortfoliosFile {
+                portfolios: strings(&v["names"]).into_iter().map(|n| pfs::SavedPortfolio::new(String::new(), &n, 0.0)).collect(),
+            };
+            Ok(json!({"r": match v["copyOf"].as_str() { Some(n) => f.copy_name(n), None => f.new_name(st(&v["base"])) }}))
+        }
+        "themesText" => Ok(json!({"text": chartizer_core::swift_json::encoder(&parsed(&v["list"])?, true)})),
+        "themeUniqueName" => {
+            let taken: Vec<String> = strings(&v["names"]).iter().chain(theme::families().iter().map(|f| &f.name)).map(|n| n.to_lowercase()).collect();
+            let base = st(&v["base"]);
+            let (mut n, mut k) = (base.to_string(), 2);
+            while taken.contains(&n.to_lowercase()) {
+                n = format!("{base} {k}");
+                k += 1;
+            }
+            Ok(json!({"r": n}))
+        }
+        "themeNormalize" => {
+            let mut t = parsed(&v["theme"])?;
+            let (id, name) = (t["id"].as_str().unwrap_or("").to_string(), t["name"].as_str().unwrap_or("").to_string());
+            for (k, dark) in [("light", false), ("dark", true)] {
+                t[k]["id"] = json!(format!("{id}-{k}"));
+                t[k]["dark"] = json!(dark);
+                t[k]["name"] = json!(format!("{name} {}", if dark { "Dark" } else { "Light" }));
+            }
+            Ok(json!({"theme": t.to_string()}))
+        }
+        "themeExport" => {
+            let t = parsed(&v["theme"])?;
+            let colors = |c: &Value| {
+                let mut m = serde_json::Map::new();
+                for (k, _, _) in theme::COLOR_KEYS {
+                    m.insert(k.to_string(), c[k].clone());
+                }
+                for (key, p) in [("movingAverages", "ma"), ("series", "series")] {
+                    for (i, x) in c[key].as_array().into_iter().flatten().enumerate() {
+                        m.insert(format!("{p}{}", i + 1), x.clone());
+                    }
+                }
+                Value::Object(m)
+            };
+            let o = json!({"chartizerTheme": 1, "name": t["name"], "light": colors(&t["light"]), "dark": colors(&t["dark"]),
+                           "monospaced": t["light"]["monospaced"]});
+            Ok(json!({"text": chartizer_core::swift_json::serialization(&o)}))
+        }
+        other => Err(format!("unknown fn swift.{other}")),
+    }
+}
+
+/// Numbers that crossed as 16 hex digits (their bits) or plain JSON numbers.
+fn nums(v: &Value) -> Vec<f64> {
+    v.as_array().map(|a| a.iter().filter_map(|x| crate::swift_call::num(x).ok()).collect()).unwrap_or_default()
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+fn hexes(x: &[f64]) -> Vec<Value> {
+    x.iter().map(|f| crate::swift_call::hex(*f)).collect()
+}
+
+/// A value Swift's encoder wrote, sent as its JSON text (so numbers aren't read by Foundation on the way).
+fn parsed(v: &Value) -> Result<Value, String> {
+    match v.as_str() {
+        Some(t) => serde_json::from_str(t).map_err(|e| e.to_string()),
+        None => Ok(v.clone()),
+    }
+}
+
+fn strategies(v: &Value) -> Result<Vec<stg::SavedStrategy>, String> {
+    let a = parsed(v)?;
+    a.as_array().ok_or("strategies")?.iter().map(|x| stg::SavedStrategy::from_json(x).ok_or_else(|| "strategy".to_string())).collect()
+}
+
+fn to_list(l: &[stg::SavedStrategy]) -> String {
+    Value::Array(l.iter().map(stg::SavedStrategy::to_value).collect()).to_string()
+}
