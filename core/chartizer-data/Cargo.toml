@@ -1,0 +1,12 @@
+[package]
+name = "chartizer-data"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Market data feeds for the Chartizer apps on Linux, Windows and Android (market data only, no accounts)."
+
+[dependencies]
+chartizer-core = { path = "../chartizer-core" }
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+serde_json = "1"
+chrono-tz = { version = "0.10", default-features = false }
