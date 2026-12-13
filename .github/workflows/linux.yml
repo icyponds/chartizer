@@ -74,6 +74,7 @@ jobs:
           screen financials-eps CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials
           screen financials-overview CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_FIN_TAB=overview
           screen financials-annual-dark CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_FIN_ANNUAL=1 CHARTIZER_DARK=1
+          screen curve-crude CHARTIZER_DEMO=1 CHARTIZER_SYMBOL=CL1! CHARTIZER_POPUP=curve CHARTIZER_CURVE_OVERLAYS=1M,1Y
           screen compare-popover CHARTIZER_DEMO=1 CHARTIZER_COMPARE=QQQ,AAPL/MSFT CHARTIZER_POPUP=compare
           ls -la shots
           test -s shots/demo-offline.png
