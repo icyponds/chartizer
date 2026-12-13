@@ -36,7 +36,7 @@ private fun curveColor(h: String) = Color(android.graphics.Color.parseColor(h))
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CurveSheet(model: ChartModel, demo: Boolean, startOverlays: String?, onDismiss: () -> Unit) {
-    val symbol = remember(model.loading) { commandOn(model.handle, JSONObject().put("cmd", "layout").put("includeSymbol", true))?.optString("symbol") ?: "" }
+    val symbol = remember(model.loading, model.version) { commandOn(model.handle, JSONObject().put("cmd", "layout").put("includeSymbol", true))?.optString("symbol") ?: "" }
     val file = remember { File(model.filesDir, "curve-overlays.txt") }
     var overlays by remember { mutableStateOf(startOverlays ?: runCatching { file.readText().trim() }.getOrNull() ?: "1M") }
     var width by remember { mutableIntStateOf(0) }

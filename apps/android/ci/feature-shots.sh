@@ -3,12 +3,12 @@
 set -u
 APP=io.github.chartizer
 OUT=apps/android/shots
-shot() { # name, extras…
+shot() { # name, extras…; WAIT=<seconds> before the capture (default 8)
   local name=$1; shift
   echo "shot $name"
   timeout 30 adb shell pm clear $APP >/dev/null
   timeout 40 adb shell am start -W -n $APP/.MainActivity --es demo 1 "$@" >/dev/null || echo "  start timed out"
-  sleep 8
+  sleep "${WAIT:-8}"
   timeout 30 adb exec-out screencap -p > "$OUT/$name.png" || echo "  screencap timed out"
   timeout 30 adb shell am force-stop $APP
 }
@@ -31,9 +31,9 @@ shot grid-2x2 --es grid 2x2 --es interval D
 # Dragged dividers (rows 65/35, the top row's cells 60/40) and the shared crosshair across the charts.
 shot grid-dragged --es grid 2x2 --es grid_sizes "$(q '0.65,0.35;0.6,0.4;0.5,0.5')" --es interval D --es hover "$(q '100,150')"
 # Crypto from Kraken, Binance and OKX (public market data: demo off, generated bars only if the network fails).
-shot kraken-btc --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'KRAKEN:BTCUSD')" --es interval 4h
-shot binance-btc --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'BINANCE:BTCUSDT')" --es interval 1h
-shot okx-btc --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'OKX:BTCUSDT')" --es interval D
+WAIT=20 shot kraken-btc --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'KRAKEN:BTCUSD')" --es interval 4h
+WAIT=20 shot binance-btc --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'BINANCE:BTCUSDT')" --es interval 1h
+WAIT=20 shot okx-btc --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'OKX:BTCUSDT')" --es interval D
 shot search-btc-venues --es search btc
 shot grid-sheet --es popup grid
 shot layouts-menu --es popup layouts
