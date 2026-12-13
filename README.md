@@ -289,6 +289,39 @@ The tool list comes from the app (`Sources/Chartizer/Control.swift`), so new fea
 
 Every tool (129); a parameter a tool doesn't take is an error that lists the ones it does: `add_compare`, `add_drawing`, `add_indicator`, `add_option_leg`, `add_section`, `apply_preset`, `build_strategy`, `clear_pane_interval`, `close_tab`, `close_window`, `collapse_section`, `create_portfolio`, `create_theme`, `create_watchlist`, `delete_layout`, `delete_portfolio`, `delete_strategy`, `delete_theme`, `delete_watchlist`, `describe_symbol`, `disconnect_broker`, `export_settings`, `export_theme`, `get_appearance`, `get_bars`, `get_estimates`, `get_events`, `get_financials`, `get_futures_curve`, `get_greeks`, `get_net_volume`, `get_option_chain`, `get_option_expiries`, `get_payoff`, `get_perp_stats`, `get_portfolio_series`, `get_price_scale`, `get_quotes`, `get_settings`, `get_state`, `get_theme`, `get_time_zone`, `get_visual_order`, `get_volume_profile`, `get_zoom`, `import_settings`, `import_theme`, `list_chart_types`, `list_crypto_feeds`, `list_data_sources`, `list_drawings`, `list_index_feeds`, `list_indicator_types`, `list_layouts`, `list_panes`, `list_portfolios`, `list_strategies`, `list_strategy_presets`, `list_tabs`, `list_themes`, `list_watchlists`, `list_windows`, `load_layout`, `load_strategy`, `move_indicator_pane`, `move_pane`, `move_watchlist`, `new_tab`, `new_window`, `open_panel`, `open_settings`, `pan_chart`, `redo_edit`, `remove_compare`, `remove_drawing`, `remove_indicator`, `remove_option_leg`, `remove_section`, `rename_layout`, `rename_section`, `rename_watchlist`, `reset_to_defaults`, `save_layout`, `save_strategy`, `screenshot`, `search`, `select_chart`, `select_tab`, `select_watchlist`, `set_appearance`, `set_chart_style`, `set_chart_sync`, `set_chart_type`, `set_crypto_feed`, `set_data_sources`, `set_grid`, `set_index_feed`, `set_magnet_mode`, `set_moving_averages`, `set_option_columns`, `set_option_strikes`, `set_pane_interval`, `set_pane_symbol`, `set_payoff_range`, `set_preferences`, `set_price_scale`, `set_setting`, `set_shared_timeframe`, `set_symbol`, `set_sync_enabled`, `set_theme`, `set_time_zone`, `set_timeframe`, `set_toggles`, `set_visibility`, `set_visual_order`, `set_zoom`, `show_event_card`, `show_watchlist`, `sync_now`, `sync_status`, `undo`, `undo_edit`, `update_indicator`, `update_portfolio`, `update_theme`, `watchlist_add`, `watchlist_move_symbol`, `watchlist_remove`.
 
+### Linux and Windows
+
+The desktop ports serve the same protocol through `chartizer-mcp` (a Rust build of the bridge, `core/chartizer-mcp`),
+shipped next to the app: in the Linux tarball (and inside the AppImage, `--appimage-extract usr/bin/chartizer-mcp`) and in
+the Windows zip. It's off by default here too: turn on Settings > **Allow AI control (MCP)** (saved as `aiControl` in
+prefs.json; Reset to defaults turns it off).
+
+- **Linux:** the app listens on `$XDG_RUNTIME_DIR/chartizer/control.sock` (else `~/.config/chartizer/control.sock`), a
+  socket only your user can open (mode 0600 in a 0700 folder).
+- **Windows:** the app listens on the named pipe `\\.\pipe\chartizer-control-<user name>`, opened to your account only.
+- `CHARTIZER_SOCKET` overrides the socket or pipe for both the app and the bridge.
+
+```json
+{ "mcpServers": { "chartizer": { "command": "/path/to/chartizer-mcp" } } }
+```
+
+(`claude mcp add chartizer -- /path/to/chartizer-mcp` does the same for Claude Code; on Windows the path ends in
+`chartizer-mcp.exe`.) The commands are shared by both ports in the core (`core/chartizer-ffi/src/control.rs`, also
+reachable as `cz_control` over the C ABI); each change shows a notice with Undo, and `undo` reverts the last one.
+Tools (65): `add_compare`, `add_drawing`, `add_indicator`, `add_section`, `create_portfolio`, `create_watchlist`,
+`delete_layout`, `delete_portfolio`, `delete_watchlist`, `get_appearance`, `get_bars`, `get_estimates`, `get_events`,
+`get_financials`, `get_futures_curve`, `get_greeks`, `get_option_chain`, `get_option_expiries`, `get_payoff` (takes the
+strategy: a preset or legs), `get_quotes`, `get_state`, `get_time_zone`, `get_zoom`, `list_chart_types`, `list_drawings`,
+`list_indicator_types`, `list_layouts`, `list_portfolios`, `list_strategy_presets`, `list_themes`, `list_watchlists`,
+`load_layout`, `move_watchlist`, `open_panel`, `pan_chart`, `remove_compare`, `remove_drawing`, `remove_indicator`,
+`remove_section`, `rename_layout`, `rename_section`, `rename_watchlist`, `reset_to_defaults`, `save_layout`, `screenshot`,
+`search`, `select_watchlist`, `set_appearance`, `set_chart_style`, `set_chart_type`, `set_magnet_mode`,
+`set_moving_averages`, `set_preferences`, `set_symbol`, `set_theme`, `set_time_zone`, `set_timeframe`, `set_toggles`,
+`set_zoom`, `undo`, `update_indicator`, `update_portfolio`, `watchlist_add`, `watchlist_move_symbol`, `watchlist_remove`.
+Not on the desktop ports yet: window tabs and windows, the chart grid commands, the options builder's saved state
+(strategies, legs, columns), theme editing, sync, data sources and crypto / index feeds, the price-axis stretch, pane
+order, settings by section, and the app-wide undo history (`undo_edit`, `redo_edit`).
+
 ## Settings and development notes
 
 Every setting has one shipped default, defined in `Sources/Chartizer/Defaults.swift`. Whatever you change is saved on

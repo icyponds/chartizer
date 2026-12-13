@@ -145,6 +145,7 @@ public sealed partial class MainWindow
             TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
             Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
         });
+        AddAIControlSection(panel);
 
         var dlg = new ContentDialog
         {
@@ -163,6 +164,7 @@ public sealed partial class MainWindow
         if (result == ContentDialogResult.Secondary)
         {
             var reset = Cmd(new { cmd = "resetPrefs" })!;
+            SetAIControl(false);
             ApplyPrefsAll(reset);
             SetPref(new JsonObject());
             Load(null, null);

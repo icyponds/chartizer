@@ -12,6 +12,8 @@ use chartizer_core::watchlist::{self, WatchlistFile};
 use chartizer_core::Interval;
 use std::ffi::{c_char, CStr, CString};
 
+pub mod control;
+
 fn s(p: *const c_char) -> String {
     if p.is_null() {
         return String::new();
@@ -188,6 +190,15 @@ pub extern "C" fn cz_chart_command(h: *mut Session, json: *const c_char) -> *mut
         c.command(&v).to_string()
     })
     .unwrap_or_else(|| r#"{"error":"busy"}"#.into()))
+}
+
+/// AI control (see `control`): `{"command","args","state"}` on the live chart `h` (null for `data` commands run off the
+/// UI thread); returns `{"ok","result"|"error","mutates","changes"}`. `{"command":"list"}` gives the MCP tools.
+#[no_mangle]
+pub extern "C" fn cz_control(h: *mut Session, json: *const c_char) -> *mut c_char {
+    let v = serde_json::from_str::<serde_json::Value>(&s(json)).unwrap_or_default();
+    let session = if h.is_null() { None } else { Some(unsafe { &mut *h }) };
+    out(control::run(session, &v).to_string())
 }
 
 /// Fetches the compare symbols not loaded for this timeframe yet, in parallel (generated bars for demos).
@@ -370,6 +381,9 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
         "optionsView" => options_view_call(&v),
         // Portfolios: see `portfolio_call`.
         "setPortfolios" | "portfolioView" | "portfolioEdit" => portfolio_call(v),
+        // AI control: the MCP tools, and how a shell routes a command (`control::info`).
+        "controlTools" => control::tools(),
+        "controlInfo" => control::info(v["command"].as_str().unwrap_or("")),
         // Custom themes: see `themes_call`.
         f if f.starts_with("theme") => themes_call(v),
         other => json!({"error": format!("unknown fn {other}")}),

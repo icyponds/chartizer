@@ -10,6 +10,7 @@ internal static partial class Native
     [LibraryImport(Lib)] private static partial void cz_free(IntPtr p);
     [LibraryImport(Lib)] internal static partial IntPtr cz_chart_new(int dark);
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)] private static partial IntPtr cz_call(string json);
+    [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)] private static partial IntPtr cz_control(IntPtr h, string json);
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)] private static partial IntPtr cz_search(string query, string watchlist, int online);
     [LibraryImport(Lib)] internal static partial void cz_chart_free(IntPtr h);
     [LibraryImport(Lib)] internal static partial void cz_chart_set_dark(IntPtr h, int dark);
@@ -61,6 +62,8 @@ internal static partial class Native
     /// <summary>The edited watchlists.json, or null when the edit changed nothing.</summary>
     /// <summary>Stateless core helpers, JSON in and out (grid presets and frames, layouts.json edits).</summary>
     internal static string Call(string json) => Take(cz_call(json)) ?? "null";
+    /// <summary>AI control (core control module): a command on the chart h, or IntPtr.Zero for data commands run off the UI thread.</summary>
+    internal static string Control(IntPtr h, string json) => Take(cz_control(h, json)) ?? "{\"ok\":false}";
     /// <summary>Symbol search hits as JSON; online false is the instant offline part (built-ins, the watchlists).</summary>
     internal static string Search(string query, string watchlistSymbols, bool online) => Take(cz_search(query, watchlistSymbols, online ? 1 : 0)) ?? "[]";
     internal static string? WatchlistApply(string json, string op) => Take(cz_watchlist_apply(json, op));

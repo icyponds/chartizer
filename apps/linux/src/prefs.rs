@@ -193,6 +193,7 @@ pub(crate) fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>)
     data.add(&sec);
     general.add(&data);
 
+    general.add(&crate::control::settings_group());
     let reset = adw::PreferencesGroup::new();
     let btn = gtk::Button::builder().label("Reset to defaults").halign(gtk::Align::Center).css_classes(["destructive-action", "pill"]).build();
     {
@@ -200,6 +201,7 @@ pub(crate) fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>)
         btn.connect_clicked(move |_| {
             let v = state.borrow_mut().s.command(&json!({"cmd":"resetPrefs"}));
             apply_all(&state, &v);
+            crate::control::set_enabled(false);
             set(&state, &ui, json!({}));
             let (d2, state, ui) = (d.clone(), state.clone(), ui.clone());
             glib::idle_add_local_once(move || fill(&d2, &state, &ui));

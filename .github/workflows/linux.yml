@@ -25,6 +25,55 @@ jobs:
       - name: Build
         working-directory: apps/linux
         run: cargo build --release
+      - name: Build chartizer-mcp
+        working-directory: core
+        run: cargo build --release -p chartizer-mcp
+      - name: AI control (MCP)
+        working-directory: apps/linux
+        env:
+          GSK_RENDERER: cairo
+          GDK_BACKEND: x11
+          NO_AT_BRIDGE: "1"
+          GTK_A11Y: none
+        run: |
+          # The app with AI control on (demo data, its own settings folder), driven through the bridge.
+          export CHARTIZER_SOCKET=$RUNNER_TEMP/cz/control.sock XDG_CONFIG_HOME=$RUNNER_TEMP/czcfg
+          CHARTIZER_DEMO=1 CHARTIZER_MCP=1 xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session ./target/release/chartizer &
+          for i in $(seq 60); do test -S "$CHARTIZER_SOCKET" && break; sleep 1; done
+          test -S "$CHARTIZER_SOCKET"
+          test "$(stat -c %a "$CHARTIZER_SOCKET")" = 600
+          sleep 3
+          call() { printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":"%s","arguments":%s}}\n' "$1" "$2" "$3"; }
+          { printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+            call 3 set_symbol '{"symbol":"AAPL"}'; call 4 add_indicator '{"name":"RSI","params":{"Length":9}}'; call 5 get_state '{}'
+            call 6 watchlist_add '{"symbol":"INTC"}'; call 7 get_bars '{"count":5}'; call 8 undo '{}'; call 9 undo '{}'; call 10 get_state '{}'
+            call 11 screenshot '{}'; } | ../../core/target/release/chartizer-mcp > mcp.out
+          python3 - <<'PY'
+          import json
+          r = {m["id"]: m for m in map(json.loads, open("mcp.out"))}
+          assert r[1]["result"]["serverInfo"]["name"] == "chartizer", r[1]
+          tools = r[2]["result"]["tools"]
+          print(len(tools), "tools")
+          assert len(tools) >= 60, tools
+          def ok(i):
+              res = r[i]["result"]
+              assert not res.get("isError"), (i, res)
+              return res["content"][0]
+          def text(i):
+              return json.loads(ok(i)["text"])
+          assert text(3) == "AAPL"
+          assert text(4)["short"] == "RSI"
+          st = text(5)
+          assert st["symbol"] == "AAPL" and [s["short"] for s in st["indicators"]] == ["RSI"], st
+          assert "INTC" in text(6)["symbols"]
+          assert len(text(7)["c"]) == 5
+          ok(8); ok(9)
+          st = text(10)
+          assert st["symbol"] == "AAPL" and st["indicators"] == [], st
+          assert ok(11)["type"] == "image"
+          print("MCP OK")
+          PY
+          pkill -f target/release/chartizer || true
       - name: Screenshots
         working-directory: apps/linux
         env:
@@ -49,6 +98,7 @@ jobs:
           run events-aapl CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=D
           run theme-midnight-tokyo CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=1h CHARTIZER_PREFS='{"appearance":"dark","darkTheme":"midnight","chart.timeZone":"Asia/Tokyo"}'
           run theme-solar CHARTIZER_DEMO=1 CHARTIZER_PREFS='{"appearance":"light","lightTheme":"solar"}'
+          run theme-custom-dark CHARTIZER_DEMO=1 CHARTIZER_THEME_DEMO=1 CHARTIZER_STUDIES=BB,RSI CHARTIZER_PREFS='{"appearance":"dark"}'
           # Menus and popovers are separate surfaces: capture the whole X screen for those.
           sudo apt-get install -y --no-install-recommends imagemagick >/dev/null
           screen() { name=$1; shift; Xvfb :77 -screen 0 1440x900x24 & xv=$!; sleep 1
@@ -71,18 +121,17 @@ jobs:
           rm -f ~/.config/chartizer/grid.json
           screen events-card CHARTIZER_DEMO=1 CHARTIZER_EVENTS=card
           screen prefs CHARTIZER_DEMO=1 CHARTIZER_POPUP=prefs
+          screen theme-editor CHARTIZER_DEMO=1 CHARTIZER_THEME_DEMO=1 CHARTIZER_POPUP=theme-edit
           screen financials-eps CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials
           screen financials-overview CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_FIN_TAB=overview
           screen financials-annual-dark CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_FIN_ANNUAL=1 CHARTIZER_DARK=1
+          screen financials-estimates CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_FIN_TAB=estimates
+          screen financials-dividends CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_FIN_TAB=dividends
+          screen financials-statements CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_FIN_TAB=statements
           screen curve-crude CHARTIZER_DEMO=1 CHARTIZER_SYMBOL=CL1! CHARTIZER_POPUP=curve CHARTIZER_CURVE_OVERLAYS=1M,1Y
           screen options-chain CHARTIZER_DEMO=1 CHARTIZER_POPUP=options
           screen options-condor-dark CHARTIZER_DEMO=1 CHARTIZER_POPUP=options CHARTIZER_OPTIONS_PRESET="Iron condor" CHARTIZER_DARK=1
           screen portfolios CHARTIZER_DEMO=1 CHARTIZER_POPUP=portfolios
-          run theme-custom-dark CHARTIZER_DEMO=1 CHARTIZER_THEME_DEMO=1 CHARTIZER_STUDIES=BB,RSI CHARTIZER_PREFS='{"appearance":"dark"}'
-          screen theme-editor CHARTIZER_DEMO=1 CHARTIZER_THEME_DEMO=1 CHARTIZER_POPUP=theme-edit
-          screen financials-estimates CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_FIN_TAB=estimates
-          screen financials-dividends CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_FIN_TAB=dividends
-          screen financials-statements CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_FIN_TAB=statements
           screen compare-popover CHARTIZER_DEMO=1 CHARTIZER_COMPARE=QQQ,AAPL/MSFT CHARTIZER_POPUP=compare
           ls -la shots
           test -s shots/demo-offline.png
@@ -99,13 +148,13 @@ jobs:
           chmod +x linuxdeploy-x86_64.AppImage linuxdeploy-plugin-gtk.sh
           mkdir -p icons && cp ../shared/icon-256.png icons/io.github.chartizer.Chartizer.png
           DEPLOY_GTK_VERSION=4 OUTPUT=Chartizer-x86_64.AppImage ./linuxdeploy-x86_64.AppImage --appdir AppDir \
-            -e target/release/chartizer -d data/io.github.chartizer.Chartizer.desktop -i icons/io.github.chartizer.Chartizer.png \
+            -e target/release/chartizer -e ../../core/target/release/chartizer-mcp -d data/io.github.chartizer.Chartizer.desktop -i icons/io.github.chartizer.Chartizer.png \
             --plugin gtk --output appimage
           ls -la *.AppImage
       - name: Tarball
         working-directory: apps/linux
         run: |
-          mkdir -p pkg/chartizer && cp target/release/chartizer data/io.github.chartizer.Chartizer.desktop ../shared/icon-256.png pkg/chartizer/
+          mkdir -p pkg/chartizer && cp target/release/chartizer ../../core/target/release/chartizer-mcp data/io.github.chartizer.Chartizer.desktop ../shared/icon-256.png pkg/chartizer/
           tar -C pkg -czf chartizer-linux-x86_64.tar.gz chartizer
       - uses: actions/upload-artifact@v4
         with:

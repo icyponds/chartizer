@@ -131,6 +131,7 @@ public sealed partial class MainWindow : Window
         quoteTimer.Tick += (_, _) => RefreshQuotes();
         quoteTimer.Start();
         RefreshQuotes();
+        InitControl();
         Closed += (_, _) => { foreach (var h in cells) Native.cz_chart_free(h); };
     }
 

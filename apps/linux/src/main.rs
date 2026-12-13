@@ -3,9 +3,11 @@
 //!
 //! Debug hooks: CHARTIZER_SYMBOL, CHARTIZER_INTERVAL, CHARTIZER_STUDIES (short names, comma-separated),
 //! CHARTIZER_DEMO=1 (generated bars, no network), CHARTIZER_SCREENSHOT=<file.png> (saves the window once the chart
-//! has loaded, then quits), CHARTIZER_HOVER=x,y (a crosshair for screenshots), CHARTIZER_DARK=1.
+//! has loaded, then quits), CHARTIZER_HOVER=x,y (a crosshair for screenshots), CHARTIZER_DARK=1, CHARTIZER_MCP=1 (the AI
+//! control server on without saving the setting; see control.rs).
 
 mod compare;
+mod control;
 mod events;
 mod curve;
 mod options;
@@ -709,6 +711,7 @@ fn build(app: &adw::Application) {
     }
     load(&state, &ui);
     grid::restore(&state, &ui);
+    control::init(&state, &ui);
     refresh_quotes(&state, &ui);
     {
         let (state, ui) = (state.clone(), ui.clone());

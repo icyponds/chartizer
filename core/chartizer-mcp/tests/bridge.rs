@@ -1,0 +1,103 @@
+//! The bridge against a fake app: a Unix socket server that answers like the Linux app does.
+#![cfg(unix)]
+
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
+use std::process::{Command, Stdio};
+
+fn fake_app(path: std::path::PathBuf) -> std::thread::JoinHandle<Vec<Value>> {
+    let listener = UnixListener::bind(&path).unwrap();
+    std::thread::spawn(move || {
+        let mut seen = vec![];
+        // One connection per request: list, set_symbol, a failing command, screenshot.
+        for stream in listener.incoming().take(4) {
+            let stream = stream.unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let req: Value = serde_json::from_str(&line).unwrap();
+            let answer = match req["command"].as_str().unwrap() {
+                "list" => json!({"ok": true, "result": [
+                    {"name": "get_state", "description": "State", "inputSchema": {"type": "object", "properties": {}, "required": []}, "mutates": false},
+                    {"name": "set_symbol", "description": "Symbol", "inputSchema": {"type": "object", "properties": {"symbol": {"type": "string"}}, "required": ["symbol"]}, "mutates": true},
+                ]}),
+                "set_symbol" => json!({"ok": true, "result": req["args"]["symbol"]}),
+                "screenshot" => json!({"ok": true, "result": {"image_png_base64": "iVBORw0KGgo="}}),
+                _ => json!({"ok": false, "error": "Unknown command"}),
+            };
+            seen.push(req);
+            let mut w = &stream;
+            writeln!(w, "{answer}").unwrap();
+        }
+        seen
+    })
+}
+
+#[test]
+fn initialize_list_call() {
+    let dir = std::env::temp_dir().join(format!("czmcp-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let sock = dir.join("c.sock");
+    let _ = std::fs::remove_file(&sock);
+    let app = fake_app(sock.clone());
+    let input = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "set_symbol", "arguments": {"symbol": "AAPL"}}}),
+        json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "nope", "arguments": {}}}),
+        json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "screenshot"}}),
+        json!({"jsonrpc": "2.0", "id": 6, "method": "ping"}),
+    ];
+    let out = run_bridge(&sock, &input);
+    assert_eq!(out.len(), 6, "{out:?}");
+    assert_eq!(out[0]["result"]["serverInfo"]["name"], "chartizer");
+    assert_eq!(out[0]["result"]["protocolVersion"], "2025-06-18");
+    let tools = out[1]["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 2);
+    assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
+    assert_eq!(tools[1]["annotations"]["readOnlyHint"], false);
+    assert!(tools[1].get("mutates").is_none());
+    assert_eq!(out[2]["result"]["content"][0]["text"], "\"AAPL\"");
+    assert_eq!(out[2]["result"]["isError"], false);
+    assert_eq!(out[3]["result"]["isError"], true);
+    assert_eq!(out[3]["result"]["content"][0]["text"], "Unknown command");
+    assert_eq!(out[4]["result"]["content"][0]["type"], "image");
+    assert_eq!(out[5]["id"], 6);
+    let seen = app.join().unwrap();
+    assert_eq!(seen[1], json!({"command": "set_symbol", "args": {"symbol": "AAPL"}}));
+    assert_eq!(seen[3], json!({"command": "screenshot", "args": {}}));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn app_closed() {
+    let sock = std::env::temp_dir().join(format!("czmcp-none-{}.sock", std::process::id()));
+    let out = run_bridge(&sock, &[
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "get_state"}}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "bogus"}),
+    ]);
+    assert_eq!(out[0]["result"]["tools"], json!([]), "no tools while the app is closed");
+    assert_eq!(out[1]["result"]["isError"], true);
+    assert!(out[1]["result"]["content"][0]["text"].as_str().unwrap().contains("Allow AI control"));
+    assert_eq!(out[2]["error"]["code"], -32601);
+}
+
+fn run_bridge(sock: &std::path::Path, input: &[Value]) -> Vec<Value> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_chartizer-mcp"))
+        .env("CHARTIZER_SOCKET", sock)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    {
+        let mut stdin = child.stdin.take().unwrap();
+        for m in input {
+            writeln!(stdin, "{m}").unwrap();
+        }
+    }
+    let out = child.wait_with_output().unwrap();
+    String::from_utf8(out.stdout).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+}

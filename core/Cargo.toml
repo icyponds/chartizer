@@ -1,5 +1,5 @@
 [workspace]
-members = ["chartizer-core", "chartizer-data", "chartizer-ffi", "chartizer-raster"]
+members = ["chartizer-core", "chartizer-data", "chartizer-ffi", "chartizer-mcp", "chartizer-raster"]
 resolver = "2"
 
 [workspace.package]
