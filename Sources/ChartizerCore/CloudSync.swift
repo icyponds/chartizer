@@ -67,7 +67,7 @@ import SwiftUI
     private func begin() {
         guard folder != nil else { state = .needsFolder; return }
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in MainActor.assumeIsolated { CloudSync.shared.syncNow() } }
+        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in MainActor.assumeIsolated { _ = CloudSync.shared.syncNow() } }
         syncNow()
     }
 

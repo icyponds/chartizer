@@ -384,7 +384,9 @@ struct MultiCryptoProvider: DataProvider {
             out.merge(q) { a, _ in a }
         }
         await withTaskGroup(of: (String, Quote?).self) { g in
-            for (s, p) in (byVenue[.kraken] ?? []) + (byVenue[.binance] ?? []) + (byVenue[.okx] ?? []) + (byVenue[.hyperliquid] ?? []) {
+            let venues: [CryptoVenue] = [.kraken, .binance, .okx, .hyperliquid]
+            let pairs = venues.flatMap { byVenue[$0] ?? [] }
+            for (s, p) in pairs {
                 g.addTask { (s, await quote(p)) }
             }
             for await (s, q) in g { if let q { out[s] = q } }

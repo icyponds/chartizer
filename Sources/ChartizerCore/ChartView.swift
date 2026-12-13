@@ -391,13 +391,7 @@ struct ChartView: View {
             guard paneEditable else { return }
             store.eventCardShown = p.map { "\($0.kind == .dividend ? "dividend" : $0.kind == .upcoming ? "next earnings" : "earnings") \($0.date.formatted(.iso8601.year().month().day()))" }
         }
-        .onDisappear {
-            ref.menuObservers.forEach { NotificationCenter.default.removeObserver($0) }; ref.menuObservers = []
-            #if os(macOS)
-            if let m = scrollMonitor { NSEvent.removeMonitor(m); scrollMonitor = nil }
-            if pointer { NSCursor.pop(); pointer = false }
-            #endif
-        }
+        .onDisappear { tearDown() }
         .task(id: symbol) { await loadFinancials() }
         .task(id: profileSourceKey) { await loadProfileSources() }
         .onChange(of: events.count) { _, _ in Task { await loadFinancials() } }
@@ -1454,6 +1448,14 @@ struct ChartView: View {
 
     /// Earnings data for marker colors and the upcoming-earnings marker. Only for symbols that have E/D events
     /// (stocks); FinancialsProvider caches per symbol.
+    private func tearDown() {
+        ref.menuObservers.forEach { NotificationCenter.default.removeObserver($0) }; ref.menuObservers = []
+        #if os(macOS)
+        if let m = scrollMonitor { NSEvent.removeMonitor(m); scrollMonitor = nil }
+        if pointer { NSCursor.pop(); pointer = false }
+        #endif
+    }
+
     private func loadFinancials() async {
         guard fin == nil, !symbol.isEmpty, !events.isEmpty else { return }
         fin = try? await FinancialsProvider.shared.load(symbol)
