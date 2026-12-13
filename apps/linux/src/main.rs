@@ -12,6 +12,7 @@ mod search;
 mod draw_tools;
 mod lists;
 mod paint;
+mod prefs;
 mod settings;
 
 use adw::prelude::*;
@@ -117,7 +118,8 @@ pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
     glib::spawn_future_local(async move {
         let demo = env("CHARTIZER_DEMO").is_some();
         let s2 = symbol.clone();
-        let res = gio::spawn_blocking(move || if demo { Ok(demo_bars(600, 42, interval)) } else { chartizer_data::bars(&s2, interval, true) }).await;
+        let eth = state.borrow().s.prefs.extended_hours;
+        let res = gio::spawn_blocking(move || if demo { Ok(demo_bars(600, 42, interval)) } else { chartizer_data::bars(&s2, interval, eth) }).await;
         let mut st = state.borrow_mut();
         if st.loading != token {
             return; // another symbol or timeframe was picked meanwhile
@@ -248,6 +250,7 @@ fn build(app: &adw::Application) {
     let interval = s.interval;
     let state: Shared = Rc::new(RefCell::new(State { s, lists: load_lists(), quotes: HashMap::new(), loading: 0, drag_last: 0.0, drag_drawing: false, grid: grid::Grid::default() }));
     settings::load(&state);
+    prefs::load(&state);
     if let Some(st) = env("CHARTIZER_STUDIES") {
         state.borrow_mut().s.set_studies(&st);
     }
@@ -335,6 +338,18 @@ fn build(app: &adw::Application) {
     header.pack_start(&compare_btn);
     let layout_btn = grid::layout_button(&state, &ui);
     let grid_btn = grid::grid_button(&state, &ui);
+    // The primary menu: Settings (Ctrl+,).
+    {
+        let menu = gio::Menu::new();
+        menu.append(Some("Settings"), Some("win.settings"));
+        let primary = gtk::MenuButton::builder().icon_name("open-menu-symbolic").tooltip_text("Main menu").menu_model(&menu).primary(true).build();
+        header.pack_end(&primary);
+        let act = gio::SimpleAction::new("settings", None);
+        let (state, ui) = (state.clone(), ui.clone());
+        act.connect_activate(move |_, _| prefs::open(&state, &ui));
+        window.add_action(&act);
+        app.set_accels_for_action("win.settings", &["<Control>comma"]);
+    }
     header.pack_end(&layout_btn);
     header.pack_end(&grid_btn);
     {
@@ -636,6 +651,7 @@ fn build(app: &adw::Application) {
             "compare" => compare_btn.popup(),
             "grid" => grid_btn.popup(),
             "layouts" => layout_btn.popup(),
+            "prefs" => prefs::open(&state, &ui),
             r if r.starts_with("row:") => {
                 if let Ok(i) = r[4..].parse::<usize>() {
                     if let Some(row) = ui.list.row_at_index(i as i32) {

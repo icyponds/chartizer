@@ -64,12 +64,13 @@ pub fn fetch(state: &Shared, ui: &Rc<Ui>) {
         return;
     }
     let demo = crate::env("CHARTIZER_DEMO").is_some();
+    let eth = state.borrow().s.prefs.extended_hours;
     for (k, sym) in missing.into_iter().enumerate() {
         let (state, ui) = (state.clone(), ui.clone());
         glib::spawn_future_local(async move {
             let s2 = sym.clone();
             let res = gio::spawn_blocking(move || {
-                if demo { Ok(chartizer_core::session::demo_bars(600, 43 + k as u64, interval)) } else { chartizer_data::bars(&s2, interval, true) }
+                if demo { Ok(chartizer_core::session::demo_bars(600, 43 + k as u64, interval)) } else { chartizer_data::bars(&s2, interval, eth) }
             })
             .await;
             match res {

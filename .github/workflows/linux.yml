@@ -47,6 +47,8 @@ jobs:
           rm -f ~/.config/chartizer/grid.json
           run drawings-dark CHARTIZER_DEMO=1 CHARTIZER_DRAW_DEMO=1 CHARTIZER_DARK=1
           run events-aapl CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=D
+          run theme-midnight-tokyo CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=1h CHARTIZER_PREFS='{"appearance":"dark","darkTheme":"midnight","chart.timeZone":"Asia/Tokyo"}'
+          run theme-solar CHARTIZER_DEMO=1 CHARTIZER_PREFS='{"appearance":"light","lightTheme":"solar"}'
           # Menus and popovers are separate surfaces: capture the whole X screen for those.
           sudo apt-get install -y --no-install-recommends imagemagick >/dev/null
           screen() { name=$1; shift; Xvfb :77 -screen 0 1440x900x24 & xv=$!; sleep 1
@@ -68,6 +70,7 @@ jobs:
           screen grid-menu CHARTIZER_DEMO=1 CHARTIZER_POPUP=grid
           rm -f ~/.config/chartizer/grid.json
           screen events-card CHARTIZER_DEMO=1 CHARTIZER_EVENTS=card
+          screen prefs CHARTIZER_DEMO=1 CHARTIZER_POPUP=prefs
           screen compare-popover CHARTIZER_DEMO=1 CHARTIZER_COMPARE=QQQ,AAPL/MSFT CHARTIZER_POPUP=compare
           ls -la shots
           test -s shots/demo-offline.png

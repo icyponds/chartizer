@@ -1,0 +1,250 @@
+//! The Settings window (SettingsView): appearance and chart themes, time zone, right margin, extended hours and the
+//! SEC contact, with "Reset to defaults". Values live in the core (`Session::prefs`) and are saved to prefs.json.
+
+use crate::{config_dir, env, Shared, Ui};
+use adw::prelude::*;
+use gtk::glib;
+use serde_json::{json, Value};
+use std::rc::Rc;
+
+fn path() -> std::path::PathBuf {
+    config_dir().join("prefs.json")
+}
+
+/// Every chart (the active one and the grid's others) takes the same prefs.
+pub fn apply_all(state: &Shared, v: &Value) {
+    let mut st = state.borrow_mut();
+    let st = &mut *st;
+    st.s.apply_prefs(v);
+    for c in &mut st.grid.cells {
+        c.apply_prefs(v);
+    }
+}
+
+/// prefs.json at start (and the appearance it sets).
+pub fn load(state: &Shared) {
+    if let Some(v) = std::fs::read_to_string(path()).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
+        apply_all(state, &v);
+    }
+    // Debug hook: CHARTIZER_PREFS, a prefs object applied at start (CI screenshots; not saved).
+    if let Some(v) = env("CHARTIZER_PREFS").and_then(|j| serde_json::from_str::<Value>(&j).ok()) {
+        apply_all(state, &v);
+    }
+    apply_appearance(state);
+}
+
+pub fn save(state: &Shared) {
+    let d = config_dir();
+    let _ = std::fs::create_dir_all(&d);
+    let old = std::fs::read_to_string(path()).unwrap_or_default();
+    let _ = std::fs::write(path(), state.borrow().s.prefs.merge_into(&old));
+}
+
+/// Always light / dark, or the system's mode.
+pub fn apply_appearance(state: &Shared) {
+    if env("CHARTIZER_DARK").is_some() {
+        return;
+    }
+    let scheme = match state.borrow().s.prefs.appearance.as_str() {
+        "light" => adw::ColorScheme::ForceLight,
+        "dark" => adw::ColorScheme::ForceDark,
+        _ => adw::ColorScheme::Default,
+    };
+    adw::StyleManager::default().set_color_scheme(scheme);
+}
+
+fn set(state: &Shared, ui: &Rc<Ui>, v: Value) {
+    let z = v.get("chart.timeZone").cloned();
+    apply_all(state, &v);
+    if let Some(z) = z {
+        // The zone picked goes first in the recent ones.
+        let r = state.borrow_mut().s.command(&json!({"cmd":"applyPrefs","prefs":{"chart.timeZone": z}}));
+        let recents = r["chart.timeZoneRecents"].clone();
+        apply_all(state, &json!({"chart.timeZoneRecents": recents}));
+    }
+    save(state);
+    apply_appearance(state);
+    let dark = adw::StyleManager::default().is_dark();
+    {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        st.s.set_dark(dark);
+        for c in &mut st.grid.cells {
+            c.set_dark(dark);
+        }
+    }
+    ui.area.queue_draw();
+}
+
+fn combo(title: &str, items: &[(String, String)], current: &str) -> adw::ComboRow {
+    let names: Vec<&str> = items.iter().map(|(_, n)| n.as_str()).collect();
+    let row = adw::ComboRow::builder().title(title).model(&gtk::StringList::new(&names)).build();
+    if let Some(i) = items.iter().position(|(id, _)| id == current) {
+        row.set_selected(i as u32);
+    }
+    row
+}
+
+/// Opens the Settings window.
+pub fn open(state: &Shared, ui: &Rc<Ui>) {
+    let dialog = adw::PreferencesDialog::new();
+    dialog.set_title("Settings");
+    fill(&dialog, state, ui);
+    dialog.present(Some(&ui.window));
+}
+
+fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>) {
+    while let Some(p) = dialog.visible_page() {
+        dialog.remove(&p);
+    }
+    let (p, choices) = {
+        let mut st = state.borrow_mut();
+        (st.s.command(&json!({"cmd":"prefs"})), st.s.command(&json!({"cmd":"choices"})))
+    };
+    let s = |k: &str| p[k].as_str().unwrap_or("").to_string();
+
+    // General: appearance and themes.
+    let general = adw::PreferencesPage::builder().title("Chart").icon_name("x-office-presentation-symbolic").build();
+    let look = adw::PreferencesGroup::builder().title("Appearance").build();
+    let appearances: Vec<(String, String)> = choices["appearances"].as_array().into_iter().flatten().map(|a| (a[0].as_str().unwrap_or("").into(), a[1].as_str().unwrap_or("").into())).collect();
+    let mode = combo("Appearance", &appearances, &s("appearance"));
+    {
+        let (state, ui, items) = (state.clone(), ui.clone(), appearances.clone());
+        mode.connect_selected_notify(move |r| {
+            if let Some((id, _)) = items.get(r.selected() as usize) {
+                set(&state, &ui, json!({"appearance": id}));
+            }
+        });
+    }
+    look.add(&mode);
+    for (key, dark, title) in [("lightTheme", false, "Light theme"), ("darkTheme", true, "Dark theme")] {
+        let items: Vec<(String, String)> = choices["themes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| t["dark"].as_bool() == Some(dark))
+            .map(|t| (t["id"].as_str().unwrap_or("").into(), t["name"].as_str().unwrap_or("").into()))
+            .collect();
+        let row = combo(title, &items, &s(key));
+        let (state, ui) = (state.clone(), ui.clone());
+        row.connect_selected_notify(move |r| {
+            if let Some((id, _)) = items.get(r.selected() as usize) {
+                set(&state, &ui, json!({ key: id }));
+            }
+        });
+        look.add(&row);
+    }
+    general.add(&look);
+
+    // Time: the chart's zone (search all zones), this device's time under it, empty bars on the right, extended hours.
+    let time = adw::PreferencesGroup::builder().title("Time").build();
+    let zone = adw::ActionRow::builder().title("Time zone").subtitle(p["timeZoneTitle"].as_str().unwrap_or("")).activatable(true).build();
+    zone.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    {
+        let (state, ui, d) = (state.clone(), ui.clone(), dialog.clone());
+        zone.connect_activated(move |_| zone_page(&d, &state, &ui));
+    }
+    time.add(&zone);
+    let local = adw::SwitchRow::builder().title("Also show my time zone").subtitle("Intraday charts, when it differs from the chart's").active(p["chart.showLocalTime"].as_bool().unwrap_or(true)).build();
+    {
+        let (state, ui) = (state.clone(), ui.clone());
+        local.connect_active_notify(move |r| set(&state, &ui, json!({"chart.showLocalTime": r.is_active()})));
+    }
+    time.add(&local);
+    let eth = adw::SwitchRow::builder().title("Extended hours").subtitle("Pre- and post-market bars on intraday stock charts").active(p["chart.eth"].as_bool().unwrap_or(true)).build();
+    {
+        let (state, ui) = (state.clone(), ui.clone());
+        eth.connect_active_notify(move |r| {
+            set(&state, &ui, json!({"chart.eth": r.is_active()}));
+            crate::load(&state, &ui);
+        });
+    }
+    time.add(&eth);
+    let margin = adw::SpinRow::with_range(0.0, 50.0, 1.0);
+    margin.set_title("Right margin");
+    margin.set_subtitle("Empty bars after the last one");
+    margin.set_value(p["chart.rightMargin"].as_f64().unwrap_or(6.0));
+    {
+        let (state, ui) = (state.clone(), ui.clone());
+        margin.connect_value_notify(move |r| set(&state, &ui, json!({"chart.rightMargin": r.value()})));
+    }
+    time.add(&margin);
+    general.add(&time);
+
+    // Data: SEC EDGAR asks clients for a contact email (earnings dates and filings).
+    let data = adw::PreferencesGroup::builder()
+        .title("Data")
+        .description("SEC EDGAR serves earnings dates and filings only to clients that give a contact email. It is sent to SEC only.")
+        .build();
+    let sec = adw::EntryRow::builder().title("Contact email for SEC").text(s("secContact")).show_apply_button(true).build();
+    {
+        let (state, ui) = (state.clone(), ui.clone());
+        sec.connect_apply(move |e| set(&state, &ui, json!({"secContact": e.text().to_string()})));
+    }
+    data.add(&sec);
+    general.add(&data);
+
+    let reset = adw::PreferencesGroup::new();
+    let btn = gtk::Button::builder().label("Reset to defaults").halign(gtk::Align::Center).css_classes(["destructive-action", "pill"]).build();
+    {
+        let (state, ui, d) = (state.clone(), ui.clone(), dialog.clone());
+        btn.connect_clicked(move |_| {
+            let v = state.borrow_mut().s.command(&json!({"cmd":"resetPrefs"}));
+            apply_all(&state, &v);
+            set(&state, &ui, json!({}));
+            let (d2, state, ui) = (d.clone(), state.clone(), ui.clone());
+            glib::idle_add_local_once(move || fill(&d2, &state, &ui));
+        });
+    }
+    reset.add(&btn);
+    general.add(&reset);
+    dialog.add(&general);
+}
+
+/// Exchange, UTC, Local, recent zones, and every zone with a search field.
+fn zone_page(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>) {
+    let page = adw::NavigationPage::builder().title("Time zone").build();
+    let tb = adw::ToolbarView::new();
+    tb.add_top_bar(&adw::HeaderBar::new());
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    b.set_margin_start(12);
+    b.set_margin_end(12);
+    b.set_margin_top(6);
+    let entry = gtk::SearchEntry::builder().placeholder_text("Search zones, cities or UTC+9").build();
+    let list = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::None).build();
+    let scroll = gtk::ScrolledWindow::builder().child(&list).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
+    b.append(&entry);
+    b.append(&scroll);
+    tb.set_content(Some(&b));
+    page.set_child(Some(&tb));
+    let refill: Rc<dyn Fn(&str)> = {
+        let (state, ui, list, dialog) = (state.clone(), ui.clone(), list.clone(), dialog.clone());
+        Rc::new(move |q: &str| {
+            while let Some(c) = list.first_child() {
+                list.remove(&c);
+            }
+            let (choices, current) = {
+                let mut st = state.borrow_mut();
+                (st.s.command(&json!({"cmd":"choices","query": q})), st.s.prefs.time_zone.clone())
+            };
+            for z in choices["timeZones"].as_array().into_iter().flatten().take(400) {
+                let id = z["id"].as_str().unwrap_or("").to_string();
+                let row = adw::ActionRow::builder().title(z["title"].as_str().unwrap_or("")).activatable(true).build();
+                if id == current {
+                    row.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic"));
+                }
+                let (state, ui, dialog) = (state.clone(), ui.clone(), dialog.clone());
+                row.connect_activated(move |_| {
+                    set(&state, &ui, json!({"chart.timeZone": id}));
+                    dialog.pop_subpage();
+                    let (d2, state, ui) = (dialog.clone(), state.clone(), ui.clone());
+                    glib::idle_add_local_once(move || fill(&d2, &state, &ui));
+                });
+                list.append(&row);
+            }
+        })
+    };
+    refill("");
+    entry.connect_search_changed(move |e| refill(&e.text()));
+    dialog.push_subpage(&page);
+}

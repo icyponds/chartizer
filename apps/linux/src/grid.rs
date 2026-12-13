@@ -163,6 +163,10 @@ pub fn load_cell(state: &Shared, ui: &Rc<Ui>, i: usize) {
         load(state, ui);
         return;
     }
+    let (eth, contact) = {
+        let st = state.borrow();
+        (st.s.prefs.extended_hours, st.s.prefs.sec_contact.clone())
+    };
     let (symbol, interval, need_events) = {
         let st = state.borrow();
         let s = &st.grid.cells[i];
@@ -174,8 +178,8 @@ pub fn load_cell(state: &Shared, ui: &Rc<Ui>, i: usize) {
         let (s2, seed) = (symbol.clone(), 42 + i as u64);
         // Its earnings and dividends too, when the symbol is new to it.
         let r = gio::spawn_blocking(move || {
-            let evs = (!demo && need_events).then(|| chartizer_data::events(&s2, ""));
-            (if demo { Ok(demo_bars(600, seed, interval)) } else { chartizer_data::bars(&s2, interval, true) }, evs)
+            let evs = (!demo && need_events).then(|| chartizer_data::events(&s2, &contact));
+            (if demo { Ok(demo_bars(600, seed, interval)) } else { chartizer_data::bars(&s2, interval, eth) }, evs)
         })
         .await;
         let (r, events) = match r {
@@ -197,7 +201,7 @@ pub fn load_cell(state: &Shared, ui: &Rc<Ui>, i: usize) {
                 }
                 s.set_bars(bars);
                 for (k, c) in missing.into_iter().enumerate() {
-                    let b = if demo { Ok(demo_bars(600, 43 + k as u64, interval)) } else { chartizer_data::bars(&c, interval, true) };
+                    let b = if demo { Ok(demo_bars(600, 43 + k as u64, interval)) } else { chartizer_data::bars(&c, interval, eth) };
                     if let Ok(b) = b {
                         s.set_compare_bars(&c, b);
                     }
@@ -218,6 +222,7 @@ pub fn set_preset(state: &Shared, ui: &Rc<Ui>, p: GridPreset) {
         let old = st.grid.cells.len();
         while st.grid.cells.len() < n {
             let mut s = Session::new(dark);
+            s.apply_prefs(&st.s.prefs.to_json());
             s.apply_layout(&model);
             st.grid.cells.push(s);
         }
@@ -312,6 +317,7 @@ pub fn apply_snapshot(state: &Shared, ui: &Rc<Ui>, g: &Value, keep_symbols: bool
         let mut next = vec![];
         for i in 0..p.count() {
             let mut s = if i < old.len() { std::mem::replace(&mut old[i], Session::new(dark)) } else { Session::new(dark) };
+            s.apply_prefs(&st.s.prefs.to_json());
             if let Some(l) = cells.get(i) {
                 let mut l = l.clone();
                 if keep_symbols && i < old.len() {
