@@ -1,0 +1,114 @@
+import Foundation
+import ChartizerFFI
+
+/// The data feeds that run on chartizer-data (core/chartizer-ffi/src/swift_data.rs): the request plans, paging,
+/// caches and parsing are the core's; the bytes travel through URLSession (`cz_set_http`: some sites, FRED among
+/// them, drop connections whose TLS handshake isn't a browser's or Apple's, and URLSession follows the system's proxy,
+/// VPN and cellular rules). Each call blocks on the network, so it runs on a background queue, never the main thread
+/// or Swift's cooperative pool.
+enum RustData {
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral   // no disk cache
+        c.timeoutIntervalForRequest = 15
+        c.httpMaximumConnectionsPerHost = 6
+        c.urlCache = nil
+        return URLSession(configuration: c)
+    }()
+
+    private static let queue = DispatchQueue(label: "chartizer.data", qos: .userInitiated, attributes: .concurrent)
+
+    /// Installs the transport and the cache folder once (Platform.cacheDir: a hidden test copy keeps its own).
+    static let ready: Bool = {
+        cz_set_http { slot, request in RustData.perform(slot, request) }
+        _ = RustCore.call("dataInit", ["cacheDir": Platform.cacheDir.path])
+        return true
+    }()
+
+    private final class Reply: @unchecked Sendable {
+        var status: Int32 = -1
+        var data = Data()
+        var error: String?
+    }
+
+    /// One request from the core, performed synchronously (the core's calls run on `queue`).
+    private static func perform(_ slot: UnsafeMutableRawPointer?, _ request: UnsafePointer<CChar>?) {
+        let reply = Reply()
+        let text = request.map { String(cString: $0) } ?? ""
+        guard let obj = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+              let urlText = obj["url"] as? String, let url = URL(string: urlText) else {
+            cz_http_reply(slot, -1, nil, 0, "bad request")
+            return
+        }
+        let timeout: Double = (obj["timeout"] as? NSNumber)?.doubleValue ?? 15
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.httpMethod = (obj["method"] as? String) ?? "GET"
+        for (k, v) in (obj["headers"] as? [String: String]) ?? [:] { req.setValue(v, forHTTPHeaderField: k) }
+        if let b = obj["body"] as? String { req.httpBody = Data(base64Encoded: b) }
+        let done = DispatchSemaphore(value: 0)
+        session.dataTask(with: req) { data, resp, error in
+            if let http = resp as? HTTPURLResponse {
+                reply.status = Int32(http.statusCode)
+                reply.data = data ?? Data()
+            } else {
+                reply.error = error?.localizedDescription ?? "No response"
+            }
+            done.signal()
+        }.resume()
+        done.wait()
+        if reply.status < 0 {
+            cz_http_reply(slot, -1, nil, 0, reply.error ?? "network error")
+            return
+        }
+        reply.data.withUnsafeBytes { raw in
+            cz_http_reply(slot, reply.status, raw.baseAddress?.assumingMemoryBound(to: UInt8.self), raw.count, nil)
+        }
+    }
+
+    /// A data call's reply text, made on the data queue.
+    private static func text(_ fn: String, _ args: [String: Any]) async -> String? {
+        _ = ready
+        var req = args
+        req["fn"] = "swift." + fn
+        guard let data = try? JSONSerialization.data(withJSONObject: req), let json = String(data: data, encoding: .utf8) else { return nil }
+        return await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in
+            queue.async {
+                guard let p = json.withCString({ cz_swift_call($0) }) else { c.resume(returning: nil); return }
+                let s = String(cString: p)
+                cz_free(p)
+                c.resume(returning: s)
+            }
+        }
+    }
+
+    /// A data call's reply; a source's own failure (`failed`) is thrown as it worded it.
+    static func call(_ fn: String, _ args: [String: Any]) async throws -> [String: Any] {
+        guard let s = await text(fn, args), let obj = (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] else {
+            throw DataError.badResponse("Unexpected response")
+        }
+        if let e = obj["error"] as? String { throw DataError.badResponse(e) }
+        if let e = obj["failed"] as? String { throw DataError.badResponse(e) }
+        return obj
+    }
+
+    /// A source's bars for a symbol and timeframe.
+    static func bars(_ fn: String, symbol: String, interval: Interval) async throws -> [Bar] {
+        let r = try await call(fn, ["symbol": symbol, "interval": interval.rawValue])
+        guard let b = RustCore.bars(r["bars"]) else { throw DataError.badResponse("Unexpected response") }
+        return b
+    }
+
+    /// A source's quotes (the symbols without one are left out).
+    static func quotes(_ fn: String, symbols: [String]) async -> [String: Quote] {
+        guard !symbols.isEmpty, let r = try? await call(fn, ["symbols": symbols]) else { return [:] }
+        return quotes(r["quotes"])
+    }
+
+    static func quotes(_ v: Any?) -> [String: Quote] {
+        var out: [String: Quote] = [:]
+        for (s, q) in (v as? [String: Any]) ?? [:] {
+            guard let a = q as? [Any], a.count >= 2, let p = RustCore.num(a[0]), let c = RustCore.num(a[1]) else { continue }
+            out[s] = Quote(price: p, previousClose: c)
+        }
+        return out
+    }
+}

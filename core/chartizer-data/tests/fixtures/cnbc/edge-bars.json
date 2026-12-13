@@ -1,0 +1,14 @@
+{"barData":{"priceBars":[
+{"open":4.5,"high":4.4,"low":4.6,"close":4.55,"tradeTimeinMills":1735794000000},
+{"open":"4.5","high":"4.7","low":"4.4","close":"4.6","tradeTimeinMills":"1735880400000"},
+{"open":"4.5","high":"4.7","low":"4.4","tradeTimeinMills":1735966800000},
+{"open":null,"high":"4.7","low":"4.4","close":"4.6","tradeTimeinMills":1736053200000},
+{"open":true,"high":"4.7","low":"4.4","close":"4.6","tradeTimeinMills":1736139600000},
+{"open":"nan","high":"4.7","low":"4.4","close":"4.6","tradeTimeinMills":1736226000000},
+{"open":"4.5","high":"nan","low":"4.4","close":"4.6","tradeTimeinMills":1736312400000},
+{"open":"4.5","high":"4.7","low":"4.4","close":"4.6","tradeTimeinMills":1736398800123},
+{"open":"4.5%","high":"4.7","low":"4.4","close":"4.6","tradeTimeinMills":1736485200000},
+{"open":"0.1000000000000000055511151231257827","high":"4.7","low":"4.4","close":"4.6","tradeTimeinMills":1736571600000},
+{"open":0.1000000000000000055511151231257827,"high":4.70000000000000017763568394002504646778106689453125,"low":"4.4","close":"4.6","tradeTimeinMills":1736658000000},
+{"open":"1","high":"2","low":"0","close":"1","tradeTimeinMills":1.7367444e12}
+]}}
