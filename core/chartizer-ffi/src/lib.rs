@@ -274,6 +274,27 @@ pub extern "C" fn cz_call(json: *const c_char) -> *mut c_char {
             }
             Err(e) => json!({"error": e.to_string()}),
         },
+        // The futures curve window: {"fn":"curveView","symbol","overlays":"1M,1Y","w","h","dark","hover"(x),"demo"}.
+        "curveView" => {
+            use chartizer_core::curve_view;
+            use chartizer_core::futures::{CurveSpec, Now};
+            let sym = v["symbol"].as_str().unwrap_or("").trim();
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+            let spec = CurveSpec::of(sym, Now::new(t, chartizer_core::timezones::exchange_zone(sym)));
+            let cs = match &spec {
+                Some(sp) if v["demo"].as_bool() == Some(true) => curve_view::demo(sp, t),
+                Some(sp) => chartizer_data::curve(sp),
+                None => vec![],
+            };
+            let w = v["w"].as_f64().unwrap_or(860.0);
+            let overlays = curve_view::parse_overlays(v["overlays"].as_str().unwrap_or("1M"));
+            let hover = v["hover"].as_f64().and_then(|x| curve_view::index_at(cs.len(), w, x));
+            let mut r = curve_view::view(spec.as_ref(), &cs, &overlays, t, w, v["h"].as_f64().unwrap_or(300.0), v["dark"].as_bool().unwrap_or(false), hover);
+            if spec.is_none() {
+                r["empty"] = json!("No futures curve for this symbol.");
+            }
+            r
+        }
         // The Financials window's content: {"fn":"finView","symbol","tab":"overview"|"eps"|"revenue","annual","basis",
         // "shift","window","w","dark","hover","phone","demo"}.
         "finView" => {

@@ -76,3 +76,14 @@ fn live_options_btc() {
     assert!(c.underlying > 1000.0 && c.multiplier == 1.0 && !c.puts.is_empty());
     assert!(c.atm_iv().is_some());
 }
+
+#[test]
+#[ignore]
+fn live_curve_crude() {
+    use chartizer_core::futures::{CurveSpec, Now};
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    let spec = CurveSpec::of("CL1!", Now::new(t, chrono_tz::America::New_York)).unwrap();
+    let cs = chartizer_data::curve(&spec);
+    assert!(cs.len() >= 12, "{} contracts", cs.len());
+    assert!(cs.windows(2).all(|w| w[0].month < w[1].month));
+}

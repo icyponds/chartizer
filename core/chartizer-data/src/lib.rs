@@ -9,6 +9,8 @@ use chartizer_core::symbols;
 use chartizer_core::ta::{max2, min2};
 use chartizer_core::{Bar, Interval};
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 #[derive(Debug)]
@@ -746,4 +748,50 @@ pub fn options(symbol: &str, expiry: Option<f64>) -> Result<chartizer_core::opti
         g.insert(key, (n, c.clone()));
     }
     Ok(c)
+}
+
+// MARK: - Futures curves
+
+/// One contract's year of daily closes, or None when Yahoo has nothing recent for it (expired or not yet listed).
+fn curve_contract(symbol: &str, month: f64, now: f64) -> Option<chartizer_core::curve_view::CurveContract> {
+    let v = get_json(&format!("https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=1y&interval=1d")).ok()?;
+    let res = &v["chart"]["result"][0];
+    let ts = res["timestamp"].as_array()?;
+    let cl = res["indicators"]["quote"][0]["close"].as_array().cloned().unwrap_or_default();
+    let closes: Vec<(f64, f64)> = ts.iter().zip(cl.iter()).filter_map(|(t, c)| Some((t.as_f64()?, c.as_f64()?))).collect();
+    // The daily bar's close (settlement), not regularMarketPrice, which for thin back months can be a stale print.
+    let last = closes.last().map(|c| c.1).or_else(|| num(&res["meta"]["regularMarketPrice"]))?;
+    if !last.is_finite() || closes.last().is_some_and(|(t, _)| now - t > 10.0 * 86_400.0) {
+        return None;
+    }
+    Some(chartizer_core::curve_view::CurveContract { symbol: symbol.into(), month, last, closes })
+}
+
+/// The listed contracts of a curve with their prices, front month first (6 requests at a time, cached 5 minutes).
+pub fn curve(spec: &chartizer_core::futures::CurveSpec) -> Vec<chartizer_core::curve_view::CurveContract> {
+    use chartizer_core::curve_view::CurveContract;
+    type Cache = Mutex<HashMap<&'static str, (std::time::Instant, Vec<CurveContract>)>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some((t, c)) = cache.lock().ok().and_then(|m| m.get(spec.root).cloned()) {
+        if t.elapsed() < Duration::from_secs(300) {
+            return c;
+        }
+    }
+    let t = now().t;
+    let list = spec.contracts(t);
+    let mut out: Vec<CurveContract> = vec![];
+    for part in list.chunks(6) {
+        let got: Vec<Option<CurveContract>> = std::thread::scope(|s| {
+            let hs: Vec<_> = part.iter().map(|(sym, m)| s.spawn(move || curve_contract(sym, *m, t))).collect();
+            hs.into_iter().map(|h| h.join().ok().flatten()).collect()
+        });
+        out.extend(got.into_iter().flatten());
+    }
+    out.sort_by(|a, b| a.month.total_cmp(&b.month));
+    out.truncate(spec.count);
+    if let Ok(mut m) = cache.lock() {
+        m.insert(spec.root, (std::time::Instant::now(), out.clone()));
+    }
+    out
 }
