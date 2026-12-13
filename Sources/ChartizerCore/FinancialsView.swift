@@ -321,7 +321,9 @@ func eps(_ v: Double) -> String { String(format: abs(v) < 10 ? "%.2f" : "%.1f", 
 func periodLabel(_ end: Date, annual: Bool) -> String {
     if annual {
         var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
-        return "FY \(cal.component(.year, from: end.addingTimeInterval(-20 * 86400)))"
+        let y = cal.component(.year, from: end.addingTimeInterval(-20 * 86400))
+        // A phone's columns are too narrow for "FY 2027" side by side.
+        return Platform.phoneIdiom ? "FY'\(String(y).suffix(2))" : "FY \(y)"
     }
     let q = quarterLabel(end)                     // "Q3 2026"
     return q.replacingOccurrences(of: " 20", with: " '")

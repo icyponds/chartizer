@@ -59,6 +59,22 @@ enum Platform {
     static let isMac = false
     #endif
 
+    /// isPhone for code off the main actor (labels, formatters); read once at launch.
+    static let phoneIdiom: Bool = {
+        #if os(iOS)
+        // The model identifier is enough: no UIKit main-actor call needed.
+        return !(ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? deviceModel()).hasPrefix("iPad")
+        #else
+        return false
+        #endif
+    }()
+    #if os(iOS)
+    private static func deviceModel() -> String {
+        var s = utsname(); uname(&s)
+        return withUnsafeBytes(of: &s.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    }
+    #endif
+
     /// An iPhone (compact screens get shorter layouts).
     @MainActor static var isPhone: Bool {
         #if os(iOS)

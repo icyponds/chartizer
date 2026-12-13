@@ -7,6 +7,8 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
 - `Sources/ChartizerCore`: code shared by the Mac and iOS apps (data feeds, models, Store, charts, financials,
   options, curves, agent undo state). Must compile for both: platform differences go through `Platform.swift`
   or `#if os(macOS)`.
+  Keep its non-UI logic (data sources, symbol translation, indicators, portfolio math, rendering math) platform-neutral
+  where practical: Foundation only, no AppKit/UIKit/SwiftUI in that logic, so a later port stays cheap.
 - `Sources/Chartizer`: the Mac app's shell (windows, menus, settings) and the MCP server (Control.swift,
   OptionsCommands.swift). SwiftPM builds it as one module together with ChartizerCore, so nothing needs `public`.
 - `Sources/ChartizerMCP`: the stdio bridge for MCP clients.
@@ -23,7 +25,7 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
 - Offer a way back to the default ("Reset to defaults") for anything configurable.
 - Use `@StateVar` (alias of SwiftUI `State`) for view state.
 - Debug hooks for window captures: `CHARTIZER_SYMBOL`, `CHARTIZER_INTERVAL`, `CHARTIZER_LIST`, `CHARTIZER_SYMBOL_SEQ`, `CHARTIZER_POPOVER` (style, timezone, grid, ma or an indicator short name: those settings in a window of their own),
-  `CHARTIZER_CURVE`, `CHARTIZER_DRAW_RANGES=n` (n overlapping date & price ranges on the latest bars), `CHARTIZER_THEME_EDIT=<custom theme id>` (the theme editor open in the style settings), `CHARTIZER_FAKE_APPEARANCE=<file holding dark or light>` (stands in for the system's mode; post
+  `CHARTIZER_CURVE`, `CHARTIZER_DRAW_RANGES=n` (n overlapping date & price ranges on the latest bars), `CHARTIZER_THEME_EDIT=<custom theme id>` (the theme editor open in the style settings), `CHARTIZER_DO=a,b` (iOS checks without touch: lists, collapse:SECTION, type:<chart type>, log, pct, invert, noauto, zoom:<bars>, undo, edit), `CHARTIZER_FAKE_APPEARANCE=<file holding dark or light>` (stands in for the system's mode; post
   AppleInterfaceThemeChangedNotification to apply a change). Test in a copy of the app with a different bundle id so the real settings aren't touched.
 - Linked against the macOS 26+ SDK (build.sh records it with vtool), a copy launched in the background (`open -g`)
   opens no window until it gets a reopen event: `osascript -e 'tell application id "<bundle id>" to reopen'`.

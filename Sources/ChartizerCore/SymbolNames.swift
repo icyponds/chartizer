@@ -194,6 +194,11 @@ final class SymbolNames: @unchecked Sendable {
             return (f.name + " Futures", f.exchange, f.month)
         }
         if let b = builtInName(symbol) { return (b, cached(symbol)?.exchange, nil) }
+        // Broker index names (NAS100, US500…): the index, and the source the app shows it from.
+        if let f = IndexCFD.family(symbol) {
+            let k = IndexCFD.choice(symbol) ?? IndexCFD.automatic(f)
+            return (f.name, IndexCFD.sourceTitle(f, k), nil)
+        }
         if let c = cached(symbol) { return (c.name, c.exchange, nil) }
         return nil
     }

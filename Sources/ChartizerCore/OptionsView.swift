@@ -19,16 +19,21 @@ struct OptionsView: View {
             header(o)
             Divider()
             #if os(iOS)
-            if sizeClass == .compact {
-                // Phone: the chain and the strategy as two pages.
-                Picker("", selection: $page) { Text("Chain").tag(0); Text("Strategy (\(o.strategy.legs.count))").tag(1) }
-                    .pickerStyle(.segmented).padding(.horizontal, 12).padding(.vertical, 6)
-                if page == 0 { OptionChainView() } else { StrategyBuilderView() }
-            } else {
-                HStack(spacing: 0) {
-                    OptionChainView().frame(maxWidth: .infinity)
-                    Divider()
-                    StrategyBuilderView().frame(width: 400)
+            // Side by side only when both fit (iPad landscape, ~1000 pt); otherwise the chain and the strategy
+            // as two pages (phone, iPad portrait, split view).
+            GeometryReader { g in
+                if sizeClass == .compact || g.size.width < 1000 {
+                    VStack(spacing: 0) {
+                        Picker("", selection: $page) { Text("Chain").tag(0); Text("Strategy (\(o.strategy.legs.count))").tag(1) }
+                            .pickerStyle(.segmented).padding(.horizontal, 12).padding(.vertical, 6)
+                        if page == 0 { OptionChainView() } else { StrategyBuilderView() }
+                    }
+                } else {
+                    HStack(spacing: 0) {
+                        OptionChainView().frame(maxWidth: .infinity)
+                        Divider()
+                        StrategyBuilderView().frame(width: 400)
+                    }
                 }
             }
             #else

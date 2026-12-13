@@ -143,6 +143,8 @@ struct WatchlistsTab: View {
                 }
             }
             .listStyle(.plain)
+            // Debug: CHARTIZER_DO=…,edit opens the list in edit mode (reorder handles, delete buttons).
+            .modifier(DebugEditMode())
             // Back on the list after picking a symbol elsewhere (Search, a typed ticker): show it, scrolling only as
             // far as needed (nothing if it's on screen).
             .onAppear { if let s = store.selectedSymbol, visible.contains(where: { $0.1 == s }) { rows.scrollTo(s) } }
@@ -346,6 +348,8 @@ struct ChartTab: View {
                     .environment(store)
                 }
                 .presentationDragIndicator(.visible)
+                // iPad: the chain, statements and curve need the room of a page sheet, not a narrow form.
+                .modifier(PageSheetSizing())
             }
             .alert(layoutName?.rename == nil ? "Save layout as" : "Rename layout",
                    isPresented: Binding(get: { layoutName != nil }, set: { if !$0 { layoutName = nil } })) {
@@ -512,12 +516,15 @@ struct ChartTab: View {
                 }
                 .padding(.horizontal, 6).padding(.vertical, 2)
             }
+            // Chips cut by the capsule's ends fade instead of a hard clip.
+            .mask(EdgeFade(width: 8))
             // The capsule stays the width of what's visible and its contents scroll inside it, so the undo buttons
             // beside it never cut its end off.
             .clipShape(Capsule())
             .glassCapsule()
             .padding(.leading, 10).padding(.trailing, 6).padding(.bottom, 6)
             .onAppear { proxy.scrollTo(store.interval, anchor: .center) }
+            .onChange(of: store.interval) { _, iv in withAnimation { proxy.scrollTo(iv, anchor: .center) } }
         }
     }
 }
@@ -735,5 +742,23 @@ struct MobileDrawingBar: View {
                     .font(.caption).padding(.horizontal, 10).padding(.vertical, 4).glassCapsule()
             }
         }
+    }
+}
+
+/// Debug: CHARTIZER_DO containing "edit" shows the list in edit mode; otherwise the Edit button's own state is untouched.
+private struct DebugEditMode: ViewModifier {
+    func body(content: Content) -> some View {
+        if ProcessInfo.processInfo.environment["CHARTIZER_DO"]?.split(separator: ",").contains("edit") == true {
+            content.environment(\.editMode, .constant(.active))
+        } else {
+            content
+        }
+    }
+}
+
+/// Page-sized sheets on iPad (iOS 18+); the default form sheet elsewhere.
+private struct PageSheetSizing: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) { content.presentationSizing(.page) } else { content }
     }
 }

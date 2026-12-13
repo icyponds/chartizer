@@ -165,6 +165,37 @@ final class Store {
         if let q = env["CHARTIZER_SEARCH"] {
             Task { @MainActor [weak self] in try? await Task.sleep(for: .seconds(2)); self?.searchText = q; self?.showSearch = true }
         }
+        // CHARTIZER_DO=a,b,c sets up states a tap would reach (Simulator checks without touch input):
+        // lists (sample Futures / Crypto / Macro lists), collapse:SECTION, type:<chart type>, log, pct, invert, noauto,
+        // zoom:<bars>, undo (a change so undo shows; runs after load). Applied 3 s after launch.
+        if let actions = env["CHARTIZER_DO"]?.split(separator: ",").map(String.init) {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                guard let self else { return }
+                for act in actions {
+                    let parts = act.split(separator: ":", maxSplits: 1).map(String.init)
+                    let arg = parts.count > 1 ? parts[1] : ""
+                    switch parts[0] {
+                    case "lists":
+                        for (n, syms) in [("Futures", ["###ENERGY", "CL1!", "NG1!", "###METALS", "GC1!", "SI1!", "###EQUITY", "ES1!", "NQ1!"]),
+                                          ("Crypto", ["COINBASE:BTCUSD", "COINBASE:ETHUSD", "COINBASE:SOLUSD", "HYPERLIQUID:HYPEUSD.P"]),
+                                          ("Macro", ["US10Y", "US02Y", "DXY", "SPY/QQQ", "NAS100"])] where !self.watchlists.contains(where: { $0.name == n }) {
+                            self.watchlists.append(Watchlist(name: n, symbols: syms))
+                        }
+                    case "collapse": if !self.isCollapsed(arg) { self.toggleCollapsed(arg) }
+                    case "type": if let t = ChartType.allCases.first(where: { $0.rawValue.lowercased().hasPrefix(arg.lowercased()) }) { self.chartStyle.type = t }
+                    case "log": self.logScale = true
+                    case "pct": self.percentScale = true
+                    case "invert": self.inverted = true
+                    case "noauto": self.autoScale = false
+                    case "zoom": if let z = Double(arg), let sym = self.selectedSymbol { self.zoomBars[sym] = z; self.priceScaleVersion += 1 }
+                    case "undo": self.autoScale.toggle(); try? await Task.sleep(for: .seconds(1.2)); self.autoScale.toggle()
+                    default: break
+                    }
+                }
+                if let v = env["CHARTIZER_LIST"], let l = self.watchlists.first(where: { $0.name == v }) { self.selectedListID = l.id }
+            }
+        }
         // CHARTIZER_SYMBOL_SEQ=A,B,C switches symbol every 5s (captures of symbol switching).
         if let seq = env["CHARTIZER_SYMBOL_SEQ"]?.split(separator: ",").map(String.init), !seq.isEmpty {
             Task { @MainActor [weak self] in
