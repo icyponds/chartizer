@@ -92,10 +92,8 @@ pub fn request_token(http: &dyn Transport, ck: &str, cs: &str, sandbox: bool, no
     let url = format!("{}/oauth/request_token", base(sandbox));
     let o = OAuth1 { consumer_key: ck, consumer_secret: cs, token: None, token_secret: None };
     let r = Req::get(&url).header("Authorization", o.header("GET", &url, &[("oauth_callback", "oob")], &new_nonce(), now as i64));
-    let body = text(http, &r).map_err(|e| match e {
-        BrokerError::Auth(_) => BrokerError::Auth("E*TRADE didn't accept the consumer key and secret".into()),
-        e => e,
-    })?;
+    // A refused key is the usual 401 sign-in error, as on the Mac.
+    let body = text(http, &r)?;
     match (form_get(&body, "oauth_token"), form_get(&body, "oauth_token_secret")) {
         (Some(t), Some(s)) => Ok((t, s)),
         _ => Err(BrokerError::Auth("E*TRADE didn't accept the consumer key and secret".into())),
@@ -104,20 +102,17 @@ pub fn request_token(http: &dyn Transport, ck: &str, cs: &str, sandbox: bool, no
 
 /// The page where the person approves the request token (opened in the system browser).
 pub fn authorize_url(ck: &str, request_token: &str) -> String {
-    format!("https://us.etrade.com/e/t/etws/authorize?key={}&token={}", encode(ck), encode(request_token))
+    format!("https://us.etrade.com/e/t/etws/authorize{}", super::oauth::query_string(&[("key", ck), ("token", request_token)]))
 }
 
 /// Step 2: the verifier code → an access token and secret for today.
 #[allow(clippy::too_many_arguments)]
 pub fn access_token(http: &dyn Transport, ck: &str, cs: &str, sandbox: bool, rt: &str, rs: &str, verifier: &str, now: f64) -> Result<(String, String), BrokerError> {
-    if verifier.is_empty() {
-        return Err(BrokerError::Auth("Paste the code E*TRADE showed".into()));
-    }
     let url = format!("{}/oauth/access_token", base(sandbox));
     let o = OAuth1 { consumer_key: ck, consumer_secret: cs, token: Some(rt), token_secret: Some(rs) };
     let r = Req::get(&url).header("Authorization", o.header("GET", &url, &[("oauth_verifier", verifier)], &new_nonce(), now as i64));
     let refused = || BrokerError::Auth("E*TRADE didn't accept that code; codes work once, within a few minutes".into());
-    let body = text(http, &r).map_err(|e| if matches!(e, BrokerError::Auth(_)) { refused() } else { e })?;
+    let body = text(http, &r)?;
     match (form_get(&body, "oauth_token"), form_get(&body, "oauth_token_secret")) {
         (Some(t), Some(s)) => Ok((t, s)),
         _ => Err(refused()),

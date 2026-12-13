@@ -63,6 +63,26 @@ pub fn code_from(pasted: &str, expected_state: Option<&str>) -> Result<String, B
     Ok(super::oauth::decode(s))
 }
 
+/// The code in what the person pasted, as the Mac reads it (SchwabClient.code(from:)): the address's `code` parameter,
+/// else the bare text (percent-decoded) unless it is empty or has a space.
+pub fn pasted_code(pasted: &str) -> Option<String> {
+    let s = pasted.trim_matches(|c: char| c.is_whitespace());
+    if !s.contains(' ') {
+        if let Some((_, q)) = s.split_once('?') {
+            let q = q.split('#').next().unwrap_or("");
+            for p in q.split('&') {
+                if let Some(v) = p.strip_prefix("code=") {
+                    return Some(super::oauth::decode(v));
+                }
+            }
+        }
+    }
+    if s.is_empty() || s.contains(' ') {
+        return None;
+    }
+    Some(super::oauth::decode(s))
+}
+
 fn token_request(app_key: &str, app_secret: &str, params: &[(&str, &str)]) -> Req {
     Req::post(TOKEN, Some(form_body(params)))
         .header("Authorization", basic(app_key, app_secret))
@@ -82,10 +102,8 @@ pub fn exchange_code(http: &dyn Transport, app_key: &str, app_secret: &str, code
         p.push(("code_verifier", v));
     }
     let refused = || BrokerError::Auth("Schwab didn't accept the sign-in; codes work once, for about 30 seconds".into());
-    let o = json(http, &token_request(app_key, app_secret, &p)).map_err(|e| match e {
-        BrokerError::Auth(_) | BrokerError::Http(400, _) => refused(),
-        e => e,
-    })?;
+    // A refusal is the HTTP error itself (401: sign in again; 400: Schwab's reason), as on the Mac.
+    let o = json(http, &token_request(app_key, app_secret, &p))?;
     match (str_of(&o["refresh_token"]), str_of(&o["access_token"])) {
         (Some(r), Some(a)) => Ok(TokenPair { refresh: r.into(), access: a.into(), expires_in: num(&o["expires_in"]).unwrap_or(1800.0) }),
         _ => Err(refused()),

@@ -29,10 +29,8 @@ pub fn access_token(ctx: &Ctx) -> Result<String, BrokerError> {
     let body = form_body(&[("grant_type", "refresh_token"), ("refresh_token", ctx.need("refreshToken")?), ("client_secret", ctx.need("clientSecret")?)]);
     let r = Req::post(format!("{BASE}/oauth/token"), Some(body)).header("Content-Type", "application/x-www-form-urlencoded");
     let refused = || BrokerError::Auth("tastytrade refused the client secret or refresh token".into());
-    let o = json(ctx.http.as_ref(), &r).map_err(|e| match e {
-        BrokerError::Auth(_) | BrokerError::Http(400, _) => refused(),
-        e => e,
-    })?;
+    // A refusal is the HTTP error itself (401: the usual sign-in error), as on the Mac.
+    let o = json(ctx.http.as_ref(), &r)?;
     let at = str_of(&o["access_token"]).ok_or_else(refused)?;
     ctx.tokens.set_token(ACCESS_KEY, at, num(&o["expires_in"]).unwrap_or(900.0), ctx.now);
     Ok(at.to_string())

@@ -21,7 +21,7 @@ struct TradierClient: BrokerAdapter {
 
     init?(credentials: BrokerCredentials, transport: any HTTPTransport) {
         // Also picks up the token saved by earlier versions (Keychain item "tradier").
-        guard let t = credentials["token"] ?? Keychain.read("tradier").flatMap({ $0.isEmpty ? nil : $0 }) else { return nil }
+        guard let t = credentials["token"] ?? BrokerSecrets.store.read("tradier").flatMap({ $0.isEmpty ? nil : $0 }) else { return nil }
         token = t; self.transport = transport
     }
 

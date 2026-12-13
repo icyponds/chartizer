@@ -47,6 +47,11 @@ pub fn sorted_query(q: &[(&str, String)]) -> String {
     query_string(&q)
 }
 
+/// SHA-256 of some bytes (tests mask secrets with it).
+pub fn sha256(b: &[u8]) -> Vec<u8> {
+    ring::digest::digest(&ring::digest::SHA256, b).as_ref().to_vec()
+}
+
 /// Percent-decoding ("+" stays "+": OAuth answers use %20).
 pub fn decode(s: &str) -> String {
     let b = s.as_bytes();

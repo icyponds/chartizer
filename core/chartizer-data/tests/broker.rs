@@ -305,7 +305,7 @@ fn tastytrade_access_token_is_cached() {
     let tok = &reqs[0];
     assert!(tok.body.as_deref().unwrap().contains("grant_type=refresh_token"));
     let (c, _) = ctx(Fake::new().on("/oauth/token", 400, r#"{"error": "invalid_grant"}"#), Creds::default().with("clientSecret", "x").with("refreshToken", "y"));
-    assert!(matches!(tastytrade::access_token(&c), Err(BrokerError::Auth(_))));
+    assert!(matches!(tastytrade::access_token(&c), Err(BrokerError::Http(400, _))), "the HTTP error itself, as on the Mac");
 }
 
 #[test]
@@ -340,7 +340,7 @@ fn etrade_sign_in_and_renewal() {
     let (c, f) = ctx(fake, Creds::default());
     let (t, s) = etrade::request_token(c.http.as_ref(), "dummy-ck", "dummy-cs", true, NOW).unwrap();
     assert_eq!((t.as_str(), s.as_str()), ("dummy-req+token", "dummy-req-secret"));
-    assert_eq!(etrade::authorize_url("dummy-ck", &t), "https://us.etrade.com/e/t/etws/authorize?key=dummy-ck&token=dummy-req%2Btoken");
+    assert_eq!(etrade::authorize_url("dummy-ck", &t), "https://us.etrade.com/e/t/etws/authorize?key=dummy-ck&token=dummy-req+token", "as URLComponents writes it (a follow-up: '+' may read as a space)");
     let r0 = &f.requests()[0];
     assert_eq!(r0.url, "https://apisb.etrade.com/oauth/request_token");
     assert!(r0.header_value("Authorization").unwrap().contains("oauth_callback=\"oob\""));

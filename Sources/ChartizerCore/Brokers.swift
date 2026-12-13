@@ -161,6 +161,36 @@ enum BrokerError: LocalizedError {
 
 // MARK: - Keychain-held credentials
 
+/// Where broker secrets are kept: the Keychain in the app; tests swap in memory (`BrokerSecrets.store`), so a test never
+/// reads or writes a Keychain item.
+protocol SecretStore: AnyObject, Sendable {
+    func read(_ key: String) -> String?
+    func write(_ key: String, _ value: String)
+}
+
+final class KeychainSecretStore: SecretStore, @unchecked Sendable {
+    func read(_ key: String) -> String? { Keychain.read(key) }
+    func write(_ key: String, _ value: String) { Keychain.write(key, value) }
+}
+
+/// Tests' store: a dictionary.
+final class MemorySecretStore: SecretStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String: String] = [:]
+    init(_ items: [String: String] = [:]) { self.items = items }
+    func read(_ key: String) -> String? { lock.withLock { items[key] } }
+    func write(_ key: String, _ value: String) { lock.withLock { items[key] = value.isEmpty ? nil : value } }
+}
+
+enum BrokerSecrets {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var current: any SecretStore = KeychainSecretStore()
+    static var store: any SecretStore {
+        get { lock.withLock { current } }
+        set { lock.withLock { current = newValue } }
+    }
+}
+
 /// Everything a broker needs to sign requests, stored as one Keychain item ("broker.<id>"). Free-form keys because each
 /// broker has its own (consumer key and secret, OAuth tokens, an API token…).
 struct BrokerCredentials: Codable, Sendable, Equatable {
@@ -171,13 +201,13 @@ struct BrokerCredentials: Codable, Sendable, Equatable {
     }
 
     static func load(_ b: BrokerID) -> BrokerCredentials {
-        guard let s = Keychain.read("broker.\(b.rawValue)"), let d = s.data(using: .utf8),
+        guard let s = BrokerSecrets.store.read("broker.\(b.rawValue)"), let d = s.data(using: .utf8),
               let c = try? JSONDecoder().decode(BrokerCredentials.self, from: d) else { return BrokerCredentials() }
         return c
     }
     func save(_ b: BrokerID) {
         let s = (try? JSONEncoder().encode(self)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
-        Keychain.write("broker.\(b.rawValue)", values.isEmpty ? "" : s)
+        BrokerSecrets.store.write("broker.\(b.rawValue)", values.isEmpty ? "" : s)
     }
 }
 

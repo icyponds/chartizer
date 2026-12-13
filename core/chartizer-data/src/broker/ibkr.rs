@@ -43,7 +43,8 @@ pub fn check_sign_in(ctx: &Ctx) -> Result<(), BrokerError> {
     if o["authenticated"].as_bool() == Some(true) {
         return Ok(());
     }
-    Err(BrokerError::Auth(format!("sign in to the gateway at {} in your browser first", ctx.creds.get("gateway").unwrap_or(DEFAULT_GATEWAY))))
+    let g = ctx.creds.get("gateway").unwrap_or(DEFAULT_GATEWAY).trim_matches(|c: char| c == '/' || c == ' ');
+    Err(BrokerError::Auth(format!("sign in to the gateway at {g} in your browser first")))
 }
 
 /// Keeps the gateway session alive (IBKR ends it after a few minutes without requests) and makes the account-list call

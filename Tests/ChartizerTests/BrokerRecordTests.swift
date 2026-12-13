@@ -260,8 +260,109 @@ final class BrokerRecordTests: XCTestCase {
                                   "caps": BrokerCapability.allCases.filter { b.capabilities.contains($0) }.map(\.rawValue)]) })]
     }
 
+    // MARK: Sign-in flows (credentials in memory: BrokerSecrets.store)
+
+    struct SignIn {
+        let name: String, flow: String
+        let stored: [String: [String: String]]
+        let routes: [(String, Int, String)]
+        let args: [String: String]
+    }
+
+    static func signIns() -> [SignIn] {
+        let req = "oauth_token=req%2Btok&oauth_token_secret=req-sec&oauth_callback_confirmed=true"
+        let acc = "oauth_token=acc%2Ftok&oauth_token_secret=acc-sec"
+        let pending = ["broker.etrade": ["consumerKey": "fake-ck", "consumerSecret": "fake-cs", "requestToken": "req+tok", "requestSecret": "req-sec"]]
+        let sandbox = ["broker.etrade": ["consumerKey": "fake-ck", "consumerSecret": "fake-cs", "sandbox": "1", "requestToken": "rt", "requestSecret": "rs"]]
+        return [
+            SignIn(name: "etrade.start", flow: "etradeStart", stored: [:], routes: [("/oauth/request_token", 200, req)],
+                   args: ["consumerKey": "fake ck", "consumerSecret": "fake-cs", "sandbox": "0"]),
+            SignIn(name: "etrade.start.sandbox", flow: "etradeStart", stored: [:], routes: [("/oauth/request_token", 200, req)],
+                   args: ["consumerKey": "fake-ck", "consumerSecret": "fake-cs", "sandbox": "1"]),
+            SignIn(name: "etrade.start.refused", flow: "etradeStart", stored: [:], routes: [("/oauth/request_token", 401, "oauth_problem=consumer_key_rejected")],
+                   args: ["consumerKey": "fake-ck", "consumerSecret": "fake-cs", "sandbox": "0"]),
+            SignIn(name: "etrade.start.garbled", flow: "etradeStart", stored: [:], routes: [("/oauth/request_token", 200, "nonsense")],
+                   args: ["consumerKey": "fake-ck", "consumerSecret": "fake-cs", "sandbox": "0"]),
+            SignIn(name: "etrade.finish", flow: "etradeFinish", stored: pending, routes: [("/oauth/access_token", 200, acc)], args: ["verifier": " AB12 \n"]),
+            SignIn(name: "etrade.finish.sandbox", flow: "etradeFinish", stored: sandbox, routes: [("/oauth/access_token", 200, acc)], args: ["verifier": "X"]),
+            SignIn(name: "etrade.finish.bad", flow: "etradeFinish", stored: pending, routes: [("/oauth/access_token", 200, "")], args: ["verifier": "AB12"]),
+            SignIn(name: "etrade.finish.401", flow: "etradeFinish", stored: pending, routes: [("/oauth/access_token", 401, "no")], args: ["verifier": "AB12"]),
+            SignIn(name: "etrade.finish.unstarted", flow: "etradeFinish", stored: [:], routes: [], args: ["verifier": "AB12"]),
+            SignIn(name: "schwab.finish", flow: "schwabFinish", stored: [:], routes: [("/oauth/token", 200, canned("schwab_token.json"))],
+                   args: ["appKey": "fake-app-key", "appSecret": "fake-app-secret", "pasted": " https://127.0.0.1/?code=C0.abc%40&session=x "]),
+            SignIn(name: "schwab.finish.bare", flow: "schwabFinish", stored: [:], routes: [("/oauth/token", 200, canned("schwab_token.json"))],
+                   args: ["appKey": "k", "appSecret": "s", "pasted": "C0.abc%2F"]),
+            SignIn(name: "schwab.finish.space", flow: "schwabFinish", stored: [:], routes: [], args: ["appKey": "k", "appSecret": "s", "pasted": "has space"]),
+            SignIn(name: "schwab.finish.400", flow: "schwabFinish", stored: [:], routes: [("/oauth/token", 400, #"{"error":"invalid_grant"}"#)],
+                   args: ["appKey": "k", "appSecret": "s", "pasted": "https://127.0.0.1/?code=X"]),
+            SignIn(name: "schwab.finish.noTokens", flow: "schwabFinish", stored: [:], routes: [("/oauth/token", 200, #"{"access_token":"a"}"#)],
+                   args: ["appKey": "k", "appSecret": "s", "pasted": "https://127.0.0.1/?code=X"]),
+            SignIn(name: "tastytrade.connect", flow: "tastyConnect", stored: [:], routes: [("/oauth/token", 200, tastyToken)],
+                   args: ["clientSecret": " fake-client-secret ", "refreshToken": "fake-refresh\n"]),
+            SignIn(name: "tastytrade.connect.401", flow: "tastyConnect", stored: [:], routes: [("/oauth/token", 401, "no")],
+                   args: ["clientSecret": "s", "refreshToken": "r"]),
+            SignIn(name: "tastytrade.connect.400", flow: "tastyConnect", stored: [:], routes: [("/oauth/token", 400, "no")],
+                   args: ["clientSecret": "s", "refreshToken": "r"]),
+            SignIn(name: "tastytrade.connect.empty", flow: "tastyConnect", stored: [:], routes: [], args: ["clientSecret": " ", "refreshToken": "r"]),
+            SignIn(name: "ibkr.check", flow: "ibkrCheck", stored: [:], routes: [("/iserver/auth/status", 200, #"{"authenticated":true,"connected":true}"#)],
+                   args: ["gateway": "https://localhost:5000/"]),
+            SignIn(name: "ibkr.check.out", flow: "ibkrCheck", stored: [:], routes: [("/iserver/auth/status", 200, #"{"authenticated":false}"#)],
+                   args: ["gateway": "https://127.0.0.1:5001"]),
+            SignIn(name: "ibkr.check.down", flow: "ibkrCheck", stored: [:], routes: [], args: ["gateway": "https://localhost:5000"]),
+        ]
+    }
+
+    static func dump(_ store: MemorySecretStore) -> [String: Any] {
+        var out: [String: Any] = [:]
+        for b in BrokerID.allCases {
+            guard let s = store.read("broker.\(b.rawValue)"), let o = try? JSONSerialization.jsonObject(with: Data(s.utf8)) else { continue }
+            out[b.rawValue] = o
+        }
+        return out
+    }
+
+    static func runSignIn(_ c: SignIn, now: Date) async -> [String: Any] {
+        let store = MemorySecretStore()
+        for (k, v) in c.stored {
+            store.write(k, String(decoding: try! JSONSerialization.data(withJSONObject: ["values": v], options: [.sortedKeys]), as: UTF8.self))
+        }
+        BrokerSecrets.store = store
+        for b in BrokerID.allCases { await AccessTokens.shared.clear(b) }
+        let rec = Recorder(c.routes)
+        var o: [String: Any] = ["name": c.name, "flow": c.flow, "args": c.args, "now": now.timeIntervalSince1970,
+                                "stored": c.stored, "routes": c.routes.map { (r: (String, Int, String)) -> [Any] in [r.0, r.1, r.2] }]
+        let a = { (k: String) -> String in c.args[k] ?? "" }
+        do {
+            switch c.flow {
+            case "etradeStart":
+                let u = try await ETradeClient.startSignIn(consumerKey: a("consumerKey"), consumerSecret: a("consumerSecret"),
+                                                           sandbox: a("sandbox") == "1", transport: rec)
+                o["result"] = u.absoluteString
+            case "etradeFinish": try await ETradeClient.finishSignIn(verifier: a("verifier"), transport: rec); o["result"] = "ok"
+            case "schwabFinish":
+                try await SchwabClient.finishSignIn(appKey: a("appKey"), appSecret: a("appSecret"), pasted: a("pasted"), transport: rec)
+                o["result"] = "ok"
+                o["accessToken"] = await AccessTokens.shared.get(.schwab) as Any? ?? NSNull()
+            case "tastyConnect":
+                try await TastytradeClient.connect(clientSecret: a("clientSecret"), refreshToken: a("refreshToken"), transport: rec)
+                o["result"] = "ok"
+                o["accessToken"] = await AccessTokens.shared.get(.tastytrade) as Any? ?? NSNull()
+            default:
+                var cr = BrokerCredentials(); cr["gateway"] = a("gateway")
+                try await IBKRClient(credentials: cr, transport: rec)!.checkSignIn()
+                o["result"] = "ok"
+            }
+        } catch { o["error"] = errorText(error) }
+        o["requests"] = rec.requests
+        o["after"] = dump(store)
+        BrokerSecrets.store = MemorySecretStore()
+        return o
+    }
+
     /// Requests whose time-of-day parts can't match to the millisecond (computed from the clock at request time).
     static func normalize(_ any: Any) -> Any { any }
+
+    override func setUp() { BrokerSecrets.store = MemorySecretStore() }
 
     func testRecordedBrokerBehaviour() async throws {
         let file = Self.fixtureDir.appendingPathComponent("swift-recorded.json")
@@ -270,8 +371,10 @@ final class BrokerRecordTests: XCTestCase {
             var all: [[String: Any]] = []
             for c in Self.cases(now: now) { all.append(await Self.run(c, now: now)) }
             let pure = Self.pureCases()
+            var signIns: [[String: Any]] = []
+            for c in Self.signIns() { signIns.append(await Self.runSignIn(c, now: now)) }
             try FileManager.default.createDirectory(at: Self.fixtureDir, withIntermediateDirectories: true)
-            let d = try JSONSerialization.data(withJSONObject: ["recordedAt": now.timeIntervalSince1970, "cases": all, "pure": pure],
+            let d = try JSONSerialization.data(withJSONObject: ["recordedAt": now.timeIntervalSince1970, "cases": all, "pure": pure, "signIns": signIns],
                                                options: [.prettyPrinted, .sortedKeys])
             try d.write(to: file)
             return

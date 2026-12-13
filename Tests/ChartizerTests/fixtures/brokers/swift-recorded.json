@@ -15,7 +15,7 @@
         "token" : "fake-token"
       },
       "name" : "tradier.quotes",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -90,7 +90,7 @@
         "token" : "fake-token"
       },
       "name" : "tradier.bars.D",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -169,7 +169,7 @@
         "token" : "fake-token"
       },
       "name" : "tradier.bars.W",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -240,7 +240,7 @@
         "token" : "fake-token"
       },
       "name" : "tradier.bars.1m",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -319,7 +319,7 @@
         "token" : "fake-token"
       },
       "name" : "tradier.bars.5m",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -390,7 +390,7 @@
         "token" : "fake-token"
       },
       "name" : "tradier.bars.15m",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -461,7 +461,7 @@
         "token" : "fake-token"
       },
       "name" : "tradier.bars.30m",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -532,7 +532,7 @@
         "token" : "fake-token"
       },
       "name" : "tradier.bars.1h",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -603,7 +603,7 @@
         "token" : "fake-token"
       },
       "name" : "tradier.bars.4h",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -675,7 +675,7 @@
         "token" : "fake-token"
       },
       "name" : "tradier.chain",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -798,7 +798,7 @@
     {
       "args" : {
         "chartSymbol" : "AAPL",
-        "expiry" : 1800651060.2579799,
+        "expiry" : 1800651524.63587,
         "rate" : 0.040000000000000001,
         "underlying" : "AAPL"
       },
@@ -808,7 +808,7 @@
         "token" : "fake-token"
       },
       "name" : "tradier.chain.expiry",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -938,7 +938,7 @@
         "token" : "fake-token"
       },
       "name" : "tradier.search",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -1010,11 +1010,11 @@
       "creds" : {
         "appKey" : "fake-app-key",
         "appSecret" : "fake-app-secret",
-        "refreshIssued" : "1797191460",
+        "refreshIssued" : "1797191924",
         "refreshToken" : "fake-refresh"
       },
       "name" : "schwab.quotes",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -1103,11 +1103,11 @@
       "creds" : {
         "appKey" : "fake-app-key",
         "appSecret" : "fake-app-secret",
-        "refreshIssued" : "1797191460",
+        "refreshIssued" : "1797191924",
         "refreshToken" : "fake-refresh"
       },
       "name" : "schwab.bars.D",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -1200,11 +1200,11 @@
       "creds" : {
         "appKey" : "fake-app-key",
         "appSecret" : "fake-app-secret",
-        "refreshIssued" : "1797191460",
+        "refreshIssued" : "1797191924",
         "refreshToken" : "fake-refresh"
       },
       "name" : "schwab.bars.W",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -1289,11 +1289,11 @@
       "creds" : {
         "appKey" : "fake-app-key",
         "appSecret" : "fake-app-secret",
-        "refreshIssued" : "1797191460",
+        "refreshIssued" : "1797191924",
         "refreshToken" : "fake-refresh"
       },
       "name" : "schwab.bars.1m",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -1322,7 +1322,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797195060268&frequency=1&frequencyType=minute&needExtendedHoursData=true&startDate=1793134260268&symbol=AAPL"
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797195524642&frequency=1&frequencyType=minute&needExtendedHoursData=true&startDate=1793134724642&symbol=AAPL"
         }
       ],
       "result" : [
@@ -1386,11 +1386,11 @@
       "creds" : {
         "appKey" : "fake-app-key",
         "appSecret" : "fake-app-secret",
-        "refreshIssued" : "1797191460",
+        "refreshIssued" : "1797191924",
         "refreshToken" : "fake-refresh"
       },
       "name" : "schwab.bars.5m",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -1419,7 +1419,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797195060268&frequency=5&frequencyType=minute&needExtendedHoursData=true&startDate=1774731060268&symbol=AAPL"
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797195524642&frequency=5&frequencyType=minute&needExtendedHoursData=true&startDate=1774731524642&symbol=AAPL"
         }
       ],
       "result" : [
@@ -1483,11 +1483,11 @@
       "creds" : {
         "appKey" : "fake-app-key",
         "appSecret" : "fake-app-secret",
-        "refreshIssued" : "1797191460",
+        "refreshIssued" : "1797191924",
         "refreshToken" : "fake-refresh"
       },
       "name" : "schwab.bars.15m",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -1516,7 +1516,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797195060269&frequency=15&frequencyType=minute&needExtendedHoursData=true&startDate=1774731060269&symbol=AAPL"
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797195524642&frequency=15&frequencyType=minute&needExtendedHoursData=true&startDate=1774731524642&symbol=AAPL"
         }
       ],
       "result" : [
@@ -1580,11 +1580,11 @@
       "creds" : {
         "appKey" : "fake-app-key",
         "appSecret" : "fake-app-secret",
-        "refreshIssued" : "1797191460",
+        "refreshIssued" : "1797191924",
         "refreshToken" : "fake-refresh"
       },
       "name" : "schwab.bars.30m",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -1613,7 +1613,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797195060269&frequency=30&frequencyType=minute&needExtendedHoursData=true&startDate=1774731060269&symbol=AAPL"
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797195524642&frequency=30&frequencyType=minute&needExtendedHoursData=true&startDate=1774731524642&symbol=AAPL"
         }
       ],
       "result" : [
@@ -1677,11 +1677,11 @@
       "creds" : {
         "appKey" : "fake-app-key",
         "appSecret" : "fake-app-secret",
-        "refreshIssued" : "1797191460",
+        "refreshIssued" : "1797191924",
         "refreshToken" : "fake-refresh"
       },
       "name" : "schwab.bars.1h",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -1710,7 +1710,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797195060269&frequency=30&frequencyType=minute&needExtendedHoursData=true&startDate=1774731060269&symbol=AAPL"
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797195524643&frequency=30&frequencyType=minute&needExtendedHoursData=true&startDate=1774731524643&symbol=AAPL"
         }
       ],
       "result" : [
@@ -1774,11 +1774,11 @@
       "creds" : {
         "appKey" : "fake-app-key",
         "appSecret" : "fake-app-secret",
-        "refreshIssued" : "1797191460",
+        "refreshIssued" : "1797191924",
         "refreshToken" : "fake-refresh"
       },
       "name" : "schwab.bars.4h",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -1807,7 +1807,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797195060269&frequency=30&frequencyType=minute&needExtendedHoursData=true&startDate=1774731060269&symbol=AAPL"
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797195524643&frequency=30&frequencyType=minute&needExtendedHoursData=true&startDate=1774731524643&symbol=AAPL"
         }
       ],
       "result" : [
@@ -1872,11 +1872,11 @@
       "creds" : {
         "appKey" : "fake-app-key",
         "appSecret" : "fake-app-secret",
-        "refreshIssued" : "1797191460",
+        "refreshIssued" : "1797191924",
         "refreshToken" : "fake-refresh"
       },
       "name" : "schwab.chain",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -2013,7 +2013,7 @@
     {
       "args" : {
         "chartSymbol" : "AAPL",
-        "expiry" : 1800651060.2579799,
+        "expiry" : 1800651524.63587,
         "rate" : 0.040000000000000001,
         "underlying" : "AAPL"
       },
@@ -2022,11 +2022,11 @@
       "creds" : {
         "appKey" : "fake-app-key",
         "appSecret" : "fake-app-secret",
-        "refreshIssued" : "1797191460",
+        "refreshIssued" : "1797191924",
         "refreshToken" : "fake-refresh"
       },
       "name" : "schwab.chain.expiry",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -2169,11 +2169,11 @@
       "creds" : {
         "appKey" : "fake-app-key",
         "appSecret" : "fake-app-secret",
-        "refreshIssued" : "1797191460",
+        "refreshIssued" : "1797191924",
         "refreshToken" : "fake-refresh"
       },
       "name" : "schwab.search",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -2268,7 +2268,7 @@
         "refreshToken" : "fake-refresh"
       },
       "name" : "tastytrade.quotes",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "body" : "client_secret=<h:eb6ce01b>&grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -2346,7 +2346,7 @@
         "refreshToken" : "fake-refresh"
       },
       "name" : "tastytrade.chain",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "body" : "client_secret=<h:eb6ce01b>&grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -2496,7 +2496,7 @@
     {
       "args" : {
         "chartSymbol" : "AAPL",
-        "expiry" : 1800651060.2579799,
+        "expiry" : 1800651524.63587,
         "rate" : 0.040000000000000001,
         "underlying" : "AAPL"
       },
@@ -2507,7 +2507,7 @@
         "refreshToken" : "fake-refresh"
       },
       "name" : "tastytrade.chain.expiry",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "body" : "client_secret=<h:eb6ce01b>&grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -2639,7 +2639,7 @@
         "refreshToken" : "fake-refresh"
       },
       "name" : "tastytrade.search",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "body" : "client_secret=<h:eb6ce01b>&grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -2718,13 +2718,13 @@
       "creds" : {
         "consumerKey" : "fake-ck",
         "consumerSecret" : "fake-cs",
-        "lastUse" : "1797195060",
+        "lastUse" : "1797195524",
         "token" : "fake-token",
         "tokenDay" : "2026-12-13",
         "tokenSecret" : "fake-ts"
       },
       "name" : "etrade.quotes",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -2789,13 +2789,13 @@
       "creds" : {
         "consumerKey" : "fake-ck",
         "consumerSecret" : "fake-cs",
-        "lastUse" : "1797195060",
+        "lastUse" : "1797195524",
         "token" : "fake-token",
         "tokenDay" : "2026-12-13",
         "tokenSecret" : "fake-ts"
       },
       "name" : "etrade.chain",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -2921,7 +2921,7 @@
     {
       "args" : {
         "chartSymbol" : "AAPL",
-        "expiry" : 1800651060.2579799,
+        "expiry" : 1800651524.63587,
         "rate" : 0.040000000000000001,
         "underlying" : "AAPL"
       },
@@ -2930,13 +2930,13 @@
       "creds" : {
         "consumerKey" : "fake-ck",
         "consumerSecret" : "fake-cs",
-        "lastUse" : "1797195060",
+        "lastUse" : "1797195524",
         "token" : "fake-token",
         "tokenDay" : "2026-12-13",
         "tokenSecret" : "fake-ts"
       },
       "name" : "etrade.chain.expiry",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -3068,13 +3068,13 @@
       "creds" : {
         "consumerKey" : "fake-ck",
         "consumerSecret" : "fake-cs",
-        "lastUse" : "1797195060",
+        "lastUse" : "1797195524",
         "token" : "fake-token",
         "tokenDay" : "2026-12-13",
         "tokenSecret" : "fake-ts"
       },
       "name" : "etrade.search",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -3138,7 +3138,7 @@
         "secret" : "fake-secret"
       },
       "name" : "alpaca.quotes",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -3199,7 +3199,7 @@
         "secret" : "fake-secret"
       },
       "name" : "alpaca.bars.D",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -3213,7 +3213,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=1996-12-20T20:51:00Z&timeframe=1Day"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=1996-12-20T20:58:44Z&timeframe=1Day"
         },
         {
           "headers" : [
@@ -3227,7 +3227,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=1996-12-20T20:51:00Z&timeframe=1Day"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=1996-12-20T20:58:44Z&timeframe=1Day"
         }
       ],
       "result" : [
@@ -3278,7 +3278,7 @@
         "secret" : "fake-secret"
       },
       "name" : "alpaca.bars.W",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -3292,7 +3292,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=1996-12-20T20:51:00Z&timeframe=1Day"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=1996-12-20T20:58:44Z&timeframe=1Day"
         },
         {
           "headers" : [
@@ -3306,7 +3306,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=1996-12-20T20:51:00Z&timeframe=1Day"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=1996-12-20T20:58:44Z&timeframe=1Day"
         }
       ],
       "result" : [
@@ -3349,7 +3349,7 @@
         "secret" : "fake-secret"
       },
       "name" : "alpaca.bars.1m",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -3363,7 +3363,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-11-29T06:27:00Z&timeframe=1Min"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-11-29T06:34:44Z&timeframe=1Min"
         },
         {
           "headers" : [
@@ -3377,7 +3377,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-11-29T06:27:00Z&timeframe=1Min"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-11-29T06:34:44Z&timeframe=1Min"
         }
       ],
       "result" : [
@@ -3428,7 +3428,7 @@
         "secret" : "fake-secret"
       },
       "name" : "alpaca.bars.5m",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -3442,7 +3442,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-08-26T08:51:00Z&timeframe=5Min"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-08-26T08:58:44Z&timeframe=5Min"
         },
         {
           "headers" : [
@@ -3456,7 +3456,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-08-26T08:51:00Z&timeframe=5Min"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-08-26T08:58:44Z&timeframe=5Min"
         }
       ],
       "result" : [
@@ -3507,7 +3507,7 @@
         "secret" : "fake-secret"
       },
       "name" : "alpaca.bars.15m",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -3521,7 +3521,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-08-26T08:51:00Z&timeframe=15Min"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-08-26T08:58:44Z&timeframe=15Min"
         },
         {
           "headers" : [
@@ -3535,7 +3535,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-08-26T08:51:00Z&timeframe=15Min"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-08-26T08:58:44Z&timeframe=15Min"
         }
       ],
       "result" : [
@@ -3586,7 +3586,7 @@
         "secret" : "fake-secret"
       },
       "name" : "alpaca.bars.30m",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -3600,7 +3600,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-08-26T08:51:00Z&timeframe=30Min"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-08-26T08:58:44Z&timeframe=30Min"
         },
         {
           "headers" : [
@@ -3614,7 +3614,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-08-26T08:51:00Z&timeframe=30Min"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-08-26T08:58:44Z&timeframe=30Min"
         }
       ],
       "result" : [
@@ -3665,7 +3665,7 @@
         "secret" : "fake-secret"
       },
       "name" : "alpaca.bars.1h",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -3679,7 +3679,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2024-12-13T20:51:00Z&timeframe=1Hour"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2024-12-13T20:58:44Z&timeframe=1Hour"
         },
         {
           "headers" : [
@@ -3693,7 +3693,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2024-12-13T20:51:00Z&timeframe=1Hour"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2024-12-13T20:58:44Z&timeframe=1Hour"
         }
       ],
       "result" : [
@@ -3744,7 +3744,7 @@
         "secret" : "fake-secret"
       },
       "name" : "alpaca.bars.4h",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -3758,7 +3758,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2024-12-13T20:51:00Z&timeframe=1Hour"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2024-12-13T20:58:44Z&timeframe=1Hour"
         },
         {
           "headers" : [
@@ -3772,7 +3772,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2024-12-13T20:51:00Z&timeframe=1Hour"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2024-12-13T20:58:44Z&timeframe=1Hour"
         }
       ],
       "result" : [
@@ -3826,7 +3826,7 @@
         "gateway" : "https:\/\/localhost:5000\/"
       },
       "name" : "ibkr.quotes",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -3956,7 +3956,7 @@
         "gateway" : "https:\/\/localhost:5000\/"
       },
       "name" : "ibkr.bars.D",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -4044,7 +4044,7 @@
         "gateway" : "https:\/\/localhost:5000\/"
       },
       "name" : "ibkr.bars.W",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -4132,7 +4132,7 @@
         "gateway" : "https:\/\/localhost:5000\/"
       },
       "name" : "ibkr.bars.1m",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -4220,7 +4220,7 @@
         "gateway" : "https:\/\/localhost:5000\/"
       },
       "name" : "ibkr.bars.5m",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -4308,7 +4308,7 @@
         "gateway" : "https:\/\/localhost:5000\/"
       },
       "name" : "ibkr.bars.15m",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -4396,7 +4396,7 @@
         "gateway" : "https:\/\/localhost:5000\/"
       },
       "name" : "ibkr.bars.30m",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -4484,7 +4484,7 @@
         "gateway" : "https:\/\/localhost:5000\/"
       },
       "name" : "ibkr.bars.1h",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -4572,7 +4572,7 @@
         "gateway" : "https:\/\/localhost:5000\/"
       },
       "name" : "ibkr.bars.4h",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -4662,7 +4662,7 @@
       },
       "error" : "auth: the broker refused the sign-in (401)",
       "name" : "tradier.quotes.401",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -4701,7 +4701,7 @@
       },
       "error" : "http 500: server error",
       "name" : "alpaca.quotes.500",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
         {
           "headers" : [
@@ -4737,14 +4737,14 @@
       "creds" : {
         "consumerKey" : "fake-ck",
         "consumerSecret" : "fake-cs",
-        "lastUse" : "1797195060",
+        "lastUse" : "1797195524",
         "token" : "fake-token",
         "tokenDay" : "2000-01-01",
         "tokenSecret" : "fake-ts"
       },
       "error" : "auth: E*TRADE ends each sign-in at midnight Eastern time",
       "name" : "etrade.quotes.staleDay",
-      "now" : 1797195060.2579799,
+      "now" : 1797195524.63587,
       "requests" : [
 
       ],
@@ -5449,5 +5449,826 @@
       ]
     ]
   },
-  "recordedAt" : 1797195060.2579799
+  "recordedAt" : 1797195524.63587,
+  "signIns" : [
+    {
+      "after" : {
+        "etrade" : {
+          "values" : {
+            "consumerKey" : "fake ck",
+            "consumerSecret" : "fake-cs",
+            "requestSecret" : "req-sec",
+            "requestToken" : "req+tok"
+          }
+        }
+      },
+      "args" : {
+        "consumerKey" : "fake ck",
+        "consumerSecret" : "fake-cs",
+        "sandbox" : "0"
+      },
+      "flow" : "etradeStart",
+      "name" : "etrade.start",
+      "now" : 1797195524.63587,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Authorization",
+              "OAuth realm=\"\",oauth_callback=<h:7e503460>,oauth_consumer_key=<h:29cd942c>,oauth_nonce=*,oauth_signature=*,oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=*,oauth_version=\"1.0\""
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.etrade.com\/oauth\/request_token"
+        }
+      ],
+      "result" : "https:\/\/us.etrade.com\/e\/t\/etws\/authorize?key=fake%20ck&token=req+tok",
+      "routes" : [
+        [
+          "\/oauth\/request_token",
+          200,
+          "oauth_token=req%2Btok&oauth_token_secret=req-sec&oauth_callback_confirmed=true"
+        ]
+      ],
+      "stored" : {
+
+      }
+    },
+    {
+      "after" : {
+        "etrade" : {
+          "values" : {
+            "consumerKey" : "fake-ck",
+            "consumerSecret" : "fake-cs",
+            "requestSecret" : "req-sec",
+            "requestToken" : "req+tok",
+            "sandbox" : "1"
+          }
+        }
+      },
+      "args" : {
+        "consumerKey" : "fake-ck",
+        "consumerSecret" : "fake-cs",
+        "sandbox" : "1"
+      },
+      "flow" : "etradeStart",
+      "name" : "etrade.start.sandbox",
+      "now" : 1797195524.63587,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Authorization",
+              "OAuth realm=\"\",oauth_callback=<h:7e503460>,oauth_consumer_key=<h:da7e854b>,oauth_nonce=*,oauth_signature=*,oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=*,oauth_version=\"1.0\""
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/apisb.etrade.com\/oauth\/request_token"
+        }
+      ],
+      "result" : "https:\/\/us.etrade.com\/e\/t\/etws\/authorize?key=fake-ck&token=req+tok",
+      "routes" : [
+        [
+          "\/oauth\/request_token",
+          200,
+          "oauth_token=req%2Btok&oauth_token_secret=req-sec&oauth_callback_confirmed=true"
+        ]
+      ],
+      "stored" : {
+
+      }
+    },
+    {
+      "after" : {
+
+      },
+      "args" : {
+        "consumerKey" : "fake-ck",
+        "consumerSecret" : "fake-cs",
+        "sandbox" : "0"
+      },
+      "error" : "auth: the broker refused the sign-in (401)",
+      "flow" : "etradeStart",
+      "name" : "etrade.start.refused",
+      "now" : 1797195524.63587,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Authorization",
+              "OAuth realm=\"\",oauth_callback=<h:7e503460>,oauth_consumer_key=<h:da7e854b>,oauth_nonce=*,oauth_signature=*,oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=*,oauth_version=\"1.0\""
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.etrade.com\/oauth\/request_token"
+        }
+      ],
+      "routes" : [
+        [
+          "\/oauth\/request_token",
+          401,
+          "oauth_problem=consumer_key_rejected"
+        ]
+      ],
+      "stored" : {
+
+      }
+    },
+    {
+      "after" : {
+
+      },
+      "args" : {
+        "consumerKey" : "fake-ck",
+        "consumerSecret" : "fake-cs",
+        "sandbox" : "0"
+      },
+      "error" : "auth: E*TRADE didn't accept the consumer key and secret",
+      "flow" : "etradeStart",
+      "name" : "etrade.start.garbled",
+      "now" : 1797195524.63587,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Authorization",
+              "OAuth realm=\"\",oauth_callback=<h:7e503460>,oauth_consumer_key=<h:da7e854b>,oauth_nonce=*,oauth_signature=*,oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=*,oauth_version=\"1.0\""
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.etrade.com\/oauth\/request_token"
+        }
+      ],
+      "routes" : [
+        [
+          "\/oauth\/request_token",
+          200,
+          "nonsense"
+        ]
+      ],
+      "stored" : {
+
+      }
+    },
+    {
+      "after" : {
+        "etrade" : {
+          "values" : {
+            "consumerKey" : "fake-ck",
+            "consumerSecret" : "fake-cs",
+            "lastUse" : "1797195524",
+            "token" : "acc\/tok",
+            "tokenDay" : "2026-12-13",
+            "tokenSecret" : "acc-sec"
+          }
+        }
+      },
+      "args" : {
+        "verifier" : " AB12 \n"
+      },
+      "flow" : "etradeFinish",
+      "name" : "etrade.finish",
+      "now" : 1797195524.63587,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Authorization",
+              "OAuth realm=\"\",oauth_consumer_key=<h:da7e854b>,oauth_nonce=*,oauth_signature=*,oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=*,oauth_token=<h:7a16ecbd>,oauth_verifier=<h:dc48804b>,oauth_version=\"1.0\""
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.etrade.com\/oauth\/access_token"
+        }
+      ],
+      "result" : "ok",
+      "routes" : [
+        [
+          "\/oauth\/access_token",
+          200,
+          "oauth_token=acc%2Ftok&oauth_token_secret=acc-sec"
+        ]
+      ],
+      "stored" : {
+        "broker.etrade" : {
+          "consumerKey" : "fake-ck",
+          "consumerSecret" : "fake-cs",
+          "requestSecret" : "req-sec",
+          "requestToken" : "req+tok"
+        }
+      }
+    },
+    {
+      "after" : {
+        "etrade" : {
+          "values" : {
+            "consumerKey" : "fake-ck",
+            "consumerSecret" : "fake-cs",
+            "lastUse" : "1797195524",
+            "sandbox" : "1",
+            "token" : "acc\/tok",
+            "tokenDay" : "2026-12-13",
+            "tokenSecret" : "acc-sec"
+          }
+        }
+      },
+      "args" : {
+        "verifier" : "X"
+      },
+      "flow" : "etradeFinish",
+      "name" : "etrade.finish.sandbox",
+      "now" : 1797195524.63587,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Authorization",
+              "OAuth realm=\"\",oauth_consumer_key=<h:da7e854b>,oauth_nonce=*,oauth_signature=*,oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=*,oauth_token=<h:54d29e7b>,oauth_verifier=<h:de9e4020>,oauth_version=\"1.0\""
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/apisb.etrade.com\/oauth\/access_token"
+        }
+      ],
+      "result" : "ok",
+      "routes" : [
+        [
+          "\/oauth\/access_token",
+          200,
+          "oauth_token=acc%2Ftok&oauth_token_secret=acc-sec"
+        ]
+      ],
+      "stored" : {
+        "broker.etrade" : {
+          "consumerKey" : "fake-ck",
+          "consumerSecret" : "fake-cs",
+          "requestSecret" : "rs",
+          "requestToken" : "rt",
+          "sandbox" : "1"
+        }
+      }
+    },
+    {
+      "after" : {
+        "etrade" : {
+          "values" : {
+            "consumerKey" : "fake-ck",
+            "consumerSecret" : "fake-cs",
+            "requestSecret" : "req-sec",
+            "requestToken" : "req+tok"
+          }
+        }
+      },
+      "args" : {
+        "verifier" : "AB12"
+      },
+      "error" : "auth: E*TRADE didn't accept that code; codes work once, within a few minutes",
+      "flow" : "etradeFinish",
+      "name" : "etrade.finish.bad",
+      "now" : 1797195524.63587,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Authorization",
+              "OAuth realm=\"\",oauth_consumer_key=<h:da7e854b>,oauth_nonce=*,oauth_signature=*,oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=*,oauth_token=<h:7a16ecbd>,oauth_verifier=<h:dc48804b>,oauth_version=\"1.0\""
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.etrade.com\/oauth\/access_token"
+        }
+      ],
+      "routes" : [
+        [
+          "\/oauth\/access_token",
+          200,
+          ""
+        ]
+      ],
+      "stored" : {
+        "broker.etrade" : {
+          "consumerKey" : "fake-ck",
+          "consumerSecret" : "fake-cs",
+          "requestSecret" : "req-sec",
+          "requestToken" : "req+tok"
+        }
+      }
+    },
+    {
+      "after" : {
+        "etrade" : {
+          "values" : {
+            "consumerKey" : "fake-ck",
+            "consumerSecret" : "fake-cs",
+            "requestSecret" : "req-sec",
+            "requestToken" : "req+tok"
+          }
+        }
+      },
+      "args" : {
+        "verifier" : "AB12"
+      },
+      "error" : "auth: the broker refused the sign-in (401)",
+      "flow" : "etradeFinish",
+      "name" : "etrade.finish.401",
+      "now" : 1797195524.63587,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Authorization",
+              "OAuth realm=\"\",oauth_consumer_key=<h:da7e854b>,oauth_nonce=*,oauth_signature=*,oauth_signature_method=\"HMAC-SHA1\",oauth_timestamp=*,oauth_token=<h:7a16ecbd>,oauth_verifier=<h:dc48804b>,oauth_version=\"1.0\""
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/api.etrade.com\/oauth\/access_token"
+        }
+      ],
+      "routes" : [
+        [
+          "\/oauth\/access_token",
+          401,
+          "no"
+        ]
+      ],
+      "stored" : {
+        "broker.etrade" : {
+          "consumerKey" : "fake-ck",
+          "consumerSecret" : "fake-cs",
+          "requestSecret" : "req-sec",
+          "requestToken" : "req+tok"
+        }
+      }
+    },
+    {
+      "after" : {
+
+      },
+      "args" : {
+        "verifier" : "AB12"
+      },
+      "error" : "auth: Start the E*TRADE sign-in first",
+      "flow" : "etradeFinish",
+      "name" : "etrade.finish.unstarted",
+      "now" : 1797195524.63587,
+      "requests" : [
+
+      ],
+      "routes" : [
+
+      ],
+      "stored" : {
+
+      }
+    },
+    {
+      "accessToken" : "dummy-access-0000",
+      "after" : {
+        "schwab" : {
+          "values" : {
+            "appKey" : "fake-app-key",
+            "appSecret" : "fake-app-secret",
+            "refreshIssued" : "1797195524",
+            "refreshToken" : "dummy-refresh-0000"
+          }
+        }
+      },
+      "args" : {
+        "appKey" : "fake-app-key",
+        "appSecret" : "fake-app-secret",
+        "pasted" : " https:\/\/127.0.0.1\/?code=C0.abc%40&session=x "
+      },
+      "flow" : "schwabFinish",
+      "name" : "schwab.finish",
+      "now" : 1797195524.63587,
+      "requests" : [
+        {
+          "body" : "code=<h:bce12680>&grant_type=authorization_code&redirect_uri=https%3A%2F%2F127.0.0.1",
+          "headers" : [
+            [
+              "Authorization",
+              "Basic <h:cb6a7d97>"
+            ],
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.schwabapi.com\/v1\/oauth\/token"
+        }
+      ],
+      "result" : "ok",
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"expires_in\": 1800, \"token_type\": \"Bearer\", \"scope\": \"api\", \"refresh_token\": \"dummy-refresh-0000\", \"access_token\": \"dummy-access-0000\", \"id_token\": \"dummy\"}\n"
+        ]
+      ],
+      "stored" : {
+
+      }
+    },
+    {
+      "accessToken" : "dummy-access-0000",
+      "after" : {
+        "schwab" : {
+          "values" : {
+            "appKey" : "k",
+            "appSecret" : "s",
+            "refreshIssued" : "1797195524",
+            "refreshToken" : "dummy-refresh-0000"
+          }
+        }
+      },
+      "args" : {
+        "appKey" : "k",
+        "appSecret" : "s",
+        "pasted" : "C0.abc%2F"
+      },
+      "flow" : "schwabFinish",
+      "name" : "schwab.finish.bare",
+      "now" : 1797195524.63587,
+      "requests" : [
+        {
+          "body" : "code=<h:b10bf46d>&grant_type=authorization_code&redirect_uri=https%3A%2F%2F127.0.0.1",
+          "headers" : [
+            [
+              "Authorization",
+              "Basic <h:f87f1562>"
+            ],
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.schwabapi.com\/v1\/oauth\/token"
+        }
+      ],
+      "result" : "ok",
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"expires_in\": 1800, \"token_type\": \"Bearer\", \"scope\": \"api\", \"refresh_token\": \"dummy-refresh-0000\", \"access_token\": \"dummy-access-0000\", \"id_token\": \"dummy\"}\n"
+        ]
+      ],
+      "stored" : {
+
+      }
+    },
+    {
+      "after" : {
+
+      },
+      "args" : {
+        "appKey" : "k",
+        "appSecret" : "s",
+        "pasted" : "has space"
+      },
+      "error" : "auth: Paste the whole address the browser ended on (https:\/\/127.0.0.1\/?code=…)",
+      "flow" : "schwabFinish",
+      "name" : "schwab.finish.space",
+      "now" : 1797195524.63587,
+      "requests" : [
+
+      ],
+      "routes" : [
+
+      ],
+      "stored" : {
+
+      }
+    },
+    {
+      "after" : {
+
+      },
+      "args" : {
+        "appKey" : "k",
+        "appSecret" : "s",
+        "pasted" : "https:\/\/127.0.0.1\/?code=X"
+      },
+      "error" : "http 400: {\"error\":\"invalid_grant\"}",
+      "flow" : "schwabFinish",
+      "name" : "schwab.finish.400",
+      "now" : 1797195524.63587,
+      "requests" : [
+        {
+          "body" : "code=<h:4b68ab38>&grant_type=authorization_code&redirect_uri=https%3A%2F%2F127.0.0.1",
+          "headers" : [
+            [
+              "Authorization",
+              "Basic <h:f87f1562>"
+            ],
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.schwabapi.com\/v1\/oauth\/token"
+        }
+      ],
+      "routes" : [
+        [
+          "\/oauth\/token",
+          400,
+          "{\"error\":\"invalid_grant\"}"
+        ]
+      ],
+      "stored" : {
+
+      }
+    },
+    {
+      "after" : {
+
+      },
+      "args" : {
+        "appKey" : "k",
+        "appSecret" : "s",
+        "pasted" : "https:\/\/127.0.0.1\/?code=X"
+      },
+      "error" : "auth: Schwab didn't accept the sign-in; codes work once, for about 30 seconds",
+      "flow" : "schwabFinish",
+      "name" : "schwab.finish.noTokens",
+      "now" : 1797195524.63587,
+      "requests" : [
+        {
+          "body" : "code=<h:4b68ab38>&grant_type=authorization_code&redirect_uri=https%3A%2F%2F127.0.0.1",
+          "headers" : [
+            [
+              "Authorization",
+              "Basic <h:f87f1562>"
+            ],
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.schwabapi.com\/v1\/oauth\/token"
+        }
+      ],
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"access_token\":\"a\"}"
+        ]
+      ],
+      "stored" : {
+
+      }
+    },
+    {
+      "accessToken" : "fake-access",
+      "after" : {
+        "tastytrade" : {
+          "values" : {
+            "clientSecret" : "fake-client-secret",
+            "refreshToken" : "fake-refresh"
+          }
+        }
+      },
+      "args" : {
+        "clientSecret" : " fake-client-secret ",
+        "refreshToken" : "fake-refresh\n"
+      },
+      "flow" : "tastyConnect",
+      "name" : "tastytrade.connect",
+      "now" : 1797195524.63587,
+      "requests" : [
+        {
+          "body" : "client_secret=<h:eb6ce01b>&grant_type=refresh_token&refresh_token=<h:2c11396d>",
+          "headers" : [
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.tastyworks.com\/oauth\/token"
+        }
+      ],
+      "result" : "ok",
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"access_token\":\"fake-access\",\"expires_in\":900}"
+        ]
+      ],
+      "stored" : {
+
+      }
+    },
+    {
+      "after" : {
+
+      },
+      "args" : {
+        "clientSecret" : "s",
+        "refreshToken" : "r"
+      },
+      "error" : "auth: the broker refused the sign-in (401)",
+      "flow" : "tastyConnect",
+      "name" : "tastytrade.connect.401",
+      "now" : 1797195524.63587,
+      "requests" : [
+        {
+          "body" : "client_secret=<h:043a7187>&grant_type=refresh_token&refresh_token=<h:454349e4>",
+          "headers" : [
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.tastyworks.com\/oauth\/token"
+        }
+      ],
+      "routes" : [
+        [
+          "\/oauth\/token",
+          401,
+          "no"
+        ]
+      ],
+      "stored" : {
+
+      }
+    },
+    {
+      "after" : {
+
+      },
+      "args" : {
+        "clientSecret" : "s",
+        "refreshToken" : "r"
+      },
+      "error" : "http 400: no",
+      "flow" : "tastyConnect",
+      "name" : "tastytrade.connect.400",
+      "now" : 1797195524.63587,
+      "requests" : [
+        {
+          "body" : "client_secret=<h:043a7187>&grant_type=refresh_token&refresh_token=<h:454349e4>",
+          "headers" : [
+            [
+              "Content-Type",
+              "application\/x-www-form-urlencoded"
+            ]
+          ],
+          "method" : "POST",
+          "url" : "https:\/\/api.tastyworks.com\/oauth\/token"
+        }
+      ],
+      "routes" : [
+        [
+          "\/oauth\/token",
+          400,
+          "no"
+        ]
+      ],
+      "stored" : {
+
+      }
+    },
+    {
+      "after" : {
+
+      },
+      "args" : {
+        "clientSecret" : " ",
+        "refreshToken" : "r"
+      },
+      "error" : "auth: Enter both values",
+      "flow" : "tastyConnect",
+      "name" : "tastytrade.connect.empty",
+      "now" : 1797195524.63587,
+      "requests" : [
+
+      ],
+      "routes" : [
+
+      ],
+      "stored" : {
+
+      }
+    },
+    {
+      "after" : {
+
+      },
+      "args" : {
+        "gateway" : "https:\/\/localhost:5000\/"
+      },
+      "flow" : "ibkrCheck",
+      "name" : "ibkr.check",
+      "now" : 1797195524.63587,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/auth\/status"
+        }
+      ],
+      "result" : "ok",
+      "routes" : [
+        [
+          "\/iserver\/auth\/status",
+          200,
+          "{\"authenticated\":true,\"connected\":true}"
+        ]
+      ],
+      "stored" : {
+
+      }
+    },
+    {
+      "after" : {
+
+      },
+      "args" : {
+        "gateway" : "https:\/\/127.0.0.1:5001"
+      },
+      "error" : "auth: sign in to the gateway at https:\/\/127.0.0.1:5001 in your browser first",
+      "flow" : "ibkrCheck",
+      "name" : "ibkr.check.out",
+      "now" : 1797195524.63587,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/127.0.0.1:5001\/v1\/api\/iserver\/auth\/status"
+        }
+      ],
+      "routes" : [
+        [
+          "\/iserver\/auth\/status",
+          200,
+          "{\"authenticated\":false}"
+        ]
+      ],
+      "stored" : {
+
+      }
+    },
+    {
+      "after" : {
+
+      },
+      "args" : {
+        "gateway" : "https:\/\/localhost:5000"
+      },
+      "error" : "other: The operation couldn’t be completed. (NSURLErrorDomain error -1003.)",
+      "flow" : "ibkrCheck",
+      "name" : "ibkr.check.down",
+      "now" : 1797195524.63587,
+      "requests" : [
+        {
+          "headers" : [
+            [
+              "Accept",
+              "application\/json"
+            ],
+            [
+              "User-Agent",
+              "Chartizer"
+            ]
+          ],
+          "method" : "GET",
+          "url" : "https:\/\/localhost:5000\/v1\/api\/iserver\/auth\/status"
+        }
+      ],
+      "routes" : [
+
+      ],
+      "stored" : {
+
+      }
+    }
+  ]
 }
