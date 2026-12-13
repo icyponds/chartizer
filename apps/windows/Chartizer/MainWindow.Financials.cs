@@ -27,7 +27,7 @@ public sealed partial class MainWindow
         JsonObject Base(string tab, double w) => new() { ["fn"] = "finView", ["symbol"] = symbol, ["demo"] = demo, ["dark"] = dark, ["tab"] = tab, ["w"] = w };
         async Task<JsonObject?> View(JsonObject o) => await Task.Run(() => JsonNode.Parse(Native.Call(o.ToJsonString())) as JsonObject);
 
-        var host = new Grid { Width = 860, Height = 640 };
+        var host = new Grid { Width = Math.Min(860, Root.ActualWidth - 120), Height = Math.Min(640, Root.ActualHeight - 200) };
         host.Children.Add(new ProgressRing { IsActive = true, Width = 40, Height = 40 });
         var dlg = new ContentDialog { Title = $"{symbol} · Financials", Content = host, CloseButtonText = "Close", XamlRoot = Root.XamlRoot };
         dlg.Resources["ContentDialogMaxWidth"] = 940.0;

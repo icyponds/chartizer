@@ -31,6 +31,7 @@ impl St {
             "fn": "optionsView", "symbol": self.symbol, "demo": self.demo, "dark": self.dark, "expiry": self.expiry,
             "strategy": self.strategy, "daysForward": self.days, "ivShift": self.iv_shift, "hover": self.hover,
             "w": self.width.max(300.0), "h": 260.0,
+            "columns": ["oi", "iv", "delta", "bid", "ask"],
         })
     }
 }
@@ -65,7 +66,7 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
         width: 440.0,
         ..Default::default()
     }));
-    let win = adw::Window::builder().default_width(1240).default_height(820).transient_for(&ui.window).build();
+    let win = adw::Window::builder().default_width(1400).default_height(820).transient_for(&ui.window).build();
     let tb = adw::ToolbarView::new();
     let header = adw::HeaderBar::new();
     let title = adw::WindowTitle::new("Options", "");
@@ -114,7 +115,7 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
     stack.add_named(&strategy_box, Some("strategy"));
     side.append(&stack);
     let side_scroll = gtk::ScrolledWindow::builder().child(&side).hscrollbar_policy(gtk::PolicyType::Never).build();
-    let paned = gtk::Paned::builder().orientation(gtk::Orientation::Horizontal).start_child(&chain).end_child(&side_scroll).resize_end_child(false).shrink_end_child(false).position(760).build();
+    let paned = gtk::Paned::builder().orientation(gtk::Orientation::Horizontal).start_child(&chain).end_child(&side_scroll).resize_end_child(false).shrink_end_child(false).position(900).build();
     tb.set_content(Some(&gtk::Spinner::builder().spinning(true).width_request(32).height_request(32).halign(gtk::Align::Center).valign(gtk::Align::Center).build()));
     win.set_content(Some(&tb));
     win.present();

@@ -29,9 +29,10 @@ public sealed partial class MainWindow
         {
             ["fn"] = "optionsView", ["symbol"] = symbol, ["demo"] = demo, ["dark"] = IsDark, ["expiry"] = expiry,
             ["strategy"] = strategy?.DeepClone(), ["daysForward"] = days, ["ivShift"] = ivShift, ["hover"] = hover, ["w"] = payW, ["h"] = 260.0,
+            ["columns"] = new JsonArray("oi", "iv", "delta", "bid", "ask"),
         };
 
-        var host = new Grid { Width = 1180, Height = 700 };
+        var host = new Grid { Width = Math.Min(1180, Root.ActualWidth - 100), Height = Math.Min(700, Root.ActualHeight - 200) };
         host.Children.Add(new ProgressRing { IsActive = true, Width = 40, Height = 40 });
         var dlg = new ContentDialog { Title = "Options", Content = host, CloseButtonText = "Close", XamlRoot = Root.XamlRoot };
         dlg.Resources["ContentDialogMaxWidth"] = 1260.0;
@@ -60,7 +61,7 @@ public sealed partial class MainWindow
         legsHead.Children.Add(clear);
         foreach (var el in new UIElement[] { legsHead, legs, payoff, daysLabel, daysSlider, ivLabel, ivSlider, stats, note }) strategyPanel.Children.Add(el);
         var emptyPanel = new TextBlock { Text = "No strategy yet. Pick one from Strategies, or click a call or put to buy it (right-click to sell).", TextWrapping = TextWrapping.Wrap, Foreground = Secondary, Margin = new Thickness(0, 24, 0, 0) };
-        var side = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, Width = 460 };
+        var side = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, Width = 420 };
 
         bool busy = false, again = false;
         async Task Refresh()

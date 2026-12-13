@@ -23,13 +23,14 @@ public sealed partial class MainWindow
             ?? (File.Exists(CurveOverlaysPath) ? File.ReadAllText(CurveOverlaysPath).Trim() : "1M");
         double? hoverX = null;
         double width = 820;
+        var dark = IsDark;
         JsonObject? Fetch() => JsonNode.Parse(Native.Call(new JsonObject
         {
             ["fn"] = "curveView", ["symbol"] = symbol, ["demo"] = demo, ["overlays"] = overlays, ["w"] = width, ["h"] = 300.0,
-            ["dark"] = IsDark, ["hover"] = hoverX,
+            ["dark"] = dark, ["hover"] = hoverX,
         }.ToJsonString())) as JsonObject;
 
-        var host = new Grid { Width = 860, Height = 640 };
+        var host = new Grid { Width = Math.Min(860, Root.ActualWidth - 120), Height = Math.Min(640, Root.ActualHeight - 200) };
         host.Children.Add(new ProgressRing { IsActive = true, Width = 40, Height = 40 });
         var dlg = new ContentDialog { Title = "Futures curve", Content = host, CloseButtonText = "Close", XamlRoot = Root.XamlRoot };
         dlg.Resources["ContentDialogMaxWidth"] = 940.0;
