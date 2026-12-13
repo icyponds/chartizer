@@ -29,3 +29,4 @@ shot search-toyota --es search toyota
 shot grid-2x2 --es grid 2x2 --es interval D
 shot grid-sheet --es popup grid
 shot layouts-menu --es popup layouts
+shot events-card --es events card

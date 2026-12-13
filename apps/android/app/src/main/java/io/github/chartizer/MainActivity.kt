@@ -273,14 +273,14 @@ fun App(model: ChartModel, extra: (String) -> String?) {
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             if (tab == 0) WatchlistScreen(model, extra("popup")) { sym -> tab = 1; scope.launch { model.load(sym, null, demo) } }
-            else ChartScreen(model, demo, extra("popup"), extra("draw_demo") != null, extra("search"))
+            else ChartScreen(model, demo, extra("popup"), extra("draw_demo") != null, extra("search"), extra("events"))
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDemo: Boolean = false, searchDemo: String? = null) {
+fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDemo: Boolean = false, searchDemo: String? = null, eventsHook: String? = null) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf(searchDemo ?: "") }
     // The first search hit, which the keyboard's search key opens (else the text as typed).
@@ -292,6 +292,18 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     var log by remember { mutableStateOf(false) }
     var pct by remember { mutableStateOf(false) }
     var compareDialog by remember { mutableStateOf(popup == "compare") }
+    var eventCard by remember { mutableStateOf<JSONObject?>(null) }
+    // Debug hooks: demo (or the events extra) generated events; events=card the latest earnings card.
+    LaunchedEffect(model.legend.isNotEmpty()) {
+        if (model.legend.isEmpty() || (!demo && eventsHook == null)) return@LaunchedEffect
+        kotlinx.coroutines.delay(500)
+        model.cmd("demoEvents")
+        model.refresh()
+        if (eventsHook == "card") {
+            val spots = model.cmd("eventSpots")?.let { org.json.JSONArray(it) } ?: return@LaunchedEffect
+            eventCard = (spots.length() - 1 downTo 0).map { spots.getJSONObject(it) }.firstOrNull { it.optString("kind") == "earnings" }
+        }
+    }
     var layoutMenu by remember { mutableStateOf(popup == "layouts") }
     var moreMenu by remember { mutableStateOf(false) }
     var gridSheet by remember { mutableStateOf(popup == "grid") }
@@ -348,6 +360,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
         CompareChips(model)
         if (compareDialog) CompareDialog(model, demo) { compareDialog = false }
+        eventCard?.let { EventCard(it) { eventCard = null } }
         Box(Modifier.fillMaxSize().padding(horizontal = 8.dp).padding(bottom = 8.dp)) {
             Surface(shape = MaterialTheme.shapes.large, tonalElevation = 1.dp, modifier = Modifier.fillMaxSize()) {
                 Canvas(
@@ -358,6 +371,9 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                                 onDoubleTap = { if (model.drawState.isNull("tool") || !model.drawState.has("tool")) model.edit { Core.lib.cz_chart_reset_view(it) } },
                                 onTap = { p ->
                                     val (_, lx, ly) = model.cellAt(p.x / density, p.y / density)
+                                    if (!model.drawState.has("tool") || model.drawState.isNull("tool")) {
+                                        model.eventAt(lx, ly)?.let { eventCard = it; return@detectTapGestures }
+                                    }
                                     val r = model.cmd("tap", "x" to lx, "y" to ly, "touch" to true)?.let { JSONObject(it) }
                                     if (r?.optBoolean("consumed") != true) model.edit { Core.lib.cz_chart_hover(it, -1.0, -1.0) }
                                     model.afterSettingsChange()
