@@ -80,7 +80,7 @@ class ChartModel(dark: Boolean, private val filesDir: File) {
         val all = JSONObject(watchlistJson).getJSONArray("watchlists")
         val out = org.json.JSONArray()
         val seen = HashSet<String>()
-        for (i in 0 until all.length()) all.getJSONObject(i).getJSONArray("symbols").let { a -> for (j in 0 until a.length()) if (seen.add(a.getString(j))) out.put(a.getString(j)) } }
+        for (i in 0 until all.length()) all.getJSONObject(i).getJSONArray("symbols").let { a -> for (j in 0 until a.length()) if (seen.add(a.getString(j))) out.put(a.getString(j)) }
         return out.toString()
     }
     private val watchlistFile = File(filesDir, "watchlists.json")

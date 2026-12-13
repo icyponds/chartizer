@@ -19,7 +19,7 @@ fn watchlist_symbols(state: &Shared) -> Vec<String> {
 fn row(state: &Shared, ui: &Rc<Ui>, h: &SearchHit, pop: &gtk::Popover, entry: &gtk::SearchEntry) -> gtk::ListBoxRow {
     let display = chartizer_core::symbols::display(&h.symbol);
     let sym = gtk::Label::builder().label(&display).xalign(0.0).css_classes(["heading"]).width_chars(10).build();
-    let name = gtk::Label::builder().label(&h.name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(34).build();
+    let name = gtk::Label::builder().label(&h.name).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(26).max_width_chars(34).build();
     let exch = gtk::Label::builder()
         .label(if h.kind.is_empty() { h.exchange.clone() } else { format!("{} · {}", h.exchange, h.kind) })
         .css_classes(["dim-label", "caption"])
@@ -31,7 +31,7 @@ fn row(state: &Shared, ui: &Rc<Ui>, h: &SearchHit, pop: &gtk::Popover, entry: &g
         .sensitive(!in_list)
         .css_classes(["flat", "circular"])
         .build();
-    let cmp = gtk::Button::builder().icon_name("view-dual-symbolic").tooltip_text("Compare with the chart").css_classes(["flat", "circular"]).build();
+    let cmp = gtk::Button::builder().label("vs").tooltip_text("Compare with the chart").css_classes(["flat"]).build();
     {
         let (state, ui, s, pop) = (state.clone(), ui.clone(), h.symbol.clone(), pop.clone());
         add.connect_clicked(move |b| {
@@ -63,7 +63,7 @@ fn row(state: &Shared, ui: &Rc<Ui>, h: &SearchHit, pop: &gtk::Popover, entry: &g
 /// Wires the header's search field: results as you type, Enter or a click opens the chart.
 pub fn install(state: &Shared, ui: &Rc<Ui>, entry: &gtk::SearchEntry) {
     let results = gtk::ListBox::builder().css_classes(["boxed-list"]).selection_mode(gtk::SelectionMode::Browse).build();
-    let scroll = gtk::ScrolledWindow::builder().child(&results).min_content_width(560).max_content_height(460).propagate_natural_height(true).hscrollbar_policy(gtk::PolicyType::Never).build();
+    let scroll = gtk::ScrolledWindow::builder().child(&results).min_content_width(560).max_content_height(460).propagate_natural_height(true).propagate_natural_width(true).hscrollbar_policy(gtk::PolicyType::Never).build();
     let status = gtk::Label::builder().css_classes(["dim-label", "caption"]).xalign(0.0).margin_start(4).build();
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(6).margin_bottom(6).margin_start(6).margin_end(6).build();
     body.append(&scroll);
@@ -94,7 +94,9 @@ pub fn install(state: &Shared, ui: &Rc<Ui>, entry: &gtk::SearchEntry) {
                 (false, true) => "Enter opens the selected one · ↑↓ to move",
             });
             *hits.borrow_mut() = list;
-            if !pop.is_visible() {
+            if pop.is_visible() {
+                pop.present(); // re-size to the new rows
+            } else {
                 pop.popup();
             }
             if crate::env("CHARTIZER_SEARCH").is_some() {
