@@ -331,8 +331,8 @@ pub fn demo(now: f64) -> Financials {
             p.eps_gaap = Some(sum(&|p| p.eps_gaap));
             p.revenue = Some(sum(&|p| p.revenue));
         }
-        p.eps_est = Some(Estimate::avg(sum(&|p| p.eps_est.as_ref().and_then(|e| e.avg)) * if p.is_estimate { 1.3 } else { 1.0 }));
-        p.rev_est = Some(Estimate::avg(sum(&|p| p.rev_est.as_ref().and_then(|e| e.avg))));
+        p.eps_est = Some(Estimate::avg(sum(&|p| p.eps_est.as_ref().and_then(|e| e.avg)) * 4.0 / qs.len().max(1) as f64));
+        p.rev_est = Some(Estimate::avg(sum(&|p| p.rev_est.as_ref().and_then(|e| e.avg)) * 4.0 / qs.len().max(1) as f64));
         f.annual.push(p);
     }
     f
