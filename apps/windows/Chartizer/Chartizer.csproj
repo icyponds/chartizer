@@ -23,8 +23,8 @@
   </ItemGroup>
   <ItemGroup>
     <!-- The Rust core (core/chartizer-ffi), built by CI or scripts/build-windows.ps1 before this project. -->
-    <None Include="..\..\..\core\target\release\chartizer.dll" Condition="Exists('..\..\..\core\target\release\chartizer.dll')">
-      <Link>chartizer.dll</Link>
+    <None Include="..\..\..\core\target\release\chartizer_ffi.dll" Condition="Exists('..\..\..\core\target\release\chartizer_ffi.dll')">
+      <Link>chartizer_ffi.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>

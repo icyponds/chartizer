@@ -9,12 +9,6 @@ public partial class App : Application
     public App()
     {
         // Crashes go next to the screenshot (debug hook) or into %TEMP%, so a CI run or a user can report them.
-        static void Report(object? e)
-        {
-            var shot = Environment.GetEnvironmentVariable("CHARTIZER_SCREENSHOT");
-            var path = shot is { Length: > 0 } ? shot + ".crash.txt" : Path.Combine(Path.GetTempPath(), "chartizer-crash.txt");
-            try { File.WriteAllText(path, e?.ToString() ?? "unknown error"); } catch { }
-        }
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Report(e.ExceptionObject);
         UnhandledException += (_, e) => Report(e.Exception);
         InitializeComponent();
@@ -22,9 +16,24 @@ public partial class App : Application
             RequestedTheme = ApplicationTheme.Dark;
     }
 
+    internal static void Report(object? e)
+    {
+        var shot = Environment.GetEnvironmentVariable("CHARTIZER_SCREENSHOT");
+        var path = shot is { Length: > 0 } ? shot + ".crash.txt" : Path.Combine(Path.GetTempPath(), "chartizer-crash.txt");
+        try { File.WriteAllText(path, e?.ToString() ?? "unknown error"); } catch { }
+    }
+
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        window = new MainWindow();
-        window.Activate();
+        try
+        {
+            window = new MainWindow();
+            window.Activate();
+        }
+        catch (Exception e)
+        {
+            Report(e);
+            throw;
+        }
     }
 }

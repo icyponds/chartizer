@@ -34,7 +34,7 @@ interface CoreLib : Library {
 object Core {
     val lib: CoreLib by lazy {
         System.setProperty("jna.encoding", "UTF-8")
-        Jna.load("chartizer", CoreLib::class.java)
+        Jna.load("chartizer_ffi", CoreLib::class.java)
     }
 
     fun take(p: Pointer?): String? {

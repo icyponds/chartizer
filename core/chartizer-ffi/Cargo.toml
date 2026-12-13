@@ -6,7 +6,7 @@ license.workspace = true
 description = "C ABI over the Chartizer core and data feeds, for the Windows (C#) and Android (Kotlin) shells."
 
 [lib]
-name = "chartizer"
+name = "chartizer_ffi"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]

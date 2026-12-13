@@ -5,7 +5,7 @@ namespace Chartizer;
 /// <summary>The Rust core (core/chartizer-ffi). Strings returned are UTF-8 and freed with cz_free.</summary>
 internal static partial class Native
 {
-    private const string Lib = "chartizer";
+    private const string Lib = "chartizer_ffi";
 
     [LibraryImport(Lib)] private static partial void cz_free(IntPtr p);
     [LibraryImport(Lib)] internal static partial IntPtr cz_chart_new([MarshalAs(UnmanagedType.U1)] bool dark);
