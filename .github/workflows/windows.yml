@@ -55,7 +55,13 @@ jobs:
         with:
           name: windows-screenshots
           path: apps/windows/Chartizer/shots/
+      - name: Zip
+        shell: pwsh
+        working-directory: apps/windows/Chartizer
+        run: |
+          $exe = Get-ChildItem -Recurse -Filter Chartizer.exe bin | Select-Object -First 1
+          Compress-Archive -Path "$($exe.Directory.FullName)\*" -DestinationPath Chartizer-windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: chartizer-windows-x64
-          path: apps/windows/Chartizer/bin/x64/Release/
+          name: chartizer-windows-x64-zip
+          path: apps/windows/Chartizer/Chartizer-windows-x64.zip

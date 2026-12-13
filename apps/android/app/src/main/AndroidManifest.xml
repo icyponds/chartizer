@@ -3,6 +3,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="Chartizer"
+        android:icon="@mipmap/ic_launcher"
         android:theme="@style/Theme.Chartizer"
         android:supportsRtl="true">
         <activity

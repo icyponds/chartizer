@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Chartizer
+Comment=Charts, watchlists and indicators
+Exec=chartizer
+Icon=io.github.chartizer.Chartizer
+Categories=Office;Finance;
+Terminal=false
+StartupWMClass=io.github.chartizer.Chartizer

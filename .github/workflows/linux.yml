@@ -42,7 +42,28 @@ jobs:
         with:
           name: linux-screenshots
           path: apps/linux/shots/
+      - name: AppImage
+        working-directory: apps/linux
+        run: |
+          sudo apt-get install -y --no-install-recommends libfuse2 patchelf
+          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          wget -q https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh
+          chmod +x linuxdeploy-x86_64.AppImage linuxdeploy-plugin-gtk.sh
+          mkdir -p icons && cp ../shared/icon-256.png icons/io.github.chartizer.Chartizer.png
+          DEPLOY_GTK_VERSION=4 OUTPUT=Chartizer-x86_64.AppImage ./linuxdeploy-x86_64.AppImage --appdir AppDir \
+            -e target/release/chartizer -d data/io.github.chartizer.Chartizer.desktop -i icons/io.github.chartizer.Chartizer.png \
+            --plugin gtk --output appimage
+          ls -la *.AppImage
+      - name: Tarball
+        working-directory: apps/linux
+        run: |
+          mkdir -p pkg/chartizer && cp target/release/chartizer data/io.github.chartizer.Chartizer.desktop ../shared/icon-256.png pkg/chartizer/
+          tar -C pkg -czf chartizer-linux-x86_64.tar.gz chartizer
       - uses: actions/upload-artifact@v4
         with:
-          name: chartizer-linux-x86_64
-          path: apps/linux/target/release/chartizer
+          name: chartizer-linux-x86_64-appimage
+          path: apps/linux/Chartizer-x86_64.AppImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chartizer-linux-x86_64-tarball
+          path: apps/linux/chartizer-linux-x86_64.tar.gz

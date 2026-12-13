@@ -56,6 +56,7 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1440, 900));
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "chartizer.ico"));
 
         chart = Native.cz_chart_new(IsDark ? 1 : 0);
         Root.ActualThemeChanged += (_, _) => { Native.cz_chart_set_dark(chart, IsDark ? 1 : 0); Canvas.Invalidate(); FillQuotes(null); };
