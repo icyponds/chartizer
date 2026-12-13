@@ -406,7 +406,14 @@ impl Parser<'_> {
                 let underflow = n.as_f64() == Some(0.0) && mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b));
                 if self.strict && underflow {
                     None
+                } else if !self.strict && foundation_decimal(tok, &n) {
+                    // JSONSerialization keeps these as NSDecimalNumber; Swift reads its `doubleValue`.
+                    decimal_double(tok).and_then(serde_json::Number::from_f64).map(Value::Number)
                 } else if n.as_f64().is_some_and(f64::is_finite) {
+                    // serde_json's own float reading can be a bit off; Rust's (correctly rounded, as strtod) is used.
+                    if tok.contains(['.', 'e', 'E']) {
+                        return tok.parse::<f64>().ok().filter(|x| x.is_finite()).and_then(serde_json::Number::from_f64).map(Value::Number);
+                    }
                     Some(Value::Number(n))
                 } else {
                     None
@@ -415,6 +422,67 @@ impl Parser<'_> {
             _ => None,
         }
     }
+}
+
+/// Whether `JSONSerialization` (Darwin) reads a number as an NSDecimalNumber rather than a double or an integer: an
+/// integer outside Int64 / UInt64, or a number with more than 17 significant digits written (leading zeros of the
+/// integer part not counted).
+fn foundation_decimal(tok: &str, n: &serde_json::Number) -> bool {
+    let mantissa = tok.split(['e', 'E']).next().unwrap_or("");
+    if !tok.contains(['.', 'e', 'E']) {
+        return !(n.is_i64() || n.is_u64());
+    }
+    let digits = mantissa.trim_start_matches('-');
+    let (int, frac) = digits.split_once('.').unwrap_or((digits, ""));
+    int.trim_start_matches('0').len() + frac.len() > 17
+}
+
+/// NSDecimalNumber's `doubleValue` for the decimal text: the mantissa (trailing zeros moved into the exponent) summed
+/// in 16-bit words from the top, then divided or multiplied by 10 once per power. None where NSDecimal can't hold it
+/// (exponent outside -128...127: JSONSerialization then fails).
+fn decimal_double(tok: &str) -> Option<f64> {
+    let (neg, rest) = match tok.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, tok),
+    };
+    let (mant, exp) = match rest.find(['e', 'E']) {
+        Some(i) => (&rest[..i], rest[i + 1..].parse::<i64>().ok()?),
+        None => (rest, 0),
+    };
+    let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
+    let mut digits: Vec<u8> = int.bytes().chain(frac.bytes()).map(|b| b - b'0').collect();
+    let mut e = exp - frac.len() as i64;
+    while digits.len() > 1 && digits[0] == 0 {
+        digits.remove(0);
+    }
+    while digits.len() > 1 && *digits.last().unwrap() == 0 {
+        digits.pop();
+        e += 1;
+    }
+    if digits == [0] {
+        return Some(0.0);
+    }
+    // NSDecimal keeps 38 digits.
+    while digits.len() > 38 {
+        digits.pop();
+        e += 1;
+    }
+    if !(-128..=127).contains(&e) {
+        return None;
+    }
+    let m: u128 = digits.iter().fold(0u128, |a, &d| a * 10 + d as u128);
+    let mut x = 0.0f64;
+    for k in (0..8).rev() {
+        x = x * 65536.0 + ((m >> (16 * k)) & 0xffff) as f64;
+    }
+    for _ in 0..e.unsigned_abs() {
+        if e < 0 {
+            x /= 10.0;
+        } else {
+            x *= 10.0;
+        }
+    }
+    Some(if neg { -x } else { x })
 }
 
 #[cfg(test)]
@@ -443,6 +511,25 @@ mod tests {
             assert_eq!(encoder_number(v).unwrap(), e, "{v}");
             assert_eq!(serialization_number(v).unwrap(), s, "{v}");
         }
+    }
+
+    #[test]
+    fn long_numbers_read_as_nsdecimalnumber() {
+        // Read by JSONSerialization on macOS 27, then `doubleValue`.
+        for (t, bits) in [
+            ("0.123456789012345678", 0x3fbf9add3746f65d_u64),
+            ("0.12345678901234567", 0x3fbf9add3746f65e),
+            ("-0.084599432123456791", 0xbfb5a84ef23afcb7),
+            ("0.000000000000000012", 0x3c6bab8cbabb6583),
+            ("1.23456789012345678e5", 0x40fe240c9fcb68ca),
+            ("99999999999999999999", 0x4415af1d78b58c40),
+            ("-9223372036854775809", 0xc3e0000000000000),
+            ("9223372036854775808", 0x43e0000000000000),
+        ] {
+            let v = parse_serialization(&format!("[{t}]")).unwrap();
+            assert_eq!(v[0].as_f64().unwrap().to_bits(), bits, "{t}");
+        }
+        assert!(parse_serialization("[1.123456789012345678e300]").is_none());
     }
 
     #[test]

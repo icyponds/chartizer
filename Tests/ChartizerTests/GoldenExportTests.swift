@@ -574,8 +574,12 @@ final class GoldenExportTests: XCTestCase {
         }
         var f = Financials()
         let ends = ["2025-03-29", "2025-06-28", "2025-09-27", "2025-12-27", "2026-03-28", "2026-06-27"]
+        let ymd = DateFormatter()
+        ymd.dateFormat = "yyyy-MM-dd"
+        ymd.locale = Locale(identifier: "en_US_POSIX")
+        ymd.timeZone = TimeZone(identifier: "UTC")
         for (i, e) in ends.enumerated() {
-            let end = FinancialsProvider.ymd.date(from: e)!
+            let end = ymd.date(from: e)!
             f.quarterly.append(FinPeriod(key: FinancialsProvider.key(end), end: end, isEstimate: i >= 3))
         }
         let probes = (0..<160).map { t0 + 86_400 * 800 + Double($0) * 86_400 * 3 }

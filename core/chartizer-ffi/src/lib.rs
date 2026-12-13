@@ -22,6 +22,7 @@ mod swift_files;
 mod swift_prefs;
 mod swift_pure;
 mod swift_search;
+mod swift_fin;
 mod sync_call;
 
 fn s(p: *const c_char) -> String {

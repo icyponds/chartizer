@@ -198,7 +198,19 @@ hash order, a different order each launch. The other platforms now write the Mac
   (RustCoreSearchTests, fixtures/rust-core/testSearch.json: ~22,000 inputs, malformed answers included). Found on the
   way: the futures-name month cut (`,Feb-2027`) ran on bridged NSStrings, where ICU's `$` also matches before one final
   line terminator, while the typed query's `CL1!` test ran on a Swift String, where it doesn't; the core does both.
-- [ ] Financials (fin_view, parsing, SEC facts, quarters), options chain / builder (options_view, presets, option_chain), futures curve (curve_view, CurveSpec), event markers, net volume
+- [x] Financials data (financials.rs, core/chartizer-ffi/src/swift_fin.rs): Yahoo's timeseries and quoteSummary
+  answers, Nasdaq's forecasts and SEC company facts are read and merged by the core (parse, merge, release revenue,
+  forecasts, assemble); Swift keeps the fetches (crumb session, SEC disk cache) and the typed model, built from the
+  core's answer (`RustFinancials`). Checked against the recorded Swift answers (RustCoreFinancialsTests,
+  fixtures/rust-core/testFinancials.json: 260 generated cases of all four sources, broken ones included). Found on the
+  way: Darwin's `JSONSerialization` reads a number with more than 17 significant digits (or an integer outside
+  Int64 / UInt64) as an NSDecimalNumber, whose `doubleValue` can be a few bits off the nearest double; and serde_json's
+  own float reading isn't always the nearest double. `swift_json::parse_serialization` now does both as Foundation
+  does. Also Swift's lenient `DateFormatter` ("2024-1-5", " 2024-01-05", "2024/01/05", "December 2025") and
+  `Double(String)` (hexadecimal) are followed.
+- [ ] FinancialsView logic (dividendGroups / asPaid / specials, AxisScale, fan points, surprise, sourceNote),
+  `quarter(reportedOn:)` / `upcomingQuarter` (with the event markers: they run per drawn marker)
+- [ ] Options chain / builder (options_view, presets, option_chain), futures curve (curve_view, CurveSpec), event markers, net volume
 
 ### 5. Feeds onto chartizer-data
 - [ ] Port what's missing first: FRED, CNBC and DVOL fetches, crypto market cap (CMC / Gecko), WTIRoll, Hyperliquid (markets, bars, contexts, perp stats), IndexCFD choice / freshness, FeedDelay, DataValidation

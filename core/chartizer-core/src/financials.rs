@@ -182,10 +182,20 @@ fn ymd(t: f64) -> (i32, u32) {
     (d.year(), d.month())
 }
 
-/// "yyyy-MM-dd" (UTC) to unix seconds.
+/// "yyyy-MM-dd" (UTC) to unix seconds, as the Swift app's `DateFormatter` read it: surrounding spaces, one-digit
+/// months and days, extra leading zeros and "/" separators are fine; a day the month doesn't have is not. (Years
+/// before the Gregorian calendar, which that formatter counts in the Julian one, never come from these services.)
 pub fn parse_ymd(s: &str) -> Option<f64> {
-    let d = NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()?;
-    Some(d.and_hms_opt(0, 0, 0)?.and_utc().timestamp() as f64)
+    let t = s.trim_matches(|c: char| c == ' ' || c == '\t' || c == '\n' || c == '\r');
+    let mut parts = t.split(['-', '/']);
+    let (y, m, d) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() || [y, m, d].iter().any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit())) {
+        return None;
+    }
+    let num = |p: &str| p.trim_start_matches('0').parse::<u32>().ok().or((p.bytes().all(|b| b == b'0')).then_some(0));
+    let (y, m, d) = (num(y)?, num(m)?, num(d)?);
+    let date = NaiveDate::from_ymd_opt(i32::try_from(y).ok()?, m, d)?;
+    Some(date.and_hms_opt(0, 0, 0)?.and_utc().timestamp() as f64)
 }
 
 /// The period key "yyyy-MM". Fiscal periods end on slightly different days (e.g. Sep 28 vs Sep 30); key by the
@@ -211,12 +221,72 @@ pub fn fiscal_year_label(end: f64) -> String {
 
 // MARK: JSON helpers
 
-/// A number, or a numeric string.
+/// A number, or a numeric string (read as Swift's `Double(String)`: hexadecimal "0x1p3" too).
 pub fn num(v: &Value) -> Option<f64> {
     match v {
         Value::Number(n) => n.as_f64(),
-        Value::String(s) => s.parse().ok(),
+        Value::String(s) => s.parse().ok().or_else(|| hex_float(s)),
         Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+        _ => None,
+    }
+}
+
+/// "0x1.8p1", "-0x10": a C hexadecimal float (lowercase "0x", as Swift's `Double(String)` takes it).
+fn hex_float(s: &str) -> Option<f64> {
+    let (neg, rest) = match s.as_bytes().first()? {
+        b'-' => (true, &s[1..]),
+        b'+' => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let body = rest.strip_prefix("0x")?;
+    let (mant, exp) = match body.find(['p', 'P']) {
+        Some(i) => (&body[..i], Some(&body[i + 1..])),
+        None => (body, None),
+    };
+    let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
+    if int.is_empty() && frac.is_empty() {
+        return None;
+    }
+    let mut v = 0.0f64;
+    for c in int.chars() {
+        v = v * 16.0 + c.to_digit(16)? as f64;
+    }
+    let mut scale = 1.0 / 16.0;
+    for c in frac.chars() {
+        v += c.to_digit(16)? as f64 * scale;
+        scale /= 16.0;
+    }
+    let e: i32 = match exp {
+        Some(e) => {
+            let digits = e.strip_prefix(['+', '-']).unwrap_or(e);
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            e.parse().unwrap_or(if e.starts_with('-') { -10_000 } else { 10_000 })
+        }
+        None => 0,
+    };
+    let v = v * 2f64.powi(e);
+    Some(if neg { -v } else { v })
+}
+
+/// An array whose elements are all objects (Swift's `as? [[String: Any]]`, which gives nothing when one isn't).
+fn objects(v: &Value) -> &[Value] {
+    match v.as_array() {
+        Some(a) if a.iter().all(Value::is_object) => a,
+        _ => &[],
+    }
+}
+
+/// Swift's `as? Bool` on what `JSONSerialization` read: true, false, or a number that is exactly 1 or 0.
+fn bool_like(v: &Value) -> Option<bool> {
+    match v {
+        Value::Bool(b) => Some(*b),
+        Value::Number(n) => match n.as_f64() {
+            Some(1.0) => Some(true),
+            Some(0.0) => Some(false),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -256,7 +326,7 @@ pub fn parse_summary(r: &Value) -> Financials {
     if ce.is_object() {
         if let Some(t) = array(&ce["earningsDate"]).first().and_then(|e| num(&e["raw"])) {
             f.next_earnings = Some(t);
-            f.next_earnings_is_estimate = ce["isEarningsDateEstimate"].as_bool().unwrap_or(false);
+            f.next_earnings_is_estimate = bool_like(&ce["isEarningsDateEstimate"]).unwrap_or(false);
         }
     }
     f.ex_dividend_date = raw(cal, "exDividendDate");
@@ -266,7 +336,7 @@ pub fn parse_summary(r: &Value) -> Financials {
     f.payout_ratio = raw(sd, "payoutRatio");
 
     // Last 4 quarters: adjusted EPS actual vs. consensus.
-    for h in array(&r["earningsHistory"]["history"]).iter().filter(|h| h.is_object()) {
+    for h in objects(&r["earningsHistory"]["history"]) {
         let Some(t) = raw(h, "quarter") else { continue };
         let mut p = FinPeriod::new(t);
         p.eps_actual = raw(h, "epsActual");
@@ -275,14 +345,14 @@ pub fn parse_summary(r: &Value) -> Financials {
     }
 
     // Revenue in the latest earnings releases (last 4 quarters, oldest first).
-    f.release_revenue = array(&r["earnings"]["financialsChart"]["quarterly"]).iter().filter_map(|q| raw(q, "revenue")).collect();
+    f.release_revenue = objects(&r["earnings"]["financialsChart"]["quarterly"]).iter().filter_map(|q| raw(q, "revenue")).collect();
 
     // Forward estimates: this/next quarter (0q, +1q) and this/next fiscal year (0y, +1y).
     let est = |d: &Value| {
         let e = Estimate { avg: raw(d, "avg"), high: raw(d, "high"), low: raw(d, "low"), count: raw(d, "numberOfAnalysts").map(|c| c as i64) };
         e.avg.is_some().then_some(e)
     };
-    for t in array(&r["earningsTrend"]["trend"]).iter().filter(|t| t.is_object()) {
+    for t in objects(&r["earningsTrend"]["trend"]) {
         let (Some(period), Some(end)) = (t["period"].as_str(), t["endDate"].as_str().and_then(parse_ymd)) else { continue };
         let mut p = FinPeriod::estimate(end);
         p.eps_est = est(&t["earningsEstimate"]);
@@ -304,8 +374,10 @@ pub const TIMESERIES_TYPES: [&str; 4] = ["quarterlyDilutedEPS", "quarterlyTotalR
 /// A fundamentals-timeseries response to series by type: (asOfDate, reportedValue.raw), in the order given.
 pub fn parse_timeseries(o: &Value) -> Series {
     let mut out = Series::new();
-    for r in array(&o["timeseries"]["result"]) {
-        let Some(ty) = r["meta"]["type"][0].as_str() else { continue };
+    for r in objects(&o["timeseries"]["result"]) {
+        // Swift's `as? [String]`: every type a string.
+        let types = r["meta"]["type"].as_array().filter(|a| a.iter().all(Value::is_string));
+        let Some(ty) = types.and_then(|a| a.first()).and_then(Value::as_str) else { continue };
         let Some(rows) = r[ty].as_array() else { continue };
         let pts = rows
             .iter()
@@ -339,7 +411,7 @@ pub fn parse_nasdaq(o: &Value) -> Vec<Forecast> {
     }
     let mut out = vec![];
     for (k, annual) in [("quarterlyForecast", false), ("yearlyForecast", true)] {
-        for row in array(&data[k]["rows"]) {
+        for row in objects(&data[k]["rows"]) {
             let (Some(label), Some(avg)) = (row["fiscalEnd"].as_str(), num(&row["consensusEPSForecast"])) else { continue };
             let Some(end) = month_end(label) else { continue };
             let est = Estimate { avg: Some(avg), high: num(&row["highEPSForecast"]), low: num(&row["lowEPSForecast"]), count: num(&row["noOfEstimates"]).map(|c| c as i64) };
@@ -349,10 +421,17 @@ pub fn parse_nasdaq(o: &Value) -> Vec<Forecast> {
     out
 }
 
-/// "Dec 2025" → 2025-12-31 00:00 UTC.
+/// "Dec 2025" → 2025-12-31 00:00 UTC. Read as the Swift app's "MMM yyyy" `DateFormatter` did: any case, full month
+/// names too, spaces around and between ("Sept" and "Dec2025" are not read).
 fn month_end(label: &str) -> Option<f64> {
-    let s = format!("1 {}", label.trim());
-    let start = NaiveDate::parse_from_str(&s, "%d %b %Y").or_else(|_| NaiveDate::parse_from_str(&s, "%d %B %Y")).ok()?;
+    const NAMES: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+    let mut words = label.split_whitespace();
+    let (m, y) = (words.next()?.to_lowercase(), words.next()?);
+    if words.next().is_some() || !y.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let month = NAMES.iter().position(|n| *n == m || n[..3] == m)? as u32 + 1;
+    let start = NaiveDate::from_ymd_opt(y.trim_start_matches('0').parse().ok()?, month, 1)?;
     let next = if start.month() == 12 { NaiveDate::from_ymd_opt(start.year() + 1, 1, 1)? } else { NaiveDate::from_ymd_opt(start.year(), start.month() + 1, 1)? };
     let end = next.pred_opt()?;
     Some(end.and_hms_opt(0, 0, 0)?.and_utc().timestamp() as f64)
@@ -407,7 +486,7 @@ pub fn parse_sec_facts(o: &Value, now: f64) -> Series {
 fn sec_rows(facts: &Value, tags: &[&str], unit: &str) -> Vec<Row> {
     let mut by_period: BTreeMap<(i64, i64), Row> = BTreeMap::new();
     for tag in tags {
-        let Some(list) = facts[*tag]["units"][unit].as_array() else { continue };
+        let Some(list) = facts[*tag]["units"][unit].as_array().filter(|a| a.iter().all(Value::is_object)) else { continue };
         let mut mine: BTreeMap<(i64, i64), Row> = BTreeMap::new();
         for r in list {
             let Some(form) = r["form"].as_str() else { continue };

@@ -114,271 +114,78 @@ actor FinancialsProvider {
         async let summary = quoteSummary(sym)
         async let filings = SECFacts.shared.series(raw)
         async let forecasts = nasdaqForecasts(sym)
-        var ts = (try? await series) ?? [:]
-        var f = (try? await summary) ?? Financials()
-        // SEC filings: up to ~10 years of quarterly/annual revenue, GAAP EPS and income lines. They replace Yahoo's
-        // timeseries, which is often empty or only covers the last 4–5 quarters.
-        let sec = await filings
-        for (k, v) in sec where !v.isEmpty { ts[k] = v }
-        f.fromSEC = !sec.isEmpty
-        f.statements = ts.mapValues { $0.map { FinPoint(date: $0.0, value: $0.1) } }
-        if ts.isEmpty && f.marketCap == nil { throw DataError.badResponse("No financial data for \(SymbolMap.display(raw))") }
-        merge(&f, ts)
-        fillFromReleases(&f)
-        addForecasts(&f, await forecasts)
+        let (ts, sm, sec, fc) = (await series, await summary, await filings, await forecasts)
+        guard let f = Self.assemble(timeseries: ts, summary: sm, sec: sec, nasdaq: fc) else {
+            throw DataError.badResponse("No financial data for \(SymbolMap.display(raw))")
+        }
         cache[sym] = (Date(), f)
         return f
     }
 
+    /// The financials from what was fetched (each nil when its fetch failed): Yahoo's timeseries and quoteSummary
+    /// answers, the SEC series (`SECFacts.parse`) and Nasdaq's forecasts. Nil when there is nothing at all.
+    static func assemble(timeseries: Data?, summary: Data?, sec: [String: [(Date, Double)]], nasdaq: Data?) -> Financials? {
+        var a: [String: Any] = ["sec": RustFinancials.encode(sec)]
+        if let timeseries { a["timeseries"] = timeseries.base64EncodedString() }
+        if let summary { a["summary"] = summary.base64EncodedString() }
+        if let nasdaq { a["nasdaq"] = nasdaq.base64EncodedString() }
+        guard let reply = RustCore.call("finAssemble", a) else { return nil }
+        return (reply["r"] as? [String: Any]).map(RustFinancials.financials)
+    }
+
+    private func data(_ url: URL) async throws -> Data {
+        let (d, code) = try await get(url)
+        guard code == 200 else { throw DataError.badResponse("HTTP \(code) from \(url.host ?? "Yahoo")") }
+        return d
+    }
+
     // MARK: timeseries
 
-    private typealias Series = [String: [(Date, Double)]]
+    typealias Series = [String: [(Date, Double)]]
 
-    private func timeseries(_ sym: String) async throws -> Series {
+    private func timeseries(_ sym: String) async -> Data? {
         let types = ["quarterlyDilutedEPS", "quarterlyTotalRevenue", "annualDilutedEPS", "annualTotalRevenue"]
         var c = URLComponents(string: "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/\(sym)")!
         c.queryItems = [.init(name: "symbol", value: sym), .init(name: "type", value: types.joined(separator: ",")),
                         .init(name: "period1", value: "493590046"),
                         .init(name: "period2", value: String(Int(Date().timeIntervalSince1970)))]
-        let o = try await json(c.url!)
-        let results = ((o["timeseries"] as? [String: Any])?["result"] as? [[String: Any]]) ?? []
-        var out: Series = [:]
-        for r in results {
-            guard let type = ((r["meta"] as? [String: Any])?["type"] as? [String])?.first,
-                  let rows = r[type] as? [Any] else { continue }
-            out[type] = rows.compactMap { row in
-                guard let row = row as? [String: Any], let d = row["asOfDate"] as? String, let date = Self.ymd.date(from: d),
-                      let v = num((row["reportedValue"] as? [String: Any])?["raw"]) else { return nil }
-                return (date, v)
-            }
-        }
-        return out
+        return try? await data(c.url!)
     }
 
     // MARK: quoteSummary
 
-    private func quoteSummary(_ sym: String) async throws -> Financials {
-        var lastError: Error?
+    private func quoteSummary(_ sym: String) async -> Data? {
         for attempt in 0..<2 {
             do {
                 let crumb = try await getCrumb(force: attempt > 0)
                 var c = URLComponents(string: "https://query2.finance.yahoo.com/v10/finance/quoteSummary/\(sym)")!
                 c.queryItems = [.init(name: "modules", value: "price,summaryDetail,defaultKeyStatistics,earningsTrend,earningsHistory,calendarEvents,earnings"),
                                 .init(name: "crumb", value: crumb)]
-                let o = try await json(c.url!)
-                guard let r = ((o["quoteSummary"] as? [String: Any])?["result"] as? [[String: Any]])?.first else {
-                    throw DataError.badResponse("No summary for \(sym)")
-                }
-                return parseSummary(r)
-            } catch { lastError = error }
+                let d = try await data(c.url!)
+                if Self.hasSummary(d) { return d }
+            } catch {}
         }
-        throw lastError ?? DataError.badResponse("Yahoo summary failed")
+        return nil
     }
 
-    /// Yahoo wraps numbers as {"raw": 1.23, "fmt": "1.23"}; accept either that or a bare number.
-    private func raw(_ d: Any?, _ key: String) -> Double? {
-        guard let v = (d as? [String: Any])?[key] else { return nil }
-        if let wrapped = v as? [String: Any] { return num(wrapped["raw"]) }
-        return num(v)
-    }
-
-    private func parseSummary(_ r: [String: Any]) -> Financials {
-        var f = Financials()
-        let price = r["price"] as? [String: Any]
-        let sd = r["summaryDetail"]
-        let ks = r["defaultKeyStatistics"]
-        f.name = price?["longName"] as? String ?? price?["shortName"] as? String
-        f.currency = price?["financialCurrency"] as? String ?? price?["currency"] as? String
-        f.marketCap = raw(price, "marketCap") ?? raw(sd, "marketCap")
-        f.trailingPE = raw(sd, "trailingPE")
-        f.forwardPE = raw(sd, "forwardPE") ?? raw(ks, "forwardPE")
-        f.trailingEPS = raw(ks, "trailingEps")
-        f.forwardEPS = raw(ks, "forwardEps")
-        if let ce = (r["calendarEvents"] as? [String: Any])?["earnings"] as? [String: Any],
-           let first = (ce["earningsDate"] as? [Any])?.first, let t = num((first as? [String: Any])?["raw"]) {
-            f.nextEarnings = Date(timeIntervalSince1970: t)
-            f.nextEarningsIsEstimate = (ce["isEarningsDateEstimate"] as? Bool) ?? false
-        }
-        let cal = r["calendarEvents"]
-        f.exDividendDate = raw(cal, "exDividendDate").map { Date(timeIntervalSince1970: $0) }
-        f.dividendPayDate = raw(cal, "dividendDate").map { Date(timeIntervalSince1970: $0) }
-        f.dividendYield = raw(sd, "dividendYield") ?? raw(sd, "trailingAnnualDividendYield")
-        f.dividendRate = raw(sd, "dividendRate") ?? raw(sd, "trailingAnnualDividendRate")
-        f.payoutRatio = raw(sd, "payoutRatio")
-
-        // Last 4 quarters: adjusted EPS actual vs. consensus.
-        for h in ((r["earningsHistory"] as? [String: Any])?["history"] as? [[String: Any]]) ?? [] {
-            guard let t = raw(h, "quarter") else { continue }
-            let end = Date(timeIntervalSince1970: t)
-            var p = FinPeriod(key: Self.key(end), end: end)
-            p.epsActual = raw(h, "epsActual")
-            if let e = raw(h, "epsEstimate") { p.epsEst = Estimate(avg: e) }
-            f.quarterly.append(p)
-        }
-
-        // Revenue in the latest earnings releases (last 4 quarters, oldest first).
-        let chart = ((r["earnings"] as? [String: Any])?["financialsChart"] as? [String: Any])?["quarterly"] as? [[String: Any]]
-        f.releaseRevenue = (chart ?? []).compactMap { raw($0, "revenue") }
-
-        // Forward estimates: this/next quarter (0q, +1q) and this/next fiscal year (0y, +1y).
-        for t in ((r["earningsTrend"] as? [String: Any])?["trend"] as? [[String: Any]]) ?? [] {
-            guard let period = t["period"] as? String, let ed = t["endDate"] as? String, let end = Self.ymd.date(from: ed) else { continue }
-            let ee = t["earningsEstimate"], re = t["revenueEstimate"]
-            func est(_ d: Any?) -> Estimate? {
-                let e = Estimate(avg: raw(d, "avg"), high: raw(d, "high"), low: raw(d, "low"), count: raw(d, "numberOfAnalysts").map { Int($0) })
-                return e.avg == nil ? nil : e
-            }
-            var p = FinPeriod(key: Self.key(end), end: end, isEstimate: true)
-            p.epsEst = est(ee)
-            p.revEst = est(re)
-            if period.hasSuffix("q") { f.quarterly.append(p) } else if period.hasSuffix("y") { f.annual.append(p) }
-        }
-        return f
+    /// Whether a quoteSummary answer has a result (else it's asked again with a new session).
+    static func hasSummary(_ d: Data?) -> Bool {
+        guard let d else { return false }
+        return (RustCore.r("finSummaryOK", ["summary": d.base64EncodedString()]) as? Bool) == true
     }
 
     // MARK: releases and forecasts
 
-    /// Quarters reported in an earnings release but not yet filed (no 10-Q/10-K, so no revenue from SEC or Yahoo's
-    /// timeseries): take revenue from the release. The release's quarters line up with the latest reported quarters;
-    /// that alignment is only trusted when the quarters both sources have agree within 1%.
-    private func fillFromReleases(_ f: inout Financials) {
-        let rel = f.releaseRevenue
-        guard !rel.isEmpty else { return }
-        let reported = f.quarterly.indices.filter { !f.quarterly[$0].isEstimate }.sorted { f.quarterly[$0].end < f.quarterly[$1].end }
-        let tail = Array(reported.suffix(rel.count))
-        guard tail.count == rel.count else { return }
-        var matches = 0
-        for (i, v) in zip(tail, rel) {
-            if let known = f.quarterly[i].revenue {
-                guard abs(known - v) <= 0.01 * abs(known) else { return }
-                matches += 1
-            }
-        }
-        guard matches > 0 else { return }
-        for (i, v) in zip(tail, rel) where f.quarterly[i].revenue == nil {
-            f.quarterly[i].revenue = v
-            f.quarterly[i].revenueFromRelease = true
-        }
-        // A fiscal year whose 4 quarters are all reported but whose annual report isn't filed: revenue is their sum.
-        for i in f.annual.indices where f.annual[i].revenue == nil {
-            let end = f.annual[i].end
-            let qs = f.quarterly.filter { !$0.isEstimate && $0.end <= end.addingTimeInterval(86400 * 5) && $0.end > end.addingTimeInterval(-86400 * 360) }
-            let revs = qs.compactMap(\.revenue)
-            guard qs.count == 4, revs.count == 4, qs.contains(where: \.revenueFromRelease) else { continue }
-            f.annual[i].revenue = revs.reduce(0, +)
-            f.annual[i].revenueFromRelease = true
-            f.annual[i].isEstimate = false
-        }
-    }
-
-    private struct Forecast { let end: Date; let annual: Bool; let est: Estimate }
-
     /// Nasdaq's consensus EPS forecasts (US listings): fills periods Yahoo has no estimate for, and adds the later ones.
-    private func nasdaqForecasts(_ sym: String) async -> [Forecast] {
+    private func nasdaqForecasts(_ sym: String) async -> Data? {
         guard !sym.contains("."), !sym.contains("^"), !sym.contains("="), !sym.contains("-"),
-              let url = URL(string: "https://api.nasdaq.com/api/analyst/\(sym)/earnings-forecast") else { return [] }
+              let url = URL(string: "https://api.nasdaq.com/api/analyst/\(sym)/earnings-forecast") else { return nil }
         var req = URLRequest(url: url)
         req.setValue(ua, forHTTPHeaderField: "User-Agent")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        guard let (d, _) = try? await session.data(for: req),
-              let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
-              let data = o["data"] as? [String: Any] else { return [] }
-        let monthYear: DateFormatter = {
-            let f = DateFormatter(); f.dateFormat = "MMM yyyy"; f.locale = Locale(identifier: "en_US_POSIX")
-            f.timeZone = TimeZone(identifier: "UTC"); return f
-        }()
-        var out: [Forecast] = []
-        for (key, annual) in [("quarterlyForecast", false), ("yearlyForecast", true)] {
-            for row in ((data[key] as? [String: Any])?["rows"] as? [[String: Any]]) ?? [] {
-                guard let label = row["fiscalEnd"] as? String, let start = monthYear.date(from: label),
-                      let avg = num(row["consensusEPSForecast"]) else { continue }
-                // The period ends on the last day of that month.
-                let end = Calendar.utc.date(byAdding: DateComponents(month: 1, day: -1), to: start) ?? start
-                out.append(Forecast(end: end, annual: annual,
-                                    est: Estimate(avg: avg, high: num(row["highEPSForecast"]), low: num(row["lowEPSForecast"]),
-                                                  count: num(row["noOfEstimates"]).map { Int($0) })))
-            }
-        }
-        return out
+        return try? await session.data(for: req).0
     }
 
-    private func addForecasts(_ f: inout Financials, _ list: [Forecast]) {
-        if f.quarterly.contains(where: \.isEstimate) || f.annual.contains(where: \.isEstimate) { f.estimateSources.append("Yahoo") }
-        var used = false
-        // Different sources sometimes count EPS differently (GAAP vs adjusted, or a shifted fiscal year). Only add
-        // Nasdaq's periods when it agrees with Yahoo within 8% on the periods both have.
-        func agrees(_ periods: [FinPeriod], annual: Bool) -> Bool {
-            for fc in list where fc.annual == annual {
-                guard let y = periods.first(where: { $0.key == Self.key(fc.end) && $0.isEstimate })?.epsEst?.avg, let n = fc.est.avg else { continue }
-                if abs(y - n) > 0.08 * max(abs(y), abs(n), 0.05) { return false }
-            }
-            return true
-        }
-        let okQ = agrees(f.quarterly, annual: false), okY = agrees(f.annual, annual: true)
-        for fc in list where fc.annual ? okY : okQ {
-            let k = Self.key(fc.end)
-            func apply(_ periods: inout [FinPeriod]) {
-                if let i = periods.firstIndex(where: { $0.key == k }) {
-                    guard periods[i].isEstimate, periods[i].epsEst == nil else { return }
-                    periods[i].epsEst = fc.est; used = true
-                } else if !periods.contains(where: { !$0.isEstimate && $0.end >= fc.end }) {
-                    periods.append(FinPeriod(key: k, end: fc.end, isEstimate: true, epsEst: fc.est)); used = true
-                }
-            }
-            if fc.annual { apply(&f.annual) } else { apply(&f.quarterly) }
-        }
-        if used {
-            f.estimateSources.append("Nasdaq")
-            f.quarterly.sort { $0.end < $1.end }
-            f.annual.sort { $0.end < $1.end }
-        }
-    }
-
-    // MARK: merge
-
-    private func merge(_ f: inout Financials, _ ts: Series) {
-        func fold(_ list: inout [FinPeriod], eps: [(Date, Double)]?, rev: [(Date, Double)]?) {
-            var byKey: [String: FinPeriod] = [:]
-            for p in list {
-                if var q = byKey[p.key] {
-                    q.epsActual = q.epsActual ?? p.epsActual
-                    if let e = p.epsEst { q.epsEst = (q.epsEst?.high != nil) ? q.epsEst : e }
-                    q.revEst = q.revEst ?? p.revEst
-                    q.isEstimate = q.isEstimate && p.isEstimate
-                    byKey[p.key] = q
-                } else { byKey[p.key] = p }
-            }
-            for (d, v) in eps ?? [] {
-                let k = Self.key(d)
-                var p = byKey[k] ?? FinPeriod(key: k, end: d)
-                p.epsGAAP = v; p.isEstimate = false
-                byKey[k] = p
-            }
-            for (d, v) in rev ?? [] {
-                let k = Self.key(d)
-                var p = byKey[k] ?? FinPeriod(key: k, end: d)
-                p.revenue = v; p.isEstimate = false
-                byKey[k] = p
-            }
-            // A period with an actual number is reported, even if an estimate also exists for it.
-            for (k, var p) in byKey where p.epsActual != nil || p.revenue != nil { p.isEstimate = false; byKey[k] = p }
-            list = byKey.values.sorted { $0.end < $1.end }
-        }
-        fold(&f.quarterly, eps: ts["quarterlyDilutedEPS"], rev: ts["quarterlyTotalRevenue"])
-        fold(&f.annual, eps: ts["annualDilutedEPS"], rev: ts["annualTotalRevenue"])
-        // Annual adjusted EPS: sum of the 4 adjusted quarters in that fiscal year, when all 4 are known.
-        for i in f.annual.indices where f.annual[i].epsActual == nil {
-            let end = f.annual[i].end
-            let qs = f.quarterly.filter { $0.end <= end.addingTimeInterval(86400 * 5) && $0.end > end.addingTimeInterval(-86400 * 360) }
-            let adj = qs.compactMap(\.epsActual)
-            if qs.count == 4, adj.count == 4 { f.annual[i].epsActual = adj.reduce(0, +) }
-        }
-    }
-
-    static let ymd: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "UTC"); return f
-    }()
     static func key(_ d: Date) -> String {
         if RustCore.enabled, let r = RustCore.finKey(d) { return r }
         // Fiscal periods end on slightly different days (e.g. Sep 28 vs Sep 30); key by the nearest month end.
@@ -389,13 +196,6 @@ actor FinancialsProvider {
         let p = cal.dateComponents([.year, .month], from: prev)
         return String(format: "%04d-%02d", p.year!, p.month!)
     }
-}
-
-private func num(_ any: Any?) -> Double? {
-    if let d = any as? Double { return d }
-    if let n = any as? NSNumber { return n.doubleValue }
-    if let s = any as? String { return Double(s) }
-    return nil
 }
 
 // MARK: - E / D marker popovers
@@ -546,15 +346,6 @@ actor SECFacts {
     private let dir: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Chartizer/sec", isDirectory: true)
 
-    private static let metrics: [(key: String, unit: String, tags: [String])] = [
-        ("TotalRevenue", "USD", ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet",
-                                 "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueGoodsNet"]),
-        ("DilutedEPS", "USD/shares", ["EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted"]),
-        ("GrossProfit", "USD", ["GrossProfit"]),
-        ("OperatingIncome", "USD", ["OperatingIncomeLoss"]),
-        ("NetIncome", "USD", ["NetIncomeLoss", "ProfitLoss"]),
-    ]
-
     func series(_ symbol: String) async -> [String: [(Date, Double)]] {
         guard SymbolMap.hasFinancials(symbol), let cik = await SECEarnings.shared.cikNumber(symbol) else { return [:] }
         if let m = mem[cik] { return m }
@@ -574,63 +365,82 @@ actor SECFacts {
                 data = try? Data(contentsOf: file)          // a stale copy beats nothing
             }
         }
-        guard let data, let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let facts = (o["facts"] as? [String: Any])?["us-gaap"] as? [String: Any] else { return [:] }
-        var out: [String: [(Date, Double)]] = [:]
-        for m in Self.metrics {
-            let (q, a) = Self.split(Self.rows(facts, tags: m.tags, unit: m.unit))
-            if !q.isEmpty { out["quarterly" + m.key] = q }
-            if !a.isEmpty { out["annual" + m.key] = a }
-        }
+        guard let data, let out = Self.parse(data, now: Date()) else { return [:] }
         mem[cik] = out
         return out
     }
 
-    private struct Row { let start: Date; let end: Date; let val: Double; let filed: String }
+    /// companyfacts JSON to the quarterly and annual series (financials.rs); nil when it has no us-gaap facts.
+    static func parse(_ data: Data, now: Date) -> [String: [(Date, Double)]]? {
+        let a: [String: Any] = ["body": data.base64EncodedString(), "t": RustCore.hex(now.timeIntervalSince1970)]
+        guard let reply = RustCore.call("finSec", a), let r = reply["r"] as? [String: Any] else { return nil }
+        return RustFinancials.series(r)
+    }
+}
 
-    /// All duration facts for the first tags that have them; earlier tags win for the same period.
-    private static func rows(_ facts: [String: Any], tags: [String], unit: String) -> [Row] {
-        var byPeriod: [String: Row] = [:]
-        for tag in tags {
-            guard let units = (facts[tag] as? [String: Any])?["units"] as? [String: Any],
-                  let list = units[unit] as? [[String: Any]] else { continue }
-            var mine: [String: Row] = [:]
-            for r in list {
-                guard let form = r["form"] as? String, form.hasPrefix("10-Q") || form.hasPrefix("10-K"),
-                      let s = (r["start"] as? String).flatMap(FinancialsProvider.ymd.date(from:)),
-                      let e = (r["end"] as? String).flatMap(FinancialsProvider.ymd.date(from:)),
-                      let v = num(r["val"]) else { continue }
-                let filed = r["filed"] as? String ?? ""
-                let k = "\(Int(s.timeIntervalSince1970 / 86400))-\(Int(e.timeIntervalSince1970 / 86400))"
-                if let old = mine[k], old.filed >= filed { continue }     // latest filing (restatements) wins
-                mine[k] = Row(start: s, end: e, val: v, filed: filed)
-            }
-            for (k, r) in mine where byPeriod[k] == nil { byPeriod[k] = r }
+/// The financials model from the Rust core's answers (swift_fin.rs: numbers as bit patterns, series as base64).
+enum RustFinancials {
+    static func encode(_ s: [String: [(Date, Double)]]) -> [String: String] {
+        s.mapValues { (pts: [(Date, Double)]) -> String in
+            RustCore.enc(pts.flatMap { (p: (Date, Double)) -> [Double] in [p.0.timeIntervalSince1970, p.1] })
         }
-        return Array(byPeriod.values)
     }
 
-    /// 3-month rows → quarterly, 12-month rows → annual (last ~12 years), plus derived Q4s.
-    private static func split(_ rows: [Row]) -> (q: [(Date, Double)], a: [(Date, Double)]) {
-        let cutoff = Date().addingTimeInterval(-12 * 366 * 86400)
-        func days(_ r: Row) -> Double { r.end.timeIntervalSince(r.start) / 86400 }
-        func dedupe(_ rs: [Row]) -> [Row] {
-            var m: [Int: Row] = [:]
-            for r in rs {
-                let k = Int(r.end.timeIntervalSince1970 / 86400 / 7)      // same week = same period
-                if let o = m[k], o.filed >= r.filed { continue }
-                m[k] = r
+    static func series(_ d: [String: Any]) -> [String: [(Date, Double)]] {
+        var out: [String: [(Date, Double)]] = [:]
+        for (k, v) in d {
+            let flat = RustCore.dec(v) ?? []
+            out[k] = stride(from: 0, to: flat.count - 1, by: 2).map { (i: Int) -> (Date, Double) in
+                (Date(timeIntervalSince1970: flat[i]), flat[i + 1])
             }
-            return m.values.sorted { $0.end < $1.end }
         }
-        var q = dedupe(rows.filter { (80...100).contains(days($0)) && $0.end > cutoff })
-        let a = dedupe(rows.filter { (350...380).contains(days($0)) && $0.end > cutoff })
-        for y in a where !q.contains(where: { abs($0.end.timeIntervalSince(y.end)) < 10 * 86400 }) {
-            let inYear = q.filter { $0.end > y.start.addingTimeInterval(20 * 86400) && $0.end < y.end.addingTimeInterval(-20 * 86400) }
-            guard inYear.count == 3 else { continue }
-            q.append(Row(start: inYear.last!.end, end: y.end, val: y.val - inYear.reduce(0) { $0 + $1.val }, filed: y.filed))
+        return out
+    }
+
+    private static func date(_ v: Any?) -> Date? { RustCore.num(v).map { Date(timeIntervalSince1970: $0) } }
+
+    private static func estimate(_ v: Any?) -> Estimate? {
+        guard let e = v as? [String: Any] else { return nil }
+        return Estimate(avg: RustCore.num(e["avg"]), high: RustCore.num(e["high"]), low: RustCore.num(e["low"]),
+                        count: (e["count"] as? NSNumber)?.intValue)
+    }
+
+    private static func period(_ p: [String: Any]) -> FinPeriod {
+        var out = FinPeriod(key: (p["key"] as? String) ?? "", end: date(p["end"]) ?? Date(timeIntervalSince1970: 0),
+                            isEstimate: (p["isEstimate"] as? Bool) ?? false)
+        out.epsActual = RustCore.num(p["epsActual"])
+        out.epsGAAP = RustCore.num(p["epsGAAP"])
+        out.epsEst = estimate(p["epsEst"])
+        out.revenue = RustCore.num(p["revenue"])
+        out.revEst = estimate(p["revEst"])
+        out.revenueFromRelease = (p["revenueFromRelease"] as? Bool) ?? false
+        return out
+    }
+
+    static func financials(_ d: [String: Any]) -> Financials {
+        var f = Financials()
+        f.name = d["name"] as? String
+        f.currency = d["currency"] as? String
+        f.marketCap = RustCore.num(d["marketCap"])
+        f.trailingPE = RustCore.num(d["trailingPE"])
+        f.forwardPE = RustCore.num(d["forwardPE"])
+        f.trailingEPS = RustCore.num(d["trailingEPS"])
+        f.forwardEPS = RustCore.num(d["forwardEPS"])
+        f.nextEarnings = date(d["nextEarnings"])
+        f.nextEarningsIsEstimate = (d["nextEarningsIsEstimate"] as? Bool) ?? false
+        f.dividendYield = RustCore.num(d["dividendYield"])
+        f.dividendRate = RustCore.num(d["dividendRate"])
+        f.exDividendDate = date(d["exDividendDate"])
+        f.dividendPayDate = date(d["dividendPayDate"])
+        f.payoutRatio = RustCore.num(d["payoutRatio"])
+        f.quarterly = ((d["quarterly"] as? [[String: Any]]) ?? []).map(period)
+        f.annual = ((d["annual"] as? [[String: Any]]) ?? []).map(period)
+        f.statements = series((d["statements"] as? [String: Any]) ?? [:]).mapValues { (pts: [(Date, Double)]) -> [FinPoint] in
+            pts.map { (p: (Date, Double)) -> FinPoint in FinPoint(date: p.0, value: p.1) }
         }
-        q.sort { $0.end < $1.end }
-        return (q.map { ($0.end, $0.val) }, a.map { ($0.end, $0.val) })
+        f.fromSEC = (d["fromSEC"] as? Bool) ?? false
+        f.releaseRevenue = RustCore.dec(d["releaseRevenue"]) ?? []
+        f.estimateSources = (d["estimateSources"] as? [String]) ?? []
+        return f
     }
 }

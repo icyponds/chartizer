@@ -1,0 +1,26 @@
+{
+  "areas" : {
+    "fin.assemble" : {
+      "h" : "648b1c97ec77f21d",
+      "n" : 260
+    },
+    "fin.sec" : {
+      "h" : "eca43fdfa68c96e5",
+      "n" : 260
+    },
+    "fin.summaryNasdaq" : {
+      "h" : "1a6540c979e9d717",
+      "n" : 260
+    },
+    "fin.summaryOK" : {
+      "h" : "52d55606fd8e7d28",
+      "n" : 260
+    },
+    "fin.timeseriesOnly" : {
+      "h" : "31d12cf0e2f1e211",
+      "n" : 260
+    }
+  },
+  "now" : 1797191826,
+  "zone" : "America\/New_York"
+}
