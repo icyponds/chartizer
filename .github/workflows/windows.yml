@@ -119,6 +119,37 @@ jobs:
         with:
           name: windows-screenshots
           path: apps/windows/Chartizer/shots/
+      - name: AI control (MCP)
+        shell: pwsh
+        working-directory: apps/windows/Chartizer
+        run: |
+          # The app with AI control on (demo data), driven through chartizer-mcp.exe over its named pipe.
+          $exe = Get-ChildItem -Recurse -Filter Chartizer.exe bin | Select-Object -First 1
+          $env:CHARTIZER_DEMO = "1"; $env:CHARTIZER_MCP = "1"
+          $p = Start-Process $exe.FullName -PassThru
+          $pipe = "\\.\pipe\chartizer-control-$env:USERNAME"
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $pipe); $i++) { Start-Sleep 1 }
+          if (-not (Test-Path $pipe)) { Write-Host "::error::no pipe $pipe"; exit 1 }
+          Start-Sleep 3
+          function Call($id, $name, $a) { '{"jsonrpc":"2.0","id":' + $id + ',"method":"tools/call","params":{"name":"' + $name + '","arguments":' + $a + '}}' }
+          $lines = @(
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}',
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}',
+            (Call 3 'set_symbol' '{"symbol":"AAPL"}'), (Call 4 'add_indicator' '{"name":"RSI"}'), (Call 5 'get_state' '{}'),
+            (Call 6 'undo' '{}'), (Call 7 'get_state' '{}'), (Call 8 'screenshot' '{}'))
+          $out = $lines | & ..\..\..\core\target\release\chartizer-mcp.exe
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          $r = @{}; foreach ($l in $out) { $m = $l | ConvertFrom-Json; $r[[int]$m.id] = $m }
+          function Text($id) { $r[$id].result.content[0].text | ConvertFrom-Json }
+          $fail = @()
+          if ($r[1].result.serverInfo.name -ne "chartizer") { $fail += "initialize" }
+          if ($r[2].result.tools.Count -lt 60) { $fail += "tools/list: $($r[2].result.tools.Count)" }
+          foreach ($i in 3..8) { if ($r[$i].result.isError) { $fail += "call $i : $($r[$i].result.content[0].text)" } }
+          if ((Text 5).symbol -ne "AAPL" -or @((Text 5).indicators).Count -ne 1) { $fail += "state after add: $($r[5].result.content[0].text)" }
+          if (@((Text 7).indicators).Count -ne 0) { $fail += "undo: $($r[7].result.content[0].text)" }
+          if ($r[8].result.content[0].type -ne "image") { $fail += "screenshot" }
+          if ($fail) { $fail | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
+          Write-Host "MCP OK: $($r[2].result.tools.Count) tools"
       - name: Zip
         shell: pwsh
         working-directory: apps/windows/Chartizer
