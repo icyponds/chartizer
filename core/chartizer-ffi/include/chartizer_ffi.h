@@ -87,6 +87,10 @@ int32_t cz_ma_values(const char *kind, const char *source, int64_t len, int64_t 
 int32_t cz_yahoo_bars(const uint8_t *body, size_t len, const char *symbol, int32_t fx_fix, double off, CzF64s *out, char **msg);
 /* cz_call's "swift.*" functions alone (the apps link only these, not the rest of cz_call). */
 char *cz_swift_call(const char *json);
+/* The shell's HTTP sender for the brokers' requests (swift_broker.rs): takes a request as JSON, answers
+   {"status","body"} or {"error"} in a string from malloc (the core frees it). NULL forgets it. */
+typedef char *(*CzHttpCallback)(const char *request);
+void cz_broker_set_http(CzHttpCallback cb);
 
 char *cz_search(const char *query, const char *watchlist, int32_t online);
 char *cz_catalog(void);

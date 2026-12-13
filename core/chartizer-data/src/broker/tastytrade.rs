@@ -117,6 +117,33 @@ pub fn bars(ctx: &Ctx, sym: &str, interval: Interval) -> Result<Vec<Bar>, Broker
     dxlink::fetch(url, token, &format!("{sym}{{={period}}}"), ctx.now - days * 86400.0)
 }
 
+/// For a shell that keeps the websocket (the Mac and iPhone): the quote token's DXLink address and the messages to send
+/// for these candles.
+pub fn dxlink_plan(ctx: &Ctx, sym: &str, interval: Interval) -> Result<(String, Vec<Value>), BrokerError> {
+    let q = get(ctx, "/api-quote-tokens", &[])?;
+    let (Some(token), Some(url)) = (str_of(&q["data"]["token"]), str_of(&q["data"]["dxlink-url"])) else {
+        return Err(BrokerError::Bad("No DXLink token".into()));
+    };
+    let (period, days) = candle_period(interval);
+    Ok((url.to_string(), dxlink::messages(token, &format!("{sym}{{={period}}}"), ctx.now - days * 86400.0)))
+}
+
+/// The candles in the FEED_DATA messages a shell received (later ones replace earlier ones at the same time), sorted,
+/// as the chart wants them.
+pub fn dxlink_bars(messages: &[String], interval: Interval) -> Vec<Bar> {
+    let mut rows: std::collections::BTreeMap<i64, Bar> = Default::default();
+    for t in messages {
+        let Ok(o) = serde_json::from_str::<Value>(t) else { continue };
+        if o["type"] != "FEED_DATA" {
+            continue;
+        }
+        for b in dxlink::parse_compact(&o["data"]) {
+            rows.insert((b.time * 1000.0) as i64, b);
+        }
+    }
+    super::as_chart_bars(super::BrokerId::Tastytrade, rows.into_values().collect(), interval)
+}
+
 pub fn option_chain(ctx: &Ctx, underlying: &str, chart_symbol: &str, expiry: Option<f64>, rate: f64) -> Result<OptionChain, BrokerError> {
     let v = get(ctx, &format!("/option-chains/{}/nested", encode(underlying)), &[])?;
     let by_day = parse_nested(&v);

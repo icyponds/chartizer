@@ -515,11 +515,24 @@ fn broker_modules_name_no_order_or_account_endpoints() {
         "/transfers", "/transfer", "/portfolio", "/preview",
     ];
     const ALLOWED: [&str; 1] = ["/iserver/accounts"];
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/broker");
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let dir = root.join("src/broker");
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    // The C ABI's broker calls and the Mac / iPhone shell's broker code (thin wrappers over this module).
+    let repo = root.join("../..");
+    for f in ["core/chartizer-ffi/src/swift_broker.rs", "core/chartizer-ffi/src/broker_call.rs", "Sources/ChartizerCore/Brokers.swift",
+              "Sources/ChartizerCore/TokenBrokers.swift", "Sources/ChartizerCore/OAuthBrokers.swift", "Sources/ChartizerCore/ETrade.swift",
+              "Sources/ChartizerCore/IBKRBroker.swift", "Sources/ChartizerCore/DataSourcesView.swift"] {
+        let p = repo.join(f);
+        if p.exists() {
+            files.push(p);
+        } else {
+            assert!(f.ends_with(".swift") && !f.contains("Brokers.swift"), "{f} is missing");
+        }
+    }
     let mut checked = 0;
-    for e in std::fs::read_dir(&dir).unwrap() {
-        let p = e.unwrap().path();
-        if p.extension().and_then(|x| x.to_str()) != Some("rs") {
+    for p in files {
+        if !matches!(p.extension().and_then(|x| x.to_str()), Some("rs" | "swift")) {
             continue;
         }
         let mut src = std::fs::read_to_string(&p).unwrap().to_lowercase();
@@ -535,5 +548,5 @@ fn broker_modules_name_no_order_or_account_endpoints() {
         }
         checked += 1;
     }
-    assert!(checked >= 8, "every broker module was read");
+    assert!(checked >= 12, "every broker module and shell file was read");
 }

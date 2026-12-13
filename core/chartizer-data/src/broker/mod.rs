@@ -301,7 +301,7 @@ impl BrokerId {
     /// The keys a credential must hold for this broker to serve data.
     fn required(self) -> &'static [&'static str] {
         match self {
-            BrokerId::Etrade => &["consumerKey", "consumerSecret", "token", "tokenSecret"],
+            BrokerId::Etrade => &["consumerKey", "consumerSecret", "token"],
             BrokerId::Schwab => &["appKey", "appSecret", "refreshToken"],
             BrokerId::Tastytrade => &["clientSecret", "refreshToken"],
             BrokerId::Tradier => &["token"],
@@ -643,6 +643,11 @@ pub fn bars(b: BrokerId, ctx: &Ctx, sym: &str, interval: Interval) -> Result<Vec
 /// already it (each adapter's own test, kept as the Mac had it).
 pub fn chart_bars(b: BrokerId, ctx: &Ctx, sym: &str, interval: Interval) -> Result<Vec<Bar>, BrokerError> {
     let bars = bars(b, ctx, sym, interval)?;
+    Ok(as_chart_bars(b, bars, interval))
+}
+
+/// A broker's bars resampled to the timeframe unless its bar size is already it.
+pub fn as_chart_bars(b: BrokerId, bars: Vec<Bar>, interval: Interval) -> Vec<Bar> {
     let m = interval.minutes();
     let keep = match b {
         BrokerId::Tradier => interval == Interval::D1,
@@ -658,9 +663,9 @@ pub fn chart_bars(b: BrokerId, ctx: &Ctx, sym: &str, interval: Interval) -> Resu
         BrokerId::Etrade => true,
     };
     if keep {
-        return Ok(bars);
+        return bars;
     }
-    Ok(chartizer_core::bars::resample(&bars, interval, chrono_tz::America::New_York))
+    chartizer_core::bars::resample(&bars, interval, chrono_tz::America::New_York)
 }
 
 pub fn option_chain(b: BrokerId, ctx: &Ctx, underlying: &str, chart_symbol: &str, expiry: Option<f64>, rate: f64) -> Result<OptionChain, BrokerError> {
@@ -751,7 +756,8 @@ fn ctx_for(b: BrokerId, creds: Creds, now: f64) -> Ctx {
     Ctx { http: transport(b), creds, tokens: tokens(), now }
 }
 
-fn usable(b: BrokerId, c: &Creds) -> bool {
+/// The credential holds what the broker needs to serve data (the Swift adapters' `init?` checks).
+pub fn usable(b: BrokerId, c: &Creds) -> bool {
     b.required().iter().all(|k| c.get(k).is_some())
 }
 
