@@ -50,4 +50,55 @@ final class GoldenExportTests: XCTestCase {
         }
         try write("ta.json", ["bars": Self.j(b), "x": Self.j(x), "true_range": Self.j(TA.trueRange(b)), "cases": cases])
     }
+
+    static func styleName(_ s: StudyLine.Style) -> String {
+        switch s { case .line: "line"; case .histogram: "histogram"; case .dots: "dots"; case .dashed: "dashed"; case .stepped: "stepped" }
+    }
+
+    static func j(_ o: StudyOutput) -> [String: Any] {
+        var d: [String: Any] = [
+            "lines": o.lines.map { l -> [String: Any] in
+                var x: [String: Any] = ["name": l.name, "values": j(l.values), "color": l.colorHex, "style": styleName(l.style),
+                                        "width": f(Double(l.width)), "hidden": l.hidden]
+                if let c = l.colors { x["colors"] = c }
+                return x
+            },
+            "levels": j(o.levels),
+            "fills": o.fills.map { [$0.0, $0.1, $0.2] as [Any] },
+        ]
+        if let r = o.range { d["range"] = [f(r.0), f(r.1)] }
+        return d
+    }
+
+    func testStudies() throws {
+        try XCTSkipIf(out == nil, "set GOLDEN_OUT to write goldens")
+        let series: [String: [Bar]] = ["main": Self.bars(400, seed: 7), "short": Self.bars(3, seed: 9), "two": Self.bars(2, seed: 11),
+                                       "empty": []]
+        var cases: [[String: Any]] = []
+        func add(_ st: Study, _ name: String, intraday: Bool = false) {
+            let o = st.compute(series[name]!, intraday: intraday)
+            var c: [String: Any] = ["kind": st.kind.rawValue, "params": Self.j(st.params), "color": st.colorHex, "series": name,
+                                    "intraday": intraday, "out": Self.j(o)]
+            if let s = st.style?.source { c["source"] = s.rawValue }
+            if let m = st.style?.maType { c["ma_type"] = m.rawValue }
+            cases.append(c)
+        }
+        let skip: Set<StudyKind> = [.vwap, .vpVisible, .vpFixed]
+        for k in StudyKind.allCases where !skip.contains(k) {
+            for name in ["main", "short", "two", "empty"] { add(Study(k), name) }
+        }
+        for k in [StudyKind.bb, .keltner, .macd, .envelope, .bbPct] {
+            for m in MovingAverage.Kind.allCases { var st = Study(k); var y = StudyStyle(); y.maType = m; st.style = y; add(st, "main") }
+        }
+        for k in [StudyKind.rsi, .macd, .cci, .bb, .hv, .supertrend] {
+            for src in PriceSource.allCases { var st = Study(k); var y = StudyStyle(); y.source = src; st.style = y; add(st, "main") }
+        }
+        add(Study(.hv), "main", intraday: true)
+        let tweaks: [(StudyKind, [Double])] = [(.bb, [10, 1.5]), (.psar, [0.01, 0.01, 0.1]), (.supertrend, [7, 2.5]), (.ichimoku, [7, 22, 44]),
+                                               (.linreg, [30, 1]), (.linreg, [500, 2]), (.aroon, [10]), (.hma, [9]), (.hma, [1]),
+                                               (.stochRSI, [7, 9, 2, 4]), (.ultimate, [3, 6, 12]), (.keltner, [15, 1.5, 5]),
+                                               (.envelope, [10, 5]), (.roc, [400]), (.cci, [0])]
+        for (k, ps) in tweaks { var st = Study(k); st.params = ps; add(st, "main") }
+        try write("studies.json", ["series": series.mapValues { Self.j($0) }, "cases": cases])
+    }
 }

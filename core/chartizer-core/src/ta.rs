@@ -101,8 +101,18 @@ pub fn stdev(x: &[f64], n: usize) -> Vec<f64> {
     out
 }
 
+/// Swift's two-argument `max(x, y)`: `y >= x ? y : x` (ties and signed zeros resolve the same way).
+pub fn max2(x: f64, y: f64) -> f64 {
+    if y >= x { y } else { x }
+}
+
+/// Swift's two-argument `min(x, y)`: `y < x ? y : x`.
+pub fn min2(x: f64, y: f64) -> f64 {
+    if y < x { y } else { x }
+}
+
 /// Swift's `Sequence.max()`: keeps the first element unless a later one compares greater (so NaN behaves the same).
-fn swift_max(w: &[f64]) -> f64 {
+pub fn swift_max(w: &[f64]) -> f64 {
     let mut r = w[0];
     for &e in &w[1..] {
         if r < e {
@@ -112,7 +122,7 @@ fn swift_max(w: &[f64]) -> f64 {
     r
 }
 
-fn swift_min(w: &[f64]) -> f64 {
+pub fn swift_min(w: &[f64]) -> f64 {
     let mut r = w[0];
     for &e in &w[1..] {
         if e < r {
@@ -150,7 +160,7 @@ pub fn true_range(b: &[Bar]) -> Vec<f64> {
                 let a = b[i].high - b[i].low;
                 let c = (b[i].high - b[i - 1].close).abs();
                 let d = (b[i].low - b[i - 1].close).abs();
-                swift_max(&[a, c, d])
+                max2(max2(a, c), d)
             }
         })
         .collect()
@@ -165,8 +175,8 @@ pub fn rsi(x: &[f64], n: usize) -> Vec<f64> {
     let mut dn = vec![NAN; x.len()];
     for i in 1..x.len().max(1) {
         let d = x[i] - x[i - 1];
-        up[i] = swift_max(&[d, 0.0]);
-        dn[i] = swift_max(&[-d, 0.0]);
+        up[i] = max2(d, 0.0);
+        dn[i] = max2(-d, 0.0);
     }
     let (au, ad) = (rma(&up, n), rma(&dn, n));
     (0..x.len())
