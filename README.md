@@ -59,6 +59,8 @@ extended-hours stock data, financials and futures curves, all from free data sou
   future (live from a connected broker that carries it, otherwise Yahoo, 10 minutes late) or the cash index. They're
   different series (funding, basis), so a chart shows one and the label says which; automatic is futures with such a
   broker, else the perpetual, else the cash index. The same menu adds one source as its own watchlist row.
+- Date & price range labels move out of the way: past the end the range points to, else the other end, inside, or
+  stepped further out, never over another range's label, a drawing's label, the legend or the drawing tools.
 - Dividends tab: dividends per share by quarter or by year (the current year marked YTD), special dividends flagged.
   Adjusted (per today's share) or As paid; the note names the splits, including spinoffs the data books as splits.
   `get_financials` returns `dividends_by_quarter`, `dividends_by_year`, `dividends_by_year_as_paid`, `splits` and

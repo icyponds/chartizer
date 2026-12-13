@@ -490,6 +490,14 @@ final class Store {
             if newSymbol { events = [] }
             bars = b
             barsSymbol = sym
+            // Debug: CHARTIZER_DRAW_RANGES=n draws n overlapping date & price ranges on the latest bars (label placement).
+            if let n = ProcessInfo.processInfo.environment["CHARTIZER_DRAW_RANGES"].flatMap(Int.init), drawings[sym]?.isEmpty ?? true, b.count > 60 {
+                for k in 0..<n {
+                    let i0 = b.count - 50 + k * 4, i1 = min(b.count - 1, i0 + 30)
+                    addDrawing(Drawing(tool: .priceRange, a: ChartPoint(time: b[i0].time, price: b[i0].close * (1 - 0.01 * Double(k))),
+                                       b: ChartPoint(time: b[i1].time, price: b[i1].close * (1.05 + 0.005 * Double(k)))))
+                }
+            }
             if newSymbol {
                 Task { [dataProvider] in
                     let ev = (try? await dataProvider.events(symbol: sym)) ?? []

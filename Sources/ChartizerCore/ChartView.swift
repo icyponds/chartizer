@@ -210,6 +210,7 @@ struct ChartView: View {
     @Environment(\.legendClearance) private var legendClearance
     @StateVar private var globalOrigin: CGPoint = .zero
     @StateVar private var mainLegendHeight: CGFloat = 40
+    @StateVar private var mainLegendWidth: CGFloat = 260
     /// How far a legend spanning `top..<top+height` (chart coordinates) moves right: only when it sits beside the
     /// floating drawing tools.
     private func legendInset(top: CGFloat, height: CGFloat) -> CGFloat {
@@ -241,6 +242,7 @@ struct ChartView: View {
                 Canvas(rendersAsynchronously: false) { ctx, _ in draw(ctx, plot: plot, panes: paneHs) }
                 legend(plot: plot)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mainLegendHeight = $0 }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { mainLegendWidth = $0 }
                     .padding(8).padding(.leading, legendInset(top: plot.minY + 8, height: mainLegendHeight)).offset(y: plot.minY)
                 paneLegends(plot: plot, panes: paneHs)
                 paneDividers(plot: plot, panes: paneHs, width: geo.size.width)
@@ -1619,7 +1621,19 @@ struct ChartView: View {
     }
 
     private func drawDrawings(_ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect) {
-        for d in drawings { render(d, ctx, f, plot, preview: false) }
+        // Range labels are placed last, around every other drawing's label and each other (selected one first,
+        // so it keeps its preferred spot).
+        let boxes = LabelBoxes()
+        // The legend in the top-left corner (symbol, OHLC, indicator rows) is a box to keep clear too.
+        let inset = legendInset(top: plot.minY + 8, height: mainLegendHeight)
+        boxes.add(CGRect(x: plot.minX + 8 + inset, y: plot.minY + 8, width: mainLegendWidth, height: mainLegendHeight))
+        // The floating drawing tools over the left edge (Mac), in this chart's coordinates.
+        if legendClearance != .zero {
+            boxes.add(legendClearance.offsetBy(dx: -globalOrigin.x, dy: -globalOrigin.y))
+        }
+        let ranges = drawings.filter { $0.tool == .priceRange }.sorted { ($0.id == selected ? 0 : 1) < ($1.id == selected ? 0 : 1) }
+        for d in drawings where d.tool != .priceRange { render(d, ctx, f, plot, preview: false, boxes: boxes) }
+        for d in ranges { render(d, ctx, f, plot, preview: false, boxes: boxes) }
         // Preview while placing points.
         if let tool = activeTool, let first = pending.first, let h = hover {
             let cur = chartPoint(h, f)
@@ -1628,7 +1642,7 @@ struct ChartView: View {
             if tool == .longPosition || tool == .shortPosition {
                 d.c = ChartPoint(time: d.b.time, price: d.a.price - (d.b.price - d.a.price) / 2)
             }
-            render(d, ctx, f, plot, preview: true)
+            render(d, ctx, f, plot, preview: true, boxes: boxes)
         } else if activeTool != nil {
             // Touch (no pointer to preview with): mark the points placed so far.
             for p in pending {
@@ -1638,11 +1652,17 @@ struct ChartView: View {
         }
     }
 
-    private func label(_ ctx: GraphicsContext, _ text: String, at p: CGPoint, color: Color, anchor: UnitPoint = .center) {
-        ctx.draw(Text(text).font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundColor(color), at: p, anchor: anchor)
+    private func label(_ ctx: GraphicsContext, _ text: String, at p: CGPoint, color: Color, anchor: UnitPoint = .center,
+                       boxes: LabelBoxes? = nil) {
+        let t = ctx.resolve(Text(text).font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundColor(color))
+        if let boxes {
+            let sz = t.measure(in: CGSize(width: 1000, height: 40))
+            boxes.add(CGRect(x: p.x - sz.width * anchor.x, y: p.y - sz.height * anchor.y, width: sz.width, height: sz.height))
+        }
+        ctx.draw(t, at: p, anchor: anchor)
     }
 
-    private func render(_ d: Drawing, _ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect, preview: Bool) {
+    private func render(_ d: Drawing, _ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect, preview: Bool, boxes: LabelBoxes = LabelBoxes()) {
         let c = tc(d.colorHex)
         let isSel = d.id == selected
         let width: CGFloat = isSel ? 2.2 : 1.4
@@ -1660,7 +1680,7 @@ struct ChartView: View {
                              with: .color(tc(hex).opacity(0.08)))
                 }
                 ctx.stroke(line(CGPoint(x: x0, y: y), CGPoint(x: x1, y: y)), with: .color(tc(hex)), style: style)
-                label(ctx, "\(String(format: "%g", lvl)) (\(fmt(price)))", at: CGPoint(x: x0 - 4, y: y), color: tc(hex), anchor: .trailing)
+                label(ctx, "\(String(format: "%g", lvl)) (\(fmt(price)))", at: CGPoint(x: x0 - 4, y: y), color: tc(hex), anchor: .trailing, boxes: boxes)
                 prevY = y
             }
             ctx.stroke(line(a, b), with: .color(Color(hex: T.guide)), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
@@ -1674,10 +1694,24 @@ struct ChartView: View {
             let dp = d.b.price - d.a.price
             let nb = safeInt((index(of: d.b.time) - index(of: d.a.time)).rounded())
             let text = "\(fmt(dp)) (\(pct(dp / d.a.price * 100)))  \(nb) bars · \(Elapsed.format(d.b.time.timeIntervalSince(d.a.time), intraday: interval.isIntraday))"
-            let ly = up ? r.minY - 12 : r.maxY + 12
-            let w = CGFloat(text.count) * 6.8 + 12
-            ctx.fill(Path(roundedRect: CGRect(x: r.midX - w / 2, y: ly - 10, width: w, height: 20), cornerRadius: 4), with: .color(col))
-            label(ctx, text, at: CGPoint(x: r.midX, y: ly), color: .white)
+            let t = ctx.resolve(Text(text).font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundColor(.white))
+            let w = t.measure(in: CGSize(width: 1000, height: 40)).width + 12, h: CGFloat = 20
+            // Preferred: past the end the range points to; then the other end, then inside the box, then stepped
+            // further out, always inside the plot and clear of other labels and range boxes.
+            let near = up ? r.minY - 2 - h : r.maxY + 2, far = up ? r.maxY + 2 : r.minY - 2 - h
+            var ys = [near, far, up ? r.minY + 4 : r.maxY - 4 - h]
+            // Then stepped up and down from each end, nearest first.
+            for k in 1...24 { for base in [near, far] { ys.append(base - CGFloat(k) * (h + 3)); ys.append(base + CGFloat(k) * (h + 3)) } }
+            let xs = [r.midX - w / 2, r.minX, r.maxX - w]
+            let inner = plot.insetBy(dx: 2, dy: 2)
+            func fit(_ x: CGFloat, _ y: CGFloat) -> CGRect {
+                CGRect(x: min(max(x, inner.minX), inner.maxX - w), y: min(max(y, inner.minY), inner.maxY - h), width: w, height: h)
+            }
+            let box = ys.lazy.flatMap { y in xs.lazy.map { fit($0, y) } }.first { !boxes.hits($0) }
+                ?? ys.flatMap { y in xs.map { fit($0, y) } }.min { boxes.overlap($0) < boxes.overlap($1) } ?? fit(xs[0], near)
+            boxes.add(box)
+            ctx.fill(Path(roundedRect: box, cornerRadius: 4), with: .color(col))
+            ctx.draw(t, at: CGPoint(x: box.midX, y: box.midY))
         case .longPosition, .shortPosition:
             let stop = d.c ?? d.a
             let s = point(stop, f)
@@ -1690,11 +1724,11 @@ struct ChartView: View {
             let reward = abs(d.b.price - d.a.price), risk = abs(stop.price - d.a.price)
             let rr = risk > 0 ? reward / risk : 0
             label(ctx, "Target \(fmt(d.b.price)) (\(pct((d.b.price / d.a.price - 1) * 100)))",
-                  at: CGPoint(x: (a.x + x1) / 2, y: b.y + (b.y < a.y ? -10 : 10)), color: tc(Palette.up))
+                  at: CGPoint(x: (a.x + x1) / 2, y: b.y + (b.y < a.y ? -10 : 10)), color: tc(Palette.up), boxes: boxes)
             label(ctx, "Stop \(fmt(stop.price)) (\(pct((stop.price / d.a.price - 1) * 100)))",
-                  at: CGPoint(x: (a.x + x1) / 2, y: s.y + (s.y > a.y ? 10 : -10)), color: tc(Palette.down))
+                  at: CGPoint(x: (a.x + x1) / 2, y: s.y + (s.y > a.y ? 10 : -10)), color: tc(Palette.down), boxes: boxes)
             label(ctx, "\(d.tool == .longPosition ? "Long" : "Short")  R:R \(String(format: "%.2f", rr))",
-                  at: CGPoint(x: (a.x + x1) / 2, y: a.y - 9), color: T.textColor)
+                  at: CGPoint(x: (a.x + x1) / 2, y: a.y - 9), color: T.textColor, boxes: boxes)
         case .rectangle:
             let p = outline(d, f, plot)
             ctx.fill(p, with: .color(c.opacity(0.12)))
@@ -1714,7 +1748,7 @@ struct ChartView: View {
             ctx.stroke(p, with: .color(c), style: style)
         case .horizontalRay, .horizontalLine:
             ctx.stroke(outline(d, f, plot), with: .color(c), style: style)
-            label(ctx, fmt(d.a.price), at: CGPoint(x: plot.maxX - 4, y: a.y - 9), color: c, anchor: .trailing)
+            label(ctx, fmt(d.a.price), at: CGPoint(x: plot.maxX - 4, y: a.y - 9), color: c, anchor: .trailing, boxes: boxes)
         default:
             ctx.stroke(outline(d, f, plot), with: .color(c), style: style)
         }
@@ -2325,5 +2359,16 @@ extension ChartView {
                 }
             }
         }
+    }
+}
+
+/// Label rectangles already drawn on the chart this frame, so range labels can be placed clear of them.
+final class LabelBoxes {
+    private(set) var rects: [CGRect] = []
+    func add(_ r: CGRect) { rects.append(r) }
+    func hits(_ r: CGRect) -> Bool { rects.contains { $0.insetBy(dx: -2, dy: -2).intersects(r) } }
+    /// Area of `r` covered by the boxes, for when no spot is free.
+    func overlap(_ r: CGRect) -> CGFloat {
+        rects.reduce(0) { let i = $1.intersection(r); return $0 + (i.isNull ? 0 : i.width * i.height) }
     }
 }
