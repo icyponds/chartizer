@@ -59,7 +59,9 @@ extended-hours stock data, financials and futures curves, all from free data sou
   future (live from a connected broker that carries it, otherwise Yahoo, 10 minutes late) or the cash index. They're
   different series (funding, basis), so a chart shows one and the label says which; automatic is futures with such a
   broker, else the perpetual, else the cash index. The same menu adds one source as its own watchlist row.
-- Removing a watchlist row from the keyboard takes ⌘⌫ (a plain Delete no longer does).
+- Watchlist: the chart's symbol has the app's soft capsule highlight; clicking a row never scrolls the list, and a
+  symbol picked elsewhere (typed, searched, from MCP) is scrolled into view only when it's off-screen; ↑ / ↓ step
+  through the symbols. Removing a row from the keyboard takes ⌘⌫ (a plain Delete no longer does).
 - Portfolios as symbols: a starting composition (holdings with weights, long or short, a start date and value) charted
   as `PF:NAME` anywhere a symbol goes (chart, watchlist, compare, grid panes). Buy-and-hold from the first open, so the
   weights drift; optional monthly / quarterly / yearly rebalancing, dividends paid into cash, holdings in other

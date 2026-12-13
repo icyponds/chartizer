@@ -303,6 +303,9 @@ struct WatchlistView: View {
         let name: String
     }
     @StateVar private var listNameEdit: ListNameEdit?
+    @StateVar private var rowFrames = RowFrames()
+    @StateVar private var clickedSymbol: String?
+    @FocusState private var listFocused: Bool
 
     var body: some View {
         @Bindable var store = store
@@ -399,9 +402,11 @@ struct WatchlistView: View {
                 }
                 return out
             }()
-            List(selection: Binding(get: { store.selectedSymbol }, set: { s in
-                if let s, !s.hasPrefix("###") { store.selectedSymbol = s }
-            })) {
+            // No List selection: the table's own selection scrolled rows into view and re-laid out the list when a row
+            // was clicked (the jump). A click sets the symbol and the row gets the app's soft highlight; the list
+            // scrolls only to bring a symbol picked elsewhere (typed, search, MCP) into view, and only if it's off-screen.
+            ScrollViewReader { rows in
+            List {
                 ForEach(visible, id: \.1) { _, sym in
                     if sym.hasPrefix("###") {
                         SectionHeader(name: String(sym.dropFirst(3)), onEdit: { sectionEdit = $0 })
@@ -409,9 +414,16 @@ struct WatchlistView: View {
                                                       bottom: 0, trailing: watchInset))
                             .selectionDisabled()
                     } else {
-                        WatchRow(symbol: sym, cell: store.cell(sym), widths: store.fittedColWidths).tag(sym)
+                        WatchRow(symbol: sym, cell: store.cell(sym), widths: store.fittedColWidths)
+                            .contentShape(Rectangle())
+                            .onTapGesture { clickedSymbol = sym; listFocused = true; store.selectedSymbol = sym }
+                            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { rowFrames.rows[sym] = $0 }
+                            .onDisappear { rowFrames.rows[sym] = nil }
+                            .id(sym)
                             .listRowInsets(EdgeInsets(top: 3, leading: watchInset,
                                                       bottom: 3, trailing: watchInset))
+                            .listRowBackground(Capsule().fill(sym == store.selectedSymbol ? Color.accentColor.opacity(0.22) : .clear)
+                                .padding(.horizontal, 4).padding(.vertical, 1))
                             .contextMenu {
                                 Button("Compare with current chart") { store.addCompare(sym) }
                                 if store.currentList?.isPortfolios == true {
@@ -445,6 +457,23 @@ struct WatchlistView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .focused($listFocused)
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { rowFrames.list = $0 }
+            .onChange(of: store.selectedSymbol) { _, sym in
+                defer { clickedSymbol = nil }
+                guard let sym, sym != clickedSymbol, visible.contains(where: { $0.1 == sym }), !rowFrames.fullyShown(sym) else { return }
+                rows.scrollTo(sym)      // no anchor: the least scrolling that shows it (animated, List skipped it)
+            }
+            // ↑ / ↓ move through the symbols, skipping section headers.
+            .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { k in
+                let syms = visible.map(\.1).filter { !$0.hasPrefix("###") }
+                guard !syms.isEmpty else { return .ignored }
+                let i = store.selectedSymbol.flatMap { syms.firstIndex(of: $0) }
+                let n = k.key == .upArrow ? max((i ?? 1) - 1, 0) : min((i ?? -1) + 1, syms.count - 1)
+                store.selectedSymbol = syms[n]
+                return .handled
+            }
+            }
             .overlay {
                 if all.isEmpty {
                     ContentUnavailableView("No symbols yet", systemImage: "list.bullet",
@@ -486,6 +515,17 @@ struct WatchlistView: View {
                 if let id = e.list { store.renameList(id, to: n) } else { store.addList(n) }
             }
         }
+    }
+}
+
+/// Where the watchlist's rows are on screen, written as they move and read only when deciding whether to scroll (a
+/// plain class, so scrolling doesn't re-render the list).
+final class RowFrames {
+    var rows: [String: CGRect] = [:]
+    var list: CGRect = .zero
+    func fullyShown(_ s: String) -> Bool {
+        guard let r = rows[s], !list.isEmpty else { return false }
+        return r.minY >= list.minY - 1 && r.maxY <= list.maxY + 1
     }
 }
 
@@ -1294,7 +1334,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 } }
             }
         }
-        if let r = ProcessInfo.processInfo.environment["CHARTIZER_CLICKTEST"].flatMap(Int.init) { WatchlistClickTest.run(row: r) }
         if ProcessInfo.processInfo.environment["CHARTIZER_HIDDEN"] == "1" {
             NSApp.setActivationPolicy(.accessory)
             let below = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
@@ -1394,56 +1433,3 @@ enum ThemeAppearance {
     }
 }
 
-// MARK: - Debug hook: watchlist click test
-
-/// CHARTIZER_CLICKTEST=<row> (test copies): scrolls the watchlist down, then sends a real mouse click (down and up
-/// through the window, as AppKit delivers one) to that row, and logs every change of the list's scroll position with
-/// the call stack that made it, to stderr.
-@MainActor enum WatchlistClickTest {
-    static func run(row: Int) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
-            guard let w = NSApp.windows.first(where: { WindowTracker.id(of: $0) != nil }),
-                  let table = tables(in: w.contentView).max(by: { $0.numberOfRows < $1.numberOfRows }),
-                  let scroll = table.enclosingScrollView else { log("no watchlist table"); return }
-            let clip = scroll.contentView
-            clip.postsBoundsChangedNotifications = true
-            NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: nil) { _ in
-                MainActor.assumeIsolated {
-                    let frames = Thread.callStackSymbols.dropFirst(2).prefix(28).map { l in
-                        l.split(separator: " ", omittingEmptySubsequences: true).dropFirst(3).joined(separator: " ")
-                    }.filter { !$0.contains("libdispatch") }
-                    log("scroll y=\(clip.bounds.origin.y)\n    " + frames.joined(separator: "\n    "))
-                }
-            }
-            table.scrollRowToVisible(min(table.numberOfRows - 1, 30))
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                log("before click: y=\(clip.bounds.origin.y), rows \(table.numberOfRows), selected \(table.selectedRow)")
-                w.makeKey()
-                let r = table.rect(ofRow: min(row, table.numberOfRows - 1))
-                let p = table.convert(NSPoint(x: r.midX, y: r.midY), to: nil)
-                func ev(_ type: NSEvent.EventType) -> NSEvent? {
-                    NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                       windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
-                }
-                w.ignoresMouseEvents = false
-                log("hit: \(String(describing: w.contentView?.hitTest(w.contentView!.convert(p, from: nil)).map { type(of: $0) }))")
-                // The mouse-up waits in the queue for the table's tracking loop, as with a real click.
-                if let up = ev(.leftMouseUp) { NSApp.postEvent(up, atStart: false) }
-                // Straight to the view under the point: the window would take a click in an app that isn't active
-                // (a hidden test copy never is) as a first click that only activates it.
-                if let down = ev(.leftMouseDown), let v = w.contentView?.hitTest(w.contentView!.convert(p, from: nil)) { v.mouseDown(with: down) }
-                log("clicked row \(row) at \(p)")
-                for t in [0.5, 2.0, 5.0] {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + t) {
-                        log("after \(t)s: y=\(clip.bounds.origin.y), selected \(table.selectedRow)")
-                    }
-                }
-            }
-        }
-    }
-    private static func tables(in v: NSView?) -> [NSTableView] {
-        guard let v else { return [] }
-        return (v as? NSTableView).map { [$0] } ?? v.subviews.flatMap { tables(in: $0) }
-    }
-    private static func log(_ s: String) { FileHandle.standardError.write(("[clicktest] " + s + "\n").data(using: .utf8)!) }
-}

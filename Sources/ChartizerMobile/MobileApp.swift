@@ -79,6 +79,7 @@ struct WatchlistsTab: View {
                 }
                 return out
             }()
+            ScrollViewReader { rows in
             List {
                 if store.watchlists.count > 1 { listStrip.listRowInsets(EdgeInsets()).listRowSeparator(.hidden) }
                 ForEach(visible, id: \.1) { _, sym in
@@ -103,7 +104,10 @@ struct WatchlistsTab: View {
                     } else {
                         Button { store.selectedSymbol = sym; openChart() } label: { MobileWatchRow(symbol: sym, cell: store.cell(sym)) }
                             .buttonStyle(.plain)
-                            .listRowBackground(store.selectedSymbol == sym ? Color.accentColor.opacity(0.08) : nil)
+                            .id(sym)
+                            // The app's soft selected highlight, as on the Mac.
+                            .listRowBackground(Capsule().fill(store.selectedSymbol == sym ? Color.accentColor.opacity(0.22) : .clear)
+                                .padding(.horizontal, 6).padding(.vertical, 2))
                             .swipeActions {
                                 if store.currentList?.isPortfolios != true {
                                     Button(role: .destructive) { store.removeSymbol(sym) } label: { Label("Remove", systemImage: "trash") }
@@ -139,6 +143,10 @@ struct WatchlistsTab: View {
                 }
             }
             .listStyle(.plain)
+            // Back on the list after picking a symbol elsewhere (Search, a typed ticker): show it, scrolling only as
+            // far as needed (nothing if it's on screen).
+            .onAppear { if let s = store.selectedSymbol, visible.contains(where: { $0.1 == s }) { rows.scrollTo(s) } }
+            }
             .overlay {
                 if all.isEmpty {
                     ContentUnavailableView("No symbols yet", systemImage: "list.bullet",

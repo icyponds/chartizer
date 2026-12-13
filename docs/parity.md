@@ -64,6 +64,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 | Broker setup help (ⓘ on each broker) | ✓ | not yet | Same popover |
 | Interactive Brokers through the Client Portal Gateway | Mac-only | — | IBKR's gateway runs on the Mac and is reached at localhost; the iPhone can't reach it |
 | Rounded tick flash (toolbar price, watchlist prices) | ✓ | not yet | Same |
+| Watchlist: soft capsule highlight on the chart's symbol, a symbol picked elsewhere scrolled into view only if off-screen, clicks never scroll | ✓ | 2026-12-12 sim | Same highlight; on returning to the list it shows the chart's symbol |
 | Panels close with × at top left (and Esc / click outside on Mac, swipe on iOS) | ✓ | not yet | Same header on both |
 | Chart themes (8 families, each light and dark), whole-chart palette | ✓ | 2026-12-12 sim | Chart style sheet; Settings → Appearance for mixing |
 | Appearance: match system / always light / always dark, a light and a dark theme, live switch | ✓ | 2026-12-12 sim | Settings → Appearance, and the chart style sheet |
