@@ -10,3 +10,58 @@ pub struct Bar {
     pub close: f64,
     pub volume: f64,
 }
+
+/// Chart timeframes (Models.swift, `Interval`). The names are what the toolbar shows and what settings save.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Interval {
+    M1, M2, M3, M5, M10, M15, M30, M45,
+    H1, H2, H3, H4, H6, H8, H12,
+    D1, D2, D3, W1, W2, Mo1, Mo3, Mo6, Mo12,
+}
+
+impl Interval {
+    pub const ALL: &'static [Interval] = &[
+        Interval::M1, Interval::M2, Interval::M3, Interval::M5, Interval::M10, Interval::M15, Interval::M30, Interval::M45,
+        Interval::H1, Interval::H2, Interval::H3, Interval::H4, Interval::H6, Interval::H8, Interval::H12,
+        Interval::D1, Interval::D2, Interval::D3, Interval::W1, Interval::W2, Interval::Mo1, Interval::Mo3, Interval::Mo6, Interval::Mo12,
+    ];
+
+    pub fn name(self) -> &'static str {
+        use Interval::*;
+        match self {
+            M1 => "1m", M2 => "2m", M3 => "3m", M5 => "5m", M10 => "10m", M15 => "15m", M30 => "30m", M45 => "45m",
+            H1 => "1h", H2 => "2h", H3 => "3h", H4 => "4h", H6 => "6h", H8 => "8h", H12 => "12h",
+            D1 => "D", D2 => "2D", D3 => "3D", W1 => "W", W2 => "2W", Mo1 => "M", Mo3 => "3M", Mo6 => "6M", Mo12 => "12M",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<Interval> {
+        Self::ALL.iter().copied().find(|i| i.name() == s)
+    }
+
+    /// Minutes per bar for intraday timeframes.
+    pub fn minutes(self) -> Option<i64> {
+        use Interval::*;
+        Some(match self {
+            M1 => 1, M2 => 2, M3 => 3, M5 => 5, M10 => 10, M15 => 15, M30 => 30, M45 => 45,
+            H1 => 60, H2 => 120, H3 => 180, H4 => 240, H6 => 360, H8 => 480, H12 => 720,
+            _ => return None,
+        })
+    }
+
+    pub fn days(self) -> Option<i64> {
+        match self { Interval::D1 => Some(1), Interval::D2 => Some(2), Interval::D3 => Some(3), _ => None }
+    }
+
+    pub fn weeks(self) -> Option<i64> {
+        match self { Interval::W1 => Some(1), Interval::W2 => Some(2), _ => None }
+    }
+
+    pub fn months(self) -> Option<u32> {
+        match self { Interval::Mo1 => Some(1), Interval::Mo3 => Some(3), Interval::Mo6 => Some(6), Interval::Mo12 => Some(12), _ => None }
+    }
+
+    pub fn is_intraday(self) -> bool {
+        self.minutes().is_some()
+    }
+}

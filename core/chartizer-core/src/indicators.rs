@@ -1,6 +1,7 @@
 //! The indicator library (Indicators.swift, IndicatorStyle.swift): overlays drawn on the price chart and oscillators
 //! drawn in panes below it. `Study::compute` returns the same lines, levels, ranges and fills as the Swift app.
-//! VWAP and the volume profiles have modules of their own; here they return an empty output.
+//! VWAP is computed by `vwap.rs`; the volume profiles (`volume_profile.rs`) are built and drawn by the chart, so here
+//! they return an empty output.
 
 use crate::ta::{self, max2, min2};
 use crate::Bar;
@@ -314,11 +315,23 @@ pub struct Study {
     pub params: Vec<f64>,
     pub color: String,
     pub style: Option<StudyStyle>,
+    /// VWAP: anchor, bands (None on VWAPs saved before anchors: no bands, session / year anchor).
+    pub vwap: Option<crate::vwap::VwapOptions>,
 }
 
 impl Study {
     pub fn new(kind: StudyKind) -> Self {
-        Study { kind, params: kind.params().iter().map(|p| p.1).collect(), color: kind.default_color().into(), style: None }
+        Study {
+            kind,
+            params: kind.params().iter().map(|p| p.1).collect(),
+            color: kind.default_color().into(),
+            style: None,
+            vwap: if kind == Vwap { Some(Default::default()) } else { None },
+        }
+    }
+
+    pub fn vwap_options(&self) -> crate::vwap::VwapOptions {
+        self.vwap.clone().unwrap_or(crate::vwap::VwapOptions { anchor: None, bands: vec![false, false, false], fill: true })
     }
 
     /// Parameter `i`, falling back to the kind's default.
@@ -345,6 +358,11 @@ impl Study {
     }
 
     pub fn compute(&self, bars: &[Bar], intraday: bool) -> StudyOutput {
+        self.compute_sessions(bars, intraday, false)
+    }
+
+    /// `utc_sessions`: 24-hour markets (crypto) start a new VWAP session at 00:00 UTC instead of New York midnight.
+    pub fn compute_sessions(&self, bars: &[Bar], intraday: bool, utc_sessions: bool) -> StudyOutput {
         let kind = self.kind;
         let src = if kind.default_source().is_none() { PriceSource::Close } else { self.source().unwrap_or(PriceSource::Close) };
         let c = src.values(bars);
@@ -376,7 +394,12 @@ impl Study {
         let (n, p) = (|i| self.n(i), |i| self.p(i));
 
         match kind {
-            VpVisible | VpFixed | Vwap => StudyOutput::default(),
+            VpVisible | VpFixed => StudyOutput::default(),
+            Vwap => {
+                let opts = self.vwap_options();
+                let anchor = crate::vwap::Anchor::parse(opts.anchor.as_deref(), intraday);
+                crate::vwap::output(crate::vwap::compute(bars, anchor, utc_sessions, 0), self)
+            }
             NetVolume => {
                 let d: Vec<f64> = bars.iter().map(|b| b.volume * (b.high + b.low + b.close) / 3.0).collect();
                 out(vec![line("Net $", d, None, LineStyle::Histogram)], &[0.0])

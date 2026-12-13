@@ -6,6 +6,8 @@ license.workspace = true
 description = "Chartizer's platform-neutral core: models, indicators, portfolios, options, chart layout."
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono-tz = { version = "0.10", default-features = false }
 
 [dev-dependencies]
 serde_json = "1"

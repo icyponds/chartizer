@@ -2,8 +2,11 @@
 //! written by the Swift code (`core/golden`, see `Tests/ChartizerTests/GoldenExportTests.swift`): same inputs, same
 //! numbers. Order of floating-point operations follows the Swift code so results match to the last bit.
 
+pub mod calendar;
 pub mod indicators;
 pub mod model;
 pub mod ta;
+pub mod volume_profile;
+pub mod vwap;
 
-pub use model::Bar;
+pub use model::{Bar, Interval};
