@@ -116,7 +116,7 @@ class ChartModel(dark: Boolean, private val filesDir: File) {
         quotes = o.keys().asSequence().associateWith { k -> o.getJSONArray(k).let { it.getDouble(0) to it.getDouble(1) } }
     }
 
-    fun setStudies(s: Set<String>) {
+    fun chooseStudies(s: Set<String>) {
         studies = s
         edit { Core.lib.cz_chart_set_studies(it, s.joinToString(",")) }
     }
@@ -151,7 +151,7 @@ fun App(model: ChartModel, extra: (String) -> String?) {
     var tab by remember { mutableIntStateOf(if (extra("tab") == "watchlist") 0 else 1) }
     val demo = extra("demo") != null
     LaunchedEffect(Unit) {
-        extra("studies")?.let { s -> model.setStudies(s.split(",").map { it.trim().uppercase() }.toSet()) }
+        extra("studies")?.let { s -> model.chooseStudies(s.split(",").map { it.trim().uppercase() }.toSet()) }
         extra("hover")?.split(",")?.mapNotNull { it.trim().toDoubleOrNull() }?.takeIf { it.size == 2 }?.let {
             Core.lib.cz_chart_hover(model.handle, it[0], it[1])
         }
@@ -301,7 +301,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean) {
                 model.studyList.forEach { (short, name) ->
                     val on = short.uppercase() in model.studies
                     FilterChip(selected = on, onClick = {
-                        model.setStudies(if (on) model.studies - short.uppercase() else model.studies + short.uppercase())
+                        model.chooseStudies(if (on) model.studies - short.uppercase() else model.studies + short.uppercase())
                     }, label = { Text(name) })
                 }
             }
