@@ -26,6 +26,7 @@ struct AgentSnapshot {
     var chainView: ([OptionColumn], Int, Bool)? = nil
     /// Crypto data source picked per symbol (Feed menu).
     var cryptoFeeds: [String: String]? = nil
+    var indexFeeds: [String: String]? = nil
     var magnetMode: Bool? = nil
     /// Brokerage data sources: order and the ones switched off.
     var dataSources: ([BrokerID], Set<BrokerID>)? = nil
@@ -47,7 +48,7 @@ extension Store {
     }
 
     func makeSnapshot() -> AgentSnapshot {
-        AgentSnapshot(layout: captureLayout(name: "", includeSymbol: false), symbol: selectedSymbol, compares: compareSymbols,
+        var snap = AgentSnapshot(layout: captureLayout(name: "", includeSymbol: false), symbol: selectedSymbol, compares: compareSymbols,
                                        drawings: drawings, watchlists: watchlists, selectedList: selectedListID,
                                        windows: { captureLiveCell(); return chartWindows }(),
                                        strategy: options.strategy, savedStrategies: options.saved, zoomBars: zoomBars,
@@ -58,6 +59,8 @@ extension Store {
                                        extHours: (extHoursColor, extHoursOpacity), timeZone: chartTimeZone, showLocalTime: showLocalTime, rightMargin: rightMargin,
                                        portfolios: portfolios,
                                        general: (LocalPrefs.shared.bool("flashTicks", default: Defaults.flashTicks), showFuturesNames, CloudSync.shared.enabled))
+        snap.indexFeeds = (LocalPrefs.shared.object(forKey: "index.feeds") as? [String: String]) ?? [:]
+        return snap
     }
 
     @discardableResult func undoAgentChange() -> Bool {
@@ -123,6 +126,14 @@ extension Store {
         selectedListID = s.selectedList
         options.strategy = s.strategy
         if zoomBars != s.zoomBars { zoomBars = s.zoomBars; priceScaleVersion += 1 }
+        if let f = s.indexFeeds, f != ((LocalPrefs.shared.object(forKey: "index.feeds") as? [String: String]) ?? [:]) {
+            LocalPrefs.shared.set(f.isEmpty ? nil : f, forKey: "index.feeds")
+            for sym in Set(f.keys).union(Set(watchlists.flatMap(\.symbols).map { $0.uppercased() })) where IndexCFD.family(sym) != nil {
+                BarCache.shared.remove(symbol: sym)
+            }
+            cryptoFeedVersion += 1
+            updateCryptoSubscriptions()
+        }
         if let f = s.cryptoFeeds, f != ((LocalPrefs.shared.object(forKey: "crypto.feeds") as? [String: String]) ?? [:]) {
             LocalPrefs.shared.set(f.isEmpty ? nil : f, forKey: "crypto.feeds")
             for sym in Set(f.keys).union(Set(watchlists.flatMap(\.symbols).map { $0.uppercased() })) where SymbolMap.cryptoProduct(sym) != nil {

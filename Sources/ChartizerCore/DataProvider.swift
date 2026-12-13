@@ -559,6 +559,8 @@ struct RoutedProvider: DataProvider {
     /// Every leaf series passes through here: times in order without duplicates, candles whose high and low contain
     /// open and close, and, for Yahoo intraday, stray zero-volume extended-hours prints pulled back into line.
     private func leafBars(_ symbol: String, _ interval: Interval) async throws -> [Bar] {
+        // An index name (NAS100, US500) shows the market picked for it: a perpetual, the future or the cash index.
+        if let e = IndexCFD.effective(symbol) { return try await leafBars(e, interval) }
         let raw = try await rawLeafBars(symbol, interval)
         // Spike repair for market feeds; not for FRED rates, stablecoin supply or DVOL, where one-day jumps are real.
         let src = source(symbol)
@@ -604,7 +606,14 @@ struct RoutedProvider: DataProvider {
         return try await leafBars(symbol, interval)
     }
 
-    private func leafQuotes(_ symbols: [String]) async throws -> [String: Quote] {
+    private func leafQuotes(_ symbols0: [String]) async throws -> [String: Quote] {
+        let index = Dictionary(symbols0.compactMap { s in IndexCFD.effective(s).map { (s, $0) } }, uniquingKeysWith: { a, _ in a })
+        if !index.isEmpty {
+            var out = try await leafQuotes(Array(Set(symbols0.filter { index[$0] == nil } + index.values)))
+            for (s, e) in index { if let q = out[e] { out[s] = q } }
+            return out
+        }
+        let symbols = symbols0
         let by = Dictionary(grouping: symbols, by: source)
         async let cq = (try? await crypto.quotes(symbols: by[.crypto] ?? [])) ?? [:]
         async let fq = (try? await FREDProvider.shared.quotes(symbols: by[.fred] ?? [])) ?? [:]

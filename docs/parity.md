@@ -38,6 +38,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 | Search: results, add to watchlist, instant local results | ✓ | 2026-12-12 sim | Type-anywhere is Mac-only (no hardware keyboard needed on iOS) |
 | Search: exchange column, flags, spot/perp tags | ✓ | 2026-12-12 sim | Exchange with flag and the type tag on the right of each result |
 | Crypto feed picker (venue, spot, perp), Hyperliquid, perp funding and OI | ✓ | 2026-12-12 sim | ⋯ → Data source; source under the quote, funding and OI on a second line (the header no longer runs off screen) |
+| Index sources for NAS100 / US500 / US30 / US2000 (Hyperliquid perp, CME futures, cash index), perp sessions in UTC | ✓ | 2026-12-12 sim | Source label under the quote in the chart header, same menu |
 | Settings: reset to defaults | ✓ | 2026-12-12 sim | Bottom of the Settings list |
 | Settings sections: General, Appearance, Chart, Data Sources, Sync (AI Control) | ✓ | 2026-12-12 sim | Mac: tabs along the top of a resizable Settings window that opens centered; iPhone: a list of pages, as in the system Settings app. AI Control is Mac-only (no MCP server on iOS) |
 | Settings: preferences (flash, names, futures names…) | ✓ | not yet | Flash, futures names, SEC email, data sources, sync, reset (AI control is Mac-only) |

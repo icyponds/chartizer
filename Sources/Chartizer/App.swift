@@ -151,7 +151,11 @@ struct ContentView: View {
                 // Keys typed while the search sheet is still opening (its field not focused yet) go into the query,
                 // so fast typing never drops a letter.
                 guard !(NSApp.keyWindow?.firstResponder is NSTextView),
-                      e.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+                      e.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return e }
+                // Backspace while the sheet opens edits the query: it must never reach the watchlist underneath,
+                // where Delete would remove the selected symbol.
+                if e.keyCode == 51 || e.keyCode == 117 { if !store.searchText.isEmpty { store.searchText.removeLast() }; return nil }
+                guard
                       let ch = e.characters, ch.count == 1, let sc = ch.unicodeScalars.first,
                       CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "!.:/-+*()^= ")).contains(sc) else { return e }
                 store.searchText += ch.uppercased()
@@ -459,7 +463,12 @@ struct WatchlistView: View {
                 if let l = store.currentList { Button("Rename list…") { listNameEdit = ListNameEdit(list: l.id, name: l.name) } }
                 }
             }
-            .onDeleteCommand { if let s = store.selectedSymbol { store.removeSymbol(s) } }
+            // ⌘⌫ removes the selected symbol (as in Finder). A plain Delete did too, so one stray Backspace, say
+            // while correcting a ticker being typed, silently dropped a row.
+            .onKeyPress(keys: [.delete, .deleteForward], phases: .down) { k in
+                guard k.modifiers.contains(.command), let s = store.selectedSymbol, !s.hasPrefix("###") else { return .ignored }
+                store.removeSymbol(s); return .handled
+            }
         }
         .sheet(item: $sectionEdit) { e in
             SectionNameSheet(title: e.old == nil ? "New section" : "Rename section", name: e.old?.capitalized ?? "") { n in
@@ -1063,10 +1072,12 @@ struct DetailView: View {
     private var floatingControls: some View {
         HStack(alignment: .bottom, spacing: 8) {
             let crypto = store.selectedSymbol.flatMap { SymbolMap.cryptoProduct($0) }
-            let broker = crypto == nil && store.selectedSymbol.map(BrokerSourceLabel.has) == true
-            if crypto != nil || broker || (store.error != nil && !store.bars.isEmpty) {
+            let index = store.selectedSymbol.flatMap { IndexCFD.family($0) } != nil
+            let broker = crypto == nil && !index && store.selectedSymbol.map(BrokerSourceLabel.has) == true
+            if crypto != nil || index || broker || (store.error != nil && !store.bars.isEmpty) {
                 HStack(spacing: 6) {
                     if crypto != nil, let sym = store.selectedSymbol { CryptoFeedLabel(symbol: sym).foregroundStyle(.secondary) }
+                    if index, let sym = store.selectedSymbol { IndexFeedLabel(symbol: sym).foregroundStyle(.secondary) }
                     if broker, let sym = store.selectedSymbol { BrokerSourceLabel(symbol: sym).foregroundStyle(.secondary) }
                     if let e = store.error, !store.bars.isEmpty { Text(e).foregroundStyle(.red).lineLimit(1) }
                 }
@@ -1283,6 +1294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 } }
             }
         }
+        if let r = ProcessInfo.processInfo.environment["CHARTIZER_CLICKTEST"].flatMap(Int.init) { WatchlistClickTest.run(row: r) }
         if ProcessInfo.processInfo.environment["CHARTIZER_HIDDEN"] == "1" {
             NSApp.setActivationPolicy(.accessory)
             let below = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
@@ -1380,4 +1392,58 @@ enum ThemeAppearance {
             w.invalidateShadow()
         }
     }
+}
+
+// MARK: - Debug hook: watchlist click test
+
+/// CHARTIZER_CLICKTEST=<row> (test copies): scrolls the watchlist down, then sends a real mouse click (down and up
+/// through the window, as AppKit delivers one) to that row, and logs every change of the list's scroll position with
+/// the call stack that made it, to stderr.
+@MainActor enum WatchlistClickTest {
+    static func run(row: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+            guard let w = NSApp.windows.first(where: { WindowTracker.id(of: $0) != nil }),
+                  let table = tables(in: w.contentView).max(by: { $0.numberOfRows < $1.numberOfRows }),
+                  let scroll = table.enclosingScrollView else { log("no watchlist table"); return }
+            let clip = scroll.contentView
+            clip.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: nil) { _ in
+                MainActor.assumeIsolated {
+                    let frames = Thread.callStackSymbols.dropFirst(2).prefix(28).map { l in
+                        l.split(separator: " ", omittingEmptySubsequences: true).dropFirst(3).joined(separator: " ")
+                    }.filter { !$0.contains("libdispatch") }
+                    log("scroll y=\(clip.bounds.origin.y)\n    " + frames.joined(separator: "\n    "))
+                }
+            }
+            table.scrollRowToVisible(min(table.numberOfRows - 1, 30))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                log("before click: y=\(clip.bounds.origin.y), rows \(table.numberOfRows), selected \(table.selectedRow)")
+                w.makeKey()
+                let r = table.rect(ofRow: min(row, table.numberOfRows - 1))
+                let p = table.convert(NSPoint(x: r.midX, y: r.midY), to: nil)
+                func ev(_ type: NSEvent.EventType) -> NSEvent? {
+                    NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+                }
+                w.ignoresMouseEvents = false
+                log("hit: \(String(describing: w.contentView?.hitTest(w.contentView!.convert(p, from: nil)).map { type(of: $0) }))")
+                // The mouse-up waits in the queue for the table's tracking loop, as with a real click.
+                if let up = ev(.leftMouseUp) { NSApp.postEvent(up, atStart: false) }
+                // Straight to the view under the point: the window would take a click in an app that isn't active
+                // (a hidden test copy never is) as a first click that only activates it.
+                if let down = ev(.leftMouseDown), let v = w.contentView?.hitTest(w.contentView!.convert(p, from: nil)) { v.mouseDown(with: down) }
+                log("clicked row \(row) at \(p)")
+                for t in [0.5, 2.0, 5.0] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + t) {
+                        log("after \(t)s: y=\(clip.bounds.origin.y), selected \(table.selectedRow)")
+                    }
+                }
+            }
+        }
+    }
+    private static func tables(in v: NSView?) -> [NSTableView] {
+        guard let v else { return [] }
+        return (v as? NSTableView).map { [$0] } ?? v.subviews.flatMap { tables(in: $0) }
+    }
+    private static func log(_ s: String) { FileHandle.standardError.write(("[clicktest] " + s + "\n").data(using: .utf8)!) }
 }

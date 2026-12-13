@@ -731,7 +731,7 @@ struct ChartView: View {
     private func recompute() {
         maLines = averages.map { $0.values(bars) }
         var so: [UUID: StudyOutput] = [:]
-        let utc = SymbolMap.cryptoProduct(symbol) != nil || CapSeries.of(symbol) != nil
+        let utc = SymbolMap.cryptoProduct(symbol) != nil || CapSeries.of(symbol) != nil || IndexCFD.perpBacked(symbol)
         for s in studies {
             so[s.id] = s.styled(s.kind == .netVolume ? NetVolumeService.output(s, symbol: symbol, interval: interval, bars: bars)
                                                      : s.compute(bars, intraday: interval.isIntraday, utcSessions: utc))
@@ -2060,7 +2060,7 @@ struct EventCardShape: Shape {
 
 extension ChartView {
     private var profileStudies: [Study] { studies.filter { $0.kind == .vpVisible || $0.kind == .vpFixed } }
-    private var utcSessions: Bool { SymbolMap.cryptoProduct(symbol) != nil || CapSeries.of(symbol) != nil }
+    private var utcSessions: Bool { SymbolMap.cryptoProduct(symbol) != nil || CapSeries.of(symbol) != nil || IndexCFD.perpBacked(symbol) }
 
     /// The finer timeframe each profile study wants (nil: the chart's own bars).
     private func profileSource(_ st: Study) -> Interval? {

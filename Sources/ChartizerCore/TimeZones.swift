@@ -10,7 +10,7 @@ enum ChartTimeZone {
     static func exchangeZone(_ symbol: String) -> TimeZone {
         let utcZone = TimeZone(identifier: "UTC")!
         guard !symbol.isEmpty else { return TimeZone(identifier: "America/New_York")! }
-        if SymbolMap.cryptoProduct(symbol) != nil || SymbolMap.dvolCurrency(symbol) != nil || SymbolMap.fredSeries(symbol) != nil
+        if SymbolMap.cryptoProduct(symbol) != nil || IndexCFD.perpBacked(symbol) || SymbolMap.dvolCurrency(symbol) != nil || SymbolMap.fredSeries(symbol) != nil
             || CapSeries.of(symbol) != nil || symbol.uppercased().hasPrefix("CRYPTOCAP:") { return utcZone }
         if Expr.parse(symbol) != nil {
             // A formula: the zone of its first symbol.

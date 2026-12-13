@@ -63,7 +63,7 @@ struct ChartStyle: Codable, Equatable {
 func isCloseOnly(_ bars: [Bar], symbol: String) -> Bool {
     let n = min(bars.count, 200)
     // Thin crypto markets have many single-trade minutes; those are real candles, not a close-only feed.
-    guard n > 0, SymbolMap.cryptoProduct(symbol) == nil else { return false }
+    guard n > 0, SymbolMap.cryptoProduct(symbol) == nil, !IndexCFD.perpBacked(symbol) else { return false }
     let flat = bars.suffix(n).filter { $0.high == $0.low }.count
     return Double(flat) / Double(n) > 0.8
 }

@@ -60,7 +60,7 @@ enum LogoResolver {
         if sym.range(of: "^[A-Z]{2}[0-9]{2}M?Y$", options: .regularExpression) != nil, let cc = bondPrefix[String(sym.prefix(2))] {
             return .flag(flag(cc))
         }
-        if usIndices.contains(sym) { return .flag(flag("US")) }
+        if usIndices.contains(sym) || IndexCFD.family(u) != nil { return .flag(flag("US")) }
         if let cc = countryIndices[sym] { return .flag(flag(cc)) }
         if (exch == "SSE" || exch == "SZSE") && sym.hasPrefix("000") && exch == "SSE" { return .flag(flag("CN")) }
         if exch == "SZSE" && sym.hasPrefix("399") { return .flag(flag("CN")) }

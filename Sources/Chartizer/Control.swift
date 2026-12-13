@@ -1108,10 +1108,16 @@ enum AppCommands {
             let i = try list(s, a); s.moveList(s.watchlists[i].id, by: try a.string("direction") == "left" ? -1 : 1); return s.watchlists.map(\.name)
         })
         c.append(AppCommand(name: "watchlist_add", summary: "Add a symbol to a watchlist, optionally into a section.",
-                   params: [.req("symbol", .string, "Symbol or formula"), .opt("section", .string, "Section name"), .opt("list", .string, "Watchlist (default: the one shown)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+                   params: [.req("symbol", .string, "Symbol or formula"), .opt("section", .string, "Section name"), .opt("after", .string, "Put it right below this symbol instead"),
+                            .opt("list", .string, "Watchlist (default: the one shown)")]) { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try list(s, a), sym = try a.string("symbol").uppercased().replacingOccurrences(of: " ", with: "")
             guard !s.watchlists[i].symbols.contains(sym) else { return "already there" }
-            s.watchlists[i].add(sym, toSection: a.optString("section")); Task { await s.refreshQuotes() }
+            if let after = a.optString("after")?.uppercased(), let k = s.watchlists[i].symbols.firstIndex(of: after) {
+                s.watchlists[i].symbols.insert(sym, at: k + 1)
+            } else {
+                s.watchlists[i].add(sym, toSection: a.optString("section"))
+            }
+            Task { await s.refreshQuotes() }
             return listInfo(s.watchlists[i])
         })
         c.append(AppCommand(name: "watchlist_remove", summary: "Remove a symbol from a watchlist.",
@@ -1283,11 +1289,34 @@ enum AppCommands {
             s.setCryptoFeed(f.uppercased(), for: sym)
             return ["symbol": sym, "feed": f.uppercased()]
         })
+        c.append(AppCommand(name: "list_index_feeds", summary: "For a CFD-style index name (NAS100, US100, US500, SPX500, US30, US2000; any broker prefix such as CAPITALCOM:), the markets it can show (Hyperliquid perpetual, CME futures, cash index) with their symbols and freshness, and which one the chart uses.",
+                            params: [.opt("symbol", .string, "Symbol (default: the chart's)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+            let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
+            guard let f = IndexCFD.family(sym), let k = IndexCFD.kind(sym) else {
+                throw ControlError("\(sym) isn't an index name with sources (\(IndexCFD.families.flatMap(\.aliases).joined(separator: ", ")))")
+            }
+            return ["symbol": sym, "index": f.name, "choice": IndexCFD.choice(sym)?.rawValue ?? "automatic",
+                    "automatic": IndexCFD.automatic(f).rawValue, "in_use": k.rawValue, "in_use_symbol": f.symbol(k) ?? NSNull(),
+                    "feeds": f.kinds.map { ["feed": $0.rawValue, "symbol": f.symbol($0) ?? "", "source": IndexCFD.sourceTitle(f, $0),
+                                            "freshness": IndexCFD.freshness(f, $0)] }]
+        })
+        c.append(AppCommand(name: "set_index_feed", summary: "Choose which market an index name (NAS100, US500 …) shows: 'perp' (Hyperliquid, live, history from late 2025), 'futures' (CME front month: live from a connected broker, else Yahoo 10 min late), 'cash' (the index itself, Yahoo) or 'automatic'.",
+                            params: [.req("feed", .string, "perp, futures, cash or automatic"), .opt("symbol", .string, "Symbol (default: the chart's)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+            let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
+            guard let f = IndexCFD.family(sym) else { throw ControlError("\(sym) isn't an index name with sources; see list_index_feeds") }
+            let v = try a.string("feed").lowercased()
+            if v == "automatic" || v == "default" { s.setIndexFeed(nil, for: sym); return ["symbol": sym, "feed": "automatic"] }
+            guard let k = IndexCFD.Kind(rawValue: v), f.symbol(k) != nil else {
+                throw ControlError("\(f.name) has \(f.kinds.map(\.rawValue).joined(separator: ", "))")
+            }
+            s.setIndexFeed(k, for: sym)
+            return ["symbol": sym, "feed": k.rawValue, "shows": f.symbol(k) ?? ""]
+        })
         c.append(AppCommand(name: "get_perp_stats", summary: "Funding rate (and its period), open interest in USD and mark price of a perpetual (Hyperliquid, OKX), e.g. HYPERLIQUID:BTCUSD.P.",
                             params: [.opt("symbol", .string, "Perpetual symbol (default: the chart's)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
             let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
             await CryptoDirectory.shared.ensureLoaded()
-            guard let p = CryptoDirectory.shared.resolve(sym), p.perp else { throw ControlError("\(sym) isn't a perpetual (add .P, e.g. HYPERLIQUID:BTCUSD.P)") }
+            guard let p = CryptoDirectory.shared.resolveLive(sym), p.perp else { throw ControlError("\(sym) isn't a perpetual (add .P, e.g. HYPERLIQUID:BTCUSD.P)") }
             guard let st = await MultiCryptoProvider().perpStats(p) else { throw ControlError("No data from \(p.venue.title)") }
             var out = st; out["symbol"] = p.symbol; return out
         })

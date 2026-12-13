@@ -179,7 +179,7 @@ final class Store {
             Task { @MainActor in
                 guard let self else { return }
                 self.cryptoBaselineAt = .distantPast
-                if let s = self.selectedSymbol, SymbolMap.cryptoProduct(s) != nil { await self.loadBars() }
+                if let s = self.selectedSymbol, SymbolMap.cryptoProduct(s) != nil || IndexCFD.perpBacked(s) { await self.loadBars() }
                 await self.refreshQuotes()
             }
         }
@@ -513,7 +513,7 @@ final class Store {
         let refreshBaseline = Date().timeIntervalSince(cryptoBaselineAt) > 300
         if refreshBaseline { cryptoBaselineAt = Date() } else {
             syms.removeAll { s in
-                guard let p = CryptoDirectory.shared.resolve(s), let t = cryptoStream.lastTickAt[p.key] else { return false }
+                guard let p = CryptoDirectory.shared.resolveLive(s), let t = cryptoStream.lastTickAt[p.key] else { return false }
                 return Date().timeIntervalSince(t) < 60 && quotes[s] != nil
             }
         }
@@ -533,7 +533,7 @@ final class Store {
         var all = Set(watchlists.flatMap(\.symbols)).union(gridSymbols)
         if let s = selectedSymbol { all.insert(s) }
         all.formUnion(compareSymbols)
-        cryptoStream.setPairs(Set(all.compactMap { CryptoDirectory.shared.resolve($0) }))
+        cryptoStream.setPairs(Set(all.compactMap { CryptoDirectory.shared.resolveLive($0) }))
     }
 
     /// Websocket ticks (coalesced, ≤4/s): update quotes and the chart's last candle, rolling to a new candle
@@ -542,7 +542,7 @@ final class Store {
         var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
         let symbols = Set(watchlists.flatMap(\.symbols) + [selectedSymbol].compactMap { $0 } + compareSymbols).union(gridSymbols)
         for s in symbols {
-            guard let p = CryptoDirectory.shared.resolve(s), let t = ticks[p.key], acceptPrice(s, t.price) else { continue }
+            guard let p = CryptoDirectory.shared.resolveLive(s), let t = ticks[p.key], acceptPrice(s, t.price) else { continue }
             let prev = quotes[s]?.previousClose ?? t.price
             quotes[s] = Quote(price: t.price, previousClose: prev)
             guard s == selectedSymbol, s == barsSymbol, Expr.parse(s) == nil, let last = bars.last else { continue }

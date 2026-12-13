@@ -373,6 +373,7 @@ struct ChartTab: View {
                 Text(SymbolMap.display(sym)).font(.headline).lineLimit(1)
                 TopQuote(cell: store.cell(sym)).font(.caption)
                 if SymbolMap.cryptoProduct(sym) != nil { CryptoFeedLabel(symbol: sym).font(.caption2).foregroundStyle(.secondary) }
+                else if IndexCFD.family(sym) != nil { IndexFeedLabel(symbol: sym).font(.caption2).foregroundStyle(.secondary) }
                 else { BrokerSourceLabel(symbol: sym).font(.caption2).foregroundStyle(.secondary) }
             }
             Spacer()

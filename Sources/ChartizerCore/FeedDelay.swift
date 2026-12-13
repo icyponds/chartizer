@@ -14,6 +14,7 @@ enum FeedDelay: Equatable {
 
     /// nil = real-time (or as close as the free feed gets): US stocks/ETFs, US indices, FX, crypto, CNBC bond yields.
     static func of(_ raw: String) -> FeedDelay? {
+        if let e = IndexCFD.effective(raw) { return of(e) }
         if Expr.parse(raw) != nil || SymbolMap.cryptoProduct(raw) != nil || SymbolMap.dvolCurrency(raw) != nil { return nil }
         if SymbolMap.fredSeries(raw) != nil { return .endOfDay(source: "FRED") }
         if let c = CapSeries.of(raw) {

@@ -48,10 +48,14 @@ final class CryptoDirectory: @unchecked Sendable {
     private init() {
         if let d = try? Data(contentsOf: cacheURL), let s = try? JSONDecoder().decode(Snapshot.self, from: d) { snap = s }
         // A list from before Hyperliquid and perpetuals were added is refreshed at once.
-        if snap == nil || Date().timeIntervalSince(snap!.fetched) > 86400 || snap?.markets[CryptoVenue.hyperliquid.rawValue] == nil { startRefresh() }
+        if snap == nil || Date().timeIntervalSince(snap!.fetched) > 86400 || snap?.markets[CryptoVenue.hyperliquid.rawValue] == nil
+            || snap?.markets[CryptoVenue.hyperliquid.rawValue]?["XYZ100/USD.P"] == nil { startRefresh() }
     }
 
     var isLoaded: Bool { lock.withLock { snap != nil } }
+
+    /// Waits for a market-list download in progress, if any (a symbol missing from an older cached list may be new).
+    func awaitRefresh() async { await lock.withLock { refreshTask }?.value }
 
     /// Waits for the first download when there is no cached list yet.
     func ensureLoaded() async {
@@ -128,6 +132,12 @@ final class CryptoDirectory: @unchecked Sendable {
 
     /// Where to get this symbol: "COINBASE:BTCUSD", "KRAKEN:KASUSD", "BINANCE:TRXUSDT", "BTC-USD", "CRYPTO:HYPEUSD".
     func resolve(_ raw: String) -> CryptoPair? { resolve(raw, override: true) }
+
+    /// For live prices (websocket, polling): also an index name whose feed is a perpetual (NAS100 on Hyperliquid).
+    func resolveLive(_ raw: String) -> CryptoPair? {
+        if let e = IndexCFD.effective(raw) { return SymbolMap.cryptoProduct(e) != nil ? resolve(e) : nil }
+        return resolve(raw)
+    }
 
     func resolve(_ raw0: String, override: Bool) -> CryptoPair? {
         let raw = override ? (feed(for: raw0) ?? raw0) : raw0
@@ -267,6 +277,9 @@ final class CryptoDirectory: @unchecked Sendable {
                 m["\(n)/USD.P"] = [n, n]
             }
         }
+        // Stock-index perpetuals from HIP-3 deployers (IndexCFD's sources), only these: listing every builder market
+        // would put TSLA, NVDA … perps in crypto search.
+        for (coin, base) in IndexCFD.hip3Perps { m["\(base)/USD.P"] = [coin, coin] }
         return m
     }
 
@@ -288,6 +301,8 @@ struct MultiCryptoProvider: DataProvider {
 
     private func pair(_ s: String) async -> CryptoPair? {
         await CryptoDirectory.shared.ensureLoaded()
+        if let p = CryptoDirectory.shared.resolve(s) { return p }
+        await CryptoDirectory.shared.awaitRefresh()
         return CryptoDirectory.shared.resolve(s)
     }
 
@@ -493,15 +508,23 @@ actor HyperliquidContexts {
 
     func context(_ p: CryptoPair) async -> [String: Any]? {
         if p.perp {
-            if perp == nil || Date().timeIntervalSince(perp!.0) > 5 { perp = (Date(), await load("metaAndAssetCtxs", key: "universe")) }
+            if perp == nil || Date().timeIntervalSince(perp!.0) > 5 {
+                var all = await load("metaAndAssetCtxs", key: "universe")
+                for dex in Set(IndexCFD.hip3Perps.map { String($0.0.split(separator: ":")[0]) }) {
+                    all.merge(await load("metaAndAssetCtxs", key: "universe", dex: dex)) { a, _ in a }
+                }
+                perp = (Date(), all)
+            }
             return perp?.1[p.rest]
         }
         if spot == nil || Date().timeIntervalSince(spot!.0) > 5 { spot = (Date(), await load("spotMetaAndAssetCtxs", key: "universe")) }
         return spot?.1[p.rest]
     }
 
-    private func load(_ type: String, key: String) async -> [String: [String: Any]] {
-        guard let a = await CryptoDirectory.hlPost(["type": type]) as? [Any], a.count == 2,
+    private func load(_ type: String, key: String, dex: String? = nil) async -> [String: [String: Any]] {
+        var body: [String: Any] = ["type": type]
+        if let dex { body["dex"] = dex }
+        guard let a = await CryptoDirectory.hlPost(body) as? [Any], a.count == 2,
               let uni = (a[0] as? [String: Any])?[key] as? [[String: Any]], let ctx = a[1] as? [[String: Any]] else { return [:] }
         var out: [String: [String: Any]] = [:]
         // Spot contexts are a longer list than the spot universe, in another order, and name their market ("coin":
