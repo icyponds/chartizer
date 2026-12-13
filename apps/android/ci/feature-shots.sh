@@ -1,0 +1,21 @@
+#!/bin/bash
+# Feature screenshots on the CI emulator (android.yml): menus and sheets opened by debug extras, on demo data.
+set -u
+APP=io.github.chartizer
+OUT=apps/android/shots
+shot() { # name, extras…
+  local name=$1; shift
+  adb shell pm clear $APP >/dev/null
+  adb shell am start -W -n $APP/.MainActivity --es demo 1 "$@" >/dev/null
+  sleep 8
+  adb exec-out screencap -p > "$OUT/$name.png"
+  adb shell am force-stop $APP
+}
+q() { printf "'%s'" "$1"; } # quoted for the device's shell
+
+OPS='[{"op":"newList","name":"Swing trades","id":"B0000000-0000-4000-8000-000000000001"},{"op":"addSection","name":"Semis"},{"op":"add","symbol":"NVDA","section":"SEMIS"},{"op":"add","symbol":"AMD"},{"op":"add","symbol":"TSM"},{"op":"addSection","name":"Energy"},{"op":"add","symbol":"XOM"},{"op":"add","symbol":"USOIL"}]'
+SET='{"studies":[{"id":"A","kind":"Bollinger Bands","params":[20,2],"colorHex":"#7E57C2"},{"id":"B","kind":"RSI","params":[9],"colorHex":"#E91E63","style":{"source":"hl2"}}],"movingAverages":[{"id":"1","kind":"EMA","length":21,"colorHex":"#FF9800"},{"id":"2","kind":"HMA","length":55,"colorHex":"#00897B","width":2},{"id":"3","kind":"SMA","length":200,"colorHex":"#212121"}]}'
+
+adb shell "cmd uimode night no"
+for p in lists row:3 add; do shot "watchlist-${p/:/-}" --es tab watchlist --es popup $p --es watchlist_ops "$(q "$OPS")"; done
+for p in studies averages; do shot "settings-$p" --es popup $p --es settings "$(q "$SET")"; done
