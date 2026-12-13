@@ -100,6 +100,11 @@ public sealed partial class MainWindow : Window
         {
             var w = new GridLength(e.NewSize.Width < 1150 ? 230 : 280);
             SideColumn.Width = TitleSideColumn.Width = w;
+            // Narrow windows: the text buttons become compact (their tooltips keep the names).
+            var narrow = e.NewSize.Width < 1300;
+            StudiesButton.Content = narrow ? "ƒx" : "Indicators";
+            CompareButton.Content = narrow ? "vs" : "Compare";
+            LayoutButton.Content = narrow ? new FontIcon { Glyph = "\uE74E", FontSize = 14 } : "Layout";
         };
         BuildDrawTools();
         BuildCompare();

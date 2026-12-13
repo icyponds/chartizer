@@ -32,7 +32,7 @@
                 <AutoSuggestBox x:Name="SymbolBox" PlaceholderText="Symbol" Width="150" QueryIcon="Find" QuerySubmitted="SymbolBox_QuerySubmitted" />
                 <ComboBox x:Name="IntervalBox" Width="86" SelectionChanged="IntervalBox_SelectionChanged" ToolTipService.ToolTip="Timeframe" />
                 <ComboBox x:Name="TypeBox" Width="140" SelectionChanged="TypeBox_SelectionChanged" ToolTipService.ToolTip="Chart type" />
-                <DropDownButton x:Name="StudiesButton" Content="Indicators">
+                <DropDownButton x:Name="StudiesButton" Content="Indicators" ToolTipService.ToolTip="Indicators">
                     <DropDownButton.Flyout>
                         <MenuFlyout x:Name="StudiesMenu" Placement="Bottom" />
                     </DropDownButton.Flyout>
