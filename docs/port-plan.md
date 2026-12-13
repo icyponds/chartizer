@@ -228,8 +228,18 @@ hash order, a different order each launch. The other platforms now write the Mac
   futures strikes, the later expiry of calendars, moving a leg's strike, the − / + steps, "Add leg" at the money,
   niceStep, realizedVol, round strikes. "Same expiry" is the device's calendar day. Checked against the recorded
   Swift answers (fixtures/rust-core/testStrategyBuilder.json: ~18,000 results, 0 differences).
-- [ ] Options view (the chain table's columns / strikes / cells, fitScale, the payoff chart's range, ticks, zoom and
-  pan, compactMoney), futures curve (curve_view, CurveSpec), net volume
+  Follow-up (parity: pick one rule for every platform later): "same expiry" (a chain's contract taken for a leg, a
+  moved strike's fill) is the device's calendar day on the Mac and iPhone (`add_theoretical_leg_in` / `set_strike` with
+  the device zone) but the New York day on Linux, Windows and Android (`add_theoretical_leg`, `oc::same_day`).
+- [x] Options view (options_view.rs): the chain table (columns with data, strikes shown, ATM row, spot line, fit
+  scale, every cell's text; one call per chain / setting / width, kept until one changes), compactMoney /
+  compactSigned, and the payoff chart's P&L range, round ticks with labels and hover readout (per frame: direct C
+  calls `cz_payoff_range`, `cz_payoff_ticks`, `cz_payoff_readout`) and its zoom after a scroll, drag, axis drag or
+  pinch (`PayoffView.clamped` too). Text formatting follows Swift's `String(format:)` (`printf_f`), so the payoff
+  axis on every platform now labels 0 "0.00" as the Mac does. Checked against the recorded Swift answers
+  (fixtures/rust-core/testOptionsView.json: ~17,000 results, 0 differences) and in test copies (the Options panel
+  with a strategy and its payoff chart: 1 pixel of 3.3 million differs).
+- [ ] Futures curve (curve_view, CurveSpec), net volume
 
 ### 5. Feeds onto chartizer-data
 - [ ] Port what's missing first: FRED, CNBC and DVOL fetches, crypto market cap (CMC / Gecko), WTIRoll, Hyperliquid (markets, bars, contexts, perp stats), IndexCFD choice / freshness, FeedDelay, DataValidation

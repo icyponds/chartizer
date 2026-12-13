@@ -4,7 +4,8 @@
 //! list with its stats. `demo` generates a realistic chain for offline screenshots.
 
 use crate::chart::{Anchor, Op, Rect, Rgba, Seg};
-use crate::format::{compact, fmt};
+use crate::format::{compact, fmt, printf_f};
+use crate::ta::{max2, min2};
 use crate::option_chain::{self as oc, OptionChain, OptionContract};
 use crate::options::{self, LegKind, OptionLeg, OptionModel, OptionRight, OptionStrategy, PayoffView, StrategyAnalysis};
 use crate::presets::{self, MarketView, Preset};
@@ -57,7 +58,7 @@ pub fn nice_step(x: f64) -> f64 {
 
 /// "1234.56" under 100 000, "123.5K" above (compactMoney).
 pub fn compact_money(v: f64) -> String {
-    if v >= 100_000.0 { compact(v) } else if v >= 100.0 { format!("{v:.0}") } else { format!("{v:.2}") }
+    if v >= 100_000.0 { compact(v) } else { printf_f(v, if v >= 100.0 { 0 } else { 2 }, false) }
 }
 
 /// "−$1.2K", "$350.00"; None is "Unlimited".
@@ -68,32 +69,29 @@ pub fn money(v: Option<f64>) -> String {
     }
 }
 
-/// Axis labels of the payoff chart: "−1.2K", "350".
+/// Axis labels of the payoff chart: "−1.2K", "350.00".
 pub fn compact_signed(v: f64) -> String {
-    if v == 0.0 {
-        return "0".into();
-    }
     format!("{}{}", if v < 0.0 { "−" } else { "" }, compact_money(v.abs()))
 }
 
 const DASH: &str = "–";
 
 fn price_text(v: Option<f64>) -> String {
-    v.map(|x| if x.abs() >= 1000.0 { format!("{x:.0}") } else { format!("{x:.2}") }).unwrap_or(DASH.into())
+    v.map(|x| printf_f(x, if x.abs() >= 1000.0 { 0 } else { 2 }, false)).unwrap_or(DASH.into())
 }
 
-/// A chain cell's text for a column (OptionChainView.cell).
+/// A chain cell's text for a column (OptionChainView.cellText).
 pub fn cell_text(col: &str, q: &OptionContract) -> String {
-    let g = |f: fn(&options::Greeks) -> f64, d: usize| q.greeks.as_ref().map(|x| format!("{:.*}", d, f(x))).unwrap_or(DASH.into());
+    let g = |f: fn(&options::Greeks) -> f64, d: usize| q.greeks.as_ref().map(|x| printf_f(f(x), d, false)).unwrap_or(DASH.into());
     match col {
         "bid" => price_text(q.bid),
         "ask" => price_text(q.ask),
         "mid" => price_text(q.mid()),
         "last" => price_text(q.last),
-        "change" => q.change.map(|c| format!("{c:+.2}")).unwrap_or(DASH.into()),
+        "change" => q.change.map(|c| printf_f(c, 2, true)).unwrap_or(DASH.into()),
         "volume" => q.volume.map(|v| compact(v as f64)).unwrap_or(DASH.into()),
         "oi" => q.open_interest.map(|v| compact(v as f64)).unwrap_or(DASH.into()),
-        "iv" => q.iv.map(|v| format!("{:.1}%", v * 100.0)).unwrap_or(DASH.into()),
+        "iv" => q.iv.map(|v| format!("{}%", printf_f(v * 100.0, 1, false))).unwrap_or(DASH.into()),
         "delta" => g(|x| x.delta, 2),
         "gamma" => g(|x| x.gamma, 4),
         "theta" => g(|x| x.theta, 2),
@@ -144,19 +142,58 @@ impl Default for ChainOptions {
 /// The strikes shown, the ATM one's index among them, and where the spot line goes (before row `spot_index`; the
 /// row count when every strike is below the underlying).
 pub fn shown_strikes(c: &OptionChain, o: &ChainOptions) -> (Vec<f64>, usize, usize) {
-    let all = c.strikes();
-    let calls: Vec<f64> = c.calls.iter().map(|x| x.strike).collect();
-    let two: Vec<f64> = c.puts.iter().map(|x| x.strike).filter(|k| calls.contains(k)).collect();
-    let ks: Vec<f64> = if o.two_sided_only && two.len() >= 5 { all.into_iter().filter(|k| two.contains(k)).collect() } else { all };
-    if ks.is_empty() {
-        return (ks, 0, 0);
+    let (shown, atm, above) = table_strikes(c, o.strikes as i64, o.all_strikes, o.two_sided_only);
+    let i = shown.iter().position(|k| *k == atm).unwrap_or(0);
+    let n = shown.len();
+    (shown, i, above.unwrap_or(n))
+}
+
+/// The table's columns: volume and open interest only when some contract has them.
+pub fn table_columns(c: &OptionChain, columns: &[String]) -> Vec<String> {
+    let all = || c.calls.iter().chain(c.puts.iter());
+    columns
+        .iter()
+        .filter(|col| match col.as_str() {
+            "volume" => all().any(|q| q.volume.is_some()),
+            "oi" => all().any(|q| q.open_interest.is_some()),
+            _ => true,
+        })
+        .cloned()
+        .collect()
+}
+
+/// The strikes shown (±`n` around the money, or all), the ATM strike (the table scrolls to it) and the row the spot
+/// line goes before (None: after the last). Strikes listed on one side only are hidden with `two_sided_only` unless
+/// fewer than five have both (OptionChainView.tableLayout).
+pub fn table_strikes(c: &OptionChain, n: i64, all: bool, two_sided_only: bool) -> (Vec<f64>, f64, Option<usize>) {
+    let mut two: Vec<f64> = Vec::new();
+    for k in c.calls.iter().map(|q| q.strike) {
+        if c.puts.iter().any(|p| p.strike == k) && !two.contains(&k) {
+            two.push(k);
+        }
     }
+    let strikes = c.strikes();
+    let ks: Vec<f64> = if two_sided_only && two.len() >= 5 { strikes.into_iter().filter(|k| two.contains(k)).collect() } else { strikes };
     let target = c.atm_strike().unwrap_or(c.underlying);
-    let i = (0..ks.len()).reduce(|a, b| if (ks[b] - target).abs() < (ks[a] - target).abs() { b } else { a }).unwrap_or(0);
-    let shown: Vec<f64> = if o.all_strikes { ks.clone() } else { ks[i.saturating_sub(o.strikes)..(i + o.strikes + 1).min(ks.len())].to_vec() };
-    let atm = shown.iter().position(|k| *k == ks[i]).unwrap_or(0);
-    let spot = shown.iter().position(|k| *k >= c.underlying).unwrap_or(shown.len());
-    (shown, atm, spot)
+    let atm = ks.iter().copied().reduce(|a, b| if (b - target).abs() < (a - target).abs() { b } else { a }).unwrap_or(c.underlying);
+    let i = ks.iter().position(|k| *k == atm).unwrap_or(0) as i64;
+    let shown: Vec<f64> = if all {
+        ks.clone()
+    } else {
+        let (lo, hi) = ((i - n).max(0) as usize, ((i + n + 1).min(ks.len() as i64)).max(0) as usize);
+        if lo <= hi { ks[lo..hi].to_vec() } else { Vec::new() }
+    };
+    let above = shown.iter().position(|k| *k >= c.underlying);
+    (shown, atm, above)
+}
+
+/// Below the table's natural width everything shrinks to fit, down to 70% (greeks columns are narrower).
+pub fn fit_scale(columns: &[String], width: f64) -> f64 {
+    if width.is_nan() || width <= 0.0 {
+        return 1.0;
+    }
+    let need = columns.iter().map(|c| if matches!(c.as_str(), "gamma" | "theta" | "vega" | "rho") { 46.0 } else { 54.0 } + 4.0).fold(0.0, |a, x| a + x) * 2.0 + 70.0;
+    min2(1.0, max2(0.7, width / need))
 }
 
 /// The chain table for its expiry. `strategy`: legs in it mark their cells (`inStrategy`).
@@ -515,15 +552,104 @@ pub fn payoff_rect(w: f64, h: f64) -> Rect {
 
 /// Visible P&L range: the user's, or fitted to the curves (always including zero).
 pub fn pnl_range(a: &StrategyAnalysis, view: Option<&PayoffView>) -> (f64, f64) {
+    pnl_range_of(&a.at_expiry, &a.at_date, view)
+}
+
+/// `pnl_range` from the two curves.
+pub fn pnl_range_of(at_expiry: &[f64], at_date: &[f64], view: Option<&PayoffView>) -> (f64, f64) {
     if let Some((l, h)) = view.and_then(|v| v.pnl_lo.zip(v.pnl_hi)) {
         return (l, h);
     }
-    let ys = a.at_expiry.iter().chain(a.at_date.iter());
-    let lo0 = ys.clone().cloned().fold(f64::INFINITY, f64::min).min(0.0);
-    let hi0 = ys.cloned().fold(f64::NEG_INFINITY, f64::max).max(0.0);
-    let (lo0, hi0) = (if lo0.is_finite() { lo0 } else { -1.0 }, if hi0.is_finite() { hi0 } else { 1.0 });
-    let pad = ((hi0 - lo0) * 0.08).max(1.0);
+    let ys: Vec<f64> = at_expiry.iter().chain(at_date.iter()).copied().collect();
+    let (mn, mx) = if ys.is_empty() { (-1.0, 1.0) } else { (crate::ta::swift_min(&ys), crate::ta::swift_max(&ys)) };
+    let (lo0, hi0) = (min2(mn, 0.0), max2(mx, 0.0));
+    let pad = max2((hi0 - lo0) * 0.08, 1.0);
     (lo0 - pad, hi0 + pad)
+}
+
+/// Axis ticks: value and label.
+pub type Ticks = Vec<(f64, String)>;
+
+/// Round ticks on both axes of the payoff chart with their labels (P&L: `compact_signed`, prices: `fmt`).
+pub fn payoff_ticks(lo: f64, hi: f64, x0: f64, x1: f64) -> (Ticks, Ticks) {
+    // Repeated addition, as Swift steps; a step too small to move the value stops at 10 000 ticks.
+    fn walk(from: f64, to: f64, step: f64, label: fn(f64) -> String) -> Ticks {
+        let mut out = Vec::new();
+        let mut v = (from / step).ceil() * step;
+        while v <= to && out.len() < 10_000 {
+            out.push((v, label(v)));
+            v += step;
+        }
+        out
+    }
+    (walk(lo, hi, nice_step((hi - lo) / 5.0), compact_signed), walk(x0, x1, nice_step((x1 - x0) / 5.0), fmt))
+}
+
+/// The hover readout at `fraction` of the width: price, P&L at expiry and on the date at the nearest curve point.
+pub fn payoff_readout(prices: &[f64], at_expiry: &[f64], at_date: &[f64], fraction: f64) -> String {
+    let n = prices.len().min(at_expiry.len()).min(at_date.len());
+    if n == 0 {
+        return String::new();
+    }
+    let (x0, x1) = (prices[0], prices[prices.len() - 1]);
+    let px = x0 + fraction * (x1 - x0);
+    let i = (((px - x0) / (x1 - x0) * (prices.len() - 1) as f64).round() as i64).clamp(0, n as i64 - 1) as usize;
+    format!("{}   expiry {}   date {}", fmt(prices[i]), compact_signed(at_expiry[i]), compact_signed(at_date[i]))
+}
+
+/// The price range zoomed by `factor` (<1 zooms in) around `price`.
+pub fn payoff_zoomed(v: &PayoffView, factor: f64, price: f64, spot: f64) -> PayoffView {
+    PayoffView::clamped(price - (price - v.lo) * factor, price + (v.hi - price) * factor, spot, v.pnl_lo, v.pnl_hi)
+}
+
+/// The price range moved by `dp`.
+pub fn payoff_panned(v: &PayoffView, dp: f64, spot: f64) -> PayoffView {
+    PayoffView::clamped(v.lo + dp, v.hi + dp, spot, v.pnl_lo, v.pnl_hi)
+}
+
+/// A drag along the price axis by `dx` points: right zooms in, left out, around the middle.
+pub fn payoff_price_axis_dragged(v: &PayoffView, dx: f64, spot: f64) -> PayoffView {
+    payoff_zoomed(v, (-dx / 200.0).exp(), (v.lo + v.hi) / 2.0, spot)
+}
+
+/// A drag on the plot by `dx`, `dy` (fractions of its size): the price range moves, and the P&L range when set.
+pub fn payoff_dragged(v: &PayoffView, dx: f64, dy: f64, spot: f64) -> PayoffView {
+    let dp = -dx * (v.hi - v.lo);
+    let (pl, ph) = match (v.pnl_lo, v.pnl_hi) {
+        (Some(l), Some(u)) => {
+            let d = dy * (u - l);
+            (Some(l + d), Some(u + d))
+        }
+        other => other,
+    };
+    PayoffView::clamped(v.lo + dp, v.hi + dp, spot, pl, ph)
+}
+
+/// A drag along the P&L axis by `dy` points: down squeezes (more P&L shown), up stretches; `lo`, `hi`: the range now.
+pub fn payoff_pnl_axis_dragged(v: &PayoffView, dy: f64, lo: f64, hi: f64, spot: f64) -> PayoffView {
+    let f = (dy / 200.0).exp();
+    let (l, u) = (v.pnl_lo.unwrap_or(lo), v.pnl_hi.unwrap_or(hi));
+    let (c, half) = ((l + u) / 2.0, (u - l) / 2.0 * f);
+    PayoffView::clamped(v.lo, v.hi, spot, Some(c - half), Some(c + half))
+}
+
+/// A pinch by `magnification` started at `fraction` of the width.
+pub fn payoff_pinched(v: &PayoffView, magnification: f64, fraction: f64, spot: f64) -> PayoffView {
+    let px = v.lo + fraction * (v.hi - v.lo);
+    payoff_zoomed(v, 1.0 / max2(magnification, 0.05), min2(max2(px, v.lo), v.hi), spot)
+}
+
+/// The scroll wheel / trackpad: horizontal pans by a price distance (`Some(dp)`), vertical zooms (factor, around the
+/// price at `fraction` of the width; up zooms in).
+pub fn payoff_scrolled(dx: f64, dy: f64, precise: bool, fraction: f64, width: f64, x0: f64, x1: f64) -> (Option<f64>, Option<(f64, f64)>) {
+    if dx.abs() > dy.abs() {
+        return (Some(-(dx / max2(width, 1.0)) * (x1 - x0)), None);
+    }
+    if dy == 0.0 {
+        return (None, None);
+    }
+    let step = if precise { 0.01 } else { 0.1 };
+    (None, Some((min2(max2(1.0 - dy * step, 0.5), 2.0), x0 + fraction * (x1 - x0))))
 }
 
 /// Rough width of a label, for placing the legend from the right edge.

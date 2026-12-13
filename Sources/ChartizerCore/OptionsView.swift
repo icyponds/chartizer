@@ -1,4 +1,5 @@
 import SwiftUI
+import ChartizerFFI
 
 // Options panel: the chain (calls | strike | puts, with IV and greeks) and the strategy builder with its payoff
 // diagram. Click a bid to sell, an ask to buy: the leg goes into the strategy on the right.
@@ -88,10 +89,56 @@ struct OptionChainView: View {
     private func w(_ c: OptionColumn) -> CGFloat { [.gamma, .theta, .vega, .rho].contains(c) ? colW - 8 * fit : colW }
     private func sideW(_ cols: [OptionColumn]) -> CGFloat { cols.map { w($0) + 4 }.reduce(0, +) }
     private var strikeW: CGFloat { (Platform.isPhone ? 64 : 70) * fit }
-    private func fitScale(_ cols: [OptionColumn]) -> CGFloat {
-        guard availableWidth > 0 else { return 1 }
-        let need = cols.map { ([.gamma, .theta, .vega, .rho].contains($0) ? 46.0 : 54.0) + 4 }.reduce(0, +) * 2 + 70
-        return min(1, max(0.7, availableWidth / need))
+    /// Below the table's natural width, everything shrinks to fit (down to 70%; options_view.rs).
+    static func fitScale(_ cols: [OptionColumn], width: CGFloat) -> CGFloat {
+        let r = RustCore.call("optNum", ["op": "fit", "columns": cols.map(\.rawValue), "width": RustCore.hex(Double(width))])
+        return CGFloat(RustCore.num(r?["r"]) ?? 1)
+    }
+
+    /// What the table shows (options_view.rs): its columns (volume / open interest only when the chain has some), the
+    /// strikes, the ATM strike (scrolled to), the row the spot line goes before (nil: after the last), the scale, and
+    /// each row's call and put texts (nil: not listed).
+    struct Table {
+        var cols: [OptionColumn] = [], shown: [Double] = [], atm = 0.0, firstAbove: Int?, scale: CGFloat = 1
+        var calls: [[String]?] = [], puts: [[String]?] = []
+    }
+    /// The last table, read again while nothing it depends on changed (the view redraws on hover and scroll).
+    nonisolated(unsafe) private static var lastTable: (key: Int, table: Table)?
+
+    static func table(_ c: OptionChain, columns: [OptionColumn], strikeCount: Int, allStrikes: Bool, twoSidedOnly: Bool, width: CGFloat) -> Table {
+        var h = Hasher()
+        h.combine(c.symbol); h.combine(c.underlying); h.combine(c.expiry); h.combine(c.calls); h.combine(c.puts)
+        h.combine(columns); h.combine(strikeCount); h.combine(allStrikes); h.combine(twoSidedOnly); h.combine(Double(width).bitPattern)
+        let key = h.finalize()
+        if let last = lastTable, last.key == key { return last.table }
+        var a: [String: Any] = ["chain": StrategyBuild.chainJSON(c), "columns": columns.map(\.rawValue), "n": strikeCount, "all": allStrikes]
+        a["two"] = twoSidedOnly; a["width"] = RustCore.hex(Double(width))
+        var t = Table()
+        t.atm = c.underlying
+        if let r = RustCore.call("optTable", a) {
+            t.cols = ((r["cols"] as? [String]) ?? []).compactMap(OptionColumn.init(rawValue:))
+            t.shown = RustCore.dec(r["shown"]) ?? []
+            t.atm = RustCore.num(r["atm"]) ?? c.underlying
+            t.firstAbove = r["above"] as? Int
+            t.scale = CGFloat(RustCore.num(r["scale"]) ?? 1)
+            t.calls = ((r["calls"] as? [Any]) ?? []).map { $0 as? [String] }
+            t.puts = ((r["puts"] as? [Any]) ?? []).map { $0 as? [String] }
+        }
+        lastTable = (key, t)
+        return t
+    }
+
+    /// The table's layout alone (`table` without the texts).
+    static func tableLayout(_ c: OptionChain, columns: [OptionColumn], strikeCount: Int, allStrikes: Bool, twoSidedOnly: Bool)
+        -> (cols: [OptionColumn], shown: [Double], atm: Double, firstAbove: Int?) {
+        let t = table(c, columns: columns, strikeCount: strikeCount, allStrikes: allStrikes, twoSidedOnly: twoSidedOnly, width: 0)
+        return (t.cols, t.shown, t.atm, t.firstAbove)
+    }
+
+    /// A chain cell's text (options_view.rs).
+    static func cellText(_ col: OptionColumn, _ q: OptionContract?) -> String {
+        guard let q else { return "" }
+        return (RustCore.call("optCell", ["col": col.rawValue, "contract": StrategyBuild.contractRow(q)])?["r"] as? String) ?? ""
     }
 
     var body: some View {
@@ -197,22 +244,9 @@ struct OptionChainView: View {
     }
 
     private func table(_ c: OptionChain, _ o: OptionsState) -> some View {
-        // Columns with nothing in them for this chain (Yahoo has no volume / open interest on many index options) are left out.
-        let cols = o.columns.filter { col in
-            switch col {
-            case .volume: (c.calls + c.puts).contains { $0.volume != nil }
-            case .openInterest: (c.calls + c.puts).contains { $0.openInterest != nil }
-            default: true
-            }
-        }
-        let twoSided = Set(c.calls.map(\.strike)).intersection(c.puts.map(\.strike))
-        // Strikes listed on one side only are hidden unless that would leave almost nothing.
-        let ks = o.twoSidedOnly && twoSided.count >= 5 ? c.strikes.filter { twoSided.contains($0) } : c.strikes
-        let atm = ks.min { abs($0 - (c.atmStrike ?? c.underlying)) < abs($1 - (c.atmStrike ?? c.underlying)) } ?? c.underlying
-        let i = ks.firstIndex(of: atm) ?? 0
-        let shown = o.allStrikes ? ks : Array(ks[max(i - o.strikeCount, 0)..<min(i + o.strikeCount + 1, ks.count)])
-        let firstAbove = shown.firstIndex { $0 >= c.underlying }
-        let scale = fitScale(cols)
+        let t = Self.table(c, columns: o.columns, strikeCount: o.strikeCount, allStrikes: o.allStrikes, twoSidedOnly: o.twoSidedOnly, width: availableWidth)
+        let cols = t.cols, shown = t.shown, atm = t.atm, firstAbove = t.firstAbove
+        let scale = t.scale
         return ScrollView(.horizontal) { VStack(spacing: 0) {
             // Header: CALLS | strike | PUTS
             HStack(spacing: 0) {
@@ -233,7 +267,7 @@ struct OptionChainView: View {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(shown.enumerated()), id: \.element) { n, k in
                             if n == firstAbove { spotRow(c) }
-                            row(k, c, cols)
+                            row(n, k, c, t)
                         }
                         if firstAbove == nil { spotRow(c) }
                     }
@@ -262,18 +296,25 @@ struct OptionChainView: View {
         .padding(.vertical, 2)
     }
 
-    private func row(_ k: Double, _ c: OptionChain, _ cols: [OptionColumn]) -> some View {
+    private func row(_ n: Int, _ k: Double, _ c: OptionChain, _ t: Table) -> some View {
         let call = c.call(k), put = c.put(k)
+        let cols = t.cols
+        let callTexts: [String]? = t.calls.indices.contains(n) ? t.calls[n] : nil
+        let putTexts: [String]? = t.puts.indices.contains(n) ? t.puts[n] : nil
+        func text(_ texts: [String]?, _ col: OptionColumn) -> String {
+            guard let texts, let i = cols.firstIndex(of: col), i < texts.count else { return "" }
+            return texts[i]
+        }
         let legs = store.options.strategy.legs
         let inCall = legs.contains { $0.kind == .call && $0.strike == k && Calendar.current.isDate($0.expiry, inSameDayAs: c.expiry) }
         let inPut = legs.contains { $0.kind == .put && $0.strike == k && Calendar.current.isDate($0.expiry, inSameDayAs: c.expiry) }
         let itmTint = Color(red: 1, green: 0.96, blue: 0.82)
         return HStack(spacing: 0) {
-            HStack(spacing: 0) { ForEach(cols) { cell($0, call) } }
+            HStack(spacing: 0) { ForEach(cols) { cell($0, call, text(callTexts, $0)) } }
                 .background(k < c.underlying ? itmTint : .clear)
                 .overlay(alignment: .leading) { if inCall { Rectangle().fill(Color.accentColor).frame(width: 3) } }
             Text(fmt(k)).fontWeight(.semibold).frame(width: strikeW).background(Color.secondary.opacity(0.08))
-            HStack(spacing: 0) { ForEach(cols.reversed()) { cell($0, put) } }
+            HStack(spacing: 0) { ForEach(cols.reversed()) { cell($0, put, text(putTexts, $0)) } }
                 .background(k > c.underlying ? itmTint : .clear)
                 .overlay(alignment: .trailing) { if inPut { Rectangle().fill(Color.accentColor).frame(width: 3) } }
         }
@@ -282,27 +323,7 @@ struct OptionChainView: View {
         .id(k)
     }
 
-    @ViewBuilder private func cell(_ col: OptionColumn, _ q: OptionContract?) -> some View {
-        let text: String = {
-            guard let q else { return "" }
-            func p(_ v: Double?) -> String { v.map { String(format: abs($0) >= 1000 ? "%.0f" : "%.2f", $0) } ?? "–" }
-            switch col {
-            case .bid: return p(q.bid)
-            case .ask: return p(q.ask)
-            case .mid: return p(q.mid)
-            case .last: return p(q.last)
-            case .change: return q.change.map { String(format: "%+.2f", $0) } ?? "–"
-            case .volume: return q.volume.map { compact(Double($0)) } ?? "–"
-            case .openInterest: return q.openInterest.map { compact(Double($0)) } ?? "–"
-            case .iv: return q.iv.map { String(format: "%.1f%%", $0 * 100) } ?? "–"
-            case .delta: return q.greeks.map { String(format: "%.2f", $0.delta) } ?? "–"
-            case .gamma: return q.greeks.map { String(format: "%.4f", $0.gamma) } ?? "–"
-            case .theta: return q.greeks.map { String(format: "%.2f", $0.theta) } ?? "–"
-            case .vega: return q.greeks.map { String(format: "%.2f", $0.vega) } ?? "–"
-            case .rho: return q.greeks.map { String(format: "%.2f", $0.rho) } ?? "–"
-            case .theo: return p(q.theo)
-            }
-        }()
+    @ViewBuilder private func cell(_ col: OptionColumn, _ q: OptionContract?, _ text: String) -> some View {
         let color: Color = col == .change ? ((q?.change ?? 0) >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645")) : .primary
         if let q, col == .bid || col == .ask {
             // Sell at the bid, buy at the ask.
@@ -536,9 +557,11 @@ struct StrategyBuilderView: View {
     }
 }
 
-func compactMoney(_ v: Double) -> String {
-    v >= 100_000 ? compact(v) : String(format: v >= 100 ? "%.0f" : "%.2f", v)
-}
+/// "1234.56" under 100 000, "123.5K" above (options_view.rs).
+func compactMoney(_ v: Double) -> String { (RustCore.call("optMoney", ["v": RustCore.hex(v)])?["money"] as? String) ?? "" }
+
+/// Payoff axis labels: "−1.2K", "350.00".
+func compactSigned(_ v: Double) -> String { (RustCore.call("optMoney", ["v": RustCore.hex(v)])?["signed"] as? String) ?? "" }
 
 // MARK: - Payoff diagram
 
@@ -558,30 +581,21 @@ struct PayoffChart: View {
     /// What the scroll monitor needs from the last layout.
     final class Box { var rect = CGRect.zero; var x0 = 0.0, x1 = 1.0, lo = 0.0, hi = 1.0; var hover: CGPoint?; var monitor: Any?; var zoom: ((Double, Double) -> Void)?; var pan: ((Double) -> Void)? }
 
-    /// Visible P&L range: the user's, or fitted to the curves (always including zero).
-    private func pnlRange(_ a: StrategyAnalysis) -> (Double, Double) {
-        if let l = view?.pnlLo, let h = view?.pnlHi { return (l, h) }
-        let ys = a.atExpiry + a.atDate
-        let lo0 = min(ys.min() ?? -1, 0), hi0 = max(ys.max() ?? 1, 0)
-        let pad = max((hi0 - lo0) * 0.08, 1)
-        return (lo0 - pad, hi0 + pad)
-    }
-
     /// Zoom the price range by `factor` (<1 zooms in) around `price`.
     private func zoom(_ factor: Double, at price: Double, from v: PayoffView) {
-        onView(PayoffView.clamped(price - (price - v.lo) * factor, price + (v.hi - price) * factor, spot: spot, pnlLo: v.pnlLo, pnlHi: v.pnlHi))
+        onView(PayoffMath.zoomed(v, factor, at: price, spot: spot))
     }
 
     var body: some View {
         GeometryReader { geo in
             let a = analysis
             let rect = CGRect(x: 52, y: 8, width: geo.size.width - 60, height: geo.size.height - 30)
-            let (lo, hi) = pnlRange(a)
+            let (lo, hi) = PayoffMath.pnlRange(a, view: view)
             let x0 = a.prices.first ?? 0, x1 = a.prices.last ?? 1
             let current = PayoffView(lo: x0, hi: x1, pnlLo: view?.pnlLo, pnlHi: view?.pnlHi)
             let _ = { box.rect = rect; box.x0 = x0; box.x1 = x1; box.lo = lo; box.hi = hi
                       box.zoom = { f, px in zoom(f, at: px, from: current) }
-                      box.pan = { dp in onView(PayoffView.clamped(x0 + dp, x1 + dp, spot: spot, pnlLo: view?.pnlLo, pnlHi: view?.pnlHi)) } }()
+                      box.pan = { dp in onView(PayoffMath.panned(current, by: dp, spot: spot)) } }()
             let fx: (Double) -> CGFloat = { rect.minX + CGFloat(($0 - x0) / max(x1 - x0, 1e-9)) * rect.width }
             let fy: (Double) -> CGFloat = { rect.maxY - CGFloat(($0 - lo) / max(hi - lo, 1e-9)) * rect.height }
             Canvas { ctx, _ in
@@ -596,18 +610,14 @@ struct PayoffChart: View {
                 }
                 // Grid and labels
                 // Round tick values on both axes.
-                let ystep = Store.niceStep((hi - lo) / 5), xstep = Store.niceStep((x1 - x0) / 5)
-                var v = (lo / ystep).rounded(.up) * ystep
-                while v <= hi {
+                let ticks = PayoffMath.ticks(lo: lo, hi: hi, x0: x0, x1: x1)
+                for (v, label) in ticks.ys {
                     var g = Path(); g.move(to: CGPoint(x: rect.minX, y: fy(v))); g.addLine(to: CGPoint(x: rect.maxX, y: fy(v)))
                     ctx.stroke(g, with: .color(.secondary.opacity(0.12)), lineWidth: 0.5)
-                    ctx.draw(Text(compactSigned(v)).font(.system(size: 9)).foregroundColor(.secondary), at: CGPoint(x: rect.minX - 4, y: fy(v)), anchor: .trailing)
-                    v += ystep
+                    ctx.draw(Text(label).font(.system(size: 9)).foregroundColor(.secondary), at: CGPoint(x: rect.minX - 4, y: fy(v)), anchor: .trailing)
                 }
-                var x = (x0 / xstep).rounded(.up) * xstep
-                while x <= x1 {
-                    ctx.draw(Text(fmt(x)).font(.system(size: 9)).foregroundColor(.secondary), at: CGPoint(x: fx(x), y: rect.maxY + 4), anchor: .top)
-                    x += xstep
+                for (x, label) in ticks.xs {
+                    ctx.draw(Text(label).font(.system(size: 9)).foregroundColor(.secondary), at: CGPoint(x: fx(x), y: rect.maxY + 4), anchor: .top)
                 }
                 var zero = Path(); zero.move(to: CGPoint(x: rect.minX, y: fy(0))); zero.addLine(to: CGPoint(x: rect.maxX, y: fy(0)))
                 ctx.stroke(zero, with: .color(.secondary.opacity(0.6)), lineWidth: 1)
@@ -632,11 +642,10 @@ struct PayoffChart: View {
                 }
                 // Hover readout
                 if let h = hover, rect.contains(h) {
-                    let px = x0 + Double((h.x - rect.minX) / rect.width) * (x1 - x0)
-                    let i = min(max(Int(((px - x0) / (x1 - x0) * Double(a.prices.count - 1)).rounded()), 0), a.prices.count - 1)
+                    let readout = PayoffMath.readout(a, fraction: Double((h.x - rect.minX) / rect.width))
                     var v = Path(); v.move(to: CGPoint(x: h.x, y: rect.minY)); v.addLine(to: CGPoint(x: h.x, y: rect.maxY))
                     ctx.stroke(v, with: .color(.secondary.opacity(0.5)), lineWidth: 1)
-                    let txt = Text("\(fmt(a.prices[i]))   expiry \(compactSigned(a.atExpiry[i]))   date \(compactSigned(a.atDate[i]))")
+                    let txt = Text(readout)
                         .font(.system(size: 10).monospacedDigit())
                     ctx.draw(txt, at: CGPoint(x: rect.minX + 6, y: rect.minY + 2), anchor: .topLeading)
                 }
@@ -657,19 +666,13 @@ struct PayoffChart: View {
                     let w = max(rect.width, 1), h = max(rect.height, 1)
                     switch mode {
                     case .pan:
-                        let dp = -Double(g.translation.width / w) * (v.hi - v.lo)
-                        var pl = v.pnlLo, ph = v.pnlHi
-                        if let l = pl, let u = ph { let dy = Double(g.translation.height / h) * (u - l); pl = l + dy; ph = u + dy }
-                        onView(PayoffView.clamped(v.lo + dp, v.hi + dp, spot: spot, pnlLo: pl, pnlHi: ph))
+                        onView(PayoffMath.dragged(v, dx: Double(g.translation.width / w), dy: Double(g.translation.height / h), spot: spot))
                     case .priceAxis:
                         // Drag right to zoom in, left to zoom out, around the middle.
-                        zoom(exp(-Double(g.translation.width) / 200), at: (v.lo + v.hi) / 2, from: v)
+                        onView(PayoffMath.priceAxisDragged(v, Double(g.translation.width), spot: spot))
                     case .pnlAxis:
                         // Drag down to squeeze (show more P&L), up to stretch.
-                        let f = exp(Double(g.translation.height) / 200)
-                        let (l, u) = (v.pnlLo ?? lo, v.pnlHi ?? hi)
-                        let c = (l + u) / 2, half = (u - l) / 2 * f
-                        onView(PayoffView.clamped(v.lo, v.hi, spot: spot, pnlLo: c - half, pnlHi: c + half))
+                        onView(PayoffMath.pnlAxisDragged(v, Double(g.translation.height), lo: lo, hi: hi, spot: spot))
                     }
                 }
                 .onEnded { _ in drag = nil })
@@ -677,8 +680,7 @@ struct PayoffChart: View {
                 .onChanged { g in
                     if pinch == nil { pinch = current }
                     guard let v = pinch else { return }
-                    let px = v.lo + Double((g.startLocation.x - rect.minX) / max(rect.width, 1)) * (v.hi - v.lo)
-                    zoom(1 / max(g.magnification, 0.05), at: min(max(px, v.lo), v.hi), from: v)
+                    onView(PayoffMath.pinched(v, Double(g.magnification), fraction: Double((g.startLocation.x - rect.minX) / max(rect.width, 1)), spot: spot))
                 }
                 .onEnded { _ in pinch = nil })
             .onTapGesture(count: 2) { onView(nil) }
@@ -696,8 +698,6 @@ struct PayoffChart: View {
         }
     }
 
-    private func compactSigned(_ v: Double) -> String { (v < 0 ? "−" : "") + compactMoney(abs(v)) }
-
     /// Scroll wheel / trackpad over the chart, the same directions as the main chart: vertical zooms around the
     /// cursor (up zooms in), horizontal pans.
     private func installScroll() {
@@ -706,14 +706,9 @@ struct PayoffChart: View {
         let b = box
         b.monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { e in
             guard let h = b.hover, b.rect.contains(h), e.window?.identifier?.rawValue != "chartizer.settings" else { return e }
-            let dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
-            if abs(dx) > abs(dy) {
-                b.pan?(-Double(dx / max(b.rect.width, 1)) * (b.x1 - b.x0))
-            } else if dy != 0 {
-                let step = e.hasPreciseScrollingDeltas ? 0.01 : 0.1
-                let px = b.x0 + Double((h.x - b.rect.minX) / max(b.rect.width, 1)) * (b.x1 - b.x0)
-                b.zoom?(min(max(1 - Double(dy) * step, 0.5), 2), px)
-            }
+            let s = PayoffMath.scrolled(dx: Double(e.scrollingDeltaX), dy: Double(e.scrollingDeltaY), precise: e.hasPreciseScrollingDeltas,
+                                        fraction: Double((h.x - b.rect.minX) / max(b.rect.width, 1)), width: Double(b.rect.width), x0: b.x0, x1: b.x1)
+            if let dp = s.pan { b.pan?(dp) } else if let z = s.zoom { b.zoom?(z.factor, z.price) }
             return nil
         }
         #endif
@@ -722,6 +717,109 @@ struct PayoffChart: View {
         #if os(macOS)
         if let m = box.monitor { NSEvent.removeMonitor(m); box.monitor = nil }
         #endif
+    }
+}
+
+/// The payoff chart's numbers: the P&L range, round ticks with their labels, the hover readout, and the zoom after
+/// a scroll, drag or pinch (PayoffView.clamped keeps it sane).
+enum PayoffMath {
+    /// Visible P&L range: the user's, or fitted to the curves (always including zero). Per frame: a direct C call.
+    static func pnlRange(_ a: StrategyAnalysis, view: PayoffView?) -> (Double, Double) {
+        var out = [-1.0, 1.0]
+        let pl = view?.pnlLo, ph = view?.pnlHi
+        let has: Int32 = pl != nil && ph != nil ? 1 : 0
+        a.atExpiry.withUnsafeBufferPointer { e in
+            a.atDate.withUnsafeBufferPointer { d in
+                out.withUnsafeMutableBufferPointer { o in
+                    cz_payoff_range(e.baseAddress, e.count, d.baseAddress, d.count, has, pl ?? 0, ph ?? 0, o.baseAddress)
+                }
+            }
+        }
+        return (out[0], out[1])
+    }
+
+    private static func text(_ p: UnsafeMutablePointer<CChar>?) -> String {
+        guard let p else { return "" }
+        defer { cz_free(p) }
+        return String(cString: p)
+    }
+
+    /// Round tick values on both axes, with their labels.
+    static func ticks(lo: Double, hi: Double, x0: Double, x1: Double) -> (ys: [(Double, String)], xs: [(Double, String)]) {
+        let lines = text(cz_payoff_ticks(lo, hi, x0, x1)).split(separator: "\n", omittingEmptySubsequences: true)
+        var ys: [(Double, String)] = [], xs: [(Double, String)] = []
+        var prices = false
+        for l in lines {
+            if l == "|" { prices = true; continue }
+            let parts = l.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, let bits = UInt64(parts[0], radix: 16) else { continue }
+            let tick = (Double(bitPattern: bits), String(parts[1]))
+            if prices { xs.append(tick) } else { ys.append(tick) }
+        }
+        return (ys, xs)
+    }
+
+    /// The readout at `fraction` of the width: price, P&L at expiry and on the date at the nearest curve point.
+    static func readout(_ a: StrategyAnalysis, fraction: Double) -> String {
+        let n = min(a.prices.count, a.atExpiry.count, a.atDate.count)
+        return a.prices.withUnsafeBufferPointer { p in
+            a.atExpiry.withUnsafeBufferPointer { e in
+                a.atDate.withUnsafeBufferPointer { d in text(cz_payoff_readout(p.baseAddress, e.baseAddress, d.baseAddress, n, fraction)) }
+            }
+        }
+    }
+
+    static func view(_ r: [String: Any]?) -> PayoffView? {
+        guard let v = r?["view"] as? [String: Any], let lo = RustCore.num(v["lo"]), let hi = RustCore.num(v["hi"]) else { return nil }
+        return PayoffView(lo: lo, hi: hi, pnlLo: RustCore.num(v["pl"]), pnlHi: RustCore.num(v["ph"]))
+    }
+
+    private static func call(_ op: String, _ v: PayoffView, spot: Double, _ extra: [String: Double]) -> PayoffView {
+        let o: (Double?) -> Any = { $0.map(RustCore.hex) ?? NSNull() }
+        var a: [String: Any] = ["op": op, "spot": RustCore.hex(spot)]
+        a["view"] = ["lo": RustCore.hex(v.lo), "hi": RustCore.hex(v.hi), "pl": o(v.pnlLo), "ph": o(v.pnlHi)] as [String: Any]
+        for (k, x) in extra { a[k] = RustCore.hex(x) }
+        return view(RustCore.call("optPayoff", a)) ?? v
+    }
+
+    /// The price range zoomed by `factor` (<1 zooms in) around `price`.
+    static func zoomed(_ v: PayoffView, _ factor: Double, at price: Double, spot: Double) -> PayoffView {
+        call("zoom", v, spot: spot, ["factor": factor, "price": price])
+    }
+
+    /// The price range moved by `dp`.
+    static func panned(_ v: PayoffView, by dp: Double, spot: Double) -> PayoffView { call("pan", v, spot: spot, ["dp": dp]) }
+
+    /// A drag on the plot by `dx`, `dy` (fractions of its size): the price range moves, and the P&L range when set.
+    static func dragged(_ v: PayoffView, dx: Double, dy: Double, spot: Double) -> PayoffView { call("drag", v, spot: spot, ["dx": dx, "dy": dy]) }
+
+    /// A drag along the price axis by `dx` points: right zooms in, left out, around the middle.
+    static func priceAxisDragged(_ v: PayoffView, _ dx: Double, spot: Double) -> PayoffView { call("priceAxis", v, spot: spot, ["dx": dx]) }
+
+    /// A drag along the P&L axis by `dy` points: down squeezes (more P&L shown), up stretches. `lo`, `hi`: the range
+    /// shown now.
+    static func pnlAxisDragged(_ v: PayoffView, _ dy: Double, lo: Double, hi: Double, spot: Double) -> PayoffView {
+        call("pnlAxis", v, spot: spot, ["dy": dy, "lo": lo, "hi": hi])
+    }
+
+    /// A pinch by `magnification` started at `fraction` of the width.
+    static func pinched(_ v: PayoffView, _ magnification: Double, fraction: Double, spot: Double) -> PayoffView {
+        call("pinch", v, spot: spot, ["m": magnification, "fraction": fraction])
+    }
+
+    /// The scroll wheel / trackpad at `fraction` of the width: horizontal pans by a price distance, vertical zooms
+    /// (factor, around a price; up zooms in).
+    static func scrolled(dx: Double, dy: Double, precise: Bool, fraction: Double, width: Double, x0: Double, x1: Double)
+        -> (pan: Double?, zoom: (factor: Double, price: Double)?) {
+        var a: [String: Any] = ["op": "scroll", "dx": RustCore.hex(dx), "dy": RustCore.hex(dy), "precise": precise, "fraction": RustCore.hex(fraction)]
+        a["width"] = RustCore.hex(width); a["x0"] = RustCore.hex(x0); a["x1"] = RustCore.hex(x1)
+        let r = RustCore.call("optPayoff", a)
+        let z = r?["zoom"] as? [Any]
+        let zoom: (factor: Double, price: Double)? = z.flatMap { z in
+            guard z.count == 2, let f = RustCore.num(z[0]), let p = RustCore.num(z[1]) else { return nil }
+            return (f, p)
+        }
+        return (RustCore.num(r?["pan"]), zoom)
     }
 }
 

@@ -292,15 +292,11 @@ struct PayoffView: Codable, Hashable, Sendable {
     var pnlLo: Double?
     var pnlHi: Double?
 
-    /// At least 0.5% of spot wide, at most 20× spot, never below zero.
+    /// At least 0.5% of spot wide, at most 20× spot, never below zero (options.rs).
     static func clamped(_ lo: Double, _ hi: Double, spot: Double, pnlLo: Double? = nil, pnlHi: Double? = nil) -> PayoffView {
-        let s = max(spot, 0.01)
-        let w = min(max(hi - lo, s * 0.005), s * 20)
-        var l = (lo + hi) / 2 - w / 2, h = l + w
-        if l < 0 { h -= l; l = 0 }
-        var pl = pnlLo, ph = pnlHi
-        if let a = pl, let b = ph, b - a < 1 { let c = (a + b) / 2; pl = c - 0.5; ph = c + 0.5 }
-        return PayoffView(lo: l, hi: h, pnlLo: pl, pnlHi: ph)
+        let o: (Double?) -> Any = { $0.map(RustCore.hex) ?? NSNull() }
+        let a: [String: Any] = ["op": "clamped", "lo": RustCore.hex(lo), "hi": RustCore.hex(hi), "spot": RustCore.hex(spot), "pl": o(pnlLo), "ph": o(pnlHi)]
+        return PayoffMath.view(RustCore.call("optPayoff", a)) ?? PayoffView(lo: lo, hi: hi, pnlLo: pnlLo, pnlHi: pnlHi)
     }
 }
 
@@ -670,14 +666,17 @@ extension Store {
 enum StrategyBuild {
     private static var zone: String { Calendar.current.timeZone.identifier }
 
-    private static func contractRow(_ c: OptionContract) -> [Any] {
+    /// A contract as swift_options.rs reads it: right, strike, expiry, bid, ask, last, source IV, IV, greeks, theo,
+    /// change, volume, open interest.
+    static func contractRow(_ c: OptionContract) -> [Any] {
         let g: Any = c.greeks.map { [RustCore.hex($0.delta), RustCore.hex($0.gamma), RustCore.hex($0.theta), RustCore.hex($0.vega), RustCore.hex($0.rho)] } ?? NSNull()
         let o: (Double?) -> Any = { $0.map(RustCore.hex) ?? NSNull() }
+        let i: (Int?) -> Any = { $0.map { $0 as Any } ?? NSNull() }
         return [c.right == .call ? "C" : "P", RustCore.hex(c.strike), RustCore.hex(c.expiry.timeIntervalSince1970), o(c.bid), o(c.ask), o(c.last),
-                o(c.sourceIV), o(c.iv), g, o(c.theo)]
+                o(c.sourceIV), o(c.iv), g, o(c.theo), o(c.change), i(c.volume), i(c.openInterest)]
     }
 
-    private static func chainJSON(_ c: OptionChain?) -> Any {
+    static func chainJSON(_ c: OptionChain?) -> Any {
         guard let c else { return NSNull() }
         var d: [String: Any] = ["symbol": c.symbol, "underlying": RustCore.hex(c.underlying), "expiry": RustCore.hex(c.expiry.timeIntervalSince1970)]
         d["expiries"] = c.expiries.map { RustCore.hex($0.timeIntervalSince1970) }
