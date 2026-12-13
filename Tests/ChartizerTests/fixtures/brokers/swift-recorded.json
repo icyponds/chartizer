@@ -11,8 +11,11 @@
       },
       "broker" : "tradier",
       "call" : "quotes",
+      "creds" : {
+        "token" : "fake-token"
+      },
       "name" : "tradier.quotes",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -42,7 +45,39 @@
           "previousClose" : 600.10000000000002,
           "price" : 600.10000000000002
         }
-      }
+      },
+      "routes" : [
+        [
+          "\/markets\/quotes",
+          200,
+          "{\"quotes\": {\"quote\": [{\"symbol\": \"AAPL\", \"description\": \"Apple Inc\", \"last\": 251.25, \"prevclose\": 248.5},\n                      {\"symbol\": \"SPY\", \"last\": 600.1, \"prevclose\": null}]}}\n"
+        ],
+        [
+          "\/markets\/history",
+          200,
+          "{\"history\": {\"day\": [{\"date\": \"2026-12-10\", \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000},\n                     {\"date\": \"2026-12-11\", \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000}]}}\n"
+        ],
+        [
+          "\/markets\/timesales",
+          200,
+          "{\"series\": {\"data\": [{\"time\": \"2026-12-11T09:30:00\", \"timestamp\": 1765463400, \"price\": 248.2, \"open\": 248.0, \"high\": 248.6, \"low\": 247.9, \"close\": 248.4, \"volume\": 120000},\n                     {\"time\": \"2026-12-11T09:31:00\", \"timestamp\": 1765463460, \"open\": 248.4, \"high\": 248.9, \"low\": 248.3, \"close\": 248.8, \"volume\": 90000}]}}\n"
+        ],
+        [
+          "\/markets\/options\/expirations",
+          200,
+          "{\"expirations\": {\"date\": [\"2026-12-18\", \"2027-01-15\"]}}\n"
+        ],
+        [
+          "\/markets\/options\/chains",
+          200,
+          "{\"options\": {\"option\": [\n  {\"symbol\": \"AAPL261218C00250000\", \"strike\": 250.0, \"option_type\": \"call\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2, \"change\": 0.4, \"volume\": 1200, \"open_interest\": 8000,\n   \"greeks\": {\"delta\": 0.52, \"mid_iv\": 0.275, \"smv_vol\": 0.27}},\n  {\"symbol\": \"AAPL261218P00250000\", \"strike\": 250.0, \"option_type\": \"put\", \"bid\": 4.0, \"ask\": 4.2, \"greeks\": null}\n]}}\n"
+        ],
+        [
+          "\/markets\/lookup",
+          200,
+          "{\"securities\": {\"security\": {\"symbol\": \"AAPL\", \"exchange\": \"Q\", \"type\": \"stock\", \"description\": \"Apple Inc\"}}}\n"
+        ]
+      ]
     },
     {
       "args" : {
@@ -51,8 +86,11 @@
       },
       "broker" : "tradier",
       "call" : "bars",
+      "creds" : {
+        "token" : "fake-token"
+      },
       "name" : "tradier.bars.D",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -86,6 +124,38 @@
           251.25,
           51000000
         ]
+      ],
+      "routes" : [
+        [
+          "\/markets\/quotes",
+          200,
+          "{\"quotes\": {\"quote\": [{\"symbol\": \"AAPL\", \"description\": \"Apple Inc\", \"last\": 251.25, \"prevclose\": 248.5},\n                      {\"symbol\": \"SPY\", \"last\": 600.1, \"prevclose\": null}]}}\n"
+        ],
+        [
+          "\/markets\/history",
+          200,
+          "{\"history\": {\"day\": [{\"date\": \"2026-12-10\", \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000},\n                     {\"date\": \"2026-12-11\", \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000}]}}\n"
+        ],
+        [
+          "\/markets\/timesales",
+          200,
+          "{\"series\": {\"data\": [{\"time\": \"2026-12-11T09:30:00\", \"timestamp\": 1765463400, \"price\": 248.2, \"open\": 248.0, \"high\": 248.6, \"low\": 247.9, \"close\": 248.4, \"volume\": 120000},\n                     {\"time\": \"2026-12-11T09:31:00\", \"timestamp\": 1765463460, \"open\": 248.4, \"high\": 248.9, \"low\": 248.3, \"close\": 248.8, \"volume\": 90000}]}}\n"
+        ],
+        [
+          "\/markets\/options\/expirations",
+          200,
+          "{\"expirations\": {\"date\": [\"2026-12-18\", \"2027-01-15\"]}}\n"
+        ],
+        [
+          "\/markets\/options\/chains",
+          200,
+          "{\"options\": {\"option\": [\n  {\"symbol\": \"AAPL261218C00250000\", \"strike\": 250.0, \"option_type\": \"call\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2, \"change\": 0.4, \"volume\": 1200, \"open_interest\": 8000,\n   \"greeks\": {\"delta\": 0.52, \"mid_iv\": 0.275, \"smv_vol\": 0.27}},\n  {\"symbol\": \"AAPL261218P00250000\", \"strike\": 250.0, \"option_type\": \"put\", \"bid\": 4.0, \"ask\": 4.2, \"greeks\": null}\n]}}\n"
+        ],
+        [
+          "\/markets\/lookup",
+          200,
+          "{\"securities\": {\"security\": {\"symbol\": \"AAPL\", \"exchange\": \"Q\", \"type\": \"stock\", \"description\": \"Apple Inc\"}}}\n"
+        ]
       ]
     },
     {
@@ -95,8 +165,11 @@
       },
       "broker" : "tradier",
       "call" : "bars",
+      "creds" : {
+        "token" : "fake-token"
+      },
       "name" : "tradier.bars.W",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -122,6 +195,38 @@
           251.25,
           99000000
         ]
+      ],
+      "routes" : [
+        [
+          "\/markets\/quotes",
+          200,
+          "{\"quotes\": {\"quote\": [{\"symbol\": \"AAPL\", \"description\": \"Apple Inc\", \"last\": 251.25, \"prevclose\": 248.5},\n                      {\"symbol\": \"SPY\", \"last\": 600.1, \"prevclose\": null}]}}\n"
+        ],
+        [
+          "\/markets\/history",
+          200,
+          "{\"history\": {\"day\": [{\"date\": \"2026-12-10\", \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000},\n                     {\"date\": \"2026-12-11\", \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000}]}}\n"
+        ],
+        [
+          "\/markets\/timesales",
+          200,
+          "{\"series\": {\"data\": [{\"time\": \"2026-12-11T09:30:00\", \"timestamp\": 1765463400, \"price\": 248.2, \"open\": 248.0, \"high\": 248.6, \"low\": 247.9, \"close\": 248.4, \"volume\": 120000},\n                     {\"time\": \"2026-12-11T09:31:00\", \"timestamp\": 1765463460, \"open\": 248.4, \"high\": 248.9, \"low\": 248.3, \"close\": 248.8, \"volume\": 90000}]}}\n"
+        ],
+        [
+          "\/markets\/options\/expirations",
+          200,
+          "{\"expirations\": {\"date\": [\"2026-12-18\", \"2027-01-15\"]}}\n"
+        ],
+        [
+          "\/markets\/options\/chains",
+          200,
+          "{\"options\": {\"option\": [\n  {\"symbol\": \"AAPL261218C00250000\", \"strike\": 250.0, \"option_type\": \"call\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2, \"change\": 0.4, \"volume\": 1200, \"open_interest\": 8000,\n   \"greeks\": {\"delta\": 0.52, \"mid_iv\": 0.275, \"smv_vol\": 0.27}},\n  {\"symbol\": \"AAPL261218P00250000\", \"strike\": 250.0, \"option_type\": \"put\", \"bid\": 4.0, \"ask\": 4.2, \"greeks\": null}\n]}}\n"
+        ],
+        [
+          "\/markets\/lookup",
+          200,
+          "{\"securities\": {\"security\": {\"symbol\": \"AAPL\", \"exchange\": \"Q\", \"type\": \"stock\", \"description\": \"Apple Inc\"}}}\n"
+        ]
       ]
     },
     {
@@ -131,8 +236,11 @@
       },
       "broker" : "tradier",
       "call" : "bars",
+      "creds" : {
+        "token" : "fake-token"
+      },
       "name" : "tradier.bars.1m",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -166,6 +274,38 @@
           248.80000000000001,
           90000
         ]
+      ],
+      "routes" : [
+        [
+          "\/markets\/quotes",
+          200,
+          "{\"quotes\": {\"quote\": [{\"symbol\": \"AAPL\", \"description\": \"Apple Inc\", \"last\": 251.25, \"prevclose\": 248.5},\n                      {\"symbol\": \"SPY\", \"last\": 600.1, \"prevclose\": null}]}}\n"
+        ],
+        [
+          "\/markets\/history",
+          200,
+          "{\"history\": {\"day\": [{\"date\": \"2026-12-10\", \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000},\n                     {\"date\": \"2026-12-11\", \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000}]}}\n"
+        ],
+        [
+          "\/markets\/timesales",
+          200,
+          "{\"series\": {\"data\": [{\"time\": \"2026-12-11T09:30:00\", \"timestamp\": 1765463400, \"price\": 248.2, \"open\": 248.0, \"high\": 248.6, \"low\": 247.9, \"close\": 248.4, \"volume\": 120000},\n                     {\"time\": \"2026-12-11T09:31:00\", \"timestamp\": 1765463460, \"open\": 248.4, \"high\": 248.9, \"low\": 248.3, \"close\": 248.8, \"volume\": 90000}]}}\n"
+        ],
+        [
+          "\/markets\/options\/expirations",
+          200,
+          "{\"expirations\": {\"date\": [\"2026-12-18\", \"2027-01-15\"]}}\n"
+        ],
+        [
+          "\/markets\/options\/chains",
+          200,
+          "{\"options\": {\"option\": [\n  {\"symbol\": \"AAPL261218C00250000\", \"strike\": 250.0, \"option_type\": \"call\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2, \"change\": 0.4, \"volume\": 1200, \"open_interest\": 8000,\n   \"greeks\": {\"delta\": 0.52, \"mid_iv\": 0.275, \"smv_vol\": 0.27}},\n  {\"symbol\": \"AAPL261218P00250000\", \"strike\": 250.0, \"option_type\": \"put\", \"bid\": 4.0, \"ask\": 4.2, \"greeks\": null}\n]}}\n"
+        ],
+        [
+          "\/markets\/lookup",
+          200,
+          "{\"securities\": {\"security\": {\"symbol\": \"AAPL\", \"exchange\": \"Q\", \"type\": \"stock\", \"description\": \"Apple Inc\"}}}\n"
+        ]
       ]
     },
     {
@@ -175,8 +315,11 @@
       },
       "broker" : "tradier",
       "call" : "bars",
+      "creds" : {
+        "token" : "fake-token"
+      },
       "name" : "tradier.bars.5m",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -202,6 +345,38 @@
           248.80000000000001,
           210000
         ]
+      ],
+      "routes" : [
+        [
+          "\/markets\/quotes",
+          200,
+          "{\"quotes\": {\"quote\": [{\"symbol\": \"AAPL\", \"description\": \"Apple Inc\", \"last\": 251.25, \"prevclose\": 248.5},\n                      {\"symbol\": \"SPY\", \"last\": 600.1, \"prevclose\": null}]}}\n"
+        ],
+        [
+          "\/markets\/history",
+          200,
+          "{\"history\": {\"day\": [{\"date\": \"2026-12-10\", \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000},\n                     {\"date\": \"2026-12-11\", \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000}]}}\n"
+        ],
+        [
+          "\/markets\/timesales",
+          200,
+          "{\"series\": {\"data\": [{\"time\": \"2026-12-11T09:30:00\", \"timestamp\": 1765463400, \"price\": 248.2, \"open\": 248.0, \"high\": 248.6, \"low\": 247.9, \"close\": 248.4, \"volume\": 120000},\n                     {\"time\": \"2026-12-11T09:31:00\", \"timestamp\": 1765463460, \"open\": 248.4, \"high\": 248.9, \"low\": 248.3, \"close\": 248.8, \"volume\": 90000}]}}\n"
+        ],
+        [
+          "\/markets\/options\/expirations",
+          200,
+          "{\"expirations\": {\"date\": [\"2026-12-18\", \"2027-01-15\"]}}\n"
+        ],
+        [
+          "\/markets\/options\/chains",
+          200,
+          "{\"options\": {\"option\": [\n  {\"symbol\": \"AAPL261218C00250000\", \"strike\": 250.0, \"option_type\": \"call\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2, \"change\": 0.4, \"volume\": 1200, \"open_interest\": 8000,\n   \"greeks\": {\"delta\": 0.52, \"mid_iv\": 0.275, \"smv_vol\": 0.27}},\n  {\"symbol\": \"AAPL261218P00250000\", \"strike\": 250.0, \"option_type\": \"put\", \"bid\": 4.0, \"ask\": 4.2, \"greeks\": null}\n]}}\n"
+        ],
+        [
+          "\/markets\/lookup",
+          200,
+          "{\"securities\": {\"security\": {\"symbol\": \"AAPL\", \"exchange\": \"Q\", \"type\": \"stock\", \"description\": \"Apple Inc\"}}}\n"
+        ]
       ]
     },
     {
@@ -211,8 +386,11 @@
       },
       "broker" : "tradier",
       "call" : "bars",
+      "creds" : {
+        "token" : "fake-token"
+      },
       "name" : "tradier.bars.15m",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -237,6 +415,38 @@
           247.90000000000001,
           248.80000000000001,
           210000
+        ]
+      ],
+      "routes" : [
+        [
+          "\/markets\/quotes",
+          200,
+          "{\"quotes\": {\"quote\": [{\"symbol\": \"AAPL\", \"description\": \"Apple Inc\", \"last\": 251.25, \"prevclose\": 248.5},\n                      {\"symbol\": \"SPY\", \"last\": 600.1, \"prevclose\": null}]}}\n"
+        ],
+        [
+          "\/markets\/history",
+          200,
+          "{\"history\": {\"day\": [{\"date\": \"2026-12-10\", \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000},\n                     {\"date\": \"2026-12-11\", \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000}]}}\n"
+        ],
+        [
+          "\/markets\/timesales",
+          200,
+          "{\"series\": {\"data\": [{\"time\": \"2026-12-11T09:30:00\", \"timestamp\": 1765463400, \"price\": 248.2, \"open\": 248.0, \"high\": 248.6, \"low\": 247.9, \"close\": 248.4, \"volume\": 120000},\n                     {\"time\": \"2026-12-11T09:31:00\", \"timestamp\": 1765463460, \"open\": 248.4, \"high\": 248.9, \"low\": 248.3, \"close\": 248.8, \"volume\": 90000}]}}\n"
+        ],
+        [
+          "\/markets\/options\/expirations",
+          200,
+          "{\"expirations\": {\"date\": [\"2026-12-18\", \"2027-01-15\"]}}\n"
+        ],
+        [
+          "\/markets\/options\/chains",
+          200,
+          "{\"options\": {\"option\": [\n  {\"symbol\": \"AAPL261218C00250000\", \"strike\": 250.0, \"option_type\": \"call\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2, \"change\": 0.4, \"volume\": 1200, \"open_interest\": 8000,\n   \"greeks\": {\"delta\": 0.52, \"mid_iv\": 0.275, \"smv_vol\": 0.27}},\n  {\"symbol\": \"AAPL261218P00250000\", \"strike\": 250.0, \"option_type\": \"put\", \"bid\": 4.0, \"ask\": 4.2, \"greeks\": null}\n]}}\n"
+        ],
+        [
+          "\/markets\/lookup",
+          200,
+          "{\"securities\": {\"security\": {\"symbol\": \"AAPL\", \"exchange\": \"Q\", \"type\": \"stock\", \"description\": \"Apple Inc\"}}}\n"
         ]
       ]
     },
@@ -247,8 +457,11 @@
       },
       "broker" : "tradier",
       "call" : "bars",
+      "creds" : {
+        "token" : "fake-token"
+      },
       "name" : "tradier.bars.30m",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -273,6 +486,38 @@
           247.90000000000001,
           248.80000000000001,
           210000
+        ]
+      ],
+      "routes" : [
+        [
+          "\/markets\/quotes",
+          200,
+          "{\"quotes\": {\"quote\": [{\"symbol\": \"AAPL\", \"description\": \"Apple Inc\", \"last\": 251.25, \"prevclose\": 248.5},\n                      {\"symbol\": \"SPY\", \"last\": 600.1, \"prevclose\": null}]}}\n"
+        ],
+        [
+          "\/markets\/history",
+          200,
+          "{\"history\": {\"day\": [{\"date\": \"2026-12-10\", \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000},\n                     {\"date\": \"2026-12-11\", \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000}]}}\n"
+        ],
+        [
+          "\/markets\/timesales",
+          200,
+          "{\"series\": {\"data\": [{\"time\": \"2026-12-11T09:30:00\", \"timestamp\": 1765463400, \"price\": 248.2, \"open\": 248.0, \"high\": 248.6, \"low\": 247.9, \"close\": 248.4, \"volume\": 120000},\n                     {\"time\": \"2026-12-11T09:31:00\", \"timestamp\": 1765463460, \"open\": 248.4, \"high\": 248.9, \"low\": 248.3, \"close\": 248.8, \"volume\": 90000}]}}\n"
+        ],
+        [
+          "\/markets\/options\/expirations",
+          200,
+          "{\"expirations\": {\"date\": [\"2026-12-18\", \"2027-01-15\"]}}\n"
+        ],
+        [
+          "\/markets\/options\/chains",
+          200,
+          "{\"options\": {\"option\": [\n  {\"symbol\": \"AAPL261218C00250000\", \"strike\": 250.0, \"option_type\": \"call\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2, \"change\": 0.4, \"volume\": 1200, \"open_interest\": 8000,\n   \"greeks\": {\"delta\": 0.52, \"mid_iv\": 0.275, \"smv_vol\": 0.27}},\n  {\"symbol\": \"AAPL261218P00250000\", \"strike\": 250.0, \"option_type\": \"put\", \"bid\": 4.0, \"ask\": 4.2, \"greeks\": null}\n]}}\n"
+        ],
+        [
+          "\/markets\/lookup",
+          200,
+          "{\"securities\": {\"security\": {\"symbol\": \"AAPL\", \"exchange\": \"Q\", \"type\": \"stock\", \"description\": \"Apple Inc\"}}}\n"
         ]
       ]
     },
@@ -283,8 +528,11 @@
       },
       "broker" : "tradier",
       "call" : "bars",
+      "creds" : {
+        "token" : "fake-token"
+      },
       "name" : "tradier.bars.1h",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -310,6 +558,38 @@
           248.80000000000001,
           210000
         ]
+      ],
+      "routes" : [
+        [
+          "\/markets\/quotes",
+          200,
+          "{\"quotes\": {\"quote\": [{\"symbol\": \"AAPL\", \"description\": \"Apple Inc\", \"last\": 251.25, \"prevclose\": 248.5},\n                      {\"symbol\": \"SPY\", \"last\": 600.1, \"prevclose\": null}]}}\n"
+        ],
+        [
+          "\/markets\/history",
+          200,
+          "{\"history\": {\"day\": [{\"date\": \"2026-12-10\", \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000},\n                     {\"date\": \"2026-12-11\", \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000}]}}\n"
+        ],
+        [
+          "\/markets\/timesales",
+          200,
+          "{\"series\": {\"data\": [{\"time\": \"2026-12-11T09:30:00\", \"timestamp\": 1765463400, \"price\": 248.2, \"open\": 248.0, \"high\": 248.6, \"low\": 247.9, \"close\": 248.4, \"volume\": 120000},\n                     {\"time\": \"2026-12-11T09:31:00\", \"timestamp\": 1765463460, \"open\": 248.4, \"high\": 248.9, \"low\": 248.3, \"close\": 248.8, \"volume\": 90000}]}}\n"
+        ],
+        [
+          "\/markets\/options\/expirations",
+          200,
+          "{\"expirations\": {\"date\": [\"2026-12-18\", \"2027-01-15\"]}}\n"
+        ],
+        [
+          "\/markets\/options\/chains",
+          200,
+          "{\"options\": {\"option\": [\n  {\"symbol\": \"AAPL261218C00250000\", \"strike\": 250.0, \"option_type\": \"call\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2, \"change\": 0.4, \"volume\": 1200, \"open_interest\": 8000,\n   \"greeks\": {\"delta\": 0.52, \"mid_iv\": 0.275, \"smv_vol\": 0.27}},\n  {\"symbol\": \"AAPL261218P00250000\", \"strike\": 250.0, \"option_type\": \"put\", \"bid\": 4.0, \"ask\": 4.2, \"greeks\": null}\n]}}\n"
+        ],
+        [
+          "\/markets\/lookup",
+          200,
+          "{\"securities\": {\"security\": {\"symbol\": \"AAPL\", \"exchange\": \"Q\", \"type\": \"stock\", \"description\": \"Apple Inc\"}}}\n"
+        ]
       ]
     },
     {
@@ -319,8 +599,11 @@
       },
       "broker" : "tradier",
       "call" : "bars",
+      "creds" : {
+        "token" : "fake-token"
+      },
       "name" : "tradier.bars.4h",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -345,6 +628,38 @@
           247.90000000000001,
           248.80000000000001,
           210000
+        ]
+      ],
+      "routes" : [
+        [
+          "\/markets\/quotes",
+          200,
+          "{\"quotes\": {\"quote\": [{\"symbol\": \"AAPL\", \"description\": \"Apple Inc\", \"last\": 251.25, \"prevclose\": 248.5},\n                      {\"symbol\": \"SPY\", \"last\": 600.1, \"prevclose\": null}]}}\n"
+        ],
+        [
+          "\/markets\/history",
+          200,
+          "{\"history\": {\"day\": [{\"date\": \"2026-12-10\", \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000},\n                     {\"date\": \"2026-12-11\", \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000}]}}\n"
+        ],
+        [
+          "\/markets\/timesales",
+          200,
+          "{\"series\": {\"data\": [{\"time\": \"2026-12-11T09:30:00\", \"timestamp\": 1765463400, \"price\": 248.2, \"open\": 248.0, \"high\": 248.6, \"low\": 247.9, \"close\": 248.4, \"volume\": 120000},\n                     {\"time\": \"2026-12-11T09:31:00\", \"timestamp\": 1765463460, \"open\": 248.4, \"high\": 248.9, \"low\": 248.3, \"close\": 248.8, \"volume\": 90000}]}}\n"
+        ],
+        [
+          "\/markets\/options\/expirations",
+          200,
+          "{\"expirations\": {\"date\": [\"2026-12-18\", \"2027-01-15\"]}}\n"
+        ],
+        [
+          "\/markets\/options\/chains",
+          200,
+          "{\"options\": {\"option\": [\n  {\"symbol\": \"AAPL261218C00250000\", \"strike\": 250.0, \"option_type\": \"call\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2, \"change\": 0.4, \"volume\": 1200, \"open_interest\": 8000,\n   \"greeks\": {\"delta\": 0.52, \"mid_iv\": 0.275, \"smv_vol\": 0.27}},\n  {\"symbol\": \"AAPL261218P00250000\", \"strike\": 250.0, \"option_type\": \"put\", \"bid\": 4.0, \"ask\": 4.2, \"greeks\": null}\n]}}\n"
+        ],
+        [
+          "\/markets\/lookup",
+          200,
+          "{\"securities\": {\"security\": {\"symbol\": \"AAPL\", \"exchange\": \"Q\", \"type\": \"stock\", \"description\": \"Apple Inc\"}}}\n"
         ]
       ]
     },
@@ -356,8 +671,11 @@
       },
       "broker" : "tradier",
       "call" : "chain",
+      "creds" : {
+        "token" : "fake-token"
+      },
       "name" : "tradier.chain",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -443,19 +761,54 @@
         "source" : "Tradier (real-time)",
         "symbol" : "AAPL",
         "underlying" : 251.25
-      }
+      },
+      "routes" : [
+        [
+          "\/markets\/quotes",
+          200,
+          "{\"quotes\": {\"quote\": [{\"symbol\": \"AAPL\", \"description\": \"Apple Inc\", \"last\": 251.25, \"prevclose\": 248.5},\n                      {\"symbol\": \"SPY\", \"last\": 600.1, \"prevclose\": null}]}}\n"
+        ],
+        [
+          "\/markets\/history",
+          200,
+          "{\"history\": {\"day\": [{\"date\": \"2026-12-10\", \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000},\n                     {\"date\": \"2026-12-11\", \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000}]}}\n"
+        ],
+        [
+          "\/markets\/timesales",
+          200,
+          "{\"series\": {\"data\": [{\"time\": \"2026-12-11T09:30:00\", \"timestamp\": 1765463400, \"price\": 248.2, \"open\": 248.0, \"high\": 248.6, \"low\": 247.9, \"close\": 248.4, \"volume\": 120000},\n                     {\"time\": \"2026-12-11T09:31:00\", \"timestamp\": 1765463460, \"open\": 248.4, \"high\": 248.9, \"low\": 248.3, \"close\": 248.8, \"volume\": 90000}]}}\n"
+        ],
+        [
+          "\/markets\/options\/expirations",
+          200,
+          "{\"expirations\": {\"date\": [\"2026-12-18\", \"2027-01-15\"]}}\n"
+        ],
+        [
+          "\/markets\/options\/chains",
+          200,
+          "{\"options\": {\"option\": [\n  {\"symbol\": \"AAPL261218C00250000\", \"strike\": 250.0, \"option_type\": \"call\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2, \"change\": 0.4, \"volume\": 1200, \"open_interest\": 8000,\n   \"greeks\": {\"delta\": 0.52, \"mid_iv\": 0.275, \"smv_vol\": 0.27}},\n  {\"symbol\": \"AAPL261218P00250000\", \"strike\": 250.0, \"option_type\": \"put\", \"bid\": 4.0, \"ask\": 4.2, \"greeks\": null}\n]}}\n"
+        ],
+        [
+          "\/markets\/lookup",
+          200,
+          "{\"securities\": {\"security\": {\"symbol\": \"AAPL\", \"exchange\": \"Q\", \"type\": \"stock\", \"description\": \"Apple Inc\"}}}\n"
+        ]
+      ]
     },
     {
       "args" : {
         "chartSymbol" : "AAPL",
-        "expiry" : 1800650397.5180988,
+        "expiry" : 1800650557.962919,
         "rate" : 0.040000000000000001,
         "underlying" : "AAPL"
       },
       "broker" : "tradier",
       "call" : "chain",
+      "creds" : {
+        "token" : "fake-token"
+      },
       "name" : "tradier.chain.expiry",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -541,7 +894,39 @@
         "source" : "Tradier (real-time)",
         "symbol" : "AAPL",
         "underlying" : 251.25
-      }
+      },
+      "routes" : [
+        [
+          "\/markets\/quotes",
+          200,
+          "{\"quotes\": {\"quote\": [{\"symbol\": \"AAPL\", \"description\": \"Apple Inc\", \"last\": 251.25, \"prevclose\": 248.5},\n                      {\"symbol\": \"SPY\", \"last\": 600.1, \"prevclose\": null}]}}\n"
+        ],
+        [
+          "\/markets\/history",
+          200,
+          "{\"history\": {\"day\": [{\"date\": \"2026-12-10\", \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000},\n                     {\"date\": \"2026-12-11\", \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000}]}}\n"
+        ],
+        [
+          "\/markets\/timesales",
+          200,
+          "{\"series\": {\"data\": [{\"time\": \"2026-12-11T09:30:00\", \"timestamp\": 1765463400, \"price\": 248.2, \"open\": 248.0, \"high\": 248.6, \"low\": 247.9, \"close\": 248.4, \"volume\": 120000},\n                     {\"time\": \"2026-12-11T09:31:00\", \"timestamp\": 1765463460, \"open\": 248.4, \"high\": 248.9, \"low\": 248.3, \"close\": 248.8, \"volume\": 90000}]}}\n"
+        ],
+        [
+          "\/markets\/options\/expirations",
+          200,
+          "{\"expirations\": {\"date\": [\"2026-12-18\", \"2027-01-15\"]}}\n"
+        ],
+        [
+          "\/markets\/options\/chains",
+          200,
+          "{\"options\": {\"option\": [\n  {\"symbol\": \"AAPL261218C00250000\", \"strike\": 250.0, \"option_type\": \"call\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2, \"change\": 0.4, \"volume\": 1200, \"open_interest\": 8000,\n   \"greeks\": {\"delta\": 0.52, \"mid_iv\": 0.275, \"smv_vol\": 0.27}},\n  {\"symbol\": \"AAPL261218P00250000\", \"strike\": 250.0, \"option_type\": \"put\", \"bid\": 4.0, \"ask\": 4.2, \"greeks\": null}\n]}}\n"
+        ],
+        [
+          "\/markets\/lookup",
+          200,
+          "{\"securities\": {\"security\": {\"symbol\": \"AAPL\", \"exchange\": \"Q\", \"type\": \"stock\", \"description\": \"Apple Inc\"}}}\n"
+        ]
+      ]
     },
     {
       "args" : {
@@ -549,8 +934,11 @@
       },
       "broker" : "tradier",
       "call" : "search",
+      "creds" : {
+        "token" : "fake-token"
+      },
       "name" : "tradier.search",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -574,6 +962,38 @@
           "Q",
           "stock"
         ]
+      ],
+      "routes" : [
+        [
+          "\/markets\/quotes",
+          200,
+          "{\"quotes\": {\"quote\": [{\"symbol\": \"AAPL\", \"description\": \"Apple Inc\", \"last\": 251.25, \"prevclose\": 248.5},\n                      {\"symbol\": \"SPY\", \"last\": 600.1, \"prevclose\": null}]}}\n"
+        ],
+        [
+          "\/markets\/history",
+          200,
+          "{\"history\": {\"day\": [{\"date\": \"2026-12-10\", \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000},\n                     {\"date\": \"2026-12-11\", \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000}]}}\n"
+        ],
+        [
+          "\/markets\/timesales",
+          200,
+          "{\"series\": {\"data\": [{\"time\": \"2026-12-11T09:30:00\", \"timestamp\": 1765463400, \"price\": 248.2, \"open\": 248.0, \"high\": 248.6, \"low\": 247.9, \"close\": 248.4, \"volume\": 120000},\n                     {\"time\": \"2026-12-11T09:31:00\", \"timestamp\": 1765463460, \"open\": 248.4, \"high\": 248.9, \"low\": 248.3, \"close\": 248.8, \"volume\": 90000}]}}\n"
+        ],
+        [
+          "\/markets\/options\/expirations",
+          200,
+          "{\"expirations\": {\"date\": [\"2026-12-18\", \"2027-01-15\"]}}\n"
+        ],
+        [
+          "\/markets\/options\/chains",
+          200,
+          "{\"options\": {\"option\": [\n  {\"symbol\": \"AAPL261218C00250000\", \"strike\": 250.0, \"option_type\": \"call\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2, \"change\": 0.4, \"volume\": 1200, \"open_interest\": 8000,\n   \"greeks\": {\"delta\": 0.52, \"mid_iv\": 0.275, \"smv_vol\": 0.27}},\n  {\"symbol\": \"AAPL261218P00250000\", \"strike\": 250.0, \"option_type\": \"put\", \"bid\": 4.0, \"ask\": 4.2, \"greeks\": null}\n]}}\n"
+        ],
+        [
+          "\/markets\/lookup",
+          200,
+          "{\"securities\": {\"security\": {\"symbol\": \"AAPL\", \"exchange\": \"Q\", \"type\": \"stock\", \"description\": \"Apple Inc\"}}}\n"
+        ]
       ]
     },
     {
@@ -587,8 +1007,14 @@
       },
       "broker" : "schwab",
       "call" : "quotes",
+      "creds" : {
+        "appKey" : "fake-app-key",
+        "appSecret" : "fake-app-secret",
+        "refreshIssued" : "1797190957",
+        "refreshToken" : "fake-refresh"
+      },
       "name" : "schwab.quotes",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -633,7 +1059,39 @@
           "previousClose" : 248.5,
           "price" : 251.25
         }
-      }
+      },
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"expires_in\": 1800, \"token_type\": \"Bearer\", \"scope\": \"api\", \"refresh_token\": \"dummy-refresh-0000\", \"access_token\": \"dummy-access-0000\", \"id_token\": \"dummy\"}\n"
+        ],
+        [
+          "\/quotes",
+          200,
+          "{\"AAPL\": {\"assetMainType\": \"EQUITY\", \"symbol\": \"AAPL\", \"quote\": {\"lastPrice\": 251.25, \"closePrice\": 248.5, \"mark\": 251.2}},\n \"$SPX\": {\"assetMainType\": \"INDEX\", \"quote\": {\"mark\": 6050.5, \"closePrice\": 6000.0}},\n \"BAD\": {\"quote\": {}}}\n"
+        ],
+        [
+          "\/pricehistory",
+          200,
+          "{\"symbol\": \"AAPL\", \"empty\": false, \"candles\": [\n  {\"datetime\": 1765519200000, \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000},\n  {\"datetime\": 1765432800000, \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000}\n]}\n"
+        ],
+        [
+          "\/expirationchain",
+          200,
+          "{\"expirationList\": [{\"expirationDate\": \"2026-12-18\", \"daysToExpiration\": 5}, {\"expirationDate\": \"2027-01-15\", \"daysToExpiration\": 33}]}\n"
+        ],
+        [
+          "\/chains",
+          200,
+          "{\"symbol\": \"AAPL\", \"status\": \"SUCCESS\", \"underlyingPrice\": 251.25,\n \"callExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00250000\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2,\n     \"netChange\": 0.4, \"totalVolume\": 1200, \"openInterest\": 8000, \"volatility\": 27.5, \"strikePrice\": 250.0}],\n   \"240.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00240000\", \"bid\": 12.0, \"ask\": 12.4, \"volatility\": -999.0, \"strikePrice\": 240.0}]}},\n \"putExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"PUT\", \"symbol\": \"AAPL  261218P00250000\", \"bid\": 4.0, \"ask\": 4.2, \"strikePrice\": 250.0, \"volatility\": 26.0}]}}}\n"
+        ],
+        [
+          "\/instruments",
+          200,
+          "{\"instruments\":[{\"symbol\":\"AAPL\",\"description\":\"Apple Inc\",\"exchange\":\"NASDAQ\",\"assetType\":\"EQUITY\"},{\"symbol\":\"AAPU\",\"description\":\"Direxion AAPL Bull 2X\",\"exchange\":\"NASDAQ\",\"assetType\":\"ETF\"}]}"
+        ]
+      ]
     },
     {
       "args" : {
@@ -642,8 +1100,14 @@
       },
       "broker" : "schwab",
       "call" : "bars",
+      "creds" : {
+        "appKey" : "fake-app-key",
+        "appSecret" : "fake-app-secret",
+        "refreshIssued" : "1797190957",
+        "refreshToken" : "fake-refresh"
+      },
       "name" : "schwab.bars.D",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -692,6 +1156,38 @@
           248.5,
           48000000
         ]
+      ],
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"expires_in\": 1800, \"token_type\": \"Bearer\", \"scope\": \"api\", \"refresh_token\": \"dummy-refresh-0000\", \"access_token\": \"dummy-access-0000\", \"id_token\": \"dummy\"}\n"
+        ],
+        [
+          "\/quotes",
+          200,
+          "{\"AAPL\": {\"assetMainType\": \"EQUITY\", \"symbol\": \"AAPL\", \"quote\": {\"lastPrice\": 251.25, \"closePrice\": 248.5, \"mark\": 251.2}},\n \"$SPX\": {\"assetMainType\": \"INDEX\", \"quote\": {\"mark\": 6050.5, \"closePrice\": 6000.0}},\n \"BAD\": {\"quote\": {}}}\n"
+        ],
+        [
+          "\/pricehistory",
+          200,
+          "{\"symbol\": \"AAPL\", \"empty\": false, \"candles\": [\n  {\"datetime\": 1765519200000, \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000},\n  {\"datetime\": 1765432800000, \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000}\n]}\n"
+        ],
+        [
+          "\/expirationchain",
+          200,
+          "{\"expirationList\": [{\"expirationDate\": \"2026-12-18\", \"daysToExpiration\": 5}, {\"expirationDate\": \"2027-01-15\", \"daysToExpiration\": 33}]}\n"
+        ],
+        [
+          "\/chains",
+          200,
+          "{\"symbol\": \"AAPL\", \"status\": \"SUCCESS\", \"underlyingPrice\": 251.25,\n \"callExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00250000\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2,\n     \"netChange\": 0.4, \"totalVolume\": 1200, \"openInterest\": 8000, \"volatility\": 27.5, \"strikePrice\": 250.0}],\n   \"240.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00240000\", \"bid\": 12.0, \"ask\": 12.4, \"volatility\": -999.0, \"strikePrice\": 240.0}]}},\n \"putExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"PUT\", \"symbol\": \"AAPL  261218P00250000\", \"bid\": 4.0, \"ask\": 4.2, \"strikePrice\": 250.0, \"volatility\": 26.0}]}}}\n"
+        ],
+        [
+          "\/instruments",
+          200,
+          "{\"instruments\":[{\"symbol\":\"AAPL\",\"description\":\"Apple Inc\",\"exchange\":\"NASDAQ\",\"assetType\":\"EQUITY\"},{\"symbol\":\"AAPU\",\"description\":\"Direxion AAPL Bull 2X\",\"exchange\":\"NASDAQ\",\"assetType\":\"ETF\"}]}"
+        ]
       ]
     },
     {
@@ -701,8 +1197,14 @@
       },
       "broker" : "schwab",
       "call" : "bars",
+      "creds" : {
+        "appKey" : "fake-app-key",
+        "appSecret" : "fake-app-secret",
+        "refreshIssued" : "1797190957",
+        "refreshToken" : "fake-refresh"
+      },
       "name" : "schwab.bars.W",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -743,6 +1245,38 @@
           248.5,
           99000000
         ]
+      ],
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"expires_in\": 1800, \"token_type\": \"Bearer\", \"scope\": \"api\", \"refresh_token\": \"dummy-refresh-0000\", \"access_token\": \"dummy-access-0000\", \"id_token\": \"dummy\"}\n"
+        ],
+        [
+          "\/quotes",
+          200,
+          "{\"AAPL\": {\"assetMainType\": \"EQUITY\", \"symbol\": \"AAPL\", \"quote\": {\"lastPrice\": 251.25, \"closePrice\": 248.5, \"mark\": 251.2}},\n \"$SPX\": {\"assetMainType\": \"INDEX\", \"quote\": {\"mark\": 6050.5, \"closePrice\": 6000.0}},\n \"BAD\": {\"quote\": {}}}\n"
+        ],
+        [
+          "\/pricehistory",
+          200,
+          "{\"symbol\": \"AAPL\", \"empty\": false, \"candles\": [\n  {\"datetime\": 1765519200000, \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000},\n  {\"datetime\": 1765432800000, \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000}\n]}\n"
+        ],
+        [
+          "\/expirationchain",
+          200,
+          "{\"expirationList\": [{\"expirationDate\": \"2026-12-18\", \"daysToExpiration\": 5}, {\"expirationDate\": \"2027-01-15\", \"daysToExpiration\": 33}]}\n"
+        ],
+        [
+          "\/chains",
+          200,
+          "{\"symbol\": \"AAPL\", \"status\": \"SUCCESS\", \"underlyingPrice\": 251.25,\n \"callExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00250000\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2,\n     \"netChange\": 0.4, \"totalVolume\": 1200, \"openInterest\": 8000, \"volatility\": 27.5, \"strikePrice\": 250.0}],\n   \"240.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00240000\", \"bid\": 12.0, \"ask\": 12.4, \"volatility\": -999.0, \"strikePrice\": 240.0}]}},\n \"putExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"PUT\", \"symbol\": \"AAPL  261218P00250000\", \"bid\": 4.0, \"ask\": 4.2, \"strikePrice\": 250.0, \"volatility\": 26.0}]}}}\n"
+        ],
+        [
+          "\/instruments",
+          200,
+          "{\"instruments\":[{\"symbol\":\"AAPL\",\"description\":\"Apple Inc\",\"exchange\":\"NASDAQ\",\"assetType\":\"EQUITY\"},{\"symbol\":\"AAPU\",\"description\":\"Direxion AAPL Bull 2X\",\"exchange\":\"NASDAQ\",\"assetType\":\"ETF\"}]}"
+        ]
       ]
     },
     {
@@ -752,8 +1286,14 @@
       },
       "broker" : "schwab",
       "call" : "bars",
+      "creds" : {
+        "appKey" : "fake-app-key",
+        "appSecret" : "fake-app-secret",
+        "refreshIssued" : "1797190957",
+        "refreshToken" : "fake-refresh"
+      },
       "name" : "schwab.bars.1m",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -782,7 +1322,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797194397533&frequency=1&frequencyType=minute&needExtendedHoursData=true&startDate=1793133597533&symbol=AAPL"
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797194557971&frequency=1&frequencyType=minute&needExtendedHoursData=true&startDate=1793133757971&symbol=AAPL"
         }
       ],
       "result" : [
@@ -801,6 +1341,38 @@
           245,
           248.5,
           48000000
+        ]
+      ],
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"expires_in\": 1800, \"token_type\": \"Bearer\", \"scope\": \"api\", \"refresh_token\": \"dummy-refresh-0000\", \"access_token\": \"dummy-access-0000\", \"id_token\": \"dummy\"}\n"
+        ],
+        [
+          "\/quotes",
+          200,
+          "{\"AAPL\": {\"assetMainType\": \"EQUITY\", \"symbol\": \"AAPL\", \"quote\": {\"lastPrice\": 251.25, \"closePrice\": 248.5, \"mark\": 251.2}},\n \"$SPX\": {\"assetMainType\": \"INDEX\", \"quote\": {\"mark\": 6050.5, \"closePrice\": 6000.0}},\n \"BAD\": {\"quote\": {}}}\n"
+        ],
+        [
+          "\/pricehistory",
+          200,
+          "{\"symbol\": \"AAPL\", \"empty\": false, \"candles\": [\n  {\"datetime\": 1765519200000, \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000},\n  {\"datetime\": 1765432800000, \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000}\n]}\n"
+        ],
+        [
+          "\/expirationchain",
+          200,
+          "{\"expirationList\": [{\"expirationDate\": \"2026-12-18\", \"daysToExpiration\": 5}, {\"expirationDate\": \"2027-01-15\", \"daysToExpiration\": 33}]}\n"
+        ],
+        [
+          "\/chains",
+          200,
+          "{\"symbol\": \"AAPL\", \"status\": \"SUCCESS\", \"underlyingPrice\": 251.25,\n \"callExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00250000\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2,\n     \"netChange\": 0.4, \"totalVolume\": 1200, \"openInterest\": 8000, \"volatility\": 27.5, \"strikePrice\": 250.0}],\n   \"240.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00240000\", \"bid\": 12.0, \"ask\": 12.4, \"volatility\": -999.0, \"strikePrice\": 240.0}]}},\n \"putExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"PUT\", \"symbol\": \"AAPL  261218P00250000\", \"bid\": 4.0, \"ask\": 4.2, \"strikePrice\": 250.0, \"volatility\": 26.0}]}}}\n"
+        ],
+        [
+          "\/instruments",
+          200,
+          "{\"instruments\":[{\"symbol\":\"AAPL\",\"description\":\"Apple Inc\",\"exchange\":\"NASDAQ\",\"assetType\":\"EQUITY\"},{\"symbol\":\"AAPU\",\"description\":\"Direxion AAPL Bull 2X\",\"exchange\":\"NASDAQ\",\"assetType\":\"ETF\"}]}"
         ]
       ]
     },
@@ -811,8 +1383,14 @@
       },
       "broker" : "schwab",
       "call" : "bars",
+      "creds" : {
+        "appKey" : "fake-app-key",
+        "appSecret" : "fake-app-secret",
+        "refreshIssued" : "1797190957",
+        "refreshToken" : "fake-refresh"
+      },
       "name" : "schwab.bars.5m",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -841,7 +1419,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797194397533&frequency=5&frequencyType=minute&needExtendedHoursData=true&startDate=1774730397533&symbol=AAPL"
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797194557971&frequency=5&frequencyType=minute&needExtendedHoursData=true&startDate=1774730557971&symbol=AAPL"
         }
       ],
       "result" : [
@@ -860,6 +1438,38 @@
           245,
           248.5,
           48000000
+        ]
+      ],
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"expires_in\": 1800, \"token_type\": \"Bearer\", \"scope\": \"api\", \"refresh_token\": \"dummy-refresh-0000\", \"access_token\": \"dummy-access-0000\", \"id_token\": \"dummy\"}\n"
+        ],
+        [
+          "\/quotes",
+          200,
+          "{\"AAPL\": {\"assetMainType\": \"EQUITY\", \"symbol\": \"AAPL\", \"quote\": {\"lastPrice\": 251.25, \"closePrice\": 248.5, \"mark\": 251.2}},\n \"$SPX\": {\"assetMainType\": \"INDEX\", \"quote\": {\"mark\": 6050.5, \"closePrice\": 6000.0}},\n \"BAD\": {\"quote\": {}}}\n"
+        ],
+        [
+          "\/pricehistory",
+          200,
+          "{\"symbol\": \"AAPL\", \"empty\": false, \"candles\": [\n  {\"datetime\": 1765519200000, \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000},\n  {\"datetime\": 1765432800000, \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000}\n]}\n"
+        ],
+        [
+          "\/expirationchain",
+          200,
+          "{\"expirationList\": [{\"expirationDate\": \"2026-12-18\", \"daysToExpiration\": 5}, {\"expirationDate\": \"2027-01-15\", \"daysToExpiration\": 33}]}\n"
+        ],
+        [
+          "\/chains",
+          200,
+          "{\"symbol\": \"AAPL\", \"status\": \"SUCCESS\", \"underlyingPrice\": 251.25,\n \"callExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00250000\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2,\n     \"netChange\": 0.4, \"totalVolume\": 1200, \"openInterest\": 8000, \"volatility\": 27.5, \"strikePrice\": 250.0}],\n   \"240.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00240000\", \"bid\": 12.0, \"ask\": 12.4, \"volatility\": -999.0, \"strikePrice\": 240.0}]}},\n \"putExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"PUT\", \"symbol\": \"AAPL  261218P00250000\", \"bid\": 4.0, \"ask\": 4.2, \"strikePrice\": 250.0, \"volatility\": 26.0}]}}}\n"
+        ],
+        [
+          "\/instruments",
+          200,
+          "{\"instruments\":[{\"symbol\":\"AAPL\",\"description\":\"Apple Inc\",\"exchange\":\"NASDAQ\",\"assetType\":\"EQUITY\"},{\"symbol\":\"AAPU\",\"description\":\"Direxion AAPL Bull 2X\",\"exchange\":\"NASDAQ\",\"assetType\":\"ETF\"}]}"
         ]
       ]
     },
@@ -870,8 +1480,14 @@
       },
       "broker" : "schwab",
       "call" : "bars",
+      "creds" : {
+        "appKey" : "fake-app-key",
+        "appSecret" : "fake-app-secret",
+        "refreshIssued" : "1797190957",
+        "refreshToken" : "fake-refresh"
+      },
       "name" : "schwab.bars.15m",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -900,7 +1516,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797194397534&frequency=15&frequencyType=minute&needExtendedHoursData=true&startDate=1774730397534&symbol=AAPL"
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797194557971&frequency=15&frequencyType=minute&needExtendedHoursData=true&startDate=1774730557971&symbol=AAPL"
         }
       ],
       "result" : [
@@ -919,6 +1535,38 @@
           245,
           248.5,
           48000000
+        ]
+      ],
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"expires_in\": 1800, \"token_type\": \"Bearer\", \"scope\": \"api\", \"refresh_token\": \"dummy-refresh-0000\", \"access_token\": \"dummy-access-0000\", \"id_token\": \"dummy\"}\n"
+        ],
+        [
+          "\/quotes",
+          200,
+          "{\"AAPL\": {\"assetMainType\": \"EQUITY\", \"symbol\": \"AAPL\", \"quote\": {\"lastPrice\": 251.25, \"closePrice\": 248.5, \"mark\": 251.2}},\n \"$SPX\": {\"assetMainType\": \"INDEX\", \"quote\": {\"mark\": 6050.5, \"closePrice\": 6000.0}},\n \"BAD\": {\"quote\": {}}}\n"
+        ],
+        [
+          "\/pricehistory",
+          200,
+          "{\"symbol\": \"AAPL\", \"empty\": false, \"candles\": [\n  {\"datetime\": 1765519200000, \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000},\n  {\"datetime\": 1765432800000, \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000}\n]}\n"
+        ],
+        [
+          "\/expirationchain",
+          200,
+          "{\"expirationList\": [{\"expirationDate\": \"2026-12-18\", \"daysToExpiration\": 5}, {\"expirationDate\": \"2027-01-15\", \"daysToExpiration\": 33}]}\n"
+        ],
+        [
+          "\/chains",
+          200,
+          "{\"symbol\": \"AAPL\", \"status\": \"SUCCESS\", \"underlyingPrice\": 251.25,\n \"callExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00250000\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2,\n     \"netChange\": 0.4, \"totalVolume\": 1200, \"openInterest\": 8000, \"volatility\": 27.5, \"strikePrice\": 250.0}],\n   \"240.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00240000\", \"bid\": 12.0, \"ask\": 12.4, \"volatility\": -999.0, \"strikePrice\": 240.0}]}},\n \"putExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"PUT\", \"symbol\": \"AAPL  261218P00250000\", \"bid\": 4.0, \"ask\": 4.2, \"strikePrice\": 250.0, \"volatility\": 26.0}]}}}\n"
+        ],
+        [
+          "\/instruments",
+          200,
+          "{\"instruments\":[{\"symbol\":\"AAPL\",\"description\":\"Apple Inc\",\"exchange\":\"NASDAQ\",\"assetType\":\"EQUITY\"},{\"symbol\":\"AAPU\",\"description\":\"Direxion AAPL Bull 2X\",\"exchange\":\"NASDAQ\",\"assetType\":\"ETF\"}]}"
         ]
       ]
     },
@@ -929,8 +1577,14 @@
       },
       "broker" : "schwab",
       "call" : "bars",
+      "creds" : {
+        "appKey" : "fake-app-key",
+        "appSecret" : "fake-app-secret",
+        "refreshIssued" : "1797190957",
+        "refreshToken" : "fake-refresh"
+      },
       "name" : "schwab.bars.30m",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -959,7 +1613,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797194397534&frequency=30&frequencyType=minute&needExtendedHoursData=true&startDate=1774730397534&symbol=AAPL"
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797194557971&frequency=30&frequencyType=minute&needExtendedHoursData=true&startDate=1774730557971&symbol=AAPL"
         }
       ],
       "result" : [
@@ -978,6 +1632,38 @@
           245,
           248.5,
           48000000
+        ]
+      ],
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"expires_in\": 1800, \"token_type\": \"Bearer\", \"scope\": \"api\", \"refresh_token\": \"dummy-refresh-0000\", \"access_token\": \"dummy-access-0000\", \"id_token\": \"dummy\"}\n"
+        ],
+        [
+          "\/quotes",
+          200,
+          "{\"AAPL\": {\"assetMainType\": \"EQUITY\", \"symbol\": \"AAPL\", \"quote\": {\"lastPrice\": 251.25, \"closePrice\": 248.5, \"mark\": 251.2}},\n \"$SPX\": {\"assetMainType\": \"INDEX\", \"quote\": {\"mark\": 6050.5, \"closePrice\": 6000.0}},\n \"BAD\": {\"quote\": {}}}\n"
+        ],
+        [
+          "\/pricehistory",
+          200,
+          "{\"symbol\": \"AAPL\", \"empty\": false, \"candles\": [\n  {\"datetime\": 1765519200000, \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000},\n  {\"datetime\": 1765432800000, \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000}\n]}\n"
+        ],
+        [
+          "\/expirationchain",
+          200,
+          "{\"expirationList\": [{\"expirationDate\": \"2026-12-18\", \"daysToExpiration\": 5}, {\"expirationDate\": \"2027-01-15\", \"daysToExpiration\": 33}]}\n"
+        ],
+        [
+          "\/chains",
+          200,
+          "{\"symbol\": \"AAPL\", \"status\": \"SUCCESS\", \"underlyingPrice\": 251.25,\n \"callExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00250000\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2,\n     \"netChange\": 0.4, \"totalVolume\": 1200, \"openInterest\": 8000, \"volatility\": 27.5, \"strikePrice\": 250.0}],\n   \"240.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00240000\", \"bid\": 12.0, \"ask\": 12.4, \"volatility\": -999.0, \"strikePrice\": 240.0}]}},\n \"putExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"PUT\", \"symbol\": \"AAPL  261218P00250000\", \"bid\": 4.0, \"ask\": 4.2, \"strikePrice\": 250.0, \"volatility\": 26.0}]}}}\n"
+        ],
+        [
+          "\/instruments",
+          200,
+          "{\"instruments\":[{\"symbol\":\"AAPL\",\"description\":\"Apple Inc\",\"exchange\":\"NASDAQ\",\"assetType\":\"EQUITY\"},{\"symbol\":\"AAPU\",\"description\":\"Direxion AAPL Bull 2X\",\"exchange\":\"NASDAQ\",\"assetType\":\"ETF\"}]}"
         ]
       ]
     },
@@ -988,8 +1674,14 @@
       },
       "broker" : "schwab",
       "call" : "bars",
+      "creds" : {
+        "appKey" : "fake-app-key",
+        "appSecret" : "fake-app-secret",
+        "refreshIssued" : "1797190957",
+        "refreshToken" : "fake-refresh"
+      },
       "name" : "schwab.bars.1h",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -1018,7 +1710,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797194397534&frequency=30&frequencyType=minute&needExtendedHoursData=true&startDate=1774730397534&symbol=AAPL"
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797194557971&frequency=30&frequencyType=minute&needExtendedHoursData=true&startDate=1774730557971&symbol=AAPL"
         }
       ],
       "result" : [
@@ -1038,6 +1730,38 @@
           248.5,
           48000000
         ]
+      ],
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"expires_in\": 1800, \"token_type\": \"Bearer\", \"scope\": \"api\", \"refresh_token\": \"dummy-refresh-0000\", \"access_token\": \"dummy-access-0000\", \"id_token\": \"dummy\"}\n"
+        ],
+        [
+          "\/quotes",
+          200,
+          "{\"AAPL\": {\"assetMainType\": \"EQUITY\", \"symbol\": \"AAPL\", \"quote\": {\"lastPrice\": 251.25, \"closePrice\": 248.5, \"mark\": 251.2}},\n \"$SPX\": {\"assetMainType\": \"INDEX\", \"quote\": {\"mark\": 6050.5, \"closePrice\": 6000.0}},\n \"BAD\": {\"quote\": {}}}\n"
+        ],
+        [
+          "\/pricehistory",
+          200,
+          "{\"symbol\": \"AAPL\", \"empty\": false, \"candles\": [\n  {\"datetime\": 1765519200000, \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000},\n  {\"datetime\": 1765432800000, \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000}\n]}\n"
+        ],
+        [
+          "\/expirationchain",
+          200,
+          "{\"expirationList\": [{\"expirationDate\": \"2026-12-18\", \"daysToExpiration\": 5}, {\"expirationDate\": \"2027-01-15\", \"daysToExpiration\": 33}]}\n"
+        ],
+        [
+          "\/chains",
+          200,
+          "{\"symbol\": \"AAPL\", \"status\": \"SUCCESS\", \"underlyingPrice\": 251.25,\n \"callExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00250000\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2,\n     \"netChange\": 0.4, \"totalVolume\": 1200, \"openInterest\": 8000, \"volatility\": 27.5, \"strikePrice\": 250.0}],\n   \"240.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00240000\", \"bid\": 12.0, \"ask\": 12.4, \"volatility\": -999.0, \"strikePrice\": 240.0}]}},\n \"putExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"PUT\", \"symbol\": \"AAPL  261218P00250000\", \"bid\": 4.0, \"ask\": 4.2, \"strikePrice\": 250.0, \"volatility\": 26.0}]}}}\n"
+        ],
+        [
+          "\/instruments",
+          200,
+          "{\"instruments\":[{\"symbol\":\"AAPL\",\"description\":\"Apple Inc\",\"exchange\":\"NASDAQ\",\"assetType\":\"EQUITY\"},{\"symbol\":\"AAPU\",\"description\":\"Direxion AAPL Bull 2X\",\"exchange\":\"NASDAQ\",\"assetType\":\"ETF\"}]}"
+        ]
       ]
     },
     {
@@ -1047,8 +1771,14 @@
       },
       "broker" : "schwab",
       "call" : "bars",
+      "creds" : {
+        "appKey" : "fake-app-key",
+        "appSecret" : "fake-app-secret",
+        "refreshIssued" : "1797190957",
+        "refreshToken" : "fake-refresh"
+      },
       "name" : "schwab.bars.4h",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -1077,7 +1807,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797194397534&frequency=30&frequencyType=minute&needExtendedHoursData=true&startDate=1774730397534&symbol=AAPL"
+          "url" : "https:\/\/api.schwabapi.com\/marketdata\/v1\/pricehistory?endDate=1797194557971&frequency=30&frequencyType=minute&needExtendedHoursData=true&startDate=1774730557971&symbol=AAPL"
         }
       ],
       "result" : [
@@ -1096,6 +1826,38 @@
           245,
           248.5,
           48000000
+        ]
+      ],
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"expires_in\": 1800, \"token_type\": \"Bearer\", \"scope\": \"api\", \"refresh_token\": \"dummy-refresh-0000\", \"access_token\": \"dummy-access-0000\", \"id_token\": \"dummy\"}\n"
+        ],
+        [
+          "\/quotes",
+          200,
+          "{\"AAPL\": {\"assetMainType\": \"EQUITY\", \"symbol\": \"AAPL\", \"quote\": {\"lastPrice\": 251.25, \"closePrice\": 248.5, \"mark\": 251.2}},\n \"$SPX\": {\"assetMainType\": \"INDEX\", \"quote\": {\"mark\": 6050.5, \"closePrice\": 6000.0}},\n \"BAD\": {\"quote\": {}}}\n"
+        ],
+        [
+          "\/pricehistory",
+          200,
+          "{\"symbol\": \"AAPL\", \"empty\": false, \"candles\": [\n  {\"datetime\": 1765519200000, \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000},\n  {\"datetime\": 1765432800000, \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000}\n]}\n"
+        ],
+        [
+          "\/expirationchain",
+          200,
+          "{\"expirationList\": [{\"expirationDate\": \"2026-12-18\", \"daysToExpiration\": 5}, {\"expirationDate\": \"2027-01-15\", \"daysToExpiration\": 33}]}\n"
+        ],
+        [
+          "\/chains",
+          200,
+          "{\"symbol\": \"AAPL\", \"status\": \"SUCCESS\", \"underlyingPrice\": 251.25,\n \"callExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00250000\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2,\n     \"netChange\": 0.4, \"totalVolume\": 1200, \"openInterest\": 8000, \"volatility\": 27.5, \"strikePrice\": 250.0}],\n   \"240.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00240000\", \"bid\": 12.0, \"ask\": 12.4, \"volatility\": -999.0, \"strikePrice\": 240.0}]}},\n \"putExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"PUT\", \"symbol\": \"AAPL  261218P00250000\", \"bid\": 4.0, \"ask\": 4.2, \"strikePrice\": 250.0, \"volatility\": 26.0}]}}}\n"
+        ],
+        [
+          "\/instruments",
+          200,
+          "{\"instruments\":[{\"symbol\":\"AAPL\",\"description\":\"Apple Inc\",\"exchange\":\"NASDAQ\",\"assetType\":\"EQUITY\"},{\"symbol\":\"AAPU\",\"description\":\"Direxion AAPL Bull 2X\",\"exchange\":\"NASDAQ\",\"assetType\":\"ETF\"}]}"
         ]
       ]
     },
@@ -1107,8 +1869,14 @@
       },
       "broker" : "schwab",
       "call" : "chain",
+      "creds" : {
+        "appKey" : "fake-app-key",
+        "appSecret" : "fake-app-secret",
+        "refreshIssued" : "1797190957",
+        "refreshToken" : "fake-refresh"
+      },
       "name" : "schwab.chain",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -1208,19 +1976,57 @@
         "source" : "Schwab (real-time)",
         "symbol" : "AAPL",
         "underlying" : 251.25
-      }
+      },
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"expires_in\": 1800, \"token_type\": \"Bearer\", \"scope\": \"api\", \"refresh_token\": \"dummy-refresh-0000\", \"access_token\": \"dummy-access-0000\", \"id_token\": \"dummy\"}\n"
+        ],
+        [
+          "\/quotes",
+          200,
+          "{\"AAPL\": {\"assetMainType\": \"EQUITY\", \"symbol\": \"AAPL\", \"quote\": {\"lastPrice\": 251.25, \"closePrice\": 248.5, \"mark\": 251.2}},\n \"$SPX\": {\"assetMainType\": \"INDEX\", \"quote\": {\"mark\": 6050.5, \"closePrice\": 6000.0}},\n \"BAD\": {\"quote\": {}}}\n"
+        ],
+        [
+          "\/pricehistory",
+          200,
+          "{\"symbol\": \"AAPL\", \"empty\": false, \"candles\": [\n  {\"datetime\": 1765519200000, \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000},\n  {\"datetime\": 1765432800000, \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000}\n]}\n"
+        ],
+        [
+          "\/expirationchain",
+          200,
+          "{\"expirationList\": [{\"expirationDate\": \"2026-12-18\", \"daysToExpiration\": 5}, {\"expirationDate\": \"2027-01-15\", \"daysToExpiration\": 33}]}\n"
+        ],
+        [
+          "\/chains",
+          200,
+          "{\"symbol\": \"AAPL\", \"status\": \"SUCCESS\", \"underlyingPrice\": 251.25,\n \"callExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00250000\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2,\n     \"netChange\": 0.4, \"totalVolume\": 1200, \"openInterest\": 8000, \"volatility\": 27.5, \"strikePrice\": 250.0}],\n   \"240.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00240000\", \"bid\": 12.0, \"ask\": 12.4, \"volatility\": -999.0, \"strikePrice\": 240.0}]}},\n \"putExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"PUT\", \"symbol\": \"AAPL  261218P00250000\", \"bid\": 4.0, \"ask\": 4.2, \"strikePrice\": 250.0, \"volatility\": 26.0}]}}}\n"
+        ],
+        [
+          "\/instruments",
+          200,
+          "{\"instruments\":[{\"symbol\":\"AAPL\",\"description\":\"Apple Inc\",\"exchange\":\"NASDAQ\",\"assetType\":\"EQUITY\"},{\"symbol\":\"AAPU\",\"description\":\"Direxion AAPL Bull 2X\",\"exchange\":\"NASDAQ\",\"assetType\":\"ETF\"}]}"
+        ]
+      ]
     },
     {
       "args" : {
         "chartSymbol" : "AAPL",
-        "expiry" : 1800650397.5180988,
+        "expiry" : 1800650557.962919,
         "rate" : 0.040000000000000001,
         "underlying" : "AAPL"
       },
       "broker" : "schwab",
       "call" : "chain",
+      "creds" : {
+        "appKey" : "fake-app-key",
+        "appSecret" : "fake-app-secret",
+        "refreshIssued" : "1797190957",
+        "refreshToken" : "fake-refresh"
+      },
       "name" : "schwab.chain.expiry",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -1320,7 +2126,39 @@
         "source" : "Schwab (real-time)",
         "symbol" : "AAPL",
         "underlying" : 251.25
-      }
+      },
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"expires_in\": 1800, \"token_type\": \"Bearer\", \"scope\": \"api\", \"refresh_token\": \"dummy-refresh-0000\", \"access_token\": \"dummy-access-0000\", \"id_token\": \"dummy\"}\n"
+        ],
+        [
+          "\/quotes",
+          200,
+          "{\"AAPL\": {\"assetMainType\": \"EQUITY\", \"symbol\": \"AAPL\", \"quote\": {\"lastPrice\": 251.25, \"closePrice\": 248.5, \"mark\": 251.2}},\n \"$SPX\": {\"assetMainType\": \"INDEX\", \"quote\": {\"mark\": 6050.5, \"closePrice\": 6000.0}},\n \"BAD\": {\"quote\": {}}}\n"
+        ],
+        [
+          "\/pricehistory",
+          200,
+          "{\"symbol\": \"AAPL\", \"empty\": false, \"candles\": [\n  {\"datetime\": 1765519200000, \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000},\n  {\"datetime\": 1765432800000, \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000}\n]}\n"
+        ],
+        [
+          "\/expirationchain",
+          200,
+          "{\"expirationList\": [{\"expirationDate\": \"2026-12-18\", \"daysToExpiration\": 5}, {\"expirationDate\": \"2027-01-15\", \"daysToExpiration\": 33}]}\n"
+        ],
+        [
+          "\/chains",
+          200,
+          "{\"symbol\": \"AAPL\", \"status\": \"SUCCESS\", \"underlyingPrice\": 251.25,\n \"callExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00250000\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2,\n     \"netChange\": 0.4, \"totalVolume\": 1200, \"openInterest\": 8000, \"volatility\": 27.5, \"strikePrice\": 250.0}],\n   \"240.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00240000\", \"bid\": 12.0, \"ask\": 12.4, \"volatility\": -999.0, \"strikePrice\": 240.0}]}},\n \"putExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"PUT\", \"symbol\": \"AAPL  261218P00250000\", \"bid\": 4.0, \"ask\": 4.2, \"strikePrice\": 250.0, \"volatility\": 26.0}]}}}\n"
+        ],
+        [
+          "\/instruments",
+          200,
+          "{\"instruments\":[{\"symbol\":\"AAPL\",\"description\":\"Apple Inc\",\"exchange\":\"NASDAQ\",\"assetType\":\"EQUITY\"},{\"symbol\":\"AAPU\",\"description\":\"Direxion AAPL Bull 2X\",\"exchange\":\"NASDAQ\",\"assetType\":\"ETF\"}]}"
+        ]
+      ]
     },
     {
       "args" : {
@@ -1328,8 +2166,14 @@
       },
       "broker" : "schwab",
       "call" : "search",
+      "creds" : {
+        "appKey" : "fake-app-key",
+        "appSecret" : "fake-app-secret",
+        "refreshIssued" : "1797190957",
+        "refreshToken" : "fake-refresh"
+      },
       "name" : "schwab.search",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "body" : "grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -1374,6 +2218,38 @@
           "NASDAQ",
           "ETF"
         ]
+      ],
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"expires_in\": 1800, \"token_type\": \"Bearer\", \"scope\": \"api\", \"refresh_token\": \"dummy-refresh-0000\", \"access_token\": \"dummy-access-0000\", \"id_token\": \"dummy\"}\n"
+        ],
+        [
+          "\/quotes",
+          200,
+          "{\"AAPL\": {\"assetMainType\": \"EQUITY\", \"symbol\": \"AAPL\", \"quote\": {\"lastPrice\": 251.25, \"closePrice\": 248.5, \"mark\": 251.2}},\n \"$SPX\": {\"assetMainType\": \"INDEX\", \"quote\": {\"mark\": 6050.5, \"closePrice\": 6000.0}},\n \"BAD\": {\"quote\": {}}}\n"
+        ],
+        [
+          "\/pricehistory",
+          200,
+          "{\"symbol\": \"AAPL\", \"empty\": false, \"candles\": [\n  {\"datetime\": 1765519200000, \"open\": 248.0, \"high\": 252.0, \"low\": 247.5, \"close\": 251.25, \"volume\": 51000000},\n  {\"datetime\": 1765432800000, \"open\": 246.0, \"high\": 249.0, \"low\": 245.0, \"close\": 248.5, \"volume\": 48000000}\n]}\n"
+        ],
+        [
+          "\/expirationchain",
+          200,
+          "{\"expirationList\": [{\"expirationDate\": \"2026-12-18\", \"daysToExpiration\": 5}, {\"expirationDate\": \"2027-01-15\", \"daysToExpiration\": 33}]}\n"
+        ],
+        [
+          "\/chains",
+          200,
+          "{\"symbol\": \"AAPL\", \"status\": \"SUCCESS\", \"underlyingPrice\": 251.25,\n \"callExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00250000\", \"bid\": 5.1, \"ask\": 5.3, \"last\": 5.2,\n     \"netChange\": 0.4, \"totalVolume\": 1200, \"openInterest\": 8000, \"volatility\": 27.5, \"strikePrice\": 250.0}],\n   \"240.0\": [{\"putCall\": \"CALL\", \"symbol\": \"AAPL  261218C00240000\", \"bid\": 12.0, \"ask\": 12.4, \"volatility\": -999.0, \"strikePrice\": 240.0}]}},\n \"putExpDateMap\": {\"2026-12-18:5\": {\"250.0\": [{\"putCall\": \"PUT\", \"symbol\": \"AAPL  261218P00250000\", \"bid\": 4.0, \"ask\": 4.2, \"strikePrice\": 250.0, \"volatility\": 26.0}]}}}\n"
+        ],
+        [
+          "\/instruments",
+          200,
+          "{\"instruments\":[{\"symbol\":\"AAPL\",\"description\":\"Apple Inc\",\"exchange\":\"NASDAQ\",\"assetType\":\"EQUITY\"},{\"symbol\":\"AAPU\",\"description\":\"Direxion AAPL Bull 2X\",\"exchange\":\"NASDAQ\",\"assetType\":\"ETF\"}]}"
+        ]
       ]
     },
     {
@@ -1387,8 +2263,12 @@
       },
       "broker" : "tastytrade",
       "call" : "quotes",
+      "creds" : {
+        "clientSecret" : "fake-client-secret",
+        "refreshToken" : "fake-refresh"
+      },
       "name" : "tastytrade.quotes",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "body" : "client_secret=<h:eb6ce01b>&grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -1429,7 +2309,29 @@
           "previousClose" : 248.5,
           "price" : 251.25
         }
-      }
+      },
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"access_token\":\"fake-access\",\"expires_in\":900}"
+        ],
+        [
+          "\/market-data\/by-type",
+          200,
+          "{\"data\": {\"items\": [{\"symbol\": \"AAPL\", \"instrument-type\": \"Equity\", \"last\": \"251.25\", \"mark\": \"251.2\", \"prev-close\": \"248.5\"},\n                    {\"symbol\": \"\/ESZ6\", \"instrument-type\": \"Future\", \"mark\": \"6050.25\", \"prev-close\": \"6000.0\"},\n                    {\"symbol\": \"DEAD\", \"last\": \"0\"}]}}\n"
+        ],
+        [
+          "\/option-chains\/",
+          200,
+          "{\"data\": {\"items\": [{\"underlying-symbol\": \"AAPL\", \"root-symbol\": \"AAPL\", \"expirations\": [\n  {\"expiration-date\": \"2026-12-18\", \"strikes\": [\n    {\"strike-price\": \"250.0\", \"call\": \"AAPL  261218C00250000\", \"put\": \"AAPL  261218P00250000\"},\n    {\"strike-price\": \"240.0\", \"call\": \"AAPL  261218C00240000\", \"put\": \"AAPL  261218P00240000\"}]},\n  {\"expiration-date\": \"2027-01-15\", \"strikes\": [\n    {\"strike-price\": \"250.0\", \"call\": \"AAPL  270115C00250000\", \"put\": \"AAPL  270115P00250000\"}]}\n]}]}}\n"
+        ],
+        [
+          "\/symbols\/search\/",
+          200,
+          "{\"data\": {\"items\": [{\"symbol\": \"BRK\/B\", \"description\": \"Berkshire Hathaway Inc. Class B\"}, {\"symbol\": \"AAPL\", \"description\": \"Apple Inc.\"}]}}\n"
+        ]
+      ]
     },
     {
       "args" : {
@@ -1439,8 +2341,12 @@
       },
       "broker" : "tastytrade",
       "call" : "chain",
+      "creds" : {
+        "clientSecret" : "fake-client-secret",
+        "refreshToken" : "fake-refresh"
+      },
       "name" : "tastytrade.chain",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "body" : "client_secret=<h:eb6ce01b>&grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -1563,19 +2469,45 @@
         "source" : "tastytrade",
         "symbol" : "AAPL",
         "underlying" : 251.25
-      }
+      },
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"access_token\":\"fake-access\",\"expires_in\":900}"
+        ],
+        [
+          "\/market-data\/by-type",
+          200,
+          "{\"data\": {\"items\": [{\"symbol\": \"AAPL\", \"instrument-type\": \"Equity\", \"last\": \"251.25\", \"mark\": \"251.2\", \"prev-close\": \"248.5\"},\n                    {\"symbol\": \"\/ESZ6\", \"instrument-type\": \"Future\", \"mark\": \"6050.25\", \"prev-close\": \"6000.0\"},\n                    {\"symbol\": \"DEAD\", \"last\": \"0\"}]}}\n"
+        ],
+        [
+          "\/option-chains\/",
+          200,
+          "{\"data\": {\"items\": [{\"underlying-symbol\": \"AAPL\", \"root-symbol\": \"AAPL\", \"expirations\": [\n  {\"expiration-date\": \"2026-12-18\", \"strikes\": [\n    {\"strike-price\": \"250.0\", \"call\": \"AAPL  261218C00250000\", \"put\": \"AAPL  261218P00250000\"},\n    {\"strike-price\": \"240.0\", \"call\": \"AAPL  261218C00240000\", \"put\": \"AAPL  261218P00240000\"}]},\n  {\"expiration-date\": \"2027-01-15\", \"strikes\": [\n    {\"strike-price\": \"250.0\", \"call\": \"AAPL  270115C00250000\", \"put\": \"AAPL  270115P00250000\"}]}\n]}]}}\n"
+        ],
+        [
+          "\/symbols\/search\/",
+          200,
+          "{\"data\": {\"items\": [{\"symbol\": \"BRK\/B\", \"description\": \"Berkshire Hathaway Inc. Class B\"}, {\"symbol\": \"AAPL\", \"description\": \"Apple Inc.\"}]}}\n"
+        ]
+      ]
     },
     {
       "args" : {
         "chartSymbol" : "AAPL",
-        "expiry" : 1800650397.5180988,
+        "expiry" : 1800650557.962919,
         "rate" : 0.040000000000000001,
         "underlying" : "AAPL"
       },
       "broker" : "tastytrade",
       "call" : "chain",
+      "creds" : {
+        "clientSecret" : "fake-client-secret",
+        "refreshToken" : "fake-refresh"
+      },
       "name" : "tastytrade.chain.expiry",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "body" : "client_secret=<h:eb6ce01b>&grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -1672,7 +2604,29 @@
         "source" : "tastytrade",
         "symbol" : "AAPL",
         "underlying" : 251.25
-      }
+      },
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"access_token\":\"fake-access\",\"expires_in\":900}"
+        ],
+        [
+          "\/market-data\/by-type",
+          200,
+          "{\"data\": {\"items\": [{\"symbol\": \"AAPL\", \"instrument-type\": \"Equity\", \"last\": \"251.25\", \"mark\": \"251.2\", \"prev-close\": \"248.5\"},\n                    {\"symbol\": \"\/ESZ6\", \"instrument-type\": \"Future\", \"mark\": \"6050.25\", \"prev-close\": \"6000.0\"},\n                    {\"symbol\": \"DEAD\", \"last\": \"0\"}]}}\n"
+        ],
+        [
+          "\/option-chains\/",
+          200,
+          "{\"data\": {\"items\": [{\"underlying-symbol\": \"AAPL\", \"root-symbol\": \"AAPL\", \"expirations\": [\n  {\"expiration-date\": \"2026-12-18\", \"strikes\": [\n    {\"strike-price\": \"250.0\", \"call\": \"AAPL  261218C00250000\", \"put\": \"AAPL  261218P00250000\"},\n    {\"strike-price\": \"240.0\", \"call\": \"AAPL  261218C00240000\", \"put\": \"AAPL  261218P00240000\"}]},\n  {\"expiration-date\": \"2027-01-15\", \"strikes\": [\n    {\"strike-price\": \"250.0\", \"call\": \"AAPL  270115C00250000\", \"put\": \"AAPL  270115P00250000\"}]}\n]}]}}\n"
+        ],
+        [
+          "\/symbols\/search\/",
+          200,
+          "{\"data\": {\"items\": [{\"symbol\": \"BRK\/B\", \"description\": \"Berkshire Hathaway Inc. Class B\"}, {\"symbol\": \"AAPL\", \"description\": \"Apple Inc.\"}]}}\n"
+        ]
+      ]
     },
     {
       "args" : {
@@ -1680,8 +2634,12 @@
       },
       "broker" : "tastytrade",
       "call" : "search",
+      "creds" : {
+        "clientSecret" : "fake-client-secret",
+        "refreshToken" : "fake-refresh"
+      },
       "name" : "tastytrade.search",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "body" : "client_secret=<h:eb6ce01b>&grant_type=refresh_token&refresh_token=<h:2c11396d>",
@@ -1722,6 +2680,28 @@
           "tastytrade",
           ""
         ]
+      ],
+      "routes" : [
+        [
+          "\/oauth\/token",
+          200,
+          "{\"access_token\":\"fake-access\",\"expires_in\":900}"
+        ],
+        [
+          "\/market-data\/by-type",
+          200,
+          "{\"data\": {\"items\": [{\"symbol\": \"AAPL\", \"instrument-type\": \"Equity\", \"last\": \"251.25\", \"mark\": \"251.2\", \"prev-close\": \"248.5\"},\n                    {\"symbol\": \"\/ESZ6\", \"instrument-type\": \"Future\", \"mark\": \"6050.25\", \"prev-close\": \"6000.0\"},\n                    {\"symbol\": \"DEAD\", \"last\": \"0\"}]}}\n"
+        ],
+        [
+          "\/option-chains\/",
+          200,
+          "{\"data\": {\"items\": [{\"underlying-symbol\": \"AAPL\", \"root-symbol\": \"AAPL\", \"expirations\": [\n  {\"expiration-date\": \"2026-12-18\", \"strikes\": [\n    {\"strike-price\": \"250.0\", \"call\": \"AAPL  261218C00250000\", \"put\": \"AAPL  261218P00250000\"},\n    {\"strike-price\": \"240.0\", \"call\": \"AAPL  261218C00240000\", \"put\": \"AAPL  261218P00240000\"}]},\n  {\"expiration-date\": \"2027-01-15\", \"strikes\": [\n    {\"strike-price\": \"250.0\", \"call\": \"AAPL  270115C00250000\", \"put\": \"AAPL  270115P00250000\"}]}\n]}]}}\n"
+        ],
+        [
+          "\/symbols\/search\/",
+          200,
+          "{\"data\": {\"items\": [{\"symbol\": \"BRK\/B\", \"description\": \"Berkshire Hathaway Inc. Class B\"}, {\"symbol\": \"AAPL\", \"description\": \"Apple Inc.\"}]}}\n"
+        ]
       ]
     },
     {
@@ -1735,8 +2715,16 @@
       },
       "broker" : "etrade",
       "call" : "quotes",
+      "creds" : {
+        "consumerKey" : "fake-ck",
+        "consumerSecret" : "fake-cs",
+        "lastUse" : "1797194557",
+        "token" : "fake-token",
+        "tokenDay" : "2026-12-13",
+        "tokenSecret" : "fake-ts"
+      },
       "name" : "etrade.quotes",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -1766,7 +2754,29 @@
           "previousClose" : 428,
           "price" : 430.10000000000002
         }
-      }
+      },
+      "routes" : [
+        [
+          "\/v1\/market\/quote\/",
+          200,
+          "{\"QuoteResponse\": {\"QuoteData\": [\n  {\"dateTime\": \"15:59:59 EST 12-11-2026\", \"quoteStatus\": \"REALTIME\", \"ahFlag\": \"false\",\n   \"Product\": {\"symbol\": \"AAPL\", \"securityType\": \"EQ\"},\n   \"All\": {\"lastTrade\": 251.25, \"previousClose\": 248.5, \"bid\": 251.2, \"ask\": 251.3}},\n  {\"Product\": {\"symbol\": \"MSFT\", \"securityType\": \"EQ\"},\n   \"All\": {\"lastTrade\": \"430.10\", \"previousClose\": \"428.00\"}},\n  {\"Product\": {\"symbol\": \"ZERO\", \"securityType\": \"EQ\"}, \"All\": {\"lastTrade\": 0}}\n]}}\n"
+        ],
+        [
+          "\/optionexpiredate",
+          200,
+          "{\"OptionExpireDateResponse\": {\"ExpirationDate\": [\n  {\"year\": 2027, \"month\": 1, \"day\": 15, \"expiryType\": \"MONTHLY\"},\n  {\"year\": 2026, \"month\": 12, \"day\": 18, \"expiryType\": \"MONTHLY\"}\n]}}\n"
+        ],
+        [
+          "\/optionchains",
+          200,
+          "{\"OptionChainResponse\": {\"nearPrice\": 250.0, \"quoteType\": \"REALTIME\", \"OptionPair\": [\n  {\"Call\": {\"optionType\": \"CALL\", \"strikePrice\": 250, \"osiKey\": \"AAPL  261218C00250000\", \"bid\": 5.1, \"ask\": 5.3, \"lastPrice\": 5.2,\n            \"netChange\": 0.4, \"volume\": 1200, \"openInterest\": 8000, \"OptionGreeks\": {\"iv\": 0.27, \"delta\": 0.52}},\n   \"Put\": {\"optionType\": \"PUT\", \"strikePrice\": 250, \"osiKey\": \"AAPL  261218P00250000\", \"bid\": 4.0, \"ask\": 4.2, \"lastPrice\": 4.1,\n           \"volume\": 900, \"openInterest\": 7000, \"OptionGreeks\": {\"iv\": 0.0}}},\n  {\"Call\": {\"optionType\": \"CALL\", \"strikePrice\": 240, \"osiKey\": \"AAPL  261218C00240000\", \"bid\": 12.0, \"ask\": 12.4}}\n]}}\n"
+        ],
+        [
+          "\/v1\/market\/lookup\/",
+          200,
+          "{\"LookupResponse\": {\"Data\": [{\"symbol\": \"AAPL\", \"description\": \"APPLE INC COM\", \"type\": \"EQUITY\"}]}}\n"
+        ]
+      ]
     },
     {
       "args" : {
@@ -1776,8 +2786,16 @@
       },
       "broker" : "etrade",
       "call" : "chain",
+      "creds" : {
+        "consumerKey" : "fake-ck",
+        "consumerSecret" : "fake-cs",
+        "lastUse" : "1797194557",
+        "token" : "fake-token",
+        "tokenDay" : "2026-12-13",
+        "tokenSecret" : "fake-ts"
+      },
       "name" : "etrade.chain",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -1876,19 +2894,49 @@
         "source" : "E*TRADE (real-time)",
         "symbol" : "AAPL",
         "underlying" : 251.25
-      }
+      },
+      "routes" : [
+        [
+          "\/v1\/market\/quote\/",
+          200,
+          "{\"QuoteResponse\": {\"QuoteData\": [\n  {\"dateTime\": \"15:59:59 EST 12-11-2026\", \"quoteStatus\": \"REALTIME\", \"ahFlag\": \"false\",\n   \"Product\": {\"symbol\": \"AAPL\", \"securityType\": \"EQ\"},\n   \"All\": {\"lastTrade\": 251.25, \"previousClose\": 248.5, \"bid\": 251.2, \"ask\": 251.3}},\n  {\"Product\": {\"symbol\": \"MSFT\", \"securityType\": \"EQ\"},\n   \"All\": {\"lastTrade\": \"430.10\", \"previousClose\": \"428.00\"}},\n  {\"Product\": {\"symbol\": \"ZERO\", \"securityType\": \"EQ\"}, \"All\": {\"lastTrade\": 0}}\n]}}\n"
+        ],
+        [
+          "\/optionexpiredate",
+          200,
+          "{\"OptionExpireDateResponse\": {\"ExpirationDate\": [\n  {\"year\": 2027, \"month\": 1, \"day\": 15, \"expiryType\": \"MONTHLY\"},\n  {\"year\": 2026, \"month\": 12, \"day\": 18, \"expiryType\": \"MONTHLY\"}\n]}}\n"
+        ],
+        [
+          "\/optionchains",
+          200,
+          "{\"OptionChainResponse\": {\"nearPrice\": 250.0, \"quoteType\": \"REALTIME\", \"OptionPair\": [\n  {\"Call\": {\"optionType\": \"CALL\", \"strikePrice\": 250, \"osiKey\": \"AAPL  261218C00250000\", \"bid\": 5.1, \"ask\": 5.3, \"lastPrice\": 5.2,\n            \"netChange\": 0.4, \"volume\": 1200, \"openInterest\": 8000, \"OptionGreeks\": {\"iv\": 0.27, \"delta\": 0.52}},\n   \"Put\": {\"optionType\": \"PUT\", \"strikePrice\": 250, \"osiKey\": \"AAPL  261218P00250000\", \"bid\": 4.0, \"ask\": 4.2, \"lastPrice\": 4.1,\n           \"volume\": 900, \"openInterest\": 7000, \"OptionGreeks\": {\"iv\": 0.0}}},\n  {\"Call\": {\"optionType\": \"CALL\", \"strikePrice\": 240, \"osiKey\": \"AAPL  261218C00240000\", \"bid\": 12.0, \"ask\": 12.4}}\n]}}\n"
+        ],
+        [
+          "\/v1\/market\/lookup\/",
+          200,
+          "{\"LookupResponse\": {\"Data\": [{\"symbol\": \"AAPL\", \"description\": \"APPLE INC COM\", \"type\": \"EQUITY\"}]}}\n"
+        ]
+      ]
     },
     {
       "args" : {
         "chartSymbol" : "AAPL",
-        "expiry" : 1800650397.5180988,
+        "expiry" : 1800650557.962919,
         "rate" : 0.040000000000000001,
         "underlying" : "AAPL"
       },
       "broker" : "etrade",
       "call" : "chain",
+      "creds" : {
+        "consumerKey" : "fake-ck",
+        "consumerSecret" : "fake-cs",
+        "lastUse" : "1797194557",
+        "token" : "fake-token",
+        "tokenDay" : "2026-12-13",
+        "tokenSecret" : "fake-ts"
+      },
       "name" : "etrade.chain.expiry",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -1987,7 +3035,29 @@
         "source" : "E*TRADE (real-time)",
         "symbol" : "AAPL",
         "underlying" : 251.25
-      }
+      },
+      "routes" : [
+        [
+          "\/v1\/market\/quote\/",
+          200,
+          "{\"QuoteResponse\": {\"QuoteData\": [\n  {\"dateTime\": \"15:59:59 EST 12-11-2026\", \"quoteStatus\": \"REALTIME\", \"ahFlag\": \"false\",\n   \"Product\": {\"symbol\": \"AAPL\", \"securityType\": \"EQ\"},\n   \"All\": {\"lastTrade\": 251.25, \"previousClose\": 248.5, \"bid\": 251.2, \"ask\": 251.3}},\n  {\"Product\": {\"symbol\": \"MSFT\", \"securityType\": \"EQ\"},\n   \"All\": {\"lastTrade\": \"430.10\", \"previousClose\": \"428.00\"}},\n  {\"Product\": {\"symbol\": \"ZERO\", \"securityType\": \"EQ\"}, \"All\": {\"lastTrade\": 0}}\n]}}\n"
+        ],
+        [
+          "\/optionexpiredate",
+          200,
+          "{\"OptionExpireDateResponse\": {\"ExpirationDate\": [\n  {\"year\": 2027, \"month\": 1, \"day\": 15, \"expiryType\": \"MONTHLY\"},\n  {\"year\": 2026, \"month\": 12, \"day\": 18, \"expiryType\": \"MONTHLY\"}\n]}}\n"
+        ],
+        [
+          "\/optionchains",
+          200,
+          "{\"OptionChainResponse\": {\"nearPrice\": 250.0, \"quoteType\": \"REALTIME\", \"OptionPair\": [\n  {\"Call\": {\"optionType\": \"CALL\", \"strikePrice\": 250, \"osiKey\": \"AAPL  261218C00250000\", \"bid\": 5.1, \"ask\": 5.3, \"lastPrice\": 5.2,\n            \"netChange\": 0.4, \"volume\": 1200, \"openInterest\": 8000, \"OptionGreeks\": {\"iv\": 0.27, \"delta\": 0.52}},\n   \"Put\": {\"optionType\": \"PUT\", \"strikePrice\": 250, \"osiKey\": \"AAPL  261218P00250000\", \"bid\": 4.0, \"ask\": 4.2, \"lastPrice\": 4.1,\n           \"volume\": 900, \"openInterest\": 7000, \"OptionGreeks\": {\"iv\": 0.0}}},\n  {\"Call\": {\"optionType\": \"CALL\", \"strikePrice\": 240, \"osiKey\": \"AAPL  261218C00240000\", \"bid\": 12.0, \"ask\": 12.4}}\n]}}\n"
+        ],
+        [
+          "\/v1\/market\/lookup\/",
+          200,
+          "{\"LookupResponse\": {\"Data\": [{\"symbol\": \"AAPL\", \"description\": \"APPLE INC COM\", \"type\": \"EQUITY\"}]}}\n"
+        ]
+      ]
     },
     {
       "args" : {
@@ -1995,8 +3065,16 @@
       },
       "broker" : "etrade",
       "call" : "search",
+      "creds" : {
+        "consumerKey" : "fake-ck",
+        "consumerSecret" : "fake-cs",
+        "lastUse" : "1797194557",
+        "token" : "fake-token",
+        "tokenDay" : "2026-12-13",
+        "tokenSecret" : "fake-ts"
+      },
       "name" : "etrade.search",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -2020,6 +3098,28 @@
           "E*TRADE",
           "EQUITY"
         ]
+      ],
+      "routes" : [
+        [
+          "\/v1\/market\/quote\/",
+          200,
+          "{\"QuoteResponse\": {\"QuoteData\": [\n  {\"dateTime\": \"15:59:59 EST 12-11-2026\", \"quoteStatus\": \"REALTIME\", \"ahFlag\": \"false\",\n   \"Product\": {\"symbol\": \"AAPL\", \"securityType\": \"EQ\"},\n   \"All\": {\"lastTrade\": 251.25, \"previousClose\": 248.5, \"bid\": 251.2, \"ask\": 251.3}},\n  {\"Product\": {\"symbol\": \"MSFT\", \"securityType\": \"EQ\"},\n   \"All\": {\"lastTrade\": \"430.10\", \"previousClose\": \"428.00\"}},\n  {\"Product\": {\"symbol\": \"ZERO\", \"securityType\": \"EQ\"}, \"All\": {\"lastTrade\": 0}}\n]}}\n"
+        ],
+        [
+          "\/optionexpiredate",
+          200,
+          "{\"OptionExpireDateResponse\": {\"ExpirationDate\": [\n  {\"year\": 2027, \"month\": 1, \"day\": 15, \"expiryType\": \"MONTHLY\"},\n  {\"year\": 2026, \"month\": 12, \"day\": 18, \"expiryType\": \"MONTHLY\"}\n]}}\n"
+        ],
+        [
+          "\/optionchains",
+          200,
+          "{\"OptionChainResponse\": {\"nearPrice\": 250.0, \"quoteType\": \"REALTIME\", \"OptionPair\": [\n  {\"Call\": {\"optionType\": \"CALL\", \"strikePrice\": 250, \"osiKey\": \"AAPL  261218C00250000\", \"bid\": 5.1, \"ask\": 5.3, \"lastPrice\": 5.2,\n            \"netChange\": 0.4, \"volume\": 1200, \"openInterest\": 8000, \"OptionGreeks\": {\"iv\": 0.27, \"delta\": 0.52}},\n   \"Put\": {\"optionType\": \"PUT\", \"strikePrice\": 250, \"osiKey\": \"AAPL  261218P00250000\", \"bid\": 4.0, \"ask\": 4.2, \"lastPrice\": 4.1,\n           \"volume\": 900, \"openInterest\": 7000, \"OptionGreeks\": {\"iv\": 0.0}}},\n  {\"Call\": {\"optionType\": \"CALL\", \"strikePrice\": 240, \"osiKey\": \"AAPL  261218C00240000\", \"bid\": 12.0, \"ask\": 12.4}}\n]}}\n"
+        ],
+        [
+          "\/v1\/market\/lookup\/",
+          200,
+          "{\"LookupResponse\": {\"Data\": [{\"symbol\": \"AAPL\", \"description\": \"APPLE INC COM\", \"type\": \"EQUITY\"}]}}\n"
+        ]
       ]
     },
     {
@@ -2033,8 +3133,12 @@
       },
       "broker" : "alpaca",
       "call" : "quotes",
+      "creds" : {
+        "keyID" : "fake-key-id",
+        "secret" : "fake-secret"
+      },
       "name" : "alpaca.quotes",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -2064,7 +3168,24 @@
           "previousClose" : 430.10000000000002,
           "price" : 430.10000000000002
         }
-      }
+      },
+      "routes" : [
+        [
+          "\/v2\/stocks\/snapshots",
+          200,
+          "{\"AAPL\": {\"latestTrade\": {\"t\": \"2026-12-11T20:59:59Z\", \"p\": 251.25}, \"dailyBar\": {\"c\": 251.0}, \"prevDailyBar\": {\"c\": 248.5}},\n \"MSFT\": {\"dailyBar\": {\"c\": 430.1}}}\n"
+        ],
+        [
+          "page_token=",
+          200,
+          "{\"symbol\": \"AAPL\", \"bars\": [{\"t\": \"2026-12-11T05:00:00Z\", \"o\": 248.0, \"h\": 252.0, \"l\": 247.5, \"c\": 251.25, \"v\": 51000000}], \"next_page_token\": null}\n"
+        ],
+        [
+          "\/bars",
+          200,
+          "{\"symbol\": \"AAPL\", \"bars\": [{\"t\": \"2026-12-10T05:00:00Z\", \"o\": 246.0, \"h\": 249.0, \"l\": 245.0, \"c\": 248.5, \"v\": 48000000}], \"next_page_token\": \"dummy-page-2\"}\n"
+        ]
+      ]
     },
     {
       "args" : {
@@ -2073,8 +3194,12 @@
       },
       "broker" : "alpaca",
       "call" : "bars",
+      "creds" : {
+        "keyID" : "fake-key-id",
+        "secret" : "fake-secret"
+      },
       "name" : "alpaca.bars.D",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -2088,7 +3213,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=1996-12-20T20:39:57Z&timeframe=1Day"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=1996-12-20T20:42:37Z&timeframe=1Day"
         },
         {
           "headers" : [
@@ -2102,7 +3227,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=1996-12-20T20:39:57Z&timeframe=1Day"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=1996-12-20T20:42:37Z&timeframe=1Day"
         }
       ],
       "result" : [
@@ -2122,6 +3247,23 @@
           251.25,
           51000000
         ]
+      ],
+      "routes" : [
+        [
+          "\/v2\/stocks\/snapshots",
+          200,
+          "{\"AAPL\": {\"latestTrade\": {\"t\": \"2026-12-11T20:59:59Z\", \"p\": 251.25}, \"dailyBar\": {\"c\": 251.0}, \"prevDailyBar\": {\"c\": 248.5}},\n \"MSFT\": {\"dailyBar\": {\"c\": 430.1}}}\n"
+        ],
+        [
+          "page_token=",
+          200,
+          "{\"symbol\": \"AAPL\", \"bars\": [{\"t\": \"2026-12-11T05:00:00Z\", \"o\": 248.0, \"h\": 252.0, \"l\": 247.5, \"c\": 251.25, \"v\": 51000000}], \"next_page_token\": null}\n"
+        ],
+        [
+          "\/bars",
+          200,
+          "{\"symbol\": \"AAPL\", \"bars\": [{\"t\": \"2026-12-10T05:00:00Z\", \"o\": 246.0, \"h\": 249.0, \"l\": 245.0, \"c\": 248.5, \"v\": 48000000}], \"next_page_token\": \"dummy-page-2\"}\n"
+        ]
       ]
     },
     {
@@ -2131,8 +3273,12 @@
       },
       "broker" : "alpaca",
       "call" : "bars",
+      "creds" : {
+        "keyID" : "fake-key-id",
+        "secret" : "fake-secret"
+      },
       "name" : "alpaca.bars.W",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -2146,7 +3292,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=1996-12-20T20:39:57Z&timeframe=1Day"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=1996-12-20T20:42:37Z&timeframe=1Day"
         },
         {
           "headers" : [
@@ -2160,7 +3306,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=1996-12-20T20:39:57Z&timeframe=1Day"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=1996-12-20T20:42:37Z&timeframe=1Day"
         }
       ],
       "result" : [
@@ -2172,6 +3318,23 @@
           251.25,
           99000000
         ]
+      ],
+      "routes" : [
+        [
+          "\/v2\/stocks\/snapshots",
+          200,
+          "{\"AAPL\": {\"latestTrade\": {\"t\": \"2026-12-11T20:59:59Z\", \"p\": 251.25}, \"dailyBar\": {\"c\": 251.0}, \"prevDailyBar\": {\"c\": 248.5}},\n \"MSFT\": {\"dailyBar\": {\"c\": 430.1}}}\n"
+        ],
+        [
+          "page_token=",
+          200,
+          "{\"symbol\": \"AAPL\", \"bars\": [{\"t\": \"2026-12-11T05:00:00Z\", \"o\": 248.0, \"h\": 252.0, \"l\": 247.5, \"c\": 251.25, \"v\": 51000000}], \"next_page_token\": null}\n"
+        ],
+        [
+          "\/bars",
+          200,
+          "{\"symbol\": \"AAPL\", \"bars\": [{\"t\": \"2026-12-10T05:00:00Z\", \"o\": 246.0, \"h\": 249.0, \"l\": 245.0, \"c\": 248.5, \"v\": 48000000}], \"next_page_token\": \"dummy-page-2\"}\n"
+        ]
       ]
     },
     {
@@ -2181,8 +3344,12 @@
       },
       "broker" : "alpaca",
       "call" : "bars",
+      "creds" : {
+        "keyID" : "fake-key-id",
+        "secret" : "fake-secret"
+      },
       "name" : "alpaca.bars.1m",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -2196,7 +3363,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-11-29T06:15:57Z&timeframe=1Min"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-11-29T06:18:37Z&timeframe=1Min"
         },
         {
           "headers" : [
@@ -2210,7 +3377,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-11-29T06:15:57Z&timeframe=1Min"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-11-29T06:18:37Z&timeframe=1Min"
         }
       ],
       "result" : [
@@ -2229,6 +3396,23 @@
           247.5,
           251.25,
           51000000
+        ]
+      ],
+      "routes" : [
+        [
+          "\/v2\/stocks\/snapshots",
+          200,
+          "{\"AAPL\": {\"latestTrade\": {\"t\": \"2026-12-11T20:59:59Z\", \"p\": 251.25}, \"dailyBar\": {\"c\": 251.0}, \"prevDailyBar\": {\"c\": 248.5}},\n \"MSFT\": {\"dailyBar\": {\"c\": 430.1}}}\n"
+        ],
+        [
+          "page_token=",
+          200,
+          "{\"symbol\": \"AAPL\", \"bars\": [{\"t\": \"2026-12-11T05:00:00Z\", \"o\": 248.0, \"h\": 252.0, \"l\": 247.5, \"c\": 251.25, \"v\": 51000000}], \"next_page_token\": null}\n"
+        ],
+        [
+          "\/bars",
+          200,
+          "{\"symbol\": \"AAPL\", \"bars\": [{\"t\": \"2026-12-10T05:00:00Z\", \"o\": 246.0, \"h\": 249.0, \"l\": 245.0, \"c\": 248.5, \"v\": 48000000}], \"next_page_token\": \"dummy-page-2\"}\n"
         ]
       ]
     },
@@ -2239,8 +3423,12 @@
       },
       "broker" : "alpaca",
       "call" : "bars",
+      "creds" : {
+        "keyID" : "fake-key-id",
+        "secret" : "fake-secret"
+      },
       "name" : "alpaca.bars.5m",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -2254,7 +3442,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-08-26T08:39:57Z&timeframe=5Min"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-08-26T08:42:37Z&timeframe=5Min"
         },
         {
           "headers" : [
@@ -2268,7 +3456,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-08-26T08:39:57Z&timeframe=5Min"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-08-26T08:42:37Z&timeframe=5Min"
         }
       ],
       "result" : [
@@ -2287,6 +3475,23 @@
           247.5,
           251.25,
           51000000
+        ]
+      ],
+      "routes" : [
+        [
+          "\/v2\/stocks\/snapshots",
+          200,
+          "{\"AAPL\": {\"latestTrade\": {\"t\": \"2026-12-11T20:59:59Z\", \"p\": 251.25}, \"dailyBar\": {\"c\": 251.0}, \"prevDailyBar\": {\"c\": 248.5}},\n \"MSFT\": {\"dailyBar\": {\"c\": 430.1}}}\n"
+        ],
+        [
+          "page_token=",
+          200,
+          "{\"symbol\": \"AAPL\", \"bars\": [{\"t\": \"2026-12-11T05:00:00Z\", \"o\": 248.0, \"h\": 252.0, \"l\": 247.5, \"c\": 251.25, \"v\": 51000000}], \"next_page_token\": null}\n"
+        ],
+        [
+          "\/bars",
+          200,
+          "{\"symbol\": \"AAPL\", \"bars\": [{\"t\": \"2026-12-10T05:00:00Z\", \"o\": 246.0, \"h\": 249.0, \"l\": 245.0, \"c\": 248.5, \"v\": 48000000}], \"next_page_token\": \"dummy-page-2\"}\n"
         ]
       ]
     },
@@ -2297,8 +3502,12 @@
       },
       "broker" : "alpaca",
       "call" : "bars",
+      "creds" : {
+        "keyID" : "fake-key-id",
+        "secret" : "fake-secret"
+      },
       "name" : "alpaca.bars.15m",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -2312,7 +3521,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-08-26T08:39:57Z&timeframe=15Min"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-08-26T08:42:37Z&timeframe=15Min"
         },
         {
           "headers" : [
@@ -2326,7 +3535,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-08-26T08:39:57Z&timeframe=15Min"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-08-26T08:42:37Z&timeframe=15Min"
         }
       ],
       "result" : [
@@ -2345,6 +3554,23 @@
           247.5,
           251.25,
           51000000
+        ]
+      ],
+      "routes" : [
+        [
+          "\/v2\/stocks\/snapshots",
+          200,
+          "{\"AAPL\": {\"latestTrade\": {\"t\": \"2026-12-11T20:59:59Z\", \"p\": 251.25}, \"dailyBar\": {\"c\": 251.0}, \"prevDailyBar\": {\"c\": 248.5}},\n \"MSFT\": {\"dailyBar\": {\"c\": 430.1}}}\n"
+        ],
+        [
+          "page_token=",
+          200,
+          "{\"symbol\": \"AAPL\", \"bars\": [{\"t\": \"2026-12-11T05:00:00Z\", \"o\": 248.0, \"h\": 252.0, \"l\": 247.5, \"c\": 251.25, \"v\": 51000000}], \"next_page_token\": null}\n"
+        ],
+        [
+          "\/bars",
+          200,
+          "{\"symbol\": \"AAPL\", \"bars\": [{\"t\": \"2026-12-10T05:00:00Z\", \"o\": 246.0, \"h\": 249.0, \"l\": 245.0, \"c\": 248.5, \"v\": 48000000}], \"next_page_token\": \"dummy-page-2\"}\n"
         ]
       ]
     },
@@ -2355,8 +3581,12 @@
       },
       "broker" : "alpaca",
       "call" : "bars",
+      "creds" : {
+        "keyID" : "fake-key-id",
+        "secret" : "fake-secret"
+      },
       "name" : "alpaca.bars.30m",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -2370,7 +3600,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-08-26T08:39:57Z&timeframe=30Min"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2026-08-26T08:42:37Z&timeframe=30Min"
         },
         {
           "headers" : [
@@ -2384,7 +3614,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-08-26T08:39:57Z&timeframe=30Min"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2026-08-26T08:42:37Z&timeframe=30Min"
         }
       ],
       "result" : [
@@ -2403,6 +3633,23 @@
           247.5,
           251.25,
           51000000
+        ]
+      ],
+      "routes" : [
+        [
+          "\/v2\/stocks\/snapshots",
+          200,
+          "{\"AAPL\": {\"latestTrade\": {\"t\": \"2026-12-11T20:59:59Z\", \"p\": 251.25}, \"dailyBar\": {\"c\": 251.0}, \"prevDailyBar\": {\"c\": 248.5}},\n \"MSFT\": {\"dailyBar\": {\"c\": 430.1}}}\n"
+        ],
+        [
+          "page_token=",
+          200,
+          "{\"symbol\": \"AAPL\", \"bars\": [{\"t\": \"2026-12-11T05:00:00Z\", \"o\": 248.0, \"h\": 252.0, \"l\": 247.5, \"c\": 251.25, \"v\": 51000000}], \"next_page_token\": null}\n"
+        ],
+        [
+          "\/bars",
+          200,
+          "{\"symbol\": \"AAPL\", \"bars\": [{\"t\": \"2026-12-10T05:00:00Z\", \"o\": 246.0, \"h\": 249.0, \"l\": 245.0, \"c\": 248.5, \"v\": 48000000}], \"next_page_token\": \"dummy-page-2\"}\n"
         ]
       ]
     },
@@ -2413,8 +3660,12 @@
       },
       "broker" : "alpaca",
       "call" : "bars",
+      "creds" : {
+        "keyID" : "fake-key-id",
+        "secret" : "fake-secret"
+      },
       "name" : "alpaca.bars.1h",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -2428,7 +3679,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2024-12-13T20:39:57Z&timeframe=1Hour"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2024-12-13T20:42:37Z&timeframe=1Hour"
         },
         {
           "headers" : [
@@ -2442,7 +3693,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2024-12-13T20:39:57Z&timeframe=1Hour"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2024-12-13T20:42:37Z&timeframe=1Hour"
         }
       ],
       "result" : [
@@ -2462,6 +3713,23 @@
           251.25,
           51000000
         ]
+      ],
+      "routes" : [
+        [
+          "\/v2\/stocks\/snapshots",
+          200,
+          "{\"AAPL\": {\"latestTrade\": {\"t\": \"2026-12-11T20:59:59Z\", \"p\": 251.25}, \"dailyBar\": {\"c\": 251.0}, \"prevDailyBar\": {\"c\": 248.5}},\n \"MSFT\": {\"dailyBar\": {\"c\": 430.1}}}\n"
+        ],
+        [
+          "page_token=",
+          200,
+          "{\"symbol\": \"AAPL\", \"bars\": [{\"t\": \"2026-12-11T05:00:00Z\", \"o\": 248.0, \"h\": 252.0, \"l\": 247.5, \"c\": 251.25, \"v\": 51000000}], \"next_page_token\": null}\n"
+        ],
+        [
+          "\/bars",
+          200,
+          "{\"symbol\": \"AAPL\", \"bars\": [{\"t\": \"2026-12-10T05:00:00Z\", \"o\": 246.0, \"h\": 249.0, \"l\": 245.0, \"c\": 248.5, \"v\": 48000000}], \"next_page_token\": \"dummy-page-2\"}\n"
+        ]
       ]
     },
     {
@@ -2471,8 +3739,12 @@
       },
       "broker" : "alpaca",
       "call" : "bars",
+      "creds" : {
+        "keyID" : "fake-key-id",
+        "secret" : "fake-secret"
+      },
       "name" : "alpaca.bars.4h",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -2486,7 +3758,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2024-12-13T20:39:57Z&timeframe=1Hour"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&start=2024-12-13T20:42:37Z&timeframe=1Hour"
         },
         {
           "headers" : [
@@ -2500,7 +3772,7 @@
             ]
           ],
           "method" : "GET",
-          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2024-12-13T20:39:57Z&timeframe=1Hour"
+          "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/AAPL\/bars?adjustment=all&feed=iex&limit=10000&page_token=dummy-page-2&start=2024-12-13T20:42:37Z&timeframe=1Hour"
         }
       ],
       "result" : [
@@ -2519,6 +3791,23 @@
           247.5,
           251.25,
           51000000
+        ]
+      ],
+      "routes" : [
+        [
+          "\/v2\/stocks\/snapshots",
+          200,
+          "{\"AAPL\": {\"latestTrade\": {\"t\": \"2026-12-11T20:59:59Z\", \"p\": 251.25}, \"dailyBar\": {\"c\": 251.0}, \"prevDailyBar\": {\"c\": 248.5}},\n \"MSFT\": {\"dailyBar\": {\"c\": 430.1}}}\n"
+        ],
+        [
+          "page_token=",
+          200,
+          "{\"symbol\": \"AAPL\", \"bars\": [{\"t\": \"2026-12-11T05:00:00Z\", \"o\": 248.0, \"h\": 252.0, \"l\": 247.5, \"c\": 251.25, \"v\": 51000000}], \"next_page_token\": null}\n"
+        ],
+        [
+          "\/bars",
+          200,
+          "{\"symbol\": \"AAPL\", \"bars\": [{\"t\": \"2026-12-10T05:00:00Z\", \"o\": 246.0, \"h\": 249.0, \"l\": 245.0, \"c\": 248.5, \"v\": 48000000}], \"next_page_token\": \"dummy-page-2\"}\n"
         ]
       ]
     },
@@ -2533,8 +3822,11 @@
       },
       "broker" : "ibkr",
       "call" : "quotes",
+      "creds" : {
+        "gateway" : "https:\/\/localhost:5000\/"
+      },
       "name" : "ibkr.quotes",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -2624,7 +3916,34 @@
           "previousClose" : 248.5,
           "price" : 251.25
         }
-      }
+      },
+      "routes" : [
+        [
+          "\/tickle",
+          200,
+          "{}"
+        ],
+        [
+          "\/iserver\/accounts",
+          200,
+          "{\"accounts\":[\"DU0000000\"]}"
+        ],
+        [
+          "\/iserver\/secdef\/search",
+          200,
+          "[{\"conid\": \"1234567\", \"companyHeader\": \"APPLE INC - MEXI\", \"description\": \"MEXI\", \"sections\": [{\"secType\": \"STK\"}]},\n {\"conid\": 265598, \"companyHeader\": \"APPLE INC - NASDAQ\", \"description\": \"NASDAQ\", \"sections\": [{\"secType\": \"STK\"}, {\"secType\": \"OPT\"}]}]\n"
+        ],
+        [
+          "\/iserver\/marketdata\/snapshot",
+          200,
+          "[{\"conid\": 265598, \"31\": \"C251.25\", \"7741\": \"248.50\", \"7295\": \"248.00\"}, {\"conid\": \"756733\", \"31\": \"6,050.50\", \"7741\": 6000}]\n"
+        ],
+        [
+          "\/iserver\/marketdata\/history",
+          200,
+          "{\"symbol\": \"AAPL\", \"data\": [{\"o\": 248.0, \"c\": 251.25, \"h\": 252.0, \"l\": 247.5, \"v\": 510000, \"t\": 1765519200000},\n                            {\"o\": 246.0, \"c\": 248.5, \"h\": 249.0, \"l\": 245.0, \"v\": 480000, \"t\": 1765432800000}]}\n"
+        ]
+      ]
     },
     {
       "args" : {
@@ -2633,8 +3952,11 @@
       },
       "broker" : "ibkr",
       "call" : "bars",
+      "creds" : {
+        "gateway" : "https:\/\/localhost:5000\/"
+      },
       "name" : "ibkr.bars.D",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -2682,6 +4004,33 @@
           251.25,
           510000
         ]
+      ],
+      "routes" : [
+        [
+          "\/tickle",
+          200,
+          "{}"
+        ],
+        [
+          "\/iserver\/accounts",
+          200,
+          "{\"accounts\":[\"DU0000000\"]}"
+        ],
+        [
+          "\/iserver\/secdef\/search",
+          200,
+          "[{\"conid\": \"1234567\", \"companyHeader\": \"APPLE INC - MEXI\", \"description\": \"MEXI\", \"sections\": [{\"secType\": \"STK\"}]},\n {\"conid\": 265598, \"companyHeader\": \"APPLE INC - NASDAQ\", \"description\": \"NASDAQ\", \"sections\": [{\"secType\": \"STK\"}, {\"secType\": \"OPT\"}]}]\n"
+        ],
+        [
+          "\/iserver\/marketdata\/snapshot",
+          200,
+          "[{\"conid\": 265598, \"31\": \"C251.25\", \"7741\": \"248.50\", \"7295\": \"248.00\"}, {\"conid\": \"756733\", \"31\": \"6,050.50\", \"7741\": 6000}]\n"
+        ],
+        [
+          "\/iserver\/marketdata\/history",
+          200,
+          "{\"symbol\": \"AAPL\", \"data\": [{\"o\": 248.0, \"c\": 251.25, \"h\": 252.0, \"l\": 247.5, \"v\": 510000, \"t\": 1765519200000},\n                            {\"o\": 246.0, \"c\": 248.5, \"h\": 249.0, \"l\": 245.0, \"v\": 480000, \"t\": 1765432800000}]}\n"
+        ]
       ]
     },
     {
@@ -2691,8 +4040,11 @@
       },
       "broker" : "ibkr",
       "call" : "bars",
+      "creds" : {
+        "gateway" : "https:\/\/localhost:5000\/"
+      },
       "name" : "ibkr.bars.W",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -2740,6 +4092,33 @@
           251.25,
           510000
         ]
+      ],
+      "routes" : [
+        [
+          "\/tickle",
+          200,
+          "{}"
+        ],
+        [
+          "\/iserver\/accounts",
+          200,
+          "{\"accounts\":[\"DU0000000\"]}"
+        ],
+        [
+          "\/iserver\/secdef\/search",
+          200,
+          "[{\"conid\": \"1234567\", \"companyHeader\": \"APPLE INC - MEXI\", \"description\": \"MEXI\", \"sections\": [{\"secType\": \"STK\"}]},\n {\"conid\": 265598, \"companyHeader\": \"APPLE INC - NASDAQ\", \"description\": \"NASDAQ\", \"sections\": [{\"secType\": \"STK\"}, {\"secType\": \"OPT\"}]}]\n"
+        ],
+        [
+          "\/iserver\/marketdata\/snapshot",
+          200,
+          "[{\"conid\": 265598, \"31\": \"C251.25\", \"7741\": \"248.50\", \"7295\": \"248.00\"}, {\"conid\": \"756733\", \"31\": \"6,050.50\", \"7741\": 6000}]\n"
+        ],
+        [
+          "\/iserver\/marketdata\/history",
+          200,
+          "{\"symbol\": \"AAPL\", \"data\": [{\"o\": 248.0, \"c\": 251.25, \"h\": 252.0, \"l\": 247.5, \"v\": 510000, \"t\": 1765519200000},\n                            {\"o\": 246.0, \"c\": 248.5, \"h\": 249.0, \"l\": 245.0, \"v\": 480000, \"t\": 1765432800000}]}\n"
+        ]
       ]
     },
     {
@@ -2749,8 +4128,11 @@
       },
       "broker" : "ibkr",
       "call" : "bars",
+      "creds" : {
+        "gateway" : "https:\/\/localhost:5000\/"
+      },
       "name" : "ibkr.bars.1m",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -2798,6 +4180,33 @@
           251.25,
           510000
         ]
+      ],
+      "routes" : [
+        [
+          "\/tickle",
+          200,
+          "{}"
+        ],
+        [
+          "\/iserver\/accounts",
+          200,
+          "{\"accounts\":[\"DU0000000\"]}"
+        ],
+        [
+          "\/iserver\/secdef\/search",
+          200,
+          "[{\"conid\": \"1234567\", \"companyHeader\": \"APPLE INC - MEXI\", \"description\": \"MEXI\", \"sections\": [{\"secType\": \"STK\"}]},\n {\"conid\": 265598, \"companyHeader\": \"APPLE INC - NASDAQ\", \"description\": \"NASDAQ\", \"sections\": [{\"secType\": \"STK\"}, {\"secType\": \"OPT\"}]}]\n"
+        ],
+        [
+          "\/iserver\/marketdata\/snapshot",
+          200,
+          "[{\"conid\": 265598, \"31\": \"C251.25\", \"7741\": \"248.50\", \"7295\": \"248.00\"}, {\"conid\": \"756733\", \"31\": \"6,050.50\", \"7741\": 6000}]\n"
+        ],
+        [
+          "\/iserver\/marketdata\/history",
+          200,
+          "{\"symbol\": \"AAPL\", \"data\": [{\"o\": 248.0, \"c\": 251.25, \"h\": 252.0, \"l\": 247.5, \"v\": 510000, \"t\": 1765519200000},\n                            {\"o\": 246.0, \"c\": 248.5, \"h\": 249.0, \"l\": 245.0, \"v\": 480000, \"t\": 1765432800000}]}\n"
+        ]
       ]
     },
     {
@@ -2807,8 +4216,11 @@
       },
       "broker" : "ibkr",
       "call" : "bars",
+      "creds" : {
+        "gateway" : "https:\/\/localhost:5000\/"
+      },
       "name" : "ibkr.bars.5m",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -2856,6 +4268,33 @@
           251.25,
           510000
         ]
+      ],
+      "routes" : [
+        [
+          "\/tickle",
+          200,
+          "{}"
+        ],
+        [
+          "\/iserver\/accounts",
+          200,
+          "{\"accounts\":[\"DU0000000\"]}"
+        ],
+        [
+          "\/iserver\/secdef\/search",
+          200,
+          "[{\"conid\": \"1234567\", \"companyHeader\": \"APPLE INC - MEXI\", \"description\": \"MEXI\", \"sections\": [{\"secType\": \"STK\"}]},\n {\"conid\": 265598, \"companyHeader\": \"APPLE INC - NASDAQ\", \"description\": \"NASDAQ\", \"sections\": [{\"secType\": \"STK\"}, {\"secType\": \"OPT\"}]}]\n"
+        ],
+        [
+          "\/iserver\/marketdata\/snapshot",
+          200,
+          "[{\"conid\": 265598, \"31\": \"C251.25\", \"7741\": \"248.50\", \"7295\": \"248.00\"}, {\"conid\": \"756733\", \"31\": \"6,050.50\", \"7741\": 6000}]\n"
+        ],
+        [
+          "\/iserver\/marketdata\/history",
+          200,
+          "{\"symbol\": \"AAPL\", \"data\": [{\"o\": 248.0, \"c\": 251.25, \"h\": 252.0, \"l\": 247.5, \"v\": 510000, \"t\": 1765519200000},\n                            {\"o\": 246.0, \"c\": 248.5, \"h\": 249.0, \"l\": 245.0, \"v\": 480000, \"t\": 1765432800000}]}\n"
+        ]
       ]
     },
     {
@@ -2865,8 +4304,11 @@
       },
       "broker" : "ibkr",
       "call" : "bars",
+      "creds" : {
+        "gateway" : "https:\/\/localhost:5000\/"
+      },
       "name" : "ibkr.bars.15m",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -2914,6 +4356,33 @@
           251.25,
           510000
         ]
+      ],
+      "routes" : [
+        [
+          "\/tickle",
+          200,
+          "{}"
+        ],
+        [
+          "\/iserver\/accounts",
+          200,
+          "{\"accounts\":[\"DU0000000\"]}"
+        ],
+        [
+          "\/iserver\/secdef\/search",
+          200,
+          "[{\"conid\": \"1234567\", \"companyHeader\": \"APPLE INC - MEXI\", \"description\": \"MEXI\", \"sections\": [{\"secType\": \"STK\"}]},\n {\"conid\": 265598, \"companyHeader\": \"APPLE INC - NASDAQ\", \"description\": \"NASDAQ\", \"sections\": [{\"secType\": \"STK\"}, {\"secType\": \"OPT\"}]}]\n"
+        ],
+        [
+          "\/iserver\/marketdata\/snapshot",
+          200,
+          "[{\"conid\": 265598, \"31\": \"C251.25\", \"7741\": \"248.50\", \"7295\": \"248.00\"}, {\"conid\": \"756733\", \"31\": \"6,050.50\", \"7741\": 6000}]\n"
+        ],
+        [
+          "\/iserver\/marketdata\/history",
+          200,
+          "{\"symbol\": \"AAPL\", \"data\": [{\"o\": 248.0, \"c\": 251.25, \"h\": 252.0, \"l\": 247.5, \"v\": 510000, \"t\": 1765519200000},\n                            {\"o\": 246.0, \"c\": 248.5, \"h\": 249.0, \"l\": 245.0, \"v\": 480000, \"t\": 1765432800000}]}\n"
+        ]
       ]
     },
     {
@@ -2923,8 +4392,11 @@
       },
       "broker" : "ibkr",
       "call" : "bars",
+      "creds" : {
+        "gateway" : "https:\/\/localhost:5000\/"
+      },
       "name" : "ibkr.bars.30m",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -2972,6 +4444,33 @@
           251.25,
           510000
         ]
+      ],
+      "routes" : [
+        [
+          "\/tickle",
+          200,
+          "{}"
+        ],
+        [
+          "\/iserver\/accounts",
+          200,
+          "{\"accounts\":[\"DU0000000\"]}"
+        ],
+        [
+          "\/iserver\/secdef\/search",
+          200,
+          "[{\"conid\": \"1234567\", \"companyHeader\": \"APPLE INC - MEXI\", \"description\": \"MEXI\", \"sections\": [{\"secType\": \"STK\"}]},\n {\"conid\": 265598, \"companyHeader\": \"APPLE INC - NASDAQ\", \"description\": \"NASDAQ\", \"sections\": [{\"secType\": \"STK\"}, {\"secType\": \"OPT\"}]}]\n"
+        ],
+        [
+          "\/iserver\/marketdata\/snapshot",
+          200,
+          "[{\"conid\": 265598, \"31\": \"C251.25\", \"7741\": \"248.50\", \"7295\": \"248.00\"}, {\"conid\": \"756733\", \"31\": \"6,050.50\", \"7741\": 6000}]\n"
+        ],
+        [
+          "\/iserver\/marketdata\/history",
+          200,
+          "{\"symbol\": \"AAPL\", \"data\": [{\"o\": 248.0, \"c\": 251.25, \"h\": 252.0, \"l\": 247.5, \"v\": 510000, \"t\": 1765519200000},\n                            {\"o\": 246.0, \"c\": 248.5, \"h\": 249.0, \"l\": 245.0, \"v\": 480000, \"t\": 1765432800000}]}\n"
+        ]
       ]
     },
     {
@@ -2981,8 +4480,11 @@
       },
       "broker" : "ibkr",
       "call" : "bars",
+      "creds" : {
+        "gateway" : "https:\/\/localhost:5000\/"
+      },
       "name" : "ibkr.bars.1h",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -3030,6 +4532,33 @@
           251.25,
           510000
         ]
+      ],
+      "routes" : [
+        [
+          "\/tickle",
+          200,
+          "{}"
+        ],
+        [
+          "\/iserver\/accounts",
+          200,
+          "{\"accounts\":[\"DU0000000\"]}"
+        ],
+        [
+          "\/iserver\/secdef\/search",
+          200,
+          "[{\"conid\": \"1234567\", \"companyHeader\": \"APPLE INC - MEXI\", \"description\": \"MEXI\", \"sections\": [{\"secType\": \"STK\"}]},\n {\"conid\": 265598, \"companyHeader\": \"APPLE INC - NASDAQ\", \"description\": \"NASDAQ\", \"sections\": [{\"secType\": \"STK\"}, {\"secType\": \"OPT\"}]}]\n"
+        ],
+        [
+          "\/iserver\/marketdata\/snapshot",
+          200,
+          "[{\"conid\": 265598, \"31\": \"C251.25\", \"7741\": \"248.50\", \"7295\": \"248.00\"}, {\"conid\": \"756733\", \"31\": \"6,050.50\", \"7741\": 6000}]\n"
+        ],
+        [
+          "\/iserver\/marketdata\/history",
+          200,
+          "{\"symbol\": \"AAPL\", \"data\": [{\"o\": 248.0, \"c\": 251.25, \"h\": 252.0, \"l\": 247.5, \"v\": 510000, \"t\": 1765519200000},\n                            {\"o\": 246.0, \"c\": 248.5, \"h\": 249.0, \"l\": 245.0, \"v\": 480000, \"t\": 1765432800000}]}\n"
+        ]
       ]
     },
     {
@@ -3039,8 +4568,11 @@
       },
       "broker" : "ibkr",
       "call" : "bars",
+      "creds" : {
+        "gateway" : "https:\/\/localhost:5000\/"
+      },
       "name" : "ibkr.bars.4h",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -3088,6 +4620,33 @@
           251.25,
           510000
         ]
+      ],
+      "routes" : [
+        [
+          "\/tickle",
+          200,
+          "{}"
+        ],
+        [
+          "\/iserver\/accounts",
+          200,
+          "{\"accounts\":[\"DU0000000\"]}"
+        ],
+        [
+          "\/iserver\/secdef\/search",
+          200,
+          "[{\"conid\": \"1234567\", \"companyHeader\": \"APPLE INC - MEXI\", \"description\": \"MEXI\", \"sections\": [{\"secType\": \"STK\"}]},\n {\"conid\": 265598, \"companyHeader\": \"APPLE INC - NASDAQ\", \"description\": \"NASDAQ\", \"sections\": [{\"secType\": \"STK\"}, {\"secType\": \"OPT\"}]}]\n"
+        ],
+        [
+          "\/iserver\/marketdata\/snapshot",
+          200,
+          "[{\"conid\": 265598, \"31\": \"C251.25\", \"7741\": \"248.50\", \"7295\": \"248.00\"}, {\"conid\": \"756733\", \"31\": \"6,050.50\", \"7741\": 6000}]\n"
+        ],
+        [
+          "\/iserver\/marketdata\/history",
+          200,
+          "{\"symbol\": \"AAPL\", \"data\": [{\"o\": 248.0, \"c\": 251.25, \"h\": 252.0, \"l\": 247.5, \"v\": 510000, \"t\": 1765519200000},\n                            {\"o\": 246.0, \"c\": 248.5, \"h\": 249.0, \"l\": 245.0, \"v\": 480000, \"t\": 1765432800000}]}\n"
+        ]
       ]
     },
     {
@@ -3098,9 +4657,12 @@
       },
       "broker" : "tradier",
       "call" : "quotes",
+      "creds" : {
+        "token" : "fake-token"
+      },
       "error" : "auth: the broker refused the sign-in (401)",
       "name" : "tradier.quotes.401",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -3116,6 +4678,13 @@
           "method" : "GET",
           "url" : "https:\/\/api.tradier.com\/v1\/markets\/quotes?symbols=AAPL"
         }
+      ],
+      "routes" : [
+        [
+          "\/markets\/quotes",
+          401,
+          "nope"
+        ]
       ]
     },
     {
@@ -3126,9 +4695,13 @@
       },
       "broker" : "alpaca",
       "call" : "quotes",
+      "creds" : {
+        "keyID" : "fake-key-id",
+        "secret" : "fake-secret"
+      },
       "error" : "http 500: server error",
       "name" : "alpaca.quotes.500",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
         {
           "headers" : [
@@ -3144,6 +4717,13 @@
           "method" : "GET",
           "url" : "https:\/\/data.alpaca.markets\/v2\/stocks\/snapshots?feed=iex&symbols=AAPL"
         }
+      ],
+      "routes" : [
+        [
+          "\/v2\/stocks",
+          500,
+          "server error"
+        ]
       ]
     },
     {
@@ -3154,11 +4734,41 @@
       },
       "broker" : "etrade",
       "call" : "quotes",
+      "creds" : {
+        "consumerKey" : "fake-ck",
+        "consumerSecret" : "fake-cs",
+        "lastUse" : "1797194557",
+        "token" : "fake-token",
+        "tokenDay" : "2000-01-01",
+        "tokenSecret" : "fake-ts"
+      },
       "error" : "auth: E*TRADE ends each sign-in at midnight Eastern time",
       "name" : "etrade.quotes.staleDay",
-      "now" : 1797194397.5180988,
+      "now" : 1797194557.962919,
       "requests" : [
 
+      ],
+      "routes" : [
+        [
+          "\/v1\/market\/quote\/",
+          200,
+          "{\"QuoteResponse\": {\"QuoteData\": [\n  {\"dateTime\": \"15:59:59 EST 12-11-2026\", \"quoteStatus\": \"REALTIME\", \"ahFlag\": \"false\",\n   \"Product\": {\"symbol\": \"AAPL\", \"securityType\": \"EQ\"},\n   \"All\": {\"lastTrade\": 251.25, \"previousClose\": 248.5, \"bid\": 251.2, \"ask\": 251.3}},\n  {\"Product\": {\"symbol\": \"MSFT\", \"securityType\": \"EQ\"},\n   \"All\": {\"lastTrade\": \"430.10\", \"previousClose\": \"428.00\"}},\n  {\"Product\": {\"symbol\": \"ZERO\", \"securityType\": \"EQ\"}, \"All\": {\"lastTrade\": 0}}\n]}}\n"
+        ],
+        [
+          "\/optionexpiredate",
+          200,
+          "{\"OptionExpireDateResponse\": {\"ExpirationDate\": [\n  {\"year\": 2027, \"month\": 1, \"day\": 15, \"expiryType\": \"MONTHLY\"},\n  {\"year\": 2026, \"month\": 12, \"day\": 18, \"expiryType\": \"MONTHLY\"}\n]}}\n"
+        ],
+        [
+          "\/optionchains",
+          200,
+          "{\"OptionChainResponse\": {\"nearPrice\": 250.0, \"quoteType\": \"REALTIME\", \"OptionPair\": [\n  {\"Call\": {\"optionType\": \"CALL\", \"strikePrice\": 250, \"osiKey\": \"AAPL  261218C00250000\", \"bid\": 5.1, \"ask\": 5.3, \"lastPrice\": 5.2,\n            \"netChange\": 0.4, \"volume\": 1200, \"openInterest\": 8000, \"OptionGreeks\": {\"iv\": 0.27, \"delta\": 0.52}},\n   \"Put\": {\"optionType\": \"PUT\", \"strikePrice\": 250, \"osiKey\": \"AAPL  261218P00250000\", \"bid\": 4.0, \"ask\": 4.2, \"lastPrice\": 4.1,\n           \"volume\": 900, \"openInterest\": 7000, \"OptionGreeks\": {\"iv\": 0.0}}},\n  {\"Call\": {\"optionType\": \"CALL\", \"strikePrice\": 240, \"osiKey\": \"AAPL  261218C00240000\", \"bid\": 12.0, \"ask\": 12.4}}\n]}}\n"
+        ],
+        [
+          "\/v1\/market\/lookup\/",
+          200,
+          "{\"LookupResponse\": {\"Data\": [{\"symbol\": \"AAPL\", \"description\": \"APPLE INC COM\", \"type\": \"EQUITY\"}]}}\n"
+        ]
       ]
     }
   ],
@@ -3797,5 +5407,5 @@
       ]
     ]
   },
-  "recordedAt" : 1797194397.5180988
+  "recordedAt" : 1797194557.962919
 }

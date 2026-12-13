@@ -190,7 +190,8 @@ final class BrokerRecordTests: XCTestCase {
         await AccessTokens.shared.clear(c.broker)
         await SymbolResolver.shared.forget()
         var o: [String: Any] = ["name": c.name, "broker": c.broker.rawValue, "call": c.call, "args": c.args,
-                                "now": now.timeIntervalSince1970]
+                                "now": now.timeIntervalSince1970, "creds": c.creds,
+                                "routes": c.routes.map { (r: (String, Int, String)) -> [Any] in [r.0, r.1, r.2] }]
         guard let a = BrokerHub.makeAdapter(c.broker, credentials: BrokerCredentials(values: c.creds), transport: rec) else {
             o["error"] = "no adapter"; return o
         }
