@@ -1,0 +1,348 @@
+//! Portfolios (PortfolioView): the saved list (a click shows one; Chart opens it as "PF:NAME"), and the editor:
+//! name, holdings (symbol, weight, long / short, currency), start date and value, rebalancing, dividends, base
+//! currency, the weights check and what it's worth now. portfolios.json is in the Swift shape; the core applies every
+//! edit (portfolioEdit) and keeps the Portfolios watchlist in step.
+
+use crate::{config_dir, env, fill_list, load, Shared, Ui};
+use adw::prelude::*;
+use gtk::{gio, glib};
+use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+fn path() -> std::path::PathBuf {
+    config_dir().join("portfolios.json")
+}
+
+pub fn read() -> String {
+    std::fs::read_to_string(path()).unwrap_or_default()
+}
+
+/// At start: the data layer learns the saved portfolios, so "PF:NAME" charts and quotes.
+pub fn init() {
+    chartizer_ffi::call(&json!({"fn": "setPortfolios", "file": read()}));
+}
+
+struct Ed {
+    file: String,
+    id: Option<String>,
+    view: Value,
+}
+
+pub fn open(state: &Shared, ui: &Rc<Ui>) {
+    let ed = Rc::new(RefCell::new(Ed { file: read(), id: None, view: Value::Null }));
+    // Opened on a portfolio chart: that one.
+    let sym = state.borrow().s.symbol.clone();
+    if sym.to_uppercase().starts_with("PF") {
+        let v = chartizer_ffi::call(&json!({"fn": "portfolioView", "file": ed.borrow().file, "symbol": sym}));
+        ed.borrow_mut().id = v["id"].as_str().map(String::from);
+    }
+    if ed.borrow().file.trim().is_empty() || env("CHARTIZER_PORTFOLIO_DEMO").is_some() && read().is_empty() {
+        // First use: one to start from (SPY 60 / TLT 40, a year back).
+        edit(state, ui, &ed, json!({"op": "new", "name": "Sixty forty"}));
+    }
+    let win = adw::Window::builder().title("Portfolios").default_width(980).default_height(720).transient_for(&ui.window).build();
+    let tb = adw::ToolbarView::new();
+    let header = adw::HeaderBar::new();
+    let new_btn = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("New portfolio").build();
+    header.pack_start(&new_btn);
+    let chart_btn = gtk::Button::builder().label("Chart").css_classes(["suggested-action"]).tooltip_text("Chart this portfolio").build();
+    header.pack_end(&chart_btn);
+    let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("Duplicate or delete").build();
+    let menu = gio::Menu::new();
+    menu.append(Some("Duplicate"), Some("pf.duplicate"));
+    menu.append(Some("Delete…"), Some("pf.delete"));
+    more.set_menu_model(Some(&menu));
+    header.pack_end(&more);
+    tb.add_top_bar(&header);
+    let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).css_classes(["navigation-sidebar"]).build();
+    let side = gtk::ScrolledWindow::builder().child(&list).width_request(230).build();
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let scroll = gtk::ScrolledWindow::builder().child(&body).hexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
+    let paned = gtk::Paned::builder().start_child(&side).end_child(&scroll).position(230).shrink_start_child(false).build();
+    tb.set_content(Some(&paned));
+    win.set_content(Some(&tb));
+    win.present();
+
+    let render: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+    let r: Rc<dyn Fn()> = {
+        let (ed, list, body, state, ui, render2) = (ed.clone(), list.clone(), body.clone(), state.clone(), ui.clone(), render.clone());
+        Rc::new(move || {
+            let v = {
+                let e = ed.borrow();
+                chartizer_ffi::call(&json!({"fn": "portfolioView", "file": e.file, "id": e.id}))
+            };
+            if v["error"].is_string() {
+                while let Some(c) = body.first_child() {
+                    body.remove(&c);
+                }
+                body.append(&adw::StatusPage::builder().icon_name("folder-symbolic").title("No portfolios").description("Add one with +.").build());
+                return;
+            }
+            ed.borrow_mut().id = v["id"].as_str().map(String::from);
+            ed.borrow_mut().view = v.clone();
+            // The list.
+            while let Some(c) = list.first_child() {
+                list.remove(&c);
+            }
+            let mut sel = None;
+            for p in v["portfolios"].as_array().into_iter().flatten() {
+                let row = adw::ActionRow::builder().title(glib::markup_escape_text(p["name"].as_str().unwrap_or(""))).subtitle(glib::markup_escape_text(p["summary"].as_str().unwrap_or(""))).build();
+                if let Some(g) = p["gain"].as_f64() {
+                    let l = gtk::Label::builder().css_classes(["numeric", "caption"]).build();
+                    l.set_markup(&format!("<span foreground='{}'>{:+.1}%</span>", if g >= 0.0 { "#089981" } else { "#F23645" }, g));
+                    row.add_suffix(&l);
+                }
+                let lr = gtk::ListBoxRow::builder().child(&row).name(p["id"].as_str().unwrap_or("")).build();
+                list.append(&lr);
+                if p["id"] == v["id"] {
+                    sel = Some(lr);
+                }
+            }
+            list.select_row(sel.as_ref());
+            let me = render2.borrow().clone().unwrap();
+            editor(&state, &ui, &ed, &body, &v, me);
+        })
+    };
+    *render.borrow_mut() = Some(r.clone());
+    r();
+    // Currencies and the value now need the network: fetch, then show again.
+    {
+        let (ed, r) = (ed.clone(), r.clone());
+        let (file, id) = (ed.borrow().file.clone(), ed.borrow().id.clone());
+        glib::spawn_future_local(async move {
+            let _ = gio::spawn_blocking(move || chartizer_ffi::call(&json!({"fn": "portfolioView", "file": file, "id": id, "fetch": true}))).await;
+            r();
+        });
+    }
+    {
+        let (ed, r) = (ed.clone(), r.clone());
+        list.connect_row_activated(move |_, row| {
+            ed.borrow_mut().id = Some(row.widget_name().to_string());
+            r();
+        });
+    }
+    {
+        let (state, ui, ed, r) = (state.clone(), ui.clone(), ed.clone(), r.clone());
+        new_btn.connect_clicked(move |_| {
+            edit(&state, &ui, &ed, json!({"op": "new"}));
+            r();
+        });
+    }
+    {
+        let (state, ui, ed, win) = (state.clone(), ui.clone(), ed.clone(), win.clone());
+        chart_btn.connect_clicked(move |_| {
+            if let Some(s) = ed.borrow().view["symbol"].as_str() {
+                state.borrow_mut().s.symbol = s.to_string();
+                load(&state, &ui);
+                win.close();
+            }
+        });
+    }
+    let actions = gio::SimpleActionGroup::new();
+    let dup = gio::SimpleAction::new("duplicate", None);
+    {
+        let (state, ui, ed, r) = (state.clone(), ui.clone(), ed.clone(), r.clone());
+        dup.connect_activate(move |_, _| {
+            let id = ed.borrow().id.clone();
+            edit(&state, &ui, &ed, json!({"op": "duplicate", "id": id}));
+            r();
+        });
+    }
+    actions.add_action(&dup);
+    let del = gio::SimpleAction::new("delete", None);
+    {
+        let (state, ui, ed, r, win) = (state.clone(), ui.clone(), ed.clone(), r.clone(), win.clone());
+        del.connect_activate(move |_, _| {
+            let name = ed.borrow().view["name"].as_str().unwrap_or("").to_string();
+            let d = adw::AlertDialog::new(Some(&format!("Delete “{name}”?")), Some("Its chart, and its row in the Portfolios list, go with it."));
+            d.add_responses(&[("cancel", "Cancel"), ("delete", "Delete")]);
+            d.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+            let (state, ui, ed, r) = (state.clone(), ui.clone(), ed.clone(), r.clone());
+            d.connect_response(None, move |_, resp| {
+                if resp == "delete" {
+                    let id = ed.borrow().id.clone();
+                    edit(&state, &ui, &ed, json!({"op": "delete", "id": id}));
+                    r();
+                }
+            });
+            d.present(Some(&win));
+        });
+    }
+    actions.add_action(&del);
+    win.insert_action_group("pf", Some(&actions));
+}
+
+/// Applies an edit: saves portfolios.json, follows the id, and saves the watchlists when the Portfolios list changed.
+fn edit(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, op: Value) -> Option<String> {
+    let lists = state.borrow().lists.to_json();
+    let r = chartizer_ffi::call(&json!({"fn": "portfolioEdit", "file": ed.borrow().file, "op": op, "watchlists": lists}));
+    if let Some(e) = r["error"].as_str() {
+        ui.toast.add_toast(adw::Toast::new(e));
+        return Some(e.to_string());
+    }
+    if r["changed"].as_bool() == Some(true) {
+        let f = r["file"].as_str().unwrap_or("").to_string();
+        let _ = std::fs::create_dir_all(config_dir());
+        let _ = std::fs::write(path(), &f);
+        ed.borrow_mut().file = f;
+    }
+    if let Some(id) = r["id"].as_str() {
+        ed.borrow_mut().id = Some(id.to_string());
+    }
+    if let Some(w) = r["watchlists"].as_str().and_then(chartizer_core::watchlist::WatchlistFile::parse) {
+        crate::save_lists(&w);
+        state.borrow_mut().lists = w;
+        fill_list(state, ui);
+    }
+    None
+}
+
+fn editor(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, body: &gtk::Box, v: &Value, again: Rc<dyn Fn()>) {
+    while let Some(c) = body.first_child() {
+        body.remove(&c);
+    }
+    let page = adw::PreferencesPage::new();
+    let id = v["id"].as_str().unwrap_or("").to_string();
+    let op = {
+        let (state, ui, ed, again) = (state.clone(), ui.clone(), ed.clone(), again.clone());
+        Rc::new(move |o: Value, redraw: bool| {
+            edit(&state, &ui, &ed, o);
+            if redraw {
+                let a = again.clone();
+                glib::idle_add_local_once(move || a());
+            }
+        })
+    };
+
+    // Name and symbol.
+    let g = adw::PreferencesGroup::builder().title("Portfolio").description(format!("Charts as {}  ·  geometric index {}", v["symbol"].as_str().unwrap_or(""), v["geoSymbol"].as_str().unwrap_or(""))).build();
+    let name = adw::EntryRow::builder().title("Name").text(v["name"].as_str().unwrap_or("")).show_apply_button(true).build();
+    {
+        let (op, id) = (op.clone(), id.clone());
+        name.connect_apply(move |e| op(json!({"op": "rename", "id": id, "name": e.text().to_string()}), true));
+    }
+    g.add(&name);
+    page.add(&g);
+
+    // Holdings.
+    let hg = adw::PreferencesGroup::builder().title("Holdings").description(v["weightSummary"].as_str().unwrap_or("")).build();
+    let add = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("Add a holding").css_classes(["flat"]).build();
+    {
+        let (op, id) = (op.clone(), id.clone());
+        add.connect_clicked(move |_| op(json!({"op": "addHolding", "id": id}), true));
+    }
+    hg.set_header_suffix(Some(&add));
+    for (i, h) in v["holdings"].as_array().into_iter().flatten().enumerate() {
+        let row = adw::ActionRow::new();
+        let sym = gtk::Entry::builder().text(h["symbol"].as_str().unwrap_or("")).placeholder_text("Symbol").width_chars(12).valign(gtk::Align::Center).build();
+        {
+            let (op, id) = (op.clone(), id.clone());
+            sym.connect_activate(move |e| op(json!({"op": "setHolding", "id": id, "holding": i, "symbol": e.text().to_string()}), true));
+        }
+        let w = gtk::SpinButton::with_range(0.0, 1000.0, 1.0);
+        w.set_digits(1);
+        w.set_value(h["weight"].as_f64().unwrap_or(0.0));
+        w.set_valign(gtk::Align::Center);
+        {
+            let (op, id) = (op.clone(), id.clone());
+            w.connect_value_changed(move |s| op(json!({"op": "setHolding", "id": id, "holding": i, "weight": s.value()}), true));
+        }
+        let side = gtk::DropDown::from_strings(&["Long", "Short"]);
+        side.set_selected(if h["short"].as_bool() == Some(true) { 1 } else { 0 });
+        side.set_valign(gtk::Align::Center);
+        {
+            let (op, id) = (op.clone(), id.clone());
+            side.connect_selected_notify(move |d| op(json!({"op": "setHolding", "id": id, "holding": i, "short": d.selected() == 1}), true));
+        }
+        let mut subtitle = vec![h["display"].as_str().unwrap_or("").to_string()];
+        if let Some(c) = h["shown"].as_str().filter(|c| !c.is_empty()) {
+            subtitle.push(c.to_string());
+        }
+        if let Some(n) = h["weightNow"].as_f64() {
+            subtitle.push(format!("now {n:.1}%"));
+        }
+        if let Some(p) = h["pnl"].as_f64() {
+            subtitle.push(format!("P&L {p:+.1}%"));
+        }
+        row.set_title(&glib::markup_escape_text(&subtitle.join("  ·  ")));
+        row.add_prefix(&sym);
+        row.add_suffix(&w);
+        row.add_suffix(&gtk::Label::new(Some("%")));
+        row.add_suffix(&side);
+        let rm = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text("Remove this holding").css_classes(["flat"]).valign(gtk::Align::Center).build();
+        {
+            let (op, id) = (op.clone(), id.clone());
+            rm.connect_clicked(move |_| op(json!({"op": "removeHolding", "id": id, "holding": i}), true));
+        }
+        row.add_suffix(&rm);
+        hg.add(&row);
+    }
+    for p in v["problems"].as_array().into_iter().flatten() {
+        let l = gtk::Label::builder().label(p.as_str().unwrap_or("")).xalign(0.0).wrap(true).css_classes(["error", "caption"]).margin_top(6).build();
+        hg.add(&l);
+    }
+    page.add(&hg);
+
+    // Start and rules.
+    let sg = adw::PreferencesGroup::builder().title("Start and rules").build();
+    let start = adw::EntryRow::builder().title("Start date (YYYY-MM-DD)").text(v["startIso"].as_str().unwrap_or("").get(..10).unwrap_or("")).show_apply_button(true).build();
+    {
+        let (op, id) = (op.clone(), id.clone());
+        start.connect_apply(move |e| op(json!({"op": "set", "id": id, "start": e.text().to_string()}), true));
+    }
+    sg.add(&start);
+    let sv = adw::SpinRow::with_range(1.0, 1e12, 1000.0);
+    sv.set_title("Starting value");
+    sv.set_value(v["startValue"].as_f64().unwrap_or(10000.0));
+    {
+        let (op, id) = (op.clone(), id.clone());
+        sv.connect_value_notify(move |s| op(json!({"op": "set", "id": id, "startValue": s.value()}), true));
+    }
+    sg.add(&sv);
+    let opts: Vec<(String, String)> = v["rebalanceOptions"].as_array().into_iter().flatten().map(|o| (o["value"].as_str().unwrap_or("").to_string(), o["title"].as_str().unwrap_or("").to_string())).collect();
+    let titles: Vec<&str> = opts.iter().map(|o| o.1.as_str()).collect();
+    let reb = adw::ComboRow::builder().title("Rebalance").model(&gtk::StringList::new(&titles)).build();
+    reb.set_selected(opts.iter().position(|o| v["rebalance"].as_str() == Some(o.0.as_str())).unwrap_or(0) as u32);
+    {
+        let (op, id, opts) = (op.clone(), id.clone(), opts.clone());
+        reb.connect_selected_notify(move |c| op(json!({"op": "set", "id": id, "rebalance": opts.get(c.selected() as usize).map(|o| o.0.clone())}), true));
+    }
+    sg.add(&reb);
+    let div = adw::SwitchRow::builder().title("Reinvest dividends").subtitle("Paid into cash on the ex-date (shorts owe them)").active(v["dividends"].as_bool() == Some(true)).build();
+    {
+        let (op, id) = (op.clone(), id.clone());
+        div.connect_active_notify(move |s| op(json!({"op": "set", "id": id, "dividends": s.is_active()}), true));
+    }
+    sg.add(&div);
+    let curs: Vec<String> = v["currencies"].as_array().into_iter().flatten().filter_map(|c| c.as_str().map(String::from)).collect();
+    let cref: Vec<&str> = curs.iter().map(String::as_str).collect();
+    let base = adw::ComboRow::builder().title("Base currency").model(&gtk::StringList::new(&cref)).build();
+    base.set_selected(curs.iter().position(|c| v["base"].as_str() == Some(c.as_str())).unwrap_or(0) as u32);
+    {
+        let (op, id, curs) = (op.clone(), id.clone(), curs.clone());
+        base.connect_selected_notify(move |c| op(json!({"op": "set", "id": id, "base": curs.get(c.selected() as usize)}), true));
+    }
+    sg.add(&base);
+    page.add(&sg);
+
+    // Now.
+    if let Some(n) = v["now"].as_object() {
+        let ng = adw::PreferencesGroup::builder().title("Now").build();
+        for (k, t) in [("value", "Value"), ("gain", "Since start"), ("cash", "Cash"), ("rebalances", "Rebalances"), ("startedAt", "Started")] {
+            if let Some(x) = n.get(k).filter(|x| !x.is_null()) {
+                let text = x.as_str().map(String::from).unwrap_or_else(|| x.to_string());
+                let r = adw::ActionRow::builder().title(t).build();
+                r.add_suffix(&gtk::Label::builder().label(text).css_classes(["numeric"]).build());
+                ng.add(&r);
+            }
+        }
+        if let Some(note) = n.get("note").and_then(|x| x.as_str()) {
+            ng.set_description(Some(note));
+        }
+        page.add(&ng);
+    }
+    body.append(&page);
+    let _ = state;
+    let _ = ui;
+}

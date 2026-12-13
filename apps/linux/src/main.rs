@@ -9,6 +9,7 @@ mod compare;
 mod events;
 mod curve;
 mod options;
+mod portfolios;
 mod financials;
 mod grid;
 mod search;
@@ -254,6 +255,7 @@ fn build(app: &adw::Application) {
     let state: Shared = Rc::new(RefCell::new(State { s, lists: load_lists(), quotes: HashMap::new(), loading: 0, drag_last: 0.0, drag_drawing: false, grid: grid::Grid::default() }));
     settings::load(&state);
     prefs::load(&state);
+    portfolios::init();
     if let Some(st) = env("CHARTIZER_STUDIES") {
         state.borrow_mut().s.set_studies(&st);
     }
@@ -348,6 +350,7 @@ fn build(app: &adw::Application) {
         tools.append(Some("Financials"), Some("win.financials"));
         tools.append(Some("Futures curve"), Some("win.curve"));
         tools.append(Some("Options"), Some("win.options"));
+        tools.append(Some("Portfolios"), Some("win.portfolios"));
         menu.append_section(None, &tools);
         let general = gio::Menu::new();
         general.append(Some("Settings"), Some("win.settings"));
@@ -373,6 +376,10 @@ fn build(app: &adw::Application) {
         act.connect_activate(move |_, _| options::open(&st4, &ui4));
         window.add_action(&act);
         app.set_accels_for_action("win.options", &["<Control><Shift>o"]);
+        let act = gio::SimpleAction::new("portfolios", None);
+        let (st6, ui6) = (state.clone(), ui.clone());
+        act.connect_activate(move |_, _| portfolios::open(&st6, &ui6));
+        window.add_action(&act);
     }
     header.pack_end(&layout_btn);
     header.pack_end(&grid_btn);
@@ -679,6 +686,7 @@ fn build(app: &adw::Application) {
             "financials" => financials::open(&state, &ui),
             "curve" => curve::open(&state, &ui),
             "options" => options::open(&state, &ui),
+            "portfolios" => portfolios::open(&state, &ui),
             r if r.starts_with("row:") => {
                 if let Ok(i) = r[4..].parse::<usize>() {
                     if let Some(row) = ui.list.row_at_index(i as i32) {
