@@ -289,7 +289,7 @@ struct ChartTab: View {
     @StateVar private var drawing = false
     @StateVar private var nameText = ""
 
-    enum MobileSheet: String, Identifiable { case financials, curve, options, indicators, style, portfolio; var id: String { rawValue } }
+    enum MobileSheet: String, Identifiable { case financials, curve, options, indicators, style, portfolio, ma, study; var id: String { rawValue } }
 
     var body: some View {
         @Bindable var store = store
@@ -341,7 +341,18 @@ struct ChartTab: View {
                             case .options: OptionsView(symbol: sym)
                             case .indicators: IndicatorPicker()
                             case .style: ScrollView { ChartStyleSettings() }
+                                    // Debug: CHARTIZER_SCROLL=bottom shows the end of the sheet.
+                                    .defaultScrollAnchor(ProcessInfo.processInfo.environment["CHARTIZER_SCROLL"] == "bottom" ? .bottom : .top)
                             case .portfolio: PortfolioView()
+                            // Debug-only entries (CHARTIZER_SHEET=ma|study): the Indicators sheet's pages, opened directly.
+                            case .ma:
+                                MovingAverageEditor(isHidden: { store.hiddenSeries.contains("ma:\($0)") }, toggleHidden: { store.toggleHidden("ma:\($0)") })
+                                    .navigationTitle("Moving averages").navigationBarTitleDisplayMode(.inline)
+                            case .study:
+                                if let st = store.studies.first {
+                                    StudySettings(id: st.id).frame(maxWidth: .infinity)
+                                        .navigationTitle(st.title).navigationBarTitleDisplayMode(.inline)
+                                }
                             }
                         }
                     }

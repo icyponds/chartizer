@@ -9,7 +9,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 |---|---|---|---|
 | Watchlists: lists, sections, collapse, reorder, remove | ✓ | 2026-12-12 sim | Swipe to remove, drag to reorder; an empty list says how to add symbols (Mac too) |
 | Watchlists: rename list or section, move a symbol between sections | ✓ | not yet | Long-press a section header or a ticker; Rename in the ⋯ menu |
-| Watchlists: same lists as the Mac | ✓ | not yet | iCloud Drive sync (Settings), or export / import |
+| Watchlists: same lists as the Mac | ✓ | 2026-12-12 sim | iCloud Drive sync (Settings), or export / import |
 | Watchlist rows: logo, flag, last, change, extended hours | ✓ | 2026-12-12 sim | |
 | Watchlist rows: names under symbols (futures, econ, bonds, crypto) | ✓ | 2026-12-12 sim | Same names, "Spread" for formulas |
 | Watchlist tick flash | ✓ | not yet | Shared row code |
@@ -17,11 +17,11 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 | Chart: candles, bars, line, area, baseline, Heikin-Ashi | ✓ | 2026-12-12 sim | |
 | Chart style: colors, sizes | ✓ | 2026-12-12 sim | |
 | Timeframes: all, starred ones as chips, outlined selection | ✓ | 2026-12-12 sim | |
-| Saved zoom per chart as candle width (holds across timeframes) | ✓ | not yet | Pinch |
+| Saved zoom per chart as candle width (holds across timeframes) | ✓ | 2026-12-12 sim | Pinch |
 | Zoom past the history (short histories) | ✓ | not yet | |
 | Log, %, invert, auto scale, ETH | ✓ | 2026-12-12 sim | Chart menu |
 | Indicators: add, settings, panes | ✓ | 2026-12-12 sim | Full-height list with search and Done: what's on the chart (tap to edit, swipe to remove), then the library |
-| Moving averages set | ✓ | not yet | |
+| Moving averages set | ✓ | 2026-12-12 sim | |
 | Compare symbols | ✓ | 2026-12-12 sim | Chart menu → Compare with…, or long-press / swipe a search result or watchlist row; remove from the legend |
 | Drawing tools, magnet mode (snap to OHLC) | ✓ | not yet | Pencil beside the timeframes: pick a tool, tap its points; tap a drawing to select it and drag its handles, long-press for Delete; magnet, lock and clear in the same bar |
 | E / D event bubbles and cards | ✓ | 2026-12-12 sim | Shared; larger touch target |
@@ -32,7 +32,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 | Forward earnings estimates (multi-year) | ✓ | 2026-12-12 sim | Same financials sheet |
 | Futures curve and structure label | ✓ | 2026-12-12 sim | |
 | Options: chain, greeks, Columns | ✓ | 2026-12-12 sim | Greeks toggle on phone |
-| Options: 35 grouped strategies (delta-picked strikes), legs, payoff, saved strategies | ✓ | not yet | Shared view |
+| Options: 35 grouped strategies (delta-picked strikes), legs, payoff, saved strategies | ✓ | 2026-12-12 sim | Shared view |
 | Options: payoff zoom | ✓ | not yet | Pinch, drag, double-tap |
 | Options: all strikes | ✓ | 2026-12-12 sim | "All" toggle |
 | Search: results, + per result (watchlist, section, another list; ✓ when already in the list), compare button, names for watchlist symbols, instant local results | ✓ | 2026-12-12 sim | Type-anywhere is Mac-only (no hardware keyboard needed on iOS); same + and compare buttons on each row |
@@ -42,15 +42,15 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 | Settings: reset to defaults | ✓ | 2026-12-12 sim | Bottom of the Settings list |
 | Settings sections: General, Appearance, Chart, Data Sources, Sync (AI Control) | ✓ | 2026-12-12 sim | Mac: tabs along the top of a resizable Settings window that opens centered; iPhone: a list of pages, as in the system Settings app. AI Control is Mac-only (no MCP server on iOS) |
 | Settings: preferences (flash, names, futures names…) | ✓ | 2026-12-12 sim | Flash, futures names, SEC email, data sources, sync, reset (AI control is Mac-only) |
-| Undo / redo of changes | ✓ | not yet | Undo / redo glass buttons beside the timeframes while there is something to undo, and at the top of the chart and watchlist menus (Mac: ⌘Z, ⇧⌘Z) |
+| Undo / redo of changes | ✓ | 2026-12-12 sim | Undo / redo glass buttons beside the timeframes while there is something to undo, and at the top of the chart and watchlist menus (Mac: ⌘Z, ⇧⌘Z) |
 | Price axis stretch: drag the axis (chart or indicator pane), double-click to fit; saved per chart | ✓ | not yet | Drag or pinch vertically on the axis; double-tap it to fit |
 | Date & price range label: change, bars and elapsed time (days on daily charts; d/h/m intraday) | ✓ | 2026-12-12 sim | Same label |
 | Menus mark the current choice with a checkmark (chart type, watchlist, layout, grid, crypto feed, timeframe, drawing tool) | ✓ | not yet | Same menus, same checkmarks |
-| Volume profile style (filled / outline only / both), outline width, opacity sliders | ✓ | not yet | Same indicator settings sheet |
+| Volume profile style (filled / outline only / both), outline width, opacity sliders | ✓ | 2026-12-12 sim | Same indicator settings sheet |
 | Number fields: a Done key over the iPhone number pad, scroll to dismiss | ✓ | 2026-12-12 sim | Indicator, moving average and portfolio settings |
-| Moving averages: 8 types, source, offset, width, dash; every indicator's inputs, source, MA type, line styles, levels, decimals; save as my default / reset | ✓ | not yet | Same settings as forms: tap a legend line, or Indicators → On the chart / Moving averages |
-| Extended-hours shading color and opacity (theme warm gray by default) | ✓ | not yet | Chart style sheet |
-| Config sync with the Mac (iCloud Drive), export / import | ✓ | not yet | Pick iCloud Drive/Chartizer once in Files |
+| Moving averages: 8 types, source, offset, width, dash; every indicator's inputs, source, MA type, line styles, levels, decimals; save as my default / reset | ✓ | 2026-12-12 sim | Same settings as forms: tap a legend line, or Indicators → On the chart / Moving averages |
+| Extended-hours shading color and opacity (theme warm gray by default) | ✓ | 2026-12-12 sim | Chart style sheet |
+| Config sync with the Mac (iCloud Drive), export / import | ✓ | 2026-12-12 sim | Pick iCloud Drive/Chartizer once in Files |
 | AI control (MCP server) | Mac-only | 2026-12-12 sim | An iPhone app can't host a local server for other apps |
 | Window tabs (⌘T), several windows | Mac-only | 2026-12-12 sim | iPad multi-window later |
 | Menu bar commands, keyboard shortcuts | Mac-only | 2026-12-12 sim | Touch equivalents in menus |
@@ -58,7 +58,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 | Watchlist as a floating glass panel over the mirrored chart | ✓ | 2026-12-12 sim | Watchlists tab (full screen on a phone) |
 | Drawing tools in a glass strip over the chart, legends start past it (foldable) | – | 2026-12-12 sim | Mac-only: no drawing on the phone yet |
 | One selected-item style (soft accent pill) everywhere | ✓ | 2026-12-12 sim | Same shared modifier |
-| Volume profiles (visible range, fixed period) | ✓ | not yet | Same settings, edited from the Indicators sheet |
+| Volume profiles (visible range, fixed period) | ✓ | 2026-12-12 sim | Same settings, edited from the Indicators sheet |
 | VWAP: anchors (period, bars in view, date), ±σ bands, several at once | ✓ | 2026-12-12 sim | Same anchors and bands, edited from the Indicators sheet. Right-click "Anchor VWAP here" is Mac-only (no hover on touch): pick a date in the editor |
 | Brokerage data sources (IBKR first on the Mac, then Schwab, E*TRADE, tastytrade, Tradier, Alpaca), order, fallback to Yahoo | ✓ | 2026-12-12 sim | Same Data sources section in Settings; sign-ins are per device (Keychain, not synced) |
 | Broker setup help (ⓘ on each broker) | ✓ | not yet | Same popover |

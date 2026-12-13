@@ -14,7 +14,7 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
 - `Sources/ChartizerMCP`: the stdio bridge for MCP clients.
 - `Sources/ChartizerMobile`: the iOS app's shell (tab bar: watchlists, chart, search, settings). Project in
   `ios/project.yml` (XcodeGen); `./build-ios.sh` builds an unsigned .ipa, `./build-ios.sh sim` a simulator app.
-  Debug hooks: `CHARTIZER_TAB=chart|search|settings`, `CHARTIZER_SHEET=options|financials|curve` (pass them with
+  Debug hooks: `CHARTIZER_TAB=chart|search|settings`, `CHARTIZER_SHEET=options|financials|curve|indicators|style|portfolio|ma|study`, `CHARTIZER_SETTINGS_PAGE=<section>`, `CHARTIZER_OPTIONS_PAGE=strategy`, `CHARTIZER_SCROLL=bottom` (pass them with
   `SIMCTL_CHILD_` in front to `xcrun simctl launch`). iOS has no MCP server.
 
 ## Rules
