@@ -7,6 +7,7 @@ use crate::DataError;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
+#[cfg(feature = "native-http")]
 use std::time::Duration;
 
 /// One HTTP request, as the transport sees it.
@@ -39,6 +40,7 @@ fn host(url: &str) -> &str {
     url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or("")
 }
 
+#[cfg(feature = "native-http")]
 fn ureq_send(r: &Request) -> Result<(u16, Vec<u8>), String> {
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(r.timeout)).build();
     let mut req = agent.request(r.method, r.url);
@@ -60,7 +62,13 @@ fn ureq_send(r: &Request) -> Result<(u16, Vec<u8>), String> {
     Ok((code, out))
 }
 
+#[cfg(not(feature = "native-http"))]
+fn ureq_send(_: &Request) -> Result<(u16, Vec<u8>), String> {
+    Err("no HTTP transport set".into())
+}
+
 /// Cookie-keeping agents per named session (the ureq path; the shells keep their own, see `send_in`).
+#[cfg(feature = "native-http")]
 fn session_agents() -> &'static std::sync::Mutex<std::collections::HashMap<String, ureq::Agent>> {
     static A: OnceLock<std::sync::Mutex<std::collections::HashMap<String, ureq::Agent>>> = OnceLock::new();
     A.get_or_init(Default::default)
@@ -84,6 +92,17 @@ pub fn send_in(session: &str, reset: bool, r: &Request) -> Result<(u16, Vec<u8>)
         }
         return send(&Request { method: r.method, url: r.url, headers: &headers, body: r.body.clone(), timeout: r.timeout });
     }
+    #[cfg(not(feature = "native-http"))]
+    {
+        let _ = reset;
+        Err(DataError::Network("no HTTP transport set".into()))
+    }
+    #[cfg(feature = "native-http")]
+    send_in_ureq(session, reset, r)
+}
+
+#[cfg(feature = "native-http")]
+fn send_in_ureq(session: &str, reset: bool, r: &Request) -> Result<(u16, Vec<u8>), DataError> {
     let agent = {
         let mut g = session_agents().lock().unwrap_or_else(|e| e.into_inner());
         if reset {

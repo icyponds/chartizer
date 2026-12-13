@@ -4,6 +4,7 @@
 use super::BrokerError;
 use serde_json::Value;
 use std::sync::Arc;
+#[cfg(feature = "native-http")]
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -42,10 +43,28 @@ pub trait Transport: Send + Sync {
     fn send(&self, r: &Req) -> Result<Resp, String>;
 }
 
-/// The internet, through ureq with the system's usual certificate checks.
+/// The internet, through ureq with the system's usual certificate checks (without the `native-http` feature, as in
+/// the Mac and iOS slices, nothing: their shells always pass their own transport).
 pub struct Net {
+    #[cfg(feature = "native-http")]
     agent: ureq::Agent,
 }
+
+#[cfg(not(feature = "native-http"))]
+impl Net {
+    pub fn new() -> Net {
+        Net {}
+    }
+}
+
+#[cfg(not(feature = "native-http"))]
+impl Transport for Net {
+    fn send(&self, _: &Req) -> Result<Resp, String> {
+        Err("no HTTP transport set".into())
+    }
+}
+
+#[cfg(feature = "native-http")]
 
 impl Net {
     pub fn new() -> Net {
@@ -62,6 +81,7 @@ impl Default for Net {
     }
 }
 
+#[cfg(feature = "native-http")]
 impl Transport for Net {
     fn send(&self, r: &Req) -> Result<Resp, String> {
         let mut q = self.agent.request(r.method, &r.url);
@@ -115,8 +135,14 @@ impl LocalGateway {
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(LoopbackOnly(provider)))
             .with_no_client_auth();
-        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent("Chartizer").tls_config(Arc::new(cfg)).build();
-        LocalGateway { inner: Net::with_agent(agent) }
+        #[cfg(feature = "native-http")]
+        let inner = Net::with_agent(ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent("Chartizer").tls_config(Arc::new(cfg)).build());
+        #[cfg(not(feature = "native-http"))]
+        let inner = {
+            let _ = cfg;
+            Net::new()
+        };
+        LocalGateway { inner }
     }
 }
 

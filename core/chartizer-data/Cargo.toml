@@ -7,7 +7,9 @@ description = "Market data feeds for the Chartizer apps on Linux, Windows and An
 
 [dependencies]
 chartizer-core = { path = "../chartizer-core" }
-ureq = { version = "2", default-features = false, features = ["tls", "json", "cookies"] }
+# The HTTP client for platforms whose shell doesn't pass its own (net::set_transport): Linux, Windows, Android, the
+# CLI. The Mac and iOS slices are built without it (scripts/build-rust-core.sh: URLSession sends everything).
+ureq = { version = "2", default-features = false, features = ["tls", "json", "cookies"], optional = true }
 # float_roundtrip: numbers read exactly as Foundation reads them (the default parser can be one bit off on 17-digit
 # prices, so bars would differ from the Mac and iOS apps' in the last bit).
 serde_json = { version = "1", features = ["float_roundtrip"] }
@@ -21,3 +23,7 @@ base64 = "0.22"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "0.26"
 tungstenite = { version = "0.26", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+
+[features]
+default = ["native-http"]
+native-http = ["dep:ureq"]
