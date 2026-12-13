@@ -154,7 +154,7 @@ impl Chart {
         let w = text_width(&text, 11.0);
         let x0 = if trailing { x - w } else { x - w / 2.0 };
         boxes.0.push(Rect { x: x0, y: y - 7.0, w, h: 14.0 });
-        ops.push(Op::Text { text, x: x0, y, anchor: Anchor::Leading, size: 11.0, bold: true, mono: true, color });
+        ops.push(Op::Text { text, x: x0, y, anchor: Anchor::Leading, size: 11.0, bold: true, mono: false, color });
     }
 
     fn render_drawing(&self, ops: &mut Vec<Op>, d: &Drawing, f: &Frame, plot: Rect, preview: bool, boxes: &mut Boxes) {
@@ -211,7 +211,7 @@ impl Chart {
                 });
                 boxes.0.push(bx);
                 ops.push(Op::Fill { path: rounded(bx, 4.0), color: col });
-                ops.push(Op::Text { text, x: bx.x + bx.w / 2.0, y: bx.y + bx.h / 2.0, anchor: Anchor::Center, size: 11.0, bold: true, mono: true, color: Rgba::hex("#FFFFFF") });
+                ops.push(Op::Text { text, x: bx.x + bx.w / 2.0, y: bx.y + bx.h / 2.0, anchor: Anchor::Center, size: 11.0, bold: true, mono: false, color: Rgba::hex("#FFFFFF") });
             }
             DrawingTool::LongPosition | DrawingTool::ShortPosition => {
                 let stop = d.c.unwrap_or(d.a);

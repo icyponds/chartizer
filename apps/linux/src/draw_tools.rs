@@ -51,7 +51,7 @@ pub fn build(state: &Shared, ui: &Rc<Ui>) -> Tools {
         (st.s.command(&json!({"cmd":"tools"})), st.s.command(&json!({"cmd":"icons"})))
     };
     let tools = tools.as_array().cloned().unwrap_or_default();
-    let bar = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).css_classes(["toolbar", "osd", "drawing-tools"]).halign(gtk::Align::Start).valign(gtk::Align::Center).margin_start(8).build();
+    let bar = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).css_classes(["toolbar", "card", "drawing-tools"]).halign(gtk::Align::Start).valign(gtk::Align::Center).margin_start(8).build();
     let buttons: Rc<Vec<(String, gtk::ToggleButton)>> = Rc::new(
         tools
             .iter()
