@@ -30,6 +30,44 @@ pub fn encoder(v: &Value, sorted: bool) -> String {
     s
 }
 
+/// `JSONEncoder` without `.prettyPrinted`, keys sorted (`.sortedKeys`; without it Swift's order is per-process hash order,
+/// so any order is the Swift app's).
+pub fn encoder_compact(v: &Value) -> String {
+    let mut s = String::new();
+    write_compact(&mut s, v);
+    s
+}
+
+fn write_compact(out: &mut String, v: &Value) {
+    match v {
+        Value::Array(a) => {
+            out.push('[');
+            for (i, x) in a.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_compact(out, x);
+            }
+            out.push(']');
+        }
+        Value::Object(m) => {
+            out.push('{');
+            let mut keys: Vec<&String> = m.keys().collect();
+            keys.sort();
+            for (i, k) in keys.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_string(out, k);
+                out.push(':');
+                write_compact(out, &m[*k]);
+            }
+            out.push('}');
+        }
+        other => write_value(out, other, 0, Style::EncoderSorted),
+    }
+}
+
 pub fn serialization(v: &Value) -> String {
     let mut s = String::new();
     write_value(&mut s, v, 0, Style::Serialization);

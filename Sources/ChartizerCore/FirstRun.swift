@@ -3,29 +3,49 @@ import Foundation
 /// The first-run check: on a fresh install, the app's state must equal the shipped defaults on both platforms.
 /// `scripts/ios-smoke.sh` launches a fresh iOS install with CHARTIZER_SELFTEST=1, which writes this report to the
 /// app's Documents/selftest.json and fails the script when anything differs.
+/// What the first-run check looks at.
+struct FirstRunState {
+    var symbol: String?
+    var interval: Interval
+    var movingAverages: [MovingAverage]
+    var studies: [Study]
+    var watchlists: [Watchlist]
+    var appearance: AppearanceMode
+    var lightTheme: String, darkTheme: String
+    var chartStyle: ChartStyle
+    var logScale: Bool, percentScale: Bool, inverted: Bool, autoScale: Bool, extendedHours: Bool
+    var chartTimeZone: String
+    var showLocalTime: Bool
+    var rightMargin: Int
+    var layerOrder: [String]
+}
+
 extension Store {
     @MainActor func firstRunReport() -> [String: Any] {
-        var diffs: [String] = []
-        func check(_ name: String, _ ok: Bool, _ got: Any) { if !ok { diffs.append("\(name): \(got)") } }
-        check("symbol", selectedSymbol == Defaults.symbol, selectedSymbol ?? "nil")
-        check("interval", interval == Defaults.interval, interval.rawValue)
-        check("moving averages", movingAverages.map { "\($0.kind.rawValue)\($0.length)\($0.colorHex)" }
-              == Defaults.movingAverages.map { "\($0.kind.rawValue)\($0.length)\($0.colorHex)" }, movingAverages.map(\.label))
-        check("indicators", studies.map(\.kind) == Defaults.studies.map(\.kind), studies.map(\.kind.rawValue))
-        check("watchlists", watchlists.map { [$0.name] + $0.symbols } == LocalWatchlists.defaults.map { [$0.name] + $0.symbols },
-              watchlists.map(\.name))
-        check("appearance", appearance == Defaults.appearance, appearance.rawValue)
-        check("light theme", lightTheme == Defaults.lightTheme, lightTheme)
-        check("dark theme", darkTheme == Defaults.darkTheme, darkTheme)
-        check("chart style", chartStyle == Defaults.chartStyle, "changed")
-        check("scales", (logScale, percentScale, inverted, autoScale, extendedHours)
-              == (Defaults.logScale, Defaults.percentScale, Defaults.inverted, Defaults.autoScale, Defaults.extendedHours), "changed")
-        check("time zone", chartTimeZone == Defaults.chartTimeZone, chartTimeZone)
-        check("show local time", showLocalTime == Defaults.showLocalTime, showLocalTime)
-        check("right margin", rightMargin == Defaults.rightMargin, rightMargin)
-        check("visual order", layerOrder.isEmpty, layerOrder)
-        return ["ok": diffs.isEmpty, "differences": diffs, "symbol": selectedSymbol ?? "", "interval": interval.rawValue,
-                "theme": [lightTheme, darkTheme], "moving_averages": movingAverages.count, "watchlists": watchlists.map(\.name)]
+        Self.firstRunReport(FirstRunState(symbol: selectedSymbol, interval: interval, movingAverages: movingAverages, studies: studies,
+                                          watchlists: watchlists, appearance: appearance, lightTheme: lightTheme, darkTheme: darkTheme,
+                                          chartStyle: chartStyle, logScale: logScale, percentScale: percentScale, inverted: inverted,
+                                          autoScale: autoScale, extendedHours: extendedHours, chartTimeZone: chartTimeZone,
+                                          showLocalTime: showLocalTime, rightMargin: rightMargin, layerOrder: layerOrder))
+    }
+
+    /// ui_state.rs `first_run_report`: each check against the shipped defaults, and the differences.
+    nonisolated static func firstRunReport(_ s: FirstRunState) -> [String: Any] {
+        var state: [String: Any] = [
+            "interval": s.interval.rawValue, "studies": s.studies.map(\.kind.rawValue),
+            "watchlists": s.watchlists.map { [$0.name] + $0.symbols }, "appearance": s.appearance.rawValue,
+            "lightTheme": s.lightTheme, "darkTheme": s.darkTheme, "logScale": s.logScale, "percentScale": s.percentScale,
+            "inverted": s.inverted, "autoScale": s.autoScale, "extendedHours": s.extendedHours, "chartTimeZone": s.chartTimeZone,
+            "showLocalTime": s.showLocalTime, "rightMargin": s.rightMargin, "layerOrder": s.layerOrder,
+        ]
+        state["symbol"] = s.symbol
+        state["movingAverages"] = s.movingAverages.map { (m: MovingAverage) -> [String: Any] in
+            var d: [String: Any] = ["kind": m.kind.rawValue, "length": m.length, "colorHex": m.colorHex]
+            d["source"] = m.source?.rawValue; d["offset"] = m.offset
+            return d
+        }
+        state["chartStyle"] = RustCore.encoded(s.chartStyle).flatMap { (t: String) -> Any? in try? JSONSerialization.jsonObject(with: Data(t.utf8)) }
+        return RustCore.call("firstRunReport", ["state": state]) ?? ["ok": false, "differences": ["the Rust core did not answer"]]
     }
 
     /// Debug hook CHARTIZER_SELFTEST=1: writes firstRunReport() to Documents/selftest.json a few seconds after launch.

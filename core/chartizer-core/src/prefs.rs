@@ -104,6 +104,7 @@ pub fn shipped() -> Value {
         "financialsTab": FINANCIALS_TAB,
         "curveOverlays": CURVE_OVERLAYS,
         "colWidths": COL_WIDTHS,
+        "chartStyle": crate::ui_state::chart_style_default(),
     });
     let mut out = first;
     if let (Value::Object(a), Value::Object(b)) = (&mut out, more) {

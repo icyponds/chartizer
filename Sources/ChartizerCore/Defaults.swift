@@ -31,7 +31,10 @@ enum Defaults {
         }
     }
     static let studies: [Study] = []
-    static let chartStyle = ChartStyle()
+    static let chartStyle: ChartStyle = {
+        guard let o = core["chartStyle"], let d = try? JSONSerialization.data(withJSONObject: o) else { return ChartStyle() }
+        return (try? JSONDecoder().decode(ChartStyle.self, from: d)) ?? ChartStyle()
+    }()
     static let locked = b("locked"), logScale = b("logScale"), percentScale = b("percentScale"), inverted = b("inverted")
     static let autoScale = b("autoScale")
     static let extendedHours = b("extendedHours")

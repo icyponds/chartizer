@@ -121,10 +121,9 @@ enum IndicatorDefaults {
     }
 
     static func save(_ s: Study) {
-        var t = s; t.id = UUID(); t.paneHeight = nil; t.abovePrice = nil
-        // A date anchor belongs to one chart, not to every new VWAP.
-        if var v = t.vw, let a = v.anchor, a.hasPrefix("date:") { v.anchor = nil; t.vw = v }
-        guard let d = try? JSONEncoder().encode(t), let json = String(data: d, encoding: .utf8) else { return }
+        // Without its id, pane height and side, and a VWAP's date anchor (they belong to one chart): ui_state.rs.
+        guard let enc = RustCore.encoded(s),
+              let json = RustCore.call("indicatorTemplate", ["study": enc, "id": UUID().uuidString])?["json"] as? String else { return }
         var map = LocalPrefs.shared.stringMap(studiesKey)
         map[s.kind.rawValue] = json
         LocalPrefs.shared.set(map, forKey: studiesKey)

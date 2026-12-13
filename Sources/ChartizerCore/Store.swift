@@ -78,13 +78,10 @@ final class Store {
     var movingAverages: [MovingAverage] = [] { willSet { noteUserChange() } didSet { save() } }
 
     /// The same average twice (an earlier sync merged two devices' default sets) is kept once.
-    static func dedupedAverages(_ list: [MovingAverage]) -> [MovingAverage] {
-        var seen: [MovingAverage] = []
-        return list.filter { m in
-            var k = m; k.id = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
-            if seen.contains(k) { return false }
-            seen.append(k); return true
-        }
+    /// The list without averages equal to an earlier one but for the id (ui_state.rs `deduped_averages`).
+    nonisolated static func dedupedAverages(_ list: [MovingAverage]) -> [MovingAverage] {
+        guard let t = RustCore.encoded(list), let keep = RustCore.call("uiDedupe", ["averages": t])?["keep"] as? [Int] else { return list }
+        return keep.filter { $0 < list.count }.map { list[$0] }
     }
     var provider: ProviderKind = .yahoo { didSet { if loaded { save(); Task { await reloadAll() } } } }
 
@@ -369,18 +366,26 @@ final class Store {
     }
     /// Light and dark themes from settings.json, or from the single theme saved before there were two.
     private func applyAppearance(_ u: UIState) {
+        let r = Self.resolvedAppearance(u, families: LocalPrefs.shared.bool("themes.families"))
+        if !LocalPrefs.shared.bool("themes.families") { LocalPrefs.shared.set(true, forKey: "themes.families") }
+        if lightTheme != r.light { lightTheme = r.light }
+        if darkTheme != r.dark { darkTheme = r.dark }
+        if appearance != r.mode { appearance = r.mode }
+        updateTheme()
+    }
+    /// The light and dark themes and the mode a settings.json gives; `families`: prefs "themes.families" is set.
+    /// ui_state.rs `resolved_appearance`; the old single theme's family is looked up here (custom themes included).
+    static func resolvedAppearance(_ u: UIState, families: Bool) -> (light: String, dark: String, mode: AppearanceMode) {
         // Before light and dark themes there was one: both variants of its family.
         let old = u.theme.flatMap(ChartTheme.family)
-        let l = u.lightTheme ?? old?.light.id ?? Defaults.lightTheme
-        var d = u.darkTheme ?? old?.dark.id ?? Defaults.darkTheme
-        // Paper with Midnight was the first default pair, before Paper had a dark variant: Paper Dark carries the look over.
-        if l == "paper", d == "midnight", !LocalPrefs.shared.bool("themes.families") { d = "paper-dark" }
-        if !LocalPrefs.shared.bool("themes.families") { LocalPrefs.shared.set(true, forKey: "themes.families") }
-        if lightTheme != l { lightTheme = l }
-        if darkTheme != d { darkTheme = d }
-        let m = u.appearance ?? Defaults.appearance
-        if appearance != m { appearance = m }
-        updateTheme()
+        var req: [String: Any] = ["families": families]
+        req["lightTheme"] = u.lightTheme; req["darkTheme"] = u.darkTheme; req["appearance"] = u.appearance?.rawValue
+        req["oldLight"] = old?.light.id; req["oldDark"] = old?.dark.id
+        let r = RustCore.call("uiAppearance", req)
+        let l = r?["light"] as? String ?? Defaults.lightTheme
+        let d = r?["dark"] as? String ?? Defaults.darkTheme
+        let m = (r?["mode"] as? String).flatMap(AppearanceMode.init(rawValue:)) ?? Defaults.appearance
+        return (l, d, m)
     }
     /// Back to the theme's colors: candle colors, moving averages and indicators lose the colors picked by hand.
     func resetColorsToTheme() {
@@ -409,12 +414,18 @@ final class Store {
         zoomBars["\(cell)|ps"].map { PriceScale(stretch: $0, shift: zoomBars["\(cell)|pc"] ?? 0) }
     }
     func setPriceScale(_ p: PriceScale?, cell: UUID) {
-        let s = p.map { (min(max($0.stretch, 0.05), 20) * 1000).rounded() / 1000 }
-        let c = p.map { (min(max($0.shift, -20), 20) * 1000).rounded() / 1000 }
-        guard zoomBars["\(cell)|ps"] != s || zoomBars["\(cell)|pc"] != c else { return }
+        let v = Self.clampedPriceScale(p)
+        guard zoomBars["\(cell)|ps"] != v.stretch || zoomBars["\(cell)|pc"] != v.shift else { return }
         noteUserChange()
-        zoomBars["\(cell)|ps"] = s
-        zoomBars["\(cell)|pc"] = c == 0 ? nil : c
+        zoomBars["\(cell)|ps"] = v.stretch
+        zoomBars["\(cell)|pc"] = v.shift == 0 ? nil : v.shift
+    }
+    /// A fixed price scale as saved: stretch 0.05–20 and shift ±20, to three decimals.
+    /// ui_state.rs `price_scale` (the doubles cross as bit patterns, so NaN and infinities do too).
+    nonisolated static func clampedPriceScale(_ p: PriceScale?) -> (stretch: Double?, shift: Double?) {
+        guard let p, let r = RustCore.call("uiPriceScale", ["stretch": p.stretch.bitPattern, "shift": p.shift.bitPattern]),
+              let s = (r["stretch"] as? NSNumber)?.uint64Value, let c = (r["shift"] as? NSNumber)?.uint64Value else { return (nil, nil) }
+        return (Double(bitPattern: s), Double(bitPattern: c))
     }
     func zoomWidth(_ cell: UUID) -> Double? { zoomBars["\(cell)|w"] ?? zoomBars["*|w"] }
     func setZoomWidth(_ w: Double, cell: UUID) {
@@ -685,7 +696,7 @@ final class Store {
 
     // MARK: View state saved across launches (~/Library/Application Support/Chartizer/settings.json)
 
-    private struct UIState: Codable {
+    struct UIState: Codable {
         var locked = false, logScale = false, percentScale = false, inverted = false, autoScale = true
         var compareSymbols: [String] = []
         var drawings: [String: [Drawing]] = [:]
@@ -724,7 +735,7 @@ final class Store {
             chartStyle = u.chartStyle ?? Defaults.chartStyle
             applyAppearance(u)
             zoomBars = u.zoom ?? [:]
-            if let w = u.watchlistWidth, w.isFinite, w >= 150 { savedWatchlistWidth = CGFloat(w); watchlistWidth = CGFloat(w) }
+            if let w = Self.savedWidth(u.watchlistWidth) { savedWatchlistWidth = CGFloat(w); watchlistWidth = CGFloat(w) }
             if !compareSymbols.isEmpty { Task { await loadCompares() } }
         }
         uiLoaded = true
@@ -745,6 +756,18 @@ final class Store {
         if let v = u.chartStyle, chartStyle != v { chartStyle = v }
         applyAppearance(u)
         if let v = u.zoom, zoomBars != v { zoomBars = v }
+    }
+
+    /// A saved watchlist width that can be used (a number, at least 150).
+    nonisolated static func savedWidth(_ w: Double?) -> Double? {
+        guard let w else { return nil }
+        let r = RustCore.call("uiSavedWidth", ["width": w.bitPattern])
+        return (r?["width"] as? NSNumber).map { Double(bitPattern: $0.uint64Value) }
+    }
+
+    /// settings.json's text (ui_state.rs `settings_text`: Swift's encoder, pretty printed with sorted keys).
+    nonisolated static func settingsText(_ u: UIState) -> String? {
+        RustCore.encoded(u).flatMap { RustCore.call("uiText", ["state": $0])?["text"] as? String }
     }
 
     private func scheduleUISave() {
@@ -794,10 +817,9 @@ final class Store {
                         studies: studies, symbol: selectedSymbol, interval: interval, movingAverages: movingAverages,
                         provider: provider, chartStyle: chartStyle, theme: chartTheme,
                         appearance: appearance, lightTheme: lightTheme, darkTheme: darkTheme, zoom: zoomBars.isEmpty ? nil : zoomBars)
-        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let d = try? enc.encode(u) else { return }
+        guard let t = Self.settingsText(u) else { return }
         try? FileManager.default.createDirectory(at: Self.settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? d.write(to: Self.settingsURL, options: .atomic)
+        try? Data(t.utf8).write(to: Self.settingsURL, options: .atomic)
         LocalWatchlists.save(watchlists, selected: selectedListID)
     }
 
