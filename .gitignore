@@ -22,3 +22,6 @@ watchlists.json
 
 # The Rust core for the Swift apps (scripts/build-rust-core.sh)
 /build/
+
+# Short-lived worktrees for parallel steps (removed when merged)
+/.worktrees/
