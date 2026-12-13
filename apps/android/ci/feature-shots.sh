@@ -36,6 +36,7 @@ shot financials-annual --es popup financials-annual
 shot curve-crude --es symbol "$(q 'CL1!')" --es popup curve --es overlays "$(q '1M,1Y')"
 shot options-chain --es popup options
 shot options-condor --es popup "$(q 'options:Iron condor')"
+shot portfolios --es popup portfolios
 shot settings-tab --es tab settings
 shot settings-zones --es tab settings --es popup zones
 shot theme-midnight --es prefs "$(q '{"appearance":"dark","darkTheme":"midnight","chart.timeZone":"Asia/Tokyo"}')"

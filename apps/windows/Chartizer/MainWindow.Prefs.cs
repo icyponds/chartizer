@@ -25,6 +25,7 @@ public sealed partial class MainWindow
         // Debug hook: CHARTIZER_PREFS, a prefs object applied at start (CI screenshots; not saved).
         if (Environment.GetEnvironmentVariable("CHARTIZER_PREFS") is { Length: > 0 } j && JsonNode.Parse(j) is JsonObject d) ApplyPrefsAll(d);
         ApplyAppearance();
+        InitPortfolios();
         Native.Call(new JsonObject { ["fn"] = "setSecContact", ["contact"] = (string?)Cmd(new { cmd = "prefs" })?["secContact"] ?? "" }.ToJsonString());
         // Ctrl+, opens Settings (the comma key has no VirtualKey name, so no KeyboardAccelerator).
         Root.PreviewKeyDown += (_, e) =>

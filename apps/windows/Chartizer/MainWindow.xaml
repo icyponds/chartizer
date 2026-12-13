@@ -54,6 +54,9 @@
                 <Button x:Name="OptionsButton" Click="Options_Click" ToolTipService.ToolTip="Options (Ctrl+Shift+O)">
                     <FontIcon Glyph="&#xE8FD;" FontSize="14" />
                 </Button>
+                <Button x:Name="PortfoliosButton" Click="Portfolios_Click" ToolTipService.ToolTip="Portfolios">
+                    <FontIcon Glyph="&#xE821;" FontSize="14" />
+                </Button>
                 <Button x:Name="PrefsButton" Click="MoreSettings_Click" ToolTipService.ToolTip="Settings (Ctrl+,)">
                     <FontIcon Glyph="&#xE713;" FontSize="14" />
                 </Button>

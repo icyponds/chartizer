@@ -200,6 +200,7 @@ public sealed partial class MainWindow
             case "grid": GridFlyout().ShowAt(GridButton); break;
             case "prefs": _ = OpenPrefs(); break;
             case "curve": _ = OpenCurve(); break;
+            case "portfolios": _ = OpenPortfolios(); break;
             case "options": _ = OpenOptions(Environment.GetEnvironmentVariable("CHARTIZER_OPTIONS_PRESET")); break;
             case "financials": _ = OpenFinancials(Environment.GetEnvironmentVariable("CHARTIZER_FIN_TAB"), Environment.GetEnvironmentVariable("CHARTIZER_FIN_ANNUAL") is { Length: > 0 }); break;
             case "layouts": LayoutMenu().ShowAt(LayoutButton); break;

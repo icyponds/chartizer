@@ -1,0 +1,169 @@
+package io.github.chartizer
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+// Portfolios (PortfolioView on the phone): the saved list with gains (tap to edit, Chart to open "PF:NAME"), and the
+// editor: name, holdings (symbol, weight, long / short), start date and value, rebalance, dividends, base currency,
+// the weights check, value now. portfolios.json is in the Swift shape; the core applies every edit.
+
+private fun pfColor(h: String) = Color(android.graphics.Color.parseColor(h))
+
+private fun ChartModel.portfoliosFile() = File(filesDir, "portfolios.json")
+
+/** At start: the data layer learns the saved portfolios, so "PF:NAME" charts and quotes. */
+fun ChartModel.initPortfolios() {
+    val f = portfoliosFile()
+    call(JSONObject().put("fn", "setPortfolios").put("file", if (f.exists()) f.readText() else ""))
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PortfoliosSheet(model: ChartModel, onChart: (String) -> Unit, onDismiss: () -> Unit) {
+    val file = remember { model.portfoliosFile() }
+    var text by remember { mutableStateOf(if (file.exists()) file.readText() else "") }
+    var id by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var tick by remember { mutableIntStateOf(0) }
+    fun edit(op: JSONObject) {
+        val r = call(JSONObject().put("fn", "portfolioEdit").put("file", text).put("op", op).put("watchlists", model.watchlistJson))?.let { JSONObject(it) } ?: return
+        error = r.optString("error").takeIf { r.has("error") && it.isNotEmpty() }
+        if (r.optBoolean("changed")) { text = r.getString("file"); file.writeText(text) }
+        if (!r.isNull("id")) id = r.optString("id")
+        if (r.has("watchlists") && !r.isNull("watchlists")) model.replaceWatchlists(r.getString("watchlists"))
+    }
+    LaunchedEffect(Unit) {
+        if (text.isBlank()) edit(JSONObject().put("op", "new").put("name", "Sixty forty"))
+        // Currencies and the value now need the network: fetch, then show again.
+        withContext(Dispatchers.IO) { call(JSONObject().put("fn", "portfolioView").put("file", text).put("fetch", true)) }
+        tick++
+    }
+    val v = remember(text, id, tick) { call(JSONObject().put("fn", "portfolioView").put("file", text).apply { id?.let { put("id", it) } })?.let { JSONObject(it) } }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp).fillMaxHeight(0.92f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (editing) v?.optString("name") ?: "Portfolio" else "Portfolios", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                if (editing) TextButton(onClick = { editing = false }) { Text("Done") }
+                else IconButton(onClick = { edit(JSONObject().put("op", "new")); editing = true }) { Icon(Icons.Filled.Add, "New portfolio") }
+            }
+            error?.let { Text(it, color = pfColor("#F23645"), fontSize = 13.sp) }
+            if (v == null || v.has("error")) { Text("No portfolios yet. Add one with +.", color = MaterialTheme.colorScheme.onSurfaceVariant); return@Column }
+            if (!editing) {
+                val ps = v.optJSONArray("portfolios") ?: JSONArray()
+                for (i in 0 until ps.length()) {
+                    val p = ps.getJSONObject(i)
+                    ListItem(
+                        headlineContent = { Text(p.optString("name"), fontWeight = FontWeight.SemiBold) },
+                        supportingContent = { Text(p.optString("summary"), maxLines = 1) },
+                        trailingContent = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (!p.isNull("gain")) { val g = p.getDouble("gain"); Text("%+.1f%%".format(g), color = pfColor(if (g >= 0) "#089981" else "#F23645")) }
+                                TextButton(onClick = { onChart(p.getString("symbol")) }) { Text("Chart") }
+                            }
+                        },
+                        modifier = Modifier.clickable { id = p.getString("id"); editing = true },
+                    )
+                }
+                return@Column
+            }
+            val pid = v.optString("id")
+            Text("Charts as ${v.optString("symbol")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            var name by remember(pid) { mutableStateOf(v.optString("name")) }
+            OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                trailingIcon = { if (name != v.optString("name")) TextButton(onClick = { edit(JSONObject().put("op", "rename").put("id", pid).put("name", name)) }) { Text("Save") } })
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Holdings", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                IconButton(onClick = { edit(JSONObject().put("op", "addHolding").put("id", pid)) }) { Icon(Icons.Filled.Add, "Add a holding") }
+            }
+            val hs = v.optJSONArray("holdings") ?: JSONArray()
+            for (i in 0 until hs.length()) {
+                val h = hs.getJSONObject(i)
+                var sym by remember(pid, i, h.optString("symbol")) { mutableStateOf(h.optString("symbol")) }
+                var wt by remember(pid, i, h.optDouble("weight")) { mutableStateOf(h.optDouble("weight").let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() }) }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(sym, { sym = it.uppercase() }, singleLine = true, label = { Text("Symbol") }, modifier = Modifier.weight(1.3f),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { edit(JSONObject().put("op", "setHolding").put("id", pid).put("holding", i).put("symbol", sym)) }))
+                    OutlinedTextField(wt, { wt = it; it.toDoubleOrNull()?.let { w -> edit(JSONObject().put("op", "setHolding").put("id", pid).put("holding", i).put("weight", w)) } },
+                        singleLine = true, label = { Text("%") }, modifier = Modifier.weight(0.8f), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                    FilterChip(selected = h.optBoolean("short"), onClick = { edit(JSONObject().put("op", "setHolding").put("id", pid).put("holding", i).put("short", !h.optBoolean("short"))) },
+                        label = { Text(if (h.optBoolean("short")) "Short" else "Long") })
+                    IconButton(onClick = { edit(JSONObject().put("op", "removeHolding").put("id", pid).put("holding", i)) }) { Icon(Icons.Filled.Delete, "Remove this holding") }
+                }
+                val info = listOfNotNull(h.optString("shown").takeIf { it.isNotEmpty() && it != "null" },
+                    if (h.has("weightNow") && !h.isNull("weightNow")) "now %.1f%%".format(h.getDouble("weightNow")) else null,
+                    if (h.has("pnl") && !h.isNull("pnl")) "P&L %+.1f%%".format(h.getDouble("pnl")) else null)
+                if (info.isNotEmpty()) Text(info.joinToString("  ·  "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(v.optString("weightSummary"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val probs = v.optJSONArray("problems") ?: JSONArray()
+            for (i in 0 until probs.length()) Text(probs.getString(i), fontSize = 12.sp, color = pfColor("#F23645"))
+            Text("Start and rules", style = MaterialTheme.typography.titleMedium)
+            var start by remember(pid, v.optString("startIso")) { mutableStateOf(v.optString("startIso").take(10)) }
+            OutlinedTextField(start, { start = it; if (Regex("\\d{4}-\\d{2}-\\d{2}").matches(it)) edit(JSONObject().put("op", "set").put("id", pid).put("start", it)) },
+                label = { Text("Start date (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            var sv by remember(pid, v.optDouble("startValue")) { mutableStateOf(v.optDouble("startValue").toLong().toString()) }
+            OutlinedTextField(sv, { sv = it; it.toDoubleOrNull()?.takeIf { x -> x > 0 }?.let { x -> edit(JSONObject().put("op", "set").put("id", pid).put("startValue", x)) } },
+                label = { Text("Starting value") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+            val opts = v.optJSONArray("rebalanceOptions") ?: JSONArray()
+            Text("Rebalance", fontSize = 13.sp)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                for (i in 0 until opts.length()) {
+                    val o = opts.getJSONObject(i)
+                    SegmentedButton(selected = v.optString("rebalance") == o.optString("value"), onClick = { edit(JSONObject().put("op", "set").put("id", pid).put("rebalance", o.optString("value"))) },
+                        shape = SegmentedButtonDefaults.itemShape(i, opts.length())) { Text(o.optString("title"), fontSize = 12.sp, maxLines = 1) }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text("Reinvest dividends"); Text("Paid into cash on the ex-date (shorts owe them)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Switch(v.optBoolean("dividends"), { edit(JSONObject().put("op", "set").put("id", pid).put("dividends", it)) })
+            }
+            var curMenu by remember { mutableStateOf(false) }
+            Box {
+                OutlinedButton(onClick = { curMenu = true }) { Text("Base currency: ${v.optString("base")}") }
+                DropdownMenu(curMenu, { curMenu = false }) {
+                    val cs = v.optJSONArray("currencies") ?: JSONArray()
+                    for (i in 0 until cs.length()) DropdownMenuItem(text = { Text(cs.getString(i)) }, onClick = { curMenu = false; edit(JSONObject().put("op", "set").put("id", pid).put("base", cs.getString(i))) })
+                }
+            }
+            v.optJSONObject("now")?.let { now ->
+                Text("Now", style = MaterialTheme.typography.titleMedium)
+                for ((k, t) in listOf("value" to "Value", "gain" to "Since start", "cash" to "Cash", "rebalances" to "Rebalances")) {
+                    if (!now.has(k) || now.isNull(k)) continue
+                    Row { Text(t, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant); Text(now.get(k).toString(), fontWeight = FontWeight.SemiBold) }
+                }
+                if (now.has("note") && !now.isNull("note")) Text(now.optString("note"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { onChart(v.optString("symbol")) }, enabled = v.optBoolean("chartable", true)) { Text("Chart") }
+                OutlinedButton(onClick = { edit(JSONObject().put("op", "duplicate").put("id", pid)) }) { Text("Duplicate") }
+                var confirm by remember { mutableStateOf(false) }
+                OutlinedButton(onClick = { confirm = true }) { Text("Delete") }
+                if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+                    title = { Text("Delete “${v.optString("name")}”?") }, text = { Text("Its chart and its row in the Portfolios list go with it.") },
+                    confirmButton = { TextButton(onClick = { confirm = false; edit(JSONObject().put("op", "delete").put("id", pid)); editing = false }) { Text("Delete") } },
+                    dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
+            }
+        }
+    }
+}

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.ShowChart
+import androidx.compose.material.icons.filled.Work
 import androidx.compose.material.icons.filled.CandlestickChart
 import androidx.compose.material.icons.filled.Functions
 import androidx.compose.material.icons.filled.Tune
@@ -89,7 +90,8 @@ class ChartModel(dark: Boolean, val filesDir: File) {
     var lists by mutableStateOf(listOf<Pair<String, String>>())
     var listId by mutableStateOf("")
     var listName by mutableStateOf("")
-    private var watchlistJson = ""
+    var watchlistJson = ""
+        private set
 
     /** Every watchlist's symbols, for search (a JSON array). */
     fun allWatchlistSymbols(): String {
@@ -137,6 +139,13 @@ class ChartModel(dark: Boolean, val filesDir: File) {
         watchlistFile.writeText(next)
         showWatchlist()
         return true
+    }
+
+    /** The watchlists after a portfolio edit kept the Portfolios list in step. */
+    fun replaceWatchlists(json: String) {
+        watchlistJson = json
+        watchlistFile.writeText(json)
+        showWatchlist()
     }
 
     fun newId(): String = Core.take(Core.lib.cz_uuid(UUID.randomUUID().toString().replace("-", ""))) ?: UUID.randomUUID().toString().uppercase()
@@ -227,7 +236,7 @@ class MainActivity : ComponentActivity() {
         val extra = { k: String -> intent.getStringExtra(k)?.takeIf { it.isNotEmpty() } }
         setContent {
             val ctx = LocalContext.current
-            val model = remember { ChartModel(false, ctx.filesDir).also { it.loadPrefs(extra("prefs")) } }
+            val model = remember { ChartModel(false, ctx.filesDir).also { it.loadPrefs(extra("prefs")); it.initPortfolios() } }
             val system = extra("dark") != null || isSystemInDarkTheme()
             val dark = when (model.appearance) { "light" -> false; "dark" -> true; else -> system }
             val scheme = when {
@@ -318,6 +327,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     var gridSheet by remember { mutableStateOf(popup == "grid") }
     var financials by remember { mutableStateOf(popup?.startsWith("financials") == true) }
     var curve by remember { mutableStateOf(popup == "curve") }
+    var portfolios by remember { mutableStateOf(popup == "portfolios") }
     var options by remember { mutableStateOf(popup?.startsWith("options") == true) }
     val accent = MaterialTheme.colorScheme.primary
     LaunchedEffect(model.compares) { pct = model.compares.optBoolean("percent", pct) }
@@ -355,6 +365,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                         DropdownMenuItem(text = { Text("Compare…") }, leadingIcon = { Icon(Icons.Filled.CompareArrows, null) }, onClick = { moreMenu = false; compareDialog = true })
                         DropdownMenuItem(text = { Text("Charts…") }, leadingIcon = { Icon(Icons.Filled.GridView, null) }, onClick = { moreMenu = false; gridSheet = true })
                         DropdownMenuItem(text = { Text("Layouts") }, leadingIcon = { Icon(Icons.Filled.Dashboard, null) }, onClick = { moreMenu = false; layoutMenu = true })
+                        DropdownMenuItem(text = { Text("Portfolios") }, leadingIcon = { Icon(Icons.Filled.Work, null) }, onClick = { moreMenu = false; portfolios = true })
                         DropdownMenuItem(text = { Text("Options") }, leadingIcon = { Icon(Icons.Filled.Functions, null) }, onClick = { moreMenu = false; options = true })
                         DropdownMenuItem(text = { Text("Futures curve") }, leadingIcon = { Icon(Icons.Filled.ShowChart, null) }, onClick = { moreMenu = false; curve = true })
                         DropdownMenuItem(text = { Text("Financials") }, leadingIcon = { Icon(Icons.Filled.BarChart, null) }, onClick = { moreMenu = false; financials = true })
@@ -453,6 +464,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     // Debug hook: popup=financials, financials-overview, financials-annual.
     // Debug hook: popup=options, or options:<preset name>.
     if (options) OptionsSheet(model, demo, popup?.takeIf { it.startsWith("options:") }?.substringAfter(":")) { options = false }
+    if (portfolios) PortfoliosSheet(model, onChart = { sym -> portfolios = false; scope.launch { model.load(sym, null, false) } }) { portfolios = false }
     if (curve) CurveSheet(model, demo, extraOverlays) { curve = false }
     if (financials) FinancialsSheet(model, demo, if (popup == "financials-overview") "overview" else null, popup == "financials-annual") { financials = false }
     if (studySheet) {
