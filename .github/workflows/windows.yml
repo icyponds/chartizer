@@ -57,6 +57,7 @@ jobs:
           Shot "grid-2x2" @{ CHARTIZER_GRID = "2x2"; CHARTIZER_INTERVAL = "D"; CHARTIZER_HOVER = "300,200" }
           Remove-Item "$env:APPDATA\Chartizer\grid.json" -ErrorAction SilentlyContinue
           Shot "events-aapl" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "D" }
+          Shot "theme-midnight-tokyo" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_PREFS = '{"appearance":"dark","darkTheme":"midnight","chart.timeZone":"Asia/Tokyo"}' }
           Shot "formula" @{ CHARTIZER_SYMBOL = "(NVDA+AMD)/2"; CHARTIZER_INTERVAL = "D" }
           # Menus and flyouts are popups outside a XAML capture: take those from the desktop.
           function Desktop($name, $vars) {
@@ -85,6 +86,7 @@ jobs:
           Desktop "layouts-menu" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "layouts" }
           Remove-Item "$env:APPDATA\Chartizer\layouts.json" -ErrorAction SilentlyContinue
           Desktop "events-card" @{ CHARTIZER_DEMO = "1"; CHARTIZER_EVENTS = "card" }
+          Desktop "prefs" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "prefs" }
           Desktop "compare-flyout" @{ CHARTIZER_DEMO = "1"; CHARTIZER_COMPARE = "QQQ,AAPL/MSFT"; CHARTIZER_POPUP = "compare" }
           Get-ChildItem shots
           $crashes = Get-ChildItem shots -Filter *.crash.txt

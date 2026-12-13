@@ -149,6 +149,7 @@ public sealed partial class MainWindow
         while (cells.Count < n)
         {
             var h = Native.cz_chart_new(IsDark ? 1 : 0);
+            Native.Command(h, new JsonObject { ["cmd"] = "applyPrefs", ["prefs"] = CommandOn(chart, new { cmd = "prefs" }) }.ToJsonString());
             Native.Command(h, new JsonObject { ["cmd"] = "applyLayout", ["layout"] = model?.DeepClone() }.ToJsonString());
             cells.Add(h);
             added.Add(cells.Count - 1);

@@ -1,0 +1,153 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace Chartizer;
+
+/// <summary>The Settings dialog (SettingsView): appearance and chart themes, time zone, right margin, extended hours and
+/// the SEC contact, with Reset to defaults. Values live in the core (Session prefs), saved to prefs.json.</summary>
+public sealed partial class MainWindow
+{
+    private static string PrefsPath => System.IO.Path.Combine(ConfigDir, "prefs.json");
+
+    /// <summary>Every chart in the window takes the same prefs.</summary>
+    private void ApplyPrefsAll(JsonNode prefs)
+    {
+        lock (chartLock)
+            foreach (var h in cells) Native.Command(h, new JsonObject { ["cmd"] = "applyPrefs", ["prefs"] = prefs.DeepClone() }.ToJsonString());
+    }
+
+    private void LoadPrefs()
+    {
+        if (File.Exists(PrefsPath))
+            try { if (JsonNode.Parse(File.ReadAllText(PrefsPath)) is JsonObject p) ApplyPrefsAll(p); } catch (JsonException) { }
+        // Debug hook: CHARTIZER_PREFS, a prefs object applied at start (CI screenshots; not saved).
+        if (Environment.GetEnvironmentVariable("CHARTIZER_PREFS") is { Length: > 0 } j && JsonNode.Parse(j) is JsonObject d) ApplyPrefsAll(d);
+        ApplyAppearance();
+        Native.Call(new JsonObject { ["fn"] = "setSecContact", ["contact"] = (string?)Cmd(new { cmd = "prefs" })?["secContact"] ?? "" }.ToJsonString());
+        // Ctrl+, opens Settings.
+        PrefsButton.KeyboardAccelerators.Add(new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Modifiers = Windows.System.VirtualKeyModifiers.Control, Key = (Windows.System.VirtualKey)188 });
+    }
+
+    private void SavePrefs()
+    {
+        var prefs = Cmd(new { cmd = "prefs" })!.AsObject();
+        Native.Call(new JsonObject { ["fn"] = "setSecContact", ["contact"] = (string?)prefs["secContact"] ?? "" }.ToJsonString());
+        var file = File.Exists(PrefsPath) ? JsonNode.Parse(File.ReadAllText(PrefsPath)) as JsonObject ?? new() : new JsonObject();
+        foreach (var (k, v) in prefs)
+            if (k is not ("dark" or "timeZoneTitle")) file[k] = v?.DeepClone();
+        Directory.CreateDirectory(ConfigDir);
+        File.WriteAllText(PrefsPath, file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private void ApplyAppearance()
+    {
+        if (Environment.GetEnvironmentVariable("CHARTIZER_DARK") is { Length: > 0 }) return;
+        Root.RequestedTheme = (string?)Cmd(new { cmd = "prefs" })?["appearance"] switch
+        {
+            "light" => ElementTheme.Light,
+            "dark" => ElementTheme.Dark,
+            _ => ElementTheme.Default,
+        };
+    }
+
+    private void SetPref(JsonObject change)
+    {
+        ApplyPrefsAll(change);
+        SavePrefs();
+        ApplyAppearance();
+        lock (chartLock) foreach (var h in cells) Native.cz_chart_set_dark(h, IsDark ? 1 : 0);
+        Canvas.Invalidate();
+    }
+
+    private void MoreSettings_Click(object sender, RoutedEventArgs e) => _ = OpenPrefs();
+
+    private async Task OpenPrefs()
+    {
+        var prefs = Cmd(new { cmd = "prefs" })!.AsObject();
+        var choices = Cmd(new { cmd = "choices" })!.AsObject();
+        var panel = new StackPanel { Spacing = 14, MinWidth = 420 };
+        TextBlock Header(string t) => new() { Text = t, Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 8, 0, 0) };
+
+        panel.Children.Add(Header("Appearance"));
+        ComboBox Combo(string header, List<(string id, string name)> items, string current, Action<string> set)
+        {
+            var c = new ComboBox { Header = header, HorizontalAlignment = HorizontalAlignment.Stretch };
+            foreach (var (_, n) in items) c.Items.Add(n);
+            c.SelectedIndex = Math.Max(0, items.FindIndex(i => i.id == current));
+            c.SelectionChanged += (_, _) => { if (c.SelectedIndex >= 0) set(items[c.SelectedIndex].id); };
+            return c;
+        }
+        var modes = choices["appearances"]!.AsArray().Select(a => ((string)a![0]!, (string)a[1]!)).ToList();
+        panel.Children.Add(Combo("Appearance", modes, (string?)prefs["appearance"] ?? "system", id => SetPref(new JsonObject { ["appearance"] = id })));
+        foreach (var (key, dark, title) in new[] { ("lightTheme", false, "Light theme"), ("darkTheme", true, "Dark theme") })
+        {
+            var items = choices["themes"]!.AsArray().Where(t => (bool?)t!["dark"] == dark).Select(t => ((string)t!["id"]!, (string)t["name"]!)).ToList();
+            panel.Children.Add(Combo(title, items, (string?)prefs[key] ?? "", id => SetPref(new JsonObject { [key] = id })));
+        }
+
+        panel.Children.Add(Header("Time"));
+        var zone = new AutoSuggestBox { Header = "Time zone", PlaceholderText = (string?)prefs["timeZoneTitle"], QueryIcon = new SymbolIcon(Symbol.Find) };
+        List<(string id, string title)> Zones(string q) =>
+            Cmd(new { cmd = "choices", query = q })!["timeZones"]!.AsArray().Take(200).Select(z => ((string)z!["id"]!, (string)z["title"]!)).ToList();
+        var shown = Zones("");
+        zone.ItemsSource = shown.Select(z => z.title).ToList();
+        zone.GotFocus += (_, _) => zone.IsSuggestionListOpen = true;
+        zone.TextChanged += (s, a) =>
+        {
+            if (a.Reason != AutoSuggestionBoxTextChangeReason.UserInput) return;
+            shown = Zones(s.Text);
+            s.ItemsSource = shown.Select(z => z.title).ToList();
+        };
+        zone.SuggestionChosen += (s, a) =>
+        {
+            var i = shown.FindIndex(z => z.title == (string)a.SelectedItem);
+            if (i < 0) return;
+            SetPref(new JsonObject { ["chart.timeZone"] = shown[i].id });
+            s.Text = "";
+            s.PlaceholderText = (string?)Cmd(new { cmd = "prefs" })?["timeZoneTitle"];
+        };
+        panel.Children.Add(zone);
+        ToggleSwitch Toggle(string header, string key, bool on, Action? after = null)
+        {
+            var t = new ToggleSwitch { Header = header, IsOn = on };
+            t.Toggled += (_, _) => { SetPref(new JsonObject { [key] = t.IsOn }); after?.Invoke(); };
+            return t;
+        }
+        panel.Children.Add(Toggle("Also show my time zone (intraday, when it differs)", "chart.showLocalTime", (bool?)prefs["chart.showLocalTime"] ?? true));
+        panel.Children.Add(Toggle("Extended hours (pre- and post-market bars)", "chart.eth", (bool?)prefs["chart.eth"] ?? true, () => Load(null, null)));
+        var margin = new NumberBox { Header = "Right margin (empty bars after the last one)", Minimum = 0, Maximum = 50, Value = (double?)prefs["chart.rightMargin"] ?? 6, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
+        margin.ValueChanged += (_, a) => { if (!double.IsNaN(a.NewValue)) SetPref(new JsonObject { ["chart.rightMargin"] = a.NewValue }); };
+        panel.Children.Add(margin);
+
+        panel.Children.Add(Header("Data"));
+        var sec = new TextBox { Header = "Contact email for SEC", Text = (string?)prefs["secContact"] ?? "", PlaceholderText = "you@example.com" };
+        sec.LostFocus += (_, _) => SetPref(new JsonObject { ["secContact"] = sec.Text.Trim() });
+        panel.Children.Add(sec);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "SEC EDGAR serves earnings dates and filings only to clients that give a contact email. It is sent to SEC only.",
+            TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+        });
+
+        var dlg = new ContentDialog
+        {
+            Title = "Settings",
+            Content = new ScrollViewer { Content = panel, MaxHeight = 560, Padding = new Thickness(0, 0, 16, 0) },
+            PrimaryButtonText = "Done",
+            SecondaryButtonText = "Reset to defaults",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Root.XamlRoot,
+        };
+        dlg.Resources["ContentDialogMaxWidth"] = 560.0;
+        if (await dlg.ShowAsync() == ContentDialogResult.Secondary)
+        {
+            var reset = Cmd(new { cmd = "resetPrefs" })!;
+            ApplyPrefsAll(reset);
+            SetPref(new JsonObject());
+            Load(null, null);
+        }
+    }
+}

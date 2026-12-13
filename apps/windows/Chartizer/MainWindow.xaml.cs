@@ -78,6 +78,7 @@ public sealed partial class MainWindow : Window
         }
         foreach (var i in intervals) IntervalBox.Items.Add(i);
         LoadChartSettings();
+        LoadPrefs();
         var initialStudies = Env("CHARTIZER_STUDIES", "");
         if (initialStudies.Length > 0) Native.cz_chart_set_studies(chart, initialStudies);
         if (Env("CHARTIZER_SETTINGS", "") is { Length: > 0 } set)

@@ -43,6 +43,9 @@
                 <Button x:Name="LayoutButton" Content="Layout" Click="LayoutButton_Click" ToolTipService.ToolTip="Saved layouts" />
                 <Button x:Name="CompareButton" Content="Compare" ToolTipService.ToolTip="Compare with other symbols or formulas" />
                 <Button Click="ChartSettings_Click" ToolTipService.ToolTip="Indicator and moving average settings">
+                    <FontIcon Glyph="&#xE9E9;" FontSize="14" />
+                </Button>
+                <Button x:Name="PrefsButton" Click="MoreSettings_Click" ToolTipService.ToolTip="Settings (Ctrl+,)">
                     <FontIcon Glyph="&#xE713;" FontSize="14" />
                 </Button>
             </StackPanel>
