@@ -87,6 +87,12 @@ int32_t cz_ma_values(const char *kind, const char *source, int64_t len, int64_t 
  * time), quarters m x 6 (end, is estimate, has eps, eps, has consensus, consensus); out n x 3 (index, y, tone), drawing order. */
 int32_t cz_marker_layout(const double *items, size_t n, const double *quarters, size_t m, double plot_max_y, double r, double *out);
 int64_t cz_marker_hit(const double *xy, size_t n, double x, double y, double reach); /* index or -1 */
+/* The payoff chart, per frame: its P&L range (has_view: pnl_lo / pnl_hi as they are) into out[2]; its round ticks,
+ * one per line ("<value bits in hex>\t<label>", P&L ticks, a line "|", price ticks); the hover readout at a fraction
+ * of the width (prices, at_expiry, at_date: n points each). Strings freed with cz_free. */
+void cz_payoff_range(const double *at_expiry, size_t n_exp, const double *at_date, size_t n_date, int32_t has_view, double pnl_lo, double pnl_hi, double *out);
+char *cz_payoff_ticks(double lo, double hi, double x0, double x1);
+char *cz_payoff_readout(const double *prices, const double *at_expiry, const double *at_date, size_t n, double fraction);
 /* A Yahoo chart response: 1 bars in *out and the currency (or NULL) in *msg, 0 Yahoo's error in *msg, -1 failed. */
 int32_t cz_yahoo_bars(const uint8_t *body, size_t len, const char *symbol, int32_t fx_fix, double off, CzF64s *out, char **msg);
 /* cz_call's "swift.*" functions alone (the apps link only these, not the rest of cz_call). */

@@ -31,6 +31,10 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
         "optSetStrike" => set_strike(v),
         "optAtm" => atm(v),
         "optNum" => numbers(v),
+        "optTable" => table(v),
+        "optCell" => cell(v),
+        "optMoney" => num(&v["v"]).map(|x| json!({ "money": ov::compact_money(x), "signed": ov::compact_signed(x) })),
+        "optPayoff" => payoff(v),
         _ => return None,
     })
 }
@@ -190,9 +194,9 @@ fn swift_chain(v: &Value) -> Result<Option<OptionChain>, String> {
                     bid: opt_num(&c[3])?,
                     ask: opt_num(&c[4])?,
                     last: opt_num(&c[5])?,
-                    change: None,
-                    volume: None,
-                    open_interest: None,
+                    change: if c.get(10).is_some() { opt_num(&c[10])? } else { None },
+                    volume: c.get(11).and_then(Value::as_i64),
+                    open_interest: c.get(12).and_then(Value::as_i64),
                     source_iv: opt_num(&c[6])?,
                     iv: opt_num(&c[7])?,
                     greeks,
@@ -309,13 +313,78 @@ fn atm(v: &Value) -> R {
     Ok(json!({ "k": hex(k), "e": hex(e) }))
 }
 
-/// `{op: "niceStep" (x) | "realizedVol" (closes) | "roundStrikes" (k, spot) | "bump" (q, kind, d)}` → `{r}`.
+/// `{op: "niceStep" (x) | "realizedVol" (closes) | "roundStrikes" (k, spot) | "bump" (q, kind, d) | "fit" (columns,
+/// width)}` → `{r}`.
 fn numbers(v: &Value) -> R {
     Ok(match st(&v["op"]) {
         "niceStep" => json!({ "r": hex(ov::nice_step(num(&v["x"])?)) }),
         "realizedVol" => json!({ "r": ov::realized_vol(&dec(&v["closes"])?).map(hex) }),
         "roundStrikes" => json!({ "r": crate::swift_call::enc(&ov::round_strikes(num(&v["k"])?, num(&v["spot"])?)) }),
         "bump" => json!({ "r": ov::bumped(int(&v["q"])?, kind_of(&v["kind"])?, int(&v["d"])?) }),
+        "fit" => {
+            let cols: Vec<String> = v["columns"].as_array().ok_or("columns")?.iter().map(|x| st(x).to_string()).collect();
+            json!({ "r": hex(ov::fit_scale(&cols, num(&v["width"])?)) })
+        }
         other => return Err(format!("optNum op {other}")),
     })
+}
+
+// MARK: - Options view
+
+/// `{chain, columns, n, all, two, width}` → the chain table (OptionChainView): `{cols, shown, atm, above, scale,
+/// calls, puts}` (per shown strike, the texts of `cols` or null when that side doesn't list it).
+fn table(v: &Value) -> R {
+    let c = swift_chain(&v["chain"])?.ok_or("chain")?;
+    let wanted: Vec<String> = v["columns"].as_array().ok_or("columns")?.iter().map(|x| st(x).to_string()).collect();
+    let cols = ov::table_columns(&c, &wanted);
+    let (shown, atm, above) = ov::table_strikes(&c, int(&v["n"])?, v["all"].as_bool().unwrap_or(false), v["two"].as_bool().unwrap_or(false));
+    let texts = |q: Option<&OptionContract>| -> Value {
+        q.map(|q| Value::Array(cols.iter().map(|k| json!(ov::cell_text(k, q))).collect())).unwrap_or(Value::Null)
+    };
+    let calls: Vec<Value> = shown.iter().map(|k| texts(c.call(*k))).collect();
+    let puts: Vec<Value> = shown.iter().map(|k| texts(c.put(*k))).collect();
+    Ok(json!({
+        "cols": cols, "shown": crate::swift_call::enc(&shown), "atm": hex(atm), "above": above,
+        "scale": hex(ov::fit_scale(&cols, num(&v["width"])?)), "calls": calls, "puts": puts,
+    }))
+}
+
+/// `{col, contract}` → `{r}`: one cell's text.
+fn cell(v: &Value) -> R {
+    let one = json!({ "symbol": "", "underlying": hex(0.0), "expiries": [], "expiry": hex(0.0), "calls": [v["contract"].clone()], "puts": [],
+                      "rate": hex(0.0), "yield": hex(0.0), "model": "bsm", "multiplier": hex(1.0) });
+    let c = swift_chain(&one)?.ok_or("contract")?.calls.remove(0);
+    Ok(json!({ "r": ov::cell_text(st(&v["col"]), &c) }))
+}
+
+fn view_of(v: &Value) -> Result<chartizer_core::options::PayoffView, String> {
+    Ok(chartizer_core::options::PayoffView { lo: num(&v["lo"])?, hi: num(&v["hi"])?, pnl_lo: opt_num(&v["pl"])?, pnl_hi: opt_num(&v["ph"])? })
+}
+
+fn view_json(v: &chartizer_core::options::PayoffView) -> Value {
+    json!({ "lo": hex(v.lo), "hi": hex(v.hi), "pl": opt(v.pnl_lo), "ph": opt(v.pnl_hi) })
+}
+
+/// `{op, ...}` → `{view}` (or `{pan, zoom}` for "scroll"): the payoff chart's zoom after a gesture.
+fn payoff(v: &Value) -> R {
+    use chartizer_core::options::PayoffView;
+    let spot = || num(&v["spot"]);
+    let out = match st(&v["op"]) {
+        "clamped" => PayoffView::clamped(num(&v["lo"])?, num(&v["hi"])?, spot()?, opt_num(&v["pl"])?, opt_num(&v["ph"])?),
+        "zoom" => ov::payoff_zoomed(&view_of(&v["view"])?, num(&v["factor"])?, num(&v["price"])?, spot()?),
+        "pan" => ov::payoff_panned(&view_of(&v["view"])?, num(&v["dp"])?, spot()?),
+        "drag" => ov::payoff_dragged(&view_of(&v["view"])?, num(&v["dx"])?, num(&v["dy"])?, spot()?),
+        "priceAxis" => ov::payoff_price_axis_dragged(&view_of(&v["view"])?, num(&v["dx"])?, spot()?),
+        "pnlAxis" => ov::payoff_pnl_axis_dragged(&view_of(&v["view"])?, num(&v["dy"])?, num(&v["lo"])?, num(&v["hi"])?, spot()?),
+        "pinch" => ov::payoff_pinched(&view_of(&v["view"])?, num(&v["m"])?, num(&v["fraction"])?, spot()?),
+        "scroll" => {
+            let (pan, zoom) = ov::payoff_scrolled(
+                num(&v["dx"])?, num(&v["dy"])?, v["precise"].as_bool().unwrap_or(false), num(&v["fraction"])?, num(&v["width"])?, num(&v["x0"])?,
+                num(&v["x1"])?,
+            );
+            return Ok(json!({ "pan": opt(pan), "zoom": zoom.map(|(f, p)| json!([hex(f), hex(p)])) }));
+        }
+        other => return Err(format!("optPayoff op {other}")),
+    };
+    Ok(json!({ "view": view_json(&out) }))
 }
