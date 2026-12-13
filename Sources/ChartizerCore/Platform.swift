@@ -271,3 +271,15 @@ extension View {
         #endif
     }
 }
+
+/// A mask that fades the left and right edges of a horizontally scrolling strip.
+struct EdgeFade: View {
+    var width: CGFloat = 10
+    var body: some View {
+        HStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: width)
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: width)
+        }
+    }
+}

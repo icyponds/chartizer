@@ -384,9 +384,13 @@ struct WatchlistView: View {
                     .onPreferenceChange(TabFramesKey.self) { tabFrames = $0 }
                 }
                 .frame(height: 30)
+                // Tabs cut by the edges fade out instead of ending in a hard clip; the selected one is
+                // scrolled fully into view, also when the window opens.
+                .mask(EdgeFade())
                 .onChange(of: store.selectedListID) { _, id in
                     if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
                 }
+                .onAppear { if let id = store.currentList?.id { proxy.scrollTo(id, anchor: .center) } }
             }
             .padding(.bottom, 8)
             ColumnHeader()

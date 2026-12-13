@@ -213,7 +213,11 @@ struct WatchlistsTab: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
             }
+            .mask(EdgeFade())
             .onAppear { if let id = store.currentList?.id { proxy.scrollTo(id, anchor: .center) } }
+            .onChange(of: store.selectedListID) { _, id in
+                if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+            }
         }
     }
 

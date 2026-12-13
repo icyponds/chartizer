@@ -75,6 +75,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 | Panel title switches symbol in place (Financials, Options, futures curve) | ✓ | 2026-12-12 sim | Same title button and search popover (shown as a sheet on the phone) |
 | Dividends by quarter or year (YTD), Adjusted or As paid, splits named, specials marked, every payment fetched | ✓ | 2026-12-12 sim | Six quarters / five years per view on the phone (ten / seven on the Mac); the arrows go back |
 | Date & price range labels placed clear of each other, other drawing labels and the legend | ✓ | 2026-12-12 sim | Same placement; the Mac also keeps clear of the floating drawing tools |
+| Watchlist tab strip: selected tab scrolled fully into view, edges fade | ✓ | 2026-12-12 sim | Same on both |
 | Net Dollar Volume (portfolio net / gross / by holding, crypto venues, wash filter) | ✓ | 2026-12-12 sim | Same indicator and settings |
 | Select a line, volume, profile or pane by clicking it; Delete removes it | ✓ | 2026-12-12 sim | Tap it, then the Remove button (no Delete key); long-press a legend line → Remove |
 | Time zone of the time axis (exchange, UTC, local, any) | ✓ | 2026-12-12 sim | Tap the zone under the price axis, or Settings → Chart |
