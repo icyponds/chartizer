@@ -36,6 +36,15 @@ jobs:
           run btc-daily-studies CHARTIZER_SYMBOL=COINBASE:BTCUSD CHARTIZER_INTERVAL=D CHARTIZER_STUDIES=BB,RSI,MACD
           run aapl-hourly-dark CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=1h CHARTIZER_DARK=1 CHARTIZER_STUDIES=VWAP,RSI
           run demo-offline CHARTIZER_DEMO=1 CHARTIZER_STUDIES=BB,RSI
+          # Menus and popovers are separate surfaces: capture the whole X screen for those.
+          sudo apt-get install -y --no-install-recommends imagemagick >/dev/null
+          screen() { name=$1; shift; Xvfb :77 -screen 0 1440x900x24 & xv=$!; sleep 1
+            env DISPLAY=:77 "$@" dbus-run-session ./target/release/chartizer & app=$!
+            sleep 10; DISPLAY=:77 import -window root shots/$name.png; kill $app $xv || true; sleep 1; }
+          OPS='[{"op":"newList","name":"Swing trades","id":"B0000000-0000-4000-8000-000000000001"},{"op":"addSection","name":"Semis"},{"op":"add","symbol":"NVDA","section":"SEMIS"},{"op":"add","symbol":"AMD"},{"op":"add","symbol":"TSM"},{"op":"addSection","name":"Energy"},{"op":"add","symbol":"XOM"},{"op":"add","symbol":"USOIL"}]'
+          screen watchlist-lists CHARTIZER_DEMO=1 CHARTIZER_WATCHLIST_OPS="$OPS" CHARTIZER_POPUP=lists
+          screen watchlist-row-menu CHARTIZER_DEMO=1 CHARTIZER_WATCHLIST_OPS="$OPS" CHARTIZER_POPUP=row:3
+          screen watchlist-add CHARTIZER_DEMO=1 CHARTIZER_WATCHLIST_OPS="$OPS" CHARTIZER_POPUP=add
           ls -la shots
           test -s shots/demo-offline.png
       - uses: actions/upload-artifact@v4

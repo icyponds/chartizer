@@ -222,6 +222,30 @@ pub extern "C" fn cz_watchlists(json: *const c_char, seed: *const c_char) -> *mu
     out(WatchlistFile { version: 1, watchlists: watchlist::defaults(id.clone()), selected_list_id: Some(id) }.to_json())
 }
 
+/// Applies one watchlist edit (`op`, JSON; see `WatchlistFile::apply`) to watchlists.json (`json`) and returns the new
+/// file, or null when nothing changed.
+#[no_mangle]
+pub extern "C" fn cz_watchlist_apply(json: *const c_char, op: *const c_char) -> *mut c_char {
+    let Some(mut f) = WatchlistFile::parse(&s(json)) else { return std::ptr::null_mut() };
+    let Ok(op) = serde_json::from_str::<serde_json::Value>(&s(op)) else { return std::ptr::null_mut() };
+    if f.apply(&op) {
+        out(f.to_json())
+    } else {
+        std::ptr::null_mut()
+    }
+}
+
+/// A new list or watchlist id (upper-case UUID) from 32 hex digits of randomness.
+#[no_mangle]
+pub extern "C" fn cz_uuid(seed: *const c_char) -> *mut c_char {
+    let hex = s(seed);
+    let mut b = [0u8; 16];
+    for (i, x) in b.iter_mut().enumerate() {
+        *x = hex.get(i * 2..i * 2 + 2).and_then(|h| u8::from_str_radix(h, 16).ok()).unwrap_or(0);
+    }
+    out(watchlist::uuid_from(b))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,6 +267,12 @@ mod tests {
         cz_free(l);
         let w = cz_watchlists(std::ptr::null(), std::ptr::null());
         assert!(unsafe { CStr::from_ptr(w) }.to_str().unwrap().contains("###INDICES"));
+        let op = CString::new(r#"{"op":"add","symbol":"intc"}"#).unwrap();
+        let wj = unsafe { CStr::from_ptr(w) }.to_owned();
+        let w2 = cz_watchlist_apply(wj.as_ptr(), op.as_ptr());
+        assert!(unsafe { CStr::from_ptr(w2) }.to_str().unwrap().contains("\"INTC\""));
+        assert!(cz_watchlist_apply(unsafe { CStr::from_ptr(w2) }.as_ptr(), op.as_ptr()).is_null(), "unchanged");
+        cz_free(w2);
         cz_free(w);
         cz_chart_free(h);
     }

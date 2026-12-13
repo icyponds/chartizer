@@ -5,6 +5,7 @@
 //! CHARTIZER_DEMO=1 (generated bars, no network), CHARTIZER_SCREENSHOT=<file.png> (saves the window once the chart
 //! has loaded, then quits), CHARTIZER_HOVER=x,y (a crosshair for screenshots), CHARTIZER_DARK=1.
 
+mod lists;
 mod paint;
 
 use adw::prelude::*;
@@ -24,7 +25,7 @@ use std::rc::Rc;
 
 const APP_ID: &str = "io.github.chartizer.Chartizer";
 
-struct State {
+pub(crate) struct State {
     s: Session,
     lists: WatchlistFile,
     quotes: HashMap<String, Quote>,
@@ -32,7 +33,7 @@ struct State {
     drag_last: f64,
 }
 
-type Shared = Rc<RefCell<State>>;
+pub(crate) type Shared = Rc<RefCell<State>>;
 
 fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
@@ -42,7 +43,7 @@ fn config_dir() -> PathBuf {
     glib::user_config_dir().join("chartizer")
 }
 
-fn random_bytes() -> [u8; 16] {
+pub(crate) fn random_bytes() -> [u8; 16] {
     use std::hash::{BuildHasher, Hasher};
     let mut out = [0u8; 16];
     for (k, chunk) in out.chunks_mut(8).enumerate() {
@@ -61,7 +62,7 @@ fn load_lists() -> WatchlistFile {
     })
 }
 
-fn save_lists(f: &WatchlistFile) {
+pub(crate) fn save_lists(f: &WatchlistFile) {
     let d = config_dir();
     let _ = std::fs::create_dir_all(&d);
     let _ = std::fs::write(d.join("watchlists.json"), f.to_json());
@@ -71,12 +72,13 @@ fn apply_theme(st: &mut State) {
     st.s.set_dark(adw::StyleManager::default().is_dark());
 }
 
-struct Ui {
+pub(crate) struct Ui {
     area: gtk::DrawingArea,
     legend: gtk::Label,
     list: gtk::ListBox,
     toast: adw::ToastOverlay,
     window: adw::ApplicationWindow,
+    list_button: gtk::MenuButton,
 }
 
 fn load(state: &Shared, ui: &Rc<Ui>) {
@@ -137,10 +139,10 @@ fn screenshot(ui: &Ui, path: &str) {
     }
 }
 
-fn refresh_quotes(state: &Shared, ui: &Rc<Ui>) {
+pub(crate) fn refresh_quotes(state: &Shared, ui: &Rc<Ui>) {
     let syms: Vec<String> = {
         let st = state.borrow();
-        current_list(&st).symbols.iter().filter(|s| watchlist::section(s).is_none()).cloned().collect()
+        st.lists.current().symbols.iter().filter(|s| watchlist::section(s).is_none()).cloned().collect()
     };
     if env("CHARTIZER_DEMO").is_some() {
         return;
@@ -154,22 +156,19 @@ fn refresh_quotes(state: &Shared, ui: &Rc<Ui>) {
     });
 }
 
-fn current_list(st: &State) -> &watchlist::Watchlist {
-    let id = st.lists.selected_list_id.clone();
-    st.lists.watchlists.iter().find(|w| Some(&w.id) == id.as_ref()).unwrap_or(&st.lists.watchlists[0])
-}
-
-fn fill_list(state: &Shared, ui: &Rc<Ui>) {
+pub(crate) fn fill_list(state: &Shared, ui: &Rc<Ui>) {
     while let Some(row) = ui.list.first_child() {
         ui.list.remove(&row);
     }
     let st = state.borrow();
     let dark = st.s.chart.theme.dark;
-    for s in &current_list(&st).symbols {
+    let mut rows = vec![];
+    for (index, s) in st.lists.current().symbols.iter().enumerate() {
         if let Some(sec) = watchlist::section(s) {
             let l = gtk::Label::builder().label(sec).xalign(0.0).css_classes(["caption-heading", "dim-label"]).margin_top(10).margin_start(12).build();
             let row = gtk::ListBoxRow::builder().child(&l).activatable(false).selectable(false).build();
             ui.list.append(&row);
+            rows.push((row, index));
             continue;
         }
         let hb = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).margin_start(12).margin_end(12).margin_top(6).margin_bottom(6).build();
@@ -188,6 +187,11 @@ fn fill_list(state: &Shared, ui: &Rc<Ui>) {
         let row = gtk::ListBoxRow::builder().child(&hb).build();
         row.set_widget_name(s);
         ui.list.append(&row);
+        rows.push((row, index));
+    }
+    drop(st);
+    for (row, index) in rows {
+        lists::decorate_row(state, ui, &row, index);
     }
 }
 
@@ -228,7 +232,10 @@ fn build(app: &adw::Application) {
     // Sidebar: the watchlist.
     let list = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).build();
     let scroller = gtk::ScrolledWindow::builder().child(&list).vexpand(true).hscrollbar_policy(gtk::PolicyType::Never).build();
-    let side_header = adw::HeaderBar::builder().title_widget(&adw::WindowTitle::new("Watchlist", "")).show_end_title_buttons(false).build();
+    let list_button = gtk::MenuButton::builder().label("Watchlist").css_classes(["flat"]).tooltip_text("Watchlists").build();
+    let add_button = gtk::MenuButton::builder().icon_name("list-add-symbolic").tooltip_text("Add symbol").build();
+    let side_header = adw::HeaderBar::builder().title_widget(&list_button).show_end_title_buttons(false).build();
+    side_header.pack_end(&add_button);
     let side = adw::ToolbarView::new();
     side.add_top_bar(&side_header);
     side.set_content(Some(&scroller));
@@ -271,7 +278,10 @@ fn build(app: &adw::Application) {
     bp.add_setter(&split, "collapsed", Some(&true.to_value()));
     window.add_breakpoint(bp);
 
-    let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone() });
+    let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone() });
+    lists::install_actions(&state, &ui);
+    lists::rebuild_menu(&state, &ui);
+    add_button.set_popover(Some(&lists::add_popover(&state, &ui)));
 
     // Indicators popover: one switch per indicator.
     for kind in session::pickable_studies() {
@@ -430,9 +440,32 @@ fn build(app: &adw::Application) {
             state.borrow_mut().s.chart.hover = Some((v[0], v[1]));
         }
     }
+    // Debug hook: CHARTIZER_WATCHLIST_OPS, a JSON array of watchlist edits applied at start (CI screenshots).
+    if let Some(ops) = env("CHARTIZER_WATCHLIST_OPS").and_then(|j| serde_json::from_str::<Vec<serde_json::Value>>(&j).ok()) {
+        for op in ops {
+            state.borrow_mut().lists.apply(&op);
+        }
+        lists::rebuild_menu(&state, &ui);
+    }
     save_lists(&state.borrow().lists);
     fill_list(&state, &ui);
     window.present();
+    // Debug hook: CHARTIZER_POPUP=lists | add | row:N opens that menu (CI screenshots).
+    if let Some(p) = env("CHARTIZER_POPUP") {
+        let (state, ui, add_button) = (state.clone(), ui.clone(), add_button.clone());
+        glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || match p.as_str() {
+            "lists" => ui.list_button.popup(),
+            "add" => add_button.popup(),
+            r if r.starts_with("row:") => {
+                if let Ok(i) = r[4..].parse::<usize>() {
+                    if let Some(row) = ui.list.row_at_index(i as i32) {
+                        lists::open_row_menu(&state, &row, i, 120.0, 20.0);
+                    }
+                }
+            }
+            _ => {}
+        });
+    }
     load(&state, &ui);
     refresh_quotes(&state, &ui);
     {
