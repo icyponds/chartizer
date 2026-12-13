@@ -120,7 +120,7 @@ fn secs(t: f64) -> i64 {
 impl Financials {
     /// The reported quarter an earnings release on `date` belongs to: the latest period ending within ~100 days before it.
     pub fn quarter_reported_on(&self, date: f64) -> Option<&FinPeriod> {
-        latest(self.quarterly.iter().filter(|p| !p.is_estimate && p.end < date && date - p.end <= 100.0 * DAY))
+        quarter_reported_on(&self.quarterly, date)
     }
 
     /// Consensus for the upcoming report: the first estimate period ending within ~100 days before the next date.
@@ -168,6 +168,11 @@ impl Financials {
 }
 
 /// The first of the periods with the greatest end (as Swift's `max(by:)`).
+/// `Financials::quarter_reported_on` over a list of quarters.
+pub fn quarter_reported_on(quarterly: &[FinPeriod], date: f64) -> Option<&FinPeriod> {
+    latest(quarterly.iter().filter(|p| !p.is_estimate && p.end < date && date - p.end <= 100.0 * DAY))
+}
+
 fn latest<'a>(it: impl Iterator<Item = &'a FinPeriod>) -> Option<&'a FinPeriod> {
     it.fold(None, |best: Option<&FinPeriod>, p| match best {
         Some(b) if p.end <= b.end => Some(b),

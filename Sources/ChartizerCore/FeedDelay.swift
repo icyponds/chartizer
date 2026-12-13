@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// How fresh a symbol's feed is, decided by exchange with a "D" badge.
+/// How fresh a symbol's feed is, decided by exchange with a "D" badge (chartizer_core::feeds::feed_delay).
 enum FeedDelay: Equatable {
     case delayed(minutes: Int, source: String)
     case endOfDay(source: String)
@@ -12,44 +12,37 @@ enum FeedDelay: Equatable {
         }
     }
 
+    private struct Key: Hashable { let raw: String; let effective: String? }
+    private static let memoLock = NSLock()
+    nonisolated(unsafe) private static var memo: [Key: FeedDelay?] = [:]
+    nonisolated(unsafe) private static var memoDay = 0
+
     /// nil = real-time (or as close as the free feed gets): US stocks/ETFs, US indices, FX, crypto, CNBC bond yields.
+    /// Memoized per symbol and day (every watchlist row asks on each redraw).
     static func of(_ raw: String) -> FeedDelay? {
-        if let e = IndexCFD.effective(raw) { return of(e) }
-        if Expr.parse(raw) != nil || SymbolMap.cryptoProduct(raw) != nil || SymbolMap.dvolCurrency(raw) != nil { return nil }
-        if SymbolMap.fredSeries(raw) != nil { return .endOfDay(source: "FRED") }
-        if let c = CapSeries.of(raw) {
-            switch c {
-            case .usdt, .usdc, .usdtD, .usdcD, .others, .othersD: return .delayed(minutes: 1, source: "CoinGecko / DefiLlama")
-            default: return .delayed(minutes: 5, source: "CoinMarketCap")
-            }
+        let eff = IndexCFD.effective(raw)
+        let key = Key(raw: raw, effective: eff)
+        let day = Int(Date().timeIntervalSince1970 / 86400)
+        memoLock.lock()
+        if day != memoDay { memo.removeAll(); memoDay = day }
+        let hit = memo[key]
+        memoLock.unlock()
+        if let hit { return hit }
+        var a = RustCore.clock(Date())
+        a["raw"] = raw
+        a["effective"] = eff ?? NSNull()
+        guard let r = RustCore.call("feedDelay", a) else { return nil }
+        let d: FeedDelay?
+        switch r["kind"] as? String {
+        case "delayed": d = .delayed(minutes: (r["minutes"] as? NSNumber)?.intValue ?? 0, source: r["source"] as? String ?? "")
+        case "eod": d = .endOfDay(source: r["source"] as? String ?? "")
+        default: d = nil
         }
-        if SymbolMap.cnbcSymbol(raw) != nil { return nil }
-        let y = SymbolMap.yahoo(raw)
-        if y.hasSuffix("=F") || raw.hasSuffix("!") || FuturesInfo.of(raw) != nil {
-            let ice = ["BZ=F", "KC=F", "CC=F", "SB=F", "CT=F", "OJ=F", "DX=F"]
-            return .delayed(minutes: 10, source: ice.contains(y) || y.hasSuffix(".NYB") ? "Yahoo/ICE" : "Yahoo/CME")
-        }
-        if y.hasPrefix("^") {
-            let idx: [String: (Int, String)] = [
-                "^N225": (20, "Osaka"), "^FTSE": (15, "LSE"), "^GDAXI": (15, "Xetra"), "^FCHI": (15, "Euronext"),
-                "^STOXX50E": (15, "Stoxx"), "^HSI": (15, "HKEX"), "^KS11": (20, "KRX"), "^AXJO": (20, "ASX"),
-                "^BSESN": (15, "BSE"), "^NSEI": (15, "NSE"), "^GSPTSE": (15, "TSX"), "^TWII": (20, "TWSE"),
-                "000001.SS": (30, "SSE"), "^MOVE": (15, "ICE"),
-            ]
-            return idx[y].map { .delayed(minutes: $0.0, source: "Yahoo/\($0.1)") }
-        }
-        if let dot = y.lastIndex(of: "."), y.distance(from: dot, to: y.endIndex) > 2 {
-            let suffix = String(y[y.index(after: dot)...])
-            let ex: [String: (Int, String)] = [
-                "T": (20, "Tokyo"), "HK": (15, "HKEX"), "KS": (20, "KRX"), "KQ": (20, "KOSDAQ"), "TW": (20, "TWSE"),
-                "SS": (30, "Shanghai"), "SZ": (30, "Shenzhen"), "AX": (20, "ASX"), "L": (15, "LSE"), "DE": (15, "Xetra"),
-                "F": (15, "Frankfurt"), "PA": (15, "Euronext Paris"), "AS": (15, "Euronext Amsterdam"), "MI": (15, "Milan"),
-                "MC": (15, "Madrid"), "SW": (15, "SIX"), "ST": (15, "Stockholm"), "CO": (15, "Copenhagen"), "OL": (15, "Oslo"),
-                "TO": (15, "TSX"), "V": (15, "TSXV"), "NS": (15, "NSE"), "BO": (15, "BSE"), "SA": (15, "B3"), "MX": (20, "BMV"),
-            ]
-            return ex[suffix].map { .delayed(minutes: $0.0, source: "Yahoo/\($0.1)") }
-        }
-        return nil
+        memoLock.lock()
+        if memo.count >= 4096 { memo.removeAll(keepingCapacity: true) }
+        memo[key] = .some(d)
+        memoLock.unlock()
+        return d
     }
 }
 

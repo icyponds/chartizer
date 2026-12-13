@@ -2,8 +2,10 @@
 //! plot, stacked upwards where they would overlap, plus the next earnings date past the last bar.
 
 use crate::chart::{Anchor, Chart, Frame, Op, Rect, Rgba, Seg};
+use crate::financials::{quarter_reported_on, FinPeriod};
 use crate::theme::palette;
 use serde_json::{json, Value};
+use std::cmp::Ordering;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EventKind {
@@ -114,6 +116,91 @@ pub fn index_events(bars: &[crate::model::Bar], events: &[ChartEvent], now: f64)
     out
 }
 
+/// A bubble before layout (the Swift chart's markers): x on screen, what it is, its numbers and date.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MarkerItem {
+    pub x: f64,
+    pub kind: EventKind,
+    pub value: Option<f64>,
+    pub estimate: Option<f64>,
+    pub time: f64,
+}
+
+/// Dividends blue; earnings green on a beat, red on a miss, grey without an estimate; the next earnings date guide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Blue = 0,
+    Up = 1,
+    Down = 2,
+    Gray = 3,
+    Guide = 4,
+}
+
+/// Each bubble in the lowest row with room, in drawing order: `(index into items, y, tone)`. Left to right, earnings
+/// before dividends on the same x. An earnings bubble without its own numbers takes those of the quarter it reports
+/// (`quarter_reported_on`: its adjusted EPS, else GAAP, against its consensus).
+pub fn layout_markers(items: &[MarkerItem], quarterly: &[FinPeriod], plot_max_y: f64, r: f64) -> Vec<(usize, f64, Tone)> {
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (x, y) = (&items[a], &items[b]);
+        if x.x != y.x {
+            return if x.x < y.x { Ordering::Less } else { Ordering::Greater };
+        }
+        ((x.kind == EventKind::Dividend) as u8).cmp(&((y.kind == EventKind::Dividend) as u8))
+    });
+    let mut rows_right: Vec<f64> = vec![];
+    order
+        .into_iter()
+        .map(|i| {
+            let e = &items[i];
+            let y = stack_row(&mut rows_right, e.x, plot_max_y, r);
+            (i, y, marker_tone(e, quarterly))
+        })
+        .collect()
+}
+
+/// The y of a bubble at `x` in the lowest row whose last bubble ends 2 px before it.
+fn stack_row(rows_right: &mut Vec<f64>, x: f64, plot_max_y: f64, r: f64) -> f64 {
+    let gap = 2.0;
+    let left = x - r;
+    let row = rows_right.iter().position(|edge| edge + gap <= left).unwrap_or(rows_right.len());
+    if row == rows_right.len() {
+        rows_right.push(0.0);
+    }
+    rows_right[row] = x + r;
+    plot_max_y - r - 3.0 - row as f64 * (2.0 * r + gap)
+}
+
+fn marker_tone(e: &MarkerItem, quarterly: &[FinPeriod]) -> Tone {
+    match e.kind {
+        EventKind::Dividend => Tone::Blue,
+        EventKind::Upcoming => Tone::Guide,
+        EventKind::Earnings => {
+            let q = || quarter_reported_on(quarterly, e.time);
+            let a = e.value.or_else(|| q().and_then(|p| p.eps_actual.or(p.eps_gaap)));
+            let est = e.estimate.or_else(|| q().and_then(|p| p.eps_est.as_ref().and_then(|x| x.avg)));
+            match (a, est) {
+                (Some(a), Some(est)) => if a >= est { Tone::Up } else { Tone::Down },
+                _ => Tone::Gray,
+            }
+        }
+    }
+}
+
+/// The point nearest `(x, y)` within `reach` (the first of equals).
+pub fn marker_hit(pts: &[(f64, f64)], x: f64, y: f64, reach: f64) -> Option<usize> {
+    let mut best = None;
+    let mut best_d = f64::INFINITY;
+    for (i, p) in pts.iter().enumerate() {
+        let d = (p.0 - x).hypot(p.1 - y);
+        if d <= reach && d < best_d {
+            best = Some(i);
+            best_d = d;
+        }
+    }
+    best
+}
+
 impl Chart {
     /// Bubble color: dividends blue; earnings green on a beat, red on a miss, grey without an estimate.
     fn event_color(&self, e: &ChartEvent) -> Rgba {
@@ -147,16 +234,9 @@ impl Chart {
             }
         }
         items.sort_by(|a, b| a.x.total_cmp(&b.x).then(((a.kind == EventKind::Dividend) as u8).cmp(&((b.kind == EventKind::Dividend) as u8))));
-        let gap = 2.0;
         let mut rows_right: Vec<f64> = vec![];
         for e in items.iter_mut() {
-            let left = e.x - r;
-            let row = rows_right.iter().position(|edge| edge + gap <= left).unwrap_or(rows_right.len());
-            if row == rows_right.len() {
-                rows_right.push(0.0);
-            }
-            rows_right[row] = e.x + r;
-            e.y = plot.max_y() - r - 3.0 - row as f64 * (2.0 * r + gap);
+            e.y = stack_row(&mut rows_right, e.x, plot.max_y(), r);
         }
         items
     }

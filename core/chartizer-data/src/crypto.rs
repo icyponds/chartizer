@@ -270,6 +270,7 @@ fn feeds() -> &'static Mutex<Value> {
 /// The feed choices, from prefs.json's text (call at start and after each change).
 pub fn load_feeds(prefs_file: &str) {
     let v: Value = serde_json::from_str(prefs_file).unwrap_or(Value::Null);
+    crate::index::load(&v);
     if let Ok(mut f) = feeds().lock() {
         *f = v.get("crypto.feeds").filter(|x| x.is_object()).cloned().unwrap_or_else(|| json!({}));
     }

@@ -8,6 +8,8 @@ import SwiftUI
 /// - the cash index: Yahoo, during US hours.
 /// The pick is saved per symbol in prefs.json ("index.feeds", so it syncs). Without one: futures when a connected
 /// broker carries them, else the perpetual, else the cash index. One source per chart: they're never spliced together.
+/// The families, the pick's rules, the titles and the freshness line are the Rust core's (chartizer_core::feeds,
+/// symbols.rs); Swift reads the saved pick and asks BrokerHub whether a connected broker carries the future.
 enum IndexCFD {
     enum Kind: String, CaseIterable, Sendable {
         case perp, futures, cash
@@ -29,31 +31,39 @@ enum IndexCFD {
         var kinds: [Kind] { Kind.allCases.filter { symbol($0) != nil } }
     }
 
-    /// HIP-3 market → the base it's listed under in CryptoDirectory (HYPERLIQUID:<base>USD.P).
-    static let hip3Perps: [(String, String)] = [("xyz:XYZ100", "XYZ100"), ("xyz:SP500", "SP500")]
-
-    static let families: [Family] = [
-        Family(name: "Nasdaq 100", aliases: ["NAS100", "US100", "USTEC", "USTECH", "NDX100", "NAS100USD", "USTECH100"],
-               cash: "NDX", futures: "NQ1!", perp: "HYPERLIQUID:XYZ100USD.P"),
-        Family(name: "S&P 500", aliases: ["US500", "SPX500", "SP500", "USA500", "SPX500USD", "US500USD"],
-               cash: "SPX", futures: "ES1!", perp: "HYPERLIQUID:SP500USD.P"),
-        Family(name: "Dow Jones 30", aliases: ["US30", "DJ30", "WS30", "USA30", "US30USD"],
-               cash: "DJI", futures: "YM1!", perp: nil),
-        Family(name: "Russell 2000", aliases: ["US2000", "RUSSELL2000", "US2K", "US2000USD"],
-               cash: "RUT", futures: "RTY1!", perp: nil),
-    ]
-
-    /// The family of an index name, with or without a broker prefix (CAPITALCOM:NAS100, OANDA:NAS100USD).
-    static func family(_ raw: String) -> Family? {
-        let r = raw.uppercased()
-        guard !r.hasSuffix(".P") else { return nil }
-        let parts = r.split(separator: ":")
-        guard parts.count <= 2, let sym = parts.last.map(String.init) else { return nil }
-        if parts.count == 2, !["CAPITALCOM", "OANDA", "PEPPERSTONE", "FOREXCOM", "FX", "ICMARKETS", "FPMARKETS", "EIGHTCAP",
-                               "BLACKBULL", "VANTAGE", "FXCM", "SAXO", "IG", "TVC", "CURRENCYCOM", "TRADENATION", "BITGET"].contains(String(parts[0])) {
-            return nil
+    private static let table: (families: [Family], hip3: [(String, String)]) = {
+        let r = RustCore.call("indexFamilies", [:]) ?? [:]
+        let fams: [Family] = ((r["families"] as? [[String: Any]]) ?? []).map { f in
+            Family(name: f["name"] as? String ?? "", aliases: f["aliases"] as? [String] ?? [], cash: f["cash"] as? String ?? "",
+                   futures: f["futures"] as? String, perp: f["perp"] as? String)
         }
-        return families.first { $0.aliases.contains(sym) }
+        let hip3: [(String, String)] = ((r["hip3"] as? [[String]]) ?? []).compactMap { $0.count == 2 ? ($0[0], $0[1]) : nil }
+        return (fams, hip3)
+    }()
+
+    /// HIP-3 market → the base it's listed under in CryptoDirectory (HYPERLIQUID:<base>USD.P).
+    static var hip3Perps: [(String, String)] { table.hip3 }
+    static var families: [Family] { table.families }
+
+    private static let memoLock = NSLock()
+    nonisolated(unsafe) private static var memo: [String: Int] = [:]
+
+    /// The family of an index name, with or without a broker prefix (CAPITALCOM:NAS100, OANDA:NAS100USD); memoized
+    /// (asked for every symbol a chart, a quote or a badge shows).
+    static func family(_ raw: String) -> Family? {
+        memoLock.lock()
+        let hit = memo[raw]
+        memoLock.unlock()
+        let i: Int
+        if let hit { i = hit } else {
+            let name = RustCore.call("indexFamily", ["raw": raw])?["r"] as? String
+            i = name.flatMap { n in families.firstIndex { $0.name == n } } ?? -1
+            memoLock.lock()
+            if memo.count >= 4096 { memo.removeAll(keepingCapacity: true) }
+            memo[raw] = i
+            memoLock.unlock()
+        }
+        return i >= 0 ? families[i] : nil
     }
 
     /// The source picked for a symbol, nil = automatic.
@@ -67,18 +77,23 @@ enum IndexCFD {
         LocalPrefs.shared.set(m.isEmpty ? nil : m, forKey: "index.feeds")
     }
 
+    /// The connected broker that carries a family's future (it then streams it live), if any.
+    static func futuresBroker(_ f: Family) -> String? {
+        guard let fut = f.futures else { return nil }
+        return BrokerHub.shared.active(.bars).first(where: { BrokerHub.brokerSymbol(fut, $0.broker) != nil })?.broker.title
+    }
+
     /// What automatic picks: futures when a connected broker carries them, else the perpetual, else the cash index.
     static func automatic(_ f: Family) -> Kind {
-        if let fut = f.futures, BrokerHub.shared.active(.bars).contains(where: { BrokerHub.brokerSymbol(fut, $0.broker) != nil }) {
-            return .futures
-        }
-        return f.perp != nil ? .perp : .cash
+        let r = RustCore.call("indexAutomatic", ["family": f.name, "live": futuresBroker(f) != nil])?["r"] as? String
+        return r.flatMap(Kind.init(rawValue:)) ?? (f.perp != nil ? .perp : .cash)
     }
 
     static func kind(_ raw: String) -> Kind? {
         guard let f = family(raw) else { return nil }
-        if let c = choice(raw), f.symbol(c) != nil { return c }
-        return automatic(f)
+        let r = RustCore.call("indexKind", ["raw": raw, "choice": LocalPrefs.shared.stringMap("index.feeds")[raw.uppercased()] ?? NSNull(),
+                                             "live": futuresBroker(f) != nil])?["r"] as? String
+        return r.flatMap(Kind.init(rawValue:))
     }
 
     /// The symbol whose prices an index name shows (HYPERLIQUID:XYZ100USD.P, NQ1!, NDX), or nil for any other symbol.
@@ -92,28 +107,16 @@ enum IndexCFD {
 
     /// "Hyperliquid perp (trade.xyz XYZ100)", "CME NQ futures", "Nasdaq 100 cash index".
     static func sourceTitle(_ f: Family, _ k: Kind) -> String {
-        switch k {
-        case .perp:
-            let base = f.perp.flatMap { SymbolMap.cryptoParts($0)?.1 } ?? ""
-            return "Hyperliquid perp (trade.xyz \(base))"
-        case .futures:
-            return "CME \(f.futures.map { $0.replacingOccurrences(of: "1!", with: "") } ?? "") futures"
-        case .cash:
-            return "\(f.name) cash index"
-        }
+        RustCore.call("indexTitle", ["family": f.name, "kind": k.rawValue])?["r"] as? String ?? f.name
     }
 
     /// "live", "10-min delayed (Yahoo/CME)", or the broker serving it.
     static func freshness(_ f: Family, _ k: Kind) -> String {
-        guard let s = f.symbol(k) else { return "" }
-        if k == .futures, let b = BrokerHub.shared.active(.bars).first(where: { BrokerHub.brokerSymbol(s, $0.broker) != nil }) {
-            return "live via \(b.broker.title)"
-        }
-        switch FeedDelay.of(s) {
-        case let .delayed(m, src)?: return "\(m)-min delayed (\(src))"
-        case let .endOfDay(src)?: return "end of day (\(src))"
-        case nil: return k == .cash ? "live in US hours (Yahoo)" : "live"
-        }
+        var a = RustCore.clock(Date())
+        a["family"] = f.name
+        a["kind"] = k.rawValue
+        a["via"] = k == .futures ? (futuresBroker(f) ?? NSNull()) : NSNull()
+        return RustCore.call("indexFreshness", a)?["r"] as? String ?? ""
     }
 }
 

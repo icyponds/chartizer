@@ -83,6 +83,10 @@ int32_t cz_magnet_snap(const double *prices, const double *ys, double pointer_y,
 int32_t cz_click_location(const double *xy, int32_t has_hover, double *out); /* xy: click (+ hover); out: 2 */
 int32_t cz_source_values(const char *source, const double *bars, size_t n, double off, double *out);
 int32_t cz_ma_values(const char *kind, const char *source, int64_t len, int64_t offset, const double *bars, size_t n, double off, double *out);
+/* Chart event bubbles: items n x 7 (x, kind 0 earnings/1 dividend/2 next earnings, has value, value, has estimate, estimate,
+ * time), quarters m x 6 (end, is estimate, has eps, eps, has consensus, consensus); out n x 3 (index, y, tone), drawing order. */
+int32_t cz_marker_layout(const double *items, size_t n, const double *quarters, size_t m, double plot_max_y, double r, double *out);
+int64_t cz_marker_hit(const double *xy, size_t n, double x, double y, double reach); /* index or -1 */
 /* A Yahoo chart response: 1 bars in *out and the currency (or NULL) in *msg, 0 Yahoo's error in *msg, -1 failed. */
 int32_t cz_yahoo_bars(const uint8_t *body, size_t len, const char *symbol, int32_t fx_fix, double off, CzF64s *out, char **msg);
 /* cz_call's "swift.*" functions alone (the apps link only these, not the rest of cz_call). */
@@ -91,6 +95,11 @@ char *cz_swift_call(const char *json);
    {"status","body"} or {"error"} in a string from malloc (the core frees it). NULL forgets it. */
 typedef char *(*CzHttpCallback)(const char *request);
 void cz_broker_set_http(CzHttpCallback cb);
+/* chartizer-data's HTTP through the app: the handler performs the request (JSON: method, url, headers, body (base64),
+   timeout) and calls cz_http_reply with the slot before it returns; status < 0 for an error (its text in error). */
+typedef void (*CzHttp)(void *slot, const char *request);
+void cz_set_http(CzHttp handler);
+void cz_http_reply(void *slot, int32_t status, const uint8_t *body, size_t len, const char *error);
 
 char *cz_search(const char *query, const char *watchlist, int32_t online);
 char *cz_catalog(void);

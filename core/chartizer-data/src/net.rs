@@ -1,0 +1,231 @@
+//! Plain HTTP GETs and POSTs for the feeds ported from the Swift app (FRED, CNBC, Deribit, CoinMarketCap / CoinGecko /
+//! DefiLlama, EIA, Hyperliquid), each with the headers the Swift code sends, and a cache folder the shell picks
+//! (`set_cache_dir`: the Mac and iOS apps pass Platform.cacheDir, so a hidden test copy never writes into the
+//! installed app's caches).
+
+use crate::DataError;
+use serde_json::Value;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+/// One HTTP request, as the transport sees it.
+pub struct Request<'a> {
+    pub method: &'a str,
+    pub url: &'a str,
+    pub headers: &'a [(&'a str, &'a str)],
+    pub body: Option<Vec<u8>>,
+    pub timeout: u64,
+}
+
+/// A request's status and body, or why it got none.
+pub type Transport = Box<dyn Fn(&Request) -> Result<(u16, Vec<u8>), String> + Send + Sync>;
+
+fn transport() -> &'static std::sync::RwLock<Option<Transport>> {
+    static T: OnceLock<std::sync::RwLock<Option<Transport>>> = OnceLock::new();
+    T.get_or_init(|| std::sync::RwLock::new(None))
+}
+
+/// Sends the requests through the shell's own HTTP stack instead of ureq: the Mac and iOS apps pass URLSession
+/// (chartizer-ffi's `cz_set_http`), which some sites need (FRED drops connections whose TLS handshake isn't a
+/// browser's or Apple's), and which follows the system's proxy, VPN and cellular settings.
+pub fn set_transport(t: Option<Transport>) {
+    if let Ok(mut g) = transport().write() {
+        *g = t;
+    }
+}
+
+fn host(url: &str) -> &str {
+    url.split("://").nth(1).and_then(|r| r.split('/').next()).unwrap_or("")
+}
+
+fn ureq_send(r: &Request) -> Result<(u16, Vec<u8>), String> {
+    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(r.timeout)).build();
+    let mut req = agent.request(r.method, r.url);
+    for (k, v) in r.headers {
+        req = req.set(k, v);
+    }
+    let resp = match &r.body {
+        Some(b) => req.send_bytes(b),
+        None => req.call(),
+    };
+    let resp = match resp {
+        Ok(x) => x,
+        Err(ureq::Error::Status(_, x)) => x,
+        Err(e) => return Err(e.to_string()),
+    };
+    let code = resp.status();
+    let mut out = Vec::new();
+    std::io::Read::read_to_end(&mut resp.into_reader(), &mut out).map_err(|e| e.to_string())?;
+    Ok((code, out))
+}
+
+/// Sends a request (through the shell's transport when one is set) and answers its status and body.
+pub fn send(r: &Request) -> Result<(u16, Vec<u8>), DataError> {
+    let via = transport().read().ok().and_then(|g| g.as_ref().map(|t| t(r)));
+    via.unwrap_or_else(|| ureq_send(r)).map_err(DataError::Network)
+}
+
+fn ok(r: &Request) -> Result<Vec<u8>, DataError> {
+    let (code, body) = send(r)?;
+    if code != 200 {
+        return Err(DataError::BadResponse(format!("HTTP {code} from {}", host(r.url))));
+    }
+    Ok(body)
+}
+
+/// The body of a GET answered with 200 (another status is an error, "HTTP 404 from host").
+pub fn get(url: &str, headers: &[(&str, &str)], timeout: u64) -> Result<Vec<u8>, DataError> {
+    ok(&Request { method: "GET", url, headers, body: None, timeout })
+}
+
+/// A JSON POST's answer (Hyperliquid's info endpoint).
+pub fn post_json(url: &str, payload: &Value, timeout: u64) -> Result<Vec<u8>, DataError> {
+    let headers = [("Content-Type", "application/json")];
+    ok(&Request { method: "POST", url, headers: &headers, body: Some(payload.to_string().into_bytes()), timeout })
+}
+
+/// Bytes read as Foundation's `JSONSerialization` reads them.
+pub fn json(bytes: &[u8]) -> Option<Value> {
+    chartizer_core::swift_json::parse_serialization(std::str::from_utf8(bytes).ok()?)
+}
+
+fn dir_override() -> &'static Mutex<Option<PathBuf>> {
+    static C: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(None))
+}
+
+/// Where the feeds keep their cache files (the crypto market lists too). Empty: keep the default.
+pub fn set_cache_dir(dir: &str) {
+    if dir.is_empty() {
+        return;
+    }
+    if let Ok(mut c) = dir_override().lock() {
+        *c = Some(PathBuf::from(dir));
+    }
+    crate::crypto::set_cache_dir(dir);
+}
+
+/// The cache folder: the one the shell set, else the user's cache folder's "chartizer".
+pub fn cache_dir() -> Option<PathBuf> {
+    if let Some(d) = dir_override().lock().ok().and_then(|c| c.clone()) {
+        return Some(d);
+    }
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+    Some(base.join("chartizer"))
+}
+
+pub fn now() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+}
+
+/// Seconds since 1970 of a "yyyy-MM-dd" day's midnight in New York (DateFormatter with that format and zone).
+pub fn ny_day(s: &str) -> Option<f64> {
+    use chrono::TimeZone;
+    // DateFormatter reads "yyyy-MM-dd" loosely: "2020-1-5" and "02020-01-05" are fine, a day 32 isn't.
+    let p: Vec<&str> = s.split('-').collect();
+    if p.len() != 3 || p.iter().any(|x| x.is_empty() || !x.bytes().all(|b| b.is_ascii_digit())) || p[1].len() > 2 || p[2].len() > 2 || p[0].len() > 9 {
+        return None;
+    }
+    let d = chrono::NaiveDate::from_ymd_opt(p[0].parse().ok()?, p[1].parse().ok()?, p[2].parse().ok()?)?;
+    let local = d.and_hms_opt(0, 0, 0)?;
+    chrono_tz::America::New_York.from_local_datetime(&local).earliest().map(|t| t.timestamp() as f64)
+}
+
+/// Swift's `Double(String)`: a decimal, a hexadecimal float ("0x1p3") or an "inf" / "infinity" / "nan" spelling,
+/// with an optional sign and nothing around it.
+pub fn swift_double(s: &str) -> Option<f64> {
+    if s.is_empty() || s.starts_with(|c: char| c.is_whitespace()) || s.ends_with(|c: char| c.is_whitespace()) {
+        return None;
+    }
+    let (neg, rest) = match s.as_bytes()[0] {
+        b'-' => (true, &s[1..]),
+        b'+' => (false, &s[1..]),
+        _ => (false, s),
+    };
+    if rest.len() > 2 && (rest.starts_with("0x") || rest.starts_with("0X")) {
+        let v = hex_float(&rest[2..])?;
+        return Some(if neg { -v } else { v });
+    }
+    if rest.starts_with(['+', '-']) {
+        return None;
+    }
+    s.parse::<f64>().ok()
+}
+
+/// The digits of a hexadecimal float after "0x": hex digits, an optional point and more, an optional "p" exponent.
+fn hex_float(s: &str) -> Option<f64> {
+    let (mant, exp) = match s.find(['p', 'P']) {
+        Some(i) => (&s[..i], s[i + 1..].parse::<i32>().ok()?),
+        None => (s, 0),
+    };
+    let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
+    if int.is_empty() && frac.is_empty() {
+        return None;
+    }
+    let mut m: u64 = 0;
+    let mut e = exp;
+    let mut sticky = false;
+    let mut digits = 0;
+    for (i, c) in int.chars().chain(frac.chars()).enumerate() {
+        let d = c.to_digit(16)? as u64;
+        let in_frac = i >= int.len();
+        if m == 0 && d == 0 {
+            if in_frac {
+                e -= 4;
+            }
+            continue;
+        }
+        if digits < 15 {
+            m = m * 16 + d;
+            digits += 1;
+            if in_frac {
+                e -= 4;
+            }
+        } else {
+            sticky |= d != 0;
+            if !in_frac {
+                e += 4;
+            }
+        }
+    }
+    if sticky {
+        m = m << 1 | 1;
+        e -= 1;
+    }
+    Some(m as f64 * 2f64.powi(e))
+}
+
+/// Swift's `num(_:)` on what JSONSerialization read: a number (a boolean bridges as 1 or 0) or a string Double reads.
+pub fn swift_num(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(n) => n.as_f64(),
+        Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+        Value::String(s) => swift_double(s),
+        _ => None,
+    }
+}
+
+/// `as? [[String: Any]]`: an array whose every element is an object (else nothing).
+pub fn objects(v: &Value) -> Option<Vec<&serde_json::Map<String, Value>>> {
+    v.as_array()?.iter().map(|x| x.as_object()).collect()
+}
+
+/// A time as DateFormatter writes it in New York with `format` (chrono's spelling).
+pub fn ny_format(t: f64, format: &str) -> String {
+    use chrono::TimeZone;
+    chrono_tz::America::New_York.timestamp_opt(t.floor() as i64, 0).single().map(|d| d.format(format).to_string()).unwrap_or_default()
+}
+
+/// Percent-encodes a query value as URLComponents does (letters, digits and -._~ kept; others as %XX).
+pub fn query_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'!' | b'$' | b'\'' | b'(' | b')' | b'*' | b',' | b';' | b':' | b'@' | b'/' | b'?' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}

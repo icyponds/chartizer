@@ -471,6 +471,59 @@ pub extern "C" fn cz_swift_call(json: *const c_char) -> *mut c_char {
     string_out(&swift_call::call(&v).to_string())
 }
 
+// MARK: - Event markers (per frame)
+
+/// The chart's E / D bubbles (events::layout_markers). `items`: n × 7 (x, kind 0 earnings / 1 dividend / 2 next
+/// earnings, has value, value, has estimate, estimate, time in 1970 seconds); `quarters`: m × 6 (end, is estimate, has
+/// EPS, EPS, has consensus, consensus); `out`: n × 3 (index, y, tone 0 blue / 1 up / 2 down / 3 gray / 4 guide), in
+/// drawing order.
+#[no_mangle]
+pub extern "C" fn cz_marker_layout(items: *const f64, n: usize, quarters: *const f64, m: usize, plot_max_y: f64, r: f64, out: *mut f64) -> i32 {
+    use chartizer_core::events::{layout_markers, EventKind, MarkerItem};
+    use chartizer_core::financials::{Estimate, FinPeriod};
+    guarded(|| {
+        if out.is_null() && n > 0 {
+            return -1;
+        }
+        let opt = |has: f64, v: f64| (has != 0.0).then_some(v);
+        let its: Vec<MarkerItem> = slice(items, n * 7)
+            .chunks_exact(7)
+            .map(|c| MarkerItem {
+                x: c[0],
+                kind: match c[1] as i32 { 1 => EventKind::Dividend, 2 => EventKind::Upcoming, _ => EventKind::Earnings },
+                value: opt(c[2], c[3]),
+                estimate: opt(c[4], c[5]),
+                time: c[6],
+            })
+            .collect();
+        let qs: Vec<FinPeriod> = slice(quarters, m * 6)
+            .chunks_exact(6)
+            .map(|c| FinPeriod {
+                end: c[0],
+                is_estimate: c[1] != 0.0,
+                eps_actual: opt(c[2], c[3]),
+                eps_est: Some(Estimate { avg: opt(c[4], c[5]), ..Default::default() }),
+                ..Default::default()
+            })
+            .collect();
+        let spots = layout_markers(&its, &qs, plot_max_y, r);
+        if n > 0 {
+            let dst = unsafe { std::slice::from_raw_parts_mut(out, n * 3) };
+            for (d, (i, y, t)) in dst.chunks_exact_mut(3).zip(spots) {
+                d.copy_from_slice(&[i as f64, y, t as i32 as f64]);
+            }
+        }
+        1
+    })
+}
+
+/// The bubble nearest (x, y) within `reach` (events::marker_hit): its index into `xy` (n × 2), or -1.
+#[no_mangle]
+pub extern "C" fn cz_marker_hit(xy: *const f64, n: usize, x: f64, y: f64, reach: f64) -> i64 {
+    let pts: Vec<(f64, f64)> = slice(xy, n * 2).chunks_exact(2).map(|c| (c[0], c[1])).collect();
+    catch_unwind(AssertUnwindSafe(|| chartizer_core::events::marker_hit(&pts, x, y, reach).map_or(-1, |i| i as i64))).unwrap_or(-1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -518,3 +571,4 @@ mod tests {
         assert_eq!(cz_symbol(99, sym.as_ptr(), 0.0, std::ptr::null(), &mut s, &mut n), -1);
     }
 }
+

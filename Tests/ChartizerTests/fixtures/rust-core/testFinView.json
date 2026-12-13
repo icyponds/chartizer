@@ -1,0 +1,58 @@
+{
+  "areas" : {
+    "ev.hit" : {
+      "h" : "1d9f7822b0c4cbeb",
+      "n" : 9000
+    },
+    "ev.layout" : {
+      "h" : "15d7c23f6d6477f2",
+      "n" : 1500
+    },
+    "fin.asPaid" : {
+      "h" : "4c34e92000707dca",
+      "n" : 400
+    },
+    "fin.axis" : {
+      "h" : "81064fd750f9b388",
+      "n" : 5646
+    },
+    "fin.divGroups" : {
+      "h" : "4b5040a56cbeb391",
+      "n" : 800
+    },
+    "fin.fanPoints" : {
+      "h" : "8a050dd050b7c3f1",
+      "n" : 2952
+    },
+    "fin.footnote" : {
+      "h" : "45d9377f0ffb58fa",
+      "n" : 1476
+    },
+    "fin.groups" : {
+      "h" : "6cf41ad7244fcbb1",
+      "n" : 4428
+    },
+    "fin.periodLabel" : {
+      "h" : "d5d85b860c8377a3",
+      "n" : 17414
+    },
+    "fin.quarterOf" : {
+      "h" : "7cfac55d7206f293",
+      "n" : 28400
+    },
+    "fin.sourceNote" : {
+      "h" : "7621f8f16d25b14d",
+      "n" : 369
+    },
+    "fin.specials" : {
+      "h" : "783f65eab1d95c42",
+      "n" : 400
+    },
+    "fin.upcoming" : {
+      "h" : "d70d3f94736b36b7",
+      "n" : 369
+    }
+  },
+  "now" : 1797193751,
+  "zone" : "America\/New_York"
+}

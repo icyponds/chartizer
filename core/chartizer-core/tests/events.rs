@@ -41,3 +41,21 @@ fn bubbles_stack_and_hit_test() {
     s.set_bars(demo_bars(300, 8, Interval::D1));
     assert!(s.command(&json!({"cmd":"events"}))["events"].as_array().unwrap().is_empty());
 }
+
+#[test]
+fn markers_stack_in_rows_and_take_the_reported_quarter() {
+    use chartizer_core::events::{layout_markers, marker_hit, MarkerItem, Tone};
+    use chartizer_core::financials::{Estimate, FinPeriod};
+    let q = FinPeriod { end: 1_000_000.0, eps_gaap: Some(1.0), eps_est: Some(Estimate { avg: Some(1.2), ..Default::default() }), ..Default::default() };
+    let item = |x: f64, kind: EventKind, value: Option<f64>| MarkerItem { x, kind, value, estimate: None, time: 1_000_000.0 + 30.0 * 86400.0 };
+    let items = vec![item(50.0, EventKind::Dividend, Some(0.2)), item(50.0, EventKind::Earnings, None), item(52.0, EventKind::Upcoming, None), item(100.0, EventKind::Earnings, Some(2.0))];
+    let spots = layout_markers(&items, &[q], 300.0, 8.0);
+    // Earnings before the dividend on the same x; the overlapping ones go up a row each.
+    assert_eq!(spots.iter().map(|s| s.0).collect::<Vec<_>>(), vec![1, 0, 2, 3]);
+    assert_eq!(spots.iter().map(|s| s.1).collect::<Vec<_>>(), vec![289.0, 271.0, 253.0, 289.0]);
+    // GAAP 1.0 against 1.2: a miss; 2.0 against 1.2 a beat.
+    assert_eq!(spots.iter().map(|s| s.2).collect::<Vec<_>>(), vec![Tone::Down, Tone::Blue, Tone::Guide, Tone::Up]);
+    let pts: Vec<(f64, f64)> = spots.iter().map(|s| (items[s.0].x, s.1)).collect();
+    assert_eq!(marker_hit(&pts, 51.0, 272.0, 10.0), Some(1));
+    assert_eq!(marker_hit(&pts, 200.0, 272.0, 10.0), None);
+}

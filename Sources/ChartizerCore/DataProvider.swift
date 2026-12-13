@@ -388,98 +388,29 @@ struct CoinbaseProvider: DataProvider {
     }
 }
 
-// MARK: - FRED (St. Louis Fed) economic series. Free, official, no key for the CSV download. Daily at best.
+// MARK: - FRED (St. Louis Fed) economic series: chartizer-data's fred.rs (the free CSV download, kept 15 minutes).
 
-actor FREDProvider: DataProvider {
+struct FREDProvider: DataProvider {
     static let shared = FREDProvider()
-    private var cache: [String: (Date, [Bar])] = [:]
-
-    private func series(_ id: String) async throws -> [Bar] {
-        if let (t, b) = cache[id], Date().timeIntervalSince(t) < 15 * 60 { return b }
-        let url = URL(string: "https://fred.stlouisfed.org/graph/fredgraph.csv?id=\(id)")!
-        var req = URLRequest(url: url)
-        req.setValue("Chartizer personal charting app", forHTTPHeaderField: "User-Agent")
-        let (data, resp) = try await session.data(for: req)
-        if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
-            throw DataError.badResponse("HTTP \(http.statusCode) from FRED")
-        }
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        f.timeZone = TimeZone(identifier: "America/New_York")
-        f.locale = Locale(identifier: "en_US_POSIX")
-        var bars: [Bar] = []
-        for line in String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).dropFirst() {
-            let cols = line.split(separator: ",")
-            guard cols.count >= 2, let d = f.date(from: String(cols[0])), let v = Double(cols[1]) else { continue }  // "." = missing
-            bars.append(Bar(time: d, open: v, high: v, low: v, close: v, volume: 0))
-        }
-        cache[id] = (Date(), bars)
-        return bars
-    }
-
-    nonisolated func bars(symbol: String, interval: Interval) async throws -> [Bar] {
-        guard let id = SymbolMap.fredSeries(symbol) else { return [] }
-        let b = try await series(id)
-        return interval.isIntraday ? b : resample(b, to: interval)
-    }
-
-    nonisolated func quotes(symbols: [String]) async throws -> [String: Quote] {
-        var out: [String: Quote] = [:]
-        for s in symbols {
-            guard let id = SymbolMap.fredSeries(s), let b = try? await series(id), let last = b.last else { continue }
-            out[s] = Quote(price: last.close, previousClose: b.count > 1 ? b[b.count - 2].close : last.close)
-        }
-        return out
-    }
-}
-
-// MARK: - Deribit DVOL (bitcoin implied volatility index). Free public API.
-
-struct DeribitDVOLProvider: DataProvider {
-    private func candles(_ cur: String, resolution: String, seconds: Double) async throws -> [Bar] {
-        let now = Date()
-        let startMs = Int(now.addingTimeInterval(-seconds).timeIntervalSince1970 * 1000)
-        var endMs = Int(now.timeIntervalSince1970 * 1000)
-        var out: [Bar] = []
-        for _ in 0..<8 {
-            var c = URLComponents(string: "https://www.deribit.com/api/v2/public/get_volatility_index_data")!
-            c.queryItems = [.init(name: "currency", value: cur), .init(name: "start_timestamp", value: String(startMs)),
-                            .init(name: "end_timestamp", value: String(endMs)), .init(name: "resolution", value: resolution)]
-            let obj = try await getJSON(c.url!, headers: ["User-Agent": "Chartizer/0.1"])
-            let res = obj["result"] as? [String: Any]
-            let rows = (res?["data"] as? [[Any]]) ?? []
-            out += rows.compactMap { r in
-                let v = r.compactMap(num)
-                guard v.count >= 5 else { return nil }
-                return Bar(time: Date(timeIntervalSince1970: v[0] / 1000), open: v[1], high: v[2], low: v[3], close: v[4], volume: 0)
-            }
-            guard let cont = num(res?["continuation"]), Int(cont) > startMs, Int(cont) < endMs else { break }
-            endMs = Int(cont)
-        }
-        return out.sorted { $0.time < $1.time }
-    }
 
     func bars(symbol: String, interval: Interval) async throws -> [Bar] {
-        guard let cur = SymbolMap.dvolCurrency(symbol) else { return [] }
-        // Deribit returns at most ~1,000 points per call; pick a resolution that covers a useful window.
-        // Deribit resolutions are 1 minute, 1 hour, 12 hours and 1 day (in seconds, or "1D").
-        let (res, span): (String, Double) = switch interval.minutes ?? 1440 {
-            case ..<60: ("60", 86400 * (interval.minutes! < 5 ? 1.5 : 5))
-            case ..<1440: ("3600", 86400 * 180)
-            default: ("1D", 86400 * 2000)
-        }
-        return resample(try await candles(cur, resolution: res, seconds: span), to: interval)
+        try await RustData.bars("fredBars", symbol: symbol, interval: interval)
     }
 
     func quotes(symbols: [String]) async throws -> [String: Quote] {
-        var out: [String: Quote] = [:]
-        for s in symbols {
-            guard let cur = SymbolMap.dvolCurrency(s), let b = try? await candles(cur, resolution: "1D", seconds: 86400 * 3),
-                  let last = b.last else { continue }
-            let live = (try? await candles(cur, resolution: "60", seconds: 600))?.last?.close ?? last.close
-            out[s] = Quote(price: live, previousClose: b.count > 1 ? b[b.count - 2].close : last.open)
-        }
-        return out
+        await RustData.quotes("fredQuotes", symbols: symbols)
+    }
+}
+
+// MARK: - Deribit DVOL (bitcoin and ether implied volatility indices): chartizer-data's dvol.rs.
+
+struct DeribitDVOLProvider: DataProvider {
+    func bars(symbol: String, interval: Interval) async throws -> [Bar] {
+        try await RustData.bars("dvolBars", symbol: symbol, interval: interval)
+    }
+
+    func quotes(symbols: [String]) async throws -> [String: Quote] {
+        await RustData.quotes("dvolQuotes", symbols: symbols)
     }
 }
 
@@ -599,7 +530,7 @@ struct RoutedProvider: DataProvider {
         case .yahoo:
             if WTIRoll.applies(symbol), !interval.isIntraday {
                 let daily = try await stocks.bars(symbol: symbol, interval: .d1)
-                let fixed = await WTIRoll.shared.fix(daily)
+                let fixed = await WTIRoll.fix(daily)
                 return interval == .d1 ? fixed : resample(fixed, to: interval)
             }
             return try await stocks.bars(symbol: symbol, interval: interval)
@@ -678,149 +609,31 @@ struct RoutedProvider: DataProvider {
 }
 
 
-// MARK: - CNBC (government bond yields with real OHLC: every US tenor, foreign 10Ys, China 10Y). Free, no key.
+// MARK: - CNBC (government bond yields with real OHLC: every US tenor, foreign 10Ys, China 10Y): chartizer-data's cnbc.rs.
 
-actor CNBCProvider: DataProvider {
+struct CNBCProvider: DataProvider {
     static let shared = CNBCProvider()
-    private var cache: [String: (Date, [Bar])] = [:]
-    private let headers = ["User-Agent": "Mozilla/5.0 (Macintosh) Chartizer", "Accept": "application/json"]
 
-    private func fetch(_ sym: String, _ tf: String, from start: Date) async throws -> [Bar] {
-        let key = sym + "|" + tf
-        if let (t, b) = cache[key], Date().timeIntervalSince(t) < 60 { return b }
-        let df = DateFormatter(); df.locale = Locale(identifier: "en_US_POSIX"); df.dateFormat = "yyyyMMddHHmmss"
-        df.timeZone = TimeZone(identifier: "America/New_York")
-        let end = df.string(from: Date().addingTimeInterval(86400))
-        let url = URL(string: "https://ts-api.cnbc.com/harmony/app/bars/\(sym)/\(tf)/\(df.string(from: start))/\(end)/adjusted/EST5EDT.json")!
-        let obj = try await getJSON(url, headers: headers)
-        let rows = ((obj["barData"] as? [String: Any])?["priceBars"] as? [[String: Any]]) ?? []
-        let bars: [Bar] = rows.compactMap { r in
-            guard let t = num(r["tradeTimeinMills"]), let o = num(r["open"]), let h = num(r["high"]),
-                  let l = num(r["low"]), let c = num(r["close"]) else { return nil }
-            return Bar(time: Date(timeIntervalSince1970: t / 1000), open: o, high: max(h, o, c), low: min(l, o, c), close: c, volume: 0)
-        }
-        guard !bars.isEmpty else { throw DataError.badResponse("No CNBC data for \(sym)") }
-        cache[key] = (Date(), bars)
-        return bars
+    func bars(symbol: String, interval: Interval) async throws -> [Bar] {
+        try await RustData.bars("cnbcBars", symbol: symbol, interval: interval)
     }
 
-    nonisolated func bars(symbol: String, interval: Interval) async throws -> [Bar] {
-        guard let sym = SymbolMap.cnbcSymbol(symbol) else { return [] }
-        if let m = interval.minutes {
-            // CNBC intraday history is ~3 months, at 5-minute or hourly resolution.
-            let tf = m % 60 == 0 ? "1H" : "5M"
-            let b = try await fetch(sym, tf, from: Date().addingTimeInterval(-95 * 86400))
-            return resample(b, to: interval)
-        }
-        let tf = interval.weeks != nil ? "1W" : "1D"
-        let b = try await fetch(sym, tf, from: Date(timeIntervalSince1970: 315_532_800))   // 1980-01-01
-        return resample(b, to: interval)
-    }
-
-    nonisolated func quotes(symbols: [String]) async throws -> [String: Quote] {
-        let pairs = symbols.compactMap { s in SymbolMap.cnbcSymbol(s).map { (s, $0) } }
-        guard !pairs.isEmpty else { return [:] }
-        var c = URLComponents(string: "https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol")!
-        c.queryItems = [.init(name: "symbols", value: pairs.map(\.1).joined(separator: "|")),
-                        .init(name: "requestMethod", value: "itv"), .init(name: "noform", value: "1"),
-                        .init(name: "partnerId", value: "2"), .init(name: "fund", value: "1"),
-                        .init(name: "exthrs", value: "1"), .init(name: "output", value: "json")]
-        let obj = try await getJSON(c.url!, headers: ["User-Agent": "Mozilla/5.0 (Macintosh) Chartizer"])
-        let fq = (obj["FormattedQuoteResult"] as? [String: Any])?["FormattedQuote"]
-        let list = (fq as? [[String: Any]]) ?? ((fq as? [String: Any]).map { [$0] } ?? [])
-        func pct(_ v: Any?) -> Double? { (v as? String).flatMap { Double($0.replacingOccurrences(of: "%", with: "")) } ?? num(v) }
-        var bySym: [String: Quote] = [:]
-        for q in list {
-            guard let s = q["symbol"] as? String, let last = pct(q["last"]) else { continue }
-            bySym[s.uppercased()] = Quote(price: last, previousClose: pct(q["previous_day_closing"]) ?? last)
-        }
-        var out: [String: Quote] = [:]
-        for (s, cs) in pairs { if let q = bySym[cs.uppercased()] { out[s] = q } }
-        return out
+    func quotes(symbols: [String]) async throws -> [String: Quote] {
+        await RustData.quotes("cnbcQuotes", symbols: symbols)
     }
 }
 
 // MARK: - WTI roll fix
 
 /// Yahoo's CL=F is the raw front month, so on the expiring contract's last days it shows things like the May 2020
-/// contract's −37 settlement, which a rolled USOIL/CL1! series never shows. On roll days where the front month
-/// dislocates from the second month, use the second month's settlement (EIA "Cushing, OK Crude Oil Future Contract 2",
-/// free, daily since 1985).
-actor WTIRoll {
-    static let shared = WTIRoll()
-    private var c2: [String: Double]?
-    private var fetched = Date.distantPast
-
+/// contract's −37 settlement; those days take the second month's settlement (EIA, daily since 1985): chartizer-data's
+/// wti.rs, which keeps EIA's table a day in Platform.cacheDir (eia-rclc2.json).
+enum WTIRoll {
     static func applies(_ symbol: String) -> Bool { SymbolMap.yahoo(symbol) == "CL=F" }
 
-    private static let dayKey: DateFormatter = {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "America/New_York")
-        f.dateFormat = "yyyy-MM-dd"; return f
-    }()
-
-    private func contract2() async -> [String: Double] {
-        if let c2, Date().timeIntervalSince(fetched) < 86400 { return c2 }
-        let cache = Platform.cacheDir.appendingPathComponent("eia-rclc2.json")
-        if c2 == nil, let d = try? Data(contentsOf: cache), let m = try? JSONDecoder().decode([String: Double].self, from: d) {
-            c2 = m
-            if let a = try? FileManager.default.attributesOfItem(atPath: cache.path)[.modificationDate] as? Date { fetched = a }
-            if Date().timeIntervalSince(fetched) < 86400 { return m }
-        }
-        var req = URLRequest(url: URL(string: "https://www.eia.gov/dnav/pet/hist/RCLC2D.htm")!, timeoutInterval: 20)
-        req.setValue("Mozilla/5.0 (Macintosh)", forHTTPHeaderField: "User-Agent")
-        guard let (d, r) = try? await URLSession.shared.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 else { return c2 ?? [:] }
-        let html = String(decoding: d, as: UTF8.self)
-        // Rows: "2020 Apr-20 to Apr-24" then five cells Mon…Fri (blank on holidays).
-        var out: [String: Double] = [:]
-        let mon = DateFormatter(); mon.locale = Locale(identifier: "en_US_POSIX"); mon.timeZone = TimeZone(identifier: "America/New_York")
-        mon.dateFormat = "yyyy MMM-d"
-        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "America/New_York")!
-        let rowRe = try! NSRegularExpression(pattern: #"(\d{4} \w{3}-\s?\d+) to[^<]*</td>((?:\s*<td class='B3'>[^<]*</td>){5})"#)
-        let cellRe = try! NSRegularExpression(pattern: #"<td class='B3'>([^<]*)</td>"#)
-        let ns = html as NSString
-        for m in rowRe.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
-            let label = ns.substring(with: m.range(at: 1)).replacingOccurrences(of: "- ", with: "-")
-            guard let monday = mon.date(from: label) else { continue }
-            let cellsStr = ns.substring(with: m.range(at: 2))
-            for (k, c) in cellRe.matches(in: cellsStr, range: NSRange(location: 0, length: (cellsStr as NSString).length)).enumerated() {
-                let v = (cellsStr as NSString).substring(with: c.range(at: 1)).trimmingCharacters(in: .whitespaces)
-                if let x = Double(v), let day = cal.date(byAdding: .day, value: k, to: monday) { out[Self.dayKey.string(from: day)] = x }
-            }
-        }
-        guard out.count > 1000 else { return c2 ?? [:] }
-        c2 = out; fetched = Date()
-        try? FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let d = try? JSONEncoder().encode(out) { try? d.write(to: cache, options: .atomic) }
-        return out
-    }
-
     /// Daily bars in, daily bars out.
-    func fix(_ bars: [Bar]) async -> [Bar] {
-        let c2 = await contract2()
-        guard !c2.isEmpty, bars.count > 1 else { return bars }
-        var out = bars
-        for i in 1..<out.count {
-            let b = out[i]
-            guard let s = c2[Self.dayKey.string(from: b.time)], s > 0, Self.nearExpiry(b.time) else { continue }
-            // A normal front/second spread is a few %; only a dislocated expiry gets replaced.
-            guard b.close <= 0 || abs(b.close - s) / s > 0.06 || b.low <= 0 else { continue }
-            let open = out[i - 1].close
-            out[i] = Bar(time: b.time, open: open, high: max(open, s), low: min(open, s), close: s, volume: b.volume)
-        }
-        return out
-    }
-
-    /// Within the last 3 business days before CL's expiry (3 business days before the 25th of the prior month).
-    static func nearExpiry(_ d: Date) -> Bool {
-        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "America/New_York")!
-        let c = cal.dateComponents([.year, .month], from: d)
-        guard var anchor = cal.date(from: DateComponents(year: c.year, month: c.month, day: 25)) else { return false }
-        func isBiz(_ x: Date) -> Bool { !cal.isDateInWeekend(x) }
-        while !isBiz(anchor) { anchor = cal.date(byAdding: .day, value: -1, to: anchor)! }
-        var exp = anchor, n = 0
-        while n < 3 { exp = cal.date(byAdding: .day, value: -1, to: exp)!; if isBiz(exp) { n += 1 } }
-        let day = cal.startOfDay(for: d)
-        guard let from = cal.date(byAdding: .day, value: -4, to: exp) else { return false }
-        return day >= from && day <= exp
+    static func fix(_ bars: [Bar]) async -> [Bar] {
+        guard bars.count > 1, let r = try? await RustData.call("wtiFix", ["bars": RustCore.enc(bars)]), let b = RustCore.bars(r["bars"]) else { return bars }
+        return b
     }
 }
