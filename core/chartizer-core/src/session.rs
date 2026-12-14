@@ -529,6 +529,29 @@ impl Session {
         h
     }
 
+    /// The indicator pane whose value axis (right of the plot) is at (x, y).
+    pub fn pane_axis_at(&self, x: f64, y: f64) -> Option<usize> {
+        let plot = self.chart.plot_rect(self.size.0, self.size.1);
+        if x < plot.max_x() || x > self.size.0 {
+            return None;
+        }
+        let hs = self.chart.pane_heights(self.size.1 - self.chart.time_axis_height());
+        crate::panes::at_y(plot, &hs, self.chart.panes_above, y).filter(|k| *k < self.chart.panes.len())
+    }
+
+    /// Keeps pane `k`'s stretch with its study (1: fitted, the key removed).
+    pub fn set_pane_scale(&mut self, k: usize, scale: f64) {
+        let Some(id) = self.chart.pane_keys.get(k).and_then(|key| key.strip_prefix("st:")).map(str::to_string) else { return };
+        if let Some(r) = self.studies.iter_mut().find(|r| r.id == id) {
+            if (scale - 1.0).abs() < 1e-9 {
+                r.extra.remove("paneScale");
+            } else {
+                r.extra.insert("paneScale".into(), json!(scale));
+            }
+        }
+        self.recompute();
+    }
+
     /// The pane stretch (`resize` false) or resize is over.
     pub fn pane_end(&mut self, resize: bool) {
         if resize {
@@ -875,6 +898,32 @@ impl Session {
             "resetScale" => {
                 self.set_auto_scale(true);
                 self.scale_json()
+            }
+            // An indicator pane's axis: a drag stretches its values (down squeezes), double-click fits it again
+            // (saved as the study's paneScale, as the Mac keeps it).
+            "paneScaleBegin" => json!({"pane": self.pane_axis_at(v["x"].as_f64().unwrap_or(-1.0), v["y"].as_f64().unwrap_or(-1.0)).map(|k| {
+                let start = self.chart.panes[k].scale;
+                self.pane_stretch(k, false, 0.0, start);
+                k
+            })}),
+            "paneScaleTo" => {
+                let s = self.chart.pane_stretch.map(|(k, _)| self.pane_stretch(k, false, v["dy"].as_f64().unwrap_or(0.0), 1.0));
+                json!({"scale": s})
+            }
+            "paneScaleEnd" => {
+                let done = self.chart.pane_stretch;
+                self.pane_end(false);
+                if let Some((k, scale)) = done {
+                    self.set_pane_scale(k, scale);
+                }
+                json!({"pane": done.map(|d| d.0), "scale": done.map(|d| d.1)})
+            }
+            "paneScaleReset" => {
+                let k = self.pane_axis_at(v["x"].as_f64().unwrap_or(-1.0), v["y"].as_f64().unwrap_or(-1.0));
+                if let Some(k) = k {
+                    self.set_pane_scale(k, 1.0);
+                }
+                json!({"pane": k})
             }
             // Timeframes: picker groups, stars (prefs.json "tf.favorites": save prefs after a change).
             "timeframes" => self.timeframes_json(),
