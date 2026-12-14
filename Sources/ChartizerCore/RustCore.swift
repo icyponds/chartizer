@@ -195,12 +195,26 @@ enum RustCore {
         let specs = "[" + ss.map { spec($0, visibleStart: visibleStart) }.joined(separator: ",") + "]"
         guard let h = specs.withCString({ sp in withBars(b) { cz_studies(sp, $0, b.count, refOffset, intraday ? 1 : 0, utc ? 1 : 0) } }) else { return nil }
         defer { cz_studies_free(h) }
+        guard let outs = studyOutputs(h, count: ss.count) else { return nil }
+        var all: [StudyOutput] = []
+        all.reserveCapacity(outs.count)
+        for o in outs {
+            guard let o else { return nil }
+            all.append(o)
+        }
+        return all
+    }
+
+    /// The outputs in a `cz_studies` handle (`cz_studies`, `cz_mirror_studies`): nil for a study it has none for; nil
+    /// in all when the handle doesn't hold `count` of them or can't be read.
+    static func studyOutputs(_ h: OpaquePointer, count: Int) -> [StudyOutput?]? {
         guard let m = cz_studies_meta(h),
-              let meta = (try? JSONSerialization.jsonObject(with: Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: m), count: strlen(m), deallocator: .none))) as? [[String: Any]],
-              meta.count == ss.count else { return nil }
-        var outs: [StudyOutput] = []
-        outs.reserveCapacity(ss.count)
-        for (i, r) in meta.enumerated() {
+              let meta = (try? JSONSerialization.jsonObject(with: Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: m), count: strlen(m), deallocator: .none))) as? [Any],
+              meta.count == count else { return nil }
+        var outs: [StudyOutput?] = []
+        outs.reserveCapacity(count)
+        for (i, entry) in meta.enumerated() {
+            guard let r = entry as? [String: Any] else { outs.append(nil); continue }
             var o = StudyOutput()
             for (j, l) in (r["lines"] as? [[String: Any]] ?? []).enumerated() {
                 var len = 0

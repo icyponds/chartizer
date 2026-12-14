@@ -4,10 +4,8 @@ import ChartizerFFI
 
 /// The chart on a core session (step 7 of docs/port-plan.md): ChartView mirrors what it shows into a Rust `Session`
 /// (core/chartizer-core/src/session_mirror.rs) and paints that session's draw list with `DrawListPainter`.
-/// `CHARTIZER_DRAWLIST=1` paints the core's list instead of ChartView's own drawing (chart-compare compares the two).
+/// This is how the Mac and iOS draw the chart, as Linux, Windows and Android do.
 final class CoreChart {
-    static let enabled = ProcessInfo.processInfo.environment["CHARTIZER_DRAWLIST"] == "1"
-
     private let h: OpaquePointer?
     /// What was last mirrored, to mirror only what changed.
     private var barsKey: BarsKey?
@@ -61,6 +59,8 @@ final class CoreChart {
         var activeTool: DrawingTool?
         var pending: [ChartPoint]
         var magnetActive: Bool
+        /// 24-hour markets start VWAP sessions at 00:00 UTC (crypto, market caps, perpetual-backed index names).
+        var utcSessions: Bool
     }
 
     /// The accent color (dots on points placed by touch), as the painter resolves it.
@@ -81,7 +81,7 @@ final class CoreChart {
         var drawings: [Drawing], options: ChartOptions, style: ChartStyle, theme: ChartTheme, layers: [String]
         var hidden: Set<String>, events: [Event], nextEarnings: Date?, quarterly: [Quarter], fine: Set<Interval>
         var priceScale: PriceScale?, selectedSeries: String?, selectedDrawing: UUID?, zone: TimeZone, secondZone: TimeZone?
-        var activeTool: DrawingTool?, pending: [ChartPoint], magnetActive: Bool, prefs: Int
+        var activeTool: DrawingTool?, pending: [ChartPoint], magnetActive: Bool, utcSessions: Bool, prefs: Int
 
         init(_ i: Input, prefs: Int) {
             symbol = i.symbol; interval = i.interval; compares = i.compares.map(\.symbol); averages = i.averages
@@ -93,7 +93,7 @@ final class CoreChart {
             }
             fine = Set(i.fine.keys); priceScale = i.priceScale; selectedSeries = i.selectedSeries
             selectedDrawing = i.selectedDrawing; zone = i.zone; secondZone = i.secondZone; activeTool = i.activeTool
-            pending = i.pending; magnetActive = i.magnetActive; self.prefs = prefs
+            pending = i.pending; magnetActive = i.magnetActive; utcSessions = i.utcSessions; self.prefs = prefs
         }
     }
     private var key: Key?
@@ -137,6 +137,15 @@ final class CoreChart {
         _ = text.withCString { (p: UnsafePointer<CChar>) -> Int32 in cz_mirror_state(handle, p) }
     }
 
+    /// The studies the session computed for the state last mirrored (before styling), in the order of `ids`: nil for
+    /// one it didn't compute (hidden, net volume); nil in all when the call fails.
+    func studies(ids: [UUID]) -> [StudyOutput?]? {
+        let text = "[" + ids.map { (id: UUID) -> String in "\"" + id.uuidString + "\"" }.joined(separator: ",") + "]"
+        guard let h = text.withCString({ (p: UnsafePointer<CChar>) -> OpaquePointer? in cz_mirror_studies(handle, p) }) else { return nil }
+        defer { cz_studies_free(h) }
+        return RustCore.studyOutputs(h, count: ids.count)
+    }
+
     private static func json<T: Encodable>(_ v: T) -> String {
         (try? JSONEncoder().encode(v)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
     }
@@ -162,7 +171,7 @@ final class CoreChart {
         s += "\"selectedDrawing\":\(i.selectedDrawing.map { json($0.uuidString) } ?? "null"),"
         s += "\"zone\":\(json(i.zone.identifier)),\"secondZone\":\(i.secondZone.map { json($0.identifier) } ?? "null"),\"clock12\":\(clock12),"
         s += "\"activeTool\":\(i.activeTool.map { json($0.rawValue) } ?? "null"),\"pending\":\(json(i.pending)),"
-        s += "\"magnetActive\":\(i.magnetActive),\"accent\":\(accent)}"
+        s += "\"magnetActive\":\(i.magnetActive),\"utcSessions\":\(i.utcSessions),\"accent\":\(accent)}"
         return s
     }
 

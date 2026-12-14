@@ -85,6 +85,12 @@ pub struct Extras {
 
 pub struct Session {
     pub chart: Chart,
+    /// Each study's output as computed in the last recompute (before styling), by study id: what a shell's legend reads
+    /// (hidden studies and net volume aren't computed here).
+    pub study_outputs: Vec<(String, crate::indicators::StudyOutput)>,
+    /// The shell's own rule for 24-hour VWAP sessions, when it mirrors one (the Mac's counts perpetual-backed index
+    /// names too); else `utc_sessions`.
+    pub utc_override: Option<bool>,
     pub symbol: String,
     pub interval: Interval,
     pub studies: Vec<StudyRecord>,
@@ -159,6 +165,8 @@ impl Session {
             events: vec![],
             events_symbol: String::new(),
             prefs: Default::default(),
+            study_outputs: vec![],
+            utc_override: None,
             system_dark: dark,
             fine_bars: HashMap::new(),
             extras_for: String::new(),
@@ -969,6 +977,9 @@ impl Session {
                 dashed: m.dashed.unwrap_or(false),
             })
             .collect();
+        // 24-hour markets start VWAP sessions at 00:00 UTC (as ChartView asks for them).
+        let utc = self.utc_override.unwrap_or_else(|| self.utc_sessions());
+        let mut study_outputs = vec![];
         let mut overlays = vec![];
         let mut overlay_keys = vec![];
         let mut panes = vec![];
@@ -1003,7 +1014,9 @@ impl Session {
                 let data = self.net_volume.get(&o.data_key(&self.symbol, self.interval));
                 crate::net_volume::output(&o, &s.color, data, bars, self.interval, chrono_tz::America::New_York, &display(&self.symbol))
             } else {
-                s.compute(bars, intraday)
+                let o = s.compute_sessions(bars, intraday, utc);
+                study_outputs.push((r.id.clone(), o.clone()));
+                o
             };
             let (out, precision, level_fill) = s.styled(raw);
             if s.kind.overlay() {
@@ -1029,6 +1042,7 @@ impl Session {
         self.chart.overlays = overlays;
         self.chart.overlay_keys = overlay_keys;
         self.chart.panes = panes;
+        self.study_outputs = study_outputs;
         self.chart.profiles = self.profile_layers();
         self.chart.layers = self.resolved_layers();
     }

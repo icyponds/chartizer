@@ -43,6 +43,22 @@ pub extern "C" fn cz_mirror_state(h: *mut Session, json: *const c_char) -> i32 {
     })
 }
 
+/// The studies the session computed in its last recompute, for these ids (a JSON array of study ids), in the
+/// `cz_studies` handle's shape (read with `cz_studies_meta` / `_values` / `_colors`, freed with `cz_studies_free`); an
+/// id it has no output for (a hidden study, net volume) is `null` in the meta. NULL when the ids can't be read.
+#[no_mangle]
+pub extern "C" fn cz_mirror_studies(h: *mut Session, ids: *const c_char) -> *mut crate::swift_fast::CzStudies {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let s = session(h)?;
+        let ids: Vec<String> = serde_json::from_str(text(ids)).ok()?;
+        let outs = ids.iter().map(|id| s.study_outputs.iter().find(|e| e.0 == *id).map(|e| e.1.clone())).collect();
+        crate::swift_fast::pack(outs)
+    }))
+    .ok()
+    .flatten()
+    .unwrap_or(std::ptr::null_mut())
+}
+
 /// The view (`v`, `n` ≥ 9 numbers): width, height, right offset, bars across, manual range low and high, crosshair x
 /// and y, another chart's crosshair time (unix seconds); NaN for none. Then (n ≥ 13) the pane being resized and its
 /// height, the pane being stretched and its stretch (NaN for none), then x, y, w, h of each box drawing labels keep

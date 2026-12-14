@@ -147,7 +147,8 @@ pub extern "C" fn cz_ma(kind: *const c_char, x: *const f64, n: usize, len: usize
 /// A chart's studies computed on one bar set (`cz_studies`).
 pub struct CzStudies {
     meta: CString,
-    outs: Vec<StudyOutput>,
+    /// None: a study the handle has no answer for (meta `null`).
+    outs: Vec<Option<StudyOutput>>,
     /// Per study, per line: the index of each bar's color in the line's palette (lines with per-bar colors only).
     colors: Vec<Vec<Vec<u8>>>,
 }
@@ -171,55 +172,69 @@ pub extern "C" fn cz_studies(specs: *const c_char, bars: *const f64, n: usize, o
                 _ => s.compute_sessions(&b, intraday != 0, utc != 0),
             })
             .collect();
-        let mut colors = Vec::with_capacity(outs.len());
-        let mut too_many = false;
-        let meta: Vec<Value> = outs
-            .iter()
-            .map(|o| {
-                let mut cs = Vec::with_capacity(o.lines.len());
-                let lines: Vec<Value> = o
-                    .lines
-                    .iter()
-                    .map(|l| {
-                        let mut m = json!({"name": l.name, "color": l.color, "style": l.style.name(), "width": swift_call::hex(l.width),
-                                           "hidden": l.hidden});
-                        let mut idx = Vec::new();
-                        if let Some(c) = &l.colors {
-                            let mut palette: Vec<&str> = Vec::new();
-                            idx.reserve(c.len());
-                            for s in c {
-                                let i = palette.iter().position(|p| p == s).unwrap_or_else(|| {
-                                    palette.push(s);
-                                    palette.len() - 1
-                                });
-                                idx.push(i as u8);
-                            }
-                            too_many |= palette.len() > 256;
-                            m["palette"] = json!(palette);
-                        }
-                        cs.push(idx);
-                        m
-                    })
-                    .collect();
-                colors.push(cs);
-                json!({
-                    "lines": lines,
-                    "levels": o.levels.iter().map(|x| swift_call::hex(*x)).collect::<Vec<_>>(),
-                    "range": o.range.map(|r| json!([swift_call::hex(r.0), swift_call::hex(r.1)])).unwrap_or(Value::Null),
-                    "fills": o.fills.iter().map(|f| json!([f.0, f.1, f.2])).collect::<Vec<_>>(),
-                })
-            })
-            .collect();
-        // More than 256 colors on one line can't be indexed by a byte: let Swift compute it.
-        if too_many {
-            return None;
-        }
-        let meta = CString::new(Value::Array(meta).to_string()).ok()?;
-        Some(Box::into_raw(Box::new(CzStudies { meta, outs, colors })))
+        pack(outs.into_iter().map(Some).collect())
     }))
     .ok()
     .flatten()
     .unwrap_or(std::ptr::null_mut())
+}
+
+/// The handle for these outputs: the meta text and each line's per-bar colors as palette indices. None when a line has
+/// more than 256 colors (a byte can't index them).
+fn pack_outputs(outs: Vec<Option<StudyOutput>>) -> Option<CzStudies> {
+    let mut colors = Vec::with_capacity(outs.len());
+    let mut too_many = false;
+    let meta: Vec<Value> = outs
+        .iter()
+        .map(|o| {
+            let Some(o) = o else {
+                colors.push(vec![]);
+                return Value::Null;
+            };
+            let mut cs = Vec::with_capacity(o.lines.len());
+            let lines: Vec<Value> = o
+                .lines
+                .iter()
+                .map(|l| {
+                    let mut m = json!({"name": l.name, "color": l.color, "style": l.style.name(), "width": swift_call::hex(l.width),
+                                       "hidden": l.hidden});
+                    let mut idx = Vec::new();
+                    if let Some(c) = &l.colors {
+                        let mut palette: Vec<&str> = Vec::new();
+                        idx.reserve(c.len());
+                        for s in c {
+                            let i = palette.iter().position(|p| p == s).unwrap_or_else(|| {
+                                palette.push(s);
+                                palette.len() - 1
+                            });
+                            idx.push(i as u8);
+                        }
+                        too_many |= palette.len() > 256;
+                        m["palette"] = json!(palette);
+                    }
+                    cs.push(idx);
+                    m
+                })
+                .collect();
+            colors.push(cs);
+            json!({
+                "lines": lines,
+                "levels": o.levels.iter().map(|x| swift_call::hex(*x)).collect::<Vec<_>>(),
+                "range": o.range.map(|r| json!([swift_call::hex(r.0), swift_call::hex(r.1)])).unwrap_or(Value::Null),
+                "fills": o.fills.iter().map(|f| json!([f.0, f.1, f.2])).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    // More than 256 colors on one line can't be indexed by a byte: let Swift compute it.
+    if too_many {
+        return None;
+    }
+    let meta = CString::new(Value::Array(meta).to_string()).ok()?;
+    Some(CzStudies { meta, outs, colors })
+}
+
+pub(crate) fn pack(outs: Vec<Option<StudyOutput>>) -> Option<*mut CzStudies> {
+    pack_outputs(outs).map(|h| Box::into_raw(Box::new(h)))
 }
 
 /// `[{"lines":[{"name","color","style","width"(hex),"hidden","palette"?}],"levels":[hex],"range":[hex,hex]|null,
@@ -232,7 +247,9 @@ pub extern "C" fn cz_studies_meta(h: *const CzStudies) -> *const c_char {
 /// A line's values (`*len` of them), owned by the handle.
 #[no_mangle]
 pub extern "C" fn cz_studies_values(h: *const CzStudies, study: usize, line: usize, len: *mut usize) -> *const f64 {
-    let Some(l) = (unsafe { h.as_ref() }).and_then(|h| h.outs.get(study)).and_then(|o| o.lines.get(line)) else { return std::ptr::null() };
+    let Some(l) = (unsafe { h.as_ref() }).and_then(|h| h.outs.get(study)).and_then(|o| o.as_ref()).and_then(|o| o.lines.get(line)) else {
+        return std::ptr::null();
+    };
     if !len.is_null() {
         unsafe { *len = l.values.len() };
     }

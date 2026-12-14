@@ -2,18 +2,12 @@ import Foundation
 import CoreGraphics
 import ChartizerFFI
 
-/// Drawings' geometry and edits (ChartView): bar index ↔ time (past either end by the bar spacing), a drawing's
-/// outline on screen, whether a click hits it, which handle a drag starts on, and the points after a handle or body
-/// drag. The rules are the Rust core's (core/chartizer-core/src/drawings.rs, which the other platforms use too),
-/// called directly (`cz_drawing`); ChartView draws.
+/// Drawings' edits (ChartView): bar index ↔ time (past either end by the bar spacing), whether a click hits a drawing,
+/// which handle a drag starts on, and the points after a handle or body drag. The rules are the Rust core's
+/// (core/chartizer-core/src/drawings.rs, which the other platforms use too), called directly (`cz_drawing`); the core's
+/// draw list draws them.
 enum ChartDrawings {
-    /// A drawing's outline: a rectangle (the area tools) or line segments (each its own subpath).
-    enum Shape: Equatable {
-        case rect(CGRect)
-        case lines([CGPoint])   // pairs: start, end
-    }
-
-    private static func call(_ op: Int32, _ bars: [Bar], _ a: [Double]) -> (Int32, [Double]) {
+    static func call(_ op: Int32, _ bars: [Bar], _ a: [Double]) -> (Int32, [Double]) {
         var out = [Double](repeating: .nan, count: 10)
         let n = bars.count
         let rc: Int32 = RustCore.withBars(bars) { (b: UnsafePointer<Double>?) -> Int32 in
@@ -44,23 +38,10 @@ enum ChartDrawings {
         return rc == 1 ? Date(timeIntervalSinceReferenceDate: t) : Date()
     }
 
-    private static func shapeArgs(_ tool: DrawingTool, _ a: CGPoint, _ b: CGPoint, _ c: CGPoint?, _ plot: CGRect) -> [Double] {
+    static func shapeArgs(_ tool: DrawingTool, _ a: CGPoint, _ b: CGPoint, _ c: CGPoint?, _ plot: CGRect) -> [Double] {
         let k = Double(DrawingTool.allCases.firstIndex(of: tool) ?? 0)
         return [k, Double(a.x), Double(a.y), Double(b.x), Double(b.y), c == nil ? 0 : 1, Double(c?.x ?? 0), Double(c?.y ?? 0),
                 Double(plot.minX), Double(plot.minY), Double(plot.width), Double(plot.height)]
-    }
-
-    /// A drawing's outline from its points on screen (`c`: the channel's width point or a position's stop).
-    static func outline(_ tool: DrawingTool, a: CGPoint, b: CGPoint, c: CGPoint?, plot: CGRect) -> Shape {
-        let (rc, o) = call(3, [], shapeArgs(tool, a, b, c, plot))
-        guard rc == 1 else { return .lines([]) }
-        if o[0] == 1 { return .rect(CGRect(x: o[1], y: o[2], width: o[3], height: o[4])) }
-        var pts: [CGPoint] = []
-        for k in 0..<Int(o[1]) {
-            pts.append(CGPoint(x: o[2 + k * 4], y: o[3 + k * 4]))
-            pts.append(CGPoint(x: o[4 + k * 4], y: o[5 + k * 4]))
-        }
-        return .lines(pts)
     }
 
     /// A click at `p` on the drawing: within its outline's stroke of `width` (butt ends, square corners), or inside an

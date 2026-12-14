@@ -33,7 +33,23 @@ enum ChartTimeZone {
 
     /// The symbol, or a formula's symbols, that show a crypto perpetual for an index name (IndexCFD, a user choice).
     static func perpBacked(_ symbol: String) -> [String] {
-        ([symbol] + (Expr.parse(symbol)?.symbols.sorted() ?? [])).filter(IndexCFD.perpBacked)
+        ([symbol] + formulaSymbols(symbol)).filter(IndexCFD.perpBacked)
+    }
+
+    nonisolated(unsafe) private static var formulaMemo: [String: [String]] = [:]
+
+    /// A formula's symbols, sorted (none for a plain symbol): kept per text, as the chart asks every frame and parsing
+    /// is a core call.
+    private static func formulaSymbols(_ symbol: String) -> [String] {
+        memoLock.lock()
+        if let s = formulaMemo[symbol] { memoLock.unlock(); return s }
+        memoLock.unlock()
+        let s = Expr.parse(symbol)?.symbols.sorted() ?? []
+        memoLock.lock()
+        if formulaMemo.count >= 512 { formulaMemo.removeAll(keepingCapacity: true) }
+        formulaMemo[symbol] = s
+        memoLock.unlock()
+        return s
     }
 
     static func isValid(_ setting: String) -> Bool { RustCore.zoneValid(setting) ?? false }

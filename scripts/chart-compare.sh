@@ -12,8 +12,7 @@
 #       two copies of one build first to see what moves between runs).
 #       Extra debug hooks for both copies go in CHART_COMPARE_ENV, e.g. CHART_COMPARE_ENV="CHARTIZER_HOVER=420,180" runs
 #       every step with the crosshair at that point.
-#       CHART_COMPARE_ENV_NEW goes to the new copy only: CHART_COMPARE_ENV_NEW=CHARTIZER_DRAWLIST=1 with the same app twice
-#       compares ChartView's own drawing with the core session's draw list.
+#       CHART_COMPARE_ENV_NEW goes to the new copy only (e.g. a debug hook one build has and the other lacks).
 # The copies are stopped at the end; PNGs and timings stay in the out dir (default $TMPDIR/chart-compare).
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

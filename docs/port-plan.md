@@ -403,7 +403,18 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
       state JSON every frame, and sends an empty state when only the bars moved. The frame bench counts each path's
       recompute into its frames on screen (ChartView's `recompute` ran outside them). Same build, live BTC-USD 1m
       with BB + RSI: draw 0.541 vs 0.562 ms, on screen 3.069 vs 3.640 ms (core vs Swift).
-  - [ ] (c) The core's list by default; ChartView's draw code and the per-frame wrappers go.
+  - [x] (c) The core's list is how the Mac and iOS draw the chart (also with `CHARTIZER_RUST_CORE_OFF=1`; no
+    `CHARTIZER_DRAWLIST` switch): ChartView's drawing (about 950 lines: price, studies, panes, axes, events, drawings,
+    profiles, their labels) is gone. The per-frame wrappers only the old drawing called (`ChartAxes.compute` /
+    `cz_chart_axes`, `ChartPanes.scale` / `cz_pane_scale`, `ChartDrawings.outline`) moved to the tests
+    (ChartWrappers.swift), which still check them against the recorded Swift answers. ChartView's legend, hit tests
+    and menus read the studies the session computed (`cz_mirror_studies`, the `cz_studies` handle's shape) instead of
+    computing them again; it computes only those the session skips (hidden ones). The session takes the Mac's
+    24-hour-VWAP rule (`utcSessions`). Formula symbols are kept per text (`ChartTimeZone.perpBacked` ran a core parse
+    every frame). chart-compare against the commit before: 0 differences
+    but ±1 antialiasing noise (3 px drawings, 154 px base with the crosshair). Mac stripped binary 10,375,728 →
+    10,241,360 bytes (−134,368). Frame times (live BTC-USD 1m, BB + RSI, ChartView's recompute counted in): draw
+    0.58 vs 0.64 ms, on screen 3.97 vs 4.01 ms (means of 10 old / new rounds on a quiet machine).
   - [ ] (d) Gestures and view state to the Session.
   - [ ] (e) The session commands to cz_control.
 

@@ -8,7 +8,7 @@ import ImageIO
 /// `chart-<n>.png` (left to right, top to bottom), for pixel comparisons between builds. With
 /// `CHARTIZER_FRAME_BENCH=<n>` too, each chart is also drawn offscreen n more times and `chart-<n>.txt` gets the median
 /// time of its `draw` (ms) and the median of the frames drawn on screen since the last capture (live ticks; each with
-/// the recompute its new data cost, `timedData`).
+/// all the work its new data cost: the core session's recompute in the draw, ChartView's `recompute` before it).
 @MainActor final class ChartCaptures {
     static let shared = ChartCaptures()
 
@@ -28,9 +28,6 @@ import ImageIO
     var screenTimes: [Double] = []
     private var offscreen = false
 
-    /// Data work (ms) since the last frame on screen, counted into that frame.
-    private var dataTime = 0.0
-
     /// Times one chart draw (only while benchmarking).
     func timed(_ f: () -> Void) {
         guard Self.benchRuns > 0 else { f(); return }
@@ -40,9 +37,11 @@ import ImageIO
         if offscreen { offscreenTimes.append(ms) } else { screenTimes.append(ms + dataTime); dataTime = 0 }
     }
 
-    /// Times a chart's recompute on new data (the indicators, lines and events it draws), counted into the next frame
-    /// on screen: a frame's time is then the work a tick costs, whether done before the draw or in it (the core's draw
-    /// list recomputes in its draw).
+    /// Data work (ms) since the last frame on screen, counted into that frame.
+    private var dataTime = 0.0
+
+    /// Times work a chart does on new data outside its draw (ChartView's `recompute`), counted into the next frame on
+    /// screen: a frame's time is then all the work a tick costs.
     func timedData(_ f: () -> Void) {
         guard Self.benchRuns > 0 else { f(); return }
         let t = DispatchTime.now().uptimeNanoseconds

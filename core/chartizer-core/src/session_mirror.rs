@@ -173,6 +173,9 @@ impl Session {
                 }
             }
         }
+        if let Some(u) = v["utcSessions"].as_bool() {
+            self.utc_override = Some(u);
+        }
         if let Some(m) = v["magnetActive"].as_bool() {
             self.chart.magnet = m;
         }
