@@ -80,3 +80,22 @@ fn study_style_applies_and_round_trips() {
     s.command(&json!({"cmd":"updateStudy","id":rsi,"showLevels":false}));
     assert!(s.chart.panes[0].out.levels.is_empty());
 }
+
+#[test]
+fn chart_style_commands_and_saved_with_settings() {
+    let mut s = Session::new(false);
+    let r = s.command(&json!({"cmd":"setChartStyle","style":{"thickness":0.4,"areaOpacity":0.3,"type":"Area"}}));
+    assert_eq!(r["style"]["thickness"], 0.4);
+    assert_eq!(r["style"]["type"], "Area");
+    assert_eq!(r["defaults"]["baselineLevel"], 0.5);
+    let saved = s.settings_json();
+    assert_eq!(saved["chartStyle"]["areaOpacity"], 0.3);
+    let mut t = Session::new(false);
+    t.apply_settings(&saved);
+    assert_eq!(t.command(&json!({"cmd":"chartStyle"}))["style"], r["style"]);
+    let back = s.command(&json!({"cmd":"setChartStyle","reset":true,"keepType":true}));
+    assert_eq!(back["style"]["thickness"], 0.7);
+    assert_eq!(back["style"]["type"], "Area");
+    let back = s.command(&json!({"cmd":"setChartStyle","reset":true}));
+    assert_eq!(back["style"]["type"], "Candles");
+}
