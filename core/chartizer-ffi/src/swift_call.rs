@@ -57,6 +57,14 @@ fn dispatch(f: &str, v: &Value) -> R {
         "exprCombine" => expr_combine(v),
         "analyze" => analyze(v),
         "portfolioBuild" => portfolio_build(v),
+        // The book "PF:" symbols chart through the router (PortfolioBook.set): `{"text"}` (portfolios.json's text).
+        "portfoliosSet" => {
+            let f = chartizer_core::portfolios::PortfoliosFile::parse_swift(st(&v["text"])).ok_or("text")?;
+            chartizer_data::portfolio::set_portfolios(&f);
+            Ok(json!({}))
+        }
+        // The latest daily series the router built for a portfolio (PortfolioBook.result): `{"id"}` → `{"r": result | null}`.
+        "portfolioResult" => Ok(json!({ "r": chartizer_data::portfolio::result_by_id(st(&v["id"])).map(|r| result_json(&r)) })),
         "portfolioLonger" => Ok(result_json(&pf::longer(&result_from(&v["daily"])?, interval(&v["interval"])?))),
         "profile" => {
             let (from, to) = (opt_num(&v["from"])?, opt_num(&v["to"])?);

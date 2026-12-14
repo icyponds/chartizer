@@ -184,14 +184,10 @@ fn encode(s: &str) -> String {
 /// A symbol's bars for a timeframe, cleaned and resampled: crypto from Coinbase, everything else from Yahoo.
 /// `extended`: pre- and post-market bars on intraday charts.
 pub fn bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
-    // Portfolios ("PF:NAME", "PFGEO:NAME"): built from their holdings (set the book with `set_portfolios`).
-    if chartizer_core::portfolio::Portfolio::is_portfolio(symbol) {
-        return portfolio::bars(symbol, interval, extended);
-    }
-    if let Some(e) = chartizer_core::expr::Expr::parse(symbol) {
-        return formula_bars(&e, interval, extended);
-    }
-    leaf_bars(symbol, interval, extended)
+    // The Mac's routing (router.rs): portfolios ("PF:NAME", "PFGEO:NAME", from the book `set_portfolios` set) built
+    // from their holdings, formulas from their tickers, plain symbols by source; daily dates in the device's zone.
+    let r = router::Route { extended, brokers: true };
+    router::bars(symbol, interval, r, chartizer_core::timezones::local_zone(), &mut router::Notes::default())
 }
 
 fn leaf_bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
@@ -206,22 +202,17 @@ pub fn quote(symbol: &str) -> Result<Quote, DataError> {
 
 /// `brokers`: ask the connected brokers first (false when the caller already did).
 fn quote_with(symbol: &str, brokers: bool) -> Result<Quote, DataError> {
-    if chartizer_core::portfolio::Portfolio::is_portfolio(symbol) {
-        return quotes(&[symbol.to_string()]).into_iter().next().map(|(_, q)| q).ok_or_else(|| DataError::BadResponse(format!("No quote for {symbol}")));
-    }
-    if let Some(e) = chartizer_core::expr::Expr::parse(symbol) {
-        let qs: std::collections::HashMap<String, Quote> = quotes(&e.symbols()).into_iter().collect();
-        let price = e.eval(&|s| qs.get(s).map(|q| q.price));
-        let prev = e.eval(&|s| qs.get(s).map(|q| q.previous_close));
-        return match (price, prev) {
-            (Some(price), Some(previous_close)) => Ok(Quote { price, previous_close, ..Default::default() }),
-            _ => Err(DataError::BadResponse(format!("No quote for {symbol}"))),
-        };
-    }
     let r = router::Route { extended: false, brokers };
-    router::leaf_quotes(&[symbol.to_string()], r, &mut router::Notes::default())
+    router::quotes(&[symbol.to_string()], r, chartizer_core::timezones::local_zone(), &mut router::Notes::default())
         .remove(symbol)
         .ok_or_else(|| DataError::BadResponse(format!("No quote for {symbol}")))
+}
+
+/// Remembers the currency a shell already knows a symbol trades in (the Mac's SymbolNames), as if a quote had said it.
+pub fn remember_currency(symbol: &str, currency: &str) {
+    if let (false, Ok(mut m)) = (currency.is_empty(), currencies().lock()) {
+        m.insert(symbol.trim().to_uppercase(), currency.to_string());
+    }
 }
 
 fn currencies() -> &'static Mutex<HashMap<String, String>> {
@@ -246,29 +237,6 @@ pub fn currency(symbol: &str) -> Option<String> {
         return p.split_once('-').map(|(_, q)| q.to_string());
     }
     currencies().lock().ok()?.get(&u).cloned()
-}
-
-/// A spread or ratio ("AAPL/COST", "(NVDA+AMD)/2"): each ticker's bars fetched in parallel, matched by time (by
-/// date on daily and longer charts), as ExpressionProvider in the Mac app.
-fn formula_bars(e: &chartizer_core::expr::Expr, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
-    use std::collections::{HashMap, HashSet};
-    let tz = chrono_tz::America::New_York;
-    let handles: Vec<_> = e
-        .symbols()
-        .into_iter()
-        .map(|s| std::thread::spawn(move || (s.clone(), leaf_bars(&s, interval, extended))))
-        .collect();
-    let mut series: HashMap<String, HashMap<u64, Bar>> = HashMap::new();
-    let mut times: Option<HashSet<u64>> = None;
-    for h in handles {
-        let (s, r) = h.join().map_err(|_| DataError::BadResponse("fetch failed".into()))?;
-        let m: HashMap<u64, Bar> = r?.into_iter().map(|b| (chartizer_core::expr::bucket(b.time, interval, tz).to_bits(), b)).collect();
-        let keys: HashSet<u64> = m.keys().copied().collect();
-        times = Some(match times { Some(t) => t.intersection(&keys).copied().collect(), None => keys });
-        series.insert(s, m);
-    }
-    let ts: Vec<f64> = times.unwrap_or_default().into_iter().map(f64::from_bits).collect();
-    Ok(chartizer_core::expr::combine(e, &series, &ts))
 }
 
 /// A symbol's Yahoo bars for a timeframe as Yahoo sent them (daily FX closes repaired), with the currency; not yet
@@ -329,44 +297,10 @@ pub fn yahoo_quote_meta(symbol: &str) -> Result<(Quote, QuoteMeta), DataError> {
 /// Quotes for many symbols, fetched in parallel; symbols that fail are left out. A portfolio ("PF:NAME") is valued
 /// from its holdings' quotes (fetched with the rest) and the shares its series ended with.
 pub fn quotes(syms: &[String]) -> Vec<(String, Quote)> {
-    use chartizer_core::portfolio::Portfolio;
-    if !syms.iter().any(|s| Portfolio::is_portfolio(s)) {
-        return leaf_quotes(syms);
-    }
-    let pfs: Vec<(String, chartizer_core::portfolios::SavedPortfolio)> =
-        syms.iter().filter(|s| Portfolio::is_portfolio(s) && !portfolio::is_geo(s)).filter_map(|s| portfolio::portfolio(s).map(|p| (s.clone(), p))).collect();
-    let mut leaves: Vec<String> = syms.iter().filter(|s| !Portfolio::is_portfolio(s)).cloned().collect();
-    for (_, p) in &pfs {
-        for h in &p.holdings {
-            if !leaves.contains(&h.holding.symbol) {
-                leaves.push(h.holding.symbol.clone());
-            }
-        }
-    }
-    // The holdings' quotes, and each portfolio's daily series when nothing has built it yet, side by side.
-    let (fetched, _) = std::thread::scope(|s| {
-        let q = s.spawn(|| leaf_quotes(&leaves));
-        let builds: Vec<_> = pfs
-            .iter()
-            .filter(|(_, p)| portfolio::result(p).is_none())
-            .map(|(_, p)| s.spawn(move || portfolio::series(p, Interval::D1, &portfolio::Net { extended: false }).ok()))
-            .collect();
-        let b: Vec<_> = builds.into_iter().map(|h| h.join().ok().flatten()).collect();
-        (q.join().unwrap_or_default(), b)
-    });
-    let map: HashMap<String, Quote> = fetched.iter().cloned().collect();
-    let mut out: Vec<(String, Quote)> = fetched.into_iter().filter(|(k, _)| syms.contains(k)).collect();
-    for (s, _) in &pfs {
-        if let Some(q) = portfolio::quote(s, &map, &portfolio::Net { extended: false }) {
-            out.push((s.clone(), q));
-        }
-    }
-    out
-}
-
-fn leaf_quotes(syms: &[String]) -> Vec<(String, Quote)> {
-    // The Mac's routing (router.rs): grouped by source, brokers first for what Yahoo would serve.
-    let mut q = router::leaf_quotes(syms, router::Route { extended: false, brokers: true }, &mut router::Notes::default());
+    // The Mac's routing (router.rs): grouped by source, brokers first for what Yahoo would serve; formulas from their
+    // tickers' quotes, portfolios from their holdings'.
+    let r = router::Route { extended: false, brokers: true };
+    let mut q = router::quotes(syms, r, chartizer_core::timezones::local_zone(), &mut router::Notes::default());
     syms.iter().filter_map(|s| q.remove(s).map(|x| (s.clone(), x))).collect()
 }
 

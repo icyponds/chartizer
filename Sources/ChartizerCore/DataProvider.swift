@@ -304,9 +304,13 @@ struct RoutedProvider: DataProvider {
     /// Brokers first for what Yahoo would serve (the data check asks Yahoo alone).
     private var brokers: Bool { stocks is BrokerFirstProvider }
 
+    /// Plain symbols and formulas routed by the core (router.rs) when the data feeds run there; the Swift routing
+    /// below is the fallback.
+    private var coreRoutes: Bool { RustRoute.on }
+
     private func leafBars(_ symbol: String, _ interval: Interval) async throws -> [Bar] {
         // Routed by the core (router.rs) when the data feeds run there; the Swift routing below is the fallback.
-        if RustCore.enabled, RustCore.dataFeeds, !RustRoute.off { return try await RustRoute.bars(symbol, interval, brokers: brokers) }
+        if coreRoutes { return try await RustRoute.bars(symbol, interval, brokers: brokers) }
         // An index name (NAS100, US500) shows the market picked for it: a perpetual, the future or the cash index.
         if let e = IndexCFD.effective(symbol) { return try await leafBars(e, interval) }
         let raw = try await rawLeafBars(symbol, interval)
@@ -340,6 +344,8 @@ struct RoutedProvider: DataProvider {
     }
 
     func bars(symbol: String, interval: Interval) async throws -> [Bar] {
+        // Portfolios, formulas and plain symbols alike when the core routes (router.rs).
+        if coreRoutes { return try await RustRoute.bars(symbol, interval, brokers: brokers) }
         if Portfolio.isPortfolio(symbol) {
             guard let p = PortfolioBook.shared.portfolio(symbol) else { throw DataError.badResponse("No portfolio called \(SymbolMap.display(symbol))") }
             if let why = p.problems.first { throw DataError.badResponse(why) }
@@ -355,7 +361,7 @@ struct RoutedProvider: DataProvider {
     }
 
     private func leafQuotes(_ symbols0: [String]) async throws -> [String: Quote] {
-        if RustCore.enabled, RustCore.dataFeeds, !RustRoute.off { return await RustRoute.quotes(symbols0, brokers: brokers) }
+        if coreRoutes { return await RustRoute.quotes(symbols0, brokers: brokers) }
         let index = Dictionary(symbols0.compactMap { s in IndexCFD.effective(s).map { (s, $0) } }, uniquingKeysWith: { a, _ in a })
         if !index.isEmpty {
             var out = try await leafQuotes(Array(Set(symbols0.filter { index[$0] == nil } + index.values)))
@@ -380,6 +386,7 @@ struct RoutedProvider: DataProvider {
     }
 
     func quotes(symbols: [String]) async throws -> [String: Quote] {
+        if coreRoutes { return await RustRoute.quotes(symbols, brokers: brokers) }
         let pfs = symbols.filter(Portfolio.isPortfolio).compactMap { s in PortfolioBook.shared.portfolio(s).map { (s, $0) } }
         let rest = symbols.filter { !Portfolio.isPortfolio($0) }
         let exprs = rest.compactMap { s in Expr.parse(s).map { (s, $0) } }
@@ -420,12 +427,25 @@ struct RoutedProvider: DataProvider {
 enum RustRoute {
     /// Tests: the Swift routing instead, to compare.
     nonisolated(unsafe) static var off = false
+    /// Whether the core routes (the data feeds run there and no test asked for the Swift routing).
+    static var on: Bool { RustCore.enabled && RustCore.dataFeeds && !off }
 
     private static func args(brokers: Bool) -> [String: Any] {
         if brokers { BrokerHub.shared.prepare() }
         let prefs: [String: Any] = ["crypto.feeds": LocalPrefs.shared.stringMap("crypto.feeds"),
                                     "index.feeds": LocalPrefs.shared.stringMap("index.feeds")]
-        return ["brokers": brokers, "prefs": prefs, "eth": LocalPrefs.shared.bool("chart.eth")]
+        return ["brokers": brokers, "prefs": prefs, "eth": LocalPrefs.shared.bool("chart.eth"), "tz": TimeZone.current.identifier]
+    }
+
+    /// The currencies SymbolNames knows for the holdings of the portfolios among `symbols` (what the Swift engine read).
+    private static func currencies(_ symbols: [String]) -> [String: String] {
+        var out: [String: String] = [:]
+        for s in symbols where Portfolio.isPortfolio(s) {
+            for h in PortfolioBook.shared.portfolio(s)?.holdings ?? [] {
+                if let c = SymbolNames.shared.currency(h.symbol) { out[h.symbol] = c }
+            }
+        }
+        return out
     }
 
     private static func apply(_ r: [String: Any], brokers: Bool) {
@@ -446,6 +466,7 @@ enum RustRoute {
         var a = args(brokers: brokers)
         a["symbol"] = symbol
         a["interval"] = interval.rawValue
+        a["currencies"] = currencies([symbol])
         guard let r = await RustData.reply("routeBars", a) else { throw DataError.badResponse("Unexpected response") }
         apply(r, brokers: brokers)
         if let e = (r["failed"] ?? r["error"]) as? String { throw DataError.badResponse(e) }
@@ -457,6 +478,7 @@ enum RustRoute {
         guard !symbols.isEmpty else { return [:] }
         var a = args(brokers: brokers)
         a["symbols"] = symbols
+        a["currencies"] = currencies(symbols)
         guard let r = await RustData.reply("routeQuotes", a) else { return [:] }
         apply(r, brokers: brokers)
         var out: [String: Quote] = [:]
