@@ -16,6 +16,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 pub fn open(state: &Shared, ui: &Rc<Ui>) {
+    open_on(state, ui, None);
+}
+
+/// The same, on a tab ("overview", "earnings", "estimates", "dividends", "statements"; AI control's open_panel `tab`).
+pub fn open_on(state: &Shared, ui: &Rc<Ui>, tab: Option<String>) {
     let (symbol, contact) = {
         let st = state.borrow();
         (st.s.symbol.clone(), st.s.prefs.sec_contact.clone())
@@ -58,7 +63,7 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
                 stack.add_titled_with_icon(&scrolled(&estimates(&f, dark)), Some("estimates"), "Estimates", "x-office-presentation-symbolic");
                 stack.add_titled_with_icon(&scrolled(&dividends(&f, Rc::new((divs, splits)), dark)), Some("dividends"), "Dividends", "office-calendar-symbolic");
                 stack.add_titled_with_icon(&scrolled(&statements(&f)), Some("statements"), "Statements", "view-list-symbolic");
-                match env("CHARTIZER_FIN_TAB").as_deref() {
+                match tab.or_else(|| env("CHARTIZER_FIN_TAB")).as_deref() {
                     Some(t @ ("overview" | "estimates" | "dividends" | "statements")) => stack.set_visible_child_name(t),
                     _ => stack.set_visible_child_name("earnings"),
                 }

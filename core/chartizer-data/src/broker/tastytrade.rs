@@ -377,14 +377,15 @@ pub mod dxlink {
         }
     }
 
-    /// COMPACT feed data: ["Candle", [eventType, symbol, time, open, high, low, close, volume, eventType, …]].
+    /// COMPACT feed data: ["Candle", [eventType, symbol, time, open, high, low, close, volume, eventType, …]]. A
+    /// candle without a volume ("NaN", which DXLink sends for instruments it has none for) gets 0.
     pub fn parse_compact(v: &Value) -> Vec<Bar> {
         let Some(flat) = v.as_array().filter(|a| a.len() >= 2).and_then(|a| a[1].as_array()) else { return vec![] };
         let mut out = vec![];
         for row in flat.chunks_exact(8) {
             let (Some(t), Some(o), Some(h), Some(l), Some(c)) = (num(&row[2]), num(&row[3]), num(&row[4]), num(&row[5]), num(&row[6])) else { continue };
             if o.is_finite() && c.is_finite() && o > 0.0 {
-                out.push(Bar { time: t / 1000.0, open: o, high: h, low: l, close: c, volume: num(&row[7]).unwrap_or(0.0) });
+                out.push(Bar { time: t / 1000.0, open: o, high: h, low: l, close: c, volume: num(&row[7]).filter(|v| v.is_finite()).unwrap_or(0.0) });
             }
         }
         out

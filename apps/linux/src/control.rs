@@ -24,6 +24,8 @@ use std::sync::{Arc, Mutex};
 thread_local! {
     /// The window's state, for requests handed to the main thread.
     static CTX: RefCell<Option<(Shared, Rc<Ui>)>> = const { RefCell::new(None) };
+    /// The Settings dialog while it is open (open_settings closes it).
+    static SETTINGS: RefCell<Option<glib::WeakRef<adw::PreferencesDialog>>> = const { RefCell::new(None) };
 }
 
 struct Server {
@@ -177,6 +179,22 @@ fn dispatch(req: Value) -> Value {
             if let Some(id) = r["changes"]["deleteCredential"]["account"].as_str().and_then(|a| a.strip_prefix("broker.")) {
                 crate::sources::store_delete(id);
             }
+            // What a data command changed (saved strategies, the options panel, settings files) is applied on the
+            // main thread, with the notice when it changed something.
+            let has_changes = r["changes"].as_object().is_some_and(|c| c.keys().any(|k| k != "deleteCredential"));
+            if has_changes || r["mutates"] == true {
+                let (changes, mutates, name) = (r["changes"].clone(), r["mutates"] == true, q["command"].as_str().unwrap_or("").to_string());
+                glib::MainContext::default().invoke(move || {
+                    CTX.with(|c| {
+                        if let Some((state, ui)) = c.borrow().as_ref() {
+                            apply(state, ui, &changes);
+                            if mutates {
+                                show_toast(state, ui, &name);
+                            }
+                        }
+                    })
+                });
+            }
             r
         }
         Err(_) => json!({"ok": false, "error": "Timed out"}),
@@ -196,7 +214,7 @@ fn state_json(state: &Shared) -> Value {
         "interval": st.s.interval.name(),
         // Where prefs.json and the other files live (sync tools), and the window's grid (grid tools).
         "localDir": config_dir().display().to_string(),
-        "grid": {"preset": st.grid.preset.to_json(), "sync": st.grid.sync.to_json(), "active": st.grid.active},
+        "grid": {"preset": st.grid.preset.to_json(), "sync": st.grid.sync.to_json(), "active": st.grid.active, "cells": st.grid.preset.count()},
     })
 }
 
@@ -313,6 +331,10 @@ fn apply(state: &Shared, ui: &Rc<Ui>, ch: &Value) {
     if ch["applyLayout"].is_object() {
         crate::grid::apply_layout(state, ui, &ch["applyLayout"]);
     }
+    // The options builder's commands show the Options window, as on the Mac.
+    if ch["panel"] == "options" {
+        let _ = WidgetExt::activate_action(&ui.window, "win.options", None);
+    }
     if ch["chart"] == true {
         crate::settings::save(state);
         crate::grid::sync_ui(state, ui);
@@ -325,49 +347,232 @@ fn apply(state: &Shared, ui: &Rc<Ui>, ch: &Value) {
     }
 }
 
-/// Commands the shell runs itself.
+/// The window's grid in the Mac's shape (gridInfo): one window here.
+fn window_info(state: &Shared) -> Value {
+    let iv = crate::grid::interval_state(&state.borrow());
+    let st = state.borrow();
+    let g = &st.grid;
+    let own: Vec<u64> = iv["own"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+    let charts: Vec<Value> = (0..g.preset.count())
+        .map(|k| {
+            let c = if k == g.active { &st.s } else { g.cells.get(k).unwrap_or(&st.s) };
+            json!({"chart": k + 1, "symbol": c.symbol, "timeframe": c.interval.name(), "own_timeframe": own.contains(&(k as u64)),
+                   "chart_type": c.chart.style.kind.name(), "indicators": c.studies.iter().map(|r| r.study.kind.short()).collect::<Vec<_>>()})
+        })
+        .collect();
+    let p = g.preset.to_json();
+    json!({"window": 1, "layout": g.preset.name(), "rows_or_columns": p["groups"], "columns": p["columns"], "active_chart": g.active + 1,
+           "shared_timeframe": iv["shared"], "charts": charts,
+           "sync": {"symbol": g.sync.symbol, "timeframe": g.sync.interval, "crosshair": g.sync.crosshair, "time": g.sync.time},
+           "watchlist_shown": g.show_watchlist})
+}
+
+fn ok(v: Value) -> Value {
+    json!({"ok": true, "result": v})
+}
+
+fn err(e: impl Into<String>) -> Value {
+    json!({"ok": false, "error": e.into()})
+}
+
+/// Reloads the charts whose timeframe or symbol changed (the active one through `load`) and saves the grid.
+fn reload_cells(state: &Shared, ui: &Rc<Ui>, cells: &[usize]) {
+    let a = state.borrow().grid.active;
+    for &i in cells {
+        if i == a {
+            crate::settings::save(state);
+            crate::grid::sync_ui(state, ui);
+            crate::load(state, ui);
+        } else {
+            crate::grid::load_cell(state, ui, i);
+        }
+    }
+    crate::grid::save_window(state);
+}
+
+/// A chart number of the window (validated as ≥ 1 by the core), 0-based.
+fn chart_index(state: &Shared, args: &Value) -> Result<usize, String> {
+    let n = state.borrow().grid.preset.count();
+    let k = args["chart"].as_i64().unwrap_or(1);
+    if k as usize > n {
+        return Err(format!("No chart {k}; the window has {n}"));
+    }
+    Ok(k as usize - 1)
+}
+
+/// Commands the shell runs itself (the core checked their arguments: `control::validate`). The app has one window and
+/// no window tabs: list_tabs shows that one, select_tab / close_tab / close_window answer for it, and a second window
+/// or tab isn't available (`control::SHELL_SUPPORT`).
 fn shell(state: &Shared, ui: &Rc<Ui>, name: &str, args: &Value) -> Value {
+    if !control::shell_supports(name, "linux") {
+        return err(control::unavailable(name, "Linux"));
+    }
+    if let Err(e) = control::single_window(args) {
+        return err(e);
+    }
+    let changed = |r: Result<Vec<usize>, String>| match r {
+        Ok(cells) => {
+            reload_cells(state, ui, &cells);
+            ok(window_info(state))
+        }
+        Err(e) => err(e),
+    };
     match name {
-        // One window here: its grid, in the Mac's shape (gridInfo).
-        "list_windows" => {
-            let st = state.borrow();
-            let g = &st.grid;
-            let charts: Vec<Value> = (0..g.preset.count())
-                .map(|k| {
-                    let c = if k == g.active { &st.s } else { g.cells.get(k).unwrap_or(&st.s) };
-                    json!({"chart": k + 1, "symbol": c.symbol, "timeframe": c.interval.name(), "own_timeframe": false,
-                           "chart_type": c.chart.style.kind.name(), "indicators": c.studies.iter().map(|r| r.study.kind.short()).collect::<Vec<_>>()})
-                })
-                .collect();
-            json!({"ok": true, "result": [{"window": 1, "layout": g.preset.name(), "active_chart": g.active + 1, "shared_timeframe": st.s.interval.name(),
-                   "charts": charts, "sync": g.sync.to_json(), "watchlist_shown": true}]})
+        "list_windows" => ok(json!([window_info(state)])),
+        "list_tabs" => {
+            let title = ui.window.title().map(|t| t.to_string()).unwrap_or_default();
+            ok(json!([{"tabs": [{"window": 1, "title": title, "key": ui.window.is_active()}], "showing": 1}]))
+        }
+        "select_tab" => {
+            ui.window.present();
+            ok(json!({"window": 1}))
+        }
+        // close_window / close_tab: window 1 is refused by the core ("The main window stays open"); there is no other.
+        "close_window" | "close_tab" => err(format!("No window {}; there are 1", args["window"].as_i64().unwrap_or(0))),
+        "show_watchlist" => {
+            let shown = args["shown"].as_bool().unwrap_or(true);
+            state.borrow_mut().grid.show_watchlist = shown;
+            ui.split.set_show_sidebar(shown);
+            crate::grid::save_window(state);
+            ok(window_info(state))
+        }
+        "set_pane_symbol" => {
+            let k = match chart_index(state, args) {
+                Ok(k) => k,
+                Err(e) => return err(e),
+            };
+            let sym = args["symbol"].as_str().unwrap_or("").to_string();
+            {
+                let mut st = state.borrow_mut();
+                let st = &mut *st;
+                if k == st.grid.active {
+                    st.s.symbol = sym;
+                } else {
+                    st.grid.cells[k].symbol = sym;
+                }
+            }
+            reload_cells(state, ui, &[k]);
+            crate::refresh_quotes(state, ui);
+            ok(window_info(state))
+        }
+        "set_pane_interval" => match chart_index(state, args) {
+            Ok(k) => changed(crate::grid::try_plan_intervals(state, json!({"op": "set", "cell": k, "interval": args["timeframe"]}))),
+            Err(e) => err(e),
+        },
+        "clear_pane_interval" => {
+            let cell = if args["chart"].is_null() {
+                Value::Null
+            } else {
+                match chart_index(state, args) {
+                    Ok(k) => json!(k),
+                    Err(e) => return err(e),
+                }
+            };
+            changed(crate::grid::try_plan_intervals(state, json!({"op": "clear", "cell": cell})))
+        }
+        "set_shared_timeframe" => changed(crate::grid::try_plan_intervals(state, json!({"op": "shared", "interval": args["timeframe"]}))),
+        "show_event_card" => {
+            EVENT_CARD.with(|c| {
+                if let Some(p) = c.borrow_mut().take().and_then(|w| w.upgrade()) {
+                    p.popdown();
+                }
+            });
+            if args["hide"] == true {
+                return ok(json!("closed"));
+            }
+            let spots = state.borrow_mut().s.command(&json!({"cmd": "eventSpots"}));
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+            let pick = control::event_card(&spots, args, now);
+            if pick["spot"].is_object() {
+                // The bubble's place in the area: the active chart's frame plus its place in that chart.
+                let (fx, fy) = {
+                    let st = state.borrow();
+                    st.grid.frames.get(st.grid.active).filter(|_| st.grid.frames.len() > 1).map(|f| (f.0, f.1)).unwrap_or((0.0, 0.0))
+                };
+                let sp = &pick["spot"];
+                let pop = crate::events::card(ui, sp, fx + sp["x"].as_f64().unwrap_or(0.0), fy + sp["y"].as_f64().unwrap_or(0.0));
+                EVENT_CARD.with(|c| *c.borrow_mut() = Some(pop.downgrade()));
+            }
+            ok(pick["shown"].clone())
         }
         "open_settings" => {
+            let open = SETTINGS.with(|s| s.borrow().as_ref().and_then(|w| w.upgrade()));
             if args["close"] == true {
-                return json!({"ok": false, "error": "Close the Settings window from its own close button"});
+                if let Some(d) = open {
+                    d.close();
+                }
+                return ok(json!({"closed": true}));
             }
-            let _ = WidgetExt::activate_action(&ui.window, "win.settings", None);
-            json!({"ok": true, "result": {"section": args["section"].as_str().unwrap_or("general"), "sections": control::SECTIONS}})
+            let d = open.unwrap_or_else(|| {
+                let d = crate::prefs::open_dialog(state, ui);
+                SETTINGS.with(|s| *s.borrow_mut() = Some(d.downgrade()));
+                d
+            });
+            let section = args["section"].as_str();
+            // The sections in this Settings window's pages: General, Appearance, Chart and AI control are on "Chart".
+            if let Some(page) = section.map(|s| match s {
+                "data" => "data-sources",
+                "sync" => "sync",
+                _ => "chart",
+            }) {
+                d.set_visible_page_name(page);
+            }
+            ok(json!({"section": section.unwrap_or("general"), "sections": control::SECTIONS}))
         }
         "screenshot" => match window_png(ui) {
-            Some(png) => json!({"ok": true, "result": {"image_png_base64": base64(&png)}}),
-            None => json!({"ok": false, "error": "No window to capture"}),
+            Some(png) => ok(json!({"image_png_base64": base64(&png)})),
+            None => err("No window to capture"),
         },
         "open_panel" => {
-            let action = match args["panel"].as_str().unwrap_or("") {
-                "financials" => "financials",
-                "curve" => "curve",
-                "options" => "options",
-                "portfolio" => "portfolios",
-                "settings" => "settings",
-                p @ ("search" | "none") => return json!({"ok": false, "error": format!("open_panel {p} isn't available on Linux yet")}),
-                p => return json!({"ok": false, "error": format!("No panel {p}")}),
-            };
-            let _ = WidgetExt::activate_action(&ui.window, &format!("win.{action}"), None);
-            json!({"ok": true, "result": {"opened": args["panel"]}})
+            let panel = args["panel"].as_str().unwrap_or("");
+            // A symbol: the chart shows it first (the panel opens for it).
+            if let Some(sym) = args["symbol"].as_str().map(|s| s.trim().to_uppercase()).filter(|s| !s.is_empty() && panel != "none") {
+                if state.borrow().s.symbol != sym {
+                    state.borrow_mut().s.symbol = sym;
+                    let a = state.borrow().grid.active;
+                    reload_cells(state, ui, &[a]);
+                }
+            }
+            match panel {
+                "financials" => crate::financials::open_on(state, ui, args["tab"].as_str().map(str::to_lowercase)),
+                "curve" | "options" | "portfolio" => {
+                    let action = if panel == "portfolio" { "portfolios" } else { panel };
+                    let _ = WidgetExt::activate_action(&ui.window, &format!("win.{action}"), None);
+                }
+                "settings" => {
+                    return shell(state, ui, "open_settings", &json!({}));
+                }
+                "search" => {
+                    ui.search.grab_focus();
+                    if let Some(q) = args["query"].as_str() {
+                        ui.search.set_text(&q.to_uppercase());
+                        ui.search.set_position(-1);
+                    }
+                }
+                "none" => {
+                    // Every panel window of this one (financials, curve, options, portfolios) and Settings.
+                    for w in gtk::Window::list_toplevels() {
+                        if let Ok(w) = w.downcast::<gtk::Window>() {
+                            if w.transient_for().as_ref() == Some(ui.window.upcast_ref::<gtk::Window>()) {
+                                w.close();
+                            }
+                        }
+                    }
+                    if let Some(d) = SETTINGS.with(|s| s.borrow().as_ref().and_then(|w| w.upgrade())) {
+                        d.close();
+                    }
+                }
+                p => return err(format!("No panel {p}")),
+            }
+            ok(json!({"opened": panel}))
         }
-        _ => json!({"ok": false, "error": format!("{name} isn't available on Linux")}),
+        _ => err(control::unavailable(name, "Linux")),
     }
+}
+
+thread_local! {
+    /// The event card show_event_card opened (closed by the next one, or by hide).
+    static EVENT_CARD: RefCell<Option<glib::WeakRef<gtk::Popover>>> = const { RefCell::new(None) };
 }
 
 thread_local! {

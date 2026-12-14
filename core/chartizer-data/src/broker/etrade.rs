@@ -100,9 +100,12 @@ pub fn request_token(http: &dyn Transport, ck: &str, cs: &str, sandbox: bool, no
     }
 }
 
-/// The page where the person approves the request token (opened in the system browser).
+/// The page where the person approves the request token (opened in the system browser). Both values are
+/// percent-encoded as RFC 3986 says (`oauth::encode`): a "+" in a request token goes as "%2B", which a server can't read
+/// as a space (URLComponents, the Mac's encoding before, leaves "+", "/", "?" and the like as they are).
 pub fn authorize_url(ck: &str, request_token: &str) -> String {
-    format!("https://us.etrade.com/e/t/etws/authorize{}", super::oauth::query_string(&[("key", ck), ("token", request_token)]))
+    use super::oauth::encode;
+    format!("https://us.etrade.com/e/t/etws/authorize?key={}&token={}", encode(ck), encode(request_token))
 }
 
 /// Step 2: the verifier code → an access token and secret for today.

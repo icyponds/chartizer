@@ -355,10 +355,15 @@ from the Mac's list by `RECORD_SWIFT_TOOLS=1 swift test --filter ControlToolsTes
 count once the shell notes them with `note_edit`). Pending in the core (they answer with an error until chartizer-data
 has the feeds): `list_index_feeds`, `set_index_feed`, `get_perp_stats`.
 Window commands are the shell's: the core defines and checks them (`control::validate`, `run_with_shell`), each shell
-answers. Today Linux answers `list_windows` and `open_settings` (besides `screenshot` and `open_panel`); `new_window`,
-`close_window`, `list_tabs`, `new_tab`, `select_tab`, `close_tab`, `show_watchlist`, `show_event_card`,
-`set_pane_symbol`, `set_pane_interval`, `clear_pane_interval` and `set_shared_timeframe` are Mac-only so far
-(`control::SHELL_SUPPORT`).
+answers (`control::SHELL_SUPPORT`). Linux and Windows answer all of them: `list_windows`, `show_watchlist`,
+`set_pane_symbol`, `set_pane_interval`, `clear_pane_interval`, `set_shared_timeframe` (the grid's shared and own
+timeframes follow the core's rules, `control::pane_intervals`, saved with the grid), `show_event_card` (the bubble picked
+by the core, `control::event_card`), `open_settings` (a section, or close), `open_panel` (every panel, `search` and
+`none` included, with `symbol` and the financials `tab`), `screenshot`; `list_tabs`, `select_tab`, `close_tab` and
+`close_window` answer for their one window. They have one window and no window tabs, so `new_window` and `new_tab`
+answer "… isn't available on Linux" / "on Windows". What a data command changes (saved strategies, the Options panel
+for the options builder, a forgotten sign-in) is applied there too. Android has no AI control: it has no transport for
+the bridge yet (see docs/parity.md).
 
 ## Settings and development notes
 

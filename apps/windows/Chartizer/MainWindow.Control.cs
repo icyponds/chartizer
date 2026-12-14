@@ -161,12 +161,34 @@ public sealed partial class MainWindow
         switch (kind)
         {
             case "data":
-                // Network reads: the chart's defaults from the UI thread, the call itself here.
+            {
+                // Network reads: the chart's defaults from the UI thread, the call itself here; what it changed
+                // (saved strategies, the options panel, a forgotten sign-in) back on the UI thread.
                 var state = await OnUi(() => ControlState());
                 var q = new JsonObject { ["command"] = name, ["args"] = args.DeepClone(), ["state"] = state };
-                return JsonNode.Parse(await Task.Run(() => Native.Control(IntPtr.Zero, q.ToJsonString())))!;
+                var r = JsonNode.Parse(await Task.Run(() => Native.Control(IntPtr.Zero, q.ToJsonString())))!;
+                if (r["changes"] is JsonObject ch && (ch.Count > 0 || (bool?)r["mutates"] == true))
+                {
+                    var changes = (JsonObject)ch.DeepClone();
+                    var mutates = (bool?)r["mutates"] == true;
+                    await OnUi(() =>
+                    {
+                        if ((string?)changes["deleteCredential"]?["account"] is string acct && acct.StartsWith("broker.")) VaultDelete(acct["broker.".Length..]);
+                        ApplyControlChanges(changes);
+                        if (mutates) ShowAgentNotice(name);
+                        return true;
+                    });
+                }
+                return r;
+            }
             case "shell":
-                return await OnUiAsync(() => RunShellCommand(name, args));
+            {
+                // The core checks the arguments (the Mac's rules) and hands them back; the shell answers.
+                var check = JsonNode.Parse(Native.Control(IntPtr.Zero, new JsonObject { ["command"] = name, ["args"] = args.DeepClone() }.ToJsonString()));
+                if ((bool?)check?["shell"] != true) return check ?? ControlError("No answer");
+                var checkedArgs = check["args"] as JsonObject ?? new JsonObject();
+                return await OnUiAsync(() => RunShellCommand(name, checkedArgs));
+            }
             case "session":
                 return await OnUi(() => RunSession(name, args, true));
             default:
@@ -185,7 +207,9 @@ public sealed partial class MainWindow
         ["symbol"] = Native.Symbol(chart),
         ["interval"] = Native.Interval(chart),
         ["localDir"] = ConfigDir,
-        ["grid"] = new JsonObject { ["preset"] = gridPreset.DeepClone(), ["sync"] = gridSync.DeepClone() },
+        ["strategies"] = File.Exists(StrategiesPath) ? File.ReadAllText(StrategiesPath) : "",
+        // The active chart (0-based) and how many: the core answers `chart` for the active one only.
+        ["grid"] = new JsonObject { ["preset"] = gridPreset.DeepClone(), ["sync"] = gridSync.DeepClone(), ["active"] = active, ["cells"] = cells.Count },
     };
 
     /// <summary>A chart command on the UI thread, then what it changed applied.</summary>
@@ -227,6 +251,14 @@ public sealed partial class MainWindow
             prefs.Remove("timeZoneTitle");
             SetPref(prefs);
         }
+        if (ch["strategies"] is JsonValue sv && sv.TryGetValue<string>(out var strategies))
+        {
+            Directory.CreateDirectory(ConfigDir);
+            File.WriteAllText(StrategiesPath, strategies);
+        }
+        // The options builder's commands show the Options dialog, as on the Mac.
+        if ((string?)ch["panel"] == "options" && OpenDialogs().Count == 0)
+            _ = OpenOptions().ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
         var layout = ch["applyLayout"] as JsonObject;
         if (layout != null) ApplyLayout((JsonObject)layout.DeepClone());
         if ((bool?)ch["chart"] == true)
@@ -303,35 +335,6 @@ public sealed partial class MainWindow
         bar.IsOpen = true;
         var token = ++agentBarToken;
         _ = Task.Delay(6000).ContinueWith(_ => DispatcherQueue.TryEnqueue(() => { if (token == agentBarToken) bar.IsOpen = false; }));
-    }
-
-    /// <summary>Commands the shell runs itself.</summary>
-    private async Task<JsonNode> RunShellCommand(string name, JsonObject args)
-    {
-        switch (name)
-        {
-            case "screenshot":
-                var png = await WindowPng();
-                return png == null ? ControlError("No window to capture") : new JsonObject { ["ok"] = true, ["result"] = new JsonObject { ["image_png_base64"] = Convert.ToBase64String(png) } };
-            case "open_panel":
-                var panel = (string?)args["panel"] ?? "";
-                Task? open = panel switch
-                {
-                    "financials" => OpenFinancials(),
-                    "curve" => OpenCurve(),
-                    "options" => OpenOptions(),
-                    "portfolio" => OpenPortfolios(),
-                    "settings" => OpenPrefs(),
-                    _ => null,
-                };
-                if (open == null && panel is "search" or "none") return ControlError($"open_panel {panel} isn't available on Windows yet");
-                if (open == null) return ControlError($"No panel {panel}");
-                // The dialog stays open; its task ends when the person closes it.
-                _ = open.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
-                return new JsonObject { ["ok"] = true, ["result"] = new JsonObject { ["opened"] = panel } };
-            default:
-                return ControlError($"{name} isn't available on Windows");
-        }
     }
 
     private async Task<byte[]?> WindowPng()

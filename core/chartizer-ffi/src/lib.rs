@@ -429,6 +429,13 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
         // AI control: the MCP tools, and how a shell routes a command (`control::info`).
         "controlTools" => control::tools(),
         "controlInfo" => control::info(v["command"].as_str().unwrap_or("")),
+        // Shell commands' shared logic: a grid's shared / own timeframes, the bubble show_event_card means.
+        "controlShellSupports" => serde_json::json!({"supported": control::shell_supports(v["command"].as_str().unwrap_or(""), v["platform"].as_str().unwrap_or(""))}),
+        // A grid's name ("2x1", "1+2"…) and its charts' indicators by short name, for a shell's list_windows.
+        "gridName" => serde_json::json!({"name": GridPreset::from_json(&v["preset"]).map(|p| p.name()).unwrap_or_default()}),
+        "studyShorts" => Value::Array(v["kinds"].as_array().into_iter().flatten().filter_map(|k| StudyKind::from_name(k.as_str().unwrap_or(""))).map(|k| serde_json::json!(k.short())).collect()),
+        "controlPaneIntervals" => control::pane_intervals(v).unwrap_or_else(|e| serde_json::json!({"error": e})),
+        "controlEventCard" => control::event_card(&v["spots"], &v["args"], std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)),
         // Settings sync through a picked folder: see `sync_call`.
         f if f.starts_with("sync") => sync_call::call(v),
         // Settings > Data sources (broker market data; secrets stay in the shell's secure store): see `broker_call`.

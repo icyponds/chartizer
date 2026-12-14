@@ -282,7 +282,8 @@ fn tastytrade_parsers() {
     assert_eq!(s[0].symbol, "BRK.B");
     let bars = tastytrade::dxlink::parse_compact(&fx("dxlink_feed.json")["data"]);
     assert_eq!(bars.len(), 2, "NaN prices are skipped");
-    assert!(bars[1].volume.is_nan(), "a NaN volume stays NaN, as on the Mac (BarCleaner deals with it)");
+    assert_eq!(bars[1].volume, 0.0, "a NaN volume becomes 0 (on every platform, the Mac included)");
+    assert!(tastytrade::dxlink_rows(&[json!({"type": "FEED_DATA", "data": fx("dxlink_feed.json")["data"]}).to_string()]).iter().all(|b| b.volume.is_finite()));
     let m = tastytrade::dxlink::messages("dummy-quote-token", "AAPL{=1d}", 1.0);
     assert_eq!(m[1]["token"], "dummy-quote-token");
     assert_eq!(m[4]["add"][0]["fromTime"], 1000);
@@ -340,7 +341,9 @@ fn etrade_sign_in_and_renewal() {
     let (c, f) = ctx(fake, Creds::default());
     let (t, s) = etrade::request_token(c.http.as_ref(), "dummy-ck", "dummy-cs", true, NOW).unwrap();
     assert_eq!((t.as_str(), s.as_str()), ("dummy-req+token", "dummy-req-secret"));
-    assert_eq!(etrade::authorize_url("dummy-ck", &t), "https://us.etrade.com/e/t/etws/authorize?key=dummy-ck&token=dummy-req+token", "as URLComponents writes it (a follow-up: '+' may read as a space)");
+    assert_eq!(etrade::authorize_url("dummy-ck", &t), "https://us.etrade.com/e/t/etws/authorize?key=dummy-ck&token=dummy-req%2Btoken", "'+' percent-encoded, so it can't read as a space");
+    // Every reserved character of a request token is percent-encoded (RFC 3986), the unreserved ones kept.
+    assert_eq!(etrade::authorize_url("a b", "x+y/z=?&#%~._-"), "https://us.etrade.com/e/t/etws/authorize?key=a%20b&token=x%2By%2Fz%3D%3F%26%23%25~._-");
     let r0 = &f.requests()[0];
     assert_eq!(r0.url, "https://apisb.etrade.com/oauth/request_token");
     assert!(r0.header_value("Authorization").unwrap().contains("oauth_callback=\"oob\""));
