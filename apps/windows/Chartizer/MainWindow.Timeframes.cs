@@ -18,6 +18,10 @@ public sealed partial class MainWindow
     private void InitTimeframes()
     {
         var fly = new Flyout { Placement = FlyoutPlacementMode.Bottom };
+        // Every group side by side (the presenter's default 456 px would cut off Weeks and Months).
+        var wide = new Style(typeof(FlyoutPresenter));
+        wide.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 1000.0));
+        fly.FlyoutPresenterStyle = wide;
         fly.Content = TimeframePanel(fly);
         fly.Opening += (_, _) => fly.Content = TimeframePanel(fly);
         IntervalMore.Flyout = fly;

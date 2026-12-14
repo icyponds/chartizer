@@ -156,6 +156,21 @@ public sealed partial class MainWindow
             SelectSeriesAt(s.X, s.Y);
         }
         else if (Environment.GetEnvironmentVariable("CHARTIZER_SELECT_SERIES") is { Length: > 0 } key) SelectSeries(key);
+        // =scan: the menu over the first series (not volume) found down the middle of the chart.
+        if (Environment.GetEnvironmentVariable("CHARTIZER_CHART_MENU") == "scan")
+        {
+            lock (chartLock) Native.Render(chart, Canvas.ActualWidth, Canvas.ActualHeight);
+            var x = Canvas.ActualWidth * 0.6;
+            for (var y = 30.0; y < Canvas.ActualHeight - 120; y += 1)
+            {
+                if ((string?)Cmd(new { cmd = "seriesAt", x, y })?["key"] is { Length: > 0 } k && k != "volume")
+                {
+                    var at = new Windows.Foundation.Point(x, y);
+                    ChartMenu(at).ShowAt(Canvas, at);
+                    break;
+                }
+            }
+        }
         if (At("CHARTIZER_CHART_MENU") is { } m)
         {
             lock (chartLock) Native.Render(chart, Canvas.ActualWidth, Canvas.ActualHeight);

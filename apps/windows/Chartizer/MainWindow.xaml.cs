@@ -470,6 +470,10 @@ public sealed partial class MainWindow : Window
     private async Task SaveScreenshot(string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        // What the header holds (CI: which controls show, e.g. the Feed button and the perpetual's line).
+        File.WriteAllText(path + ".header.txt", string.Join("\n", Controls.Children.OfType<FrameworkElement>().Select(c =>
+            $"{c.Name}|{c.GetType().Name}|{c.Visibility}|{c.ActualWidth:0}|{(c as ContentControl)?.Content as string ?? (c as TextBlock)?.Text}"))
+            + $"\nsymbol={Native.Symbol(chart)}");
         // The chart alone, rendered offscreen at 2x.
         var w = (float)Canvas.ActualWidth; var h = (float)Canvas.ActualHeight;
         using (var target = new CanvasRenderTarget(CanvasDevice.GetSharedDevice(), w, h, 192))

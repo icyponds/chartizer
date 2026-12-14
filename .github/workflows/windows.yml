@@ -96,6 +96,7 @@ jobs:
           Remove-Item "$env:APPDATA\Chartizer\watchlists.json", "$env:APPDATA\Chartizer\prefs.json" -ErrorAction SilentlyContinue
           # A Hyperliquid perpetual's funding and open interest beside its feed; an index name's sources (live data).
           Shot "perp-funding" @{ CHARTIZER_SYMBOL = "HYPERLIQUID:BTCUSD.P"; CHARTIZER_INTERVAL = "1h" }
+          Get-Content "shots\perp-funding.png.header.txt" -ErrorAction SilentlyContinue | Write-Host
           # Menus and flyouts are popups outside a XAML capture: take those from the desktop.
           function Desktop($name, $vars) {
             Remove-Item env:CHARTIZER_SCREENSHOT -ErrorAction SilentlyContinue
@@ -113,7 +114,7 @@ jobs:
           Desktop "index-feed-menu" @{ CHARTIZER_SYMBOL = "NAS100"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_POPUP = "feed" }
           # The volume selected (drawn stronger); the chart's menu with Visual order and Arrange all.
           Shot "series-selected" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SELECT_SERIES = "volume" }
-          Desktop "chart-menu-arrange" @{ CHARTIZER_DEMO = "1"; CHARTIZER_STUDIES = "VWAP"; CHARTIZER_CHART_MENU = "300,200" }
+          Desktop "chart-menu-arrange" @{ CHARTIZER_DEMO = "1"; CHARTIZER_STUDIES = "VWAP"; CHARTIZER_CHART_MENU = "scan" }
           # Undo of your own change: an indicator removed, the menu with Undo / Redo; then undone (RSI back).
           Desktop "undo-menu" @{ CHARTIZER_DEMO = "1"; CHARTIZER_STUDIES = "RSI"; CHARTIZER_UNDO = "undo" }
           Shot "undo-undone" @{ CHARTIZER_DEMO = "1"; CHARTIZER_STUDIES = "RSI"; CHARTIZER_UNDO = "undone" }
@@ -166,7 +167,7 @@ jobs:
           Desktop "search-toyota" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SEARCH = "toyota"; CHARTIZER_POPUP = "none" }
           Desktop "grid-flyout" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "grid" }
           # Starred timeframes as chips (custom stars, not saved) and the full picker open.
-          Desktop "timeframes-custom" @{ CHARTIZER_DEMO = "1"; CHARTIZER_PREFS = '{"tf.favorites":["1m","2h","D","W"]}'; CHARTIZER_POPUP = "timeframes" }
+          Desktop "timeframes-custom" @{ CHARTIZER_DEMO = "1"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_PREFS = '{"tf.favorites":["1m","2h","D","W"]}'; CHARTIZER_POPUP = "timeframes" }
           '{"layouts":[{"id":"C0000000-0000-4000-8000-000000000001","name":"Swing","interval":"D","chartStyle":{"type":"Candles"},"studies":[],"movingAverages":[],"hidden":[],"logScale":false,"percentScale":false,"inverted":false,"autoScale":true,"extendedHours":true}],"current":"C0000000-0000-4000-8000-000000000001","includeSymbol":false}' | Set-Content "$env:APPDATA\Chartizer\layouts.json"
           Desktop "layouts-menu" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "layouts" }
           Remove-Item "$env:APPDATA\Chartizer\layouts.json" -ErrorAction SilentlyContinue
