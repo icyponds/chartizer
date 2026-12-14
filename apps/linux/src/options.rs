@@ -191,7 +191,7 @@ pub fn show_builder(ui: &Rc<Ui>) {
             refresh(&sh);
         }
         None => {
-            let _ = WidgetExt::activate_action(&ui.window, "win.options", None);
+            let _ = WidgetExt::activate_action(&ui.split, "win.options", None);
         }
     }
 }

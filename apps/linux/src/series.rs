@@ -64,7 +64,7 @@ pub fn install(state: &Shared, ui: &Rc<Ui>) {
     let add = |name: &str, f: Box<dyn Fn(Option<String>)>| {
         let a = gio::SimpleAction::new(name, Some(glib::VariantTy::STRING));
         a.connect_activate(move |_, v| f(v.and_then(|v| v.get::<String>())));
-        ui.window.add_action(&a);
+        ui.actions.add_action(&a);
     };
     {
         let (state, ui) = (state.clone(), ui.clone());

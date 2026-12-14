@@ -147,6 +147,29 @@ pub(crate) struct Ui {
     /// The watchlist sidebar beside the chart (show_watchlist) and the symbol search field (open_panel search).
     split: adw::OverlaySplitView,
     search: gtk::SearchEntry,
+    /// This tab's "win.*" actions (on the page, so each tab of a window has its own) and its keyboard shortcuts
+    /// (live while the tab is the one shown: crate::windows).
+    actions: gio::SimpleActionGroup,
+    shortcuts: gtk::ShortcutController,
+    /// The window's tabs (AdwTabView; the tab bar shows from two tabs) and the narrow-window breakpoint.
+    tabs: adw::TabView,
+    breakpoint: adw::Breakpoint,
+}
+
+impl Ui {
+    /// Keyboard shortcuts for one of this tab's actions ("win.name").
+    pub(crate) fn accel(&self, action: &str, keys: &[&str]) {
+        for k in keys {
+            if let Some(t) = gtk::ShortcutTrigger::parse_string(k) {
+                self.shortcuts.add_shortcut(gtk::Shortcut::new(Some(t), Some(gtk::NamedAction::new(action))));
+            }
+        }
+    }
+
+    /// This tab's page in its window.
+    pub(crate) fn page(&self) -> adw::TabPage {
+        self.tabs.page(&self.split)
+    }
 }
 
 pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
@@ -158,6 +181,8 @@ pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
         (st.s.symbol.clone(), st.s.interval, st.loading)
     };
     ui.legend.set_text(&format!("{}  ·  {}   loading…", display(&symbol), interval.name()));
+    // The tab's title: its chart's symbol.
+    ui.page().set_title(&display(&symbol));
     let (state, ui) = (state.clone(), ui.clone());
     glib::spawn_future_local(async move {
         let demo = env("CHARTIZER_DEMO").is_some();
@@ -334,8 +359,8 @@ fn build(app: &adw::Application) {
     // Debug hook: CHARTIZER_NEW_WINDOW=1 opens a second window on QQQ (CI screenshots).
     if env("CHARTIZER_NEW_WINDOW").is_some() {
         glib::timeout_add_local_once(std::time::Duration::from_millis(2500), || {
-            if let Some((s, _)) = windows::get(1) {
-                let (s2, u2) = windows::open(&s);
+            if let Some((s, u)) = windows::get(1) {
+                let (s2, u2) = if env("CHARTIZER_NEW_WINDOW").as_deref() == Some("tab") { windows::open_tab(&s, &u) } else { windows::open(&s) };
                 s2.borrow_mut().s.symbol = "QQQ".into();
                 load(&s2, &u2);
             }
@@ -346,6 +371,11 @@ fn build(app: &adw::Application) {
 /// A window: the first at start (`from` None: the saved chart and grid, the debug hooks, AI control's server, sync,
 /// the quote stream), or another opened from `from` (its chart copied).
 pub(crate) fn build_window(app: &adw::Application, from: Option<&Shared>) -> (Shared, Rc<Ui>) {
+    build_tab(app, from, None)
+}
+
+/// A chart tab: in a new window (`host` None), or a new tab of `host`'s window next to it.
+pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Option<&Rc<Ui>>) -> (Shared, Rc<Ui>) {
     let first = from.is_none();
     HOOKS_OFF.with(|h| h.set(!first));
     let mut s = Session::new(false);
@@ -449,12 +479,32 @@ pub(crate) fn build_window(app: &adw::Application, from: Option<&Shared>) -> (Sh
     toast.set_child(Some(&content));
 
     let split = adw::OverlaySplitView::builder().sidebar(&side).content(&toast).min_sidebar_width(240.0).max_sidebar_width(320.0).build();
-    let window = adw::ApplicationWindow::builder().application(app).title("Chartizer").default_width(1360).default_height(860).width_request(360).height_request(400).content(&split).build();
-    let bp = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 760sp").unwrap());
+    let actions = gio::SimpleActionGroup::new();
+    split.insert_action_group("win", Some(&actions));
+    let shortcuts = gtk::ShortcutController::new();
+    split.add_controller(shortcuts.clone());
+    let (window, tabs, bp) = match host {
+        Some(h) => (h.window.clone(), h.tabs.clone(), h.breakpoint.clone()),
+        None => {
+            let tabs = adw::TabView::new();
+            let bar = adw::TabBar::builder().view(&tabs).autohide(true).build();
+            let body = adw::ToolbarView::new();
+            body.add_top_bar(&bar);
+            body.set_content(Some(&tabs));
+            let window = adw::ApplicationWindow::builder().application(app).title("Chartizer").default_width(1360).default_height(860).width_request(360).height_request(400).content(&body).build();
+            let bp = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 760sp").unwrap());
+            window.add_breakpoint(bp.clone());
+            (window, tabs, bp)
+        }
+    };
     bp.add_setter(&split, "collapsed", Some(&true.to_value()));
-    window.add_breakpoint(bp);
+    let page = match host.map(|h| h.page()) {
+        Some(p) => tabs.add_page(&split, Some(&p)),
+        None => tabs.append(&split),
+    };
+    page.set_title("Chartizer");
 
-    let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone(), list_tabs, legend_box: legend_box.clone(), tf, scale: scale_capsule, type_drop: type_drop.clone(), syncing: Default::default(), refresh_studies: RefCell::new(None), compare_chips: compare_chips.clone(), compare_list: gtk::Box::new(gtk::Orientation::Vertical, 2), refresh_tools: RefCell::new(None), split: split.clone(), search: search.clone() });
+    let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone(), list_tabs, legend_box: legend_box.clone(), tf, scale: scale_capsule, type_drop: type_drop.clone(), syncing: Default::default(), refresh_studies: RefCell::new(None), compare_chips: compare_chips.clone(), compare_list: gtk::Box::new(gtk::Orientation::Vertical, 2), refresh_tools: RefCell::new(None), split: split.clone(), search: search.clone(), actions: actions.clone(), shortcuts, tabs: tabs.clone(), breakpoint: bp });
     timeframes::install(&state, &ui);
     scale::install(&state, &ui);
     let style_btn = style::button(&state, &ui);
@@ -476,12 +526,13 @@ pub(crate) fn build_window(app: &adw::Application, from: Option<&Shared>) -> (Sh
         menu.append_section(None, &tools);
         let file = gio::Menu::new();
         file.append(Some("New Window"), Some("win.new-window"));
+        file.append(Some("New Tab"), Some("win.new-tab"));
         menu.append_section(None, &file);
         let edit = gio::Menu::new();
         edit.append(Some("Undo"), Some("win.undo"));
         edit.append(Some("Redo"), Some("win.redo"));
         menu.append_section(None, &edit);
-        undo::install(app, &state, &ui);
+        undo::install(&state, &ui);
         let general = gio::Menu::new();
         general.append(Some("Settings"), Some("win.settings"));
         general.append(Some("Keyboard Shortcuts"), Some("win.show-shortcuts"));
@@ -491,26 +542,26 @@ pub(crate) fn build_window(app: &adw::Application, from: Option<&Shared>) -> (Sh
         let act = gio::SimpleAction::new("settings", None);
         let (st2, ui2) = (state.clone(), ui.clone());
         act.connect_activate(move |_, _| prefs::open(&st2, &ui2));
-        window.add_action(&act);
-        app.set_accels_for_action("win.settings", &["<Control>comma"]);
+        actions.add_action(&act);
+        ui.accel("win.settings", &["<Control>comma"]);
         let act = gio::SimpleAction::new("financials", None);
         let (st3, ui3) = (state.clone(), ui.clone());
         act.connect_activate(move |_, _| financials::open(&st3, &ui3));
-        window.add_action(&act);
-        app.set_accels_for_action("win.financials", &["<Control>e", "<Control><Shift>f"]);
+        actions.add_action(&act);
+        ui.accel("win.financials", &["<Control>e", "<Control><Shift>f"]);
         let act = gio::SimpleAction::new("curve", None);
         let (st5, ui5) = (state.clone(), ui.clone());
         act.connect_activate(move |_, _| curve::open(&st5, &ui5));
-        window.add_action(&act);
+        actions.add_action(&act);
         let act = gio::SimpleAction::new("options", None);
         let (st4, ui4) = (state.clone(), ui.clone());
         act.connect_activate(move |_, _| options::open(&st4, &ui4));
-        window.add_action(&act);
-        app.set_accels_for_action("win.options", &["<Control>o", "<Control><Shift>o"]);
+        actions.add_action(&act);
+        ui.accel("win.options", &["<Control>o", "<Control><Shift>o"]);
         let act = gio::SimpleAction::new("portfolios", None);
         let (st6, ui6) = (state.clone(), ui.clone());
         act.connect_activate(move |_, _| portfolios::open(&st6, &ui6));
-        window.add_action(&act);
+        actions.add_action(&act);
     }
     header.pack_end(&layout_btn);
     header.pack_end(&grid_btn);
@@ -519,8 +570,8 @@ pub(crate) fn build_window(app: &adw::Application, from: Option<&Shared>) -> (Sh
         let add = |name: &str, keys: &[&str], f: Box<dyn Fn()>| {
             let a = gio::SimpleAction::new(name, None);
             a.connect_activate(move |_, _| f());
-            window.add_action(&a);
-            app.set_accels_for_action(&format!("win.{name}"), keys);
+            actions.add_action(&a);
+            ui.accel(&format!("win.{name}"), keys);
         };
         let s2 = search.clone();
         add("symbol-search", &["<Control>k"], Box::new(move || {
@@ -530,11 +581,15 @@ pub(crate) fn build_window(app: &adw::Application, from: Option<&Shared>) -> (Sh
         add("new-window", &["<Control>n"], Box::new(move || {
             windows::open(&st2);
         }));
+        let (st3, ui3) = (state.clone(), ui.clone());
+        add("new-tab", &["<Control>t"], Box::new(move || {
+            windows::open_tab(&st3, &ui3);
+        }));
         let c2 = compare_btn.clone();
         add("compare", &["<Control><Shift>k"], Box::new(move || c2.popup()));
         let i2 = ind_btn.clone();
         add("indicators", &["<Control>slash"], Box::new(move || i2.popup()));
-        app.set_accels_for_action("win.layout-save", &["<Control>s"]);
+        ui.accel("win.layout-save", &["<Control>s"]);
         let w2 = window.clone();
         add("show-shortcuts", &["<Control>question"], Box::new(move || shortcuts::window(&w2).present()));
     }
@@ -923,6 +978,7 @@ pub(crate) fn build_window(app: &adw::Application, from: Option<&Shared>) -> (Sh
         window.connect_is_active_notify(move |_| lists::stream_set(&state, &ui));
     }
     window.present();
+    tabs.set_selected_page(&page);
     // Debug hook: CHARTIZER_POPUP=lists | add | compare | studies | averages | row:N opens that menu (CI screenshots).
     if let Some(p) = env("CHARTIZER_POPUP") {
         let (state, ui, add_button, compare_btn, grid_btn, layout_btn, style_btn, feed_btn) = (state.clone(), ui.clone(), add_button.clone(), compare_btn.clone(), grid_btn.clone(), layout_btn.clone(), style_btn.clone(), feed_btn.clone());

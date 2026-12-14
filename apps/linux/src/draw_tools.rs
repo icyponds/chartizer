@@ -149,7 +149,7 @@ pub fn build(state: &Shared, ui: &Rc<Ui>) -> Tools {
         let a = gtk::gio::SimpleAction::new_stateful("draw-tool", Some(glib::VariantTy::STRING), &"".to_variant());
         let set_tool = set_tool.clone();
         a.connect_activate(move |_, v| set_tool(v.and_then(|v| v.get::<String>())));
-        ui.window.add_action(&a);
+        ui.actions.add_action(&a);
     }
     bar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let magnet = gtk::ToggleButton::builder()
@@ -187,7 +187,7 @@ pub fn build(state: &Shared, ui: &Rc<Ui>) -> Tools {
     let delete = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text("Delete drawing (Delete)").css_classes(["flat"]).visible(false).build();
     bar.append(&delete);
     let refresh: Rc<dyn Fn()> = {
-        let (state, buttons, magnet, color, delete, syncing, win) = (state.clone(), buttons.clone(), magnet.clone(), color.clone(), delete.clone(), syncing.clone(), ui.window.clone());
+        let (state, buttons, magnet, color, delete, syncing, win) = (state.clone(), buttons.clone(), magnet.clone(), color.clone(), delete.clone(), syncing.clone(), ui.actions.clone());
         Rc::new(move || {
             let ds: Value = state.borrow_mut().s.command(&json!({"cmd":"drawState"}));
             syncing.set(true);

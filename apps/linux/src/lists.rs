@@ -38,7 +38,7 @@ pub fn rebuild_menu(state: &Shared, ui: &Rc<Ui>) {
     let st = state.borrow();
     let cur = st.lists.current();
     ui.list_button.set_label(&cur.name);
-    if let Some(a) = ui.window.lookup_action("select-list").and_downcast::<gio::SimpleAction>() {
+    if let Some(a) = ui.actions.lookup_action("select-list").and_downcast::<gio::SimpleAction>() {
         a.set_state(&cur.id.to_variant());
     }
     let menu = gio::Menu::new();
@@ -256,7 +256,7 @@ fn new_id() -> String {
 
 /// Window actions behind the list menu and the row menus.
 pub fn install_actions(state: &Shared, ui: &Rc<Ui>) {
-    let win = &ui.window;
+    let win = &ui.actions;
     let add = |name: &str, ty: Option<&glib::VariantTy>, f: Box<dyn Fn(Option<&glib::Variant>)>| {
         let a = gio::SimpleAction::new(name, ty);
         a.connect_activate(move |_, v| f(v));

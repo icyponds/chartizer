@@ -80,7 +80,7 @@ pub fn set_app(state: &Shared, ui: &Rc<Ui>) {
 }
 
 /// The window's undo and redo actions and their shortcuts; the base taken once the app has loaded.
-pub fn install(app: &adw::Application, state: &Shared, ui: &Rc<Ui>) {
+pub fn install(state: &Shared, ui: &Rc<Ui>) {
     let first = APP.with(|a| a.borrow().is_none());
     set_app(state, ui);
     for (name, redo, keys) in [("undo", false, ["<Control>z"].as_slice()), ("redo", true, ["<Control><Shift>z", "<Control>y"].as_slice())] {
@@ -93,8 +93,8 @@ pub fn install(app: &adw::Application, state: &Shared, ui: &Rc<Ui>) {
             }
             step(redo);
         });
-        ui.window.add_action(&act);
-        app.set_accels_for_action(&format!("win.{name}"), keys);
+        ui.actions.add_action(&act);
+        ui.accel(&format!("win.{name}"), keys);
     }
     let state = state.clone();
     glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
