@@ -27,7 +27,7 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
 - Offer a way back to the default ("Reset to defaults") for anything configurable.
 - Use `@StateVar` (alias of SwiftUI `State`) for view state.
 - Debug hooks for window captures: `CHARTIZER_SYMBOL`, `CHARTIZER_INTERVAL`, `CHARTIZER_LIST`, `CHARTIZER_SYMBOL_SEQ`, `CHARTIZER_POPOVER` (style, timezone, grid, ma or an indicator short name: those settings in a window of their own),
-  `CHARTIZER_CURVE`, `CHARTIZER_DRAW_RANGES=n` (n overlapping date & price ranges on the latest bars), `CHARTIZER_THEME_EDIT=<custom theme id>` (the theme editor open in the style settings), `CHARTIZER_DO=a,b` (iOS checks without touch: lists, collapse:SECTION, type:<chart type>, log, pct, invert, noauto, zoom:<bars>, undo, edit), `CHARTIZER_FAKE_APPEARANCE=<file holding dark or light>` (stands in for the system's mode; post
+  `CHARTIZER_CURVE`, `CHARTIZER_DRAW_RANGES=n` (n overlapping date & price ranges on the latest bars), `CHARTIZER_THEME_EDIT=<custom theme id>` (the theme editor open in the style settings), `CHARTIZER_HOVER=x,y` (the chart's crosshair at that point), `CHARTIZER_DO=a,b` (iOS checks without touch: lists, collapse:SECTION, type:<chart type>, log, pct, invert, noauto, zoom:<bars>, undo, edit), `CHARTIZER_FAKE_APPEARANCE=<file holding dark or light>` (stands in for the system's mode; post
   AppleInterfaceThemeChangedNotification to apply a change). Test in a copy made by `scripts/test-copy.sh` (below) so the real settings aren't touched.
 - Chart pixels and frame times (ChartCapture.swift): each chart can draw its canvas offscreen with the same `draw`; the MCP
   `screenshot` paints them over the window capture (the layer tree leaves the canvas blank). `CHARTIZER_CHART_PNG=<dir>`
@@ -35,7 +35,7 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
   `draw` time of n offscreen draws, and of the frames drawn on screen since the last capture).
   `scripts/chart-compare.sh <old app> <new app>` runs the same chart steps in two test copies and compares the pixels
   after each (exit 1 on a difference), then the frame times on live BTC-USD ticks: run it for every chart change of the
-  port (old app built from the commit before).
+  port (old app built from the commit before); `CHART_COMPARE_ENV="CHARTIZER_HOVER=420,180"` runs every step with the crosshair.
 - AI-control answers: `scripts/control-compare.py both <socket a> <socket b> <dir>` drives two test copies (old and new
   build, started at the same time) through the same ~270 calls (every command, bad and missing arguments, errors) and
   compares the answers (numbers within 2 % for live data; run-to-run ids masked); `record` / `compare` keep one run.
@@ -122,7 +122,7 @@ against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each 
   skips slices whose sources didn't change), `./build.sh` and the Xcode project's "Rust core" build phase run it,
   Package.swift stops with a message when it is missing. Most platform-neutral logic has no Swift copy left (bars,
   indicators, MAs, VWAP, symbol rules, instruments, time zones, futures names, option math and strategies, option chain
-  parsing and pricing, the strategy builder (presets, legs) and the options view's logic (chain table, payoff chart numbers), formula values, magnet, the price chart's visual order (layers.rs, which the core's draw list follows too), the chart's viewport (viewport.rs: bars in view, auto-fit and price scales, zoom / pan / price-axis gestures; ChartViewport.swift), symbol search, financials parsing and merging (Swift only fetches), the
+  parsing and pricing, the strategy builder (presets, legs) and the options view's logic (chain table, payoff chart numbers), formula values, magnet, the price chart's visual order (layers.rs, which the core's draw list follows too), the chart's viewport (viewport.rs: bars in view, auto-fit and price scales, zoom / pan / price-axis gestures; ChartViewport.swift), the chart's axes and crosshair (axis.rs: price and time labels, the crosshair's bar and price tag, the grid sync bar; ChartAxes.swift, one `cz_chart_axes` call a frame: Swift formats and draws the texts), symbol search, financials parsing and merging (Swift only fetches), the
   financials sheet's logic, event marker layout, the futures curve's logic (which curve, contracts, the window's
   numbers and texts; Swift fetches and draws), net dollar volume (legs, venue filter, FX, lines; Swift fetches), the brokers' requests and answers, their sign-in steps
   and the hub (order and on / off from prefs.json, statuses, the served-by record and the brokers-first routing; swift_broker.rs:

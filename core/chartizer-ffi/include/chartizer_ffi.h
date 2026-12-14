@@ -82,6 +82,9 @@ int64_t cz_magnet_index(double f_index, int64_t count);
 int32_t cz_magnet_snap(const double *prices, const double *ys, double pointer_y, double *out); /* high, low, open, close */
 int32_t cz_chart_frame(const double *bars, size_t n, const double *cmp, size_t ncmp, const double *view, int32_t flags, const double *range, double *out); /* viewport.rs fit; out: start, end, last index, per bar, lo, hi, base, auto lo, auto hi */
 int32_t cz_viewport(int32_t op, const double *a, size_t na, double *out); /* viewport.rs gestures and clamps, by op (swift_fast.rs) */
+int32_t cz_chart_axes(const double *bars, size_t n, const double *view, int32_t flags, const double *extra, const char *tz,
+                      double *ticks, size_t tick_cap, size_t *nticks, double *labels, size_t label_cap, size_t *nlabels,
+                      double *cross); /* axis.rs: price and time labels, crosshair, synced bar (swift_fast.rs) */
 int32_t cz_click_location(const double *xy, int32_t has_hover, double *out); /* xy: click (+ hover); out: 2 */
 int32_t cz_source_values(const char *source, const double *bars, size_t n, double off, double *out);
 int32_t cz_ma_values(const char *kind, const char *source, int64_t len, int64_t offset, const double *bars, size_t n, double off, double *out);

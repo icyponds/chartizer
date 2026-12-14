@@ -804,6 +804,10 @@ struct ChartView: View {
             return opts.inverted ? plot.minY + t * plot.height : plot.maxY - t * plot.height
         }
         func y(_ p: Double, base b: Double? = nil) -> CGFloat { yV(v(p, base: b)) }
+        var axesView: ChartAxes.View {
+            ChartAxes.View(start: start, end: end, lastIndexF: lastIndexF, perBar: perBar, lo: lo, hi: hi, plot: plot, base: base,
+                           log: opts.log, percent: opts.percent, inverted: opts.inverted)
+        }
         func price(atY y: CGFloat) -> Double {
             var t = Double((plot.maxY - y) / plot.height)
             if opts.inverted { t = 1 - t }
@@ -845,25 +849,17 @@ struct ChartView: View {
         axisLine.addLine(to: CGPoint(x: plot.minX, y: plot.maxY))
         ctx.stroke(axisLine, with: .color(Color(hex: T.axis)), lineWidth: 1)
 
-        // Price axis labels
-        let lv = f.label(fromV: f.lo), hv = f.label(fromV: f.hi)
-        let step = niceStep(abs(hv - lv) / 9)
-        var p = (min(lv, hv) / step).rounded(.up) * step
-        var lastY = CGFloat.infinity
-        while p < max(lv, hv) {
-            let u: Double = options.percent ? (options.log ? log(max(p / 100 + 1, 1e-9)) : p)
-                                            : (options.log ? log(max(p, 1e-9)) : p)
-            let y = f.yV(u)
-            // No labels in the volume strip at the bottom, and no negative prices.
-            if abs(y - lastY) > 16, y > plot.minY + 6, y < plot.maxY - plot.height * 0.18, options.percent || p >= 0 {
-                ctx.draw(Text(options.percent ? pct(p) : fmt(p)).font(font).foregroundColor(textColor),
-                         at: CGPoint(x: plot.maxX + 6, y: y), anchor: .leading)
-                lastY = y
-            }
-            p += step
+        // Price and time axis labels, crosshair and grid sync bar (the Rust core's: ChartAxes). No price tag over the
+        // volume bars and event bubbles at the bottom of the plot.
+        let bottomZone = showVolume ? plot.height * 0.18 : Self.markerR * 2 + 6
+        let axes = ChartAxes.compute(bars: bars, view: f.axesView, fullHeight: full.height, hover: hover, sync: hover == nil ? syncTime : nil,
+                                     bottomZone: bottomZone, zone: chartCalendar.timeZone) ?? ChartAxes.Axes()
+        for t in axes.ticks {
+            ctx.draw(Text(options.percent ? pct(t.value) : fmt(t.value)).font(font).foregroundColor(textColor),
+                     at: CGPoint(x: plot.maxX + 6, y: t.y), anchor: .leading)
         }
 
-        drawTimeAxis(ctx, f, full, textColor)
+        drawTimeAxis(ctx, axes.labels, full, textColor)
         drawPanes(ctx, f, plot, panes)
 
         var clip = ctx
@@ -913,24 +909,19 @@ struct ChartView: View {
         }
 
         // Another chart's crosshair (grid sync): the vertical line at the same time.
-        if hover == nil, let t = syncTime, let first = bars.first, t >= first.time,
-           let i = bars.lastIndex(where: { $0.time <= t }), i >= f.start, i < f.end {
+        if hover == nil, let i = axes.synced {
             var line = Path()
             line.move(to: CGPoint(x: f.x(i), y: full.minY)); line.addLine(to: CGPoint(x: f.x(i), y: full.maxY))
             ctx.stroke(line, with: .color(textColor.opacity(0.4)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
         }
         // Crosshair with price and date tags (the vertical line runs through the indicator panes)
-        if let h = hover, full.contains(h) {
+        if let h = hover, let c = axes.cross {
             var cross = Path()
-            if plot.contains(h) { cross.move(to: CGPoint(x: plot.minX, y: h.y)); cross.addLine(to: CGPoint(x: plot.maxX, y: h.y)) }
-            let i = min(max(f.index(atX: h.x), 0), bars.count - 1)
-            let x = f.x(i)
+            if c.inPlot { cross.move(to: CGPoint(x: plot.minX, y: h.y)); cross.addLine(to: CGPoint(x: plot.maxX, y: h.y)) }
+            let i = c.index, x = c.x
             cross.move(to: CGPoint(x: x, y: full.minY)); cross.addLine(to: CGPoint(x: x, y: full.maxY))
             ctx.stroke(cross, with: .color(textColor.opacity(0.5)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-            // No price tag over the volume bars and event bubbles at the bottom of the plot.
-            let bottomZone = showVolume ? plot.height * 0.18 : Self.markerR * 2 + 6
-            if plot.contains(h), h.y < plot.maxY - bottomZone {
-                let pv = f.price(atY: h.y)
+            if let pv = c.price {
                 tag(ctx, options.percent ? pct(f.label(fromV: f.v(pv))) : fmt(pv), y: h.y, x: plot.maxX, color: Color(hex: T.tag))
             }
             let dl = dateLabel(bars[i].time)
@@ -1340,56 +1331,21 @@ struct ChartView: View {
         return c
     }
 
-    private func drawTimeAxis(_ ctx: GraphicsContext, _ f: Frame, _ plot: CGRect, _ color: Color) {
-        let cal = chartCalendar
-        let tz = cal.timeZone
+    /// The time-axis labels (ChartAxes): the year, a month's name, the day, or the time, by level.
+    private func drawTimeAxis(_ ctx: GraphicsContext, _ labels: [ChartAxes.TimeLabel], _ plot: CGRect, _ color: Color) {
+        let tz = chartCalendar.timeZone
         let second = secondZone
-        // Boundary level of bar i vs bar i-1: 4 year, 3 month, 2 day, 1 hour, 0 none.
-        func level(_ i: Int) -> Int {
-            guard i > 0 else { return 4 }
-            let a = bars[i - 1].time, b = bars[i].time
-            if cal.component(.year, from: a) != cal.component(.year, from: b) { return 4 }
-            if cal.component(.month, from: a) != cal.component(.month, from: b) { return 3 }
-            if !cal.isDate(a, inSameDayAs: b) { return 2 }
-            if cal.component(.hour, from: a) != cal.component(.hour, from: b) { return 1 }
-            return 0
-        }
-        // Only the bars actually in view count (the frame's range can reach past the plot's edges).
-        let lo = max(f.start, f.index(atX: plot.minX)), hi = min(f.end, f.index(atX: plot.maxX) + 1)
-        let range = lo..<max(lo, hi)
-        let levels = range.map(level)
-        let minGap: CGFloat = 60
-        // The finest level whose labels all fit. If none fit (a narrow chart), the coarsest level with at least two
-        // boundaries in view, thinned by the gap check below: a few months on a phone still get month labels.
-        var chosen: Int?
-        for L in 0...4 {
-            let n = levels.filter { $0 >= L }.count
-            if n > 0, plot.width / CGFloat(n) >= minGap { chosen = L; break }
-        }
-        var shown = chosen ?? (2...4).reversed().first { L in levels.filter { $0 >= L }.count >= 2 } ?? 2
-        // Too many months for one label each, but a few years: label every 2nd, 3rd or 6th month (Jan is the year),
-        // rather than dropping to years only.
-        var monthStep = 1
-        if shown == 4 {
-            let months = levels.filter { $0 >= 3 }.count
-            if let step = [2, 3, 6].first(where: { plot.width / (CGFloat(months) / CGFloat($0)) >= minGap }), months >= 2 {
-                shown = 3; monthStep = step
-            }
-        }
-        var lastX = -CGFloat.infinity
-        for (k, i) in range.enumerated() where levels[k] >= shown {
-            if levels[k] == 3, monthStep > 1, (cal.component(.month, from: bars[i].time) - 1) % monthStep != 0 { continue }
-            let x = f.x(i)
-            guard x - lastX >= minGap, x > plot.minX + 16, x < plot.maxX - 16 else { continue }
+        for l in labels where l.index < bars.count {
+            let i = l.index, x = l.x
             let d = bars[i].time
             var style = Date.FormatStyle.dateTime; style.timeZone = tz
-            let text: String = switch levels[k] {
+            let text: String = switch l.level {
                 case 4: d.formatted(style.year())
                 case 3: d.formatted(style.month(.abbreviated))
                 case 2: d.formatted(style.day())
                 default: d.formatted(style.hour(.twoDigits(amPM: .omitted)).minute())
             }
-            ctx.draw(Text(text).font(.system(size: 11, weight: levels[k] >= 4 ? .semibold : .regular)).foregroundColor(color),
+            ctx.draw(Text(text).font(.system(size: 11, weight: l.level >= 4 ? .semibold : .regular)).foregroundColor(color),
                      at: CGPoint(x: x, y: plot.maxY + (second == nil ? timeAxisHeight / 2 : 11)))
             if let second {
                 // The same moment where you are, smaller and muted.
@@ -1397,7 +1353,6 @@ struct ChartView: View {
                 ctx.draw(Text(d.formatted(ls.hour(.twoDigits(amPM: .omitted)).minute())).font(.system(size: 9.5)).foregroundColor(color.opacity(0.6)),
                          at: CGPoint(x: x, y: plot.maxY + 26))
             }
-            lastX = x
         }
     }
 
@@ -1432,6 +1387,10 @@ struct ChartView: View {
                 if p == "ma" { showMASettings = true } else { studySettings = studies.first { $0.kind.short.lowercased() == p.lowercased() }?.id }
                 #endif
             }
+        }
+        // Debug hook for chart captures: CHARTIZER_HOVER=x,y puts the crosshair at that point of the chart.
+        if let p = ProcessInfo.processInfo.environment["CHARTIZER_HOVER"]?.split(separator: ",").compactMap({ Double($0) }), p.count == 2 {
+            hover = CGPoint(x: p[0], y: p[1])
         }
         recompute(); installScrollMonitor(); watchMenus()
         restoreZoom()
@@ -2039,13 +1998,6 @@ struct ChartView: View {
             ? d.formatted(s.weekday(.abbreviated).day().month(.abbreviated).hour(.twoDigits(amPM: .omitted)).minute())
             : d.formatted(s.weekday(.abbreviated).day().month(.abbreviated).year(.twoDigits))
     }
-}
-
-func niceStep(_ raw: Double) -> Double {
-    guard raw > 0, raw.isFinite else { return 1 }
-    let mag = pow(10, floor(log10(raw)))
-    let n = raw / mag
-    return (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * mag
 }
 
 func fmt(_ v: Double) -> String {

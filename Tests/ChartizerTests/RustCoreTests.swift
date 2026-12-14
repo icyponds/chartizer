@@ -1074,6 +1074,64 @@ final class RustCoreTests: XCTestCase {
         report()
     }
 
+    /// The chart's axes and crosshair (ChartAxes, axis.rs) against ChartView's Swift answers (recorded before its copy went).
+    func testAxes() {
+        var seed: UInt64 = 33
+        func rnd() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 11) / Double(1 << 53) }
+        func pick<T>(_ a: [T]) -> T { a[min(Int(rnd() * Double(a.count)), a.count - 1)] }
+        // Through DST changes, month and year ends, in several bar sizes.
+        let sets: [(String, [Bar])] = [
+            ("1d", Self.bars(900, seed: 3, t0: 1_690_000_000, step: 86_400)),
+            ("1m", Self.bars(900, seed: 4, t0: 1_699_140_000, step: 60)),
+            ("5m", Self.bars(900, seed: 5, t0: 1_710_000_000, step: 300)),
+            ("1h", Self.bars(900, seed: 6, t0: 1_698_000_000, step: 3_600)),
+            ("1w", Self.bars(600, seed: 7, t0: 1_500_000_000, step: 604_800)),
+            ("1mo", Self.bars(300, seed: 8, t0: 1_000_000_000, step: 2_629_800)),
+            ("odd", Self.bars(400, seed: 9, t0: 1_700_000_000.5, step: 1_799.25)),
+            ("one", Self.bars(1, seed: 10)),
+        ]
+        let zones = ["America/New_York", "UTC", "Asia/Tokyo", "Europe/London", "Asia/Kolkata", "Australia/Lord_Howe", "America/Chicago"]
+        for (name, b) in sets {
+            for k in 0..<250 {
+                let plot = pick([CGRect(x: 0, y: 0, width: 800, height: 500), CGRect(x: 0, y: 120, width: 1100.5, height: 380),
+                                 CGRect(x: 0, y: 0, width: 140, height: 90), CGRect(x: 0, y: 30, width: 3000, height: 1200)])
+                let o = ChartOptions(log: rnd() < 0.4, inverted: rnd() < 0.3, percent: rnd() < 0.4, locked: false, autoScale: rnd() < 0.5)
+                let offset = pick([-30.0, 0, 3.7, 100, rnd() * 600 - 100])
+                let count = pick([5.0, 37.5, 150, 600, 2000, rnd() * 800 + 1])
+                guard let fit = RustCore.viewportFit(bars: b, compares: [], offset: offset, count: count, plot: plot, options: o,
+                                                     showVolume: true, manual: nil, scale: nil) ?? nil else { continue }
+                var lo = fit.lo, hi = fit.hi
+                if rnd() < 0.2 { lo = pick([-50.0, 0, 1e-12, 1e6]); hi = lo + pick([1e-9, 0.37, 15, 1e7]) }
+                let v = ChartAxes.View(start: fit.start, end: fit.end, lastIndexF: fit.lastIndexF, perBar: fit.perBar, lo: lo, hi: hi,
+                                       plot: plot, base: fit.base, log: o.log, percent: o.percent, inverted: o.inverted)
+                let fullH = plot.height + pick([0.0, 0, 120, 260.5])
+                let hover: CGPoint? = rnd() < 0.15 ? nil : CGPoint(
+                    x: pick([plot.minX, plot.maxX, plot.maxX - 0.001, -3, rnd() * Double(plot.width), rnd() * Double(plot.width)]),
+                    y: pick([plot.minY, plot.maxY, plot.maxY - 20, fullH, fullH - 0.5, -1, rnd() * Double(fullH + 10), rnd() * Double(plot.height) + Double(plot.minY)]))
+                let bottom = pick([CGFloat(22), plot.height * 0.18])
+                let sync: Date? = rnd() < 0.3 ? nil
+                    : pick([b[0].time.addingTimeInterval(-1), b[min(b.count - 1, Int(rnd() * Double(b.count)))].time,
+                            b[min(b.count - 1, Int(rnd() * Double(b.count)))].time.addingTimeInterval(7), b[b.count - 1].time.addingTimeInterval(1e6)])
+                let zone = TimeZone(identifier: pick(zones))!
+                check("axes", "\(name) #\(k)",
+                      rust: { ChartAxes.compute(bars: b, view: v, fullHeight: fullH, hover: hover, sync: sync, bottomZone: bottom, zone: zone).map(Self.flat) })
+            }
+        }
+        report()
+    }
+
+    static func flat(_ a: ChartAxes.Axes) -> [Double] {
+        var out: [Double] = []
+        for t in a.ticks { out += [t.value, Double(t.y)] }
+        out.append(-1e300)
+        for l in a.labels { out += [Double(l.index), Double(l.level), Double(l.x)] }
+        out.append(-1e300)
+        if let c = a.cross { out += [Double(c.index), Double(c.x), c.inPlot ? 1 : 0, c.price ?? -1e299] }
+        out.append(-1e300)
+        out.append(a.synced.map(Double.init) ?? -1)
+        return out
+    }
+
     /// What a call costs on the chart's hot paths (5,000 bars) on the Rust core, against what the Swift code took before
     /// its copies were removed (medians on an Apple-silicon Mac, release build, December 2026):
     /// `CHARTIZER_BENCH=1 swift test -c release -Xswiftc -enable-testing --filter RustCoreTests/testPerformance`.
@@ -1102,6 +1160,11 @@ final class RustCoreTests: XCTestCase {
         }
         // One frame's viewport: 150 of 5,000 bars and a compare line.
         let vpLine = b.map { $0.close * 0.5 }, vpPlot = CGRect(x: 0, y: 0, width: 900, height: 500)
+        let axFit = ChartViewport.fit(bars: intra, compares: [], offset: 0, count: 300, plot: vpPlot, options: ChartOptions(), showVolume: true,
+                                      manual: nil, scale: nil)!
+        let axView = ChartAxes.View(start: axFit.start, end: axFit.end, lastIndexF: axFit.lastIndexF, perBar: axFit.perBar, lo: axFit.lo, hi: axFit.hi,
+                                    plot: vpPlot, base: axFit.base, log: false, percent: false, inverted: false)
+        let axZone = TimeZone(identifier: "America/New_York")!
         // A chart's price-chart layers (ChartView.layerKeys, twice a frame: drawing and hit tests).
         let layerStudies = [Study(.vpVisible), Study(.bb), Study(.rsi), Study(.vwap), Study(.macd), Study(.ichimoku)]
         let layerOrder = ["price", "volume", "st:\(layerStudies[1].id)", "drawings"]
@@ -1122,6 +1185,9 @@ final class RustCoreTests: XCTestCase {
             ("viewport frame ×100", 0.039, { for k in 0..<100 {
                 _ = ChartViewport.fit(bars: b, compares: [vpLine], offset: Double(k), count: 150, plot: vpPlot, options: ChartOptions(), showVolume: true,
                                       manual: nil, scale: nil)
+            } }),
+            ("axes ×100", 49.159, { for k in 0..<100 {
+                _ = ChartAxes.compute(bars: intra, view: axView, fullHeight: 640, hover: CGPoint(x: 400, y: Double(k)), sync: nil, bottomZone: 90, zone: axZone)
             } }),
             ("pan step ×1000", .nan, { var o = 0.0; for _ in 0..<1000 { o = ChartViewport.scrollPan(o, dx: 3, plotWidth: 900, count: 150, n: 5000) } }),
             ("layer order ×100", 0.783, { for _ in 0..<100 {
