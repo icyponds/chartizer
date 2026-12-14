@@ -62,7 +62,7 @@ jobs:
             call 38 set_chart_style '{"style":{"thickness":0.3,"upBody":"#26A69A"}}'
             call 39 list_index_feeds '{"symbol":"NAS100"}'; call 40 set_index_feed '{"symbol":"NAS100","feed":"cash"}'
             call 41 get_perp_stats '{"symbol":"HYPERLIQUID:BTCUSD.P"}'; call 42 set_index_feed '{"symbol":"NAS100","feed":"automatic"}'
-            call 43 set_zoom '{"width":12}'; sleep 1; call 44 set_timeframe '{"timeframe":"1h"}'; sleep 3; call 45 get_zoom '{}'
+            sleep 3; call 43 set_zoom '{"width":12}'; sleep 1; call 44 set_timeframe '{"timeframe":"1h"}'; sleep 3; call 45 get_zoom '{}'
             call 46 set_preferences '{"drawing_tools_folded":true}'; sleep 1; call 47 screenshot '{}'
             call 48 set_preferences '{"drawing_tools_folded":false}'
             call 49 set_option_columns '{"columns":["bid","ask","iv","delta"]}'
