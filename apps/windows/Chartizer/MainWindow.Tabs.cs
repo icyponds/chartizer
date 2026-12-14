@@ -64,7 +64,7 @@ public sealed partial class MainWindow
             tabStrip.TabItems.Clear();
             foreach (var m in mates)
             {
-                var item = new TabViewItem { Header = m.Title, Tag = m, IsClosable = !m.IsMainWindow };
+                var item = new TabViewItem { Header = m.AppWindow.Title, Tag = m, IsClosable = !m.IsMainWindow };
                 tabStrip.TabItems.Add(item);
                 if (m == this) tabStrip.SelectedItem = item;
             }
@@ -157,7 +157,7 @@ public sealed partial class MainWindow
             var shown = mates.FirstOrDefault(m => !m.hiddenAsTab) ?? mates[0];
             groups.Add(new JsonObject
             {
-                ["tabs"] = new JsonArray(mates.Select(m => (JsonNode)new JsonObject { ["window"] = m.WindowNumber, ["title"] = m.Title, ["key"] = m == LastActive }).ToArray()),
+                ["tabs"] = new JsonArray(mates.Select(m => (JsonNode)new JsonObject { ["window"] = m.WindowNumber, ["title"] = m.AppWindow.Title, ["key"] = m == LastActive }).ToArray()),
                 ["showing"] = shown.WindowNumber,
             });
         }
