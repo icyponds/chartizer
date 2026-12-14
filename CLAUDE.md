@@ -100,30 +100,41 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
   change.
 - Document new tools in the README's "AI control (MCP)" section.
 
+## Five platforms
+
+Every user-facing feature or behaviour change lands on all five platforms (Mac, iPhone, Linux, Windows, Android) in
+the same change: the logic in the Rust core (`core/`), the UI on each shell (touch-adapted on the phones, native on
+each desktop). Not "planned", not "the core covers it": each shell shows it. A platform may be left out only for a
+reason recorded in `docs/parity.md` as `n/a` (e.g. AI control: Mac, Linux and Windows only; the owner decided the
+iPhone and Android have no AI control, "no new way into the phone"). A gap found later is an `open` cell with an
+entry under "Open items" in the owner's words, not an exception.
+
 ## Definition of done
 
 A feature or fix counts as done only when all four hold:
 
 1. **MCP:** matching `chartizer-mcp` tools exist (the core's registry, run on the Mac), state changes go through undo, and the README's
    "AI control (MCP)" section lists them.
-2. **iOS parity (exact):** the iPhone app has the same features, settings, defaults, themes and data sources as the Mac.
-   A feature is not done until it works in the running iOS app, checked in the Simulator (screenshot or
-   `scripts/ios-smoke.sh`), in the same commit as the Mac change: not "planned", not "the shared code covers it". The
-   logic lives in `ChartizerCore`, the UI is touch-adapted, and `docs/parity.md` gets the row with its
-   "Verified on iOS" date. Only what is impossible on iOS is Mac-only (window tabs, the MCP server, menu bar), each
-   with its reason in parity.md. First-run defaults are identical on both (`Store.firstRunReport`).
+2. **Five-platform parity:** it works on the Mac, the iPhone, Linux, Windows and Android (or the platform is `n/a`
+   with its reason in docs/parity.md), checked in the running apps: the iPhone in the Simulator (screenshot or
+   `scripts/ios-smoke.sh`), Linux, Windows and Android in their CI screenshots or tests. `docs/parity.md` gets the row
+   (Feature | Mac | iPhone | Linux | Windows | Android | Verified | Notes) with the date it was verified. First-run
+   defaults are identical on Mac and iPhone (`Store.firstRunReport`); the other shells take theirs from the core.
 3. **Settings:** any new setting has its shipped default in `Defaults.swift`, the user's change is saved locally, and
    "Reset to defaults" covers it.
-4. **Commit:** one logical commit, pushed.
+4. **Commit:** one logical commit, pushed. Its message ends with a `Parity: …` line saying where the change landed.
 
-`scripts/check-dod.sh` flags parity rows still marked missing or without the "Verified on iOS" column and MCP tools
-missing from the README. Run `scripts/install-hooks.sh` once per clone: the commit-msg hook refuses a commit that
-changes the Mac app (`Sources/Chartizer`, the MCP server aside) without touching `Sources/ChartizerMobile` or
-`docs/parity.md` (or a `Parity: <reason>` line in the message for a Mac-only change), and the commit and push hooks run
-check-dod. `scripts/ios-ui-tests.sh` runs the gesture UI tests (ios/UITests: long-press menus, layouts, drawing, pinch zoom,
-axis stretch, payoff zoom, broker help, tick flash) on a throwaway simulator; `SHOTS=<dir>` keeps their screenshots.
-`scripts/ios-smoke.sh` installs the iOS app on a fresh throwaway simulator, checks its first-run state
-against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each tab.
+`scripts/check-dod.sh` checks the parity table (eight columns; every platform cell `✓`, `open` with an "Open: <n>"
+item, or `n/a` with an "n/a: <reason>") and flags MCP tools missing from the README. Run `scripts/install-hooks.sh`
+once per clone: the commit-msg hook refuses a commit that changes the UI of some shells but not all five
+(`Sources/Chartizer` other than the MCP server, `Sources/ChartizerCore` for Mac and iPhone, `Sources/ChartizerMobile`,
+`apps/linux`, `apps/windows`, `apps/android`) without a `Parity: …` line; when it touches one shell only, that line
+must name the other platforms or a docs/parity.md exception changed in the same commit. Core, docs, CI and script
+changes need no line. The commit and push hooks run check-dod. `scripts/ios-ui-tests.sh` runs the gesture UI tests
+(ios/UITests: long-press menus, layouts, drawing, pinch zoom, axis stretch, payoff zoom, broker help, tick flash) on a
+throwaway simulator; `SHOTS=<dir>` keeps their screenshots. `scripts/ios-smoke.sh` installs the iOS app on a fresh
+throwaway simulator, checks its first-run state against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and
+opens each tab.
 
 
 ## Multi-platform port (branch port/rust-core)
@@ -170,5 +181,3 @@ against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each 
   settings.json is read and written by ui_state.rs (Swift's decoder's rules; Swift builds `Store.UIState` from the
   core's normalized text), with the first-run report and indicator templates (SettingsModelTests, SettingsReadTests).
   The other platforms save it as chart.json in the Mac's encoding (`sync::overlay`).
-- `docs/parity.md` has a Linux / Windows / Android table. check-dod enforces it once it says
-  `Enforce new platforms: yes` (set when every row is ✓); until then it checks only the Mac / iOS table.

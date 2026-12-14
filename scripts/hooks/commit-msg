@@ -1,17 +1,43 @@
 #!/bin/sh
-# iOS parity gate (CLAUDE.md, Definition of done). A commit that changes the Mac app's UI (Sources/Chartizer, other
-# than the MCP server) must also change the iOS app (Sources/ChartizerMobile) or docs/parity.md, or say why not in
-# its message with a line "Parity: <reason>" (e.g. "Parity: Mac-only, window tabs"). Then the definition-of-done
-# checks must pass.
+# Five-platform parity gate (CLAUDE.md, "Five platforms"). A commit that changes the UI of some of the five shells
+# but not all of them must say why in a line "Parity: …" of its message. When it touches only one shell, that line
+# names the other platforms (e.g. "Parity: Linux, Windows, Android in the next commit; iPhone n/a") or points at the
+# docs/parity.md exception (and the commit changes docs/parity.md). Commits touching no shell UI (core, docs, CI,
+# scripts, tests) need nothing. Then the definition-of-done checks must pass.
 root=$(git rev-parse --show-toplevel)
 staged=$(git diff --cached --name-only)
-mac=$(echo "$staged" | grep '^Sources/Chartizer/' | grep -v -e 'Control.swift$' -e 'Commands.swift$')
-if [ -n "$mac" ]; then
-  if ! echo "$staged" | grep -q -e '^Sources/ChartizerMobile/' -e '^docs/parity.md$' && ! grep -qi '^Parity:' "$1"; then
-    echo "iOS parity: this commit changes the Mac app ($(echo $mac | tr '\n' ' '))"
-    echo "but not Sources/ChartizerMobile or docs/parity.md. Make the iOS side match, update docs/parity.md,"
-    echo "or add a line 'Parity: <why it is Mac-only>' to the commit message."
+msg=$(grep -v '^#' "$1")
+# Each shell's UI: "<platform>|<path regex>". The Mac's MCP server (Control.swift, *Commands.swift) isn't UI; the code
+# shared by the Mac and the iPhone apps counts for both.
+touched=""
+has() { echo "$staged" | grep -E "$1" | grep -qvE "$2"; }
+has '^Sources/Chartizer/' 'Control\.swift$|Commands\.swift$' && touched="$touched Mac"
+has '^Sources/ChartizerCore/' '^$' && touched="$touched Mac iPhone"
+has '^Sources/ChartizerMobile/' '^$' && touched="$touched iPhone"
+has '^apps/linux/' '^$' && touched="$touched Linux"
+has '^apps/windows/' '^$' && touched="$touched Windows"
+has '^apps/android/' '^$' && touched="$touched Android"
+touched=$(echo $touched | tr ' ' '\n' | sort -u | tr '\n' ' ' | sed 's/ $//')
+n=$(echo "$touched" | wc -w | tr -d ' ')
+if [ "$n" -gt 0 ] && [ "$n" -lt 5 ]; then
+  line=$(echo "$msg" | grep -i '^Parity:' | head -1)
+  if [ -z "$line" ]; then
+    echo "Parity: this commit changes the UI of $touched but not of every platform (Mac, iPhone, Linux, Windows,"
+    echo "Android). Add a line 'Parity: <the other platforms, or the docs/parity.md exception>' to the message."
     exit 1
+  fi
+  if [ "$n" = 1 ]; then
+    # One shell only: the line must name another platform, or the parity.md exception (with parity.md changed).
+    others=$(echo "Mac iPhone iOS Linux Windows Android" | tr ' ' '\n' | grep -vx "$touched")
+    [ "$touched" = iPhone ] && others=$(echo "$others" | grep -vx iOS)
+    named=""
+    for p in $others; do echo "$line" | grep -qi "$p" && named=1; done
+    if [ -z "$named" ] && ! { echo "$line" | grep -qi 'parity\.md' && echo "$staged" | grep -qx 'docs/parity.md'; }; then
+      echo "Parity: this commit changes only the $touched UI. Its 'Parity:' line must name the other platforms"
+      echo "(where the change lands, or why not) or a docs/parity.md exception, changed in this commit."
+      echo "  $line"
+      exit 1
+    fi
   fi
 fi
 "$root/scripts/check-dod.sh" >/dev/null || { "$root/scripts/check-dod.sh"; exit 1; }
