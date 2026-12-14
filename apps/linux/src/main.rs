@@ -26,6 +26,7 @@ mod prefs;
 mod scale;
 mod settings;
 mod sources;
+mod style;
 mod themes;
 mod sync;
 mod timeframes;
@@ -364,6 +365,8 @@ fn build(app: &adw::Application) {
     let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone(), legend_box: legend_box.clone(), tf, scale: scale_capsule, type_drop: type_drop.clone(), syncing: Default::default(), refresh_studies: RefCell::new(None), compare_chips: compare_chips.clone(), compare_list: gtk::Box::new(gtk::Orientation::Vertical, 2), refresh_tools: RefCell::new(None), split: split.clone(), search: search.clone() });
     timeframes::install(&state, &ui);
     scale::install(&state, &ui);
+    let style_btn = style::button(&state, &ui);
+    header.pack_start(&style_btn);
     let compare_btn = compare::button(&state, &ui);
     header.pack_start(&compare_btn);
     header.pack_start(&feeds::button(&state, &ui));
@@ -725,12 +728,13 @@ fn build(app: &adw::Application) {
     window.present();
     // Debug hook: CHARTIZER_POPUP=lists | add | compare | studies | averages | row:N opens that menu (CI screenshots).
     if let Some(p) = env("CHARTIZER_POPUP") {
-        let (state, ui, add_button, compare_btn, grid_btn, layout_btn) = (state.clone(), ui.clone(), add_button.clone(), compare_btn.clone(), grid_btn.clone(), layout_btn.clone());
+        let (state, ui, add_button, compare_btn, grid_btn, layout_btn, style_btn) = (state.clone(), ui.clone(), add_button.clone(), compare_btn.clone(), grid_btn.clone(), layout_btn.clone(), style_btn.clone());
         glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || match p.as_str() {
             "lists" => ui.list_button.popup(),
             "studies" | "averages" => settings::open(&state, &ui, &p),
             "add" => add_button.popup(),
             "compare" => compare_btn.popup(),
+            "style" => style_btn.popup(),
             "grid" => grid_btn.popup(),
             "timeframes" => ui.tf.picker.popup(),
             "layouts" => layout_btn.popup(),

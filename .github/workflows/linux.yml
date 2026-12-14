@@ -55,7 +55,8 @@ jobs:
             call 22 list_tabs '{}'; call 23 new_tab '{}'; call 24 open_settings '{"section":"sync"}'; call 25 open_settings '{"close":true}'
             call 26 open_panel '{"panel":"search","query":"spy"}'; call 27 open_panel '{"panel":"none"}'
             call 28 show_event_card '{"type":"next_earnings"}'; call 29 list_windows '{}'; call 30 select_tab '{"window":1}'
-            call 31 close_window '{"window":2}'; } | ../../core/target/release/chartizer-mcp > mcp.out
+            call 31 close_window '{"window":2}'
+            call 32 set_preferences '{"extended_hours_color":"#2962FF","extended_hours_opacity":25}'; } | ../../core/target/release/chartizer-mcp > mcp.out
           python3 - <<'PY'
           import json
           r = {m["id"]: m for m in map(json.loads, open("mcp.out"))}
@@ -104,6 +105,9 @@ jobs:
           w = text(29)
           assert len(w) == 1 and w[0]["layout"] and w[0]["watchlist_shown"] is False, w
           assert r[31]["result"].get("isError") and "there are 1" in r[31]["result"]["content"][0]["text"], r[31]
+          # Extended-hours shading (the Chart style popover's settings, item 17).
+          p = text(32)
+          assert p["extended_hours_color"] == "#2962FF" and p["extended_hours_opacity"] == 25, p
           print("MCP OK")
           PY
           pkill -f target/release/chartizer || true
@@ -136,6 +140,8 @@ jobs:
           run drawings-dark CHARTIZER_DEMO=1 CHARTIZER_DRAW_DEMO=1 CHARTIZER_DARK=1
           run events-aapl CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=D
           run theme-midnight-tokyo CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=1h CHARTIZER_PREFS='{"appearance":"dark","darkTheme":"midnight","chart.timeZone":"Asia/Tokyo"}'
+          # Extended-hours shading in a color of one's own (Chart style popover).
+          run eth-shading CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=15m CHARTIZER_PREFS='{"chart.extHoursColor":"#2962FF","chart.extHoursOpacity":30}'
           run theme-solar CHARTIZER_DEMO=1 CHARTIZER_PREFS='{"appearance":"light","lightTheme":"solar"}'
           run theme-custom-dark CHARTIZER_DEMO=1 CHARTIZER_THEME_DEMO=1 CHARTIZER_STUDIES=BB,RSI CHARTIZER_PREFS='{"appearance":"dark"}'
           # Watchlist rows: a tick flash kept lit, futures names under the tickers.
@@ -182,6 +188,7 @@ jobs:
           screen options-chain CHARTIZER_DEMO=1 CHARTIZER_POPUP=options
           screen options-condor-dark CHARTIZER_DEMO=1 CHARTIZER_POPUP=options CHARTIZER_OPTIONS_PRESET="Iron condor" CHARTIZER_DARK=1
           screen portfolios CHARTIZER_DEMO=1 CHARTIZER_POPUP=portfolios
+          screen style-popover CHARTIZER_DEMO=1 CHARTIZER_PREFS='{"chart.extHoursColor":"#2962FF","chart.extHoursOpacity":30}' CHARTIZER_POPUP=style
           screen compare-popover CHARTIZER_DEMO=1 CHARTIZER_COMPARE=QQQ,AAPL/MSFT CHARTIZER_POPUP=compare
           # Settings sync through a folder: on for this run (not saved), synced once with a temp folder.
           screen sync-settings CHARTIZER_DEMO=1 CHARTIZER_SYNC=1 CHARTIZER_SYNC_DIR=$RUNNER_TEMP/czsync CHARTIZER_POPUP=sync

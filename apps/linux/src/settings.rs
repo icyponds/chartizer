@@ -30,16 +30,16 @@ fn cmd(state: &Shared, ui: &Rc<Ui>, v: Value) -> Value {
     out
 }
 
-fn rgba(hex: &str) -> gdk::RGBA {
+pub(crate) fn rgba(hex: &str) -> gdk::RGBA {
     gdk::RGBA::parse(&hex[..7.min(hex.len())]).unwrap_or(gdk::RGBA::BLACK)
 }
 
-fn hex(c: &gdk::RGBA) -> String {
+pub(crate) fn hex(c: &gdk::RGBA) -> String {
     let b = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
     format!("#{:02X}{:02X}{:02X}", b(c.red()), b(c.green()), b(c.blue()))
 }
 
-fn color_button(hex_value: &str, changed: impl Fn(String) + 'static) -> gtk::ColorDialogButton {
+pub(crate) fn color_button(hex_value: &str, changed: impl Fn(String) + 'static) -> gtk::ColorDialogButton {
     let b = gtk::ColorDialogButton::builder().dialog(&gtk::ColorDialog::builder().with_alpha(false).build()).rgba(&rgba(hex_value)).valign(gtk::Align::Center).build();
     b.connect_rgba_notify(move |b| changed(hex(&b.rgba())));
     b
