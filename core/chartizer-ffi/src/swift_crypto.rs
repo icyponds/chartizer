@@ -1,4 +1,4 @@
-//! The Mac and iOS apps' crypto exchanges on chartizer-data (step 5): the market lists (downloaded a day at a time,
+//! The Mac and iOS apps' crypto exchanges on chartizer-data: the market lists (downloaded a day at a time,
 //! cached in Platform.cacheDir), routing a symbol to an exchange, the Feed menu's markets, search hits, bars (with
 //! the older history stitched in front and where it came from), quotes and perpetual stats. Swift keeps the feed
 //! choices (prefs.json) and hands Rust the market a symbol is set to; CryptoVenues.swift wraps these calls. The

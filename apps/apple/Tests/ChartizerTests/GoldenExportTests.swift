@@ -6,7 +6,7 @@ import XCTest
 /// Numbers are written as their exact bit pattern (16 hex digits), so nothing is lost to decimal formatting.
 final class GoldenExportTests: XCTestCase {
     // The goldens were the Swift code's answers (the reference the Rust core is checked against). The Swift copies are
-    // gone (step 9 of docs/port-plan.md): every part comes from the Rust core now, and must export unchanged.
+    // gone: every part comes from the Rust core now, and must export unchanged.
 
     var out: URL? { ProcessInfo.processInfo.environment["GOLDEN_OUT"].map { URL(fileURLWithPath: $0) } }
 

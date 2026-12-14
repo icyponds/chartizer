@@ -64,7 +64,7 @@ final class RustCoreTests: XCTestCase {
     // per area, the count and the sum of 64-bit FNV-1a hashes of every input's name and exact result text (doubles by their
     // bits), written while the Swift copies still existed (with the Swift side's answers). The Rust core must still give
     // what the Swift code gave. A digest says only that an area differs: to find the input, check out the commit before
-    // the Swift copies went (step 9 of docs/port-plan.md) and run the live comparison there. `RUSTCORE_RECORD=1` now
+    // the Swift copies went (the port's last step, docs/port-plan.md) and run the live comparison there. `RUSTCORE_RECORD=1` now
     // writes the Rust core's answers: only for a new area, never to make a changed answer pass. Recorded in one time
     // zone (the answers for "local" and for local days depend on it); in another the digests are skipped.
 

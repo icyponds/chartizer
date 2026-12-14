@@ -1,4 +1,4 @@
-//! The Mac and iOS apps' data feeds on chartizer-data (step 5 of docs/port-plan.md): the fetching, paging, caching and
+//! The Mac and iOS apps' data feeds on chartizer-data: the fetching, paging, caching and
 //! reading of each source run here, one `cz_swift_call` per bars / quotes request (`{"fn":"swift.<source>Bars"}` …),
 //! made off the main thread by RustData.swift. The bytes travel through the app's URLSession (`cz_set_http`): Swift
 //! is handed each request as JSON and answers with `cz_http_reply` before its callback returns.

@@ -528,7 +528,7 @@ mod tests {
             if got_err.is_none() {
                 match f {
                     "brokerEtradeStart" => {
-                        // Since the recording, "+" in the request token is percent-encoded (port-plan step 6).
+                        // Since the recording, "+" in the request token is percent-encoded (a server may read it as a space).
                         let want = c["result"].as_str().map(|u| match u.split_once("&token=") {
                             Some((a, t)) => json!(format!("{a}&token={}", t.replace('+', "%2B"))),
                             None => json!(u),

@@ -247,7 +247,7 @@ fn pure_answers_match_the_recorded_swift_ones() {
         let h = a.header("GET", o["url"].as_str().unwrap(), &extra, o["nonce"].as_str().unwrap(), o["timestamp"].as_i64().unwrap());
         diff(&format!("oauth {} {token:?}", o["url"]), &o["header"], &json!(h), &mut diffs);
     }
-    // Since the recording, a NaN DXLink volume is 0 on every platform (port-plan step 6 follow-up).
+    // Since the recording, a NaN DXLink volume is 0 on every platform.
     let mut dx = p["dxlink"].clone();
     for row in dx.as_array_mut().unwrap() {
         if row[5] == "nan" {
