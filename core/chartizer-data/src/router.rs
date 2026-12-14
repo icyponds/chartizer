@@ -216,9 +216,12 @@ fn stocks_quotes(syms: &[String], r: Route) -> (HashMap<String, Quote>, Notes) {
     (out, notes)
 }
 
-/// A plain symbol's or a formula's bars ("AAPL/COST", "(NVDA+AMD)/2"). `tz`: the zone daily and longer bars from
-/// different markets are matched by date in (the Mac and iPhone pass the device's).
+/// A plain symbol's, a formula's ("AAPL/COST", "(NVDA+AMD)/2") or a portfolio's ("PF:NAME", "PFGEO:NAME") bars.
+/// `tz`: the device's zone, which daily and longer bars from different markets are matched by date in.
 pub fn bars(symbol: &str, interval: Interval, r: Route, tz: chrono_tz::Tz, notes: &mut Notes) -> Result<Vec<Bar>, DataError> {
+    if chartizer_core::portfolio::Portfolio::is_portfolio(symbol) {
+        return portfolio_bars(symbol, interval, r, tz, notes);
+    }
     match chartizer_core::expr::Expr::parse(symbol) {
         Some(e) => formula_bars(&e, interval, r, tz, notes),
         None => leaf_bars(symbol, interval, r, notes),
@@ -269,23 +272,35 @@ pub fn formula_bars(e: &chartizer_core::expr::Expr, interval: Interval, r: Route
     Ok(chartizer_core::expr::combine(e, &series, &ts))
 }
 
-/// Plain symbols' and formulas' quotes: the formulas' tickers fetched with the rest, a formula's price and previous
-/// close worked out from theirs. The answer also holds the formulas' tickers (as the Mac's RoutedProvider did).
-pub fn quotes(symbols0: &[String], r: Route, notes: &mut Notes) -> HashMap<String, Quote> {
+/// Plain symbols', formulas' and portfolios' quotes: the formulas' tickers and the portfolios' holdings fetched with
+/// the rest; a formula's price and previous close worked out from its tickers', a portfolio's ("PF:", not "PFGEO:")
+/// from its holdings' and the shares its daily series ended with (built first if nothing has charted it yet). The
+/// answer also holds the tickers and holdings (as the Mac's RoutedProvider did).
+pub fn quotes(symbols0: &[String], r: Route, tz: chrono_tz::Tz, notes: &mut Notes) -> HashMap<String, Quote> {
+    use crate::portfolio;
+    use chartizer_core::portfolio::Portfolio;
+    let pfs: Vec<(String, chartizer_core::portfolios::SavedPortfolio)> =
+        symbols0.iter().filter(|s| Portfolio::is_portfolio(s)).filter_map(|s| portfolio::portfolio(s).map(|p| (s.clone(), p))).collect();
+    let rest: Vec<&String> = symbols0.iter().filter(|s| !Portfolio::is_portfolio(s)).collect();
     let exprs: Vec<(String, chartizer_core::expr::Expr)> =
-        symbols0.iter().filter_map(|s| chartizer_core::expr::Expr::parse(s).map(|e| (s.clone(), e))).collect();
+        rest.iter().filter_map(|s| chartizer_core::expr::Expr::parse(s).map(|e| ((*s).clone(), e))).collect();
     let mut leaves: Vec<String> = Vec::new();
     let mut add = |s: String| {
         if !leaves.contains(&s) {
             leaves.push(s);
         }
     };
-    for s in symbols0.iter().filter(|s| !exprs.iter().any(|(k, _)| k == *s)) {
-        add(s.clone());
+    for s in rest.iter().filter(|s| !exprs.iter().any(|(k, _)| k == **s)) {
+        add((*s).clone());
     }
     for (_, e) in &exprs {
         for s in e.symbols() {
             add(s);
+        }
+    }
+    for (_, p) in &pfs {
+        for h in &p.holdings {
+            add(h.holding.symbol.clone());
         }
     }
     let mut out = leaf_quotes(&leaves, r, notes);
@@ -301,5 +316,87 @@ pub fn quotes(symbols0: &[String], r: Route, notes: &mut Notes) -> HashMap<Strin
             }
         }
     }
+    let leaf = RouteLeaf::new(r, tz);
+    for (s, _) in &pfs {
+        if let Some(q) = portfolio::quote(s, &out, &leaf) {
+            out.insert(s.clone(), q);
+        }
+    }
+    notes.extend(leaf.take_notes());
     out
+}
+
+/// What the portfolio engine reads, through the router (as the Mac's PortfolioEngine read it through RoutedProvider's
+/// leaves): each holding's routed bars, its currency (as set by the shell or noted from Yahoo's answers, else from a
+/// quote; crypto: the pair's quote currency, the dollar stablecoins as USD) and its Yahoo dividends.
+pub struct RouteLeaf {
+    pub route: Route,
+    pub tz: chrono_tz::Tz,
+    pub notes: std::sync::Mutex<Notes>,
+}
+
+impl RouteLeaf {
+    pub fn new(route: Route, tz: chrono_tz::Tz) -> Self {
+        RouteLeaf { route, tz, notes: std::sync::Mutex::new(Notes::default()) }
+    }
+    fn note(&self, n: Notes) {
+        if let Ok(mut m) = self.notes.lock() {
+            m.extend(n);
+        }
+    }
+    pub fn take_notes(self) -> Notes {
+        self.notes.into_inner().unwrap_or_default()
+    }
+}
+
+impl crate::portfolio::Leaf for RouteLeaf {
+    fn bars(&self, symbol: &str, interval: Interval) -> Result<Vec<Bar>, DataError> {
+        let mut n = Notes::default();
+        let r = leaf_bars(symbol, interval, self.route, &mut n);
+        self.note(n);
+        r
+    }
+    fn currency(&self, symbol: &str) -> Option<String> {
+        if let Some(p) = symbols::crypto_product(&symbol.trim().to_uppercase()) {
+            let q = p.split_once('-').map(|(_, q)| q.to_string());
+            return match q.as_deref() {
+                None | Some("USDT" | "USDC" | "USD") => Some("USD".into()),
+                _ => q,
+            };
+        }
+        crate::currency(symbol).or_else(|| {
+            let mut n = Notes::default();
+            let _ = leaf_quotes(&[symbol.to_string()], self.route, &mut n);
+            self.note(n);
+            crate::currency(symbol)
+        })
+    }
+    fn dividends(&self, symbol: &str) -> Vec<chartizer_core::portfolio::Dividend> {
+        use chartizer_core::events::EventKind;
+        if source(symbol) != Source::Yahoo {
+            return vec![];
+        }
+        crate::yahoo_events(symbol)
+            .into_iter()
+            .filter(|e| e.kind == EventKind::Dividend)
+            .map(|e| chartizer_core::portfolio::Dividend { time: e.time, value: e.value })
+            .collect()
+    }
+    fn extended(&self) -> bool {
+        self.route.extended
+    }
+    fn zone(&self) -> chrono_tz::Tz {
+        self.tz
+    }
+}
+
+/// "PF:NAME" (value) or "PFGEO:NAME" (geometric-mean index): the portfolio's series from its holdings' routed bars.
+pub fn portfolio_bars(symbol: &str, interval: Interval, r: Route, tz: chrono_tz::Tz, notes: &mut Notes) -> Result<Vec<Bar>, DataError> {
+    use crate::portfolio;
+    let p = portfolio::portfolio(symbol).ok_or_else(|| DataError::BadResponse(format!("No portfolio called {}", symbols::display(symbol))))?;
+    let leaf = RouteLeaf::new(r, tz);
+    let got = portfolio::series(&p, interval, &leaf);
+    notes.extend(leaf.take_notes());
+    let s = got?;
+    Ok(if portfolio::is_geo(symbol) { s.geometric } else { s.bars })
 }

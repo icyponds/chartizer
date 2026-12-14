@@ -53,12 +53,12 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
             Ok(b) => json!({ "body": B64.encode(b) }),
             Err(e) => json!({ "failed": e.to_string() }),
         }),
-        // RoutedProvider's plain symbols and formulas (router.rs): `{"symbol", "interval", "eth", "brokers", "tz",
-        // "prefs": {"crypto.feeds", "index.feeds"}}` → `{"bars"} | {"failed"}`, with the notes and the broker hub's state.
+        // RoutedProvider's plain symbols, formulas and portfolios (router.rs): `{"symbol", "interval", "eth", "brokers",
+        // "tz", "currencies": {symbol: currency}, "prefs": {"crypto.feeds", "index.feeds"}}` → `{"bars"} | {"failed"}`,
+        // with the notes and the broker hub's state.
         "routeBars" => {
             let (r, mut notes) = route_setup(&v);
-            let tz = v["tz"].as_str().and_then(|z| z.parse::<chrono_tz::Tz>().ok()).unwrap_or_else(chartizer_core::timezones::local_zone);
-            let out = match chartizer_data::router::bars(st(&v["symbol"]), interval(&v["interval"]).ok()?, r, tz, &mut notes) {
+            let out = match chartizer_data::router::bars(st(&v["symbol"]), interval(&v["interval"]).ok()?, r, route_tz(&v), &mut notes) {
                 Ok(b) => json!({ "bars": enc_bars(&b) }),
                 Err(e) => json!({ "failed": e.to_string() }),
             };
@@ -67,7 +67,7 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
         // `{"symbols", "brokers", "prefs"}` → `{"quotes": {symbol: {price, prev, ext, extLabel}}}`.
         "routeQuotes" => {
             let (r, mut notes) = route_setup(&v);
-            let q = chartizer_data::router::quotes(&symbols(&v), r, &mut notes);
+            let q = chartizer_data::router::quotes(&symbols(&v), r, route_tz(&v), &mut notes);
             let out = json!({ "quotes": q.iter().map(|(s, q)| (s.clone(), json!({ "price": hex(q.price), "prev": hex(q.previous_close),
                 "ext": q.ext.map(hex), "extLabel": q.ext_label }))).collect::<Map<_, _>>() });
             Ok(route_reply(out, notes, r))
@@ -198,7 +198,16 @@ fn route_setup(v: &Value) -> (chartizer_data::router::Route, chartizer_data::rou
     if brokers {
         crate::swift_broker::install_hub_transport();
     }
+    // The currencies the shell already knows (a portfolio's holdings: Mac SymbolNames).
+    for (s, c) in v["currencies"].as_object().into_iter().flatten() {
+        chartizer_data::remember_currency(s, c.as_str().unwrap_or_default());
+    }
     (chartizer_data::router::Route { extended: v["eth"].as_bool().unwrap_or(false), brokers }, Default::default())
+}
+
+/// The device's zone the shell passed (`tz`), else the system's.
+fn route_tz(v: &Value) -> chrono_tz::Tz {
+    v["tz"].as_str().and_then(|z| z.parse::<chrono_tz::Tz>().ok()).unwrap_or_else(chartizer_core::timezones::local_zone)
 }
 
 /// The notes (names, currencies, crypto sources) and, when brokers were asked, the hub's state.

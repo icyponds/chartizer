@@ -70,13 +70,21 @@ final class PortfolioBook: @unchecked Sendable {
 
     func set(_ ps: [Portfolio]) {
         lock.withLock { byName = Dictionary(ps.map { (Portfolio.symbolName($0.name), $0) }, uniquingKeysWith: { a, _ in a }) }
+        // The core's book, which "PF:" symbols are charted from when the router runs there (router.rs).
+        if RustCore.enabled, let t = PortfoliosFile.text(ps) { _ = RustCore.call("portfoliosSet", ["text": t]) }
     }
     /// The portfolio behind "PF:NAME" or "PFGEO:NAME".
     func portfolio(_ symbol: String) -> Portfolio? {
         PortfolioEditor.bookName(symbol).flatMap { n in lock.withLock { byName[n] } }
     }
     /// The latest series computed for a portfolio (the panel's composition, MCP).
-    func result(_ id: UUID) -> PortfolioResult? { lock.withLock { results[id.uuidString] } }
+    func result(_ id: UUID) -> PortfolioResult? {
+        if RustRoute.on {
+            let r: [String: Any]? = RustCore.call("portfolioResult", ["id": id.uuidString])?["r"] as? [String: Any]
+            return r.flatMap { (v: [String: Any]) -> PortfolioResult? in RustCore.result(v) }
+        }
+        return lock.withLock { results[id.uuidString] }
+    }
     func store(_ r: PortfolioResult, for id: UUID) { lock.withLock { results[id.uuidString] = r } }
 }
 

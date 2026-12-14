@@ -306,7 +306,7 @@ struct RoutedProvider: DataProvider {
 
     /// Plain symbols and formulas routed by the core (router.rs) when the data feeds run there; the Swift routing
     /// below is the fallback.
-    private var coreRoutes: Bool { RustCore.enabled && RustCore.dataFeeds && !RustRoute.off }
+    private var coreRoutes: Bool { RustRoute.on }
 
     private func leafBars(_ symbol: String, _ interval: Interval) async throws -> [Bar] {
         // Routed by the core (router.rs) when the data feeds run there; the Swift routing below is the fallback.
@@ -344,6 +344,8 @@ struct RoutedProvider: DataProvider {
     }
 
     func bars(symbol: String, interval: Interval) async throws -> [Bar] {
+        // Portfolios, formulas and plain symbols alike when the core routes (router.rs).
+        if coreRoutes { return try await RustRoute.bars(symbol, interval, brokers: brokers) }
         if Portfolio.isPortfolio(symbol) {
             guard let p = PortfolioBook.shared.portfolio(symbol) else { throw DataError.badResponse("No portfolio called \(SymbolMap.display(symbol))") }
             if let why = p.problems.first { throw DataError.badResponse(why) }
@@ -352,7 +354,6 @@ struct RoutedProvider: DataProvider {
             }
             return symbol.uppercased().hasPrefix(Portfolio.geoPrefix) ? r.geometric : r.bars
         }
-        if coreRoutes { return try await RustRoute.bars(symbol, interval, brokers: brokers) }
         if let e = Expr.parse(symbol) {
             return try await ExpressionProvider(leaf: LeafRouter(router: self)).bars(e, interval: interval)
         }
@@ -385,11 +386,11 @@ struct RoutedProvider: DataProvider {
     }
 
     func quotes(symbols: [String]) async throws -> [String: Quote] {
+        if coreRoutes { return await RustRoute.quotes(symbols, brokers: brokers) }
         let pfs = symbols.filter(Portfolio.isPortfolio).compactMap { s in PortfolioBook.shared.portfolio(s).map { (s, $0) } }
         let rest = symbols.filter { !Portfolio.isPortfolio($0) }
-        let exprs = coreRoutes ? [] : rest.compactMap { s in Expr.parse(s).map { (s, $0) } }
-        // The core works out the formulas itself (router::quotes); the Swift fallback from their tickers' quotes.
-        var leaves = Set(coreRoutes ? rest : rest.filter { Expr.parse($0) == nil })
+        let exprs = rest.compactMap { s in Expr.parse(s).map { (s, $0) } }
+        var leaves = Set(rest.filter { Expr.parse($0) == nil })
         for (_, e) in exprs { leaves.formUnion(e.symbols) }
         for (_, p) in pfs { leaves.formUnion(p.holdings.map(\.symbol)) }
         var out = try await leafQuotes(Array(leaves))
@@ -426,12 +427,25 @@ struct RoutedProvider: DataProvider {
 enum RustRoute {
     /// Tests: the Swift routing instead, to compare.
     nonisolated(unsafe) static var off = false
+    /// Whether the core routes (the data feeds run there and no test asked for the Swift routing).
+    static var on: Bool { RustCore.enabled && RustCore.dataFeeds && !off }
 
     private static func args(brokers: Bool) -> [String: Any] {
         if brokers { BrokerHub.shared.prepare() }
         let prefs: [String: Any] = ["crypto.feeds": LocalPrefs.shared.stringMap("crypto.feeds"),
                                     "index.feeds": LocalPrefs.shared.stringMap("index.feeds")]
         return ["brokers": brokers, "prefs": prefs, "eth": LocalPrefs.shared.bool("chart.eth"), "tz": TimeZone.current.identifier]
+    }
+
+    /// The currencies SymbolNames knows for the holdings of the portfolios among `symbols` (what the Swift engine read).
+    private static func currencies(_ symbols: [String]) -> [String: String] {
+        var out: [String: String] = [:]
+        for s in symbols where Portfolio.isPortfolio(s) {
+            for h in PortfolioBook.shared.portfolio(s)?.holdings ?? [] {
+                if let c = SymbolNames.shared.currency(h.symbol) { out[h.symbol] = c }
+            }
+        }
+        return out
     }
 
     private static func apply(_ r: [String: Any], brokers: Bool) {
@@ -452,6 +466,7 @@ enum RustRoute {
         var a = args(brokers: brokers)
         a["symbol"] = symbol
         a["interval"] = interval.rawValue
+        a["currencies"] = currencies([symbol])
         guard let r = await RustData.reply("routeBars", a) else { throw DataError.badResponse("Unexpected response") }
         apply(r, brokers: brokers)
         if let e = (r["failed"] ?? r["error"]) as? String { throw DataError.badResponse(e) }
@@ -463,6 +478,7 @@ enum RustRoute {
         guard !symbols.isEmpty else { return [:] }
         var a = args(brokers: brokers)
         a["symbols"] = symbols
+        a["currencies"] = currencies(symbols)
         guard let r = await RustData.reply("routeQuotes", a) else { return [:] }
         apply(r, brokers: brokers)
         var out: [String: Quote] = [:]
