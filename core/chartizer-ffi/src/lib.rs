@@ -769,6 +769,7 @@ mod tests {
 
     #[test]
     fn portfolios() {
+        let _book = crate::TEST_BOOK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use serde_json::json;
         let wl = r#"{"version":1,"watchlists":[{"id":"L1","name":"Watchlist","symbols":["SPY"]}],"selectedListID":"L1"}"#;
         let r = call(&json!({"fn": "portfolioEdit", "file": "", "watchlists": wl,
@@ -888,3 +889,7 @@ fn themes_call(v: &serde_json::Value) -> serde_json::Value {
         other => json!({"error": format!("unknown fn {other}")}),
     }
 }
+
+/// Tests that set the process-wide portfolio book hold this, so parallel tests don't swap it under each other.
+#[cfg(test)]
+pub(crate) static TEST_BOOK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
