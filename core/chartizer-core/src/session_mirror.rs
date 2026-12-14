@@ -8,7 +8,7 @@ use crate::Interval;
 use serde_json::Value;
 
 /// The view the Swift chart is at, each frame.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct MirrorView {
     pub width: f64,
     pub height: f64,
@@ -17,6 +17,8 @@ pub struct MirrorView {
     pub manual_range: Option<(f64, f64)>,
     pub hover: Option<(f64, f64)>,
     pub sync_time: Option<f64>,
+    /// Boxes drawing labels keep clear of: the legend, tools over the chart.
+    pub keepouts: Vec<crate::chart::Rect>,
 }
 
 impl Session {
@@ -36,7 +38,8 @@ impl Session {
 
     /// What the Swift chart shows, in the Mac's shapes (the keys present): `symbol`, `interval`, `prefs` (prefs.json),
     /// `settings` (settings.json's studies, movingAverages, drawings, compareSymbols, scale switches), `theme` (the
-    /// ChartTheme drawn with), `style` (ChartStyle), `hidden` and `layers` (the Store's), `events` ([[kind, unix time, value, estimate]]), `nextEarnings`.
+    /// ChartTheme drawn with), `style` (ChartStyle), `hidden` and `layers` (the Store's), `events` ([[kind, unix time, value, estimate]]), `nextEarnings`,
+/// `quarterly` ([[end, is estimate, eps, consensus]]).
     /// Then recomputes once.
     pub fn mirror(&mut self, v: &Value) {
         if let Some(s) = v["symbol"].as_str() {
@@ -72,6 +75,22 @@ impl Session {
                 .filter_map(|e| {
                     let kind = if e[0].as_str()? == "dividend" { EventKind::Dividend } else { EventKind::Earnings };
                     Some(ChartEvent { time: e[1].as_f64()?, kind, value: e[2].as_f64(), estimate: e[3].as_f64() })
+                })
+                .collect();
+        }
+        if let Some(a) = v["quarterly"].as_array() {
+            use crate::financials::{Estimate, FinPeriod};
+            // As EventMarkers.swift hands them over: [end, is estimate, eps, consensus].
+            self.chart.quarterly = a
+                .iter()
+                .filter_map(|q| {
+                    Some(FinPeriod {
+                        end: q[0].as_f64()?,
+                        is_estimate: q[1].as_bool().unwrap_or(false),
+                        eps_actual: q[2].as_f64(),
+                        eps_est: Some(Estimate { avg: q[3].as_f64(), ..Default::default() }),
+                        ..Default::default()
+                    })
                 })
                 .collect();
         }
@@ -117,5 +136,6 @@ impl Session {
         self.chart.manual_range = m.manual_range;
         self.chart.hover = m.hover;
         self.chart.sync_time = m.sync_time;
+        self.chart.label_keepouts = Some(m.keepouts.clone());
     }
 }

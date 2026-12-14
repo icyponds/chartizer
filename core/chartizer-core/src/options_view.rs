@@ -3,7 +3,7 @@
 //! the money, and the payoff chart (P&L at expiry and on a date, profit / loss areas, breakevens, spot) as a draw
 //! list with its stats. `demo` generates a realistic chain for offline screenshots.
 
-use crate::chart::{Anchor, Op, Rect, Rgba, Seg};
+use crate::chart::{Anchor, Face, Weight, Op, Rect, Rgba, Seg};
 use crate::format::{compact, fmt, printf_f};
 use crate::ta::{max2, min2};
 use crate::option_chain::{self as oc, OptionChain, OptionContract};
@@ -667,7 +667,7 @@ pub fn payoff_ops(a: &StrategyAnalysis, spot: f64, view: Option<&PayoffView>, w:
     let fx = |v: f64| rect.x + (v - x0) / (x1 - x0).max(1e-9) * rect.w;
     let fy = |v: f64| rect.max_y() - (v - lo) / (hi - lo).max(1e-9) * rect.h;
     let (pri, sec) = (primary(dark), secondary(dark));
-    let text = |t: String, x: f64, y: f64, anchor: Anchor, size: f64, color: Rgba| Op::Text { text: t, x, y, anchor, size, bold: false, mono: false, color };
+    let text = |t: String, x: f64, y: f64, anchor: Anchor, size: f64, color: Rgba| Op::Text { text: t, x, y, anchor, size, weight: Weight::Regular, face: Face::Plain, color };
     let mut ops = vec![];
     // Grid and P&L labels (round values).
     let ystep = nice_step((hi - lo) / 5.0);
@@ -713,7 +713,7 @@ pub fn payoff_ops(a: &StrategyAnalysis, spot: f64, view: Option<&PayoffView>, w:
         let i = (((px - x0) / (x1 - x0) * (n - 1) as f64).round().max(0.0) as usize).min(n - 1);
         ops.push(Op::Stroke { path: vec![Seg::Move(hx, rect.y), Seg::Line(hx, rect.max_y())], color: sec.opacity(0.5), width: 1.0, dash: vec![] });
         let t = format!("{}   expiry {}   date {}", fmt(a.prices[i]), compact_signed(a.at_expiry[i]), compact_signed(a.at_date[i]));
-        ops.push(Op::Text { text: t, x: rect.x + 6.0, y: rect.y + 8.0, anchor: Anchor::Leading, size: 10.0, bold: false, mono: true, color: pri });
+        ops.push(Op::Text { text: t, x: rect.x + 6.0, y: rect.y + 8.0, anchor: Anchor::Leading, size: 10.0, weight: Weight::Regular, face: Face::Mono, color: pri });
     }
     ops.push(Op::Unclip);
     // Legend, bottom right of the plot.

@@ -28,9 +28,9 @@ fn overlap(a: &Rect, b: &Rect) -> f64 {
     if w > 0.0 && h > 0.0 { w * h } else { 0.0 }
 }
 
-/// Width of a label in the 11-point medium digits the drawings use.
-fn text_width(s: &str, size: f64) -> f64 {
-    s.chars().count() as f64 * size * 0.6
+/// A label's size in the 11-point medium digits the drawings use.
+fn label_size(s: &str) -> (f64, f64) {
+    measure_text(s, 11.0, Weight::Medium, Face::Digits)
 }
 
 impl Chart {
@@ -75,7 +75,8 @@ impl Chart {
     }
 
     pub(super) fn render_drawings(&self, ops: &mut Vec<Op>, f: &Frame, plot: Rect) {
-        let mut boxes = Boxes(vec![Rect { x: plot.x + 8.0, y: plot.y + 8.0, w: 460.0, h: 18.0 }]);
+        // The legend in the top-left corner (and whatever else the platform lays over the chart) to keep clear.
+        let mut boxes = Boxes(self.label_keepouts.clone().unwrap_or_else(|| vec![Rect { x: plot.x + 8.0, y: plot.y + 8.0, w: 460.0, h: 18.0 }]));
         let sel_first = |d: &&Drawing| if Some(&d.id) == self.selected.as_ref() { 0 } else { 1 };
         let mut ranges: Vec<&Drawing> = self.drawings.iter().filter(|d| d.tool == DrawingTool::PriceRange).collect();
         ranges.sort_by_key(sel_first);
@@ -110,11 +111,11 @@ impl Chart {
         }
     }
 
-    fn label(&self, ops: &mut Vec<Op>, text: String, x: f64, y: f64, color: Rgba, trailing: bool, boxes: &mut Boxes) {
-        let w = text_width(&text, 11.0);
-        let x0 = if trailing { x - w } else { x - w / 2.0 };
-        boxes.0.push(Rect { x: x0, y: y - 7.0, w, h: 14.0 });
-        ops.push(Op::Text { text, x: x0, y, anchor: Anchor::Leading, size: 11.0, bold: true, mono: false, color });
+    fn label(&self, ops: &mut Vec<Op>, text: String, x: f64, y: f64, color: Rgba, anchor: Anchor, boxes: &mut Boxes) {
+        let (w, h) = label_size(&text);
+        let (ux, uy) = anchor.unit();
+        boxes.0.push(Rect { x: x - w * ux, y: y - h * uy, w, h });
+        ops.push(Op::Text { text, x, y, anchor, size: 11.0, weight: Weight::Medium, face: Face::Digits, color });
     }
 
     fn render_drawing(&self, ops: &mut Vec<Op>, d: &Drawing, f: &Frame, plot: Rect, preview: bool, boxes: &mut Boxes) {
@@ -137,7 +138,7 @@ impl Chart {
                         ops.push(Op::Fill { path: vec![Seg::Rect(Rect { x: x0, y: py.min(y), w: x1 - x0, h: (y - py).abs() })], color: col.opacity(0.08) });
                     }
                     stroke(ops, line_path((x0, y), (x1, y)), col);
-                    self.label(ops, format!("{} ({})", trim_num(lvl), fmt(price)), x0 - 4.0, y, col, true, boxes);
+                    self.label(ops, format!("{} ({})", trim_num(lvl), fmt(price)), x0 - 4.0, y, col, Anchor::Trailing, boxes);
                     prev = Some(y);
                 }
                 ops.push(Op::Stroke { path: line_path(a, b), color: guide, width: 1.0, dash: vec![4.0, 3.0] });
@@ -152,7 +153,7 @@ impl Chart {
                 let dp = d.b.price - d.a.price;
                 let nb = safe_int((index_of(&self.bars, d.b.time) - index_of(&self.bars, d.a.time)).round());
                 let text = format!("{} ({})  {} bars · {}", fmt(dp), pct(dp / d.a.price * 100.0), nb, elapsed(d.b.time - d.a.time, self.interval.is_intraday()));
-                let (w, h) = (text_width(&text, 11.0) + 12.0, 20.0);
+                let (w, h) = (label_size(&text).0 + 12.0, 20.0);
                 let near = if up { r.y - 2.0 - h } else { r.max_y() + 2.0 };
                 let far = if up { r.max_y() + 2.0 } else { r.y - 2.0 - h };
                 let mut ys = vec![near, far, if up { r.y + 4.0 } else { r.max_y() - 4.0 - h }];
@@ -170,8 +171,8 @@ impl Chart {
                     cands.iter().copied().min_by(|p, q| boxes.overlap(p).total_cmp(&boxes.overlap(q))).unwrap_or(fit(xs[0], near))
                 });
                 boxes.0.push(bx);
-                ops.push(Op::Fill { path: rounded(bx, 4.0), color: col });
-                ops.push(Op::Text { text, x: bx.x + bx.w / 2.0, y: bx.y + bx.h / 2.0, anchor: Anchor::Center, size: 11.0, bold: true, mono: false, color: Rgba::hex("#FFFFFF") });
+                ops.push(Op::Fill { path: vec![Seg::RoundRect(bx, 4.0)], color: col });
+                ops.push(Op::Text { text, x: bx.x + bx.w / 2.0, y: bx.y + bx.h / 2.0, anchor: Anchor::Center, size: 11.0, weight: Weight::Medium, face: Face::Digits, color: Rgba::WHITE });
             }
             DrawingTool::LongPosition | DrawingTool::ShortPosition => {
                 let stop = d.c.unwrap_or(d.a);
@@ -184,17 +185,22 @@ impl Chart {
                 let (reward, risk) = ((d.b.price - d.a.price).abs(), (stop.price - d.a.price).abs());
                 let rr = if risk > 0.0 { reward / risk } else { 0.0 };
                 let mid = (a.0 + x1) / 2.0;
-                self.label(ops, format!("Target {} ({})", fmt(d.b.price), pct((d.b.price / d.a.price - 1.0) * 100.0)), mid, b.1 + if b.1 < a.1 { -10.0 } else { 10.0 }, upc, false, boxes);
-                self.label(ops, format!("Stop {} ({})", fmt(stop.price), pct((stop.price / d.a.price - 1.0) * 100.0)), mid, s.1 + if s.1 > a.1 { 10.0 } else { -10.0 }, dnc, false, boxes);
+                self.label(ops, format!("Target {} ({})", fmt(d.b.price), pct((d.b.price / d.a.price - 1.0) * 100.0)), mid, b.1 + if b.1 < a.1 { -10.0 } else { 10.0 }, upc, Anchor::Center, boxes);
+                self.label(ops, format!("Stop {} ({})", fmt(stop.price), pct((stop.price / d.a.price - 1.0) * 100.0)), mid, s.1 + if s.1 > a.1 { 10.0 } else { -10.0 }, dnc, Anchor::Center, boxes);
                 let kind = if d.tool == DrawingTool::LongPosition { "Long" } else { "Short" };
-                self.label(ops, format!("{kind}  R:R {rr:.2}"), mid, a.1 - 9.0, self.tc(&t.text), false, boxes);
+                self.label(ops, format!("{kind}  R:R {rr:.2}"), mid, a.1 - 9.0, self.tc(&t.text), Anchor::Center, boxes);
             }
             DrawingTool::Rectangle => {
                 let o = self.outline(d, f, plot);
-                if let Some(r) = o.area {
-                    ops.push(Op::Fill { path: vec![Seg::Rect(r)], color: c.opacity(0.12) });
-                }
-                stroke(ops, lines_path(&o.segments()), c);
+                // Stroked as one closed rectangle (joined corners), as Path(rect).
+                let path = match o.area {
+                    Some(r) => {
+                        ops.push(Op::Fill { path: vec![Seg::Rect(r)], color: c.opacity(0.12) });
+                        vec![Seg::Rect(r)]
+                    }
+                    None => lines_path(&o.segments()),
+                };
+                stroke(ops, path, c);
             }
             DrawingTool::ParallelChannel => {
                 let o = self.outline(d, f, plot);
@@ -205,13 +211,13 @@ impl Chart {
                     });
                     ops.push(Op::Stroke { path: line_path((a.0, a.1 + off / 2.0), (b.0, b.1 + off / 2.0)), color: c.opacity(0.6), width: 1.0, dash: vec![4.0, 3.0] });
                 }
-                stroke(ops, lines_path(&o.segments()), c);
+                stroke(ops, outline_path(&o), c);
             }
             DrawingTool::HorizontalRay | DrawingTool::HorizontalLine => {
-                stroke(ops, lines_path(&self.outline(d, f, plot).segments()), c);
-                self.label(ops, fmt(d.a.price), plot.max_x() - 4.0, a.1 - 9.0, c, true, boxes);
+                stroke(ops, outline_path(&self.outline(d, f, plot)), c);
+                self.label(ops, fmt(d.a.price), plot.max_x() - 4.0, a.1 - 9.0, c, Anchor::Trailing, boxes);
             }
-            _ => stroke(ops, lines_path(&self.outline(d, f, plot).segments()), c),
+            _ => stroke(ops, outline_path(&self.outline(d, f, plot)), c),
         }
         if is_sel {
             let (paper, blue) = (self.tc(&t.background), self.tc(palette::BLUE));
@@ -224,24 +230,16 @@ impl Chart {
     }
 }
 
-fn lines_path(l: &[(P, P)]) -> Vec<Seg> {
-    l.iter().flat_map(|(a, b)| [Seg::Move(a.0, a.1), Seg::Line(b.0, b.1)]).collect()
+/// An outline as ChartView's path: the area as one rectangle, else each segment its own subpath.
+fn outline_path(o: &Outline) -> Vec<Seg> {
+    match o.area {
+        Some(r) => vec![Seg::Rect(r)],
+        None => lines_path(&o.lines),
+    }
 }
 
-/// A rounded rectangle as lines (painters draw no arcs from the list; corners are cut at 45°, close enough at 4 pt).
-fn rounded(r: Rect, k: f64) -> Vec<Seg> {
-    let (x0, y0, x1, y1) = (r.x, r.y, r.max_x(), r.max_y());
-    vec![
-        Seg::Move(x0 + k, y0),
-        Seg::Line(x1 - k, y0),
-        Seg::Line(x1, y0 + k),
-        Seg::Line(x1, y1 - k),
-        Seg::Line(x1 - k, y1),
-        Seg::Line(x0 + k, y1),
-        Seg::Line(x0, y1 - k),
-        Seg::Line(x0, y0 + k),
-        Seg::Close,
-    ]
+fn lines_path(l: &[(P, P)]) -> Vec<Seg> {
+    l.iter().flat_map(|(a, b)| [Seg::Move(a.0, a.1), Seg::Line(b.0, b.1)]).collect()
 }
 
 /// "%g": 0, 0.236, 0.5, 1.

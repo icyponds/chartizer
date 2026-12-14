@@ -1,7 +1,7 @@
 //! Earnings and dividend markers (ChartView.markerSpots / drawEvents): E / D bubbles along the bottom of the price
 //! plot, stacked upwards where they would overlap, plus the next earnings date past the last bar.
 
-use crate::chart::{Anchor, Chart, Frame, Op, Rect, Rgba, Seg};
+use crate::chart::{measure_text, Anchor, Face, Weight, Chart, Frame, Op, Rect, Rgba, Seg};
 use crate::financials::{quarter_reported_on, FinPeriod};
 use crate::theme::palette;
 use serde_json::{json, Value};
@@ -207,10 +207,14 @@ impl Chart {
         match e.kind {
             EventKind::Dividend => self.tc(palette::BLUE),
             EventKind::Upcoming => Rgba::hex(&self.theme.guide),
-            EventKind::Earnings => match (e.value, e.estimate) {
-                (Some(a), Some(est)) => self.tc(if a >= est { palette::UP } else { palette::DOWN }),
-                _ => self.tc(palette::GRAY),
-            },
+            EventKind::Earnings => {
+                let item = MarkerItem { x: 0.0, kind: e.kind, value: e.value, estimate: e.estimate, time: e.time };
+                match marker_tone(&item, &self.quarterly) {
+                    Tone::Up => self.tc(palette::UP),
+                    Tone::Down => self.tc(palette::DOWN),
+                    _ => self.tc(palette::GRAY),
+                }
+            }
         }
     }
 
@@ -271,12 +275,13 @@ impl Chart {
         ops.push(Op::Stroke { path: vec![Seg::Ellipse(Rect { x: m.x - r, y: m.y - r, w: 2.0 * r, h: 2.0 * r })], color: m.color.opacity(0.45), width: 2.0, dash: vec![] });
         self.bubble(ops, &m, 1.15);
         let what = m.title();
-        let w = what.chars().count() as f64 * 5.8 + 12.0;
-        let h = 17.0;
-        let x = (m.x - w / 2.0).max(plot.x + 2.0).min(plot.max_x() - w - 2.0);
-        let y = m.y - r - h - 6.0;
-        ops.push(Op::Fill { path: vec![Seg::Rect(Rect { x, y, w, h })], color: m.color });
-        ops.push(Op::Text { text: what, x: x + w / 2.0, y: y + h / 2.0, anchor: Anchor::Center, size: 10.0, bold: true, mono: false, color: Rgba::WHITE });
+        let (tw, th) = measure_text(&what, 10.0, Weight::Medium, Face::Plain);
+        let (w, h) = (tw + 12.0, th + 4.0);
+        let x = (m.x - tw / 2.0 - 6.0).max(plot.x + 2.0).min(plot.max_x() - w - 2.0);
+        let y = m.y - r - th - 8.0;
+        let tip = Rect { x, y, w, h };
+        ops.push(Op::Fill { path: vec![Seg::RoundRect(tip, 4.0)], color: m.color });
+        ops.push(Op::Text { text: what, x: x + w / 2.0, y: y + h / 2.0, anchor: Anchor::Center, size: 10.0, weight: Weight::Medium, face: Face::Plain, color: Rgba::WHITE });
     }
 
     fn bubble(&self, ops: &mut Vec<Op>, m: &Spot, scale: f64) {
@@ -286,6 +291,6 @@ impl Chart {
         let dash = if m.kind == EventKind::Upcoming { vec![2.0, 2.0] } else { vec![] };
         ops.push(Op::Stroke { path: vec![Seg::Ellipse(rect)], color: m.color, width: if dash.is_empty() { 1.5 } else { 1.2 }, dash });
         let letter = if m.kind == EventKind::Dividend { "D" } else { "E" };
-        ops.push(Op::Text { text: letter.into(), x: m.x, y: m.y, anchor: Anchor::Center, size: 9.0 * scale, bold: true, mono: false, color: m.color });
+        ops.push(Op::Text { text: letter.into(), x: m.x, y: m.y, anchor: Anchor::Center, size: 9.0 * scale, weight: Weight::Bold, face: Face::Plain, color: m.color });
     }
 }

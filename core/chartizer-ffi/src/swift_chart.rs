@@ -2,7 +2,7 @@
 //! list (ChartDrawList.swift). Direct calls: bars cross as their own storage, the draw list comes back as one buffer
 //! of numbers and one of UTF-8 text, no JSON per frame.
 
-use chartizer_core::chart::{Anchor, Op, Rgba, Seg};
+use chartizer_core::chart::{Face, Op, Rgba, Seg, Weight};
 use chartizer_core::session::{MirrorView, Session};
 use chartizer_core::Bar;
 use std::ffi::{c_char, CStr};
@@ -43,16 +43,18 @@ pub extern "C" fn cz_mirror_state(h: *mut Session, json: *const c_char) -> i32 {
     })
 }
 
-/// The view (`v`, 9 numbers): width, height, right offset, bars across, manual range low and high, crosshair x and y,
-/// another chart's crosshair time (unix seconds); NaN for none.
+/// The view (`v`, `n` ≥ 9 numbers): width, height, right offset, bars across, manual range low and high, crosshair x
+/// and y, another chart's crosshair time (unix seconds); NaN for none. Then x, y, w, h of each box drawing labels keep
+/// clear of (the legend, tools over the chart).
 #[no_mangle]
-pub extern "C" fn cz_mirror_view(h: *mut Session, v: *const f64) -> i32 {
+pub extern "C" fn cz_mirror_view(h: *mut Session, v: *const f64, n: usize) -> i32 {
     guarded(|| {
         let Some(s) = session(h) else { return -1 };
-        if v.is_null() {
+        if v.is_null() || n < 9 {
             return -1;
         }
-        let v = unsafe { std::slice::from_raw_parts(v, 9) };
+        let v = unsafe { std::slice::from_raw_parts(v, n) };
+        let keepouts = v[9..].chunks_exact(4).map(|r| chartizer_core::chart::Rect { x: r[0], y: r[1], w: r[2], h: r[3] }).collect();
         let opt2 = |a: f64, b: f64| (!a.is_nan() && !b.is_nan()).then_some((a, b));
         s.mirror_view(&MirrorView {
             width: v[0],
@@ -62,16 +64,34 @@ pub extern "C" fn cz_mirror_view(h: *mut Session, v: *const f64) -> i32 {
             manual_range: opt2(v[4], v[5]),
             hover: opt2(v[6], v[7]),
             sync_time: (!v[8].is_nan()).then_some(v[8]),
+            keepouts,
         });
         1
     })
 }
 
+/// How the platform measures text: (UTF-8 bytes, length, size, weight 0-3, face 0-2, out width and height).
+pub type CzMeasure = extern "C" fn(*const u8, usize, f64, i32, i32, *mut f64);
+
+/// Sets the text measure the core places labels with (null: back to the estimate). Call it once at start.
+#[no_mangle]
+pub extern "C" fn cz_set_text_measure(cb: Option<CzMeasure>) {
+    chartizer_core::chart::set_text_measure(cb.map(|f| {
+        Box::new(move |s: &str, size: f64, w: Weight, face: Face| {
+            let mut out = [0.0f64; 2];
+            f(s.as_ptr(), s.len(), size, w as i32, face as i32, out.as_mut_ptr());
+            (out[0], out[1])
+        }) as Box<chartizer_core::chart::MeasureFn>
+    }));
+}
+
 /// A draw list in two buffers (DrawList in ChartDrawList.swift reads them):
 /// `nums`: per op its code then its numbers. 1 fill: color (4), path. 2 stroke: color, width, dash count, dashes, path.
-/// 3 gradient: top color, bottom color, y0, y1, path. 4 text: color, x, y, anchor (0 leading, 1 centre), size, bold,
-/// mono, text start and length in `text` (bytes). 5 clip: x, y, w, h. 6 unclip.
-/// A path: its segment count, then per segment 1 move x y, 2 line x y, 3 rect x y w h, 4 ellipse x y w h, 5 close.
+/// 3 gradient: top color, bottom color, y0, y1, path. 4 text: color, x, y, anchor (x and y as fractions of the text's
+/// box: SwiftUI's UnitPoint), size, weight (0 regular, 1 medium, 2 semibold, 3 bold), face (0 plain, 1 even-width
+/// digits, 2 monospaced), text start and length in `text` (bytes). 5 clip: x, y, w, h. 6 unclip.
+/// A path: its segment count, then per segment 1 move x y, 2 line x y, 3 rect x y w h, 4 ellipse x y w h, 5 close,
+/// 6 rounded rect x y w h radius.
 pub struct DrawList {
     nums: Vec<f64>,
     text: Vec<u8>,
@@ -90,6 +110,7 @@ fn path(n: &mut Vec<f64>, p: &[Seg]) {
             Seg::Rect(r) => n.extend_from_slice(&[3.0, r.x, r.y, r.w, r.h]),
             Seg::Ellipse(r) => n.extend_from_slice(&[4.0, r.x, r.y, r.w, r.h]),
             Seg::Close => n.push(5.0),
+            Seg::RoundRect(r, k) => n.extend_from_slice(&[6.0, r.x, r.y, r.w, r.h, *k]),
         }
     }
 }
@@ -119,14 +140,11 @@ pub fn encode(ops: &[Op]) -> DrawList {
                 n.extend_from_slice(&[*y0, *y1]);
                 path(&mut n, p);
             }
-            Op::Text { text: s, x, y, anchor, size, bold, mono, color: c } => {
+            Op::Text { text: s, x, y, anchor, size, weight, face, color: c } => {
                 n.push(4.0);
                 color(&mut n, *c);
-                let a = match anchor {
-                    Anchor::Leading => 0.0,
-                    Anchor::Center => 1.0,
-                };
-                n.extend_from_slice(&[*x, *y, a, *size, *bold as u8 as f64, *mono as u8 as f64, t.len() as f64, s.len() as f64]);
+                let (ax, ay) = anchor.unit();
+                n.extend_from_slice(&[*x, *y, ax, ay, *size, *weight as u8 as f64, *face as u8 as f64, t.len() as f64, s.len() as f64]);
                 t.extend_from_slice(s.as_bytes());
             }
             Op::Clip(r) => n.extend_from_slice(&[5.0, r.x, r.y, r.w, r.h]),
@@ -179,7 +197,7 @@ pub extern "C" fn cz_drawlist_free(d: *mut DrawList) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chartizer_core::chart::Rect;
+    use chartizer_core::chart::{Anchor, Rect};
 
     #[test]
     fn encodes_ops() {
@@ -187,13 +205,13 @@ mod tests {
         let ops = vec![
             Op::Clip(r),
             Op::Stroke { path: vec![Seg::Move(0.0, 0.0), Seg::Line(5.0, 5.0)], color: Rgba::BLACK, width: 1.5, dash: vec![2.0, 3.0] },
-            Op::Text { text: "Jul".into(), x: 9.0, y: 8.0, anchor: Anchor::Center, size: 11.0, bold: true, mono: false, color: Rgba::WHITE },
+            Op::Text { text: "Jul".into(), x: 9.0, y: 8.0, anchor: Anchor::Center, size: 11.0, weight: Weight::Semibold, face: Face::Plain, color: Rgba::WHITE },
             Op::Unclip,
         ];
         let d = encode(&ops);
         assert_eq!(&d.nums[..5], &[5.0, 1.0, 2.0, 3.0, 4.0]);
         assert_eq!(&d.nums[5..19], &[2.0, 0.0, 0.0, 0.0, 1.0, 1.5, 2.0, 2.0, 3.0, 2.0, 1.0, 0.0, 0.0, 2.0]);
-        assert_eq!(&d.nums[21..34], &[4.0, 1.0, 1.0, 1.0, 1.0, 9.0, 8.0, 1.0, 11.0, 1.0, 0.0, 0.0, 3.0]);
+        assert_eq!(&d.nums[21..35], &[4.0, 1.0, 1.0, 1.0, 1.0, 9.0, 8.0, 0.5, 0.5, 11.0, 2.0, 0.0, 0.0, 3.0]);
         assert_eq!(d.nums.last(), Some(&6.0));
         assert_eq!(d.text, b"Jul");
     }
@@ -206,7 +224,7 @@ mod tests {
         let state = std::ffi::CString::new(r#"{"symbol":"AAPL","interval":"D","settings":{"studies":[],"movingAverages":[],"drawings":[],"compareSymbols":[],"logScale":false,"percentScale":false,"inverted":false,"autoScale":true}}"#).unwrap();
         assert_eq!(cz_mirror_state(h, state.as_ptr()), 1);
         let view = [800.0, 500.0, 0.0, 40.0, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN];
-        assert_eq!(cz_mirror_view(h, view.as_ptr()), 1);
+        assert_eq!(cz_mirror_view(h, view.as_ptr(), view.len()), 1);
         let s = unsafe { &*h };
         assert_eq!(s.chart.bars.len(), 50);
         assert_eq!(s.chart.bars[0].time, 978_307_200.0);

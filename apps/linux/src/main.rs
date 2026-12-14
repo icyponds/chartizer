@@ -764,6 +764,7 @@ fn build(app: &adw::Application) {
 }
 
 fn main() -> glib::ExitCode {
+    paint::register_measure();
     let app = adw::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::NON_UNIQUE).build();
     app.connect_activate(build);
     app.run_with_args::<&str>(&[])

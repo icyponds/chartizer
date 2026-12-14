@@ -17,6 +17,7 @@ fn finite(ops: &[Op]) -> bool {
     let seg_ok = |s: &Seg| match s {
         Seg::Move(x, y) | Seg::Line(x, y) => x.is_finite() && y.is_finite(),
         Seg::Rect(r) | Seg::Ellipse(r) => r.x.is_finite() && r.y.is_finite() && r.w.is_finite() && r.h.is_finite(),
+        Seg::RoundRect(r, k) => r.x.is_finite() && r.y.is_finite() && r.w.is_finite() && r.h.is_finite() && k.is_finite(),
         Seg::Close => true,
     };
     ops.iter().all(|o| match o {

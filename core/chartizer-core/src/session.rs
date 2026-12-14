@@ -1314,7 +1314,7 @@ pub fn demo_bars(n: usize, seed: u64, interval: Interval) -> Vec<Bar> {
 /// (t top, b bottom, y0, y1), t text (s string, x, y, a 0 left / 1 center, z size, B bold, m mono), c clip (r rect),
 /// u unclip.
 pub fn ops_json(ops: &[crate::chart::Op]) -> String {
-    use crate::chart::{Anchor, Op, Rgba, Seg};
+    use crate::chart::{Anchor, Face, Op, Rgba, Seg, Weight};
     use std::fmt::Write;
     fn n(out: &mut String, v: f64) {
         if v.is_finite() {
@@ -1339,12 +1339,17 @@ pub fn ops_json(ops: &[crate::chart::Op]) -> String {
                 n(out, *v);
             }
         };
-        for s in segs {
+        for s in segs.iter().flat_map(|s| match s {
+            // The JSON list has no arcs: corners as short lines.
+            Seg::RoundRect(r, k) => crate::chart::round_rect_lines(*r, *k),
+            _ => vec![s.clone()],
+        }) {
             match s {
-                Seg::Move(x, y) => put(out, &[0.0, *x, *y]),
-                Seg::Line(x, y) => put(out, &[1.0, *x, *y]),
+                Seg::Move(x, y) => put(out, &[0.0, x, y]),
+                Seg::Line(x, y) => put(out, &[1.0, x, y]),
                 Seg::Rect(r) => put(out, &[2.0, r.x, r.y, r.w, r.h]),
                 Seg::Ellipse(r) => put(out, &[3.0, r.x, r.y, r.w, r.h]),
+                Seg::RoundRect(..) => {}
                 Seg::Close => put(out, &[4.0]),
             }
         }
@@ -1391,16 +1396,27 @@ pub fn ops_json(ops: &[crate::chart::Op]) -> String {
                 out.push_str(",\"y1\":");
                 n(&mut out, *y1);
             }
-            Op::Text { text, x, y, anchor, size, bold, mono, color } => {
+            Op::Text { text, x, y, anchor, size, weight, face, color } => {
+                // The JSON list knows the leading and center anchors: the others become leading at the measured box.
+                let (mut x, mut y, mut a) = (*x, *y, 1);
+                if *anchor != Anchor::Center {
+                    a = 0;
+                    if *anchor != Anchor::Leading {
+                        let (w, h) = crate::chart::measure_text(text, *size, *weight, *face);
+                        let (ux, uy) = anchor.unit();
+                        x -= w * ux;
+                        y += h * (0.5 - uy);
+                    }
+                }
                 out.push_str("{\"k\":\"t\",\"s\":");
                 out.push_str(&serde_json::to_string(text).unwrap_or_default());
                 out.push_str(",\"x\":");
-                n(&mut out, *x);
+                n(&mut out, x);
                 out.push_str(",\"y\":");
-                n(&mut out, *y);
-                let _ = write!(out, ",\"a\":{},\"z\":", if *anchor == Anchor::Center { 1 } else { 0 });
+                n(&mut out, y);
+                let _ = write!(out, ",\"a\":{},\"z\":", a);
                 n(&mut out, *size);
-                let _ = write!(out, ",\"B\":{},\"m\":{},\"c\":", bold, mono);
+                let _ = write!(out, ",\"B\":{},\"m\":{},\"w\":{},\"f\":{},\"c\":", *weight >= Weight::Semibold, *face == Face::Mono, *weight as u8, *face as u8);
                 c(&mut out, *color);
             }
             Op::Clip(r) => {
@@ -1417,7 +1433,7 @@ pub fn ops_json(ops: &[crate::chart::Op]) -> String {
 
 /// `ops_json` read back (for Rust shells that get a draw list through `cz_call`'s JSON). Unknown entries are skipped.
 pub fn ops_from_str(s: &str) -> Vec<crate::chart::Op> {
-    use crate::chart::{Anchor, Op, Rect, Rgba, Seg};
+    use crate::chart::{Anchor, Face, Op, Rect, Rgba, Seg, Weight};
     let Ok(Value::Array(a)) = serde_json::from_str::<Value>(s) else {
         return vec![];
     };
@@ -1501,8 +1517,21 @@ pub fn ops_from_str(s: &str) -> Vec<crate::chart::Op> {
                         Anchor::Leading
                     },
                     size: f(&o["z"]),
-                    bold: o["B"].as_bool().unwrap_or(o["B"].as_i64() == Some(1)),
-                    mono: o["m"].as_bool().unwrap_or(o["m"].as_i64() == Some(1)),
+                    weight: match o["w"].as_i64() {
+                        Some(1) => Weight::Medium,
+                        Some(2) => Weight::Semibold,
+                        Some(3) => Weight::Bold,
+                        Some(_) => Weight::Regular,
+                        None if o["B"].as_bool().unwrap_or(o["B"].as_i64() == Some(1)) => Weight::Semibold,
+                        None => Weight::Regular,
+                    },
+                    face: match o["f"].as_i64() {
+                        Some(1) => Face::Digits,
+                        Some(2) => Face::Mono,
+                        Some(_) => Face::Plain,
+                        None if o["m"].as_bool().unwrap_or(o["m"].as_i64() == Some(1)) => Face::Mono,
+                        None => Face::Plain,
+                    },
                     color: col(&o["c"]),
                 },
                 "c" => match path(&o["r"]).first() {

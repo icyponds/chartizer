@@ -24,7 +24,10 @@ final class CoreChart {
         }
     }
 
-    init(dark: Bool) { h = cz_chart_new(dark ? 1 : 0) }
+    init(dark: Bool) {
+        h = cz_chart_new(dark ? 1 : 0)
+        _ = DrawListPainter.registered
+    }
     deinit { cz_chart_free(h) }
 
     private var handle: OpaquePointer? { h }
@@ -45,6 +48,7 @@ final class CoreChart {
         var hidden: Set<String>
         var events: [ChartEvent]
         var nextEarnings: Date?
+        var quarterly: [FinPeriod]
     }
 
     func mirror(_ i: Input) {
@@ -81,24 +85,37 @@ final class CoreChart {
         var s = "{\"symbol\":\(json(i.symbol)),\"interval\":\(json(i.interval.rawValue)),\"prefs\":\(LocalPrefs.shared.fileText() ?? "{}"),"
         s += "\"settings\":\(settings),\"theme\":\(json(i.theme)),\"style\":\(json(i.style)),\"layers\":\(json(i.layers)),"
         s += "\"hidden\":\(json(i.hidden.sorted())),\"events\":[\(events.joined(separator: ","))],"
-        s += "\"nextEarnings\":\(i.nextEarnings.map { "\($0.timeIntervalSince1970)" } ?? "null")}"
+        s += "\"nextEarnings\":\(i.nextEarnings.map { "\($0.timeIntervalSince1970)" } ?? "null"),"
+        let quarters = i.quarterly.map { (p: FinPeriod) -> String in
+            "[\(p.end.timeIntervalSince1970),\(p.isEstimate),\(p.eps.map { "\($0)" } ?? "null"),\(p.epsEst?.avg.map { "\($0)" } ?? "null")]"
+        }
+        s += "\"quarterly\":[\(quarters.joined(separator: ","))]}"
         return s
     }
 
-    /// The view for the next render: size, right offset, bars across, hand-set range, crosshair, synced time.
-    func view(size: CGSize, rightOffset: Double, visibleCount: Double, manual: (lo: Double, hi: Double)?, hover: CGPoint?, sync: Date?) {
-        withUnsafeTemporaryAllocation(of: Double.self, capacity: 9) { (b: UnsafeMutableBufferPointer<Double>) -> Void in
+    /// The view for the next render: size, right offset, bars across, hand-set range, crosshair, synced time, and the
+    /// boxes drawing labels keep clear of (legend, tools over the chart).
+    func view(size: CGSize, rightOffset: Double, visibleCount: Double, manual: (lo: Double, hi: Double)?, hover: CGPoint?, sync: Date?,
+              keepouts: [CGRect]) {
+        let n = 9 + 4 * keepouts.count
+        withUnsafeTemporaryAllocation(of: Double.self, capacity: n) { (b: UnsafeMutableBufferPointer<Double>) -> Void in
             let p = b.baseAddress!
             p[0] = Double(size.width); p[1] = Double(size.height); p[2] = rightOffset; p[3] = visibleCount
             p[4] = manual?.lo ?? .nan; p[5] = manual?.hi ?? .nan
             p[6] = hover.map { Double($0.x) } ?? .nan; p[7] = hover.map { Double($0.y) } ?? .nan
             p[8] = sync?.timeIntervalSince1970 ?? .nan
-            _ = cz_mirror_view(handle, p)
+            for (k, r) in keepouts.enumerated() {
+                p[9 + 4 * k] = Double(r.minX); p[10 + 4 * k] = Double(r.minY)
+                p[11 + 4 * k] = Double(r.width); p[12 + 4 * k] = Double(r.height)
+            }
+            _ = cz_mirror_view(handle, p, n)
         }
     }
 
     /// Paints the session's draw list.
     func paint(_ ctx: GraphicsContext) {
+        DrawListPainter.measuring = ctx
+        defer { DrawListPainter.measuring = nil }
         guard let d = cz_mirror_render(handle) else { return }
         defer { cz_drawlist_free(d) }
         var nn = 0, nt = 0
@@ -110,6 +127,40 @@ final class CoreChart {
 
 /// Paints a core draw list (swift_chart.rs `encode`) with the primitives ChartView used.
 enum DrawListPainter {
+    /// The context being painted, which measures the core's labels while it renders (as ChartView did).
+    nonisolated(unsafe) static var measuring: GraphicsContext?
+
+    /// The core measures text through `measure` (once).
+    static let registered: Bool = {
+        cz_set_text_measure(measureCallback)
+        return true
+    }()
+
+    static func font(size: Double, weight: Int, face: Int) -> Font {
+        let w: Font.Weight
+        switch weight {
+        case 1: w = .medium
+        case 2: w = .semibold
+        case 3: w = .bold
+        default: w = .regular
+        }
+        switch face {
+        case 2: return .system(size: size, weight: w, design: .monospaced)
+        case 1: return .system(size: size, weight: w).monospacedDigit()
+        default: return .system(size: size, weight: w)
+        }
+    }
+
+    /// A text's size, resolved in the context being painted (as ChartView measured its labels).
+    static func measure(_ s: String, size: Double, weight: Int, face: Int) -> CGSize {
+        let f = font(size: size, weight: weight, face: face)
+        if let ctx = measuring {
+            return ctx.resolve(Text(s).font(f)).measure(in: CGSize(width: 1000, height: 40))
+        }
+        // Only rendered while painting; the core's estimate otherwise.
+        return CGSize(width: Double(s.count) * size * 0.6, height: (size * 1.2).rounded(.up))
+    }
+
     static func paint(_ base: GraphicsContext, _ n: UnsafeBufferPointer<Double>, _ text: UnsafeBufferPointer<UInt8>) {
         var stack: [GraphicsContext] = [base]
         var i = 0
@@ -127,6 +178,9 @@ enum DrawListPainter {
                 case 2: p.addLine(to: CGPoint(x: next(), y: next()))
                 case 3: p.addRect(CGRect(x: next(), y: next(), width: next(), height: next()))
                 case 4: p.addEllipse(in: CGRect(x: next(), y: next(), width: next(), height: next()))
+                case 6:
+                    let r = CGRect(x: next(), y: next(), width: next(), height: next()), k = next()
+                    p.addRoundedRect(in: r, cornerSize: CGSize(width: k, height: k))
                 default: p.closeSubpath()
                 }
             }
@@ -147,12 +201,12 @@ enum DrawListPainter {
                 let top = color(), bottom = color(), y0 = next(), y1 = next()
                 ctx.fill(path(), with: .linearGradient(Gradient(colors: [top, bottom]), startPoint: CGPoint(x: 0, y: y0), endPoint: CGPoint(x: 0, y: y1)))
             case 4:
-                let c = color(), x = next(), y = next(), anchor = next(), size = next(), bold = next() != 0, mono = next() != 0
+                let c = color(), x = next(), y = next(), ax = next(), ay = next(), size = next()
+                let weight = Int(next()), face = Int(next())
                 let start = Int(next()), len = Int(next())
                 let s = String(decoding: UnsafeBufferPointer(rebasing: text[start..<start + len]), as: UTF8.self)
-                let font: Font = mono ? .system(size: size, weight: bold ? .semibold : .regular, design: .monospaced)
-                    : .system(size: size, weight: bold ? .semibold : .regular).monospacedDigit()
-                ctx.draw(Text(s).font(font).foregroundColor(c), at: CGPoint(x: x, y: y), anchor: anchor == 0 ? .leading : .center)
+                let f = font(size: size, weight: weight, face: face)
+                ctx.draw(Text(s).font(f).foregroundColor(c), at: CGPoint(x: x, y: y), anchor: UnitPoint(x: ax, y: ay))
             case 5:
                 var c = ctx
                 c.clip(to: Path(CGRect(x: next(), y: next(), width: next(), height: next())))
@@ -164,4 +218,13 @@ enum DrawListPainter {
             }
         }
     }
+}
+
+/// The measure the core calls (cz_set_text_measure): writes width and height.
+private let measureCallback: @convention(c) (UnsafePointer<UInt8>?, Int, Double, Int32, Int32, UnsafeMutablePointer<Double>?) -> Void = { p, n, size, weight, face, out in
+    guard let p, let out else { return }
+    let s = String(decoding: UnsafeBufferPointer(start: p, count: n), as: UTF8.self)
+    let sz = DrawListPainter.measure(s, size: size, weight: Int(weight), face: Int(face))
+    out[0] = Double(sz.width)
+    out[1] = Double(sz.height)
 }

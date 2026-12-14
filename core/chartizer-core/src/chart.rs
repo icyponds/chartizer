@@ -73,15 +73,97 @@ pub enum Seg {
     Line(f64, f64),
     Rect(Rect),
     Ellipse(Rect),
+    /// A rectangle with circular corners of this radius.
+    RoundRect(Rect, f64),
     Close,
 }
 
+/// A rounded rectangle as lines, for painters without arcs: each corner a quarter circle in 6 steps.
+pub fn round_rect_lines(r: Rect, k: f64) -> Vec<Seg> {
+    let k = k.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
+    let corners = [(r.max_x() - k, r.y + k, -90.0), (r.max_x() - k, r.max_y() - k, 0.0), (r.x + k, r.max_y() - k, 90.0), (r.x + k, r.y + k, 180.0)];
+    let mut v = vec![];
+    for (cx, cy, a0) in corners {
+        for i in 0..=6 {
+            let a = (a0 + 15.0 * i as f64).to_radians();
+            let (x, y) = (cx + k * a.cos(), cy + k * a.sin());
+            v.push(if v.is_empty() { Seg::Move(x, y) } else { Seg::Line(x, y) });
+        }
+    }
+    v.push(Seg::Close);
+    v
+}
+
+/// Which point of the text's box sits at (x, y), as SwiftUI's `UnitPoint`s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anchor {
     /// The point is the text's left edge, vertically centred.
     Leading,
     /// The point is the text's centre.
     Center,
+    Trailing,
+    Top,
+    Bottom,
+    TopLeading,
+    TopTrailing,
+    BottomLeading,
+    BottomTrailing,
+}
+
+impl Anchor {
+    /// The anchor as a fraction of the text's width and height from its top left.
+    pub fn unit(self) -> (f64, f64) {
+        match self {
+            Anchor::Leading => (0.0, 0.5),
+            Anchor::Center => (0.5, 0.5),
+            Anchor::Trailing => (1.0, 0.5),
+            Anchor::Top => (0.5, 0.0),
+            Anchor::Bottom => (0.5, 1.0),
+            Anchor::TopLeading => (0.0, 0.0),
+            Anchor::TopTrailing => (1.0, 0.0),
+            Anchor::BottomLeading => (0.0, 1.0),
+            Anchor::BottomTrailing => (1.0, 1.0),
+        }
+    }
+}
+
+/// Font weight of a text op (the system font's).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Weight {
+    Regular = 0,
+    Medium = 1,
+    Semibold = 2,
+    Bold = 3,
+}
+
+/// The system font's design: proportional, proportional with even-width digits, or monospaced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    Plain = 0,
+    Digits = 1,
+    Mono = 2,
+}
+
+/// How a platform measures a text: (text, size, weight, face) to (width, height) in points.
+pub type MeasureFn = dyn Fn(&str, f64, Weight, Face) -> (f64, f64) + Send + Sync;
+
+static MEASURE: std::sync::RwLock<Option<Box<MeasureFn>>> = std::sync::RwLock::new(None);
+
+/// Sets how texts are measured (each platform with its own fonts); `None` goes back to the estimate.
+pub fn set_text_measure(f: Option<Box<MeasureFn>>) {
+    if let Ok(mut m) = MEASURE.write() {
+        *m = f;
+    }
+}
+
+/// A text's size in points: the platform's measure when one is set, else an estimate (0.6 em a character, 1.2 em high).
+pub fn measure_text(text: &str, size: f64, weight: Weight, face: Face) -> (f64, f64) {
+    if let Ok(m) = MEASURE.read() {
+        if let Some(f) = m.as_ref() {
+            return f(text, size, weight, face);
+        }
+    }
+    (text.chars().count() as f64 * size * 0.6, (size * 1.2).ceil())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -90,7 +172,7 @@ pub enum Op {
     Stroke { path: Vec<Seg>, color: Rgba, width: f64, dash: Vec<f64> },
     /// A vertical gradient from `top` at y0 to `bottom` at y1.
     Gradient { path: Vec<Seg>, top: Rgba, bottom: Rgba, y0: f64, y1: f64 },
-    Text { text: String, x: f64, y: f64, anchor: Anchor, size: f64, bold: bool, mono: bool, color: Rgba },
+    Text { text: String, x: f64, y: f64, anchor: Anchor, size: f64, weight: Weight, face: Face, color: Rgba },
     /// Clip what follows to a rectangle, until the matching `Unclip`.
     Clip(Rect),
     Unclip,
@@ -173,6 +255,10 @@ pub struct Chart {
     pub profiles: Vec<ProfileLayer>,
     /// The price chart's layers back to front (crate::layers keys, resolved); empty: the shipped order.
     pub layers: Vec<String>,
+    /// Boxes drawing labels keep clear of (the platform's legend and tools over the chart); `None`: the legend's line.
+    pub label_keepouts: Option<Vec<Rect>>,
+    /// Quarterly financials, for the earnings bubbles' beat or miss when an event has no numbers of its own.
+    pub quarterly: Vec<crate::financials::FinPeriod>,
 }
 
 /// Visible bars and the mappings between bars, prices and points.
@@ -319,6 +405,8 @@ impl Chart {
             panes: vec![],
             panes_above: 0,
             hover: None,
+            label_keepouts: None,
+            quarterly: vec![],
             sync_time: None,
             drawings: vec![],
             selected: None,
@@ -448,7 +536,7 @@ impl Chart {
         let full = Rect { x: plot.x, y: 0.0, w: plot.w, h: plot.h + hs.iter().sum::<f64>() };
         let Some(f) = self.frame(plot) else { return ops };
         let text = Rgba::hex(&t.text);
-        let mono = t.monospaced;
+        let mono = if t.monospaced { Face::Mono } else { Face::Digits };
 
         // Axis lines.
         ops.push(Op::Stroke {
@@ -467,8 +555,8 @@ impl Chart {
                 y,
                 anchor: Anchor::Leading,
                 size: 11.0,
-                bold: false,
-                mono,
+                weight: Weight::Regular,
+                face: mono,
                 color: text,
             });
         }
@@ -528,7 +616,7 @@ impl Chart {
                 let dl = self.date_label(self.bars[i].time);
                 let w = dl.chars().count() as f64 * 7.0 + 14.0;
                 ops.push(Op::Fill { path: vec![Seg::Rect(Rect { x: x - w / 2.0, y: full.max_y() + 2.0, w, h: 20.0 })], color: Rgba::hex(&t.tag) });
-                ops.push(Op::Text { text: dl, x, y: full.max_y() + 12.0, anchor: Anchor::Center, size: 11.0, bold: false, mono, color: Rgba::WHITE });
+                ops.push(Op::Text { text: dl, x, y: full.max_y() + 12.0, anchor: Anchor::Center, size: 11.0, weight: Weight::Regular, face: mono, color: Rgba::WHITE });
             }
         }
         ops
@@ -600,8 +688,8 @@ impl Chart {
             y,
             anchor: Anchor::Leading,
             size,
-            bold: true,
-            mono: self.theme.monospaced,
+            weight: Weight::Semibold,
+            face: Face::Digits,
             color: if color.is_light() { Rgba::BLACK } else { Rgba::WHITE },
         });
     }
@@ -979,8 +1067,8 @@ impl Chart {
                     y: yv(m),
                     anchor: Anchor::Leading,
                     size: 10.0,
-                    bold: false,
-                    mono: t.monospaced,
+                    weight: Weight::Regular,
+                    face: Face::Digits,
                     color: Rgba::hex(&t.text),
                 });
             }
@@ -995,8 +1083,8 @@ impl Chart {
                         y: yy,
                         anchor: Anchor::Leading,
                         size: 10.0,
-                        bold: true,
-                        mono: t.monospaced,
+                        weight: Weight::Semibold,
+                        face: Face::Digits,
                         color: Rgba::WHITE,
                     });
                 }
@@ -1020,8 +1108,8 @@ impl Chart {
                 y: plot.max_y() + TIME_AXIS_HEIGHT / 2.0,
                 anchor: Anchor::Center,
                 size: 11.0,
-                bold: l.level >= 4,
-                mono: false,
+                weight: if l.level >= 4 { Weight::Semibold } else { Weight::Regular },
+                face: Face::Plain,
                 color,
             });
         }

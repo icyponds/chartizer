@@ -222,8 +222,12 @@ struct ChartView: View {
     private var timeAxisHeight: CGFloat { secondZone == nil ? 24 : 36 }
     /// This device's zone, when it's shown under the chart's own (see ChartTimeZone.second).
     private var secondZone: TimeZone? {
-        let zone: String = store.chartTimeZone, local: Bool = store.showLocalTime, intraday: Bool = interval.isIntraday
-        return ChartTimeZone.second(zone, symbol: symbol, showLocal: local, intraday: intraday)
+        let s: Store = store
+        let zone: String = s.chartTimeZone
+        let local: Bool = s.showLocalTime
+        let intraday: Bool = interval.isIntraday
+        let sym: String = symbol
+        return ChartTimeZone.second(zone, symbol: sym, showLocal: local, intraday: intraday)
     }
 
     var body: some View {
@@ -884,10 +888,14 @@ struct ChartView: View {
         if let c = ref.core { core = c } else { core = CoreChart(dark: T.dark); ref.core = core }
         core.mirror(CoreChart.Input(symbol: symbol, interval: interval, bars: bars, compares: compares, averages: averages, studies: studies,
                                     drawings: drawings, options: options, style: style, theme: T, layers: layers, hidden: hidden,
-                                    events: events, nextEarnings: fin?.nextEarnings))
+                                    events: events, nextEarnings: fin?.nextEarnings, quarterly: fin?.quarterly ?? []))
         let size = CGSize(width: plot.maxX + axisWidth, height: plot.height + panes.reduce(0, +) + timeAxisHeight)
+        // What drawing labels keep clear of: the legend, and the floating drawing tools (Mac) in this chart's coordinates.
+        let inset: CGFloat = legendInset(top: plot.minY + 8, height: mainLegendHeight)
+        var keepouts: [CGRect] = [CGRect(x: plot.minX + 8 + inset, y: plot.minY + 8, width: mainLegendWidth, height: mainLegendHeight)]
+        if legendClearance != .zero { keepouts.append(legendClearance.offsetBy(dx: -globalOrigin.x, dy: -globalOrigin.y)) }
         core.view(size: size, rightOffset: rightOffset, visibleCount: viewCount, manual: manualRange, hover: hover,
-                  sync: hover == nil ? syncTime : nil)
+                  sync: hover == nil ? syncTime : nil, keepouts: keepouts)
         core.paint(ctx)
     }
 

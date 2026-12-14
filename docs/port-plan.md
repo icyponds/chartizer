@@ -369,6 +369,12 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
     width move: fib and range labels, trailing anchors), font weights, panes above the price chart, pane stretch, and
     the series selection.
   - [ ] (b) Close those gaps in the core until that comparison shows 0 differences on every step.
+    - [x] Text: text ops carry SwiftUI's anchors (`Anchor::unit`), weight (regular to bold) and face (plain, even-width
+      digits, monospaced); the core places labels by the platform's measure (`set_text_measure`: the Mac resolves
+      them in the context being painted, Linux with Pango; elsewhere a 0.6 em estimate; the JSON list keeps its
+      leading / centre anchors by measuring). Rounded rectangles (`Seg::RoundRect`). Drawing labels keep clear of the
+      platform's legend and tools (`label_keepouts`, from the view); earnings bubbles use the mirrored quarterly
+      financials. Base and drawings steps: 0 differences.
   - [ ] (c) The core's list by default; ChartView's draw code and the per-frame wrappers go.
   - [ ] (d) Gestures and view state to the Session.
   - [ ] (e) The session commands to cz_control.

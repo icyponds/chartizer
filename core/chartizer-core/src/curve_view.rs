@@ -2,7 +2,7 @@
 //! curve's structure), today's curve with 1W / 1M / 3M / 1Y ago overlays as a draw list, the hovered contract's
 //! numbers, and the table.
 
-use crate::chart::{Anchor, Op, Rect, Rgba, Seg};
+use crate::chart::{Anchor, Face, Weight, Op, Rect, Rgba, Seg};
 use crate::fin_view::{axis_scale, GREEN, RED};
 use crate::format::{fmt, printf_f};
 use crate::ta::{max2, swift_max, swift_min};
@@ -240,7 +240,7 @@ pub fn chart(cs: &[CurveContract], overlays: &[Overlay], now: f64, w: f64, h: f6
     let mut ops = vec![];
     for t in ticks.iter().filter(|t| **t >= lo && **t <= hi) {
         ops.push(Op::Stroke { path: vec![Seg::Move(plot.x, y(*t)), Seg::Line(plot.max_x(), y(*t))], color: secondary.opacity(0.12), width: 1.0, dash: vec![] });
-        ops.push(Op::Text { text: fmt(*t), x: plot.max_x() + 8.0, y: y(*t), anchor: Anchor::Leading, size: 10.0, bold: false, mono: false, color: secondary });
+        ops.push(Op::Text { text: fmt(*t), x: plot.max_x() + 8.0, y: y(*t), anchor: Anchor::Leading, size: 10.0, weight: Weight::Regular, face: Face::Plain, color: secondary });
     }
     let mut line = |pts: Vec<(f64, f64)>, color: Rgba, width: f64| {
         if pts.len() < 2 {
@@ -257,7 +257,7 @@ pub fn chart(cs: &[CurveContract], overlays: &[Overlay], now: f64, w: f64, h: f6
     line((0..n).map(|i| (x(i), y(cs[i].last))).collect(), Rgba::hex(BLUE), 2.2);
     let every = ((n as f64 * 44.0 / plot.w).ceil() as usize).max(1);
     for i in (0..n).filter(|i| i % every == 0) {
-        ops.push(Op::Text { text: cs[i].label(), x: x(i), y: plot.max_y() + 11.0, anchor: Anchor::Center, size: 10.0, bold: false, mono: false, color: secondary });
+        ops.push(Op::Text { text: cs[i].label(), x: x(i), y: plot.max_y() + 11.0, anchor: Anchor::Center, size: 10.0, weight: Weight::Regular, face: Face::Plain, color: secondary });
     }
     if let Some(hv) = hover.filter(|hv| *hv < n) {
         ops.push(Op::Stroke { path: vec![Seg::Move(x(hv), top), Seg::Line(x(hv), plot.max_y())], color: secondary.opacity(0.4), width: 1.0, dash: vec![3.0, 3.0] });

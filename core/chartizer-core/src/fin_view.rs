@@ -2,7 +2,7 @@
 //! (EPS and revenue, reported vs estimate, by quarter or year) as bar groups and a draw list for their chart, and the
 //! table under it.
 
-use crate::chart::{Anchor, Op, Rect, Rgba, Seg};
+use crate::chart::{Anchor, Face, Weight, Op, Rect, Rgba, Seg};
 use crate::events::ChartEvent;
 use crate::financials::{fiscal_year_label, quarter_label, FinPeriod, Financials, Split};
 use crate::format::compact;
@@ -132,7 +132,7 @@ pub fn bar_chart(groups: &[BarGroup], f: Format, w: f64, h: f64, dark: bool, hov
         }
         ops.push(Op::Stroke { path: hatch, color: secondary.opacity(0.10), width: 1.0, dash: vec![] });
         ops.push(Op::Unclip);
-        ops.push(Op::Text { text: "FORECAST".into(), x: r.x + r.w / 2.0, y: 7.0, anchor: Anchor::Center, size: 9.0, bold: true, mono: false, color: Rgba::hex(ORANGE).opacity(0.9) });
+        ops.push(Op::Text { text: "FORECAST".into(), x: r.x + r.w / 2.0, y: 7.0, anchor: Anchor::Center, size: 9.0, weight: Weight::Semibold, face: Face::Plain, color: Rgba::hex(ORANGE).opacity(0.9) });
     }
     if let Some(i) = hover.filter(|i| *i < n) {
         ops.push(Op::Fill { path: vec![Seg::Rect(Rect { x: plot.x + slot * i as f64, y: top, w: slot, h: plot.h })], color: secondary.opacity(0.08) });
@@ -140,7 +140,7 @@ pub fn bar_chart(groups: &[BarGroup], f: Format, w: f64, h: f64, dark: bool, hov
     for t in &ticks {
         let yy = y(*t);
         ops.push(Op::Stroke { path: vec![Seg::Move(plot.x, yy), Seg::Line(plot.max_x(), yy)], color: secondary.opacity(if *t == 0.0 { 0.45 } else { 0.12 }), width: 1.0, dash: vec![] });
-        ops.push(Op::Text { text: f.apply(*t), x: plot.max_x() + 6.0, y: yy, anchor: Anchor::Leading, size: 10.0, bold: false, mono: false, color: secondary });
+        ops.push(Op::Text { text: f.apply(*t), x: plot.max_x() + 6.0, y: yy, anchor: Anchor::Leading, size: 10.0, weight: Weight::Regular, face: Face::Plain, color: secondary });
     }
     let bw = (slot * 0.32).clamp(3.0, 26.0);
     for (i, g) in groups.iter().enumerate() {
@@ -155,7 +155,7 @@ pub fn bar_chart(groups: &[BarGroup], f: Format, w: f64, h: f64, dark: bool, hov
                 ops.push(Op::Fill { path: vec![Seg::Rect(r)], color });
             }
             if !compact_labels && slot >= 58.0 {
-                ops.push(Op::Text { text: f.apply(v), x: x + bw / 2.0, y: if v >= 0.0 { y1 - 7.0 } else { y1 + 7.0 }, anchor: Anchor::Center, size: 9.0, bold: false, mono: false, color: secondary });
+                ops.push(Op::Text { text: f.apply(v), x: x + bw / 2.0, y: if v >= 0.0 { y1 - 7.0 } else { y1 + 7.0 }, anchor: Anchor::Center, size: 9.0, weight: Weight::Regular, face: Face::Plain, color: secondary });
             }
         };
         let both = g.reported.is_some() && g.estimate.is_some();
@@ -165,7 +165,7 @@ pub fn bar_chart(groups: &[BarGroup], f: Format, w: f64, h: f64, dark: bool, hov
         if let Some(e) = g.estimate {
             bar(e, if both { cx + 1.0 } else { cx - bw / 2.0 }, Rgba::hex(if g.forecast { ORANGE } else { GREY }), g.forecast);
         }
-        ops.push(Op::Text { text: g.label.clone(), x: cx, y: plot.max_y() + 10.0, anchor: Anchor::Center, size: 10.0, bold: false, mono: false, color: if g.forecast { Rgba::hex(ORANGE) } else { secondary } });
+        ops.push(Op::Text { text: g.label.clone(), x: cx, y: plot.max_y() + 10.0, anchor: Anchor::Center, size: 10.0, weight: Weight::Regular, face: Face::Plain, color: if g.forecast { Rgba::hex(ORANGE) } else { secondary } });
     }
     ops
 }
@@ -425,7 +425,7 @@ pub fn fan_chart(points: &[FanPoint], f: Format, w: f64, h: f64, dark: bool, hov
     for t in &ticks {
         let yy = y(*t);
         ops.push(Op::Stroke { path: vec![Seg::Move(plot.x, yy), Seg::Line(plot.max_x(), yy)], color: sec.opacity(0.12), width: 1.0, dash: vec![] });
-        ops.push(Op::Text { text: f.apply(*t), x: plot.max_x() + 6.0, y: yy, anchor: Anchor::Leading, size: 10.0, bold: false, mono: false, color: sec });
+        ops.push(Op::Text { text: f.apply(*t), x: plot.max_x() + 6.0, y: yy, anchor: Anchor::Leading, size: 10.0, weight: Weight::Regular, face: Face::Plain, color: sec });
     }
     let last_actual = points.iter().rposition(|p| p.actual.is_some());
     if let Some(fi) = points.iter().position(|p| p.actual.is_none()) {
@@ -468,7 +468,7 @@ pub fn fan_chart(points: &[FanPoint], f: Format, w: f64, h: f64, dark: bool, hov
         ops.push(Op::Stroke { path: vec![Seg::Move(x(hv), top), Seg::Line(x(hv), plot.max_y())], color: sec.opacity(0.4), width: 1.0, dash: vec![3.0, 3.0] });
     }
     for (i, p) in points.iter().enumerate() {
-        ops.push(Op::Text { text: p.label.clone(), x: x(i), y: plot.max_y() + 10.0, anchor: Anchor::Center, size: 10.0, bold: false, mono: false, color: if p.actual.is_none() { Rgba::hex(ORANGE) } else { sec } });
+        ops.push(Op::Text { text: p.label.clone(), x: x(i), y: plot.max_y() + 10.0, anchor: Anchor::Center, size: 10.0, weight: Weight::Regular, face: Face::Plain, color: if p.actual.is_none() { Rgba::hex(ORANGE) } else { sec } });
     }
     ops
 }

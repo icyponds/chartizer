@@ -124,11 +124,6 @@ fn lower_bound(b: &[Bar], t: f64) -> usize {
     b.partition_point(|x| x.time < t)
 }
 
-/// Approximate width of text at `size` (digits and capitals), for placing labels by their trailing edge.
-fn text_width(s: &str, size: f64) -> f64 {
-    s.chars().count() as f64 * size * 0.6
-}
-
 impl Chart {
     /// First bar at or after `t`.
     fn bar_index_at_or_after(&self, t: f64) -> usize {
@@ -306,24 +301,29 @@ impl Chart {
             }
             if o.stats == Some(true) && x1 - x0 > 40.0 {
                 let txt = format!("{} · {}", crate::format::compact(p.total()), fmt(p.high() - p.lo));
-                let y = f.y(p.lo, None) + 3.0 + 5.5;
-                ops.push(Op::Text { text: txt, x: (x0 + x1) / 2.0, y, anchor: Anchor::Center, size: 9.0, bold: false, mono: true, color: text.opacity(0.6) });
+                let y = f.y(p.lo, None) + 3.0;
+                ops.push(Op::Text { text: txt, x: (x0 + x1) / 2.0, y, anchor: Anchor::Top, size: 9.0, weight: Weight::Medium, face: Face::Digits, color: text.opacity(0.6) });
             }
         }
         if o.labels && (x1 - x0 > 70.0 || l.visible) {
             // Beside the widest row, on the open side.
             let lx = if l.visible { if o.left { x0 + w + 4.0 } else { x1 - w - 4.0 } } else if o.left { x1 - 4.0 } else { x0 + 4.0 };
             let leading = if l.visible { o.left } else { !o.left };
-            let label = |ops: &mut Vec<Op>, s: String, y: f64, c: Rgba| {
-                let x = if leading { lx } else { lx - text_width(&s, 9.0) };
-                ops.push(Op::Text { text: s, x, y, anchor: Anchor::Leading, size: 9.0, bold: false, mono: true, color: c });
+            let label = |ops: &mut Vec<Op>, s: String, y: f64, c: Rgba, above: bool| {
+                let anchor = match (above, leading) {
+                    (true, true) => Anchor::BottomLeading,
+                    (true, false) => Anchor::BottomTrailing,
+                    (false, true) => Anchor::TopLeading,
+                    (false, false) => Anchor::TopTrailing,
+                };
+                ops.push(Op::Text { text: s, x: lx, y, anchor, size: 9.0, weight: Weight::Medium, face: Face::Digits, color: c });
             };
             if o.poc {
-                label(ops, format!("POC {}", fmt(p.poc_price())), poc_y - 1.0 - 5.5, poc_c);
+                label(ops, format!("POC {}", fmt(p.poc_price())), poc_y - 1.0, poc_c, true);
             }
             if o.value_area && l.visible {
-                label(ops, format!("VAH {}", fmt(p.vah())), f.y(p.vah(), None) - 1.0 - 5.5, text.opacity(0.7));
-                label(ops, format!("VAL {}", fmt(p.val())), f.y(p.val(), None) + 1.0 + 5.5, text.opacity(0.7));
+                label(ops, format!("VAH {}", fmt(p.vah())), f.y(p.vah(), None) - 1.0, text.opacity(0.7), true);
+                label(ops, format!("VAL {}", fmt(p.val())), f.y(p.val(), None) + 1.0, text.opacity(0.7), false);
             }
         }
     }

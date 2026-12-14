@@ -1,6 +1,6 @@
 //! Paints the core's draw list with Cairo and Pango.
 
-use chartizer_core::chart::{Anchor, Op, Rgba, Seg};
+use chartizer_core::chart::{Face, Op, Rgba, Seg, Weight};
 use gtk::cairo::{Context, LinearGradient};
 use gtk::pango;
 
@@ -23,9 +23,44 @@ fn path(cr: &Context, segs: &[Seg]) {
                 cr.arc(0.0, 0.0, 1.0, 0.0, std::f64::consts::TAU);
                 cr.restore().ok();
             }
+            Seg::RoundRect(r, k) => {
+                let k = k.min(r.w / 2.0).min(r.h / 2.0).max(0.0);
+                let h = std::f64::consts::FRAC_PI_2;
+                cr.new_sub_path();
+                cr.arc(r.x + r.w - k, r.y + k, k, -h, 0.0);
+                cr.arc(r.x + r.w - k, r.y + r.h - k, k, 0.0, h);
+                cr.arc(r.x + k, r.y + r.h - k, k, h, 2.0 * h);
+                cr.arc(r.x + k, r.y + k, k, 2.0 * h, 3.0 * h);
+                cr.close_path();
+            }
             Seg::Close => cr.close_path(),
         }
     }
+}
+
+fn font(size: f64, weight: Weight, face: Face) -> pango::FontDescription {
+    let mut fd = pango::FontDescription::from_string(if face == Face::Mono { "Monospace" } else { "Sans" });
+    fd.set_absolute_size(size * pango::SCALE as f64);
+    fd.set_weight(match weight {
+        Weight::Regular => pango::Weight::Normal,
+        Weight::Medium => pango::Weight::Medium,
+        Weight::Semibold => pango::Weight::Semibold,
+        Weight::Bold => pango::Weight::Bold,
+    });
+    fd
+}
+
+/// Has the core place labels by Pango's measure of them (call once at start).
+pub fn register_measure() {
+    chartizer_core::chart::set_text_measure(Some(Box::new(|s: &str, size: f64, weight: Weight, face: Face| {
+        use gtk::prelude::FontMapExt;
+        let ctx = pangocairo::FontMap::default().create_context();
+        let layout = pango::Layout::new(&ctx);
+        layout.set_font_description(Some(&font(size, weight, face)));
+        layout.set_text(s);
+        let (w, h) = layout.pixel_size();
+        (w as f64, h as f64)
+    })));
 }
 
 pub fn paint(cr: &Context, ops: &[Op]) {
@@ -52,19 +87,13 @@ pub fn paint(cr: &Context, ops: &[Op]) {
                 cr.set_source(&g).ok();
                 cr.fill().ok();
             }
-            Op::Text { text, x, y, anchor, size, bold, mono, color } => {
+            Op::Text { text, x, y, anchor, size, weight, face, color } => {
                 let layout = pangocairo::functions::create_layout(cr);
-                let mut fd = pango::FontDescription::from_string(if *mono { "Monospace" } else { "Sans" });
-                fd.set_absolute_size(size * pango::SCALE as f64);
-                if *bold {
-                    fd.set_weight(pango::Weight::Semibold);
-                }
-                layout.set_font_description(Some(&fd));
+                layout.set_font_description(Some(&font(*size, *weight, *face)));
                 layout.set_text(text);
                 let (w, h) = layout.pixel_size();
-                let (w, h) = (w as f64, h as f64);
-                let left = if *anchor == Anchor::Center { x - w / 2.0 } else { *x };
-                cr.move_to(left, y - h / 2.0);
+                let (ux, uy) = anchor.unit();
+                cr.move_to(x - w as f64 * ux, y - h as f64 * uy);
                 rgba(cr, *color);
                 pangocairo::functions::show_layout(cr, &layout);
             }

@@ -2,7 +2,7 @@
 //! ab_glyph. Used for PNG export, visual tests and CI previews; the apps paint with their platform's own 2D API.
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
-use chartizer_core::chart::{Anchor, Op, Rgba, Seg};
+use chartizer_core::chart::{Anchor, Face, Op, Rgba, Seg, Weight};
 use tiny_skia::{FillRule, LineCap, Mask, Paint, PathBuilder, Pixmap, Rect, Shader, Stroke, StrokeDash, Transform};
 
 pub struct Painter<'f> {
@@ -30,6 +30,15 @@ fn path(segs: &[Seg]) -> Option<tiny_skia::Path> {
             Seg::Ellipse(r) => {
                 if let Some(rc) = Rect::from_xywh(r.x as f32, r.y as f32, r.w as f32, r.h as f32) {
                     pb.push_oval(rc);
+                }
+            }
+            Seg::RoundRect(r, k) => {
+                for q in chartizer_core::chart::round_rect_lines(*r, *k) {
+                    match q {
+                        Seg::Move(x, y) => pb.move_to(x as f32, y as f32),
+                        Seg::Line(x, y) => pb.line_to(x as f32, y as f32),
+                        _ => pb.close(),
+                    }
                 }
             }
             Seg::Close => pb.close(),
@@ -97,7 +106,9 @@ impl<'f> Painter<'f> {
                         self.pixmap.fill_path(&p, &paint, FillRule::Winding, ts, mask);
                     }
                 }
-                Op::Text { text, x, y, anchor, size, bold, mono, color: c } => self.text(text, *x, *y, *anchor, *size, *bold, *mono, *c, mask.cloned()),
+                Op::Text { text, x, y, anchor, size, weight, face, color: c } => {
+                    self.text(text, *x, *y, *anchor, *size, *weight >= Weight::Semibold, *face == Face::Mono, *c, mask.cloned())
+                }
                 Op::Clip(r) => {
                     let mut m = Mask::new(self.pixmap.width(), self.pixmap.height()).unwrap();
                     if let Some(rc) = Rect::from_xywh(r.x as f32, r.y as f32, r.w as f32, r.h as f32) {
@@ -122,8 +133,11 @@ impl<'f> Painter<'f> {
         let (mut pen_x, base) = {
             let x0 = x as f32 * self.scale;
             let yc = y as f32 * self.scale;
+            let (ux, uy) = anchor.unit();
+            // The anchor's y as the box's middle (the box: ascent to descent).
+            let yc = yc + (sf.ascent() - sf.descent()) * (0.5 - uy as f32);
             let base = yc + (sf.ascent() + sf.descent()) / 2.0;
-            (if anchor == Anchor::Center { x0 - width / 2.0 } else { x0 }, base)
+            (x0 - width * ux as f32, base)
         };
         let (w, h) = (self.pixmap.width() as i32, self.pixmap.height() as i32);
         let data = self.pixmap.data_mut();
