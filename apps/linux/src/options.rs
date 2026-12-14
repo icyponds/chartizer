@@ -31,9 +31,110 @@ impl St {
             "fn": "optionsView", "symbol": self.symbol, "demo": self.demo, "dark": self.dark, "expiry": self.expiry,
             "strategy": self.strategy, "daysForward": self.days, "ivShift": self.iv_shift, "hover": self.hover,
             "w": self.width.max(300.0), "h": 260.0,
-            "columns": ["oi", "iv", "delta", "bid", "ask"],
+            "columns": columns(), "twoSidedOnly": two_sided(),
         })
     }
+}
+
+/// prefs.json, where the chain's columns and the two-sided filter are kept (the Mac's keys).
+fn prefs_map() -> serde_json::Map<String, Value> {
+    std::fs::read_to_string(crate::config_dir().join("prefs.json")).ok().and_then(|t| chartizer_core::prefs::parse_file(&t)).unwrap_or_default()
+}
+
+fn set_pref(key: &str, v: Option<Value>) {
+    let mut m = prefs_map();
+    match v {
+        Some(v) => m.insert(key.into(), v),
+        None => m.remove(key),
+    };
+    let _ = std::fs::create_dir_all(crate::config_dir());
+    let _ = std::fs::write(crate::config_dir().join("prefs.json"), chartizer_core::prefs::file_text(&m));
+}
+
+/// The chain's columns each side ("options.columns"; the shipped ones by default).
+fn columns() -> Vec<String> {
+    prefs_map()
+        .get("options.columns")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .unwrap_or_else(|| chartizer_core::options_view::DEFAULT_COLUMNS.iter().map(|s| s.to_string()).collect())
+}
+
+fn two_sided() -> bool {
+    prefs_map().get("options.twoSided").and_then(Value::as_bool).unwrap_or(chartizer_core::options_view::DEFAULT_TWO_SIDED_ONLY)
+}
+
+/// The Columns button's popover (OptionsView's columnsPicker): each column, the two-sided filter, Reset to defaults.
+fn columns_button(sh: &Shared2) -> gtk::MenuButton {
+    let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).margin_top(10).margin_bottom(10).margin_start(12).margin_end(12).build();
+    let pop = gtk::Popover::builder().child(&body).build();
+    // Filled each time it opens (and again after Reset to defaults).
+    let fill: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+    {
+        let (body, sh, me2) = (body.clone(), sh.clone(), Rc::downgrade(&fill));
+        {
+            *fill.borrow_mut() = Some(Rc::new(move || {
+                while let Some(c) = body.first_child() {
+                    body.remove(&c);
+                }
+                body.append(&gtk::Label::builder().label("Columns (each side)").css_classes(["heading"]).xalign(0.0).build());
+                let cur = columns();
+                for (key, title) in chartizer_core::options_view::COLUMNS {
+                    let b = gtk::CheckButton::builder().label(*title).active(cur.iter().any(|c| c == key)).build();
+                    let sh = sh.clone();
+                    b.connect_toggled(move |b| {
+                        let mut c = columns();
+                        c.retain(|x| x != key);
+                        if b.is_active() {
+                            c.push(key.to_string());
+                        }
+                        let ordered: Vec<&str> = chartizer_core::options_view::COLUMNS.iter().map(|x| x.0).filter(|k| c.iter().any(|x| x == k)).collect();
+                        set_pref("options.columns", Some(json!(ordered)));
+                        refresh(&sh);
+                    });
+                    body.append(&b);
+                }
+                body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+                let two = gtk::CheckButton::builder()
+                    .label("Only strikes with both a call and a put")
+                    .tooltip_text("Index weeklies list many strikes on one side only; hiding them keeps each row a call and a put")
+                    .active(two_sided())
+                    .build();
+                {
+                    let sh = sh.clone();
+                    two.connect_toggled(move |b| {
+                        set_pref("options.twoSided", Some(json!(b.is_active())));
+                        refresh(&sh);
+                    });
+                }
+                body.append(&two);
+                body.append(&gtk::Label::builder().label("Empty columns (no volume or open interest from the source) are hidden.").css_classes(["caption", "dim-label"]).wrap(true).max_width_chars(36).xalign(0.0).build());
+                body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+                let reset = gtk::Button::builder().label("Reset to defaults").halign(gtk::Align::Start).build();
+                {
+                    let (sh, me) = (sh.clone(), me2.clone());
+                    reset.connect_clicked(move |_| {
+                        set_pref("options.columns", None);
+                        set_pref("options.twoSided", None);
+                        refresh(&sh);
+                        if let Some(f) = me.upgrade().and_then(|m| m.borrow().clone()) {
+                            f();
+                        }
+                    });
+                }
+                body.append(&reset);
+            }));
+        }
+    }
+    {
+        let fill = fill.clone();
+        pop.connect_show(move |_| {
+            if let Some(f) = fill.borrow().clone() {
+                f();
+            }
+        });
+    }
+    gtk::MenuButton::builder().label("Columns").tooltip_text("Choose the columns, greeks included").popover(&pop).build()
 }
 
 struct Parts {
@@ -126,6 +227,12 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
 
     let parts = Rc::new(Parts { title, expiry: expiry.clone(), chain, legs, payoff: payoff.clone(), stats, days: days.clone(), days_label, iv: iv.clone(), iv_label, note, strategy_box, empty, stack, syncing: Default::default() });
     let sh: Shared2 = (st.clone(), parts.clone());
+    let cols = columns_button(&sh);
+    header.pack_end(&cols);
+    if env("CHARTIZER_OPTIONS_COLUMNS").is_some() {
+        let cols = cols.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(2500), move || cols.popup());
+    }
 
     // The presets menu, grouped.
     let menu = gio::Menu::new();

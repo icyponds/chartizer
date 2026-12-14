@@ -64,7 +64,8 @@ jobs:
             call 41 get_perp_stats '{"symbol":"HYPERLIQUID:BTCUSD.P"}'; call 42 set_index_feed '{"symbol":"NAS100","feed":"automatic"}'
             call 43 set_zoom '{"width":12}'; sleep 1; call 44 set_timeframe '{"timeframe":"1h"}'; sleep 3; call 45 get_zoom '{}'
             call 46 set_preferences '{"drawing_tools_folded":true}'; sleep 1; call 47 screenshot '{}'
-            call 48 set_preferences '{"drawing_tools_folded":false}'; } | ../../core/target/release/chartizer-mcp > mcp.out
+            call 48 set_preferences '{"drawing_tools_folded":false}'
+            call 49 set_option_columns '{"columns":["bid","ask","iv","delta"]}'; } | ../../core/target/release/chartizer-mcp > mcp.out
           python3 - <<'PY'
           import json
           r = {m["id"]: m for m in map(json.loads, open("mcp.out"))}
@@ -151,6 +152,10 @@ jobs:
           open("shots/mcp-tools-folded.png", "wb").write(base64.b64decode(ok(47)["data"]))
           p = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/prefs.json"))
           assert "draw.railCollapsed" not in p, p
+          # The chain's columns (item 12): the key the Options window's Columns menu reads.
+          ok(49)
+          p = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/prefs.json"))
+          assert p["options.columns"] == ["bid", "ask", "iv", "delta"], p
           print("MCP OK")
           PY
           pkill -f target/release/chartizer || true
@@ -244,6 +249,7 @@ jobs:
           screen financials-statements CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_FIN_TAB=statements
           screen curve-crude CHARTIZER_DEMO=1 CHARTIZER_SYMBOL=CL1! CHARTIZER_POPUP=curve CHARTIZER_CURVE_OVERLAYS=1M,1Y
           screen options-chain CHARTIZER_DEMO=1 CHARTIZER_POPUP=options
+          screen options-columns CHARTIZER_DEMO=1 CHARTIZER_POPUP=options CHARTIZER_OPTIONS_COLUMNS=1
           screen options-condor-dark CHARTIZER_DEMO=1 CHARTIZER_POPUP=options CHARTIZER_OPTIONS_PRESET="Iron condor" CHARTIZER_DARK=1
           screen portfolios CHARTIZER_DEMO=1 CHARTIZER_POPUP=portfolios
           run style-area CHARTIZER_DEMO=1 CHARTIZER_SETTINGS='{"chartStyle":{"type":"Area","areaOpacity":0.5,"lineColor":"#E91E63","lineWidth":3}}'
