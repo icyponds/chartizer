@@ -53,11 +53,12 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
             Ok(b) => json!({ "body": B64.encode(b) }),
             Err(e) => json!({ "failed": e.to_string() }),
         }),
-        // RoutedProvider's leaves (router.rs): `{"symbol", "interval", "eth", "brokers", "prefs": {"crypto.feeds", "index.feeds"}}`
-        // → `{"bars"} | {"failed"}`, with the notes and the broker hub's state.
+        // RoutedProvider's plain symbols and formulas (router.rs): `{"symbol", "interval", "eth", "brokers", "tz",
+        // "prefs": {"crypto.feeds", "index.feeds"}}` → `{"bars"} | {"failed"}`, with the notes and the broker hub's state.
         "routeBars" => {
             let (r, mut notes) = route_setup(&v);
-            let out = match chartizer_data::router::leaf_bars(st(&v["symbol"]), interval(&v["interval"]).ok()?, r, &mut notes) {
+            let tz = v["tz"].as_str().and_then(|z| z.parse::<chrono_tz::Tz>().ok()).unwrap_or(chrono_tz::America::New_York);
+            let out = match chartizer_data::router::bars(st(&v["symbol"]), interval(&v["interval"]).ok()?, r, tz, &mut notes) {
                 Ok(b) => json!({ "bars": enc_bars(&b) }),
                 Err(e) => json!({ "failed": e.to_string() }),
             };
@@ -66,7 +67,7 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
         // `{"symbols", "brokers", "prefs"}` → `{"quotes": {symbol: {price, prev, ext, extLabel}}}`.
         "routeQuotes" => {
             let (r, mut notes) = route_setup(&v);
-            let q = chartizer_data::router::leaf_quotes(&symbols(&v), r, &mut notes);
+            let q = chartizer_data::router::quotes(&symbols(&v), r, &mut notes);
             let out = json!({ "quotes": q.iter().map(|(s, q)| (s.clone(), json!({ "price": hex(q.price), "prev": hex(q.previous_close),
                 "ext": q.ext.map(hex), "extLabel": q.ext_label }))).collect::<Map<_, _>>() });
             Ok(route_reply(out, notes, r))

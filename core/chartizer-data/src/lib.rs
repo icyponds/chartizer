@@ -209,17 +209,8 @@ fn quote_with(symbol: &str, brokers: bool) -> Result<Quote, DataError> {
     if chartizer_core::portfolio::Portfolio::is_portfolio(symbol) {
         return quotes(&[symbol.to_string()]).into_iter().next().map(|(_, q)| q).ok_or_else(|| DataError::BadResponse(format!("No quote for {symbol}")));
     }
-    if let Some(e) = chartizer_core::expr::Expr::parse(symbol) {
-        let qs: std::collections::HashMap<String, Quote> = quotes(&e.symbols()).into_iter().collect();
-        let price = e.eval(&|s| qs.get(s).map(|q| q.price));
-        let prev = e.eval(&|s| qs.get(s).map(|q| q.previous_close));
-        return match (price, prev) {
-            (Some(price), Some(previous_close)) => Ok(Quote { price, previous_close, ..Default::default() }),
-            _ => Err(DataError::BadResponse(format!("No quote for {symbol}"))),
-        };
-    }
     let r = router::Route { extended: false, brokers };
-    router::leaf_quotes(&[symbol.to_string()], r, &mut router::Notes::default())
+    router::quotes(&[symbol.to_string()], r, &mut router::Notes::default())
         .remove(symbol)
         .ok_or_else(|| DataError::BadResponse(format!("No quote for {symbol}")))
 }
@@ -248,27 +239,10 @@ pub fn currency(symbol: &str) -> Option<String> {
     currencies().lock().ok()?.get(&u).cloned()
 }
 
-/// A spread or ratio ("AAPL/COST", "(NVDA+AMD)/2"): each ticker's bars fetched in parallel, matched by time (by
-/// date on daily and longer charts), as ExpressionProvider in the Mac app.
+/// A spread or ratio ("AAPL/COST", "(NVDA+AMD)/2"): the router's (each ticker's bars fetched side by side, matched by
+/// time, by date in New York on daily and longer charts).
 fn formula_bars(e: &chartizer_core::expr::Expr, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
-    use std::collections::{HashMap, HashSet};
-    let tz = chrono_tz::America::New_York;
-    let handles: Vec<_> = e
-        .symbols()
-        .into_iter()
-        .map(|s| std::thread::spawn(move || (s.clone(), leaf_bars(&s, interval, extended))))
-        .collect();
-    let mut series: HashMap<String, HashMap<u64, Bar>> = HashMap::new();
-    let mut times: Option<HashSet<u64>> = None;
-    for h in handles {
-        let (s, r) = h.join().map_err(|_| DataError::BadResponse("fetch failed".into()))?;
-        let m: HashMap<u64, Bar> = r?.into_iter().map(|b| (chartizer_core::expr::bucket(b.time, interval, tz).to_bits(), b)).collect();
-        let keys: HashSet<u64> = m.keys().copied().collect();
-        times = Some(match times { Some(t) => t.intersection(&keys).copied().collect(), None => keys });
-        series.insert(s, m);
-    }
-    let ts: Vec<f64> = times.unwrap_or_default().into_iter().map(f64::from_bits).collect();
-    Ok(chartizer_core::expr::combine(e, &series, &ts))
+    router::formula_bars(e, interval, router::Route { extended, brokers: true }, chrono_tz::America::New_York, &mut router::Notes::default())
 }
 
 /// A symbol's Yahoo bars for a timeframe as Yahoo sent them (daily FX closes repaired), with the currency; not yet
@@ -365,8 +339,9 @@ pub fn quotes(syms: &[String]) -> Vec<(String, Quote)> {
 }
 
 fn leaf_quotes(syms: &[String]) -> Vec<(String, Quote)> {
-    // The Mac's routing (router.rs): grouped by source, brokers first for what Yahoo would serve.
-    let mut q = router::leaf_quotes(syms, router::Route { extended: false, brokers: true }, &mut router::Notes::default());
+    // The Mac's routing (router.rs): grouped by source, brokers first for what Yahoo would serve; formulas from
+    // their tickers' quotes.
+    let mut q = router::quotes(syms, router::Route { extended: false, brokers: true }, &mut router::Notes::default());
     syms.iter().filter_map(|s| q.remove(s).map(|x| (s.clone(), x))).collect()
 }
 

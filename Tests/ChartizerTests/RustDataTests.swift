@@ -155,10 +155,23 @@ extension RustDataTests {
         defer { RustData.memo = nil; RustRoute.off = false }
         let p = RoutedProvider(stocks: BrokerFirstProvider(fallback: YahooProvider()))
         let syms = ["AAPL", "SPY", "FX:EURUSD", "CL1!", "ES1!", "GC1!", "US10Y", "DE10Y", "FRED:DGS10", "DVOL", "CRYPTOCAP:TOTAL",
-                    "BTC.D", "USDT.D", "COINBASE:BTC-USD", "BINANCE:ETHUSDT", "KRAKEN:XBTUSD", "NAS100", "ZZZZQQX"]
+                    "BTC.D", "USDT.D", "COINBASE:BTC-USD", "BINANCE:ETHUSDT", "KRAKEN:XBTUSD", "NAS100", "ZZZZQQX",
+                    // Formulas (phase C: combined by the core's router).
+                    "AAPL/COST", "(NVDA+AMD)/2", "SPY/FX:EURUSD", "COINBASE:BTC-USD/SPY", "US10Y-DE10Y", "AAPL/ZZZZQQX"]
         let ivs: [Interval] = [.d1, .w1, .h1, .m5]
+        let formulas = syms.filter { Expr.parse($0) != nil }
         func run() async -> [String: Any] {
             var o: [String: Any] = [:]
+            // Daily formulas match their tickers by date in the device's zone: once more in Tokyo.
+            let zone = NSTimeZone.default
+            NSTimeZone.default = TimeZone(identifier: "Asia/Tokyo")!
+            for s in formulas {
+                for iv in [Interval.d1, .w1] {
+                    do { o["tokyo \(s) \(iv.rawValue)"] = BrokerRecordTests.enc(try await p.bars(symbol: s, interval: iv)) }
+                    catch { o["tokyo \(s) \(iv.rawValue)"] = "error: \(error.localizedDescription)" }
+                }
+            }
+            NSTimeZone.default = zone
             for s in syms {
                 for iv in ivs {
                     do { o["bars \(s) \(iv.rawValue)"] = BrokerRecordTests.enc(try await p.bars(symbol: s, interval: iv)) }
@@ -166,7 +179,7 @@ extension RustDataTests {
                 }
             }
             o["quotes"] = BrokerRecordTests.enc((try? await p.quotes(symbols: syms)) ?? [:])
-            for s in syms {
+            for s in syms where Expr.parse(s) == nil {
                 o["currency \(s)"] = SymbolNames.shared.currency(s) ?? "-"
                 o["crypto \(s)"] = CryptoSources.shared.info(s) ?? "-"
             }

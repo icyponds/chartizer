@@ -304,9 +304,13 @@ struct RoutedProvider: DataProvider {
     /// Brokers first for what Yahoo would serve (the data check asks Yahoo alone).
     private var brokers: Bool { stocks is BrokerFirstProvider }
 
+    /// Plain symbols and formulas routed by the core (router.rs) when the data feeds run there; the Swift routing
+    /// below is the fallback.
+    private var coreRoutes: Bool { RustCore.enabled && RustCore.dataFeeds && !RustRoute.off }
+
     private func leafBars(_ symbol: String, _ interval: Interval) async throws -> [Bar] {
         // Routed by the core (router.rs) when the data feeds run there; the Swift routing below is the fallback.
-        if RustCore.enabled, RustCore.dataFeeds, !RustRoute.off { return try await RustRoute.bars(symbol, interval, brokers: brokers) }
+        if coreRoutes { return try await RustRoute.bars(symbol, interval, brokers: brokers) }
         // An index name (NAS100, US500) shows the market picked for it: a perpetual, the future or the cash index.
         if let e = IndexCFD.effective(symbol) { return try await leafBars(e, interval) }
         let raw = try await rawLeafBars(symbol, interval)
@@ -348,6 +352,7 @@ struct RoutedProvider: DataProvider {
             }
             return symbol.uppercased().hasPrefix(Portfolio.geoPrefix) ? r.geometric : r.bars
         }
+        if coreRoutes { return try await RustRoute.bars(symbol, interval, brokers: brokers) }
         if let e = Expr.parse(symbol) {
             return try await ExpressionProvider(leaf: LeafRouter(router: self)).bars(e, interval: interval)
         }
@@ -355,7 +360,7 @@ struct RoutedProvider: DataProvider {
     }
 
     private func leafQuotes(_ symbols0: [String]) async throws -> [String: Quote] {
-        if RustCore.enabled, RustCore.dataFeeds, !RustRoute.off { return await RustRoute.quotes(symbols0, brokers: brokers) }
+        if coreRoutes { return await RustRoute.quotes(symbols0, brokers: brokers) }
         let index = Dictionary(symbols0.compactMap { s in IndexCFD.effective(s).map { (s, $0) } }, uniquingKeysWith: { a, _ in a })
         if !index.isEmpty {
             var out = try await leafQuotes(Array(Set(symbols0.filter { index[$0] == nil } + index.values)))
@@ -382,8 +387,9 @@ struct RoutedProvider: DataProvider {
     func quotes(symbols: [String]) async throws -> [String: Quote] {
         let pfs = symbols.filter(Portfolio.isPortfolio).compactMap { s in PortfolioBook.shared.portfolio(s).map { (s, $0) } }
         let rest = symbols.filter { !Portfolio.isPortfolio($0) }
-        let exprs = rest.compactMap { s in Expr.parse(s).map { (s, $0) } }
-        var leaves = Set(rest.filter { Expr.parse($0) == nil })
+        let exprs = coreRoutes ? [] : rest.compactMap { s in Expr.parse(s).map { (s, $0) } }
+        // The core works out the formulas itself (router::quotes); the Swift fallback from their tickers' quotes.
+        var leaves = Set(coreRoutes ? rest : rest.filter { Expr.parse($0) == nil })
         for (_, e) in exprs { leaves.formUnion(e.symbols) }
         for (_, p) in pfs { leaves.formUnion(p.holdings.map(\.symbol)) }
         var out = try await leafQuotes(Array(leaves))
@@ -425,7 +431,7 @@ enum RustRoute {
         if brokers { BrokerHub.shared.prepare() }
         let prefs: [String: Any] = ["crypto.feeds": LocalPrefs.shared.stringMap("crypto.feeds"),
                                     "index.feeds": LocalPrefs.shared.stringMap("index.feeds")]
-        return ["brokers": brokers, "prefs": prefs, "eth": LocalPrefs.shared.bool("chart.eth")]
+        return ["brokers": brokers, "prefs": prefs, "eth": LocalPrefs.shared.bool("chart.eth"), "tz": TimeZone.current.identifier]
     }
 
     private static func apply(_ r: [String: Any], brokers: Bool) {

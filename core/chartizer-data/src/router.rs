@@ -216,3 +216,90 @@ fn stocks_quotes(syms: &[String], r: Route) -> (HashMap<String, Quote>, Notes) {
     (out, notes)
 }
 
+/// A plain symbol's or a formula's bars ("AAPL/COST", "(NVDA+AMD)/2"). `tz`: the zone daily and longer bars from
+/// different markets are matched by date in (the Mac and iPhone pass the device's).
+pub fn bars(symbol: &str, interval: Interval, r: Route, tz: chrono_tz::Tz, notes: &mut Notes) -> Result<Vec<Bar>, DataError> {
+    match chartizer_core::expr::Expr::parse(symbol) {
+        Some(e) => formula_bars(&e, interval, r, tz, notes),
+        None => leaf_bars(symbol, interval, r, notes),
+    }
+}
+
+/// A formula's bars: each ticker's routed bars fetched side by side, matched by time (by date in `tz` on daily and
+/// longer charts), combined where every ticker has a bar (ExpressionProvider in the Mac app). The first ticker
+/// (in the formula's order) that fails fails the formula.
+pub fn formula_bars(e: &chartizer_core::expr::Expr, interval: Interval, r: Route, tz: chrono_tz::Tz, notes: &mut Notes) -> Result<Vec<Bar>, DataError> {
+    use std::collections::HashSet;
+    let syms = e.symbols();
+    let got: Vec<(String, Result<Vec<Bar>, DataError>, Notes)> = std::thread::scope(|sc| {
+        let handles: Vec<_> = syms
+            .iter()
+            .map(|s| {
+                sc.spawn(move || {
+                    let mut n = Notes::default();
+                    let b = leaf_bars(s, interval, r, &mut n);
+                    (s.clone(), b, n)
+                })
+            })
+            .collect();
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
+    });
+    if got.len() != syms.len() {
+        return Err(DataError::BadResponse("fetch failed".into()));
+    }
+    let mut series: HashMap<String, HashMap<u64, Bar>> = HashMap::new();
+    let mut times: Option<HashSet<u64>> = None;
+    let mut failed = None;
+    for (s, b, n) in got {
+        notes.extend(n);
+        match b {
+            Ok(b) => {
+                let m: HashMap<u64, Bar> = b.into_iter().map(|x| (chartizer_core::expr::bucket(x.time, interval, tz).to_bits(), x)).collect();
+                let keys: HashSet<u64> = m.keys().copied().collect();
+                times = Some(match times { Some(t) => t.intersection(&keys).copied().collect(), None => keys });
+                series.insert(s, m);
+            }
+            Err(e) => failed = failed.or(Some(e)),
+        }
+    }
+    if let Some(e) = failed {
+        return Err(e);
+    }
+    let ts: Vec<f64> = times.unwrap_or_default().into_iter().map(f64::from_bits).collect();
+    Ok(chartizer_core::expr::combine(e, &series, &ts))
+}
+
+/// Plain symbols' and formulas' quotes: the formulas' tickers fetched with the rest, a formula's price and previous
+/// close worked out from theirs. The answer also holds the formulas' tickers (as the Mac's RoutedProvider did).
+pub fn quotes(symbols0: &[String], r: Route, notes: &mut Notes) -> HashMap<String, Quote> {
+    let exprs: Vec<(String, chartizer_core::expr::Expr)> =
+        symbols0.iter().filter_map(|s| chartizer_core::expr::Expr::parse(s).map(|e| (s.clone(), e))).collect();
+    let mut leaves: Vec<String> = Vec::new();
+    let mut add = |s: String| {
+        if !leaves.contains(&s) {
+            leaves.push(s);
+        }
+    };
+    for s in symbols0.iter().filter(|s| !exprs.iter().any(|(k, _)| k == *s)) {
+        add(s.clone());
+    }
+    for (_, e) in &exprs {
+        for s in e.symbols() {
+            add(s);
+        }
+    }
+    let mut out = leaf_quotes(&leaves, r, notes);
+    for (s, e) in exprs {
+        let price = e.eval(&|k| out.get(k).map(|q| q.price));
+        let prev = e.eval(&|k| out.get(k).map(|q| q.previous_close));
+        match (price, prev) {
+            (Some(price), Some(previous_close)) => {
+                out.insert(s, Quote { price, previous_close, ..Default::default() });
+            }
+            _ => {
+                out.remove(&s);
+            }
+        }
+    }
+    out
+}
