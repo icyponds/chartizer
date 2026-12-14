@@ -469,6 +469,13 @@ public sealed partial class MainWindow
             case "layouts": LayoutMenu().ShowAt(LayoutButton); break;
             case "timeframes": IntervalMore.Flyout?.ShowAt(IntervalMore); break;
             case "feed": _ = ShowFeedMenu(); break;
+            // An agent's build_strategy (CHARTIZER_OPTIONS_PRESET), saved as CHARTIZER_OPTIONS_SAVE when set: the
+            // Options dialog opens showing it.
+            case "options-agent":
+                RunSession("build_strategy", new JsonObject { ["preset"] = Environment.GetEnvironmentVariable("CHARTIZER_OPTIONS_PRESET") ?? "Iron condor" }, toast: true);
+                if (Environment.GetEnvironmentVariable("CHARTIZER_OPTIONS_SAVE") is { Length: > 0 } save)
+                    RunSession("save_strategy", new JsonObject { ["name"] = save }, toast: false);
+                break;
             case string r when r.StartsWith("row:") && int.TryParse(r[4..], out var i) && i < rows.Count:
                 if (Watchlist.ContainerFromIndex(i) is FrameworkElement c) RowMenu(rows[i]).ShowAt(c, new Windows.Foundation.Point(120, 20));
                 break;

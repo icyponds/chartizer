@@ -261,8 +261,13 @@ public sealed partial class MainWindow
             File.WriteAllText(StrategiesPath, strategies);
         }
         // The options builder's commands show the Options dialog, as on the Mac.
-        if ((string?)ch["panel"] == "options" && OpenDialogs().Count == 0)
-            _ = OpenOptions().ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+        // An open Options dialog shows the strategy the agent built or loaded.
+        if ((string?)ch["panel"] == "options")
+        {
+            if (optionsFromBuilder != null) optionsFromBuilder();
+            else if (OpenDialogs().Count == 0)
+                _ = OpenOptions(fromBuilder: true).ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+        }
         var layout = ch["applyLayout"] as JsonObject;
         if (layout != null) ApplyLayout((JsonObject)layout.DeepClone());
         if ((bool?)ch["chart"] == true)
