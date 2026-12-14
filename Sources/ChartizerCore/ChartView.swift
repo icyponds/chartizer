@@ -75,6 +75,8 @@ private final class ChartRef {
     var menuObservers: [NSObjectProtocol] = []
 }
 
+private struct CaptureSize: Equatable { var size: CGSize; var plot: CGRect; var panes: [CGFloat] }
+
 
 
 private let fibLevels: [(Double, String)] = [
@@ -244,8 +246,9 @@ struct ChartView: View {
             let plot = CGRect(x: 0, y: paneHs.prefix(panesAbove).reduce(0, +), width: max(geo.size.width - axisWidth, 10),
                               height: max(geo.size.height - timeAxisHeight - paneHs.reduce(0, +), 10))
             let _ = { ref.plotWidth = plot.width; ref.plot = plot; ref.locked = options.locked; ref.paneHs = paneHs }()
+            let _ = registerCapture(CaptureSize(size: geo.size, plot: plot, panes: paneHs))
             ZStack(alignment: .topLeading) {
-                Canvas(rendersAsynchronously: false) { ctx, _ in draw(ctx, plot: plot, panes: paneHs) }
+                chartCanvas(plot: plot, panes: paneHs)
                 legend(plot: plot)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mainLegendHeight = $0 }
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { mainLegendWidth = $0 }
@@ -1489,7 +1492,30 @@ struct ChartView: View {
         if noRange && noSaved { manualRange = ref.lastRange }
     }
 
+    /// The chart itself, in one Canvas (timed with CHARTIZER_FRAME_BENCH).
+    private func chartCanvas(plot: CGRect, panes: [CGFloat]) -> some View {
+        Canvas(rendersAsynchronously: false) { (ctx: inout GraphicsContext, _: CGSize) in
+            ChartCaptures.shared.timed { draw(ctx, plot: plot, panes: panes) }
+        }
+    }
+
+    /// Lets window captures draw this chart's canvas offscreen (ChartCaptures): the same `draw`, at the view's size.
+    private func registerCapture(_ c: CaptureSize) {
+        let view = self
+        ChartCaptures.shared.set(ref) { (scale: CGFloat) -> (image: CGImage, frame: CGRect)? in
+            let canvas = Canvas(rendersAsynchronously: false) { ctx, _ in ChartCaptures.shared.timed { view.draw(ctx, plot: c.plot, panes: c.panes) } }
+                .frame(width: c.size.width, height: c.size.height)
+                .background(paper)
+                .environment(\.colorScheme, T.dark ? .dark : .light)
+            let r = ImageRenderer(content: canvas)
+            r.scale = scale
+            guard let img = r.cgImage else { return nil }
+            return (img, CGRect(origin: view.globalOrigin, size: c.size))
+        }
+    }
+
     private func tearDown() {
+        ChartCaptures.shared.remove(ref)
         ref.menuObservers.forEach { NotificationCenter.default.removeObserver($0) }; ref.menuObservers = []
         #if os(macOS)
         if let m = scrollMonitor { NSEvent.removeMonitor(m); scrollMonitor = nil }

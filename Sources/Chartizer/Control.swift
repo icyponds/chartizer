@@ -1439,6 +1439,12 @@ enum AppCommands {
     ctx.setFillColor(NSColor.windowBackgroundColor.cgColor); ctx.fill(CGRect(origin: .zero, size: CGSize(width: size.width * scale, height: size.height * scale)))
     ctx.scaleBy(x: scale, y: scale)
     layer.render(in: ctx)
+    // The chart canvases don't show in the layer tree: drawn offscreen and painted where they sit (main window only).
+    if w === main {
+        for c in ChartCaptures.shared.images(scale: scale) {
+            ctx.draw(c.image, in: CGRect(x: c.frame.minX, y: size.height - c.frame.maxY, width: c.frame.width, height: c.frame.height))
+        }
+    }
     return rep.representation(using: .png, properties: [:])
 }
 

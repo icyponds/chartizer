@@ -340,6 +340,15 @@ pub(super) fn restore_snap(ctx: &mut Ctx, snap: &Snap) -> Value {
         apply_prefs_side_effects(ctx, &t);
         ch["prefsFile"] = json!(t);
     }
+    // The visual order lives in prefs.json: the live chart takes the restored one (removed key: the shipped order).
+    let order = pref_strings(&prefs_map(ctx), "chart.layers");
+    if let Some(s) = ctx.s.as_deref_mut() {
+        if s.prefs.layers != order {
+            s.prefs.layers = order;
+            s.chart.layers = s.resolved_layers();
+            ch["chart"] = json!(true);
+        }
+    }
     ch
 }
 

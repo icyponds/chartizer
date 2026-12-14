@@ -28,6 +28,13 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
 - Debug hooks for window captures: `CHARTIZER_SYMBOL`, `CHARTIZER_INTERVAL`, `CHARTIZER_LIST`, `CHARTIZER_SYMBOL_SEQ`, `CHARTIZER_POPOVER` (style, timezone, grid, ma or an indicator short name: those settings in a window of their own),
   `CHARTIZER_CURVE`, `CHARTIZER_DRAW_RANGES=n` (n overlapping date & price ranges on the latest bars), `CHARTIZER_THEME_EDIT=<custom theme id>` (the theme editor open in the style settings), `CHARTIZER_DO=a,b` (iOS checks without touch: lists, collapse:SECTION, type:<chart type>, log, pct, invert, noauto, zoom:<bars>, undo, edit), `CHARTIZER_FAKE_APPEARANCE=<file holding dark or light>` (stands in for the system's mode; post
   AppleInterfaceThemeChangedNotification to apply a change). Test in a copy made by `scripts/test-copy.sh` (below) so the real settings aren't touched.
+- Chart pixels and frame times (ChartCapture.swift): each chart can draw its canvas offscreen with the same `draw`; the MCP
+  `screenshot` paints them over the window capture (the layer tree leaves the canvas blank). `CHARTIZER_CHART_PNG=<dir>`
+  writes each chart's canvas as `chart-<n>.png` at every capture, `CHARTIZER_FRAME_BENCH=<n>` adds `chart-<n>.txt` (median
+  `draw` time of n offscreen draws, and of the frames drawn on screen since the last capture).
+  `scripts/chart-compare.sh <old app> <new app>` runs the same chart steps in two test copies and compares the pixels
+  after each (exit 1 on a difference), then the frame times on live BTC-USD ticks: run it for every chart change of the
+  port (old app built from the commit before).
 - Linked against the macOS 26+ SDK (build.sh records it with vtool), a copy launched in the background (`open -g`)
   opens no window until it gets a reopen event: `osascript -e 'tell application id "<bundle id>" to reopen'`.
 - Test copies go through `scripts/test-copy.sh` only: `start <name> [app] [-- KEY=VALUE …]` copies the built app
