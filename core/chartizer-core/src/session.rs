@@ -110,7 +110,7 @@ pub struct Session {
     pub system_dark: bool,
     /// Finer bars for the volume profiles, loaded for `extras_for` ("SYMBOL|interval").
     pub fine_bars: HashMap<Interval, Vec<Bar>>,
-    extras_for: String,
+    pub(crate) extras_for: String,
     /// Net dollar volume venue sums, by `NetVolumeOptions::data_key`.
     pub net_volume: HashMap<String, NetVolumeData>,
     /// The price range when a drag on the price axis began (it stretches around the middle).
@@ -937,7 +937,7 @@ impl Session {
                     name: s.clone(),
                     values: crate::chart::align_compare(&self.chart.bars, other, intraday),
                     color: COMPARE_COLORS[k % COMPARE_COLORS.len()].into(),
-                    width: 1.5,
+                    width: 2.0,
                     dashed: false,
                 })
             })
@@ -949,6 +949,7 @@ impl Session {
         self.chart.compares.retain(|c| !is_hidden(format!("cmp:{}", c.name)));
         let bars = &self.chart.bars;
         let all_ma_hidden = is_hidden("ma".into());
+        self.chart.average_keys = self.averages.iter().filter(|m| !all_ma_hidden && !is_hidden(format!("ma:{}", m.id))).map(|m| format!("ma:{}", m.id)).collect();
         self.chart.averages = self
             .averages
             .iter()
@@ -961,13 +962,35 @@ impl Session {
                 dashed: m.dashed.unwrap_or(false),
             })
             .collect();
-        let old: Vec<f64> = self.chart.panes.iter().map(|p| p.height).collect();
         let mut overlays = vec![];
         let mut overlay_keys = vec![];
         let mut panes = vec![];
-        let n_panes = self.studies.iter().filter(|s| !s.study.kind.overlay()).count();
-        for r in self.studies.iter().filter(|r| !is_hidden(format!("st:{}", r.id))) {
+        let (mut above, mut above_keys, mut pane_keys) = (vec![], vec![], vec![]);
+        for r in self.studies.iter() {
             let s = &r.study;
+            let pane_of = |out: crate::indicators::StudyOutput, precision, level_fill| Pane {
+                out,
+                color: s.color.clone(),
+                height: r.pane_height,
+                scale: r.extra.get("paneScale").and_then(Value::as_f64).unwrap_or(1.0),
+                precision,
+                level_fill,
+            };
+            let is_above = r.extra.get("abovePrice").and_then(Value::as_bool) == Some(true);
+            if is_hidden(format!("st:{}", r.id)) {
+                // A hidden pane keeps its place, empty.
+                if !s.kind.overlay() {
+                    let p = pane_of(crate::indicators::StudyOutput::default(), None, None);
+                    if is_above {
+                        above.push(p);
+                        above_keys.push(format!("st:{}", r.id));
+                    } else {
+                        panes.push(p);
+                        pane_keys.push(format!("st:{}", r.id));
+                    }
+                }
+                continue;
+            }
             let raw = if s.kind == StudyKind::NetVolume {
                 let o = r.net_volume_options();
                 let data = self.net_volume.get(&o.data_key(&self.symbol, self.interval));
@@ -980,10 +1003,22 @@ impl Session {
                 overlays.push(out);
                 overlay_keys.push(format!("st:{}", r.id));
             } else {
-                let h = r.pane_height.or(old.get(panes.len()).copied()).unwrap_or_else(|| Chart::default_pane_height(self.size.1.max(400.0), n_panes));
-                panes.push(Pane { out, color: s.color.clone(), height: h, scale: 1.0, precision, level_fill });
+                let p = pane_of(out, precision, level_fill);
+                if is_above {
+                    above.push(p);
+                    above_keys.push(format!("st:{}", r.id));
+                } else {
+                    panes.push(p);
+                    pane_keys.push(format!("st:{}", r.id));
+                }
             }
         }
+        // Top to bottom: those above the price chart, then those below it.
+        self.chart.panes_above = above.len();
+        above.append(&mut panes);
+        let panes = above;
+        above_keys.append(&mut pane_keys);
+        self.chart.pane_keys = above_keys;
         self.chart.overlays = overlays;
         self.chart.overlay_keys = overlay_keys;
         self.chart.panes = panes;
@@ -991,7 +1026,7 @@ impl Session {
         self.chart.layers = self.resolved_layers();
     }
 
-    fn extras_key(&self) -> String {
+    pub(crate) fn extras_key(&self) -> String {
         format!("{}|{}", self.symbol, self.interval.name())
     }
 

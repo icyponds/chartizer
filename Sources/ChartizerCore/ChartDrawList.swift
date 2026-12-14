@@ -49,6 +49,12 @@ final class CoreChart {
         var events: [ChartEvent]
         var nextEarnings: Date?
         var quarterly: [FinPeriod]
+        /// Finer bars for the volume profiles, by interval.
+        var fine: [Interval: [Bar]]
+        var priceScale: PriceScale?
+        /// The selected series' legend key and the selected drawing.
+        var selectedSeries: String?
+        var selectedDrawing: UUID?
     }
 
     func mirror(_ i: Input) {
@@ -61,10 +67,19 @@ final class CoreChart {
             changed = true
             RustCore.withBars(i.bars) { (p: UnsafePointer<Double>?) -> Void in _ = cz_mirror_bars(handle, p, i.bars.count, nil) }
         }
+        // Forget what the chart no longer has (the session drops it too), so it is sent again when it comes back.
+        let present = Set(i.compares.map(\.symbol) + i.fine.keys.map { (iv: Interval) -> String in "fine:" + iv.rawValue })
+        compareKeys = compareKeys.filter { (e: (key: String, value: BarsKey)) -> Bool in present.contains(e.key) }
         for c in i.compares where compareKeys[c.symbol] != BarsKey(c.bars) {
             compareKeys[c.symbol] = BarsKey(c.bars)
             changed = true
             RustCore.withBars(c.bars) { (p: UnsafePointer<Double>?) -> Void in _ = c.symbol.withCString { (s: UnsafePointer<CChar>) -> Int32 in cz_mirror_bars(handle, p, c.bars.count, s) } }
+        }
+        for (iv, b) in i.fine where compareKeys["fine:" + iv.rawValue] != BarsKey(b) {
+            let name = "fine:" + iv.rawValue
+            compareKeys[name] = BarsKey(b)
+            changed = true
+            RustCore.withBars(b) { (p: UnsafePointer<Double>?) -> Void in _ = name.withCString { (s: UnsafePointer<CChar>) -> Int32 in cz_mirror_bars(handle, p, b.count, s) } }
         }
         // The session recomputes on a state call (new bars included).
         if changed { _ = text.withCString { (p: UnsafePointer<CChar>) -> Int32 in cz_mirror_state(handle, p) } }
@@ -89,7 +104,10 @@ final class CoreChart {
         let quarters = i.quarterly.map { (p: FinPeriod) -> String in
             "[\(p.end.timeIntervalSince1970),\(p.isEstimate),\(p.eps.map { "\($0)" } ?? "null"),\(p.epsEst?.avg.map { "\($0)" } ?? "null")]"
         }
-        s += "\"quarterly\":[\(quarters.joined(separator: ","))]}"
+        s += "\"quarterly\":[\(quarters.joined(separator: ","))],"
+        s += "\"fine\":\(json(i.fine.keys.map(\.rawValue).sorted())),\"priceScale\":\(i.priceScale.map { json($0) } ?? "null"),"
+        s += "\"selectedSeries\":\(i.selectedSeries.map { json($0) } ?? "null"),"
+        s += "\"selectedDrawing\":\(i.selectedDrawing.map { json($0.uuidString) } ?? "null")}"
         return s
     }
 

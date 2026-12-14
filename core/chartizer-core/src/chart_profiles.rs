@@ -170,7 +170,9 @@ impl Chart {
     /// One volume profile study (its place in the visual order is the caller's).
     pub(super) fn render_profile(&self, ops: &mut Vec<Op>, l: &ProfileLayer, f: &Frame, plot: Rect) {
         {
-            let alpha = min2(min2(max2(l.opacity_pct, 5.0), 100.0) / 100.0, 1.0);
+            // Selected: stronger fill and an outline in the text color.
+            let sel = self.is_selected(Some(&l.key));
+            let alpha = min2(min2(max2(l.opacity_pct, 5.0), 100.0) / 100.0 + if sel { 0.25 } else { 0.0 }, 1.0);
             let o = &l.opts;
             let style = o.draw_style().to_string();
             let up = self.tc(&self.theme.profile_up);
@@ -208,7 +210,7 @@ impl Chart {
                         }
                     }
                 }
-                if style != "filled" {
+                if style != "filled" || sel {
                     // One continuous staircase from the lowest price up (empty rows at the base line).
                     let mut path = vec![];
                     for (k, r) in p.rows.iter().enumerate() {
@@ -224,8 +226,14 @@ impl Chart {
                     if let Some(Seg::Line(_, y)) = path.last().cloned() {
                         path.push(Seg::Line(start, y));
                     }
-                    let c = if style == "outline" { up.opacity(min2(1.0, alpha + 0.2)) } else { self.tc(&self.theme.profile_outline) };
-                    ops.push(Op::Stroke { path, color: c, width: o.line_width(), dash: vec![] });
+                    let c = if sel {
+                        Rgba::hex(&self.theme.text).opacity(0.85)
+                    } else if style == "outline" {
+                        up.opacity(min2(1.0, alpha + 0.2))
+                    } else {
+                        self.tc(&self.theme.profile_outline)
+                    };
+                    ops.push(Op::Stroke { path, color: c, width: o.line_width() + if sel { 0.8 } else { 0.0 }, dash: vec![] });
                 }
                 self.profile_extras(ops, l, &p, x0, x1, w, f, plot);
             }

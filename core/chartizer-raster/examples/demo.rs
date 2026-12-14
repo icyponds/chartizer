@@ -46,7 +46,7 @@ fn main() {
     ch.overlays.push(Study::new(StudyKind::Bb).compute(&ch.bars, false));
     for kind in [StudyKind::Rsi, StudyKind::Macd] {
         let st = Study::new(kind);
-        ch.panes.push(Pane { out: st.compute(&ch.bars, false), color: st.color.clone(), height: 110.0, scale: 1.0, precision: None, level_fill: None });
+        ch.panes.push(Pane { out: st.compute(&ch.bars, false), color: st.color.clone(), height: Some(110.0), scale: 1.0, precision: None, level_fill: None });
     }
     ch.hover = Some((700.0, 200.0));
     let (w, h) = (1100.0, 720.0);

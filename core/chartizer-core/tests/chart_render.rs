@@ -38,7 +38,7 @@ fn every_type_and_mode_renders() {
                 ch.style.kind = t;
                 ch.options = ChartOptions { log, percent, inverted, auto_scale: true };
                 let st = Study::new(StudyKind::Macd);
-                ch.panes.push(Pane { out: st.compute(&ch.bars, true), color: st.color.clone(), height: 100.0, scale: 1.0, precision: None, level_fill: None });
+                ch.panes.push(Pane { out: st.compute(&ch.bars, true), color: st.color.clone(), height: Some(100.0), scale: 1.0, precision: None, level_fill: None });
                 ch.overlays.push(Study::new(StudyKind::Bb).compute(&ch.bars, true));
                 ch.hover = Some((300.0, 200.0));
                 let ops = ch.render(900.0, 600.0);

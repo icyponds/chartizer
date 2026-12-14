@@ -390,6 +390,13 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
       leading / centre anchors by measuring). Rounded rectangles (`Seg::RoundRect`). Drawing labels keep clear of the
       platform's legend and tools (`label_keepouts`, from the view); earnings bubbles use the mirrored quarterly
       financials. Base and drawings steps: 0 differences.
+    - [x] Panes (the user's height or the size's default, above the price chart first, stretch, hidden ones kept
+      empty), finer bars for the visible-range profile, the saved price scale, compare width, the selected series
+      (thicker lines, outlined bars, stronger profile) and drawing, histogram bars and dots filled one by one, label
+      clearance (2 pt) as LabelBoxes. All 13 chart-compare steps: 0 differences, with and without the crosshair.
+    - [ ] Still to port before (c): the second time-zone row under the axis (and the two-line crosshair date), the
+      placing preview and touch dots, pane / price-axis drag states. Then the core path's frame time down to the
+      Swift drawing's (first run: draw 0.66 vs 0.54 ms; the mirror rebuilds its JSON every frame).
   - [ ] (c) The core's list by default; ChartView's draw code and the per-frame wrappers go.
   - [ ] (d) Gestures and view state to the Session.
   - [ ] (e) The session commands to cz_control.

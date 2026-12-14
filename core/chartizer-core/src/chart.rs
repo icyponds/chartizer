@@ -200,8 +200,8 @@ pub struct SeriesLine {
 pub struct Pane {
     pub out: StudyOutput,
     pub color: String,
-    /// Height in points.
-    pub height: f64,
+    /// Height in points set by the user; `None`: the default for the chart's size (panes::heights).
+    pub height: Option<f64>,
     /// Stretch on its axis (1 = fitted).
     pub scale: f64,
     /// Fixed decimals for its labels.
@@ -255,6 +255,12 @@ pub struct Chart {
     pub profiles: Vec<ProfileLayer>,
     /// The price chart's layers back to front (crate::layers keys, resolved); empty: the shipped order.
     pub layers: Vec<String>,
+    /// The series selected in the legend or by a click ("st:<id>", "ma:<id>", "cmp:<symbol>", "volume"): drawn
+    /// stronger.
+    pub selected_series: Option<String>,
+    /// Each moving average's key ("ma:<id>"), parallel to `averages`; each pane's ("st:<id>"), parallel to `panes`.
+    pub average_keys: Vec<String>,
+    pub pane_keys: Vec<String>,
     /// Boxes drawing labels keep clear of (the platform's legend and tools over the chart); `None`: the legend's line.
     pub label_keepouts: Option<Vec<Rect>>,
     /// Quarterly financials, for the earnings bubbles' beat or miss when an event has no numbers of its own.
@@ -406,6 +412,9 @@ impl Chart {
             panes_above: 0,
             hover: None,
             label_keepouts: None,
+            selected_series: None,
+            average_keys: vec![],
+            pane_keys: vec![],
             quarterly: vec![],
             sync_time: None,
             drawings: vec![],
@@ -426,7 +435,7 @@ impl Chart {
 
     /// Pane heights fitted into `h` (the chart's height without the time axis).
     pub fn pane_heights(&self, h: f64) -> Vec<f64> {
-        let sizes: Vec<Option<f64>> = self.panes.iter().map(|p| Some(p.height)).collect();
+        let sizes: Vec<Option<f64>> = self.panes.iter().map(|p| p.height).collect();
         crate::panes::heights(h, &sizes)
     }
 
@@ -659,21 +668,24 @@ impl Chart {
             Layer::Profile(i) => self.render_profile(ops, &self.profiles[i], f, plot),
             Layer::Price => self.price(ops, f, plot),
             Layer::Averages => {
-                for a in &self.averages {
-                    self.stroke_line(ops, &a.values, f, self.tc(&a.color), a.width, None, a.dashed);
+                for (k, a) in self.averages.iter().enumerate() {
+                    let w = a.width + if self.is_selected(self.average_keys.get(k).map(String::as_str)) { 1.5 } else { 0.0 };
+                    self.stroke_line(ops, &a.values, f, self.tc(&a.color), w, None, a.dashed);
                 }
             }
             Layer::Compare(i) => {
                 let c = &self.compares[i];
                 if c.values.len() == self.bars.len() {
                     let cb = compare_base(&c.values, f.start, f.end);
-                    self.stroke_line(ops, &c.values, f, self.tc(&c.color), c.width, if self.options.percent { cb } else { None }, false);
+                    let w = if self.is_selected(Some(&format!("cmp:{}", c.name))) { 3.5 } else { c.width };
+                    self.stroke_line(ops, &c.values, f, self.tc(&c.color), w, if self.options.percent { cb } else { None }, false);
                 }
             }
             Layer::Overlay(i) => {
                 let out = &self.overlays[i];
                 if out.lines.first().map(|l| l.values.len()) == Some(self.bars.len()) {
-                    self.study(ops, out, f, &|v| f.y(v, None), None);
+                    let e = if self.is_selected(self.overlay_keys.get(i).map(String::as_str)) { 1.5 } else { 0.0 };
+                    self.study(ops, out, f, &|v| f.y(v, None), None, e);
                 }
             }
             Layer::Drawings => self.render_drawings(ops, f, plot),
@@ -730,8 +742,17 @@ impl Chart {
             if b.close >= b.open { up.rect(r) } else { dn.rect(r) }
         }
         let t = &self.theme;
-        ops.push(Op::Fill { path: up.0, color: Rgba::hex(&t.vol_up).opacity(t.vol_opacity) });
-        ops.push(Op::Fill { path: dn.0, color: Rgba::hex(&t.vol_down).opacity(t.vol_opacity) });
+        // Selected: stronger, each bar outlined.
+        let sel = self.is_selected(Some("volume"));
+        let op = if sel { min2(t.vol_opacity + 0.3, 1.0) } else { t.vol_opacity };
+        let (up, dn) = (up.0, dn.0);
+        ops.push(Op::Fill { path: up.clone(), color: Rgba::hex(&t.vol_up).opacity(op) });
+        ops.push(Op::Fill { path: dn.clone(), color: Rgba::hex(&t.vol_down).opacity(op) });
+        if sel {
+            let c = Rgba::hex(&t.text).opacity(0.55);
+            ops.push(Op::Stroke { path: up, color: c, width: 0.8, dash: vec![] });
+            ops.push(Op::Stroke { path: dn, color: c, width: 0.8, dash: vec![] });
+        }
     }
 
     fn price(&self, ops: &mut Vec<Op>, f: &Frame, plot: Rect) {
@@ -928,7 +949,14 @@ impl Chart {
     }
 
     /// Lines, histograms, dots and band fills of one indicator, with `y` mapping values to points.
-    fn study(&self, ops: &mut Vec<Op>, out: &StudyOutput, f: &Frame, y: &dyn Fn(f64) -> f64, zero_y: Option<f64>) {
+    /// Whether the series with this key is the selected one.
+    pub(crate) fn is_selected(&self, key: Option<&str>) -> bool {
+        key.is_some() && self.selected_series.as_deref() == key
+    }
+
+    /// An indicator's lines, histograms, dots and band fills; `emphasis` > 0 when it is selected (thicker lines, bigger
+    /// dots, outlined bars).
+    fn study(&self, ops: &mut Vec<Op>, out: &StudyOutput, f: &Frame, y: &dyn Fn(f64) -> f64, zero_y: Option<f64>, emphasis: f64) {
         let lo = f.start.saturating_sub(1);
         for (a, b, hex) in &out.fills {
             if *a >= out.lines.len() || *b >= out.lines.len() || out.lines[*a].hidden || out.lines[*b].hidden {
@@ -964,37 +992,29 @@ impl Chart {
                 LineStyle::Histogram => {
                     let base = zero_y.unwrap_or_else(|| y(0.0));
                     let w = max2(1.0, f.per_bar * 0.6);
-                    // One fill per color, in first-use order.
-                    let mut groups: Vec<(String, Path)> = vec![];
+                    // Each bar its own fill (as ChartView: one path would antialias the edges differently); selected,
+                    // each also outlined.
+                    let outline = Rgba::hex(&self.theme.text).opacity(0.55);
                     for i in lo..end {
                         if v[i].is_nan() {
                             continue;
                         }
                         let yy = y(v[i]);
-                        let c = line.colors.as_ref().map(|cs| cs[i].to_string()).unwrap_or_else(|| line.color.clone());
+                        let c = line.colors.as_ref().map(|cs| self.tc(cs[i])).unwrap_or(color);
                         let r = Rect { x: f.x(i as f64) - w / 2.0, y: min2(yy, base), w, h: max2(1.0, (base - yy).abs()) };
-                        match groups.iter_mut().find(|g| g.0 == c) {
-                            Some(g) => g.1.rect(r),
-                            None => {
-                                let mut p = Path::new();
-                                p.rect(r);
-                                groups.push((c, p));
-                            }
+                        ops.push(Op::Fill { path: vec![Seg::Rect(r)], color: c });
+                        if emphasis > 0.0 {
+                            ops.push(Op::Stroke { path: vec![Seg::Rect(r)], color: outline, width: 0.8, dash: vec![] });
                         }
-                    }
-                    for (c, p) in groups {
-                        ops.push(Op::Fill { path: p.0, color: self.tc(&c) });
                     }
                 }
                 LineStyle::Dots => {
-                    let r = max2(1.2, min2(2.5, f.per_bar * 0.2));
-                    let mut p = vec![];
+                    let r = max2(1.2, min2(2.5, f.per_bar * 0.2)) + emphasis * 0.7;
                     for i in lo..end {
                         if !v[i].is_nan() {
-                            p.push(Seg::Ellipse(Rect { x: f.x(i as f64) - r, y: y(v[i]) - r, w: 2.0 * r, h: 2.0 * r }));
+                            ops.push(Op::Fill { path: vec![Seg::Ellipse(Rect { x: f.x(i as f64) - r, y: y(v[i]) - r, w: 2.0 * r, h: 2.0 * r })], color });
                         }
                     }
-                    ops.push(Op::Fill { path: p, color });
                 }
                 LineStyle::Line | LineStyle::Dashed | LineStyle::Stepped => {
                     let mut p = Path::new();
@@ -1021,7 +1041,7 @@ impl Chart {
                         ops.push(Op::Stroke {
                             path: p.0,
                             color,
-                            width: line.width,
+                            width: line.width + emphasis,
                             dash: if line.style == LineStyle::Dashed { vec![4.0, 3.0] } else { vec![] },
                         });
                     }
@@ -1058,7 +1078,8 @@ impl Chart {
                 ops.push(Op::Fill { path: vec![Seg::Rect(Rect { x: r.x, y: a, w: r.w, h: b - a })], color: self.tc(&pane.color).opacity(0.05) });
             }
             ops.push(Op::Clip(r));
-            self.study(ops, out, f, &yv, Some(yv(0.0)));
+            let e = if self.is_selected(self.pane_keys.get(k).map(String::as_str)) { 1.5 } else { 0.0 };
+            self.study(ops, out, f, &yv, Some(yv(0.0)), e);
             ops.push(Op::Unclip);
             for m in crate::panes::marks(r, lo, hi, &out.levels) {
                 ops.push(Op::Text {

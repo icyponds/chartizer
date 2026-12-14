@@ -888,7 +888,8 @@ struct ChartView: View {
         if let c = ref.core { core = c } else { core = CoreChart(dark: T.dark); ref.core = core }
         core.mirror(CoreChart.Input(symbol: symbol, interval: interval, bars: bars, compares: compares, averages: averages, studies: studies,
                                     drawings: drawings, options: options, style: style, theme: T, layers: layers, hidden: hidden,
-                                    events: events, nextEarnings: fin?.nextEarnings, quarterly: fin?.quarterly ?? []))
+                                    events: events, nextEarnings: fin?.nextEarnings, quarterly: fin?.quarterly ?? [], fine: fineBars,
+                                    priceScale: savedPriceScale, selectedSeries: selectedSeries, selectedDrawing: selected))
         let size = CGSize(width: plot.maxX + axisWidth, height: plot.height + panes.reduce(0, +) + timeAxisHeight)
         // What drawing labels keep clear of: the legend, and the floating drawing tools (Mac) in this chart's coordinates.
         let inset: CGFloat = legendInset(top: plot.minY + 8, height: mainLegendHeight)
