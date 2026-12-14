@@ -3,7 +3,8 @@
 #
 #   scripts/chart-compare.sh <old app> <new app> [out dir]
 #       Pixels: both copies open AAPL daily and go through the same steps over MCP (drawings, indicators, a volume profile, a
-#       compare, log, percent, inverted, zoom and pan, a manual price scale, the visual order, chart types). After each
+#       compare, log, percent, inverted, zoom and pan, a manual price scale, the visual order, chart types, hourly bars in
+#       another time zone with this Mac's in a second row). After each
 #       step the chart canvas of each is drawn offscreen (ChartCaptures, debug hook CHARTIZER_CHART_PNG) and the PNGs are
 #       compared pixel by pixel, and so are the window captures (toolbar, side panels). Frame times: the median `draw` of 30 offscreen draws per step (CHARTIZER_FRAME_BENCH),
 #       then, on BTC-USD 1m with live ticks for 20 s, the median of the frames drawn on screen.
@@ -116,6 +117,8 @@ step manual 2 set_price_scale '{"auto":false,"stretch":1.4,"shift":5}'
 step order 2 set_price_scale '{"auto":true}' set_visual_order '{"item":"volume","move":"front"}'
 step line 2 set_chart_type '{"type":"Line"}'
 step bars 2 set_chart_type '{"type":"Bars"}'
+# Intraday times in another zone with this Mac's in a second row (axis and crosshair). Live bars while the market is open.
+step intraday 6 set_time_zone '{"zone":"Asia/Tokyo","show_local":true}' set_timeframe '{"timeframe":"1h"}'
 
 # Live ticks: frames drawn on screen while BTC-USD 1m ticks.
 for c in $A $B; do "$TC" stop $c >/dev/null 2>&1; done

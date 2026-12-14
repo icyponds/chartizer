@@ -88,25 +88,26 @@ impl Chart {
             self.render_drawing(ops, d, f, plot, false, &mut boxes);
         }
         // Preview while placing points: to the pointer, or (touch, no pointer) dots on the points placed so far.
-        if let (Some(tool), false) = (self.active_tool, self.pending.is_empty()) {
-            if let Some((hx, hy)) = self.hover.filter(|h| plot.contains(h.0, h.1)) {
-                let cur = self.chart_point(hx, hy, f);
-                let mut pts = self.pending.clone();
-                pts.push(cur);
-                while pts.len() < tool.clicks() {
-                    pts.push(cur);
+        if let Some(tool) = self.active_tool {
+            match (self.pending.first(), self.hover) {
+                (Some(first), Some((hx, hy))) => {
+                    let cur = self.chart_point(hx, hy, f);
+                    let b = if self.pending.len() > 1 { self.pending[1] } else { cur };
+                    let mut d = Drawing { id: String::new(), tool, a: *first, b, c: None, color: "#2962FF".into() };
+                    if tool == DrawingTool::ParallelChannel && self.pending.len() > 1 {
+                        d.c = Some(cur);
+                    }
+                    if matches!(tool, DrawingTool::LongPosition | DrawingTool::ShortPosition) {
+                        d.c = Some(ChartPoint { time: d.b.time, price: d.a.price - (d.b.price - d.a.price) / 2.0 });
+                    }
+                    self.render_drawing(ops, &d, f, plot, true, &mut boxes);
                 }
-                let mut d = Drawing::placed(tool, &pts);
-                d.b = if self.pending.len() > 1 { self.pending[1] } else { cur };
-                if tool == DrawingTool::ParallelChannel && self.pending.len() > 1 {
-                    d.c = Some(cur);
-                }
-                self.render_drawing(ops, &d, f, plot, true, &mut boxes);
-            } else {
-                let accent = self.tc(palette::BLUE);
-                for p in &self.pending {
-                    let (x, y) = self.drawing_xy(*p, f);
-                    ops.push(Op::Fill { path: vec![Seg::Ellipse(Rect { x: x - 5.0, y: y - 5.0, w: 10.0, h: 10.0 })], color: accent });
+                _ => {
+                    let accent = self.accent.unwrap_or_else(|| self.tc(palette::BLUE));
+                    for p in &self.pending {
+                        let (x, y) = self.drawing_xy(*p, f);
+                        ops.push(Op::Fill { path: vec![Seg::Ellipse(Rect { x: x - 5.0, y: y - 5.0, w: 10.0, h: 10.0 })], color: accent });
+                    }
                 }
             }
         }

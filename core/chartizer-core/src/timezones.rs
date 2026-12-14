@@ -108,6 +108,56 @@ pub fn offset(tz: Tz, t: f64) -> String {
     offset_label(seconds_from_gmt(tz, t) as i64)
 }
 
+/// A legible abbreviation for axis labels at `t` (ChartTimeZone.abbr): UTC, CET/CEST, BST, JST, ET, PT …; else
+/// "UTC+9".
+pub fn abbr(tz: Tz, t: f64) -> String {
+    let secs = seconds_from_gmt(tz, t);
+    let id = tz.name();
+    if secs == 0 && (id == "UTC" || id == "GMT" || id == "Etc/UTC" || id == "Etc/GMT") {
+        return "UTC".into();
+    }
+    // Daylight saving: ahead of the zone's offset in January and July, whichever is smaller (its standard time).
+    let year = Utc.timestamp_opt(t as i64, 0).single().map(|d| chrono::Datelike::year(&d)).unwrap_or(2000);
+    let at = |m: u32| Utc.with_ymd_and_hms(year, m, 1, 12, 0, 0).single().map(|d| seconds_from_gmt(tz, d.timestamp() as f64)).unwrap_or(secs);
+    let dst = secs > at(1).min(at(7));
+    const CENTRAL: [&str; 15] = [
+        "Europe/Berlin", "Europe/Paris", "Europe/Amsterdam", "Europe/Brussels", "Europe/Rome", "Europe/Madrid", "Europe/Zurich", "Europe/Stockholm",
+        "Europe/Oslo", "Europe/Copenhagen", "Europe/Vienna", "Europe/Prague", "Europe/Warsaw", "Europe/Budapest", "Europe/Luxembourg",
+    ];
+    if CENTRAL.contains(&id) {
+        return if dst { "CEST" } else { "CET" }.into();
+    }
+    let fixed = match id {
+        "Europe/London" => if dst { "BST" } else { "GMT" },
+        "Europe/Dublin" => if dst { "IST" } else { "GMT" },
+        "Europe/Lisbon" => if dst { "WEST" } else { "WET" },
+        "Europe/Helsinki" | "Europe/Athens" => if dst { "EEST" } else { "EET" },
+        "Asia/Tokyo" => "JST",
+        "Asia/Seoul" => "KST",
+        "Asia/Hong_Kong" => "HKT",
+        "Asia/Singapore" => "SGT",
+        "Asia/Kolkata" => "IST",
+        "Asia/Shanghai" | "Asia/Taipei" => "CST",
+        "Australia/Sydney" => if dst { "AEDT" } else { "AEST" },
+        "Pacific/Auckland" => if dst { "NZDT" } else { "NZST" },
+        "Asia/Dubai" => "GST",
+        // Foundation's short generic names (en_US) of four letters or fewer.
+        "America/New_York" | "America/Toronto" | "America/Detroit" | "America/Indiana/Indianapolis" => "ET",
+        "America/Chicago" => "CT",
+        "America/Denver" => "MT",
+        "America/Los_Angeles" | "America/Vancouver" => "PT",
+        "America/Phoenix" => "MST",
+        "America/Mexico_City" => "CST",
+        "America/Anchorage" => "AKT",
+        "Pacific/Honolulu" => "HST",
+        _ => "",
+    };
+    if !fixed.is_empty() {
+        return fixed.into();
+    }
+    offset(tz, t)
+}
+
 /// "UTC−5", "UTC+5:30", "UTC" for an offset from GMT in seconds.
 pub fn offset_label(s: i64) -> String {
     if s == 0 {

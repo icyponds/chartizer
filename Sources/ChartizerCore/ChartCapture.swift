@@ -7,7 +7,8 @@ import ImageIO
 /// over it. Debug hook `CHARTIZER_CHART_PNG=<dir>`: each capture also writes every chart's canvas there as
 /// `chart-<n>.png` (left to right, top to bottom), for pixel comparisons between builds. With
 /// `CHARTIZER_FRAME_BENCH=<n>` too, each chart is also drawn offscreen n more times and `chart-<n>.txt` gets the median
-/// time of its `draw` (ms) and the median of the frames drawn on screen since the last capture (live ticks).
+/// time of its `draw` (ms) and the median of the frames drawn on screen since the last capture (live ticks; each with
+/// the recompute its new data cost, `timedData`).
 @MainActor final class ChartCaptures {
     static let shared = ChartCaptures()
 
@@ -27,13 +28,26 @@ import ImageIO
     var screenTimes: [Double] = []
     private var offscreen = false
 
+    /// Data work (ms) since the last frame on screen, counted into that frame.
+    private var dataTime = 0.0
+
     /// Times one chart draw (only while benchmarking).
     func timed(_ f: () -> Void) {
         guard Self.benchRuns > 0 else { f(); return }
         let t = DispatchTime.now().uptimeNanoseconds
         f()
         let ms = Double(DispatchTime.now().uptimeNanoseconds - t) / 1e6
-        if offscreen { offscreenTimes.append(ms) } else { screenTimes.append(ms) }
+        if offscreen { offscreenTimes.append(ms) } else { screenTimes.append(ms + dataTime); dataTime = 0 }
+    }
+
+    /// Times a chart's recompute on new data (the indicators, lines and events it draws), counted into the next frame
+    /// on screen: a frame's time is then the work a tick costs, whether done before the draw or in it (the core's draw
+    /// list recomputes in its draw).
+    func timedData(_ f: () -> Void) {
+        guard Self.benchRuns > 0 else { f(); return }
+        let t = DispatchTime.now().uptimeNanoseconds
+        f()
+        dataTime += Double(DispatchTime.now().uptimeNanoseconds - t) / 1e6
     }
 
     private static func median(_ v: [Double]) -> Double { v.isEmpty ? .nan : v.sorted()[v.count / 2] }

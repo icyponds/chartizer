@@ -394,9 +394,15 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
       empty), finer bars for the visible-range profile, the saved price scale, compare width, the selected series
       (thicker lines, outlined bars, stronger profile) and drawing, histogram bars and dots filled one by one, label
       clearance (2 pt) as LabelBoxes. All 13 chart-compare steps: 0 differences, with and without the crosshair.
-    - [ ] Still to port before (c): the second time-zone row under the axis (and the two-line crosshair date), the
-      placing preview and touch dots, pane / price-axis drag states. Then the core path's frame time down to the
-      Swift drawing's (first run: draw 0.66 vs 0.54 ms; the mirror rebuilds its JSON every frame).
+    - [x] The rest: the second time-zone row under the axis and the two-line crosshair date (`Chart.second_zone`,
+      `timezones::abbr`, 12-hour clocks), extended-hours shading (US stocks, intraday), the placing preview and touch
+      dots (with the platform's accent), pane resize / stretch while dragging (`cz_mirror_view`). chart-compare has a
+      14th step (hourly bars in Tokyo time with this Mac's below): 0 differences on every step but ±1 antialiasing
+      noise (base, drawings), with and without the crosshair.
+    - [x] Frame time: the mirror compares the chart's inputs (and LocalPrefs' change count) instead of building the
+      state JSON every frame, and sends an empty state when only the bars moved. The frame bench counts each path's
+      recompute into its frames on screen (ChartView's `recompute` ran outside them). Same build, live BTC-USD 1m
+      with BB + RSI: draw 0.541 vs 0.562 ms, on screen 3.069 vs 3.640 ms (core vs Swift).
   - [ ] (c) The core's list by default; ChartView's draw code and the per-frame wrappers go.
   - [ ] (d) Gestures and view state to the Session.
   - [ ] (e) The session commands to cz_control.

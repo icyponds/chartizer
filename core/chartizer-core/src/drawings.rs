@@ -87,7 +87,7 @@ impl ChartPoint {
     fn to_json(self) -> Value {
         json!({"time": self.time - SWIFT_EPOCH, "price": self.price})
     }
-    fn from_json(v: &Value) -> Option<ChartPoint> {
+    pub fn from_json(v: &Value) -> Option<ChartPoint> {
         Some(ChartPoint { time: v.get("time")?.as_f64()? + SWIFT_EPOCH, price: v.get("price")?.as_f64()? })
     }
 }

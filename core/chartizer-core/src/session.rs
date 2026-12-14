@@ -927,6 +927,13 @@ impl Session {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(f64::MAX);
         self.chart.event_index = crate::events::index_events(&self.chart.bars, &self.events, now.max(self.chart.bars.last().map(|b| b.time).unwrap_or(0.0)));
         let intraday = self.interval.is_intraday();
+        // (New York for `now`: the zone only matters for futures' years, and asking the system for this device's costs a
+        // CFTimeZone call a frame on Apple.)
+        self.chart.ext_session = (intraday && crate::symbols::has_extended_session(&self.symbol, crate::futures::Now::new(now, chrono_tz::America::New_York)))
+            .then(|| {
+                let c = if self.prefs.ext_hours_color.is_empty() { self.chart.theme.session_tint() } else { &self.prefs.ext_hours_color };
+                (crate::chart::Rgba::hex(c), self.prefs.ext_hours_opacity.clamp(0.0, 100.0) / 100.0)
+            });
         self.chart.compares = self
             .compare_symbols
             .iter()

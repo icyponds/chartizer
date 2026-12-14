@@ -19,6 +19,9 @@ pub struct MirrorView {
     pub sync_time: Option<f64>,
     /// Boxes drawing labels keep clear of: the legend, tools over the chart.
     pub keepouts: Vec<crate::chart::Rect>,
+    /// During a gesture: the pane being resized (index, height), the pane being stretched (index, stretch).
+    pub pane_drag: Option<(usize, f64)>,
+    pub pane_stretch: Option<(usize, f64)>,
 }
 
 impl Session {
@@ -47,7 +50,8 @@ impl Session {
     /// ChartTheme drawn with), `style` (ChartStyle), `hidden` and `layers` (the Store's), `events` ([[kind, unix time, value, estimate]]), `nextEarnings`,
 /// `quarterly` ([[end, is estimate, eps, consensus]]), `fine` (the intervals of the finer bars it has),
 /// `priceScale` (the saved stretch and shift of a fixed price range, or null), `selectedSeries` (its key, or null),
-/// `selectedDrawing` (its id, or null).
+/// `selectedDrawing` (its id, or null), `zone` / `secondZone` (zone ids the times are labelled in), `clock12`,
+/// `activeTool` / `pending` (placing a drawing), `magnetActive` (the setting or ⌘ held) and `accent` ([r, g, b, a]).
     /// Then recomputes once.
     pub fn mirror(&mut self, v: &Value) {
         if let Some(s) = v["symbol"].as_str() {
@@ -111,6 +115,27 @@ impl Session {
         if let Some(d) = v.get("selectedDrawing") {
             self.chart.selected = d.as_str().map(str::to_string);
         }
+        // The zones the Swift chart labels its times in, and its clock.
+        if let Some(z) = v["zone"].as_str().and_then(|z| z.parse::<chrono_tz::Tz>().ok()) {
+            self.chart.tz = z;
+        }
+        if let Some(z) = v.get("secondZone") {
+            self.chart.second_zone = z.as_str().and_then(|z| z.parse().ok());
+        }
+        if let Some(c) = v["clock12"].as_bool() {
+            self.chart.clock12 = c;
+        }
+        // Placing a drawing: the tool and the points placed so far; magnet as it is now (the setting, or ⌘ held).
+        if let Some(t) = v.get("activeTool") {
+            self.chart.active_tool = t.as_str().and_then(crate::drawings::DrawingTool::from_name);
+        }
+        if let Some(a) = v["pending"].as_array() {
+            self.chart.pending = a.iter().filter_map(crate::drawings::ChartPoint::from_json).collect();
+        }
+        if let Some(c) = v["accent"].as_array() {
+            let f = |k: usize| c.get(k).and_then(|x| x.as_f64()).unwrap_or(1.0) as f32;
+            self.chart.accent = Some(crate::chart::Rgba { r: f(0), g: f(1), b: f(2), a: f(3) });
+        }
         if let Some(k) = v.get("selectedSeries") {
             self.chart.selected_series = k.as_str().map(str::to_string);
         }
@@ -148,6 +173,9 @@ impl Session {
                 }
             }
         }
+        if let Some(m) = v["magnetActive"].as_bool() {
+            self.chart.magnet = m;
+        }
         self.recompute();
     }
 
@@ -160,5 +188,7 @@ impl Session {
         self.chart.hover = m.hover;
         self.chart.sync_time = m.sync_time;
         self.chart.label_keepouts = Some(m.keepouts.clone());
+        self.chart.pane_drag = m.pane_drag;
+        self.chart.pane_stretch = m.pane_stretch;
     }
 }

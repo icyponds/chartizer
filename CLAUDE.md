@@ -33,7 +33,8 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
 - Chart pixels and frame times (ChartCapture.swift): each chart can draw its canvas offscreen with the same `draw`; the MCP
   `screenshot` paints them over the window capture (the layer tree leaves the canvas blank). `CHARTIZER_CHART_PNG=<dir>`
   writes each chart's canvas as `chart-<n>.png` at every capture, `CHARTIZER_FRAME_BENCH=<n>` adds `chart-<n>.txt` (median
-  `draw` time of n offscreen draws, and of the frames drawn on screen since the last capture).
+  `draw` time of n offscreen draws, and of the frames drawn on screen since the last capture, each with the recompute its
+  new data cost: ChartView's `recompute`, or the core session's inside its draw).
   `scripts/chart-compare.sh <old app> <new app>` runs the same chart steps in two test copies and compares the pixels
   after each (exit 1 on a difference), then the frame times on live BTC-USD ticks: run it for every chart change of the
   port (old app built from the commit before); `CHART_COMPARE_ENV="CHARTIZER_HOVER=420,180"` runs every step with the crosshair. `CHART_COMPARE_ENV_NEW=CHARTIZER_DRAWLIST=1` with one app twice compares ChartView's drawing with the core's draw list.

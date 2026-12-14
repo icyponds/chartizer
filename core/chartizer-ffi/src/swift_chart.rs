@@ -44,7 +44,8 @@ pub extern "C" fn cz_mirror_state(h: *mut Session, json: *const c_char) -> i32 {
 }
 
 /// The view (`v`, `n` ≥ 9 numbers): width, height, right offset, bars across, manual range low and high, crosshair x
-/// and y, another chart's crosshair time (unix seconds); NaN for none. Then x, y, w, h of each box drawing labels keep
+/// and y, another chart's crosshair time (unix seconds); NaN for none. Then (n ≥ 13) the pane being resized and its
+/// height, the pane being stretched and its stretch (NaN for none), then x, y, w, h of each box drawing labels keep
 /// clear of (the legend, tools over the chart).
 #[no_mangle]
 pub extern "C" fn cz_mirror_view(h: *mut Session, v: *const f64, n: usize) -> i32 {
@@ -54,7 +55,9 @@ pub extern "C" fn cz_mirror_view(h: *mut Session, v: *const f64, n: usize) -> i3
             return -1;
         }
         let v = unsafe { std::slice::from_raw_parts(v, n) };
-        let keepouts = v[9..].chunks_exact(4).map(|r| chartizer_core::chart::Rect { x: r[0], y: r[1], w: r[2], h: r[3] }).collect();
+        let pane = |k: f64, x: f64| (!k.is_nan() && k >= 0.0 && !x.is_nan()).then_some((k as usize, x));
+        let (pane_drag, pane_stretch) = if n >= 13 { (pane(v[9], v[10]), pane(v[11], v[12])) } else { (None, None) };
+        let keepouts = v[13.min(n)..].chunks_exact(4).map(|r| chartizer_core::chart::Rect { x: r[0], y: r[1], w: r[2], h: r[3] }).collect();
         let opt2 = |a: f64, b: f64| (!a.is_nan() && !b.is_nan()).then_some((a, b));
         s.mirror_view(&MirrorView {
             width: v[0],
@@ -65,6 +68,8 @@ pub extern "C" fn cz_mirror_view(h: *mut Session, v: *const f64, n: usize) -> i3
             hover: opt2(v[6], v[7]),
             sync_time: (!v[8].is_nan()).then_some(v[8]),
             keepouts,
+            pane_drag,
+            pane_stretch,
         });
         1
     })

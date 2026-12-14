@@ -118,6 +118,9 @@ final class LocalPrefs: @unchecked Sendable {
     private var resolved: [String: Any] = [:]
     /// nil: a store that never touches the disk (tests).
     private let file: URL?
+    /// Bumped on every change, so readers can tell the saved text changed without building it.
+    private var changeCount = 0
+    var changes: Int { lock.lock(); defer { lock.unlock() }; return changeCount }
 
     private init() {
         file = Self.url
@@ -140,7 +143,7 @@ final class LocalPrefs: @unchecked Sendable {
     @discardableResult private func load(_ text: String) -> Bool {
         guard let r = RustCore.call("prefsLoad", ["text": text]), let m = r["map"] as? [String: Any],
               let res = r["resolved"] as? [String: Any] else { return false }
-        lock.lock(); dict = m; resolved = res; lock.unlock()
+        lock.lock(); dict = m; resolved = res; changeCount += 1; lock.unlock()
         return true
     }
 
@@ -158,7 +161,7 @@ final class LocalPrefs: @unchecked Sendable {
     func doubles(_ k: String) -> [Double] { value(k) as? [Double] ?? [] }
 
     func set(_ v: Any?, forKey k: String) {
-        lock.lock(); dict[k] = v; lock.unlock()
+        lock.lock(); dict[k] = v; changeCount += 1; lock.unlock()
         write()
     }
 
@@ -170,7 +173,7 @@ final class LocalPrefs: @unchecked Sendable {
 
     /// Forget every preference (back to Defaults).
     func reset() {
-        lock.lock(); dict = [:]; lock.unlock()
+        lock.lock(); dict = [:]; changeCount += 1; lock.unlock()
         resolve()
         if let f = file { try? FileManager.default.removeItem(at: f) }
     }

@@ -688,6 +688,12 @@ struct ChartView: View {
     }
 
     private func recompute() {
+        // Timed into the frame on screen when it feeds ChartView's drawing (the core's draw list recomputes in its draw;
+        // these results serve the legend and gestures until they read the session).
+        if CoreChart.enabled { recomputeData() } else { ChartCaptures.shared.timedData { recomputeData() } }
+    }
+
+    private func recomputeData() {
         maLines = averages.map { $0.values(bars) }
         var so: [UUID: StudyOutput] = [:]
         let utc = SymbolMap.cryptoProduct(symbol) != nil || CapSeries.of(symbol) != nil || IndexCFD.perpBacked(symbol)
@@ -889,14 +895,24 @@ struct ChartView: View {
         core.mirror(CoreChart.Input(symbol: symbol, interval: interval, bars: bars, compares: compares, averages: averages, studies: studies,
                                     drawings: drawings, options: options, style: style, theme: T, layers: layers, hidden: hidden,
                                     events: events, nextEarnings: fin?.nextEarnings, quarterly: fin?.quarterly ?? [], fine: fineBars,
-                                    priceScale: savedPriceScale, selectedSeries: selectedSeries, selectedDrawing: selected))
+                                    priceScale: savedPriceScale, selectedSeries: selectedSeries, selectedDrawing: selected,
+                                    zone: chartCalendar.timeZone, secondZone: secondZone, activeTool: activeTool, pending: pending,
+                                    magnetActive: MagnetState.shared.active))
         let size = CGSize(width: plot.maxX + axisWidth, height: plot.height + panes.reduce(0, +) + timeAxisHeight)
         // What drawing labels keep clear of: the legend, and the floating drawing tools (Mac) in this chart's coordinates.
         let inset: CGFloat = legendInset(top: plot.minY + 8, height: mainLegendHeight)
         var keepouts: [CGRect] = [CGRect(x: plot.minX + 8 + inset, y: plot.minY + 8, width: mainLegendWidth, height: mainLegendHeight)]
         if legendClearance != .zero { keepouts.append(legendClearance.offsetBy(dx: -globalOrigin.x, dy: -globalOrigin.y)) }
+        // Gestures under way: a pane being resized or stretched on its axis (by its place top to bottom).
+        let ps: [Study] = paneStudies
+        let drag: (k: Int, height: Double)? = paneDrag.flatMap { (d: (id: UUID, start: CGFloat, height: CGFloat)) -> (k: Int, height: Double)? in
+            ps.firstIndex { $0.id == d.id }.map { (k: $0, height: Double(d.height)) }
+        }
+        let stretch: (k: Int, stretch: Double)? = paneStretch.flatMap { (d: (id: UUID, k: Double)) -> (k: Int, stretch: Double)? in
+            ps.firstIndex { $0.id == d.id }.map { (k: $0, stretch: d.k) }
+        }
         core.view(size: size, rightOffset: rightOffset, visibleCount: viewCount, manual: manualRange, hover: hover,
-                  sync: hover == nil ? syncTime : nil, keepouts: keepouts)
+                  sync: hover == nil ? syncTime : nil, paneDrag: drag, paneStretch: stretch, keepouts: keepouts)
         core.paint(ctx)
     }
 

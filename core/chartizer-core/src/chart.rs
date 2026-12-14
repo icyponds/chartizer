@@ -255,6 +255,17 @@ pub struct Chart {
     pub profiles: Vec<ProfileLayer>,
     /// The price chart's layers back to front (crate::layers keys, resolved); empty: the shipped order.
     pub layers: Vec<String>,
+    /// A pane being resized (index, height) and one being stretched on its axis (index, stretch), during the gesture.
+    pub pane_drag: Option<(usize, f64)>,
+    pub pane_stretch: Option<(usize, f64)>,
+    /// The platform's accent color (the dots on points placed by touch); `None`: the palette's blue.
+    pub accent: Option<Rgba>,
+    /// Extended-hours shading (US stocks, intraday): the tint and its opacity (overnight half again as strong).
+    pub ext_session: Option<(Rgba, f64)>,
+    /// A second row of times under the axis in this zone (the device's, when it differs from the chart's).
+    pub second_zone: Option<Tz>,
+    /// Times on a 12-hour clock without am / pm (the Mac's "hh:mm" in a 12-hour locale).
+    pub clock12: bool,
     /// The series selected in the legend or by a click ("st:<id>", "ma:<id>", "cmp:<symbol>", "volume"): drawn
     /// stronger.
     pub selected_series: Option<String>,
@@ -413,6 +424,12 @@ impl Chart {
             hover: None,
             label_keepouts: None,
             selected_series: None,
+            second_zone: None,
+            ext_session: None,
+            accent: None,
+            pane_drag: None,
+            pane_stretch: None,
+            clock12: false,
             average_keys: vec![],
             pane_keys: vec![],
             quarterly: vec![],
@@ -435,7 +452,10 @@ impl Chart {
 
     /// Pane heights fitted into `h` (the chart's height without the time axis).
     pub fn pane_heights(&self, h: f64) -> Vec<f64> {
-        let sizes: Vec<Option<f64>> = self.panes.iter().map(|p| p.height).collect();
+        let mut sizes: Vec<Option<f64>> = self.panes.iter().map(|p| p.height).collect();
+        if let Some((k, h)) = self.pane_drag.filter(|d| d.0 < sizes.len()) {
+            sizes[k] = Some(h);
+        }
         crate::panes::heights(h, &sizes)
     }
 
@@ -444,10 +464,28 @@ impl Chart {
         min2(min2(140.0, max2(70.0, h * 0.2)), h * 0.6 / panes.max(1) as f64)
     }
 
+    /// The time axis' height: taller with a second row of times in this device's zone.
+    pub fn time_axis_height(&self) -> f64 {
+        if self.second_zone.is_some() { TIME_AXIS_HEIGHT + 12.0 } else { TIME_AXIS_HEIGHT }
+    }
+
+    /// "09:30" (in a 12-hour clock without am / pm: "09:30" for 21:30, "12:05" after midnight).
+    fn hm(&self, d: &chrono::DateTime<Tz>) -> String {
+        let h = if self.clock12 { (d.hour() + 11) % 12 + 1 } else { d.hour() };
+        format!("{:02}:{:02}", h, d.minute())
+    }
+
+    /// The crosshair's second line: the time in this device's zone (with the weekday and day when the day differs).
+    fn local_label(&self, t: f64, z: Tz) -> String {
+        let (a, b) = (local(t, self.tz), local(t, z));
+        let s = if a.day() == b.day() { self.hm(&b) } else { format!("{} {}, {}", WEEKDAYS[b.weekday().num_days_from_monday() as usize], b.day(), self.hm(&b)) };
+        format!("{s} {}", crate::timezones::abbr(z, t))
+    }
+
     /// The price chart's rectangle in a chart of this size.
     pub fn plot_rect(&self, width: f64, height: f64) -> Rect {
-        let hs = self.pane_heights(height - TIME_AXIS_HEIGHT);
-        crate::panes::plot_rect(width, height, TIME_AXIS_HEIGHT, AXIS_WIDTH, &hs, self.panes_above)
+        let hs = self.pane_heights(height - self.time_axis_height());
+        crate::panes::plot_rect(width, height, self.time_axis_height(), AXIS_WIDTH, &hs, self.panes_above)
     }
 
     /// Candles between about 60 pt wide and 1 pt, whatever the length of the history (crate::viewport).
@@ -502,7 +540,7 @@ impl Chart {
     pub fn hover_time(&self, width: f64, height: f64) -> Option<f64> {
         let (hx, hy) = self.hover?;
         let plot = self.plot_rect(width, height);
-        let hs = self.pane_heights(height - TIME_AXIS_HEIGHT);
+        let hs = self.pane_heights(height - self.time_axis_height());
         let full = Rect { x: plot.x, y: 0.0, w: plot.w, h: plot.h + hs.iter().sum::<f64>() };
         if !full.contains(hx, hy) {
             return None;
@@ -529,7 +567,7 @@ impl Chart {
         let wd = WEEKDAYS[d.weekday().num_days_from_monday() as usize];
         let mo = MONTHS[d.month0() as usize];
         if self.interval.is_intraday() {
-            format!("{wd}, {mo} {}, {:02}:{:02}", d.day(), d.hour(), d.minute())
+            format!("{wd}, {mo} {} at {}", d.day(), self.hm(&d))
         } else {
             format!("{wd}, {mo} {}, {:02}", d.day(), d.year() % 100)
         }
@@ -541,7 +579,7 @@ impl Chart {
         let t = &self.theme;
         ops.push(Op::Fill { path: vec![Seg::Rect(Rect { x: 0.0, y: 0.0, w: width, h: height })], color: Rgba::hex(&t.background) });
         let plot = self.plot_rect(width, height);
-        let hs = self.pane_heights(height - TIME_AXIS_HEIGHT);
+        let hs = self.pane_heights(height - self.time_axis_height());
         let full = Rect { x: plot.x, y: 0.0, w: plot.w, h: plot.h + hs.iter().sum::<f64>() };
         let Some(f) = self.frame(plot) else { return ops };
         let text = Rgba::hex(&t.text);
@@ -574,6 +612,20 @@ impl Chart {
         self.draw_panes(&mut ops, &f, plot, &hs);
 
         ops.push(Op::Clip(plot));
+        // Pre-market / after-hours / overnight background (US stocks, intraday only), a faint tint over the theme's.
+        if let Some((tint, a)) = self.ext_session {
+            let (mut ext, mut night) = (vec![], vec![]);
+            for i in f.start..f.end {
+                let r = Seg::Rect(Rect { x: f.x(i as f64) - f.per_bar / 2.0, y: plot.y, w: f.per_bar + 0.5, h: plot.h });
+                match crate::symbols::UsSession::of(self.bars[i].time) {
+                    crate::symbols::UsSession::Pre | crate::symbols::UsSession::Post => ext.push(r),
+                    crate::symbols::UsSession::Overnight => night.push(r),
+                    crate::symbols::UsSession::Regular => {}
+                }
+            }
+            ops.push(Op::Fill { path: ext, color: tint.opacity(a) });
+            ops.push(Op::Fill { path: night, color: tint.opacity(min2(1.0, a * 1.5)) });
+        }
         for l in self.layer_items() {
             self.draw_layer(&mut ops, l, &f, plot);
         }
@@ -622,10 +674,21 @@ impl Chart {
                     let label = if o.percent { pct(f.label_from_v(f.v(pv, None))) } else { fmt(pv) };
                     self.tag(&mut ops, label, hy, plot.max_x(), Rgba::hex(&t.tag), 20.0, 11.0);
                 }
-                let dl = self.date_label(self.bars[i].time);
-                let w = dl.chars().count() as f64 * 7.0 + 14.0;
-                ops.push(Op::Fill { path: vec![Seg::Rect(Rect { x: x - w / 2.0, y: full.max_y() + 2.0, w, h: 20.0 })], color: Rgba::hex(&t.tag) });
-                ops.push(Op::Text { text: dl, x, y: full.max_y() + 12.0, anchor: Anchor::Center, size: 11.0, weight: Weight::Regular, face: mono, color: Rgba::WHITE });
+                let bt = self.bars[i].time;
+                let dl = self.date_label(bt);
+                if let Some(z) = self.second_zone {
+                    // Two lines: the chart's zone, then this device's ("11:30 PT"; with the day when it differs).
+                    let primary = format!("{dl} {}", crate::timezones::abbr(self.tz, bt));
+                    let second = self.local_label(bt, z);
+                    let w = primary.chars().count().max(second.chars().count()) as f64 * 7.0 + 14.0;
+                    ops.push(Op::Fill { path: vec![Seg::RoundRect(Rect { x: x - w / 2.0, y: full.max_y() + 2.0, w, h: 32.0 }, 3.0)], color: Rgba::hex(&t.tag) });
+                    ops.push(Op::Text { text: primary, x, y: full.max_y() + 11.0, anchor: Anchor::Center, size: 11.0, weight: Weight::Regular, face: mono, color: Rgba::WHITE });
+                    ops.push(Op::Text { text: second, x, y: full.max_y() + 26.0, anchor: Anchor::Center, size: 10.0, weight: Weight::Regular, face: Face::Plain, color: Rgba::WHITE.opacity(0.75) });
+                } else {
+                    let w = dl.chars().count() as f64 * 7.0 + 14.0;
+                    ops.push(Op::Fill { path: vec![Seg::Rect(Rect { x: x - w / 2.0, y: full.max_y() + 2.0, w, h: 20.0 })], color: Rgba::hex(&t.tag) });
+                    ops.push(Op::Text { text: dl, x, y: full.max_y() + 12.0, anchor: Anchor::Center, size: 11.0, weight: Weight::Regular, face: mono, color: Rgba::WHITE });
+                }
             }
         }
         ops
@@ -1068,7 +1131,8 @@ impl Chart {
             let (s, e) = (f.start, f.end);
             let shown = out.lines.iter().filter(|l| !l.hidden).map(|l| &l.values[s.min(l.values.len())..e.min(l.values.len())]);
             let histogram = out.lines.iter().any(|l| l.style == LineStyle::Histogram);
-            let Some((lo, hi)) = crate::panes::scale(shown, histogram, out.range, &out.levels, pane.scale) else { continue };
+            let stretch = self.pane_stretch.filter(|s| s.0 == k).map(|s| s.1).unwrap_or(pane.scale);
+            let Some((lo, hi)) = crate::panes::scale(shown, histogram, out.range, &out.levels, stretch) else { continue };
             let yv = |v: f64| crate::panes::y(r, lo, hi, v);
             for &lv in &out.levels {
                 ops.push(Op::Stroke { path: line_path((r.x, yv(lv)), (r.max_x(), yv(lv))), color: Rgba::hex(&t.guide), width: 0.8, dash: vec![3.0, 3.0] });
@@ -1121,18 +1185,31 @@ impl Chart {
                 4 => d.year().to_string(),
                 3 => MONTHS[d.month0() as usize].to_string(),
                 2 => d.day().to_string(),
-                _ => format!("{:02}:{:02}", d.hour(), d.minute()),
+                _ => self.hm(&d),
             };
             ops.push(Op::Text {
                 text,
                 x: l.x,
-                y: plot.max_y() + TIME_AXIS_HEIGHT / 2.0,
+                y: plot.max_y() + if self.second_zone.is_some() { 11.0 } else { TIME_AXIS_HEIGHT / 2.0 },
                 anchor: Anchor::Center,
                 size: 11.0,
                 weight: if l.level >= 4 { Weight::Semibold } else { Weight::Regular },
                 face: Face::Plain,
                 color,
             });
+            if let Some(z) = self.second_zone {
+                // The same moment where you are, smaller and muted.
+                ops.push(Op::Text {
+                    text: self.hm(&local(self.bars[l.index].time, z)),
+                    x: l.x,
+                    y: plot.max_y() + 26.0,
+                    anchor: Anchor::Center,
+                    size: 9.5,
+                    weight: Weight::Regular,
+                    face: Face::Plain,
+                    color: color.opacity(0.6),
+                });
+            }
         }
     }
 }

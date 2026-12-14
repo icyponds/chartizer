@@ -12,7 +12,6 @@ final class CoreChart {
     /// What was last mirrored, to mirror only what changed.
     private var barsKey: BarsKey?
     private var compareKeys: [String: BarsKey] = [:]
-    private var stateText = ""
 
     private struct BarsKey: Equatable {
         let count: Int, first: Double, last: Double, close: Double, high: Double, low: Double, volume: Double
@@ -55,12 +54,56 @@ final class CoreChart {
         /// The selected series' legend key and the selected drawing.
         var selectedSeries: String?
         var selectedDrawing: UUID?
+        /// The zone the chart labels its times in, and this device's when shown in a second row.
+        var zone: TimeZone
+        var secondZone: TimeZone?
+        /// Placing a drawing: the tool and the points placed so far; magnet as it is now (the setting, or ⌘ held).
+        var activeTool: DrawingTool?
+        var pending: [ChartPoint]
+        var magnetActive: Bool
     }
 
+    /// The accent color (dots on points placed by touch), as the painter resolves it.
+    static let accent: String = {
+        let c = Color.accentColor.resolve(in: EnvironmentValues())
+        return "[\(c.red),\(c.green),\(c.blue),\(c.opacity)]"
+    }()
+
+    /// Whether this locale writes hours on a 12-hour clock (Date.FormatStyle's hour then omits am / pm).
+    static let clock12: Bool = (DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: Locale.current) ?? "").contains("a")
+
+    /// What the state text is made of, compared each frame instead of building the text (arrays compare by buffer
+    /// first, so an unchanged input is cheap); prefs by LocalPrefs' change count.
+    private struct Key: Equatable {
+        struct Event: Equatable { let t: Double, dividend: Bool, value: Double?, estimate: Double? }
+        struct Quarter: Equatable { let end: Double, estimate: Bool, eps: Double?, consensus: Double? }
+        var symbol: String, interval: Interval, compares: [String], averages: [MovingAverage], studies: [Study]
+        var drawings: [Drawing], options: ChartOptions, style: ChartStyle, theme: ChartTheme, layers: [String]
+        var hidden: Set<String>, events: [Event], nextEarnings: Date?, quarterly: [Quarter], fine: Set<Interval>
+        var priceScale: PriceScale?, selectedSeries: String?, selectedDrawing: UUID?, zone: TimeZone, secondZone: TimeZone?
+        var activeTool: DrawingTool?, pending: [ChartPoint], magnetActive: Bool, prefs: Int
+
+        init(_ i: Input, prefs: Int) {
+            symbol = i.symbol; interval = i.interval; compares = i.compares.map(\.symbol); averages = i.averages
+            studies = i.studies; drawings = i.drawings; options = i.options; style = i.style; theme = i.theme
+            layers = i.layers; hidden = i.hidden; nextEarnings = i.nextEarnings
+            events = i.events.map { (e: ChartEvent) -> Event in Event(t: e.time.timeIntervalSince1970, dividend: e.kind == .dividend, value: e.value, estimate: e.estimate) }
+            quarterly = i.quarterly.map { (p: FinPeriod) -> Quarter in
+                Quarter(end: p.end.timeIntervalSince1970, estimate: p.isEstimate, eps: p.eps, consensus: p.epsEst?.avg)
+            }
+            fine = Set(i.fine.keys); priceScale = i.priceScale; selectedSeries = i.selectedSeries
+            selectedDrawing = i.selectedDrawing; zone = i.zone; secondZone = i.secondZone; activeTool = i.activeTool
+            pending = i.pending; magnetActive = i.magnetActive; self.prefs = prefs
+        }
+    }
+    private var key: Key?
+    private var fineKeys: [Interval: BarsKey] = [:]
+    private var prefsText: (changes: Int, text: String)?
+
     func mirror(_ i: Input) {
-        let text = Self.stateText(i)
-        var changed = text != stateText
-        stateText = text
+        let pc = LocalPrefs.shared.changes
+        let k = Key(i, prefs: pc)
+        var changed = k != key
         let bk = BarsKey(i.bars)
         if bk != barsKey {
             barsKey = bk
@@ -68,28 +111,37 @@ final class CoreChart {
             RustCore.withBars(i.bars) { (p: UnsafePointer<Double>?) -> Void in _ = cz_mirror_bars(handle, p, i.bars.count, nil) }
         }
         // Forget what the chart no longer has (the session drops it too), so it is sent again when it comes back.
-        let present = Set(i.compares.map(\.symbol) + i.fine.keys.map { (iv: Interval) -> String in "fine:" + iv.rawValue })
-        compareKeys = compareKeys.filter { (e: (key: String, value: BarsKey)) -> Bool in present.contains(e.key) }
+        if compareKeys.count != i.compares.count || compareKeys.keys.contains(where: { (s: String) -> Bool in !i.compares.contains { $0.symbol == s } }) {
+            compareKeys = compareKeys.filter { (e: (key: String, value: BarsKey)) -> Bool in i.compares.contains { $0.symbol == e.key } }
+        }
+        if fineKeys.count != i.fine.count { fineKeys = fineKeys.filter { (e: (key: Interval, value: BarsKey)) -> Bool in i.fine[e.key] != nil } }
         for c in i.compares where compareKeys[c.symbol] != BarsKey(c.bars) {
             compareKeys[c.symbol] = BarsKey(c.bars)
             changed = true
             RustCore.withBars(c.bars) { (p: UnsafePointer<Double>?) -> Void in _ = c.symbol.withCString { (s: UnsafePointer<CChar>) -> Int32 in cz_mirror_bars(handle, p, c.bars.count, s) } }
         }
-        for (iv, b) in i.fine where compareKeys["fine:" + iv.rawValue] != BarsKey(b) {
-            let name = "fine:" + iv.rawValue
-            compareKeys[name] = BarsKey(b)
+        for (iv, b) in i.fine where fineKeys[iv] != BarsKey(b) {
+            fineKeys[iv] = BarsKey(b)
             changed = true
+            let name = "fine:" + iv.rawValue
             RustCore.withBars(b) { (p: UnsafePointer<Double>?) -> Void in _ = name.withCString { (s: UnsafePointer<CChar>) -> Int32 in cz_mirror_bars(handle, p, b.count, s) } }
         }
-        // The session recomputes on a state call (new bars included).
-        if changed { _ = text.withCString { (p: UnsafePointer<CChar>) -> Int32 in cz_mirror_state(handle, p) } }
+        guard changed else { return }
+        // The session recomputes on a state call (new bars included): an empty state when only bars moved (live ticks).
+        var text = "{}"
+        if k != key {
+            key = k
+            if prefsText?.changes != pc { prefsText = (pc, LocalPrefs.shared.fileText() ?? "{}") }
+            text = Self.stateText(i, prefs: prefsText?.text ?? "{}")
+        }
+        _ = text.withCString { (p: UnsafePointer<CChar>) -> Int32 in cz_mirror_state(handle, p) }
     }
 
     private static func json<T: Encodable>(_ v: T) -> String {
         (try? JSONEncoder().encode(v)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
     }
 
-    private static func stateText(_ i: Input) -> String {
+    private static func stateText(_ i: Input, prefs: String) -> String {
         let o = i.options
         let events = i.events.map { (e: ChartEvent) -> String in
             "[\"\(e.kind == .dividend ? "dividend" : "earnings")\",\(e.time.timeIntervalSince1970),\(e.value.map { "\($0)" } ?? "null"),\(e.estimate.map { "\($0)" } ?? "null")]"
@@ -97,7 +149,7 @@ final class CoreChart {
         let settings = "{\"studies\":\(json(i.studies)),\"movingAverages\":\(json(i.averages)),\"drawings\":\(json(i.drawings)),"
             + "\"compareSymbols\":\(json(i.compares.map(\.symbol))),\"logScale\":\(o.log),\"percentScale\":\(o.percent),"
             + "\"inverted\":\(o.inverted),\"autoScale\":\(o.autoScale)}"
-        var s = "{\"symbol\":\(json(i.symbol)),\"interval\":\(json(i.interval.rawValue)),\"prefs\":\(LocalPrefs.shared.fileText() ?? "{}"),"
+        var s = "{\"symbol\":\(json(i.symbol)),\"interval\":\(json(i.interval.rawValue)),\"prefs\":\(prefs),"
         s += "\"settings\":\(settings),\"theme\":\(json(i.theme)),\"style\":\(json(i.style)),\"layers\":\(json(i.layers)),"
         s += "\"hidden\":\(json(i.hidden.sorted())),\"events\":[\(events.joined(separator: ","))],"
         s += "\"nextEarnings\":\(i.nextEarnings.map { "\($0.timeIntervalSince1970)" } ?? "null"),"
@@ -107,24 +159,29 @@ final class CoreChart {
         s += "\"quarterly\":[\(quarters.joined(separator: ","))],"
         s += "\"fine\":\(json(i.fine.keys.map(\.rawValue).sorted())),\"priceScale\":\(i.priceScale.map { json($0) } ?? "null"),"
         s += "\"selectedSeries\":\(i.selectedSeries.map { json($0) } ?? "null"),"
-        s += "\"selectedDrawing\":\(i.selectedDrawing.map { json($0.uuidString) } ?? "null")}"
+        s += "\"selectedDrawing\":\(i.selectedDrawing.map { json($0.uuidString) } ?? "null"),"
+        s += "\"zone\":\(json(i.zone.identifier)),\"secondZone\":\(i.secondZone.map { json($0.identifier) } ?? "null"),\"clock12\":\(clock12),"
+        s += "\"activeTool\":\(i.activeTool.map { json($0.rawValue) } ?? "null"),\"pending\":\(json(i.pending)),"
+        s += "\"magnetActive\":\(i.magnetActive),\"accent\":\(accent)}"
         return s
     }
 
     /// The view for the next render: size, right offset, bars across, hand-set range, crosshair, synced time, and the
     /// boxes drawing labels keep clear of (legend, tools over the chart).
     func view(size: CGSize, rightOffset: Double, visibleCount: Double, manual: (lo: Double, hi: Double)?, hover: CGPoint?, sync: Date?,
-              keepouts: [CGRect]) {
-        let n = 9 + 4 * keepouts.count
+              paneDrag: (k: Int, height: Double)?, paneStretch: (k: Int, stretch: Double)?, keepouts: [CGRect]) {
+        let n = 13 + 4 * keepouts.count
         withUnsafeTemporaryAllocation(of: Double.self, capacity: n) { (b: UnsafeMutableBufferPointer<Double>) -> Void in
             let p = b.baseAddress!
             p[0] = Double(size.width); p[1] = Double(size.height); p[2] = rightOffset; p[3] = visibleCount
             p[4] = manual?.lo ?? .nan; p[5] = manual?.hi ?? .nan
             p[6] = hover.map { Double($0.x) } ?? .nan; p[7] = hover.map { Double($0.y) } ?? .nan
             p[8] = sync?.timeIntervalSince1970 ?? .nan
+            p[9] = paneDrag.map { Double($0.k) } ?? .nan; p[10] = paneDrag?.height ?? .nan
+            p[11] = paneStretch.map { Double($0.k) } ?? .nan; p[12] = paneStretch?.stretch ?? .nan
             for (k, r) in keepouts.enumerated() {
-                p[9 + 4 * k] = Double(r.minX); p[10 + 4 * k] = Double(r.minY)
-                p[11 + 4 * k] = Double(r.width); p[12 + 4 * k] = Double(r.height)
+                p[13 + 4 * k] = Double(r.minX); p[14 + 4 * k] = Double(r.minY)
+                p[15 + 4 * k] = Double(r.width); p[16 + 4 * k] = Double(r.height)
             }
             _ = cz_mirror_view(handle, p, n)
         }
