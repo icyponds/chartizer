@@ -169,9 +169,8 @@ fn with_ignored(mut out: Value, unknown: Vec<String>) -> Value {
     out
 }
 
-fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
-    let m = &ctx.state["macThemes"];
-    let mut t = Themes {
+fn load(m: &Value) -> Themes {
+    Themes {
         custom: m["custom"].as_array().cloned().unwrap_or_default(),
         light: s(&m["light"]).into(),
         dark: s(&m["dark"]).into(),
@@ -180,7 +179,16 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
         system_is_dark: m["systemIsDark"].as_bool().unwrap_or(false),
         custom_changed: false,
         reset_colors: false,
-    };
+    }
+}
+
+/// ChartTheme.named over the built-in and the shell's custom themes (`state.macThemes`): its id and whether it's dark.
+pub(super) fn named(state: &Value, id: &str) -> Option<(String, bool)> {
+    load(&state["macThemes"]).named(id).map(|t| (s(&t["id"]).to_string(), t["dark"] == json!(true)))
+}
+
+fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
+    let mut t = load(&ctx.state["macThemes"]);
     let before = (t.light.clone(), t.dark.clone(), t.appearance.clone());
     let out = match name {
         "list_themes" => {

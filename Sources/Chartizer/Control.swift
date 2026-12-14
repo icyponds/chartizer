@@ -33,14 +33,6 @@ struct AppCommand {
     let run: @MainActor (Store, CommandArgs) async throws -> Any
 }
 
-/// Encodable value -> JSON object, for results.
-private func json<T: Encodable>(_ v: T) -> Any {
-    let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
-    return (try? enc.encode(v)).flatMap { try? JSONSerialization.jsonObject(with: $0, options: [.fragmentsAllowed]) } ?? NSNull()
-}
-private let isoOut: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime]; return f }()
-private func iso(_ d: Date?) -> Any { d.map { isoOut.string(from: $0) } ?? NSNull() }
-
 /// Timeframe from what an agent is likely to write: "5m", "1h", "D", "1D", "daily", "W", "1W", "M" (month).
 func parseInterval(_ s: String) -> Interval? {
     if let i = Interval(rawValue: s) { return i }
@@ -54,58 +46,6 @@ private func studyKind(_ s: String) -> StudyKind? {
     let l = s.lowercased()
     return StudyKind.allCases.first { $0.rawValue.lowercased() == l || $0.short.lowercased() == l }
         ?? StudyKind.allCases.first { $0.rawValue.lowercased().contains(l) || $0.keywords.contains(l) }
-}
-
-extension Study {
-    var info: [String: Any] {
-        ["id": id.uuidString, "name": kind.rawValue, "short": kind.short, "pane": kind.overlay ? "price" : "below",
-         "params": Dictionary(uniqueKeysWithValues: kind.params.enumerated().map { ($1.0, p($0)) }), "color": colorHex]
-            .merging(kind == .vpFixed || kind == .vpVisible ? profileInfo : [:]) { a, _ in a }
-            .merging(kind == .vwap ? vwapInfo : [:]) { a, _ in a }
-            .merging(kind == .netVolume ? ["mode": netVolumeOptions.mode.rawValue, "all_venues": netVolumeOptions.allVenues, "perps": netVolumeOptions.perps,
-                                           "filter_outliers": netVolumeOptions.dropOutliers, "exclude_venues": netVolumeOptions.excluded] : [:]) { a, _ in a }
-            .merging(styleInfo) { a, _ in a }
-    }
-    /// Source, average type, offset, lines, levels and decimals, as the settings sheet shows them.
-    private var styleInfo: [String: Any] {
-        guard kind != .vpFixed && kind != .vpVisible else { return [:] }
-        var d: [String: Any] = [:]
-        if let s = source { d["source"] = s.rawValue }
-        if let m = maType { d["ma_type"] = m.rawValue }
-        if kind.takesOffset { d["offset"] = style?.offset ?? 0 }
-        d["precision"] = style?.precision.map { $0 as Any } ?? "auto"
-        let out = styled(compute([], intraday: false))
-        d["lines"] = out.lines.map { ["name": $0.name, "color": $0.colorHex, "width": Double($0.width),
-                                      "dashed": $0.style == .dashed, "visible": !$0.hidden] as [String: Any] }
-        let base = compute([], intraday: false)
-        if !base.levels.isEmpty {
-            d["levels"] = style?.levels ?? base.levels; d["show_levels"] = style?.showLevels != false
-            d["level_fill"] = style?.levelFill ?? (base.range != nil)
-        }
-        d["has_my_default"] = IndicatorDefaults.template(kind) != nil
-        return d
-    }
-
-    private var vwapInfo: [String: Any] {
-        let o = vwapOptions
-        var anchor: Any = o.anchor ?? "auto (session intraday, year on daily and longer)"
-        if case .date(let d) = VWAPAnchor(o.anchor, intraday: false) { anchor = isoOut.string(from: d) }
-        return ["anchor": anchor, "bands": (0..<3).filter { $0 < o.bands.count && o.bands[$0] }.map { p($0) }, "band_fill": o.fill]
-    }
-
-    private var profileInfo: [String: Any] {
-        let o = vpOptions
-        var d: [String: Any] = ["placement": o.left ? "left" : "right", "split_up_down": o.split, "poc": o.poc,
-                                "value_area_lines": o.valueArea, "extend_poc": o.extendPOC, "outline": o.outline, "labels": o.labels,
-                                "style": o.drawStyle.rawValue, "outline_width": o.lineWidth]
-        if kind == .vpFixed {
-            d["extend_value_area"] = o.extendsVA; d["prior_levels"] = o.showsPriorLevels
-            d["open_lines"] = o.showsOpenLines; d["stats"] = o.showsStats
-        }
-        if kind == .vpFixed { d["period"] = period ?? "auto (next timeframe up)" }
-        return d
-    }
-
 }
 
 @MainActor
@@ -128,36 +68,6 @@ enum AppCommands {
         if let i = store.studies.firstIndex(where: { $0.id.uuidString == key.uppercased() }) { return i }
         if let k = studyKind(key), let i = store.studies.firstIndex(where: { $0.kind == k }) { return i }
         throw ControlError("No indicator \(key) on the chart")
-    }
-
-    static func state(_ s: Store) -> [String: Any] {
-        [
-            "symbol": s.selectedSymbol ?? NSNull(), "symbol_name": s.selectedSymbol.flatMap { SymbolNames.shared.legendLabel($0) } ?? NSNull(),
-            "timeframe": s.interval.rawValue, "chart_type": s.chartStyle.type.rawValue,
-            "magnet_mode": MagnetState.shared.mode,
-            "visual_order": layerList(s)["back_to_front"] ?? [], "time_zone": s.chartTimeZone,
-            "theme": s.chartTheme, "appearance": s.appearance.rawValue, "light_theme": s.lightTheme, "dark_theme": s.darkTheme,
-            "chart_style": json(s.chartStyle),
-            "indicators": s.studies.map { var i = $0.info; i["visible"] = !s.hiddenSeries.contains("st:\($0.id)"); return i },
-            "moving_averages": s.movingAverages.map { ["id": $0.id.uuidString, "kind": $0.kind.rawValue, "length": $0.length, "color": $0.colorHex,
-                                                       "source": ($0.source ?? .close).rawValue, "offset": $0.offset ?? 0, "width": $0.width ?? 1.2,
-                                                       "dashed": $0.dashed == true, "visible": !s.hiddenSeries.contains("ma:\($0.id)")] as [String: Any] },
-            "hidden": Array(s.hiddenSeries).sorted(),
-            "compares": s.compareSymbols,
-            "toggles": ["log": s.logScale, "percent": s.percentScale, "invert": s.inverted, "auto": s.autoScale,
-                        "eth": s.extendedHours, "locked": s.locked],
-            "layout": s.currentLayout.name, "layout_modified": s.layoutModified, "layouts": s.allLayouts.map(\.name),
-            "watchlist": s.currentList?.name ?? NSNull(), "watchlists": s.watchlists.map(\.name),
-            "drawings": (s.drawings[s.selectedSymbol ?? ""] ?? []).count,
-            "grid": gridInfo(s, s.liveWindow),
-            "event_card": s.eventCardShown ?? NSNull(),
-            "windows": s.chartWindows.count,
-            "zoom_bars": s.activeCellID.flatMap { s.zoom($0, s.interval) } as Any? ?? NSNull(),
-            "options": ["symbol": s.options.strategy.symbol, "expiry": s.options.chain.map { OptionDays.day($0.expiry) } ?? NSNull(),
-                        "strategy_legs": s.options.strategy.legs.count, "saved_strategies": s.options.saved.count,
-                        "payoff_range": OptionsCommands.payoffRange(s)],
-            "last_bar": s.bars.last.map { ["time": iso($0.time), "open": $0.open, "high": $0.high, "low": $0.low, "close": $0.close, "volume": $0.volume] } ?? NSNull(),
-        ]
     }
 
     static func gridInfo(_ s: Store, _ id: UUID) -> Any {
@@ -317,7 +227,6 @@ enum AppCommands {
             return gridInfo(s, id)
         })
         // State and data
-        c.append(AppCommand(name: "get_state") { (s: Store, _: CommandArgs) async throws -> Any in state(s) })
         c.append(AppCommand(name: "get_quotes") { (s: Store, a: CommandArgs) async throws -> Any in
             let syms = (a.array("symbols") as? [String]) ?? []
             let q = try await s.dataProvider.quotes(symbols: syms)
@@ -392,19 +301,6 @@ enum AppCommands {
             s.eventCardRequest = EventCardRequest(date: date, kind: kind)
             try await Task.sleep(for: .milliseconds(300))
             return s.eventCardShown ?? "not found on screen"
-        })
-        c.append(AppCommand(name: "set_preferences") { (s: Store, a: CommandArgs) async throws -> Any in
-            if let v = a.optString("extended_hours_color") { s.extHoursColor = v == "theme" ? "" : v }
-            if let v = a.double("extended_hours_opacity") { s.extHoursOpacity = min(max(v, 0), 40) }
-            if let v = a.bool("show_futures_names") { s.showFuturesNames = v }
-            if let v = a.bool("drawing_tools_folded") { s.toolRailCollapsed = v }
-            if let v = a.bool("flash_ticks") { LocalPrefs.shared.set(v, forKey: "flashTicks") }
-            if let f = a.array("favorite_timeframes") as? [String] {
-                s.favoriteIntervals = f.compactMap(parseInterval)
-                LocalPrefs.shared.set(s.favoriteIntervals.map(\.rawValue), forKey: "tf.favorites")
-            }
-            return ["flash_ticks": LocalPrefs.shared.bool("flashTicks"), "favorite_timeframes": s.favoriteIntervals.map(\.rawValue),
-                    "extended_hours_color": s.extHoursColor.isEmpty ? "theme" : s.extHoursColor, "extended_hours_opacity": s.extHoursOpacity]
         })
         c.append(AppCommand(name: "reset_to_defaults") { (s: Store, _: CommandArgs) async throws -> Any in
             s.resetToDefaults(); return "reset"

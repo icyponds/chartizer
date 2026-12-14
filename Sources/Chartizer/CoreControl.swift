@@ -38,6 +38,7 @@ enum CoreControl {
         "add_drawing", "add_indicator", "remove_drawing", "remove_indicator", "set_moving_averages", "set_symbol", "set_time_zone",
         "set_timeframe", "set_visibility", "set_visual_order", "update_indicator",
         "get_price_scale", "get_zoom", "move_indicator_pane", "move_pane", "pan_chart", "set_price_scale", "set_zoom",
+        "get_state",
     ]).union(runOnFiles)
 
     /// Commands on the shell's files (control/lists.rs): they run on the live chart's session when there is one,
@@ -49,6 +50,8 @@ enum CoreControl {
         "delete_layout", "list_layouts", "load_layout", "rename_layout", "save_layout",
         "create_theme", "delete_theme", "export_theme", "get_appearance", "get_theme", "import_theme", "list_themes",
         "set_appearance", "set_theme", "update_theme",
+        "create_portfolio", "delete_portfolio", "list_portfolios", "update_portfolio",
+        "get_settings", "set_preferences", "set_setting",
     ]
 
     /// The Store's chart settings in cz_mirror_state's keys: the session takes them before a command, so it acts on
@@ -148,6 +151,9 @@ enum CoreControl {
         st["cells"] = cells(store)
         st["macLayouts"] = layouts(store)
         st["macThemes"] = themes(store)
+        st["macPortfolios"] = portfolios(store, args)
+        st["macSettings"] = settings(store)
+        if name == "get_state" { st["macShell"] = shell(store) }
         let changing: Bool = mutates(name)
         if changing { st["shellUndo"] = true; st["withSnapshot"] = true }
         let req: [String: Any] = ["command": name, "args": args, "state": st]
@@ -191,6 +197,12 @@ enum CoreControl {
             s.saveLayouts()
         }
         if let l = decode(changes["applyLayout"], as: ChartLayout.self) { s.applyLayout(l) }
+        if let t = changes["macPortfolios"] as? String {
+            let l: [Portfolio] = PortfoliosFile.decode(Data(t.utf8))
+            if l != s.portfolios { s.portfolios = l }
+        }
+        if let sym = changes["selectSymbol"] as? String, s.selectedSymbol != sym { s.selectedSymbol = sym }
+        if let m = changes["macSettings"] as? [String: Any] { takeSettings(m, into: s) }
         if let t = changes["macThemes"] as? [String: Any] {
             if let c = decode(t["custom"], as: [CustomTheme].self) {
                 CustomThemes.shared.set(c)
@@ -238,6 +250,68 @@ enum CoreControl {
         let custom: Any = object(CustomThemes.shared.families)
         return ["custom": custom, "light": s.lightTheme, "dark": s.darkTheme, "appearance": s.appearance.rawValue,
                 "systemDark": ThemeState.shared.systemDark, "systemIsDark": SystemAppearance.isDark]
+    }
+
+    /// The portfolios, the currencies the quotes gave their holdings (and the ones a command names) and each one's
+    /// last FX rates (control/mac_portfolios.rs).
+    @MainActor static func portfolios(_ s: Store, _ args: [String: Any]) -> [String: Any] {
+        var syms: [String] = s.portfolios.flatMap { $0.holdings.map(\.symbol) }
+        for h in args["holdings"] as? [[String: Any]] ?? [] { if let x = h["symbol"] as? String { syms.append(x) } }
+        var cur: [String: String] = [:]
+        for x in syms { if let c = SymbolNames.shared.currency(x) { cur[x.uppercased()] = c } }
+        var fx: [String: [Double]] = [:]
+        for p in s.portfolios { if let r = PortfolioBook.shared.result(p.id) { fx[p.id.uuidString] = r.fxRates } }
+        return ["text": PortfoliosFile.text(s.portfolios) ?? "[]", "currencies": cur, "fx": fx]
+    }
+
+    /// What get_state reads from the app's windows (control/mac_state.rs): the live window's grid, the event card,
+    /// the windows, the active chart's saved width and the Options panel.
+    @MainActor static func shell(_ s: Store) -> [String: Any] {
+        let zoom: Any = s.activeCellID.flatMap { s.zoom($0, s.interval) } as Any? ?? NSNull()
+        let o = s.options
+        let expiry: Any = o.chain.map { OptionDays.day($0.expiry) } ?? NSNull()
+        let options: [String: Any] = ["symbol": o.strategy.symbol, "expiry": expiry, "strategy_legs": o.strategy.legs.count,
+                                      "saved_strategies": o.saved.count, "payoff_range": OptionsCommands.payoffRange(s)]
+        return ["grid": AppCommands.gridInfo(s, s.liveWindow), "event_card": s.eventCardShown ?? NSNull(),
+                "windows": s.chartWindows.count, "zoom_bars": zoom, "options": options]
+    }
+
+    /// The settings get_settings lists and set_preferences answers, as the app reads them (control/mac_settings.rs).
+    /// Of keys, sign-ins, the FRED key and the AI-control switch only whether they're set or on.
+    @MainActor static func settings(_ s: Store) -> [String: Any] {
+        let hub: BrokerHub = BrokerHub.shared
+        let status: [String: String] = Dictionary(uniqueKeysWithValues: BrokerID.allCases.map { ($0.rawValue, hub.status($0).label) })
+        let favorites: [String] = s.favoriteIntervals.map(\.rawValue)
+        return ["flash_ticks": LocalPrefs.shared.bool("flashTicks"), "show_futures_names": s.showFuturesNames,
+                "mode": s.appearance.rawValue, "light_theme": s.lightTheme, "dark_theme": s.darkTheme,
+                "time_zone": s.chartTimeZone, "show_local_time": s.showLocalTime, "right_margin": s.rightMargin,
+                "broker_order": hub.order.map(\.rawValue), "brokers_off": hub.disabled.map(\.rawValue).sorted(),
+                "broker_status": status, "sec_contact_set": !LocalPrefs.shared.string("secContact").isEmpty,
+                "fred_key_set": FREDKey.isSet, "icloud_sync": CloudSync.shared.enabled,
+                "ai_control": LocalPrefs.shared.bool("aiControl"), "favorite_timeframes": favorites,
+                "extended_hours_color": s.extHoursColor, "extended_hours_opacity": s.extHoursOpacity]
+    }
+
+    /// The settings set_setting / set_preferences changed, through the app's own setters.
+    @MainActor static func takeSettings(_ m: [String: Any], into s: Store) {
+        if let v = m["flash_ticks"] as? Bool { LocalPrefs.shared.set(v, forKey: "flashTicks") }
+        if let v = m["show_futures_names"] as? Bool { s.showFuturesNames = v }
+        if let v = m["drawing_tools_folded"] as? Bool { s.toolRailCollapsed = v }
+        if let v = m["extended_hours_color"] as? String { s.extHoursColor = v }
+        if let v = m["extended_hours_opacity"] as? Double { s.extHoursOpacity = v }
+        if let v = m["favorite_timeframes"] as? [String] {
+            s.favoriteIntervals = v.compactMap(Interval.init(rawValue:))
+            LocalPrefs.shared.set(s.favoriteIntervals.map(\.rawValue), forKey: "tf.favorites")
+        }
+        if let v = (m["mode"] as? String).flatMap(AppearanceMode.init(rawValue:)) { s.appearance = v }
+        if let v = m["light_theme"] as? String { s.lightTheme = v }
+        if let v = m["dark_theme"] as? String { s.darkTheme = v }
+        if let v = m["time_zone"] as? String { s.chartTimeZone = v; ChartTimeZone.noteRecent(v) }
+        if let v = m["show_local_time"] as? Bool { s.showLocalTime = v }
+        if let v = m["right_margin"] as? Int { s.rightMargin = v }
+        if let v = m["broker_order"] as? [String] { BrokerHub.shared.order = v.compactMap(BrokerID.init(rawValue:)) }
+        if let v = m["brokers_off"] as? [String] { BrokerHub.shared.disabled = Set(v.compactMap(BrokerID.init(rawValue:))) }
+        if let v = m["icloud_sync"] as? Bool { CloudSync.shared.setEnabled(v) }
     }
 
     /// The grid's saved zoom and price scales with the live window's chart ids (control/cells.rs).

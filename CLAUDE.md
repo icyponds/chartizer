@@ -14,7 +14,8 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
   list, has the core check every call's parameters and run the data commands, and runs the live chart's commands
   that have moved on its session, `runOnChart`: the Store's settings go in with the request (`chartState`), what
   the command changed comes back through the Store's setters (`take`), so undo and saving stay the Store's; the
-  watchlist, layout and theme commands go the same way, without a chart too: `runOnFiles`, `takeFiles`). SwiftPM builds it as one module together with ChartizerCore, so nothing needs `public`.
+  watchlist, layout, theme, portfolio and settings commands go the same way, without a chart too: `runOnFiles`,
+  `takeFiles`). SwiftPM builds it as one module together with ChartizerCore, so nothing needs `public`.
 - `core/chartizer-mcp`: the stdio bridge for MCP clients (Rust; `./build.sh` puts it in the app bundle as
   `Contents/MacOS/chartizer-mcp`; the Linux and Windows builds ship the same binary).
 - `Sources/ChartizerMobile`: the iOS app's shell (tab bar: watchlists, chart, search, settings). Project in
@@ -89,7 +90,7 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
 - Each new feature ships with matching `chartizer-mcp` tools, in the same commit or the next one: anything a user can
   do or read in the app, an agent can too. The tool (name, description, parameters, `mutates`) goes in the core's
   registry (core/chartizer-ffi/src/control.rs or control/shared.rs; every platform serves it); on the Mac the command
-  runs in `AppCommands.all` (Control.swift) unless the core runs it (`CoreControl.runByCore`). ControlToolsTests checks
+  runs in `AppCommands.all` (Control.swift) unless the core runs it (`CoreControl.runByCore`, `runOnChart`). ControlToolsTests checks
   the Mac serves the recorded list and that every tool has a runner.
 - Commands that change state go through the undo snapshot (`mutates: true`); extend `AgentSnapshot` when a feature
   adds state it doesn't cover yet. The steps (bursts, redo, depths) are the core's edit history (`history`, tokens for

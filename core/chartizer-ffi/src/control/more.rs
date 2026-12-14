@@ -820,7 +820,7 @@ fn layer_list(s: &Session, order: &[String]) -> Value {
     json!({"back_to_front": items, "custom": !order.is_empty()})
 }
 
-fn layers(ctx: &mut Ctx, name: &str, a: &Args) -> R {
+pub(super) fn layers(ctx: &mut Ctx, name: &str, a: &Args) -> R {
     let mut order = pref_strings(&prefs_map(ctx), "chart.layers");
     let s = ctx.s()?;
     if name == "get_visual_order" {
@@ -862,7 +862,7 @@ fn layers(ctx: &mut Ctx, name: &str, a: &Args) -> R {
 
 // MARK: - Settings (SettingsCommands.swift)
 
-fn truthy(a: &Args) -> Result<bool, String> {
+pub(super) fn truthy(a: &Args) -> Result<bool, String> {
     if let Some(Value::Bool(b)) = a.0.get("value") {
         return Ok(*b);
     }
@@ -873,14 +873,14 @@ fn truthy(a: &Args) -> Result<bool, String> {
     }
 }
 
-fn value_list(a: &Args) -> Vec<String> {
+pub(super) fn value_list(a: &Args) -> Vec<String> {
     if let Some(v) = a.0["value"].as_array() {
         return v.iter().filter_map(|x| x.as_str().map(String::from)).collect();
     }
     a.str("value").unwrap_or_default().split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
 }
 
-fn broker_ids(names: &[String]) -> Result<Vec<chartizer_data::broker::BrokerId>, String> {
+pub(super) fn broker_ids(names: &[String]) -> Result<Vec<chartizer_data::broker::BrokerId>, String> {
     use chartizer_data::broker::BrokerId;
     names
         .iter()
@@ -889,7 +889,7 @@ fn broker_ids(names: &[String]) -> Result<Vec<chartizer_data::broker::BrokerId>,
 }
 
 /// (section, key, summary, settable)
-fn entries() -> Vec<(&'static str, &'static str, String, bool)> {
+pub(super) fn entries() -> Vec<(&'static str, &'static str, String, bool)> {
     let themes = |dark: bool| theme::builtin().iter().filter(|t| t.dark == dark).map(|t| t.id.clone()).collect::<Vec<_>>().join(", ");
     vec![
         ("general", "flash_ticks", "Flash prices green or red when they tick (true/false)".into(), true),
@@ -965,7 +965,7 @@ fn settings_values(ctx: &Ctx, only: Option<&str>) -> Value {
     Value::Object(out)
 }
 
-fn section_of(raw: &str) -> Result<&'static str, String> {
+pub(super) fn section_of(raw: &str) -> Result<&'static str, String> {
     let r = raw.to_lowercase().replace(' ', "_");
     let titles = [("general", "general"), ("appearance", "appearance"), ("chart", "chart"), ("data", "data_sources"), ("sync", "sync"), ("ai", "ai_control")];
     if let Some((s, _)) = titles.iter().find(|(s, t)| *s == r || *t == r) {

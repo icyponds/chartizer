@@ -7,57 +7,7 @@ enum PortfolioCommands {
     private static let day: DateFormatter = {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC"); f.dateFormat = "yyyy-MM-dd"; return f
     }()
-    private static func date(_ s: String) -> Date? {
-        day.date(from: s) ?? ISO8601DateFormatter().date(from: s)
-    }
     private static func r(_ v: Double, _ p: Double = 10_000) -> Double { v.isFinite ? (v * p).rounded() / p : 0 }
-
-    static func info(_ p: Portfolio) -> [String: Any] {
-        var d: [String: Any] = [
-            "id": p.id.uuidString, "name": p.name, "symbol": p.symbol, "geometric_symbol": p.geoSymbol,
-            "start": day.string(from: p.start), "start_value": p.startValue, "base_currency": p.base,
-            "rebalance": p.rebalance.rawValue, "dividends": p.dividends,
-            "holdings": p.holdings.enumerated().map { k, h in
-                var d: [String: Any] = ["symbol": h.symbol, "weight": h.weight, "side": h.short ? "short" : "long",
-                                        "currency": h.currency ?? SymbolNames.shared.currency(h.symbol) ?? "unknown until quoted",
-                                        "currency_source": h.currency == nil ? "quotes" : "set"]
-                if let r = PortfolioBook.shared.result(p.id), r.fxRates.indices.contains(k) { d["fx_rate_to_base"] = r.fxRates[k] }
-                return d
-            },
-            "long_percent": p.longWeight, "short_percent": p.shortWeight, "cash_percent": p.cashWeight,
-        ]
-        if !p.problems.isEmpty { d["problems"] = p.problems }
-        return d
-    }
-
-    /// Holdings from [{symbol, weight, side?, currency?}]; a negative weight is a short.
-    private static func holdings(_ raw: [Any]) throws -> [Holding] {
-        try raw.map { e in
-            guard let o = e as? [String: Any], let s = o["symbol"] as? String,
-                  let w = (o["weight"] as? NSNumber)?.doubleValue ?? (o["weight"] as? String).flatMap(Double.init)
-            else { throw ControlError("Each holding needs symbol and weight (percent of the starting value)") }
-            let side = (o["side"] as? String)?.lowercased()
-            return Holding(symbol: s.uppercased(), weight: abs(w), short: side == "short" || w < 0,
-                           currency: (o["currency"] as? String).map { $0.uppercased() })
-        }
-    }
-
-    private static func apply(_ a: CommandArgs, to p: inout Portfolio) throws {
-        if let n = a.optString("new_name") ?? (p.name.isEmpty ? a.optString("name") : nil) { p.name = n }
-        if let h = a.array("holdings") { p.holdings = try holdings(h) }
-        if let s = a.optString("start") {
-            guard let d = date(s) else { throw ControlError("start as YYYY-MM-DD") }
-            p.start = d
-        }
-        if let v = a.double("start_value") { p.startValue = v }
-        if let b = a.optString("base_currency") { p.base = b.uppercased() }
-        if let r = a.optString("rebalance") {
-            guard let v = Rebalance(rawValue: r.lowercased()) else { throw ControlError("rebalance: never, monthly, quarterly or yearly") }
-            p.rebalance = v
-        }
-        if let d = a.bool("dividends") { p.dividends = d }
-        if let why = p.problems.first { throw ControlError(why) }
-    }
 
     private static func find(_ s: Store, _ a: CommandArgs) throws -> Int {
         let n = try a.string("name")
@@ -87,30 +37,6 @@ enum PortfolioCommands {
     }
 
     static func add(_ c: inout [AppCommand]) {
-        c.append(AppCommand(name: "list_portfolios") { (s: Store, _: CommandArgs) async throws -> Any in
-            s.portfolios.map(info)
-        })
-        c.append(AppCommand(name: "create_portfolio") { (s: Store, a: CommandArgs) async throws -> Any in
-            let n = try a.string("name")
-            guard s.portfolio(n) == nil else { throw ControlError("There's already a portfolio \(n): use update_portfolio") }
-            var p = Portfolio(name: n)
-            try apply(a, to: &p)
-            s.portfolios.append(p)
-            if a.bool("chart") == true { s.selectedSymbol = p.symbol }
-            return info(p)
-        })
-        c.append(AppCommand(name: "update_portfolio") { (s: Store, a: CommandArgs) async throws -> Any in
-            let i = try find(s, a)
-            var p = s.portfolios[i]
-            try apply(a, to: &p)
-            s.portfolios[i] = p
-            return info(p)
-        })
-        c.append(AppCommand(name: "delete_portfolio") { (s: Store, a: CommandArgs) async throws -> Any in
-            let i = try find(s, a)
-            let p = s.portfolios.remove(at: i)
-            return ["deleted": p.name]
-        })
         c.append(AppCommand(name: "get_portfolio_series") { (s: Store, a: CommandArgs) async throws -> Any in
             let p = s.portfolios[try find(s, a)]
             if let why = p.problems.first { throw ControlError(why) }

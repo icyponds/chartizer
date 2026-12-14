@@ -503,6 +503,16 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
       Store's setters (CoreControl.takeFiles), so undo and saving stay the Store's; the Swift runners are gone. The
       other shells keep the core's own shapes (no `state.macLayouts` / `macThemes`). control-compare against (e2c):
       0 of 290 differ (18 new theme and appearance calls).
+    - [x] (e3b) Portfolios, settings and get_state, in the Mac's answer shapes: list / create / update /
+      delete_portfolio (control/mac_portfolios.rs on portfolios.json's text, with the currencies the app's quotes gave
+      the holdings and each portfolio's last FX rates in `state.macPortfolios`), get_settings / set_setting /
+      set_preferences (control/mac_settings.rs: the core's setting rules over the values the app reads,
+      `state.macSettings`; a change comes back as `changes.macSettings` for the Store's setters; keys, sign-ins, the
+      FRED key and the AI-control switch only as "is set", never changeable: ControlSecretsTests and the module's
+      tests drive the runner) and get_state (control/mac_state.rs: the live session's chart, the shell's files, and
+      what only its windows know in `state.macShell`: grid, event card, windows, the active chart's saved width, the
+      Options panel). The Swift runners, Study.info and AppCommands.state are gone. control-compare against (e2c):
+      0 of 320 differ (30 new portfolio and settings calls).
 
 ### 8. AI control
 - [x] The 46 Swift-only commands in the core (control/more.rs: same names, parameters, descriptions; window / tab
@@ -514,8 +524,8 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
   logic in the core (`pane_intervals`: shared / own timeframes as Grid.swift; `event_card`: the Mac's bubble pick;
   cz_call `controlPaneIntervals`, `controlEventCard`, `controlShellSupports`, `gridName`, `studyShorts`); data commands'
   changes applied on both (strategies.json, the Options panel, deleted sign-ins); Windows checks shell arguments in the
-  core and passes `grid.active`; both CI MCP steps drive them. Android has no transport (docs/parity.md has a proposal:
-  adb-forwarded abstract socket with a token). Open: the Linux / Windows Options windows keep their own strategy, not the
+  core and passes `grid.active`; both CI MCP steps drive them. Android has no AI control, like the iPhone (the owner's
+  decision, 2026-12-14). Open: the Linux / Windows Options windows keep their own strategy, not the
   builder's (`build_strategy` opens them on the chart's symbol); window / grid commands aren't in `undo` there;
   `set_preferences drawing_tools_folded` has no strip to fold on Linux.
 - [x] Control.swift a thin adapter over cz_control: the Mac serves the core's tool list (CoreControl.swift; the 129
@@ -529,17 +539,38 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
   take its parameters where the core has the state. `scripts/control-compare.py both` old vs new app: 271 of 272
   answers identical, the tool list being the one difference (get_timeframes). Keys, sign-ins, broker credentials, the
   FRED key and the AI-control switch stay unchangeable and unreadable via MCP.
-- [ ] Open item for step 7 (the Mac on session.rs; step 7 (e) is moving them: (e1) the live chart's reads, (e2a)–(e2c) its changing commands, (e3a) watchlists, layouts and themes): the ~85 session commands (chart, studies, drawings, layouts,
-  watchlists, portfolios, themes, settings, grid) stay in Control.swift until the Mac's chart runs on the core's
-  Session; then switch them to cz_control, and the window / tab commands to the core's `validate` (its messages and
-  required parameters still differ from the Mac's: the Mac checks the window first, e.g. "No window 0; there are 1").
-  Also still Swift: get_bars, get_quotes, get_net_volume, get_portfolio_series (the Mac's broker routing),
-  get_option_expiries / get_option_chain and the options builder (the Options panel's state), list_index_feeds (not
-  in the core yet), the brokers' and feeds' settings, sync and settings export / import (Keychain, iCloud). With them,
-  the Mac-side parameters that need session state the core doesn't keep yet:
-  set_toggles `locked`, set_price_scale `indicator` (a pane's own scale), set_theme `reset_colors`, `chart` / `window`
-  on any chart of any window (the core answers for the active one only), open_panel `search` / `none` on Linux and
-  Windows.
+- [x] The Mac's session commands on cz_control (step 7 (e): (e1) the live chart's reads, (e2a)–(e2c) its changing
+  commands, (e3a) watchlists, layouts and themes, (e3b) portfolios, settings and get_state): the chart, indicator,
+  drawing, zoom / scale / pane, layout, watchlist, theme, portfolio and settings commands and get_state run in the
+  core with the Mac's answers (control-compare 0 of 320 differ); their Swift runners are gone. The Store stays the
+  owner of what they change (CoreControl `take` / `takeFiles`), so undo, redo and saving are unchanged. Done on the
+  Mac only: set_theme `reset_colors` (the Store resets the colors), `set_price_scale indicator`, set_toggles `locked`.
+- [ ] Left in Swift on the Mac, each for a reason the core can't take over yet (everything they compute is already
+  the core's; what's left is the app's own state or its data path):
+  - Windows, tabs and grids (set_grid, select_chart, set_chart_sync, set_pane_symbol / set_pane_interval /
+    clear_pane_interval, set_shared_timeframe, list_windows, new_window, list_tabs, new_tab, select_tab, close_tab,
+    close_window, show_watchlist, open_panel, open_settings, show_event_card, screenshot): AppKit windows and SwiftUI
+    panels. The core defines and checks them and keeps their shared rules (`pane_intervals`, `event_card`); the shell
+    answers, as on Linux and Windows (`ShellHost`). The core's `validate` messages still differ from the Mac's (the
+    Mac checks the window first, e.g. "No window 0; there are 1").
+  - Data through the Mac's broker routing (get_bars, get_quotes, get_net_volume, get_portfolio_series,
+    get_volume_profile): Swift fetches through RoutedProvider / BrokerHub (the data agent's chartizer-data routing
+    work). get_volume_profile also needs dates and finer bars the Mac fetches, where the core's profiles come from
+    the bars in view, and VolumeProfile.build is still a Swift fallback (`CHARTIZER_RUST_CORE_OFF`). They move when
+    the Mac's data goes through the core's router.
+  - The Options panel (get_option_expiries, get_option_chain, build_strategy, apply_preset, add / remove_option_leg,
+    get_payoff, set_payoff_range, set_option_columns, set_option_strikes, save / list / load / delete_strategy): they
+    drive the panel's live state (the chain the Mac's routing loaded, the strategy being edited); the builder,
+    analysis, payoff and strategies file are the core's. They move with the panel's state, like the Linux / Windows
+    Options windows.
+  - Brokers, feeds and sync (list_data_sources, set_data_sources, disconnect_broker, set_crypto_feed,
+    list_index_feeds, set_index_feed, sync_status, sync_now, set_sync_enabled, export_settings, import_settings): the
+    Keychain, iCloud Drive and the Mac's routing; list_index_feeds isn't in the core yet.
+  - undo, undo_edit, redo_edit, reset_to_defaults: the Store's snapshots and its own reset (the core keeps the edit
+    history and the shipped defaults).
+  - Other shells: set_theme `reset_colors` and `chart` / `window` on any chart of any window (the core answers for
+    the active one), open_panel `search` / `none` on Linux and Windows. Android stays without AI control, like the
+    iPhone (owner's decision).
 
 ### 9. Finish
 - [ ] Remove CHARTIZER_RUST_CORE_OFF and every remaining Swift fallback

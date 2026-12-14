@@ -31,7 +31,7 @@ pub(super) fn run(ctx: &mut Ctx, name: &str, a: &Args) -> Option<R> {
 }
 
 /// The lists as the request (or an earlier edit in it) has them; the shipped ones when there are none.
-fn load(ctx: &Ctx) -> Lists {
+pub(super) fn load(ctx: &Ctx) -> Lists {
     let text = ctx.changes.get("watchlists").and_then(Value::as_str).or_else(|| ctx.state["watchlists"].as_str()).unwrap_or("");
     match wl::parse_swift(text) {
         Some((lists, selected)) => Lists { lists, selected },

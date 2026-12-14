@@ -35,6 +35,9 @@ mod cells;
 mod lists;
 mod mac_layouts;
 mod mac_themes;
+mod mac_portfolios;
+mod mac_settings;
+mod mac_state;
 mod more;
 mod shared;
 pub use more::{clear_history, event_card, pane_intervals, run_with_shell, shell_supports, single_window, unavailable, validate, ShellHost, SECTIONS, SHELL_SUPPORT};
@@ -552,7 +555,7 @@ pub fn run(s: Option<&mut Session>, req: &Value) -> Value {
     if let Err(e) = more::check_args(&c, args, &req["state"]) {
         return json!({"ok": false, "error": e, "mutates": false, "changes": {}});
     }
-    if c.kind == Kind::Session && s.is_none() && !lists::handles(&name) && !mac_layouts::handles(&name, state) && !mac_themes::handles(&name, state) {
+    if c.kind == Kind::Session && s.is_none() && !lists::handles(&name) && !mac_layouts::handles(&name, state) && !mac_themes::handles(&name, state) && !mac_portfolios::handles(&name, state) && !mac_settings::handles(&name, state) {
         return json!({"ok": false, "error": format!("{name} needs the chart")});
     }
     if let (Kind::Data, Some(p)) = (c.kind, state["prefsFile"].as_str()) {
@@ -673,6 +676,15 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
         return r;
     }
     if let Some(r) = mac_themes::run(ctx, name, a) {
+        return r;
+    }
+    if let Some(r) = mac_portfolios::run(ctx, name, a) {
+        return r;
+    }
+    if let Some(r) = mac_settings::run(ctx, name, a) {
+        return r;
+    }
+    if let Some(r) = mac_state::run(ctx, name, a) {
         return r;
     }
     match name {

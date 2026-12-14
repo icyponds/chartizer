@@ -374,8 +374,8 @@ by the core, `control::event_card`), `open_settings` (a section, or close), `ope
 `none` included, with `symbol` and the financials `tab`), `screenshot`; `list_tabs`, `select_tab`, `close_tab` and
 `close_window` answer for their one window. They have one window and no window tabs, so `new_window` and `new_tab`
 answer "… isn't available on Linux" / "on Windows". What a data command changes (saved strategies, the Options panel
-for the options builder, a forgotten sign-in) is applied there too. Android has no AI control: it has no transport for
-the bridge yet (see docs/parity.md).
+for the options builder, a forgotten sign-in) is applied there too. Android has no AI control, like the iPhone (see
+docs/parity.md).
 
 ## Settings and development notes
 
