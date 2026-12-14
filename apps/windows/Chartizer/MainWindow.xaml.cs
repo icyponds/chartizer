@@ -279,7 +279,7 @@ public sealed partial class MainWindow : Window
         SyncFeedButton();
         BuildIntervalChips();
         if (symbol != null || interval != null) FollowActive();
-        if (!drawDemoDone) { drawDemoDone = true; RestoreGrid(); await Task.Delay(300); DrawDemoIfAsked(); EventsDebug(); ScaleDebug(); FlashDebug(); SettingsBundleDebug(); ZoomDebug(); }
+        if (!drawDemoDone) { drawDemoDone = true; RestoreGrid(); await Task.Delay(300); DrawDemoIfAsked(); EventsDebug(); ScaleDebug(); FlashDebug(); SettingsBundleDebug(); ZoomDebug(); SeriesDebug(); }
         if (screenshot != null)
         {
             await Task.Delay(2500);
@@ -376,6 +376,10 @@ public sealed partial class MainWindow : Window
             if (Cmd(new { cmd = "drawState" })?["tool"] is null && EventClick(pressX, pressY, touch)) { Canvas.Invalidate(); return; }
             var r = Cmd(new { cmd = "tap", x = pressX, y = pressY, touch });
             if ((bool?)r?["placed"] == true) SaveChartSettings();
+            // No drawing placed or picked: the line, volume, profile or compare under the click (or none).
+            var ds = Cmd(new { cmd = "drawState" });
+            if ((bool?)r?["placed"] != true && ds?["tool"] is null && ds?["selected"] is null) SelectSeriesAt(pressX, pressY);
+            else if (ds?["selected"] is not null) selectedSeries = null;
             RefreshDrawTools();
         }
         Canvas.Invalidate();

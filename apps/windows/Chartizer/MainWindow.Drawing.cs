@@ -129,10 +129,15 @@ public sealed partial class MainWindow
         Root.KeyDown += (_, e) =>
         {
             if (e.OriginalSource is TextBox or AutoSuggestBox) return;
-            if (e.Key == Windows.System.VirtualKey.Escape) { SetTool(null); e.Handled = true; }
-            else if (e.Key is Windows.System.VirtualKey.Delete or Windows.System.VirtualKey.Back) { DeleteSelectedDrawing(); e.Handled = true; }
+            if (e.Key == Windows.System.VirtualKey.Escape) { SetTool(null); SelectSeries(null); e.Handled = true; }
+            else if (e.Key is Windows.System.VirtualKey.Delete or Windows.System.VirtualKey.Back)
+            {
+                if (!DeleteSelectedSeries()) DeleteSelectedDrawing();
+                e.Handled = true;
+            }
         };
         RefreshDrawTools();
+        InitSeriesMenu();
     }
 
     private void DeleteSelectedDrawing()
