@@ -31,7 +31,7 @@ against the code of each shell on 2026-12-14.
 | Watchlist: collapse a section | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 3 |
 | Watchlist tab strip (several lists side by side) | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 3 |
 | Watchlist rows: live price and change, tick flash, names under symbols (futures, econ, bonds, crypto, "Spread") | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core `chartizer_data::stream`, `names` |
-| Watchlist rows: ticker logos | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 4. Core logos.rs fetches and re-checks them; only the Apple shells draw them |
+| Watchlist rows: ticker logos | ✓ | ✓ | ✓ | open | open | iOS 2026-12-12 sim; Linux 2026-12-14 CI | Open: 4. Core logo.rs picks the logo and logos.rs fetches and re-checks them; Apple and Linux draw them |
 | Watchlist rows: flag, extended-hours price, D (delayed) / EOD badges | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 5 |
 | Chart: 13 chart types, volume, last-price tag | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | The core's draw list, painted with Core Graphics / Cairo / Win2D / Android canvas |
 | Chart style: bar thickness, area fill, baseline level and the other style settings | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 6 (themes and their colors are there) |
@@ -91,7 +91,7 @@ it, in one change. Technical follow-ups that aren't platform gaps are in `docs/f
    `set_index_feed` aren't available there either).
 3. Watchlists on Linux, Windows and Android: sections can't be collapsed, and there is no tab strip of lists (one
    list at a time from a menu).
-4. Linux, Windows and Android show no ticker logos (watchlist rows, Financials, Options).
+4. Windows and Android show no ticker logos (watchlist rows, Financials, Options).
 5. Watchlist rows on Linux, Windows and Android have no flag, no extended-hours price and no D / EOD badge for
    delayed data.
 6. The chart style settings (bar thickness, area fill, baseline level …) are missing on Linux, Windows and Android;
