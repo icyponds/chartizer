@@ -146,3 +146,34 @@ fn indicator_pane_axis_stretch_is_saved_with_the_indicator() {
     assert_eq!(s.command(&json!({"cmd":"paneAxisReset","x":x,"y":y}))["pane"], 0);
     assert_eq!(s.chart.panes[0].scale, 1.0);
 }
+
+#[test]
+fn vwap_anchor_bands_and_fill_from_the_settings_sheet() {
+    use chartizer_core::model::Interval;
+    use chartizer_core::session::demo_bars;
+    let mut s = Session::new(false);
+    s.interval = Interval::D1;
+    s.set_bars(demo_bars(300, 5, Interval::D1));
+    let id = s.command(&json!({"cmd":"addStudy","kind":"VWAP"}))["id"].as_str().unwrap().to_string();
+    let d = &s.command(&json!({"cmd":"studies"}))[0]["vwap"];
+    assert_eq!(d["anchor"], json!(null));
+    assert_eq!(d["anchors"][0][1], "Auto (year)");
+    let lines0 = s.chart.overlays[0].lines.len();
+    s.command(&json!({"cmd":"updateStudy","id":id,"vwap":{"anchor":"M","bands":[true,false,true],"fill":false}}));
+    let d = &s.command(&json!({"cmd":"studies"}))[0]["vwap"];
+    assert_eq!(d["anchor"], "M");
+    assert_eq!(d["bands"], json!([true, false, true]));
+    assert_eq!(d["fill"], false);
+    assert_eq!(s.chart.overlays[0].lines.len(), 5, "VWAP and ±1σ, ±3σ (was {lines0})");
+    let saved = s.settings_json();
+    assert_eq!(saved["studies"][0]["vw"]["anchor"], "M");
+    // "From a date…": the latest bar's day; a bad anchor is auto.
+    s.command(&json!({"cmd":"updateStudy","id":id,"vwap":{"anchor":"date"}}));
+    let a = s.command(&json!({"cmd":"studies"}))[0]["vwap"]["anchor"].as_str().unwrap().to_string();
+    assert!(a.starts_with("t:"), "{a}");
+    s.command(&json!({"cmd":"updateStudy","id":id,"vwap":{"anchor":"nope"}}));
+    assert_eq!(s.command(&json!({"cmd":"studies"}))[0]["vwap"]["anchor"], json!(null));
+    // Reset: back to the defaults.
+    s.command(&json!({"cmd":"updateStudy","id":id,"reset":true}));
+    assert!(s.settings_json()["studies"][0].get("vw").is_none());
+}
