@@ -295,7 +295,15 @@ class MainActivity : ComponentActivity() {
         val extra = { k: String -> intent.getStringExtra(k)?.takeIf { it.isNotEmpty() } }
         setContent {
             val ctx = LocalContext.current
-            val model = remember { ChartModel(false, ctx.filesDir).also { it.loadPrefs(extra("prefs"), extra("popup")); it.initPortfolios(); it.loadCryptoFeeds(ctx.cacheDir) } }
+            // Debug hooks: raw_prefs=<json> writes those keys into prefs.json first; panel_search=1 opens a panel's
+            // symbol switcher.
+            panelSearchAtStart = extra("panel_search") != null
+            val model = remember {
+                ChartModel(false, ctx.filesDir).also { m ->
+                    extra("raw_prefs")?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { o -> o.keys().forEach { k -> m.setRawPref(k, o.get(k)) } }
+                    m.loadPrefs(extra("prefs"), extra("popup")); m.initPortfolios(); m.loadCryptoFeeds(ctx.cacheDir)
+                }
+            }
             val system = extra("dark") != null || isSystemInDarkTheme()
             val dark = when (model.appearance) { "light" -> false; "dark" -> true; else -> system }
             val scheme = when {
@@ -575,7 +583,13 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     if (gridSheet) GridSheet(model, demo) { gridSheet = false }
     // Debug hook: popup=financials, financials-overview | -estimates | -dividends | -statements, financials-annual.
     // Debug hook: popup=options, or options:<preset name>.
-    if (options) OptionsSheet(model, demo, popup?.takeIf { it.startsWith("options:") }?.substringAfter(":")) { options = false }
+    // Hooks after the preset, separated by "|": save=<name> (saves it and opens Saved), zoom=<factor> (the payoff
+    // zoomed around the spot); popup=options-columns opens the Columns choice.
+    if (options) {
+        val parts = popup?.takeIf { it.startsWith("options:") }?.substringAfter(":")?.split("|")
+        val hooks = parts?.drop(1)?.associate { it.substringBefore("=") to it.substringAfter("=") } ?: emptyMap()
+        OptionsSheet(model, demo, parts?.firstOrNull()?.ifEmpty { null }, popup == "options-columns", hooks["save"], hooks["zoom"]?.toDoubleOrNull()) { options = false }
+    }
     if (portfolios) PortfoliosSheet(model, onChart = { sym -> portfolios = false; scope.launch { model.load(sym, null, false) } }) { portfolios = false }
     if (curve) CurveSheet(model, demo, extraOverlays) { curve = false }
     if (financials) FinancialsSheet(model, demo, popup?.removePrefix("financials-")?.takeIf { it in listOf("overview", "estimates", "dividends", "statements") }, popup == "financials-annual") { financials = false }

@@ -105,3 +105,10 @@ WAIT=15 shot perp-funding --es symbol "$(q 'HYPERLIQUID:BTCUSD.P')" --es interva
 shot index-feed --es symbol NAS100 --es interval 1h
 shot index-feed-menu --es symbol NAS100 --es interval 1h --es popup index-feed
 shot index-feed-perp --es symbol NAS100 --es interval 1h --es index_feed perp
+# Options: the Columns choice (each side; strikes, All, Greeks above the chain), a chain with the chosen columns,
+# a saved strategy (Saved menu open), the payoff zoomed in, and the title's symbol switcher.
+shot options-columns --es popup options-columns
+shot options-chain-columns --es popup options --es raw_prefs "$(q '{"options.columns.phone":["iv","delta","bid","ask"],"options.strikes":6}')"
+shot options-saved --es popup "$(q 'options:Iron condor|save=Weekly condor')"
+shot options-payoff-zoom --es popup "$(q 'options:Bull call spread|zoom=0.4')"
+shot financials-switcher --es popup financials --es panel_search 1
