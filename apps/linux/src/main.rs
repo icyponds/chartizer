@@ -799,7 +799,9 @@ fn build(app: &adw::Application) {
     }
     // Debug hook: CHARTIZER_WATCHLIST_OPS, a JSON array of watchlist edits applied at start (CI screenshots).
     if let Some(ops) = env("CHARTIZER_WATCHLIST_OPS").and_then(|j| serde_json::from_str::<Vec<serde_json::Value>>(&j).ok()) {
-        for op in ops {
+        // Once per config folder: a list it makes (by id) that is already there means the edits ran before.
+        let done = ops.iter().any(|op| op["op"] == "newList" && op["id"].as_str().is_some_and(|id| state.borrow().lists.watchlists.iter().any(|w| w.id == id)));
+        for op in ops.into_iter().filter(|_| !done) {
             state.borrow_mut().lists.apply(&op);
         }
         lists::rebuild_menu(&state, &ui);
