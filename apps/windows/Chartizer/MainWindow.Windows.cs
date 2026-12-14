@@ -108,6 +108,9 @@ public sealed partial class MainWindow
 
     private void WindowClosed()
     {
+        // The charts are freed after this: nothing may tick on them any more (a pending zoom save runs now).
+        perpTimer?.Stop();
+        if (zoomSave?.IsEnabled == true) { zoomSave.Stop(); SaveChartSettings(); }
         OpenWindows.Remove(this);
         if (LastActive == this) LastActive = null;
         if (IsMainWindow)
