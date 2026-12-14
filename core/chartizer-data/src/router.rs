@@ -1,6 +1,6 @@
-//! Leaf routing as the Mac's RoutedProvider did it (DataProvider.swift; the Swift copy remains only as the
-//! CHARTIZER_RUST_CORE_OFF fallback): which source serves a plain symbol, the fallbacks between them, the connected
-//! brokers in front of Yahoo, the WTI roll fix, and each series' cleaning. Every platform routes through here.
+//! Leaf routing as the Mac's RoutedProvider did it in Swift (until step 9 of docs/port-plan.md; RoutedProvider now
+//! calls here): which source serves a plain symbol, the fallbacks between them, the connected brokers in front of
+//! Yahoo, the WTI roll fix, and each series' cleaning. Every platform routes through here.
 //!
 //! What the Mac and iPhone keep for themselves comes back in `Notes`: the names and currencies Yahoo answered (their
 //! SymbolNames) and where each crypto chart's bars came from (describe_symbol's bar_sources).

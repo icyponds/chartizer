@@ -247,7 +247,7 @@ final class Store {
     var dataProvider: DataProvider {
         // Crypto -> Coinbase, "AAPL/COST"-style expressions, stocks -> Yahoo (or Tradier when chosen).
         // Stocks, ETFs, indices: connected brokers first (Settings → Data sources), Yahoo for the rest.
-        RoutedProvider(stocks: BrokerFirstProvider(fallback: YahooProvider()))
+        RoutedProvider()
     }
 
     // MARK: Chart UI state used by App/ChartView (missing from the v2 Store.swift)
@@ -1062,32 +1062,13 @@ func searchAssemble(_ q: String, watchlistSymbols: [String], name: (String) -> S
 func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [SearchHit] {
     let raw = q.trimmingCharacters(in: .whitespaces)
     guard !raw.isEmpty else { return [] }
-    // Both requests made by chartizer-data (search_fetch) when the data feeds run on the core.
+    // Both requests made by chartizer-data (search_fetch); the watchlist's and the crypto directory's hits without them.
     var ask: [String: Any] = ["q": raw]
     if let c = searchContinuousCandidate(raw) { ask["continuous"] = c }
-    if RustCore.enabled, RustCore.dataFeeds, let r = try? await RustData.call("searchFetch", ask) {
-        let data: (String) -> Data? = { k in (r[k] as? String).flatMap { Data(base64Encoded: $0) } }
-        return searchAssemble(raw, watchlistSymbols: watchlistSymbols, continuous: data("continuous"),
-                              crypto: CryptoDirectory.shared.search(raw), yahoo: data("yahoo"))
-    }
-    var continuous: Data?
-    if let uq = searchContinuousCandidate(raw) {
-        let y = SymbolMap.yahoo(uq)
-        if let u = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(y.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? y)?range=5d&interval=1d") {
-            var req = URLRequest(url: u, timeoutInterval: 6); req.setValue("Mozilla/5.0 (Macintosh)", forHTTPHeaderField: "User-Agent")
-            if let (d, r) = try? await Platform.session.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 { continuous = d }
-        }
-    }
-    let crypto = CryptoDirectory.shared.search(raw)
-    var yahoo: Data?
-    if Expr.parse(raw) == nil, var c = URLComponents(string: "https://query2.finance.yahoo.com/v1/finance/search") {
-        c.queryItems = [.init(name: "q", value: raw.replacingOccurrences(of: "!", with: "")),
-                        .init(name: "quotesCount", value: "20"), .init(name: "newsCount", value: "0")]
-        var req = URLRequest(url: c.url!)
-        req.setValue("Mozilla/5.0 (Macintosh)", forHTTPHeaderField: "User-Agent")
-        yahoo = try? await Platform.session.data(for: req).0
-    }
-    return searchAssemble(raw, watchlistSymbols: watchlistSymbols, continuous: continuous, crypto: crypto, yahoo: yahoo)
+    let r = (try? await RustData.call("searchFetch", ask)) ?? [:]
+    let data: (String) -> Data? = { k in (r[k] as? String).flatMap { Data(base64Encoded: $0) } }
+    return searchAssemble(raw, watchlistSymbols: watchlistSymbols, continuous: data("continuous"),
+                          crypto: CryptoDirectory.shared.search(raw), yahoo: data("yahoo"))
 }
 
 /// One symbol's live quote, observed individually by the views that show it.

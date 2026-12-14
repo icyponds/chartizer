@@ -179,9 +179,8 @@ open dist/Chartizer.app
 
 The Rust core is required: there is no Swift-only build any more. Plain `swift build` / `swift test` need
 `build/rust/ChartizerFFI.xcframework` (made by `scripts/build-rust-core.sh macos` or `./build.sh`) and stop with a
-message saying so when it is missing. At run time `CHARTIZER_RUST_CORE_OFF=1` switches the few paths that still have
-Swift code (formula parsing and combining, volume profiles, portfolios, financials keys and quarter labels, the futures
-curve's shape, the Yahoo parse) to it, and `CHARTIZER_RUST_DATA=0` keeps the Yahoo parse in Swift.
+message saying so when it is missing. No logic has a Swift copy left to switch to: the Swift code is the shell (views,
+windows, menus, platform services) over the core.
 
 
 ### Checks

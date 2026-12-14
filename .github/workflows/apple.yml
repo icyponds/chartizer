@@ -31,8 +31,6 @@ jobs:
         run: scripts/build-rust-core.sh
       - name: Swift tests (Rust core)
         run: swift test
-      - name: Swift tests (Rust core switched off at run time)
-        run: CHARTIZER_RUST_CORE_OFF=1 swift test
       - name: Definition of done
         run: scripts/check-dod.sh
       - name: Mac app

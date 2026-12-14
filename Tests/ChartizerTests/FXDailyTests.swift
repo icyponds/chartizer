@@ -2,14 +2,13 @@ import XCTest
 @testable import Chartizer
 
 final class FXDailyTests: XCTestCase {
-    /// Yahoo's daily FX close is the day's open; each day should close where the next opens, the last at the live price.
-    func testClosesComeFromNextOpen() {
-        let d0 = Date(timeIntervalSince1970: 1_796_000_000)
-        let bars = [
-            Bar(time: d0, open: 1.0890, high: 1.0891, low: 1.0782, close: 1.0892, volume: 0),
-            Bar(time: d0.addingTimeInterval(86400), open: 1.0767, high: 1.0848, low: 1.0765, close: 1.0762, volume: 0),
-        ]
-        let fixed = YahooProvider.fixFXDailyCloses(bars, last: 1.0791)
+    /// Yahoo's daily FX close is the day's open; each day should close where the next opens, the last at the live price
+    /// (chartizer-data's Yahoo parse).
+    func testClosesComeFromNextOpen() throws {
+        let body = #"{"chart":{"result":[{"meta":{"currency":"USD","regularMarketPrice":1.0791},"timestamp":[1796000000,1796086400],"#
+            + #""indicators":{"quote":[{"open":[1.0890,1.0767],"high":[1.0891,1.0848],"low":[1.0782,1.0765],"close":[1.0892,1.0762],"volume":[0,0]}]}}],"error":null}}"#
+        let fixed = try XCTUnwrap(RustCore.yahooBars(Data(body.utf8), symbol: "EURUSD=X", fxFix: true)).get().bars
+        XCTAssertEqual(fixed.count, 2)
         XCTAssertEqual(fixed[0].close, 1.0767, accuracy: 1e-9)
         XCTAssertEqual(fixed[1].close, 1.0791, accuracy: 1e-9)
         XCTAssertEqual(fixed[0].low, 1.0767, accuracy: 1e-9)

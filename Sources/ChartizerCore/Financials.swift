@@ -58,85 +58,22 @@ struct FinPoint: Sendable { let date: Date; let value: Double }
 
 actor FinancialsProvider {
     static let shared = FinancialsProvider()
-    private let session: URLSession = {
-        let c = URLSessionConfiguration.ephemeral          // in-memory cookies only
-        c.timeoutIntervalForRequest = 15
-        c.httpCookieAcceptPolicy = .always
-        return URLSession(configuration: c)
-    }()
-    private let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
-    private var crumb: String?
     private var cache: [String: (Date, Financials)] = [:]
 
-    private func get(_ url: URL) async throws -> (Data, Int) {
-        var r = URLRequest(url: url)
-        r.setValue(ua, forHTTPHeaderField: "User-Agent")
-        let (d, resp) = try await session.data(for: r)
-        return (d, (resp as? HTTPURLResponse)?.statusCode ?? 0)
-    }
-
-    /// `yahooJSON`'s answer as the bytes fetched (a JSON object, else it's asked again with a new crumb).
+    /// A Yahoo API answer fetched in chartizer-data's crumb session (yahoo_crumb_bytes), as the bytes it came as.
+    /// Also used by the options chain.
     func yahooData(_ comps: URLComponents) async throws -> Data {
-        // chartizer-data's crumb session (yahoo_crumb_bytes) when the data feeds run on the core.
-        if RustCore.enabled, RustCore.dataFeeds, let url = comps.url {
-            let r = try await RustData.call("yahooCrumbData", ["url": url.absoluteString])
-            guard let b = (r["body"] as? String).flatMap({ Data(base64Encoded: $0) }) else { throw DataError.badResponse("Unexpected response") }
-            return b
-        }
-        var lastError: Error?
-        for attempt in 0..<2 {
-            do {
-                let crumb = try await getCrumb(force: attempt > 0)
-                var c = comps
-                c.queryItems = (c.queryItems ?? []) + [.init(name: "crumb", value: crumb)]
-                let url = c.url!
-                let (d, code) = try await get(url)
-                guard code == 200, (try JSONSerialization.jsonObject(with: d)) is [String: Any] else {
-                    throw DataError.badResponse("HTTP \(code) from \(url.host ?? "Yahoo")")
-                }
-                return d
-            } catch { lastError = error }
-        }
-        throw lastError ?? DataError.badResponse("Yahoo request failed")
-    }
-
-    private func json(_ url: URL) async throws -> [String: Any] {
-        let (d, code) = try await get(url)
-        guard code == 200, let o = try JSONSerialization.jsonObject(with: d) as? [String: Any] else {
-            throw DataError.badResponse("HTTP \(code) from \(url.host ?? "Yahoo")")
-        }
-        return o
-    }
-
-    private func getCrumb(force: Bool = false) async throws -> String {
-        if let crumb, !force { return crumb }
-        _ = try? await get(URL(string: "https://fc.yahoo.com")!)             // sets the anonymous session cookie
-        let (d, code) = try await get(URL(string: "https://query1.finance.yahoo.com/v1/test/getcrumb")!)
-        let c = String(decoding: d, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard code == 200, !c.isEmpty, !c.contains("<") else { throw DataError.badResponse("Yahoo refused the session (HTTP \(code))") }
-        crumb = c
-        return c
-    }
-
-    /// A Yahoo API call with the session crumb (retried once with a new session). Also used by the options chain.
-    func yahooJSON(_ comps: URLComponents) async throws -> [String: Any] {
-        var lastError: Error?
-        for attempt in 0..<2 {
-            do {
-                let crumb = try await getCrumb(force: attempt > 0)
-                var c = comps
-                c.queryItems = (c.queryItems ?? []) + [.init(name: "crumb", value: crumb)]
-                return try await json(c.url!)
-            } catch { lastError = error }
-        }
-        throw lastError ?? DataError.badResponse("Yahoo request failed")
+        guard let url = comps.url else { throw DataError.badResponse("Unexpected request") }
+        let r = try await RustData.call("yahooCrumbData", ["url": url.absoluteString])
+        guard let b = (r["body"] as? String).flatMap({ Data(base64Encoded: $0) }) else { throw DataError.badResponse("Unexpected response") }
+        return b
     }
 
     /// The financials last loaded, from the core's disk copy (no network): the window shows them at once while
-    /// `load` refreshes. Nil without one (or with the Rust data feeds off).
+    /// `load` refreshes. Nil without one.
     func cached(_ raw: String) async -> Financials? {
         if let (_, f) = cache[SymbolMap.yahoo(raw)] { return f }
-        guard RustCore.enabled, RustCore.dataFeeds, let r = try? await RustData.call("finCached", ["symbol": raw]),
+        guard let r = try? await RustData.call("finCached", ["symbol": raw]),
               let o = r["r"] as? [String: Any] else { return nil }
         return RustFinancials.financials(o)
     }
@@ -148,22 +85,10 @@ actor FinancialsProvider {
         let sym = SymbolMap.yahoo(raw)
         if let (t, f) = cache[sym], Date().timeIntervalSince(t) < 30 * 60 { return f }
         // Fetched and merged by chartizer-data (financials(): Yahoo in its crumb session, SEC filings kept a day on
-        // disk, Nasdaq); the Swift fetches below are the CHARTIZER_RUST_DATA=0 / RUST_CORE_OFF path.
-        if RustCore.enabled, RustCore.dataFeeds {
-            let r = try await RustData.call("finLoad", ["symbol": raw, "contact": LocalPrefs.shared.string("secContact")])
-            guard let o = r["r"] as? [String: Any] else { throw DataError.badResponse("No financial data for \(SymbolMap.display(raw))") }
-            let f = RustFinancials.financials(o)
-            cache[sym] = (Date(), f)
-            return f
-        }
-        async let series = timeseries(sym)
-        async let summary = quoteSummary(sym)
-        async let filings = SECFacts.shared.series(raw)
-        async let forecasts = nasdaqForecasts(sym)
-        let (ts, sm, sec, fc) = (await series, await summary, await filings, await forecasts)
-        guard let f = Self.assemble(timeseries: ts, summary: sm, sec: sec, nasdaq: fc) else {
-            throw DataError.badResponse("No financial data for \(SymbolMap.display(raw))")
-        }
+        // disk, Nasdaq).
+        let r = try await RustData.call("finLoad", ["symbol": raw, "contact": LocalPrefs.shared.string("secContact")])
+        guard let o = r["r"] as? [String: Any] else { throw DataError.badResponse("No financial data for \(SymbolMap.display(raw))") }
+        let f = RustFinancials.financials(o)
         cache[sym] = (Date(), f)
         return f
     }
@@ -179,69 +104,14 @@ actor FinancialsProvider {
         return (reply["r"] as? [String: Any]).map(RustFinancials.financials)
     }
 
-    private func data(_ url: URL) async throws -> Data {
-        let (d, code) = try await get(url)
-        guard code == 200 else { throw DataError.badResponse("HTTP \(code) from \(url.host ?? "Yahoo")") }
-        return d
-    }
-
-    // MARK: timeseries
-
-    typealias Series = [String: [(Date, Double)]]
-
-    private func timeseries(_ sym: String) async -> Data? {
-        let types = ["quarterlyDilutedEPS", "quarterlyTotalRevenue", "annualDilutedEPS", "annualTotalRevenue"]
-        var c = URLComponents(string: "https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/\(sym)")!
-        c.queryItems = [.init(name: "symbol", value: sym), .init(name: "type", value: types.joined(separator: ",")),
-                        .init(name: "period1", value: "493590046"),
-                        .init(name: "period2", value: String(Int(Date().timeIntervalSince1970)))]
-        return try? await data(c.url!)
-    }
-
-    // MARK: quoteSummary
-
-    private func quoteSummary(_ sym: String) async -> Data? {
-        for attempt in 0..<2 {
-            do {
-                let crumb = try await getCrumb(force: attempt > 0)
-                var c = URLComponents(string: "https://query2.finance.yahoo.com/v10/finance/quoteSummary/\(sym)")!
-                c.queryItems = [.init(name: "modules", value: "price,summaryDetail,defaultKeyStatistics,earningsTrend,earningsHistory,calendarEvents,earnings"),
-                                .init(name: "crumb", value: crumb)]
-                let d = try await data(c.url!)
-                if Self.hasSummary(d) { return d }
-            } catch {}
-        }
-        return nil
-    }
-
-    /// Whether a quoteSummary answer has a result (else it's asked again with a new session).
+    /// Whether a quoteSummary answer has a result (financials.rs; chartizer-data asks again with a new session if not).
     static func hasSummary(_ d: Data?) -> Bool {
         guard let d else { return false }
         return (RustCore.r("finSummaryOK", ["summary": d.base64EncodedString()]) as? Bool) == true
     }
 
-    // MARK: releases and forecasts
-
-    /// Nasdaq's consensus EPS forecasts (US listings): fills periods Yahoo has no estimate for, and adds the later ones.
-    private func nasdaqForecasts(_ sym: String) async -> Data? {
-        guard !sym.contains("."), !sym.contains("^"), !sym.contains("="), !sym.contains("-"),
-              let url = URL(string: "https://api.nasdaq.com/api/analyst/\(sym)/earnings-forecast") else { return nil }
-        var req = URLRequest(url: url)
-        req.setValue(ua, forHTTPHeaderField: "User-Agent")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        return try? await session.data(for: req).0
-    }
-
-    static func key(_ d: Date) -> String {
-        if RustCore.enabled, let r = RustCore.finKey(d) { return r }
-        // Fiscal periods end on slightly different days (e.g. Sep 28 vs Sep 30); key by the nearest month end.
-        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
-        let shifted = d.addingTimeInterval(86400 * 7)
-        let c = cal.dateComponents([.year, .month], from: shifted)
-        let prev = cal.date(byAdding: .month, value: -1, to: cal.date(from: c)!)!
-        let p = cal.dateComponents([.year, .month], from: prev)
-        return String(format: "%04d-%02d", p.year!, p.month!)
-    }
+    /// A period's key, "yyyy-MM" of the month end nearest its end (fiscal periods end on slightly different days).
+    static func key(_ d: Date) -> String { RustCore.finKey(d) ?? "" }
 }
 
 // MARK: - E / D marker popovers
@@ -262,13 +132,8 @@ extension Financials {
     }
 }
 
-func quarterLabel(_ end: Date) -> String {
-    if RustCore.enabled, let r = RustCore.quarterLabel(end) { return r }
-    // Fiscal quarters end on or near a month end (e.g. Sep 26 for "September"); bucket by that month.
-    let k = FinancialsProvider.key(end)                  // "2026-09"
-    let y = Int(k.prefix(4)) ?? 0, m = Int(k.suffix(2)) ?? 1
-    return "Q\((m - 1) / 3 + 1) \(y)"
-}
+/// "Q3 2026": the calendar quarter of the month a fiscal quarter ends in (e.g. Sep 26 for "September").
+func quarterLabel(_ end: Date) -> String { RustCore.quarterLabel(end) ?? "" }
 
 struct EventDetailView: View {
     enum Kind: Equatable { case earnings, upcoming, dividend }
@@ -385,54 +250,9 @@ struct EventDetailView: View {
 
 // MARK: - SEC EDGAR company facts (XBRL from 10-Q / 10-K filings)
 
-/// Reported revenue, GAAP diluted EPS, gross profit, operating and net income from SEC filings. Free and official.
-/// Quarterly values are 3-month facts; Q4 (not filed on its own) is derived as fiscal year minus Q1–Q3.
-/// The CHARTIZER_RUST_DATA=0 path (chartizer-data's sec_series otherwise): the parsed series are kept on disk for
-/// 24 hours in the core's compact file (`CIK….series.json`, a few KB), not SEC's multi-MB raw answer.
-actor SECFacts {
-    static let shared = SECFacts()
-    private var mem: [Int: [String: [(Date, Double)]]] = [:]
-    private let dir: URL = Platform.cacheDir.appendingPathComponent("sec", isDirectory: true)
-
-    func series(_ symbol: String) async -> [String: [(Date, Double)]] {
-        guard SymbolMap.hasFinancials(symbol), let cik = await SECEarnings.shared.cikNumber(symbol) else { return [:] }
-        if let m = mem[cik] { return m }
-        let file = dir.appendingPathComponent(String(format: "CIK%010d.series.json", cik))
-        let disk = Self.readCompact(file)
-        if let disk, Date().timeIntervalSince(disk.fetched) < 86400 { mem[cik] = disk.series; return disk.series }
-        var req = URLRequest(url: URL(string: String(format: "https://data.sec.gov/api/xbrl/companyfacts/CIK%010d.json", cik))!)
-        req.timeoutInterval = 30
-        for (k, v) in await SECEarnings.shared.requestHeaders { req.setValue(v, forHTTPHeaderField: k) }
-        var out: [String: [(Date, Double)]]?
-        if let (d, r) = try? await Platform.session.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200, let parsed = Self.parse(d, now: Date()) {
-            out = parsed
-            Self.writeCompact(parsed, to: file)
-        } else {
-            out = disk?.series                       // a stale copy beats nothing
-        }
-        guard let out else { return [:] }
-        mem[cik] = out
-        return out
-    }
-
-    /// `{"fetched": t, "series": {name: [[t, v]]}}` (chartizer-data's sec_compact_json).
-    static func writeCompact(_ s: [String: [(Date, Double)]], to file: URL) {
-        let series = s.mapValues { (pts: [(Date, Double)]) -> [[Double]] in pts.map { (p: (Date, Double)) -> [Double] in [p.0.timeIntervalSince1970, p.1] } }
-        let o: [String: Any] = ["fetched": Date().timeIntervalSince1970, "series": series]
-        guard let d = try? JSONSerialization.data(withJSONObject: o) else { return }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? d.write(to: file, options: .atomic)
-    }
-
-    static func readCompact(_ file: URL) -> (series: [String: [(Date, Double)]], fetched: Date)? {
-        guard let d = try? Data(contentsOf: file), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
-              let t = (o["fetched"] as? NSNumber)?.doubleValue, let s = o["series"] as? [String: [[Double]]] else { return nil }
-        let series = s.mapValues { (pts: [[Double]]) -> [(Date, Double)] in
-            pts.compactMap { (p: [Double]) -> (Date, Double)? in p.count == 2 ? (Date(timeIntervalSince1970: p[0]), p[1]) : nil }
-        }
-        return (series, Date(timeIntervalSince1970: t))
-    }
-
+/// Reported revenue, GAAP diluted EPS, gross profit, operating and net income from SEC filings (fetched and kept by
+/// chartizer-data's sec_series). Quarterly values are 3-month facts; Q4 (not filed on its own) is fiscal year minus Q1–Q3.
+enum SECFacts {
     /// companyfacts JSON to the quarterly and annual series (financials.rs); nil when it has no us-gaap facts.
     static func parse(_ data: Data, now: Date) -> [String: [(Date, Double)]]? {
         let a: [String: Any] = ["body": data.base64EncodedString(), "t": RustCore.hex(now.timeIntervalSince1970)]

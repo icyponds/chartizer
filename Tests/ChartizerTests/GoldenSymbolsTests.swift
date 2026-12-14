@@ -5,18 +5,8 @@ import XCTest
 /// CurveSpec, IndexCFD) return for a broad list of real-world symbols. Runs only when asked:
 /// `GOLDEN_OUT=core/golden swift test --filter GoldenSymbolsTests`.
 final class GoldenSymbolsTests: XCTestCase {
-    // The goldens were the Swift code's answers (the reference the Rust core is checked against). The parts with a Swift
-    // copy left are still written with the Rust core off (GOLDEN_VIA_RUST=1 writes the Rust core's instead); the rest
-    // (indicators, bars, symbols, option math…) only exist in the Rust core now, and must export unchanged.
-    override func setUp() {
-        super.setUp()
-        RustCore.enabled = ProcessInfo.processInfo.environment["GOLDEN_VIA_RUST"] == "1"
-    }
-
-    override func tearDown() {
-        RustCore.enabled = ProcessInfo.processInfo.environment["CHARTIZER_RUST_CORE_OFF"] != "1"
-        super.tearDown()
-    }
+    // The goldens were the Swift code's answers (the reference the Rust core is checked against). The Swift copies are
+    // gone (step 9 of docs/port-plan.md): every part comes from the Rust core now, and must export unchanged.
 
     static let symbols: [String] = [
         // Stocks and ETFs

@@ -5,10 +5,9 @@ import ChartizerFFI
 /// logic. Required (Package.swift, build.sh, build-ios.sh and ios/project.yml all link it). Most of that logic has no
 /// Swift copy any more: bars (clean, resample, aggregate, Heikin-Ashi), indicators, moving averages, VWAP, symbol rules
 /// and instruments, time zones, futures names, option math and strategies, formulas' values, magnet, the visual order, the chart's viewport; the Swift
-/// functions are thin wrappers over the calls here (RustCorePure.swift has the small ones). A few paths still keep
-/// their Swift code as a fallback, used when `RustCore.enabled` is off or the Rust side can't answer: formula parsing
-/// and combining (Expr.parse, ExpressionProvider.combine), volume profiles (VolumeProfile.build / fixed), portfolios
-/// (PortfolioEngine), financials keys and quarter labels, the futures curve's shape, the Yahoo chart parse.
+/// functions are thin wrappers over the calls here (RustCorePure.swift has the small ones). Formula parsing and
+/// combining, volume profiles, portfolios, financials keys and quarter labels, the futures curve and the Yahoo chart
+/// parse have no Swift copy left either, nor any data feed's fetch or routing (chartizer-data does them).
 ///
 /// The hot paths (bars, indicators, moving averages, symbols, option math, the Yahoo parse, per-bar sessions and
 /// buckets, magnet) are direct C calls (core/chartizer-ffi/src/swift_fast.rs): a `[Bar]` crosses as its own storage
@@ -16,15 +15,6 @@ import ChartizerFFI
 /// as JSON (`cz_swift_call`, `{"fn":"swift.<name>"}`, swift_call.rs and swift_pure.rs) where numbers never go through
 /// decimal text: scalars cross as their bit pattern (16 hex digits), arrays as base64 of their bytes.
 enum RustCore {
-    /// On unless `CHARTIZER_RUST_CORE_OFF=1`: switches the paths that still have a Swift fallback (see above) to it;
-    /// everything else runs on the Rust core regardless. The Swift-against-Rust tests switch it.
-    nonisolated(unsafe) static var enabled = ProcessInfo.processInfo.environment["CHARTIZER_RUST_CORE_OFF"] != "1"
-
-    /// Yahoo's chart responses read by chartizer-data too, unless `CHARTIZER_RUST_DATA=0`. Foundation's JSON reader
-    /// rounds some 17-digit numbers (often prices below 1) one bit off the nearest double; the Rust reader returns the
-    /// nearest one (RustCoreTests.testYahooParse), so those bars can differ from the Swift path's in the last bit.
-    nonisolated(unsafe) static var dataFeeds = ProcessInfo.processInfo.environment["CHARTIZER_RUST_DATA"] != "0"
-
     /// The device's zone (what ExpressionProvider.bucket and a default Calendar use), for the functions that read one.
     static var deviceZone: String { TimeZone.current.identifier }
 
@@ -387,7 +377,7 @@ enum RustCore {
         return r
     }
 
-    /// `daily`: an intraday series continuing the daily one (PortfolioEngine.resumeState).
+    /// `daily`: the daily series an intraday one continues (from where it stood the day before its first bar).
     static func portfolio(_ p: Portfolio, _ input: PortfolioEngine.Input, interval: Interval, daily: PortfolioResult?) -> PortfolioResult? {
         let pf: [String: Any] = [
             "name": p.name, "start": hex(p.start.timeIntervalSince1970), "startValue": hex(p.startValue), "rebalance": p.rebalance.rawValue,

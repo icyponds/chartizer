@@ -130,21 +130,11 @@ extension Expr {
 /// Fetches, downsamples and caches logos. At most 4 downloads run at a time.
 actor LogoStore {
     static let shared = LogoStore()
-    private let dir: URL = {
-        let d = Platform.cacheDir.appendingPathComponent("logos", isDirectory: true)
-        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        return d
-    }()
-    private let maxAge: TimeInterval = 30 * 86400
     private let memory = NSCache<NSString, PlatformImage>()
     private var misses: Set<String> = []
     private var inFlight: [String: Task<PlatformImage?, Never>] = [:]
     private var running = 0
     private var waiters: [CheckedContinuation<Void, Never>] = []
-
-    private func fileName(_ key: String) -> String {
-        key.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
-    }
 
     nonisolated func cached(_ key: String) -> PlatformImage? { LogoMemory.shared.object(forKey: key as NSString) }
 
@@ -161,16 +151,10 @@ actor LogoStore {
         return img
     }
 
-    private func fresh(_ url: URL) -> Bool {
-        guard let a = try? FileManager.default.attributesOfItem(atPath: url.path), let d = a[.modificationDate] as? Date else { return false }
-        return Date().timeIntervalSince(d) < maxAge
-    }
-
     /// "Clear cache": the logos no source had are asked again.
     func forget() { misses.removeAll() }
 
     private func loadUncached(key: String, urls: [URL]) async -> PlatformImage? {
-        guard RustCore.enabled, RustCore.dataFeeds else { return await loadSwift(key: key, urls: urls) }
         let l = (try? await RustData.call("logoLookup", ["key": key])) ?? [:]
         if let p = l["png"] as? String, let d = FileManager.default.contents(atPath: p), let img = PlatformImage(data: d) {
             if (l["due"] as? Bool) == true { Task { await self.recheck(key: key, urls: urls) } }
@@ -218,28 +202,6 @@ actor LogoStore {
             LogoMemory.shared.setObject(img, forKey: key as NSString)
             NotificationCenter.default.post(name: .logoChanged, object: nil, userInfo: ["key": key])
         }
-    }
-
-    /// CHARTIZER_RUST_CORE_OFF / CHARTIZER_RUST_DATA=0: the Swift cache (refetched after 30 days).
-    private func loadSwift(key: String, urls: [URL]) async -> PlatformImage? {
-        let png = dir.appendingPathComponent(fileName(key) + ".png")
-        let miss = dir.appendingPathComponent(fileName(key) + ".miss")
-        if fresh(png), let d = try? Data(contentsOf: png), let img = PlatformImage(data: d) { return img }
-        if fresh(miss) { return nil }
-        await acquire()
-        defer { release() }
-        for url in urls {
-            var r = URLRequest(url: url, timeoutInterval: 12)
-            r.setValue("Mozilla/5.0 (Macintosh) Chartizer", forHTTPHeaderField: "User-Agent")
-            guard let (d, resp) = try? await Platform.session.data(for: r),
-                  (resp as? HTTPURLResponse)?.statusCode == 200, d.count > 100,
-                  let small = Self.downsample(d, px: 36) else { continue }
-            try? small.write(to: png)
-            try? FileManager.default.removeItem(at: miss)
-            return PlatformImage(data: small)
-        }
-        FileManager.default.createFile(atPath: miss.path, contents: Data())
-        return nil
     }
 
     private func acquire() async {

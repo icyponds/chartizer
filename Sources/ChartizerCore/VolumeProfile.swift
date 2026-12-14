@@ -79,32 +79,7 @@ enum VolumeProfile {
 
     /// One profile from the bars between `from` and `to` (nil: every bar).
     static func build(_ bars: ArraySlice<Bar>, rows n: Int, valueArea: Double, from: Date? = nil, to: Date? = nil) -> VPProfile? {
-        if RustCore.enabled, let r = RustCore.profile(bars, rows: n, valueArea: valueArea, from: from, to: to) { return r }
-        let bs = bars.filter { b in (from.map { b.time >= $0 } ?? true) && (to.map { b.time < $0 } ?? true) && b.volume > 0 }
-        guard let lo = bs.map(\.low).min(), let hi = bs.map(\.high).max(), hi > lo, n > 0 else { return nil }
-        let step = (hi - lo) / Double(n)
-        var rows = [VPRow](repeating: VPRow(up: 0, down: 0), count: n)
-        for b in bs {
-            let up = b.close >= b.open
-            let r0 = min(n - 1, max(0, Int((b.low - lo) / step))), r1 = min(n - 1, max(0, Int((b.high - lo) / step)))
-            let span = max(b.high - b.low, step * 1e-9)
-            for k in r0...r1 {
-                // Share of the bar's range inside this row.
-                let a = max(b.low, lo + Double(k) * step), z = min(b.high, lo + Double(k + 1) * step)
-                let part = r0 == r1 ? 1 : max(0, z - a) / span
-                if up { rows[k].up += b.volume * part } else { rows[k].down += b.volume * part }
-            }
-        }
-        let poc = rows.indices.max { rows[$0].total < rows[$1].total } ?? 0
-        // Value area: grow from the POC towards the heavier neighbour until it holds `valueArea` of the volume.
-        let total = rows.reduce(0) { $0 + $1.total }, target = total * min(max(valueArea, 1), 100) / 100
-        var a = poc, z = poc, sum = rows[poc].total
-        while sum < target && (a > 0 || z < n - 1) {
-            let below = a > 0 ? rows[a - 1].total : -1, above = z < n - 1 ? rows[z + 1].total : -1
-            if above >= below { z += 1; sum += rows[z].total } else { a -= 1; sum += rows[a].total }
-        }
-        let start = bs.first!.time, end = to ?? bs.last!.time.addingTimeInterval(1)
-        return VPProfile(start: from ?? start, end: end, lo: lo, step: step, rows: rows, poc: poc, vaLow: a, vaHigh: z)
+        RustCore.profile(bars, rows: n, valueArea: valueArea, from: from, to: to) ?? nil
     }
 
     /// The period a profile covers by default on a chart of `iv`: the next timeframe up.
@@ -129,29 +104,8 @@ enum VolumeProfile {
     static func fixed(chart: [Bar], fine: [Bar]?, chartInterval: Interval, period: Interval, rows: Int, valueArea: Double,
                       utc: Bool) -> [VPProfile] {
         guard !chart.isEmpty else { return [] }
-        if RustCore.enabled, let r = RustCore.profiles(chart: chart, fine: fine, chartInterval: chartInterval, period: period, rows: rows,
-                                                       valueArea: valueArea, utc: utc) { return r }
-        let p = span(period) < span(chartInterval) ? chartInterval : period
-        let fineStart = fine?.first?.time ?? .distantFuture
-        var out: [VPProfile] = []
-        var i = 0
-        let fineSlice = fine.map { ArraySlice($0) }
-        while i < chart.count {
-            let s = periodStart(chart[i].time, p, utc: utc)
-            var j = i
-            while j + 1 < chart.count, periodStart(chart[j + 1].time, p, utc: utc) == s { j += 1 }
-            let end = j + 1 < chart.count ? chart[j + 1].time : chart[j].time.addingTimeInterval(span(chartInterval) * 60)
-            var prof: VPProfile?
-            if let f = fineSlice, chart[i].time >= fineStart {
-                prof = build(f[lowerBound(f, chart[i].time)..<lowerBound(f, end)], rows: rows, valueArea: valueArea, from: chart[i].time, to: end)
-            }
-            if prof == nil && span(chartInterval) < span(p) {
-                prof = build(chart[i...j], rows: rows, valueArea: valueArea, from: chart[i].time, to: end)
-            }
-            if let pr = prof { out.append(pr) }
-            i = j + 1
-        }
-        return out
+        return RustCore.profiles(chart: chart, fine: fine, chartInterval: chartInterval, period: period, rows: rows, valueArea: valueArea,
+                                 utc: utc) ?? []
     }
 
     /// First index with time ≥ t.

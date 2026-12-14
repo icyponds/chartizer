@@ -141,7 +141,7 @@ against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each 
 - Mac and iOS run on the same Rust core, which is required (`Sources/ChartizerCore/RustCore.swift`, RustCorePure.swift):
   `scripts/build-rust-core.sh` builds `build/rust/ChartizerFFI.xcframework` (static, needs rustup + the Apple targets;
   skips slices whose sources didn't change), `./build.sh` and the Xcode project's "Rust core" build phase run it,
-  Package.swift stops with a message when it is missing. Most platform-neutral logic has no Swift copy left (bars,
+  Package.swift stops with a message when it is missing. No platform-neutral logic has a Swift copy left (bars,
   indicators, MAs, VWAP, symbol rules, instruments, time zones, futures names, option math and strategies, option chain
   parsing and pricing, the strategy builder (presets, legs) and the options view's logic (chain table, payoff chart numbers), formula values, magnet, the price chart's visual order (layers.rs, which the core's draw list follows too), the chart's viewport (viewport.rs: bars in view, auto-fit and price scales, zoom / pan / price-axis gestures; ChartViewport.swift), the chart's axes and crosshair (axis.rs: price and time labels, the crosshair's bar and price tag, the grid sync bar; in the core's draw list), the legend's numbers (legend.rs: the bar read, its change, compare values; `cz_legend_values`), drawings' geometry and edits (drawings.rs: time ↔ bar index, outlines, hit tests matching Core Graphics' stroke, handle and body drags; ChartDrawings.swift, `cz_drawing`; the tests reach `cz_chart_axes`, `cz_pane_scale` and the outlines through Tests/ChartizerTests/ChartWrappers.swift), compare lines and event bars (chart.rs `align_compare` / `compare_tag`, events.rs `index_events`; ChartSeries.swift), indicator panes (panes.rs: heights, positions, the pane under a point, value scales; ChartPanes.swift), symbol search, financials parsing and merging (Swift only fetches), the
   financials sheet's logic, event marker layout, the futures curve's logic (which curve, contracts, the window's
@@ -149,18 +149,17 @@ against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each 
   and the hub (order and on / off from prefs.json, statuses, the served-by record and the brokers-first routing; swift_broker.rs:
   Swift sends the requests with URLSession through `cz_broker_set_http`, keeps tastytrade's DXLink websocket, the Keychain
   (handed to the core on load and save, written back when the core changes a credential), the browser and the paste-back screen), and the optional FRED API key (fred.rs:
-  the free download first on Apple, FRED's API with the key when it fails; Keychain item "fred.key", handed in with `fredSetKey`, never handed back or reachable through AI control)): the Swift functions are thin wrappers. Only formula parsing / combining, volume profiles, the portfolio engine,
-  financials keys / quarter labels and the Yahoo parse keep Swift code, used with
-  `CHARTIZER_RUST_CORE_OFF=1` at run time (or when the Rust call fails); `CHARTIZER_RUST_DATA=0` for the Yahoo parse.
+  the free download first on Apple, FRED's API with the key when it fails; Keychain item "fred.key", handed in with `fredSetKey`, never handed back or reachable through AI control)), formulas, volume profiles, the portfolio engine, financials keys / quarter
+  labels, every feed's fetch and parse and the routing of symbols to feeds (router.rs; `RoutedProvider` calls it): the
+  Swift functions are thin wrappers, with no Swift copy to fall back to (there is no run-time switch).
 - Hot paths are direct C calls (`core/chartizer-ffi/src/swift_fast.rs`: a `[Bar]`'s storage crosses as is, a chart's
   studies in one `cz_studies` call, symbols memoized, Heikin-Ashi cached per bar set in `HeikinAshiCache`); cold ones
   are JSON through `cz_swift_call` (swift_call.rs, swift_pure.rs). The apps reference only those, so the linker drops
-  the rest of the C ABI. `swift test --filter RustCoreTests` checks Swift against Rust bit for bit where Swift code is
-  left, and every result against the Swift answers recorded before the copies went (Tests/ChartizerTests/fixtures/
-  rust-core: per-area digests); `testPerformance` times the hot paths against the old Swift times
+  the rest of the C ABI. `swift test --filter RustCoreTests` checks every wrapper returns the Rust answer, and every
+  result against the Swift answers recorded before the copies went (Tests/ChartizerTests/fixtures/rust-core: per-area
+  digests); `testPerformance` times the hot paths against the old Swift times
   (`CHARTIZER_BENCH=1 swift test -c release -Xswiftc -enable-testing --filter RustCoreTests/testPerformance` fails if
-  one is slower). Goldens: the parts with Swift code are written with the Rust core off (GOLDEN_VIA_RUST=1 writes
-  Rust's); the rest come from the Rust core and must export unchanged.
+  one is slower). Goldens: they come from the Rust core now and must export unchanged.
 - Saved files (watchlists, layouts, portfolios, strategies, custom themes) and the sync merge are modelled in the core:
   Swift reads / writes the bytes and keeps typed mirrors (FileModels.swift, core/chartizer-ffi/src/swift_files.rs);
   `chartizer_core::swift_json` writes Foundation's exact JSON. FileModelTests compares with the recorded Swift answers.

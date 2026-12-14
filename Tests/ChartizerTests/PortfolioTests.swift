@@ -41,8 +41,6 @@ final class PortfolioTests: XCTestCase {
         XCTAssertEqual(r.shares[2], 10.8, accuracy: 1e-9)
         XCTAssertEqual(r.weights[2][0], 648 / 1158, accuracy: 1e-9)
         XCTAssertEqual(r.weights[2][2], -486 / 1158, accuracy: 1e-9)
-        // Quote from live prices with the shares held now.
-        PortfolioBook.shared.store(r, for: portfolio(.monthly).id)
     }
 
     func testGeometricIndex() {
@@ -97,9 +95,7 @@ final class PortfolioTests: XCTestCase {
         }
         let intra = PortfolioEngine.Input(bars: [two((12, 12), (12, 12)), two((18, 18.5), (18.5, 19)), two((50, 47), (47, 45))],
                                           fx: [nil, nil, nil], dividends: [[], [], []])
-        let r = PortfolioEngine.build(portfolio(.never), intra, interval: .h1) { t in
-            daily.bars.lastIndex { PortfolioEngine.bucket($0.time, .d1) < PortfolioEngine.bucket(t, .d1) }.map { daily.states[$0] }
-        }
+        let r = PortfolioEngine.build(portfolio(.never), intra, interval: .h1, daily: daily)
         XCTAssertEqual(r.bars.last!.close, daily.bars.last!.close, accuracy: 1e-9)   // 1150 either way
     }
 }

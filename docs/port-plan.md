@@ -140,7 +140,7 @@ Done: the Swift copies are gone and the Rust core is required (no `CHARTIZER_RUS
 steps: ChartTimeZone short / abbr / second (Foundation zone names and DST), SymbolNames' cache and builtInName
 (search, step 4: builtInName moved), IndicatorDefaults (prefs, step 3), and the Swift fallbacks behind `CHARTIZER_RUST_CORE_OFF` for
 Expr.parse / combine, VolumeProfile.build / fixed, PortfolioEngine, financials key / quarterLabel and
-the Yahoo parse (step 9; CurveStructure's went with the futures curve in step 4). FuturesInfo month names are now always English (they used the device locale).
+the Yahoo parse (gone in step 9; CurveStructure's went with the futures curve in step 4). FuturesInfo month names are now always English (they used the device locale).
 
 ### 2. File models through existing core families
 - [x] Watchlists + edits + LocalWatchlists (watchlist.rs)
@@ -152,7 +152,7 @@ the Yahoo parse (step 9; CurveStructure's went with the futures curve in step 4)
   key (PortfolioEditor in Portfolio.swift is the wrapper). Left in Swift: PortfolioBook's locked cache of portfolios and
   results, the SymbolNames currency cache, the started-on date (locale), `isPortfolio` (a prefix test on every symbol
   loaded), and the name comparisons (Swift's == treats canonically equivalent text as equal). The engine's Swift
-  fallback behind `CHARTIZER_RUST_CORE_OFF` goes in step 9.
+  fallback behind `CHARTIZER_RUST_CORE_OFF` went in step 9.
 - [x] Themes: built-ins, custom themes, import / export (theme.rs); appearance observer stays native: themes.json's
   text, unique names, normalize, export, the built-ins (decoded from the core's themes.json) and colors / apply-colors.
   Left in Swift on purpose: `ChartTheme.resolve` and `apply(ChartStyle)`, which run for every drawn color (a JSON call
@@ -301,7 +301,7 @@ layout and drawing, and thin wrappers.
   Linux, Windows and Android show no ticker logos yet (logos.rs is ready for them).
 
 Done: every feed runs on chartizer-data on all five platforms; Swift keeps the URLSession transport, the sockets
-and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback until step 9).
+and thin wrappers (the Swift copies, the CHARTIZER_RUST_CORE_OFF / CHARTIZER_RUST_DATA=0 fallback, went in step 9).
 
 ### 6. Brokers
 - [ ] All six adapters + OAuth1 signing + routing through broker_call; Keychain, the system-browser sign-in and the paste-back screen stay native. Read-only, with the no-order-endpoint test kept.
@@ -586,7 +586,21 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
     iPhone (owner's decision).
 
 ### 9. Finish
-- [ ] Remove CHARTIZER_RUST_CORE_OFF and every remaining Swift fallback
+- [x] Remove CHARTIZER_RUST_CORE_OFF and every remaining Swift fallback: `RustCore.enabled`, `RustCore.dataFeeds`
+  (CHARTIZER_RUST_DATA) and `RustRoute.off` are gone with what they switched to: Expr's parser and
+  ExpressionProvider.combine, VolumeProfile.build / fixed, the portfolio engine (PortfolioEngine.build / longer /
+  run, its resume state and PortfolioBook's result cache: the router's are read), financials' Swift fetches (Yahoo
+  crumb session, timeseries, quoteSummary, Nasdaq, SEC companyfacts and its disk cache) and key / quarter label, the
+  Deribit book fetch, the futures curve's contract fetch, the logo cache, search's two requests, Yahoo's bars and
+  quotes (request, parse, FX fix) and RoutedProvider's Swift routing (leaves, formulas, portfolios, broker-first
+  fallback: `RoutedProvider` is the core's router with a `brokers` flag). Tests: RustCoreTests checks each wrapper
+  against the Rust answer and the recorded Swift digests (testYahooParse's bars recorded as a digest from the last run
+  where the Swift parse matched them bit for bit); the live routing test checks the core's routing alone; the
+  broker-routing scenarios keep the old brokers-first loop as a test helper; the goldens export unchanged (symbols.json
+  apart from its clock); CI's run with the switch off is gone. Sources −1,074 / +72 lines; swift test 135 (21 skipped),
+  0 failures; cargo 228; Mac binary 10,038,224 bytes (10,273,648 before); control-compare 4 of 347 apart, all live
+  data (quotes moving, and the old Swift venue path's net-volume filter, which changes from run to run);
+  chart-compare differs only by the live last price.
 
 ### Stays native
 Keychain; system-browser launch and paste-back for sign-ins; DateField (dates typed and shown in the device's locale

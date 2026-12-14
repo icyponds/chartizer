@@ -83,18 +83,18 @@ extension RustDataTests {
 
     func testLiveYahooThroughRust() async throws {
         try XCTSkipUnless(live, "CHARTIZER_LIVE=1")
-        let y = YahooProvider()
-        let d = try await y.bars(symbol: "AAPL", interval: .d1)
+        let r = RoutedProvider(brokers: false)
+        let d = try await r.bars(symbol: "AAPL", interval: .d1)
         XCTAssertGreaterThan(d.count, 5000)
-        let m = try await y.bars(symbol: "EURUSD", interval: .m15)
+        let m = try await r.bars(symbol: "EURUSD", interval: .m15)
         XCTAssertGreaterThan(m.count, 1000)
-        do { _ = try await y.bars(symbol: "NOPE_NOT_A_TICKER", interval: .d1); XCTFail("no error") } catch {}
-        let ev = try await RoutedProvider(stocks: y).events(symbol: "AAPL")
+        do { _ = try await r.bars(symbol: "NOPE_NOT_A_TICKER", interval: .d1); XCTFail("no error") } catch {}
+        let ev = try await r.events(symbol: "AAPL")
         XCTAssertTrue(ev.contains { $0.kind == .dividend } && ev.contains { $0.kind == .earnings })
-        let q = try await y.quotes(symbols: ["AAPL", "^GSPC", "EURUSD"])
+        let q = try await r.quotes(symbols: ["AAPL", "^GSPC", "EURUSD"])
         XCTAssertEqual(q.count, 3)
         XCTAssertGreaterThan(q["AAPL"]?.price ?? 0, 1)
-        let sp = try await y.splits(symbol: "AAPL")
+        let sp = try await YahooProvider().splits(symbol: "AAPL")
         XCTAssertTrue(sp.contains { $0.ratio == "4:1" })
     }
 
@@ -144,21 +144,17 @@ extension RustDataTests {
         XCTAssertEqual(fut.first?.symbol, "HE1!")
     }
 
-    /// RoutedProvider's leaves routed by the core against the Swift routing, side by side on the same answers (each
-    /// request fetched once, replayed for the second path): bars on four timeframes and quotes for every kind of source
-    /// (stocks, FX, futures with the WTI fix, CNBC and FRED yields, DVOL, market caps and dominance, crypto on several
-    /// exchanges, an index name, an unknown symbol), with the names, currencies and crypto sources noted.
-    func testLiveRoutingMatchesSwift() async throws {
+    /// The core's routing, live: bars on four timeframes and quotes for every kind of source (stocks, FX, futures with
+    /// the WTI fix, CNBC and FRED yields, DVOL, market caps and dominance, crypto on several exchanges, an index name, an
+    /// unknown symbol), formulas and portfolios, with the names, currencies and crypto sources noted. (Until step 9 of
+    /// docs/port-plan.md this compared the core's answers with the Swift routing's, which matched.)
+    func testLiveRouting() async throws {
         try XCTSkipUnless(live, "CHARTIZER_LIVE=1")
         BrokerSecrets.store = MemorySecretStore()
-        RustData.memo = RustData.Memo()
-        defer { RustData.memo = nil; RustRoute.off = false }
-        let p = RoutedProvider(stocks: BrokerFirstProvider(fallback: YahooProvider()))
+        let p = RoutedProvider()
         let syms = ["AAPL", "SPY", "FX:EURUSD", "CL1!", "ES1!", "GC1!", "US10Y", "DE10Y", "FRED:DGS10", "DVOL", "CRYPTOCAP:TOTAL",
                     "BTC.D", "USDT.D", "COINBASE:BTC-USD", "BINANCE:ETHUSDT", "KRAKEN:XBTUSD", "NAS100", "ZZZZQQX",
-                    // Formulas (phase C: combined by the core's router).
                     "AAPL/COST", "(NVDA+AMD)/2", "SPY/FX:EURUSD", "COINBASE:BTC-USD/SPY", "US10Y-DE10Y", "AAPL/ZZZZQQX",
-                    // Portfolios (phase D: built by the core's router from the book PortfolioBook.set hands it).
                     "PF:TESTMIX", "PFGEO:TESTMIX", "PF:TESTGBP", "PF:TESTBAD", "PF:NOSUCH"]
         let start = Date(timeIntervalSince1970: 1717372800)   // 2024-06-03
         let book = [
@@ -203,34 +199,15 @@ extension RustDataTests {
             }
             return o
         }
-        RustRoute.off = true
-        let old = await run()
-        RustRoute.off = false
         let new = await run()
-        // The Swift engine worded a holding's failure with the raw error (badResponse("…")); the core with its text.
-        let oldText = old.mapValues { (v: Any) -> Any in
-            guard let t = v as? String else { return v }
-            return t.replacingOccurrences(of: #"badResponse\("(.*)"\)"#, with: "$1", options: .regularExpression)
-        }
-        var diffs: [String] = []
-        BrokerRecordTests.diff("route", BrokerRecordTests.normal(oldText), BrokerRecordTests.normal(new), &diffs)
-        // The stablecoin dominance's last point is worked out from the live market caps when asked (time and value).
-        diffs.removeAll { $0.hasPrefix("route.quotes.USDT.D.") }
-        diffs.removeAll { (d: String) -> Bool in
-            guard d.hasPrefix("route.bars USDT.D ") || d.hasPrefix("route.tokyo USDT.D ") else { return false }
-            let key = String(d.dropFirst("route.".count).prefix { $0 != "[" })
-            let n = (new[key] as? [Any])?.count ?? 0
-            return d.contains("[\(n - 1)]")
-        }
-        XCTAssertEqual(diffs.count, 0, diffs.prefix(20).joined(separator: "\n"))
-        // The portfolios built (both runs: the diff is empty), the bad one failed with its holding named.
+        // The portfolios built, the bad one failed with its holding named.
         for k in ["bars PF:TESTMIX D", "bars PFGEO:TESTMIX 1h", "bars PF:TESTGBP W", "result TESTMIX", "result TESTGBP"] {
             XCTAssertFalse(new[k] is String, "\(k): \(new[k] ?? "nil")")
         }
         XCTAssertTrue((new["bars PF:TESTBAD D"] as? String)?.contains("ZZZZQQX in TESTBAD") == true, "\(new["bars PF:TESTBAD D"] ?? "nil")")
         XCTAssertEqual(new["bars PF:NOSUCH D"] as? String, "error: No portfolio called NOSUCH")
         XCTAssertNotNil((new["quotes"] as? [String: Any])?["PF:TESTMIX"], "the portfolio's quote")
-        let bars = old.filter { $0.key.hasPrefix("bars") && !($0.value is String) }.count
+        let bars = new.filter { $0.key.hasPrefix("bars") && !($0.value is String) }.count
         XCTAssertGreaterThan(bars, 50, "most series loaded")
     }
 

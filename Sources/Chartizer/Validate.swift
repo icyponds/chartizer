@@ -10,7 +10,7 @@ import Foundation
 
 enum DataValidation {
     @MainActor static func run() async {
-        let p = RoutedProvider(stocks: YahooProvider())
+        let p = RoutedProvider(brokers: false)
         // CHARTIZER_VALIDATE="SYMBOL|tf|time prefix": print the bars around a time instead of the table.
         if let spec = ProcessInfo.processInfo.environment["CHARTIZER_VALIDATE"], spec.contains("|") {
             let f = spec.split(separator: "|").map(String.init)

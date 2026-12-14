@@ -1,8 +1,7 @@
 #!/bin/bash
 # Builds Chartizer.app into ./dist. Needs Xcode Command Line Tools (xcode-select --install) and, for the Rust core
 # (required: the platform-neutral logic, core/), rustup with the macOS targets (scripts/build-rust-core.sh says
-# which are missing). CHARTIZER_RUST_CORE_OFF=1 at run time switches the few paths that still have a Swift fallback
-# to it (RustCore.swift lists them).
+# which are missing).
 set -euo pipefail
 cd "$(dirname "$0")"
 BUILD=.build

@@ -29,7 +29,7 @@ struct NetVolumeOptions: Codable, Hashable, Sendable {
 final class NetVolumeService: @unchecked Sendable {
     static let shared = NetVolumeService()
     static let ready = Notification.Name("NetVolumeReady")
-    var provider: DataProvider = RoutedProvider(stocks: BrokerFirstProvider(fallback: YahooProvider()))
+    var provider: DataProvider = RoutedProvider()
 
     struct Key: Hashable, Sendable { let symbol: String; let interval: Interval; let options: NetVolumeOptions }
     struct VenueReport: Sendable, Equatable {

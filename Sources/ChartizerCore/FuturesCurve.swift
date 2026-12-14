@@ -132,36 +132,14 @@ actor CurveProvider {
     }
 
     private static func fetch(_ symbol: String, month: Date) async -> CurveContract? {
-        // Fetched and read by chartizer-data (curve_contract) when the data feeds run on the core.
-        if RustCore.enabled, RustCore.dataFeeds {
-            let r = try? await RustData.call("curveContract", ["symbol": symbol, "month": RustCore.hex(month.timeIntervalSince1970)])
-            guard let o = r?["c"] as? [String: Any], let last = RustCore.num(o["last"]) else { return nil }
-            let closes: [(Date, Double)] = ((o["closes"] as? [[Any]]) ?? []).compactMap { p in
-                guard p.count == 2, let t = RustCore.num(p[0]), let v = RustCore.num(p[1]) else { return nil }
-                return (Date(timeIntervalSince1970: t), v)
-            }
-            return CurveContract(symbol: symbol, month: month, last: last, closes: closes)
+        // Fetched and read by chartizer-data (curve_contract): the daily closes and the settlement, nil for an
+        // expired contract.
+        let r = try? await RustData.call("curveContract", ["symbol": symbol, "month": RustCore.hex(month.timeIntervalSince1970)])
+        guard let o = r?["c"] as? [String: Any], let last = RustCore.num(o["last"]) else { return nil }
+        let closes: [(Date, Double)] = ((o["closes"] as? [[Any]]) ?? []).compactMap { p in
+            guard p.count == 2, let t = RustCore.num(p[0]), let v = RustCore.num(p[1]) else { return nil }
+            return (Date(timeIntervalSince1970: t), v)
         }
-        var c = URLComponents(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(symbol)")!
-        c.queryItems = [.init(name: "range", value: "1y"), .init(name: "interval", value: "1d")]
-        var req = URLRequest(url: c.url!)
-        req.setValue("Mozilla/5.0 (Macintosh)", forHTTPHeaderField: "User-Agent")
-        req.timeoutInterval = 15
-        guard let (d, r) = try? await Platform.session.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
-              let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
-              let res = ((o["chart"] as? [String: Any])?["result"] as? [[String: Any]])?.first,
-              let meta = res["meta"] as? [String: Any] else { return nil }
-        let ts = (res["timestamp"] as? [Any])?.compactMap { ($0 as? NSNumber)?.doubleValue } ?? []
-        let cl = (((res["indicators"] as? [String: Any])?["quote"] as? [[String: Any]])?.first?["close"] as? [Any]) ?? []
-        var closes: [(Date, Double)] = []
-        for (i, t) in ts.enumerated() where i < cl.count {
-            if let v = (cl[i] as? NSNumber)?.doubleValue { closes.append((Date(timeIntervalSince1970: t), v)) }
-        }
-        // The daily bar's close (settlement, updated intraday) — not meta.regularMarketPrice, which for thinly
-        // traded back months can be a stale odd-lot print (e.g. CLN28 showing 76 while it settled at 67).
-        guard let last = closes.last?.1 ?? (meta["regularMarketPrice"] as? NSNumber)?.doubleValue, last.isFinite else { return nil }
-        // Expired contracts come back without recent data.
-        if let lt = closes.last?.0, Date().timeIntervalSince(lt) > 10 * 86400 { return nil }
         return CurveContract(symbol: symbol, month: month, last: last, closes: closes)
     }
 }

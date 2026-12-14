@@ -5,18 +5,8 @@ import XCTest
 /// code returns for them. Runs only when asked: `GOLDEN_OUT=core/golden swift test --filter GoldenExportTests`.
 /// Numbers are written as their exact bit pattern (16 hex digits), so nothing is lost to decimal formatting.
 final class GoldenExportTests: XCTestCase {
-    // The goldens were the Swift code's answers (the reference the Rust core is checked against). The parts with a Swift
-    // copy left are still written with the Rust core off (GOLDEN_VIA_RUST=1 writes the Rust core's instead); the rest
-    // (indicators, bars, symbols, option math…) only exist in the Rust core now, and must export unchanged.
-    override func setUp() {
-        super.setUp()
-        RustCore.enabled = ProcessInfo.processInfo.environment["GOLDEN_VIA_RUST"] == "1"
-    }
-
-    override func tearDown() {
-        RustCore.enabled = ProcessInfo.processInfo.environment["CHARTIZER_RUST_CORE_OFF"] != "1"
-        super.tearDown()
-    }
+    // The goldens were the Swift code's answers (the reference the Rust core is checked against). The Swift copies are
+    // gone (step 9 of docs/port-plan.md): every part comes from the Rust core now, and must export unchanged.
 
     var out: URL? { ProcessInfo.processInfo.environment["GOLDEN_OUT"].map { URL(fileURLWithPath: $0) } }
 
@@ -34,6 +24,19 @@ final class GoldenExportTests: XCTestCase {
             out.append(Bar(time: t0.addingTimeInterval(Double(i) * step), open: o, high: h, low: l, close: c, volume: v))
         }
         return out
+    }
+
+    /// A rebalancing period's number in the device's calendar (what portfolio.rs `period` must give): months, quarters
+    /// or years since year 0.
+    static func period(_ t: Date, _ r: Rebalance) -> Int {
+        let c = Calendar(identifier: .gregorian).dateComponents([.year, .month], from: t)
+        let y = c.year ?? 0, m = c.month ?? 1
+        switch r {
+        case .never: return 0
+        case .monthly: return y * 12 + m
+        case .quarterly: return y * 4 + (m - 1) / 3
+        case .yearly: return y
+        }
     }
 
     static func f(_ x: Double) -> String { String(format: "%016llx", x.bitPattern) }
@@ -280,7 +283,7 @@ final class GoldenExportTests: XCTestCase {
                 times = times.map { $0.intersection(m.keys) } ?? Set(m.keys)
             }
             combos.append(["text": text, "series": names, "interval": iv.rawValue, "leaves": syms,
-                           "out": Self.j(ExpressionProvider.combine(e, series: series, times: times ?? []))])
+                           "out": Self.j(RustCore.combine(e, series: series, times: times ?? []) ?? [])])
         }
         try write("bars.json", ["messy": Self.j(messy), "flat": Self.j(flat), "series": cs.mapValues { Self.j($0) }, "cleans": cleans,
                                 "resamples": resamples, "samples": samples.map { [Self.f($0.0.timeIntervalSince1970), Self.f($0.1)] },
@@ -428,9 +431,7 @@ final class GoldenExportTests: XCTestCase {
         let hp = Portfolio(name: "Hourly", holdings: [h("ha", 70), h("hb", 20, short: true)], start: Date(timeIntervalSince1970: 1_709_900_000), startValue: 10_000, rebalance: .monthly)
         let hd = [inputs["ha"]!, inputs["hb"]!].map { resample($0, to: .d1) }
         let daily = PortfolioEngine.build(hp, .init(bars: hd, fx: [nil, nil], dividends: [[], []]), interval: .d1)
-        let hourly = PortfolioEngine.build(hp, .init(bars: [inputs["ha"]!, inputs["hb"]!], fx: [nil, nil], dividends: [[], []]), interval: .h1) {
-            PortfolioEngine.resumeState(daily, at: $0)
-        }
+        let hourly = PortfolioEngine.build(hp, .init(bars: [inputs["ha"]!, inputs["hb"]!], fx: [nil, nil], dividends: [[], []]), interval: .h1, daily: daily)
         let names = ["My Portfolio", "  60/40 ", "ÄÖü-ß", "a_b", "___", "", "Ünïcødé 123 long name that goes on and on", "x-y+z"]
             .map { ["name": $0, "symbol": Portfolio.symbolName($0)] }
         let problemCases: [[String: Any]] = [
@@ -471,7 +472,7 @@ final class GoldenExportTests: XCTestCase {
             "dividends": divs.map { ["t": Self.f($0.time.timeIntervalSince1970), "kind": $0.kind == .dividend ? "dividend" : "earnings", "value": Self.o($0.value)] as [String: Any] },
             "cases": cases, "hourly": ["daily": Self.j(daily), "h1": Self.j(hourly)], "names": names, "problems": problemCases, "majors": majors,
             "periods": [1_704_067_199.0, 1_704_067_200, 1_711_929_600, 1_719_791_999, 1_735_707_600].map { t in
-                ["t": Self.f(t), "p": Rebalance.allCases.map { PortfolioEngine.period(Date(timeIntervalSince1970: t), $0) }] as [String: Any] },
+                ["t": Self.f(t), "p": Rebalance.allCases.map { Self.period(Date(timeIntervalSince1970: t), $0) }] as [String: Any] },
             "net_volume": ["net": m(net), "gross": m(gross), "converted": m(converted), "venues": venues.mapValues { mm in mm.sorted { $0.key < $1.key }.map { [Self.f($0.key.timeIntervalSince1970), Self.f($0.value.dv), Self.f($0.value.range)] } },
                            "filtered": venueSum(true), "unfiltered": venueSum(false), "medians": medians],
         ])

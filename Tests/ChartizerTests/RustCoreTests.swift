@@ -2,24 +2,16 @@ import XCTest
 import SwiftUI
 @testable import Chartizer
 
-/// The Swift code against the Rust core on the same inputs (any build with the Rust core, the default):
-/// `swift test --filter RustCoreTests`. For every function the app switches to Rust, the Swift
-/// result (RustCore.enabled off) must equal the Rust core's to the last bit (Apple's libm on both sides), and the
-/// switched function (RustCore.enabled on) must return the Rust core's answer.
+/// The Rust core against the Swift code's recorded answers on the same inputs: `swift test --filter RustCoreTests`.
+/// Every Swift function that wraps a Rust call must return the Rust core's answer, and the Rust answers must match
+/// what the Swift copies returned when they still existed (the digests below; they were equal to the last bit, Apple's
+/// libm on both sides).
 final class RustCoreTests: XCTestCase {
     var checked: [String: Int] = [:]
     var failures: [String] = []
 
-    override func tearDown() {
-        RustCore.enabled = true
-        super.tearDown()
-    }
-
-    func swiftOnly<T>(_ f: () -> T) -> T {
-        RustCore.enabled = false
-        defer { RustCore.enabled = true }
-        return f()
-    }
+    /// Where the Swift copy was asked once (its inputs are built with it): the wrapper, the Rust core's answer.
+    func swiftOnly<T>(_ f: () -> T) -> T { f() }
 
     @nonobjc func same(_ a: Double, _ b: Double) -> Bool { a.bitPattern == b.bitPattern || (a.isNaN && b.isNaN) }
     @nonobjc func same(_ a: Double?, _ b: Double?) -> Bool {
@@ -70,15 +62,14 @@ final class RustCoreTests: XCTestCase {
     //
     // What the Swift code returned for the inputs here is kept in Tests/ChartizerTests/fixtures/rust-core/<test>.json:
     // per area, the count and the sum of 64-bit FNV-1a hashes of every input's name and exact result text (doubles by their
-    // bits), written while the Swift copies still existed (`RUSTCORE_RECORD=1 swift test --filter RustCoreTests`, with
-    // RustCore.enabled off for the Swift side). Functions that now live only in the Rust core are checked against
-    // those: the Rust core must still give what the Swift code gave. A digest says only that an area differs: to find
-    // the input, check out the commit before the Swift copies went and run the live comparison there. Recorded in one
-    // time zone (the answers for "local" and for local days depend on it); in another the digests are skipped.
+    // bits), written while the Swift copies still existed (with the Swift side's answers). The Rust core must still give
+    // what the Swift code gave. A digest says only that an area differs: to find the input, check out the commit before
+    // the Swift copies went (step 9 of docs/port-plan.md) and run the live comparison there. `RUSTCORE_RECORD=1` now
+    // writes the Rust core's answers: only for a new area, never to make a changed answer pass. Recorded in one time
+    // zone (the answers for "local" and for local days depend on it); in another the digests are skipped.
 
     static let fixtureDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("fixtures/rust-core")
     let recordMode = ProcessInfo.processInfo.environment["RUSTCORE_RECORD"] == "1"
-    static let debug = ProcessInfo.processInfo.environment["RUSTCORE_DEBUG"] == "1"
     var digests: [String: (n: Int, h: UInt64)] = [:]
     var testName: String { String(name.split(separator: " ").last?.dropLast() ?? "test") }
     lazy var fixture: [String: Any]? = (try? Data(contentsOf: Self.fixtureDir.appendingPathComponent("\(testName).json")))
@@ -139,25 +130,18 @@ final class RustCoreTests: XCTestCase {
         digests[area] = (d.n + 1, d.h &+ Self.fnv(k + "=" + Self.fingerprint(value)))
     }
 
-    /// Swift (`swift`: run with RustCore off where the Swift copy still exists) against the Rust core (`rust`, which must
-    /// answer), the switched function (`swift` again, RustCore on) against the Rust core too, and the Rust answer
-    /// against the recorded Swift one. `live: false`: the answer depends on the clock, and the Rust side is asked at the
-    /// recorded time (refNow), so the live comparisons only run while recording.
+    /// The Swift wrapper (`swift`) against the Rust core (`rust`, which must answer), and the Rust answer against the
+    /// recorded Swift one. `live: false`: the answer depends on the clock, and the Rust side is asked at the recorded
+    /// time (refNow) while the wrapper reads the clock, so the two are compared only while recording.
     func check<T>(_ area: String, _ what: @autoclosure () -> String, swift: () -> T, rust: () -> T?, live: Bool = true, _ eq: (T, T) -> Bool) {
         checked[area, default: 0] += 1
         let k = key(area, what())
-        let s = swiftOnly(swift)
         guard let r = rust() else { failures.append("\(k): the Rust core gave no answer"); return }
         if live || recordMode {
-            if !eq(s, r) { failures.append("\(k): Swift and Rust differ" + (failures.count < 30 ? " (\(String(describing: s).prefix(200)) vs \(String(describing: r).prefix(200)))" : "")) }
-            if !eq(swift(), r) { failures.append("\(k): the switched function didn't return the Rust result") }
+            let s = swift()
+            if !eq(s, r) { failures.append("\(k): the Swift wrapper didn't return the Rust result" + (failures.count < 30 ? " (\(String(describing: s).prefix(200)) vs \(String(describing: r).prefix(200)))" : "")) }
         }
-        if Self.debug, Self.fingerprint(s) != Self.fingerprint(r) {
-            let fs = Self.fingerprint(s), fr = Self.fingerprint(r)
-            let i = zip(fs, fr).prefix { $0 == $1 }.count
-            print("FP \(k): \(fs.dropFirst(max(0, i - 80)).prefix(200)) | \(fr.dropFirst(max(0, i - 80)).prefix(200))")
-        }
-        checkReference(area, k, recordMode ? s as Any : r as Any)
+        checkReference(area, k, r as Any)
     }
 
     /// A function with no Swift copy left: the Rust core's answer against the recorded Swift one.
@@ -349,8 +333,7 @@ final class RustCoreTests: XCTestCase {
                 series[sym] = m
                 times = times.map { $0.intersection(m.keys) } ?? Set(m.keys)
             }
-            check("exprCombine", text, swift: { ExpressionProvider.combine(e, series: series, times: times ?? []) },
-                  rust: { RustCore.combine(e, series: series, times: times ?? []) }, same)
+            check("exprCombine", text, rust: { RustCore.combine(e, series: series, times: times ?? []) })
         }
         report()
     }
@@ -462,7 +445,7 @@ final class RustCoreTests: XCTestCase {
             let hd = [inputs["ha"]!, inputs["hb"]!].map { b in swiftOnly { resample(b, to: .d1) } }
             let daily = swiftOnly { PortfolioEngine.build(hp, .init(bars: hd, fx: [nil, nil], dividends: [[], []]), interval: .d1) }
             let hi = PortfolioEngine.Input(bars: [inputs["ha"]!, inputs["hb"]!], fx: [nil, nil], dividends: [[], []])
-            check("portfolio", "hourly resumed \(zone)", swift: { PortfolioEngine.build(hp, hi, interval: .h1, resume: { PortfolioEngine.resumeState(daily, at: $0) }, daily: daily) },
+            check("portfolio", "hourly resumed \(zone)", swift: { PortfolioEngine.build(hp, hi, interval: .h1, daily: daily) },
                   rust: { RustCore.portfolio(hp, hi, interval: .h1, daily: daily) }, same)
         }
         report()
@@ -535,7 +518,8 @@ final class RustCoreTests: XCTestCase {
     }
 
     /// Recorded Yahoo responses (core/chartizer-data/tests/fixtures/yahoo) and a made-up one with numbers whose shortest
-    /// text has 17 digits, read by the Swift parser and by chartizer-data's.
+    /// text has 17 digits, read by chartizer-data's parser: the bars the Swift parser read (the digest, recorded while it
+    /// was there and equal to the last bit) and every number read exactly.
     func testYahooParse() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../core/chartizer-data/tests/fixtures/yahoo")
         var bodies: [(String, Data, Bool)] = []
@@ -583,10 +567,9 @@ final class RustCoreTests: XCTestCase {
             let result = ((obj?["chart"] as? [String: Any])?["result"] as? [[String: Any]])?.first
             switch (rust, result) {
             case (.success(let got), let res?):
-                let want = YahooProvider.parseBars(res, fxFix: fx)
-                if !same(want, got.bars) { failures.append("yahoo \(name): bars differ, \(firstDifference(want, got.bars))") }
+                checkReference("yahoo", "\(name) \(fx)", got.bars)
                 if got.currency != (res["meta"] as? [String: Any])?["currency"] as? String { failures.append("yahoo \(name): currency differs") }
-                if want.isEmpty { failures.append("yahoo \(name): no bars parsed") }
+                if got.bars.isEmpty { failures.append("yahoo \(name): no bars parsed") }
             case (.failure(let e), nil):
                 if e.localizedDescription != "No data found, symbol may be delisted" { failures.append("yahoo \(name): error \(e.localizedDescription)") }
             default: failures.append("yahoo \(name): one side failed")

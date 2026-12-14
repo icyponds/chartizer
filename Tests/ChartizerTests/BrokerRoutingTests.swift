@@ -197,3 +197,30 @@ final class BrokerRoutingTests: XCTestCase {
         XCTAssertEqual(diffs.count, 0, diffs.prefix(30).joined(separator: "\n"))
     }
 }
+
+/// The hub's brokers-first loop as the app ran it before the core's router took it over (router.rs, which the app uses
+/// now): brokers first, in order, per capability; `fallback` for the rest. The scenarios' recordings were made with it.
+struct BrokerFirstProvider: DataProvider {
+    let fallback: DataProvider
+    var hub: BrokerHub { .shared }
+
+    func quotes(symbols: [String]) async throws -> [String: Quote] {
+        var out = await hub.routeQuotes(symbols)
+        let left = symbols.filter { out[$0] == nil }
+        if !left.isEmpty {
+            let q = try await fallback.quotes(symbols: left)
+            for (s, v) in q { out[s] = v }
+            for s in q.keys { hub.noteFallback(s, .quotes) }
+        }
+        return out
+    }
+
+    func bars(symbol: String, interval: Interval) async throws -> [Bar] {
+        if let b = await hub.routeBars(symbol, interval: interval) { return b }
+        let bars = try await fallback.bars(symbol: symbol, interval: interval)
+        hub.noteFallback(symbol, .bars)
+        return bars
+    }
+
+    func events(symbol: String) async throws -> [ChartEvent] { try await fallback.events(symbol: symbol) }
+}

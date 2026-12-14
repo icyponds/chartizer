@@ -17,132 +17,9 @@ enum DataError: LocalizedError {
     }
 }
 
-private let session: URLSession = {
-    let c = URLSessionConfiguration.ephemeral   // no disk cache
-    c.timeoutIntervalForRequest = 15
-    c.httpMaximumConnectionsPerHost = 6
-    c.urlCache = nil
-    return URLSession(configuration: c)
-}()
+// MARK: - Yahoo Finance's dividends, earnings and splits (chartizer-data; its bars and quotes go through the router).
 
-private func getJSON(_ url: URL, headers: [String: String] = [:]) async throws -> [String: Any] {
-    let data = try await getData(url, headers: headers)
-    guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-        throw DataError.badResponse("Unexpected response")
-    }
-    return obj
-}
-
-private func getData(_ url: URL, headers: [String: String] = [:]) async throws -> Data {
-    var req = URLRequest(url: url)
-    for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-    let (data, resp) = try await session.data(for: req)
-    if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
-        throw DataError.badResponse("HTTP \(http.statusCode) from \(url.host ?? "")")
-    }
-    return data
-}
-
-private func num(_ any: Any?) -> Double? {
-    if let d = any as? Double { return d }
-    if let n = any as? NSNumber { return n.doubleValue }
-    if let s = any as? String { return Double(s) }
-    return nil
-}
-
-// MARK: - Yahoo Finance (same feed openbb-yfinance uses). Free, unofficial, usually near real-time for US stocks.
-
-struct YahooProvider: DataProvider {
-    private let headers = ["User-Agent": "Mozilla/5.0 (Macintosh)"]
-
-    private func chart(_ symbol: String, range: String, interval: String, events: String? = nil, prePost: Bool = false) async throws -> [String: Any] {
-        let obj = try await getJSON(chartURL(symbol, range: range, interval: interval, events: events, prePost: prePost), headers: headers)
-        guard let chart = obj["chart"] as? [String: Any],
-              let result = (chart["result"] as? [[String: Any]])?.first else {
-            let msg = ((obj["chart"] as? [String: Any])?["error"] as? [String: Any])?["description"] as? String
-            throw DataError.badResponse(msg ?? "No data for \(symbol)")
-        }
-        return result
-    }
-
-    private func chartURL(_ symbol: String, range: String, interval: String, events: String? = nil, prePost: Bool = false) -> URL {
-        var c = URLComponents(string: "https://query1.finance.yahoo.com/v8/finance/chart/")!
-        c.path += SymbolMap.yahoo(symbol)
-        // Yahoo silently downsamples range=max (e.g. 1wk comes back as ~3-month bars), so full history is
-        // requested with explicit period1/period2 instead, which returns the interval actually asked for.
-        if range == "max" {
-            c.queryItems = [.init(name: "period1", value: "-2208988800"),
-                            .init(name: "period2", value: String(Int(Date().timeIntervalSince1970) + 86400))]
-        } else {
-            c.queryItems = [.init(name: "range", value: range)]
-        }
-        c.queryItems! += [.init(name: "interval", value: interval), .init(name: "includePrePost", value: prePost ? "true" : "false")]
-        if let events { c.queryItems!.append(.init(name: "events", value: events)) }
-        return c.url!
-    }
-
-    func bars(symbol: String, interval: Interval) async throws -> [Bar] {
-        let range: String, iv: String
-        switch interval.minutes.map({ _ in interval.base(from: [1, 2, 5, 15, 30, 60]) }) {
-        case 2: (range, iv) = ("7d", "2m")
-        case 1: (range, iv) = ("7d", "1m")
-        case 5: (range, iv) = ("60d", "5m")
-        case 15: (range, iv) = ("60d", "15m")
-        case 30: (range, iv) = ("60d", "30m")
-        case 60: (range, iv) = ("730d", "60m")
-        default:
-            switch interval {
-            case .w1, .w2: (range, iv) = ("max", "1wk")
-            // Yahoo's 1mo series is shorter than its daily one (^GSPC: 1985 vs 1927), so months are built from days.
-            case .mo1, .mo3, .mo6, .mo12: (range, iv) = ("max", "1d")
-            default: (range, iv) = ("max", "1d")
-            }
-        }
-        // Extended hours (pre/post-market) on intraday charts unless the "ETH" toggle is off.
-        let eth = interval.isIntraday && LocalPrefs.shared.bool("chart.eth")
-        // Planned, fetched (through URLSession, RustData's transport) and read by chartizer-data; the Swift request and
-        // parse below are the fallback with CHARTIZER_RUST_DATA=0 or CHARTIZER_RUST_CORE_OFF=1.
-        if RustCore.enabled, RustCore.dataFeeds, let r = await RustData.yahooBars(symbol, interval: interval, extended: eth) {
-            let (out, currency) = try r.get()
-            SymbolNames.shared.noteCurrency(symbol, currency)
-            return resample(out, to: interval)
-        }
-        let r = try await chart(symbol, range: range, interval: iv, prePost: eth)
-        SymbolNames.shared.noteCurrency(symbol, (r["meta"] as? [String: Any])?["currency"] as? String)
-        return resample(Self.parseBars(r, fxFix: iv == "1d" && SymbolMap.yahoo(symbol).hasSuffix("=X")), to: interval)
-    }
-
-    /// Bars from a chart result (`chart.result[0]`): rows with a missing price are skipped. `fxFix`: daily FX bars.
-    static func parseBars(_ r: [String: Any], fxFix: Bool) -> [Bar] {
-        let ts = r["timestamp"] as? [Any] ?? []
-        guard let q = ((r["indicators"] as? [String: Any])?["quote"] as? [[String: Any]])?.first else { return [] }
-        let o = q["open"] as? [Any] ?? [], h = q["high"] as? [Any] ?? [], l = q["low"] as? [Any] ?? []
-        let c = q["close"] as? [Any] ?? [], v = q["volume"] as? [Any] ?? []
-        var out: [Bar] = []
-        out.reserveCapacity(ts.count)
-        for i in ts.indices where i < c.count {
-            guard let t = num(ts[i]), let oo = num(o[i]), let hh = num(h[i]),
-                  let ll = num(l[i]), let cc = num(c[i]) else { continue }
-            out.append(Bar(time: Date(timeIntervalSince1970: t), open: oo, high: hh, low: ll, close: cc,
-                           volume: i < v.count ? (num(v[i]) ?? 0) : 0))
-        }
-        if fxFix {
-            out = Self.fixFXDailyCloses(out, last: num((r["meta"] as? [String: Any])?["regularMarketPrice"]))
-        }
-        return out
-    }
-
-    /// Yahoo's daily FX bars carry the day's open as their close (every candle a doji, all the way back); the open,
-    /// high and low are right. A day closes where the next one opens; the last day at the live price.
-    static func fixFXDailyCloses(_ bars: [Bar], last: Double?) -> [Bar] {
-        guard bars.count > 1 else { return bars }
-        return bars.indices.map { i in
-            let b = bars[i]
-            guard let c = i + 1 < bars.count ? bars[i + 1].open : last, c > 0 else { return b }
-            return Bar(time: b.time, open: b.open, high: max(b.high, c), low: min(b.low, c), close: c, volume: b.volume)
-        }
-    }
-
+struct YahooProvider {
     /// Dividends (and earnings, where Yahoo includes them), oldest first: chartizer-data's yahoo_events.
     func events(symbol: String) async throws -> [ChartEvent] {
         Self.events(try await RustData.call("yahooEvents", ["symbol": symbol]))
@@ -165,52 +42,6 @@ struct YahooProvider: DataProvider {
         return ((r["splits"] as? [[Any]]) ?? []).compactMap { a -> (Date, Double, String)? in
             guard a.count == 3, let t = RustCore.num(a[0]), let f = RustCore.num(a[1]), let ratio = a[2] as? String else { return nil }
             return (Date(timeIntervalSince1970: t), f, ratio)
-        }
-    }
-
-    func quotes(symbols: [String]) async throws -> [String: Quote] {
-        // Fetched and read by chartizer-data (yahoo_quote_meta); the Swift requests below are the fallback with
-        // CHARTIZER_RUST_DATA=0 or CHARTIZER_RUST_CORE_OFF=1.
-        if RustCore.enabled, RustCore.dataFeeds, !symbols.isEmpty,
-           let r = (try? await RustData.call("yahooQuotes", ["symbols": symbols]))?["quotes"] as? [String: [String: Any]] {
-            var out: [String: Quote] = [:]
-            for (s, o) in r {
-                guard let price = RustCore.num(o["price"]), let prev = RustCore.num(o["prev"]) else { continue }
-                SymbolNames.shared.note(s, name: o["name"] as? String, exchange: o["exchange"] as? String)
-                SymbolNames.shared.noteCurrency(s, o["currency"] as? String)
-                var q = Quote(price: price, previousClose: prev)
-                q.ext = RustCore.num(o["ext"])
-                q.extLabel = o["extLabel"] as? String
-                out[s] = q
-            }
-            return out
-        }
-        return try await withThrowingTaskGroup(of: (String, Quote?).self) { group in
-            for s in symbols {
-                group.addTask {
-                    let ext = SymbolMap.hasExtendedSession(s)
-                    guard let r = try? await (ext ? chart(s, range: "1d", interval: "15m", prePost: true)
-                                                   : chart(s, range: "1d", interval: "1d")),
-                          let meta = r["meta"] as? [String: Any],
-                          let price = num(meta["regularMarketPrice"]) else { return (s, nil) }
-                    let prev = num(meta["chartPreviousClose"]) ?? num(meta["previousClose"]) ?? price
-                    SymbolNames.shared.note(s, name: (meta["longName"] as? String) ?? (meta["shortName"] as? String),
-                                            exchange: meta["fullExchangeName"] as? String)
-                    SymbolNames.shared.noteCurrency(s, meta["currency"] as? String)
-                    var q = Quote(price: price, previousClose: prev)
-                    // Latest pre/post-market trade: the last 15m bar outside the regular session.
-                    if ext, let ts = r["timestamp"] as? [Any], let lastT = ts.last.flatMap(num),
-                       let closes = ((r["indicators"] as? [String: Any])?["quote"] as? [[String: Any]])?.first?["close"] as? [Any],
-                       let lastC = closes.reversed().lazy.compactMap(num).first {
-                        let s = USSession.of(Date(timeIntervalSince1970: lastT))
-                        if s == .pre || s == .post { q.ext = lastC; q.extLabel = s == .pre ? "pre" : "post" }
-                    }
-                    return (s, q)
-                }
-            }
-            var out: [String: Quote] = [:]
-            for try await (s, q) in group { if let q { out[s] = q } }
-            return out
         }
     }
 }
@@ -241,38 +72,6 @@ struct DeribitDVOLProvider: DataProvider {
     }
 }
 
-// MARK: - Earnings dates from SEC EDGAR (8-K item 2.02 "Results of Operations"). Free, official.
-
-actor SECEarnings {
-    static let shared = SECEarnings()
-    private var cik: [String: Int]?
-    // SEC only serves clients that identify themselves with a contact email. The person enters theirs in
-    // Settings; it is sent to SEC only.
-    private var headers: [String: String] {
-        let contact = LocalPrefs.shared.string("secContact").trimmingCharacters(in: .whitespaces)
-        return ["User-Agent": contact.isEmpty ? "Chartizer personal charting app" : "Chartizer \(contact)",
-                "Accept": "application/json"]
-    }
-
-    /// SEC Central Index Key for a ticker (from company_tickers.json, loaded once).
-    func cikNumber(_ symbol: String) async -> Int? {
-        let ticker = SymbolMap.yahoo(symbol)
-        if cik == nil {
-            if let obj = try? await getJSON(URL(string: "https://www.sec.gov/files/company_tickers.json")!, headers: headers) {
-                var m: [String: Int] = [:]
-                for case let v as [String: Any] in obj.values {
-                    if let t = v["ticker"] as? String, let c = num(v["cik_str"]) { m[t.uppercased()] = Int(c) }
-                }
-                cik = m
-            } else { return nil }      // try again next time
-        }
-        return cik?[ticker] ?? cik?[ticker.replacingOccurrences(of: "-", with: ".")]
-    }
-
-    var requestHeaders: [String: String] { headers }
-
-}
-
 // MARK: - Router: crypto -> Coinbase/Kraken/Binance/OKX/Hyperliquid, everything else -> Yahoo.
 
 /// Every series goes through this: drops non-finite bars, sorts and dedupes times (keeping the latest copy), turns
@@ -285,136 +84,30 @@ enum BarCleaner {
 }
 
 struct RoutedProvider: DataProvider {
-    let stocks: DataProvider
-    let crypto = MultiCryptoProvider()
+    /// Connected brokers first for what Yahoo would serve (the data check asks the free sources alone).
+    var brokers = true
 
-    private enum Source { case crypto, cnbc, fred, dvol, cap, none, yahoo }
-    private func source(_ s: String) -> Source {
-        if CapSeries.of(s) != nil { return .cap }
-        if SymbolMap.cryptoProduct(s) != nil { return .crypto }
-        if SymbolMap.cnbcSymbol(s) != nil { return .cnbc }
-        if SymbolMap.fredSeries(s) != nil { return .fred }
-        if SymbolMap.dvolCurrency(s) != nil { return .dvol }
-        if SymbolMap.unsupported(s) { return .none }
-        return .yahoo
-    }
-
-    /// Every leaf series passes through here: times in order without duplicates, candles whose high and low contain
-    /// open and close, and, for Yahoo intraday, stray zero-volume extended-hours prints pulled back into line.
-    /// Brokers first for what Yahoo would serve (the data check asks Yahoo alone).
-    private var brokers: Bool { stocks is BrokerFirstProvider }
-
-    /// Plain symbols and formulas routed by the core (router.rs) when the data feeds run there; the Swift routing
-    /// below is the fallback.
-    private var coreRoutes: Bool { RustRoute.on }
-
-    private func leafBars(_ symbol: String, _ interval: Interval) async throws -> [Bar] {
-        // Routed by the core (router.rs) when the data feeds run there; the Swift routing below is the fallback.
-        if coreRoutes { return try await RustRoute.bars(symbol, interval, brokers: brokers) }
-        // An index name (NAS100, US500) shows the market picked for it: a perpetual, the future or the cash index.
-        if let e = IndexCFD.effective(symbol) { return try await leafBars(e, interval) }
-        let raw = try await rawLeafBars(symbol, interval)
-        // Spike repair for market feeds; not for FRED rates, stablecoin supply or DVOL, where one-day jumps are real.
-        let src = source(symbol)
-        let stable = [CapSeries.usdt, .usdc].contains(CapSeries.of(symbol))
-        return BarCleaner.clean(raw, despike: src == .yahoo || src == .cnbc || (src == .cap && !stable),
-                                snapshots: src == .yahoo && interval.isIntraday)
-    }
-
-    private func rawLeafBars(_ symbol: String, _ interval: Interval) async throws -> [Bar] {
-        switch source(symbol) {
-        case .crypto: return try await crypto.bars(symbol: symbol, interval: interval)
-        case .cnbc:
-            // Fall back to Yahoo (^TNX etc.) or FRED if CNBC is down.
-            if let b = try? await CNBCProvider.shared.bars(symbol: symbol, interval: interval), !b.isEmpty { return b }
-            if SymbolMap.fredSeries(symbol) != nil { return try await FREDProvider.shared.bars(symbol: symbol, interval: interval) }
-            return try await stocks.bars(symbol: symbol, interval: interval)
-        case .fred: return try await FREDProvider.shared.bars(symbol: symbol, interval: interval)
-        case .dvol: return try await DeribitDVOLProvider().bars(symbol: symbol, interval: interval)
-        case .cap: return try await CryptoCapProvider.shared.bars(CapSeries.of(symbol)!, interval: interval)
-        case .none: throw DataError.badResponse("No free data source for \(SymbolMap.display(symbol)) yet")
-        case .yahoo:
-            if WTIRoll.applies(symbol), !interval.isIntraday {
-                let daily = try await stocks.bars(symbol: symbol, interval: .d1)
-                let fixed = await WTIRoll.fix(daily)
-                return interval == .d1 ? fixed : resample(fixed, to: interval)
-            }
-            return try await stocks.bars(symbol: symbol, interval: interval)
-        }
-    }
-
+    /// Portfolios, formulas and plain symbols alike, routed by the core (router.rs).
     func bars(symbol: String, interval: Interval) async throws -> [Bar] {
-        // Portfolios, formulas and plain symbols alike when the core routes (router.rs).
-        if coreRoutes { return try await RustRoute.bars(symbol, interval, brokers: brokers) }
-        if Portfolio.isPortfolio(symbol) {
-            guard let p = PortfolioBook.shared.portfolio(symbol) else { throw DataError.badResponse("No portfolio called \(SymbolMap.display(symbol))") }
-            if let why = p.problems.first { throw DataError.badResponse(why) }
-            let r = try await PortfolioEngine.run(p, interval: interval, leaf: LeafRouter(router: self)) { s in
-                (try? await self.events(symbol: s)) ?? []
-            }
-            return symbol.uppercased().hasPrefix(Portfolio.geoPrefix) ? r.geometric : r.bars
-        }
-        if let e = Expr.parse(symbol) {
-            return try await ExpressionProvider(leaf: LeafRouter(router: self)).bars(e, interval: interval)
-        }
-        return try await leafBars(symbol, interval)
-    }
-
-    private func leafQuotes(_ symbols0: [String]) async throws -> [String: Quote] {
-        if coreRoutes { return await RustRoute.quotes(symbols0, brokers: brokers) }
-        let index = Dictionary(symbols0.compactMap { s in IndexCFD.effective(s).map { (s, $0) } }, uniquingKeysWith: { a, _ in a })
-        if !index.isEmpty {
-            var out = try await leafQuotes(Array(Set(symbols0.filter { index[$0] == nil } + index.values)))
-            for (s, e) in index { if let q = out[e] { out[s] = q } }
-            return out
-        }
-        let symbols = symbols0
-        let by = Dictionary(grouping: symbols, by: source)
-        async let cq = (try? await crypto.quotes(symbols: by[.crypto] ?? [])) ?? [:]
-        async let fq = (try? await FREDProvider.shared.quotes(symbols: by[.fred] ?? [])) ?? [:]
-        async let bq = (try? await CNBCProvider.shared.quotes(symbols: by[.cnbc] ?? [])) ?? [:]
-        async let dq = (try? await DeribitDVOLProvider().quotes(symbols: by[.dvol] ?? [])) ?? [:]
-        async let kq: [String: Quote] = {
-            var o: [String: Quote] = [:]
-            for s in by[.cap] ?? [] { if let c = CapSeries.of(s), let q = try? await CryptoCapProvider.shared.quote(c) { o[s] = q } }
-            return o
-        }()
-        async let sq = (by[.yahoo] ?? []).isEmpty ? [:] : stocks.quotes(symbols: by[.yahoo]!)
-        var out = try await sq
-        for part in await [cq, fq, dq, bq, kq] { out.merge(part) { a, _ in a } }
-        return out
+        try await RustRoute.bars(symbol, interval, brokers: brokers)
     }
 
     func quotes(symbols: [String]) async throws -> [String: Quote] {
-        if coreRoutes { return await RustRoute.quotes(symbols, brokers: brokers) }
-        let pfs = symbols.filter(Portfolio.isPortfolio).compactMap { s in PortfolioBook.shared.portfolio(s).map { (s, $0) } }
-        let rest = symbols.filter { !Portfolio.isPortfolio($0) }
-        let exprs = rest.compactMap { s in Expr.parse(s).map { (s, $0) } }
-        var leaves = Set(rest.filter { Expr.parse($0) == nil })
-        for (_, e) in exprs { leaves.formUnion(e.symbols) }
-        for (_, p) in pfs { leaves.formUnion(p.holdings.map(\.symbol)) }
-        var out = try await leafQuotes(Array(leaves))
-        for (s, e) in exprs { out[s] = ExpressionProvider(leaf: LeafRouter(router: self)).quote(e, quotes: out) }
-        for (s, p) in pfs where !s.uppercased().hasPrefix(Portfolio.geoPrefix) {
-            // The holdings' share counts come from the series; build it once if nothing has charted it yet.
-            if PortfolioBook.shared.result(p.id) == nil, p.problems.isEmpty { _ = try? await bars(symbol: s, interval: .d1) }
-            out[s] = PortfolioEngine.quote(p, quotes: out)
-        }
-        return out
+        await RustRoute.quotes(symbols, brokers: brokers)
     }
 
-    /// The D / E markers: Yahoo's dividends and earnings and SEC's earnings releases, from chartizer-data (events()).
+    /// The D / E markers of a symbol Yahoo serves: its dividends and earnings and SEC's earnings releases, from
+    /// chartizer-data (events()).
     func events(symbol: String) async throws -> [ChartEvent] {
-        guard !Portfolio.isPortfolio(symbol), Expr.parse(symbol) == nil, source(symbol) == .yahoo else { return [] }
+        guard !Portfolio.isPortfolio(symbol), Expr.parse(symbol) == nil, Self.yahooServed(symbol) else { return [] }
         let contact = LocalPrefs.shared.string("secContact")
         return YahooProvider.events(try await RustData.call("events", ["symbol": symbol, "contact": contact]))
     }
 
-    /// Plain-ticker view of the router, used by expressions for their leaves.
-    struct LeafRouter: DataProvider {
-        let router: RoutedProvider
-        func bars(symbol: String, interval: Interval) async throws -> [Bar] { try await router.leafBars(symbol, interval) }
-        func quotes(symbols: [String]) async throws -> [String: Quote] { try await router.leafQuotes(symbols) }
+    /// Not a market cap, crypto, CNBC yield, FRED series, DVOL or a symbol with no free source.
+    static func yahooServed(_ s: String) -> Bool {
+        CapSeries.of(s) == nil && SymbolMap.cryptoProduct(s) == nil && SymbolMap.cnbcSymbol(s) == nil && SymbolMap.fredSeries(s) == nil
+            && SymbolMap.dvolCurrency(s) == nil && !SymbolMap.unsupported(s)
     }
 }
 
@@ -425,11 +118,6 @@ struct RoutedProvider: DataProvider {
 /// from prefs.json, and gives back, with the data, the names and currencies Yahoo answered and where each crypto chart's
 /// bars came from, noted here as the Swift providers noted them.
 enum RustRoute {
-    /// Tests: the Swift routing instead, to compare.
-    nonisolated(unsafe) static var off = false
-    /// Whether the core routes (the data feeds run there and no test asked for the Swift routing).
-    static var on: Bool { RustCore.enabled && RustCore.dataFeeds && !off }
-
     static func args(brokers: Bool) -> [String: Any] {
         if brokers { BrokerHub.shared.prepare() }
         FREDKey.ensureLoaded()

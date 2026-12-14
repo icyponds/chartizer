@@ -66,26 +66,21 @@ final class PortfolioBook: @unchecked Sendable {
     private let lock = NSLock()
     private var byName: [String: Portfolio] = [:]
     private init() { set(PortfoliosFile.load()) }
-    private var results: [String: PortfolioResult] = [:]
 
     func set(_ ps: [Portfolio]) {
         lock.withLock { byName = Dictionary(ps.map { (Portfolio.symbolName($0.name), $0) }, uniquingKeysWith: { a, _ in a }) }
-        // The core's book, which "PF:" symbols are charted from when the router runs there (router.rs).
-        if RustCore.enabled, let t = PortfoliosFile.text(ps) { _ = RustCore.call("portfoliosSet", ["text": t]) }
+        // The core's book, which "PF:" symbols are charted from (router.rs).
+        if let t = PortfoliosFile.text(ps) { _ = RustCore.call("portfoliosSet", ["text": t]) }
     }
     /// The portfolio behind "PF:NAME" or "PFGEO:NAME".
     func portfolio(_ symbol: String) -> Portfolio? {
         PortfolioEditor.bookName(symbol).flatMap { n in lock.withLock { byName[n] } }
     }
-    /// The latest series computed for a portfolio (the panel's composition, MCP).
+    /// The latest series the core's router computed for a portfolio (the panel's composition, MCP).
     func result(_ id: UUID) -> PortfolioResult? {
-        if RustRoute.on {
-            let r: [String: Any]? = RustCore.call("portfolioResult", ["id": id.uuidString])?["r"] as? [String: Any]
-            return r.flatMap { (v: [String: Any]) -> PortfolioResult? in RustCore.result(v) }
-        }
-        return lock.withLock { results[id.uuidString] }
+        let r: [String: Any]? = RustCore.call("portfolioResult", ["id": id.uuidString])?["r"] as? [String: Any]
+        return r.flatMap { (v: [String: Any]) -> PortfolioResult? in RustCore.result(v) }
     }
-    func store(_ r: PortfolioResult, for id: UUID) { lock.withLock { results[id.uuidString] = r } }
 }
 
 struct PortfolioResult: Sendable {
@@ -117,206 +112,18 @@ enum PortfolioEngine {
     /// Bars matched by date on daily and longer charts (markets close at different clock times), by time intraday.
     static func bucket(_ t: Date, _ iv: Interval) -> Date { ExpressionProvider.bucket(t, iv) }
 
-    static func period(_ t: Date, _ r: Rebalance) -> Int {
-        let c = Calendar(identifier: .gregorian).dateComponents([.year, .month], from: t)
-        let y = c.year ?? 0, m = c.month ?? 1
-        switch r {
-        case .never: return 0
-        case .monthly: return y * 12 + m
-        case .quarterly: return y * 4 + (m - 1) / 3
-        case .yearly: return y
-        }
-    }
-
     /// Where the holdings stand after a bar: what an intraday series starts from, so it continues the daily one.
     struct State: Sendable { var shares: [Double]; var cash: Double; var paid: [Double]; var geoBase: [Double]; var period: Int }
 
-    /// `resume`: given the first time every holding has a price, the state to start from (nil: buy at the start).
-    /// `daily`: the daily series `resume` reads with resumeState (the Rust core takes the series instead of the closure).
-    static func build(_ p: Portfolio, _ input: Input, interval: Interval, resume: ((Date) -> State?)? = nil, daily: PortfolioResult? = nil) -> PortfolioResult {
-        if RustCore.enabled, resume == nil || daily != nil, let r = RustCore.portfolio(p, input, interval: interval, daily: daily) { return r }
-        let n = p.holdings.count
-        var out = PortfolioResult(interval: interval)
-        guard n > 0, input.bars.count == n else { return out }
-        // Each holding's bars and FX by bucket.
-        let series: [[Date: Bar]] = input.bars.map { b in Dictionary(b.map { (bucket($0.time, interval), $0) }, uniquingKeysWith: { _, x in x }) }
-        let fx: [[Date: Bar]?] = input.fx.map { f in f.map { b in Dictionary(b.map { (bucket($0.time, interval), $0) }, uniquingKeysWith: { _, x in x }) } }
-        let from = interval.isIntraday ? p.start : bucket(p.start, interval)
-        var times = Set<Date>()
-        for s in series { times.formUnion(s.keys) }
-        let sorted = times.filter { $0 >= from }.sorted()
-        // Forward fill: the last bar of each holding at or before each time.
-        var last = [Bar?](repeating: nil, count: n)
-        var lastFX = [Double](repeating: 1, count: n)
-        // Prices before the start count for forward filling.
-        let firstT = sorted.first ?? .distantFuture
-        for k in 0..<n {
-            if let b = series[k].filter({ $0.key < firstT }).max(by: { $0.key < $1.key })?.value { last[k] = b }
-            if let f = fx[k], let b = f.filter({ $0.key <= firstT }).max(by: { $0.key < $1.key })?.value { lastFX[k] = b.close }
-        }
-        var shares = [Double](repeating: 0, count: n)
-        var entry = [Double](repeating: 0, count: n)     // price paid (base currency), for P&L
-        var paid = [Double](repeating: 0, count: n)       // cash put in (or taken from a short) since the start
-        var cash = 0.0, started = false, curPeriod = 0
-        var geoBase = [Double](repeating: 0, count: n)
-        var prevT: Date?
-        let w = p.holdings.map { $0.weight / 100 }, sg = p.holdings.map(\.sign)
-
-        func setShares(value V: Double, at px: [Double]) {
-            cash = V
-            for k in 0..<n {
-                let s = w[k] * V / px[k]
-                let delta = s - (started ? shares[k] : 0)
-                paid[k] += delta * px[k]
-                shares[k] = s
-                cash -= sg[k] * s * px[k]
-            }
-        }
-
-        for t in sorted {
-            // This bar's prices per holding (a holding without one keeps its last close).
-            var o = [Double](repeating: .nan, count: n), h = o, l = o, c = o, dv = [Double](repeating: 0, count: n)
-            for k in 0..<n {
-                if let f = fx[k], let r = f[t]?.close, r > 0 { lastFX[k] = r }
-                let r = fx[k] == nil ? 1 : lastFX[k]
-                if let b = series[k][t] {
-                    o[k] = b.open * r; h[k] = b.high * r; l[k] = b.low * r; c[k] = b.close * r
-                    dv[k] = b.volume * (b.high + b.low + b.close) / 3 * r
-                    last[k] = b
-                } else if let b = last[k] {
-                    o[k] = b.close * r; h[k] = o[k]; l[k] = o[k]; c[k] = o[k]
-                }
-            }
-            guard !o.contains(where: { $0.isNaN || $0 <= 0 }) else { continue }   // not every holding has a price yet
-            if !started, let st = resume?(t) {
-                shares = st.shares; cash = st.cash; paid = st.paid; geoBase = st.geoBase; curPeriod = st.period
-                started = true; out.startedAt = t
-            }
-            if !started {
-                setShares(value: p.startValue, at: o)
-                entry = o; geoBase = o
-                started = true; out.startedAt = t; curPeriod = period(t, p.rebalance)
-            } else {
-                // Dividends with an ex-date since the last bar, paid at this bar's open.
-                if p.dividends, let pt = prevT {
-                    for k in 0..<n {
-                        let r = fx[k] == nil ? 1 : lastFX[k]
-                        for e in input.dividends[k] where e.kind == .dividend && bucket(e.time, interval) > pt && bucket(e.time, interval) <= t {
-                            cash += sg[k] * shares[k] * (e.value ?? 0) * r
-                        }
-                    }
-                }
-                let per = period(t, p.rebalance)
-                if p.rebalance != .never, per != curPeriod {
-                    let V = cash + (0..<n).reduce(0) { $0 + sg[$1] * shares[$1] * o[$1] }
-                    setShares(value: V, at: o)
-                    out.rebalances.append(t)
-                    curPeriod = per
-                }
-            }
-            func value(_ px: [Double]) -> Double { cash + (0..<n).reduce(0) { $0 + sg[$1] * shares[$1] * px[$1] } }
-            // High: longs at their highs, shorts at their lows; low the reverse.
-            let hi = cash + (0..<n).reduce(0) { $0 + (sg[$1] > 0 ? shares[$1] * h[$1] : -shares[$1] * l[$1]) }
-            let lo = cash + (0..<n).reduce(0) { $0 + (sg[$1] > 0 ? shares[$1] * l[$1] : -shares[$1] * h[$1]) }
-            let vo = value(o), vc = value(c)
-            out.bars.append(Bar(time: t, open: vo, high: max(hi, vo, vc), low: min(lo, vo, vc), close: vc, volume: dv.reduce(0, +)))
-            out.weights.append((0..<n).map { vc == 0 ? 0 : sg[$0] * shares[$0] * c[$0] / vc })
-            // Geometric mean of the price relatives, weighted (shorts with a negative exponent).
-            func geo(_ px: [Double]) -> Double { p.startValue * (0..<n).reduce(1.0) { $0 * pow(px[$1] / geoBase[$1], sg[$1] * w[$1]) } }
-            let gh = p.startValue * (0..<n).reduce(1.0) { $0 * pow((sg[$1] > 0 ? h[$1] : l[$1]) / geoBase[$1], sg[$1] * w[$1]) }
-            let gl = p.startValue * (0..<n).reduce(1.0) { $0 * pow((sg[$1] > 0 ? l[$1] : h[$1]) / geoBase[$1], sg[$1] * w[$1]) }
-            let go = geo(o), gc = geo(c)
-            out.geometric.append(Bar(time: t, open: go, high: max(gh, go, gc), low: min(gl, go, gc), close: gc, volume: 0))
-            out.pnl = (0..<n).map { sg[$0] * (shares[$0] * c[$0] - paid[$0]) }
-            out.states.append(State(shares: shares, cash: cash, paid: paid, geoBase: geoBase, period: curPeriod))
-            prevT = t
-        }
-        out.cash = cash
-        out.shares = shares
-        out.fxRates = (0..<n).map { fx[$0] == nil ? 1 : lastFX[$0] }
-        _ = entry
-        return out
-    }
-
-    /// Loads the holdings' bars (and FX, dividends) and builds the series. The daily series is the reference: weekly and
-    /// longer are built from it, and an intraday one starts from where the daily one stood the day before its first bar,
-    /// so every timeframe shows the same value.
-    static func run(_ p: Portfolio, interval: Interval, leaf: DataProvider, events: @escaping @Sendable (String) async -> [ChartEvent]) async throws -> PortfolioResult {
-        if interval == .d1 {
-            let r = try await load(p, interval: .d1, leaf: leaf, events: events)
-            PortfolioBook.shared.store(r, for: p.id)
-            return r
-        }
-        let daily = try await run(p, interval: .d1, leaf: leaf, events: events)
-        if !interval.isIntraday { return longer(daily, interval: interval) }
-        return try await load(p, interval: interval, leaf: leaf, events: events, daily: daily) { t in resumeState(daily, at: t) }
+    /// The series from the holdings' bars (portfolio.rs). `daily`: the daily series an intraday one continues from
+    /// (where it stood the day before its first bar), so every timeframe shows the same value.
+    static func build(_ p: Portfolio, _ input: Input, interval: Interval, daily: PortfolioResult? = nil) -> PortfolioResult {
+        RustCore.portfolio(p, input, interval: interval, daily: daily) ?? PortfolioResult(interval: interval)
     }
 
     /// Weekly and longer: the daily series resampled, each period's weights those after its last day.
     static func longer(_ daily: PortfolioResult, interval: Interval) -> PortfolioResult {
-        if RustCore.enabled, let r = RustCore.longer(daily, interval: interval) { return r }
-        var r = daily
-        r.interval = interval
-        r.bars = resample(daily.bars, to: interval)
-        r.geometric = resample(daily.geometric, to: interval)
-        r.weights = r.bars.indices.map { i in
-            let end = i + 1 < r.bars.count ? r.bars[i + 1].time : .distantFuture
-            return daily.bars.lastIndex { $0.time < end }.map { daily.weights[$0] } ?? []
-        }
-        r.states = []
-        return r
-    }
-
-    /// Intraday: where the daily series stood the day before `t`.
-    static func resumeState(_ daily: PortfolioResult, at t: Date) -> State? {
-        let day = bucket(t, .d1)
-        return daily.bars.lastIndex { bucket($0.time, .d1) < day }.map { daily.states[$0] }
-    }
-
-    private static func load(_ p: Portfolio, interval: Interval, leaf: DataProvider, events: @escaping @Sendable (String) async -> [ChartEvent],
-                             daily: PortfolioResult? = nil, resume: ((Date) -> State?)? = nil) async throws -> PortfolioResult {
-        let n = p.holdings.count
-        var bars = [[Bar]](repeating: [], count: n), fx = [[Bar]?](repeating: nil, count: n), divs = [[ChartEvent]](repeating: [], count: n)
-        try await withThrowingTaskGroup(of: (Int, [Bar], [Bar]?, [ChartEvent]).self) { g in
-            for (k, h) in p.holdings.enumerated() {
-                g.addTask {
-                    let b: [Bar]
-                    do { b = try await leaf.bars(symbol: h.symbol, interval: interval) }
-                    catch { throw DataError.badResponse("No data for \(h.symbol) in \(p.name): \(error)") }
-                    if b.isEmpty { throw DataError.badResponse("No data for \(h.symbol) in \(p.name)") }
-                    var f: [Bar]? = nil
-                    // The holding's currency: as set, else what its quotes say it trades in.
-                    var raw = h.currency.flatMap { $0.isEmpty ? nil : $0 } ?? SymbolNames.shared.currency(h.symbol)
-                    if raw == nil { _ = try? await leaf.quotes(symbols: [h.symbol]); raw = SymbolNames.shared.currency(h.symbol) }
-                    if let raw {
-                        let (cur, scale) = Currencies.major(raw)
-                        if cur != p.base.uppercased() {
-                            f = try? await leaf.bars(symbol: "FX:\(cur)\(p.base.uppercased())", interval: interval.isIntraday ? interval : .d1)
-                            if scale != 1 { f = f?.map { Bar(time: $0.time, open: $0.open * scale, high: $0.high * scale, low: $0.low * scale, close: $0.close * scale, volume: $0.volume) } }
-                        } else if scale != 1 {
-                            // Pence (GBp) in a GBP portfolio: a constant rate of 0.01.
-                            f = b.map { Bar(time: $0.time, open: scale, high: scale, low: scale, close: scale, volume: 0) }
-                        }
-                    }
-                    let d = p.dividends ? await events(h.symbol) : []
-                    return (k, b, f, d)
-                }
-            }
-            for try await (k, b, f, d) in g { bars[k] = b; fx[k] = f; divs[k] = d }
-        }
-        return build(p, Input(bars: bars, fx: fx, dividends: divs), interval: interval, resume: resume, daily: daily)
-    }
-
-    /// Value now and at the previous close, from live quotes and the shares the series ended with.
-    static func quote(_ p: Portfolio, quotes: [String: Quote]) -> Quote? {
-        guard let r = PortfolioBook.shared.result(p.id), r.shares.count == p.holdings.count else { return nil }
-        var now = r.cash, prev = r.cash
-        for (k, h) in p.holdings.enumerated() {
-            guard let q = quotes[h.symbol] else { return nil }
-            now += h.sign * r.shares[k] * q.price * r.fxRates[k]
-            prev += h.sign * r.shares[k] * q.previousClose * r.fxRates[k]
-        }
-        return Quote(price: now, previousClose: prev)
+        RustCore.longer(daily, interval: interval) ?? daily
     }
 }
 
