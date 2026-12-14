@@ -21,7 +21,11 @@ pub fn click(state: &Shared, x: f64, y: f64) {
         }
         return;
     }
-    let key = st.s.command(&json!({"cmd":"seriesAt","x":x,"y":y}))["key"].clone();
+    let mut key = st.s.command(&json!({"cmd":"seriesAt","x":x,"y":y}))["key"].clone();
+    // A click in an indicator pane (not on a line of the price chart) selects that indicator (ChartView.tap).
+    if key.is_null() {
+        key = st.s.command(&json!({"cmd":"paneAt","x":x,"y":y}))["key"].clone();
+    }
     st.s.command(&json!({"cmd":"selectSeries","key":key}));
 }
 
@@ -139,7 +143,8 @@ pub fn menu(state: &Shared, ui: &Rc<Ui>, x: f64, y: f64, lx: f64, ly: f64) {
         let mut st = state.borrow_mut();
         let p = st.s.chart.plot_rect(st.s.size.0, st.s.size.1);
         let in_plot = lx >= p.x && lx <= p.max_x() && ly >= p.y && ly <= p.max_y();
-        let hit = st.s.command(&json!({"cmd":"seriesAt","x":lx,"y":ly}))["key"].as_str().map(String::from);
+        let hit = st.s.command(&json!({"cmd":"seriesAt","x":lx,"y":ly}))["key"].as_str().map(String::from)
+            .or_else(|| st.s.command(&json!({"cmd":"paneAt","x":lx,"y":ly}))["key"].as_str().map(String::from));
         let selected = st.s.chart.selected.is_some();
         let target = if selected { "drawings".to_string() } else { hit.clone().map(|k| if k.starts_with("ma:") { "ma".into() } else { k }).unwrap_or_else(|| "price".into()) };
         if let Some(k) = &hit {
@@ -183,7 +188,9 @@ pub fn menu(state: &Shared, ui: &Rc<Ui>, x: f64, y: f64, lx: f64, ly: f64) {
         let title = if k == "volume" {
             "Hide volume".to_string()
         } else {
-            let name = items.iter().find(|i| i["key"] == k.as_str()).and_then(|i| i["title"].as_str()).map(String::from).unwrap_or_else(|| if k.starts_with("ma:") { "moving average".into() } else { k.clone() });
+            // A pane's indicator isn't in the price chart's order: its kind names it.
+            let pane = k.strip_prefix("st:").and_then(|id| state.borrow().s.studies.iter().find(|r| r.id == id).map(|r| r.study.kind.short().to_string()));
+            let name = items.iter().find(|i| i["key"] == k.as_str()).and_then(|i| i["title"].as_str()).map(String::from).or(pane).unwrap_or_else(|| if k.starts_with("ma:") { "moving average".into() } else { k.clone() });
             format!("Remove {name}")
         };
         let item = gio::MenuItem::new(Some(&title), None);
@@ -217,13 +224,14 @@ pub fn menu(state: &Shared, ui: &Rc<Ui>, x: f64, y: f64, lx: f64, ly: f64) {
     }
 }
 
-/// Debug hook CHARTIZER_CHART_MENU=volume (once, after the first load): the chart's menu opened over the volume of a
-/// recent bar, which it selects (CI screenshots).
+/// Debug hook CHARTIZER_CHART_MENU=volume | pane (once, after the first load): the chart's menu opened over the volume of a
+/// recent bar, or in the bottom indicator pane, which it selects (CI screenshots).
 pub fn debug_hook(state: &Shared, ui: &Rc<Ui>) {
     thread_local! {
         static DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
-    if crate::env("CHARTIZER_CHART_MENU").as_deref() != Some("volume") || DONE.with(|d| d.replace(true)) {
+    let Some(which) = crate::env("CHARTIZER_CHART_MENU").filter(|w| w == "volume" || w == "pane") else { return };
+    if DONE.with(|d| d.replace(true)) {
         return;
     }
     let (state, ui) = (state.clone(), ui.clone());
@@ -231,7 +239,9 @@ pub fn debug_hook(state: &Shared, ui: &Rc<Ui>) {
         let p = {
             let st = state.borrow();
             let plot = st.s.chart.plot_rect(st.s.size.0, st.s.size.1);
-            st.s.chart.frame(plot).map(|f| (f.x((f.end.max(40) - 40) as f64), plot.max_y() - 2.0))
+            // "pane": in the bottom indicator pane, just above the time axis.
+            let y = if which == "pane" { st.s.size.1 - st.s.chart.time_axis_height() - 25.0 } else { plot.max_y() - 2.0 };
+            st.s.chart.frame(plot).map(|f| (f.x((f.end.max(40) - 40) as f64), y))
         };
         if let Some((x, y)) = p {
             menu(&state, &ui, x, y, x, y);
