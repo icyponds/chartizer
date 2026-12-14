@@ -617,6 +617,18 @@ impl Session {
         if let Some(r) = self.studies.iter_mut().find(|s| s.id == id) {
             if v.get("reset").and_then(Value::as_bool) == Some(true) {
                 r.reset();
+            } else if v["vwap"]["anchor"].as_str() == Some("date") {
+                // "From a date…": the start of the latest bar's day, in the chart's time zone.
+                let t = self.chart.bars.last().map(|b| b.time).unwrap_or(0.0);
+                let day = chrono::DateTime::from_timestamp(t as i64, 0)
+                    .map(|d| d.with_timezone(&self.chart.tz).date_naive())
+                    .and_then(|d| d.and_hms_opt(0, 0, 0))
+                    .and_then(|d| d.and_local_timezone(self.chart.tz).earliest())
+                    .map(|d| d.timestamp())
+                    .unwrap_or(t as i64);
+                let mut v = v.clone();
+                v["vwap"]["anchor"] = json!(format!("t:{day}"));
+                r.update(&v);
             } else {
                 r.update(v);
             }
