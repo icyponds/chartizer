@@ -38,7 +38,18 @@ pub fn open_on(state: &Shared, ui: &Rc<Ui>, tab: Option<String>) {
     win.present();
     let demo = env("CHARTIZER_DEMO").is_some();
     let dark = adw::StyleManager::default().is_dark();
+    // While a fresh copy loads: a small spinner in the header (the cached copy is already showing) or the big one.
+    let refreshing = gtk::Spinner::builder().spinning(true).tooltip_text("Refreshing…").visible(false).build();
+    header.pack_end(&refreshing);
     glib::spawn_future_local(async move {
+        // The copy kept from the last time, shown at once (no network).
+        let s1 = symbol.clone();
+        let cached = if demo { None } else { gio::spawn_blocking(move || chartizer_data::financials_cached(&s1).map(|(f, _)| (f, chartizer_data::dividends_cached(&s1).unwrap_or_default()))).await.ok().flatten() };
+        let shown = cached.is_some();
+        if let Some((f, divs)) = cached {
+            fill(&win, &tb, &switcher, f, divs, dark, tab.as_deref());
+            refreshing.set_visible(true);
+        }
         let s2 = symbol.clone();
         let res = gio::spawn_blocking(move || {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
@@ -52,23 +63,11 @@ pub fn open_on(state: &Shared, ui: &Rc<Ui>, tab: Option<String>) {
             }
         })
         .await;
+        refreshing.set_visible(false);
         match res {
-            Ok(Ok((f, (divs, splits)))) => {
-                if let Some(n) = &f.name {
-                    win.set_title(Some(&format!("{n} · Financials")));
-                }
-                let f = Rc::new(f);
-                stack.add_titled_with_icon(&scrolled(&overview(&f, dark)), Some("overview"), "Overview", "view-grid-symbolic");
-                stack.add_titled_with_icon(&scrolled(&earnings(&f, dark)), Some("earnings"), "Earnings", "view-paged-symbolic");
-                stack.add_titled_with_icon(&scrolled(&estimates(&f, dark)), Some("estimates"), "Estimates", "x-office-presentation-symbolic");
-                stack.add_titled_with_icon(&scrolled(&dividends(&f, Rc::new((divs, splits)), dark)), Some("dividends"), "Dividends", "office-calendar-symbolic");
-                stack.add_titled_with_icon(&scrolled(&statements(&f)), Some("statements"), "Statements", "view-list-symbolic");
-                match tab.or_else(|| env("CHARTIZER_FIN_TAB")).as_deref() {
-                    Some(t @ ("overview" | "estimates" | "dividends" | "statements")) => stack.set_visible_child_name(t),
-                    _ => stack.set_visible_child_name("earnings"),
-                }
-                tb.set_content(Some(&stack));
-            }
+            Ok(Ok((f, divs))) => fill(&win, &tb, &switcher, f, divs, dark, tab.as_deref()),
+            // A failed refresh keeps the cached copy.
+            Ok(Err(_)) if shown => {}
             Ok(Err(e)) => {
                 let page = adw::StatusPage::builder().icon_name("x-office-spreadsheet-symbolic").title(format!("No financials available for {}", display(&symbol))).description(glib::markup_escape_text(&e).to_string()).build();
                 tb.set_content(Some(&page));
@@ -76,6 +75,29 @@ pub fn open_on(state: &Shared, ui: &Rc<Ui>, tab: Option<String>) {
             Err(_) => {}
         }
     });
+    let _ = stack;
+}
+
+/// Shows the financials' tabs (again, with fresher data: the tab in view stays; else `tab`, as AI control asked).
+fn fill(win: &adw::Window, tb: &adw::ToolbarView, switcher: &adw::ViewSwitcher, f: Financials, (divs, splits): (Vec<ChartEvent>, Vec<Split>), dark: bool, tab: Option<&str>) {
+    if let Some(n) = &f.name {
+        win.set_title(Some(&format!("{n} · Financials")));
+    }
+    let was = switcher.stack().and_then(|s| s.visible_child_name()).filter(|_| tb.content().is_some_and(|c| c.is::<adw::ViewStack>()));
+    let stack = adw::ViewStack::new();
+    let f = Rc::new(f);
+    stack.add_titled_with_icon(&scrolled(&overview(&f, dark)), Some("overview"), "Overview", "view-grid-symbolic");
+    stack.add_titled_with_icon(&scrolled(&earnings(&f, dark)), Some("earnings"), "Earnings", "view-paged-symbolic");
+    stack.add_titled_with_icon(&scrolled(&estimates(&f, dark)), Some("estimates"), "Estimates", "x-office-presentation-symbolic");
+    stack.add_titled_with_icon(&scrolled(&dividends(&f, Rc::new((divs, splits)), dark)), Some("dividends"), "Dividends", "office-calendar-symbolic");
+    stack.add_titled_with_icon(&scrolled(&statements(&f)), Some("statements"), "Statements", "view-list-symbolic");
+    let fin_tab = env("CHARTIZER_FIN_TAB");
+    match was.as_deref().or(tab).or(fin_tab.as_deref()) {
+        Some(t @ ("overview" | "earnings" | "estimates" | "dividends" | "statements")) => stack.set_visible_child_name(t),
+        _ => stack.set_visible_child_name("earnings"),
+    }
+    switcher.set_stack(Some(&stack));
+    tb.set_content(Some(&stack));
 }
 
 fn scrolled(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {

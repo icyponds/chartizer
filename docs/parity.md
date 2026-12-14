@@ -30,6 +30,7 @@ Rule (CLAUDE.md, Definition of done): a feature isn't done until it works in the
 | Layouts: save, load, rename | ✓ | 2026-12-13 UI test | Chart menu → Layout; layouts sync with the Mac |
 | Financials: all tabs | ✓ | 2026-12-12 sim | All five tabs fit the width (short names on the phone) |
 | Forward earnings estimates (multi-year) | ✓ | 2026-12-12 sim | Same financials sheet |
+| Cache: Financials show the last copy at once with a spinner while refreshing; compact financials / events / SEC series; 200 MB cap (least recently used out); logos re-checked weekly, redrawn only when changed; Settings → Data Sources → Cache with Clear cache | ✓ | 2026-12-14 sim | Shared code (FinancialsView, CacheSettings, LogoStore on the core's cache.rs / logos.rs) |
 | Futures curve and structure label | ✓ | 2026-12-12 sim | |
 | Options: chain, greeks, Columns | ✓ | 2026-12-12 sim | Greeks toggle on phone |
 | Options: 35 grouped strategies (delta-picked strikes), legs, payoff, saved strategies | ✓ | 2026-12-12 sim | Shared view |
@@ -116,6 +117,7 @@ Enforce new platforms: yes
 | Drawing tools, magnet | ✓ | ✓ | ✓ | 2026-12-13 CI | All 11 tools, select / drag / delete / color, saved per symbol |
 | Events: E / D bubbles (beat / miss colors, stacking, next earnings), hover title, card on click or tap | ✓ | ✓ | ✓ | 2026-12-13 CI | Dividends from Yahoo, report dates from SEC (with the contact email from settings, as on the Mac); the card's financials lines come with the financials row |
 | Financials: overview, EPS (adjusted / GAAP) and revenue, quarterly / annual, reported vs estimate, surprises, forecasts; Estimates (consensus fan), Dividends (adjusted / as paid, splits, specials, recent payments), income statement | ✓ | ✓ | ✓ | 2026-12-13 CI | Core fin_view draws the charts and builds every tab; all five tabs checked in CI screenshots on the three platforms |
+| Cache: the Financials window shows the last copy at once with a spinner while refreshing; event markers load after the bars (never hold the chart back); compact financials / events / SEC series; 200 MB cap; Settings → Cache with Clear cache | ✓ | ✓ | ✓ | 2026-12-14 Linux build; Windows / Android CI | Core cache.rs (`cacheStatus` / `cacheClear`, `finView` "cached", cz_chart_events_wait / _apply); no ticker logos on these platforms yet (logos.rs ready) |
 | Options: chain (expiries, columns, ITM shading, spot line), strategy builder (click / tap to buy, right-click / long-press to sell, presets), payoff at expiry and on a date, IV shift, stats | ✓ | ✓ | ✓ | 2026-12-13 CI | Core option_chain / options_view; Yahoo chains; Windows and Android show a compact column set |
 | Futures curve: contracts, 1W / 1M / 3M / 1Y overlays, spreads, structure, table | ✓ | ✓ | ✓ | 2026-12-13 CI | Core curve_view; Android sheet fixed to follow the chart symbol, checked in CI screenshot |
 | Portfolios: PF: / PFGEO: symbols at every timeframe, editor (holdings, long / short, start, rebalance, dividends, base currency), Portfolios watchlist kept in step | ✓ | ✓ | ✓ | 2026-12-13 CI | portfolios.json in the Swift shape (byte for byte); holdings priced from Yahoo / Coinbase / crypto venues |

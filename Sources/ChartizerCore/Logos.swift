@@ -1,8 +1,17 @@
 import SwiftUI
+import Combine
 import ImageIO
 
 // ticker logos: company logos for stocks/ETFs, coin icons for crypto, flags for bonds and
-// country indices, and SF Symbols for commodities. Images are downsampled to 36px and cached on disk for 30 days.
+// country indices, and SF Symbols for commodities. Images are downsampled to 36px and cached on disk by the core
+// (chartizer-data logos.rs): a cached logo shows at once and is checked again in the background after a week
+// (If-Modified-Since, else the source's bytes compared by hash); only a changed logo is replaced and redrawn
+// (`Notification.Name.logoChanged`), and a failed check keeps the old one.
+
+extension Notification.Name {
+    /// A logo changed at its source and was replaced: `userInfo["key"]` is its key.
+    static let logoChanged = Notification.Name("ChartizerLogoChanged")
+}
 
 enum LogoKind: Equatable {
     case remote(key: String, urls: [URL])
@@ -157,7 +166,62 @@ actor LogoStore {
         return Date().timeIntervalSince(d) < maxAge
     }
 
+    /// "Clear cache": the logos no source had are asked again.
+    func forget() { misses.removeAll() }
+
     private func loadUncached(key: String, urls: [URL]) async -> PlatformImage? {
+        guard RustCore.enabled, RustCore.dataFeeds else { return await loadSwift(key: key, urls: urls) }
+        let l = (try? await RustData.call("logoLookup", ["key": key])) ?? [:]
+        if let p = l["png"] as? String, let d = FileManager.default.contents(atPath: p), let img = PlatformImage(data: d) {
+            if (l["due"] as? Bool) == true { Task { await self.recheck(key: key, urls: urls) } }
+            return img
+        }
+        if (l["miss"] as? Bool) == true { return nil }
+        await acquire()
+        defer { release() }
+        if case .new(let img) = await fetch(key: key, urls: urls, check: false) { return img }
+        return nil
+    }
+
+    private enum Outcome { case new(PlatformImage), unchanged, failed }
+
+    /// The core fetches (from `start`, the next source when an image doesn't decode) and decides; this downsamples
+    /// and hands the image back to keep.
+    private func fetch(key: String, urls: [URL], check: Bool) async -> Outcome {
+        let list = urls.map { (u: URL) -> String in u.absoluteString }
+        var start = 0
+        while start < list.count {
+            let args: [String: Any] = ["key": key, "urls": list, "start": start, "check": check]
+            guard let r = try? await RustData.call("logoFetch", args) else { return .failed }
+            if r["unchanged"] != nil { return .unchanged }
+            guard let b64 = r["new"] as? String, let raw = Data(base64Encoded: b64), let i = (r["index"] as? NSNumber)?.intValue,
+                  i < list.count else { return .failed }
+            if let small = Self.downsample(raw, px: 36), let img = PlatformImage(data: small) {
+                let keep: [String: Any] = ["key": key, "png": small.base64EncodedString(), "hash": (r["hash"] as? String) ?? "", "url": list[i]]
+                _ = try? await RustData.call("logoStore", keep)
+                return .new(img)
+            }
+            start = i + 1
+        }
+        if !check { _ = try? await RustData.call("logoMiss", ["key": key]) }
+        return .failed
+    }
+
+    /// The background check of a cached logo: a changed one replaces it in memory and on screen.
+    private func recheck(key: String, urls: [URL]) async {
+        await acquire()
+        defer { release() }
+        guard case .new(let img) = await fetch(key: key, urls: urls, check: true) else { return }
+        memory.setObject(img, forKey: key as NSString)
+        LogoInk.forget(key)
+        await MainActor.run {
+            LogoMemory.shared.setObject(img, forKey: key as NSString)
+            NotificationCenter.default.post(name: .logoChanged, object: nil, userInfo: ["key": key])
+        }
+    }
+
+    /// CHARTIZER_RUST_CORE_OFF / CHARTIZER_RUST_DATA=0: the Swift cache (refetched after 30 days).
+    private func loadSwift(key: String, urls: [URL]) async -> PlatformImage? {
         let png = dir.appendingPathComponent(fileName(key) + ".png")
         let miss = dir.appendingPathComponent(fileName(key) + ".miss")
         if fresh(png), let d = try? Data(contentsOf: png), let img = PlatformImage(data: d) { return img }
@@ -294,6 +358,10 @@ private struct RemoteLogo: View {
                 LetterLogo(letter: String(key.replacingOccurrences(of: "coin-", with: "").prefix(1)), size: size)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .logoChanged)) { (n: Notification) in
+            // The logo changed at its source: draw the new one.
+            if (n.userInfo?["key"] as? String) == key, let m = LogoMemory.shared.object(forKey: key as NSString) { loaded = (key, m) }
+        }
         .task(id: key) {
             // Even when the image is already in memory, set it: this view may have drawn its placeholder before another
             // view's load finished, and nothing else would draw it again (the selected symbol showed its letter).
@@ -308,6 +376,9 @@ private struct RemoteLogo: View {
 enum LogoInk {
     nonisolated(unsafe) private static var cache: [String: Bool] = [:]
     private static let lock = NSLock()
+
+    /// A replaced logo is measured again.
+    static func forget(_ key: String) { _ = lock.withLock { cache.removeValue(forKey: key) } }
 
     static func isDark(_ img: PlatformImage, key: String) -> Bool {
         if let v = lock.withLock({ cache[key] }) { return v }

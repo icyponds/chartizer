@@ -245,9 +245,20 @@ public sealed partial class MainWindow
         var h = cells[i];
         await Task.Run(() => { lock (chartLock) Native.Load(h, "", "", demo || cellDemo); });
         Canvas.Invalidate();
+        await LoadEventsAfter(h);
     }
 
     private bool cellDemo;
+
+    /// <summary>A new symbol's earnings and dividends arrive after its bars (they never hold the chart back): waits
+    /// for them off the lock, shows them under it and redraws.</summary>
+    private async Task LoadEventsAfter(IntPtr h)
+    {
+        var changed = await Task.Run(() => Native.EventsWait(h) && Lock(() => Native.EventsApply(h)));
+        if (changed) Canvas.Invalidate();
+    }
+
+    private bool Lock(Func<bool> f) { lock (chartLock) return f(); }
 
     /// <summary>Changes the grid: new charts copy the active one's setup and symbol (as setPreset).</summary>
     private void SetPreset(JsonNode preset)

@@ -127,6 +127,7 @@ suspend fun ChartModel.loadCell(i: Int, demo: Boolean) {
     val h = cells.getOrNull(i) ?: return
     withContext(Dispatchers.IO) { lock.withLock { Core.take(Core.lib.cz_chart_load(h, "", "", if (demo) 1 else 0)) } }
     refresh()
+    loadEventsAfter(h)
 }
 
 /** Changes the grid: new charts copy the active one's setup and symbol (as setPreset). */

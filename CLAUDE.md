@@ -68,6 +68,14 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
   `CHARTIZER_VALIDATE="SYMBOL|tf|time"` prints the bars around a time. Every series goes through `BarCleaner`.
 - Chart grid (Grid.swift): the live chart (Store state) is the active cell of `liveWindow`; other cells render from
   `CellFeed` and the shared `BarCache`. Debug hook `CHARTIZER_GRID=RxC`. Per-cell timeframes: `ownInterval`.
+- Cache (core/chartizer-data/src/cache.rs, logos.rs): everything the feeds keep goes under `net::cache_dir()`
+  (Platform.cacheDir on Apple; Android and Windows pass theirs with `cryptoFeedsLoad`), written with `cache::write`
+  (a 200 MB cap, least recently used out, checked on writes) and marked used with `cache::touch`. Keep only what the
+  UI shows, compactly (SEC: the parsed series, `CIK….series.json`; financials: `to_json` in `fin/`; events and
+  dividends in `events/`), and add a new entry to `cache::ENTRIES`. `financials_cached` / `dividends_cached` /
+  `finView` with `"cached": true` give the last copy at once for the window to show while it refreshes. Logos: the
+  core fetches and re-checks (a week, If-Modified-Since or hash), the shell downsamples. Settings → Data Sources → Cache
+  ("cacheStatus", "cacheClear") on every platform; not in AI control (clearing is destructive, the size isn't app state).
 - Options (Options.swift, OptionsView.swift, OptionsCommands.swift): `OptionsProvider` fetches chains (Yahoo v7 with
   crumb, Deribit book summary); `OptionMath` is Black-Scholes-Merton (Black-76 for futures and Deribit) with a bisection
   IV solver; `OptionStrategy.analyze` gives the payoff curves and stats. Debug hook `CHARTIZER_OPTIONS=SYMBOL`.

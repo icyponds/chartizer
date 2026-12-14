@@ -47,12 +47,24 @@ fun FinancialsSheet(model: ChartModel, demo: Boolean, startTab: String?, startAn
     val base = remember { JSONObject().put("fn", "finView").put("symbol", symbol).put("demo", demo).put("dark", model.dark).put("phone", true) }
     var tab by remember { mutableIntStateOf(finTabs.indexOfFirst { it.first == startTab }.takeIf { it >= 0 } ?: 1) }
     var overview by remember { mutableStateOf<JSONObject?>(null) }
-    LaunchedEffect(Unit) { overview = finView(base) { put("tab", "overview").put("w", 360) } }
+    var refreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        // The copy kept from the last time shows at once, with a small spinner while the fresh one loads; a failed
+        // refresh keeps it.
+        val cached = if (demo) null else finView(base) { put("tab", "overview").put("w", 360).put("cached", true) }?.takeIf { !it.has("error") }
+        if (cached != null) { overview = cached; refreshing = true }
+        val fresh = finView(base) { put("tab", "overview").put("w", 360) }
+        refreshing = false
+        if (cached == null || (fresh != null && !fresh.has("error"))) overview = fresh
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp).fillMaxHeight(0.92f)) {
             val ov = overview
             Text(ov?.optString("name")?.takeIf { it.isNotEmpty() && it != "null" } ?: symbol, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            Text("Financials", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Financials", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (refreshing) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+            }
             Spacer(Modifier.height(12.dp))
             when {
                 ov == null -> Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }

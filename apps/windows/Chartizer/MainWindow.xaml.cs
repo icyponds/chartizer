@@ -239,6 +239,7 @@ public sealed partial class MainWindow : Window
         else Error.IsOpen = false;
         Legend.Text = Native.Legend(chart);
         Canvas.Invalidate();
+        _ = LoadEventsAfter(chart);
         RefreshDrawTools();
         RefreshCompares();
         SyncFeedButton();

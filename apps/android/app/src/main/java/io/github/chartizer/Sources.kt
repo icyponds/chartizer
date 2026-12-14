@@ -145,6 +145,21 @@ fun DataSourcesEntry(@Suppress("UNUSED_PARAMETER") model: ChartModel) {
     )
 }
 
+/** The cache (financials, chart events, SEC filings, market lists): its size and Clear cache. Settings, layouts and
+ *  watchlists aren't in it. */
+@Composable
+fun CacheEntry() {
+    fun status() = call(JSONObject().put("fn", "cacheStatus"))?.let { runCatching { JSONObject(it).optString("text") }.getOrNull() } ?: ""
+    var text by remember { mutableStateOf(status()) }
+    ListItem(
+        headlineContent = { Text("Cache") },
+        supportingContent = { Text(text) },
+        trailingContent = {
+            TextButton(onClick = { call(JSONObject().put("fn", "cacheClear")); text = status() }) { Text("Clear cache") }
+        },
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DataSourcesDialog(model: ChartModel, onDismiss: () -> Unit) {

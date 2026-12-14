@@ -277,15 +277,23 @@ pub fn load_cell(state: &Shared, ui: &Rc<Ui>, i: usize) {
     glib::spawn_future_local(async move {
         let (s2, seed) = (symbol.clone(), 42 + i as u64);
         // Its earnings and dividends too, when the symbol is new to it.
-        let r = gio::spawn_blocking(move || {
-            let evs = (!demo && need_events).then(|| chartizer_data::events(&s2, &contact));
-            (if demo { Ok(demo_bars(600, seed, interval)) } else { chartizer_data::bars(&s2, interval, eth) }, evs)
-        })
-        .await;
-        let (r, events) = match r {
-            Ok((b, e)) => (Ok(b), e),
-            Err(e) => (Err(e), None),
-        };
+        // The events load beside the bars and are shown when they arrive: they never hold the chart back.
+        if !demo && need_events {
+            let (state, ui, symbol, s3) = (state.clone(), ui.clone(), symbol.clone(), symbol.clone());
+            glib::spawn_future_local(async move {
+                let evs = gio::spawn_blocking(move || chartizer_data::events(&s3, &contact)).await.unwrap_or_default();
+                let mut guard = state.borrow_mut();
+                let st = &mut *guard;
+                let a = st.grid.active;
+                let Some(s) = (if i == a { Some(&mut st.s) } else { st.grid.cells.get_mut(i) }) else { return };
+                if s.symbol == symbol {
+                    s.set_events(&symbol, evs, None);
+                    drop(guard);
+                    ui.area.queue_draw();
+                }
+            });
+        }
+        let r = gio::spawn_blocking(move || if demo { Ok(demo_bars(600, seed, interval)) } else { chartizer_data::bars(&s2, interval, eth) }).await;
         let mut guard = state.borrow_mut();
         let st = &mut *guard;
         let a = st.grid.active;
@@ -298,9 +306,6 @@ pub fn load_cell(state: &Shared, ui: &Rc<Ui>, i: usize) {
             if !bars.is_empty() {
                 loaded = true;
                 let missing = s.missing_compares();
-                if let Some(evs) = events {
-                    s.set_events(&symbol, evs, None);
-                }
                 s.set_bars(bars);
                 for (k, c) in missing.into_iter().enumerate() {
                     let b = if demo { Ok(demo_bars(600, 43 + k as u64, interval)) } else { chartizer_data::bars(&c, interval, eth) };

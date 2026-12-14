@@ -285,6 +285,20 @@ layout and drawing, and thin wrappers.
 - [x] Symbol search's two requests (Yahoo's chart for a continuous future, Yahoo's search) made by chartizer-data (`search_fetch`); the reading was already the core's (`searchAssemble`). URLs as URLComponents / `.urlPathAllowed` built them (tests/search_urls.rs)
 - [x] ureq behind chartizer-data's `native-http` feature (default on; chartizer-ffi passes it through): the Mac and iOS slices are built with `--no-default-features` (scripts/build-rust-core.sh), so every request goes through URLSession; stripped Mac binary 9,944,080 → 9,532,544 bytes. The websockets (tungstenite, rustls, webpki-roots: chartizer-data's stream threads and tastytrade's DXLink fetch) are in the same feature, since on Apple Swift keeps the sockets: → 8,544,976 bytes
 - [x] Remove the legacy TradierProvider (unused: Tradier is a broker source, step 6)
+- [x] Leaner cache (cache.rs, logos.rs; all five platforms): a 200 MB cap with LRU eviction on writes; SEC company
+  facts kept as the parsed series (an older raw `CIK….json` is read once, replaced and removed); financials, events and
+  dividends kept compactly on disk and shown at once while they refresh (Financials window spinner on every platform);
+  event markers load after the bars everywhere (cz_chart_events_wait / _apply on Windows and Android, Linux grid
+  cells); logos re-checked after a week (If-Modified-Since, else hash) and redrawn only when they changed; Settings →
+  Cache with Clear cache on every platform. Measured (2026-12-14, 20 large US stocks): a Mac test copy's cache after
+  browsing them (chart, Financials, events) is 1.3 MB (SEC series 3–8 KB a company instead of SEC's raw companyfacts
+  answer; financials ~25 KB, events ~15 KB, logos 192 KB); the Financials window after a restart shows its copy in
+  0.3 ms (median) instead of 2.2 s of fetching, events 168 ms → 0.2 ms (chartizer-data harness, cold vs disk copy).
+  Follow-ups: the transport doesn't hand response headers back, so logos send If-Modified-Since with the last check's
+  time instead of the server's ETag / Last-Modified (a changed image is still caught by the hash); the cap is fixed
+  (no setting yet); SEC's company_tickers.json (~1 MB, once per run) isn't kept on disk; no read-only `get_cache_status`
+  AI-control tool yet (the tool lists are recorded in several fixtures; add with the next control change);
+  Linux, Windows and Android show no ticker logos yet (logos.rs is ready for them).
 
 Done: every feed runs on chartizer-data on all five platforms; Swift keeps the URLSession transport, the sockets
 and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback until step 9).

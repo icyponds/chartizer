@@ -16,6 +16,8 @@ internal static partial class Native
     [LibraryImport(Lib)] internal static partial void cz_chart_set_dark(IntPtr h, int dark);
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     private static partial IntPtr cz_chart_load(IntPtr h, string symbol, string interval, int demo);
+    [LibraryImport(Lib)] private static partial int cz_chart_events_wait(IntPtr h);
+    [LibraryImport(Lib)] private static partial int cz_chart_events_apply(IntPtr h);
     [LibraryImport(Lib)] internal static partial void cz_chart_set_type(IntPtr h, uint index);
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)] internal static partial void cz_chart_set_studies(IntPtr h, string shorts);
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
@@ -48,6 +50,10 @@ internal static partial class Native
     }
 
     internal static string? Load(IntPtr h, string symbol, string interval, bool demo) => Take(cz_chart_load(h, symbol, interval, demo ? 1 : 0));
+    /// <summary>Waits (off the chart's lock) for the events a load left loading; true when there are some to apply.</summary>
+    internal static bool EventsWait(IntPtr h) => cz_chart_events_wait(h) != 0;
+    /// <summary>Shows them (under the chart's lock); true when the chart changed.</summary>
+    internal static bool EventsApply(IntPtr h) => cz_chart_events_apply(h) != 0;
     internal static string Legend(IntPtr h) => Take(cz_chart_legend(h)) ?? "";
     /// <summary>A JSON command for the chart (Session::command in the core); returns its JSON answer.</summary>
     internal static string Command(IntPtr h, string json) => Take(cz_chart_command(h, json)) ?? "null";

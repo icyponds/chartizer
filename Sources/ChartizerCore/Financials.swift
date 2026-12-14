@@ -132,6 +132,18 @@ actor FinancialsProvider {
         throw lastError ?? DataError.badResponse("Yahoo request failed")
     }
 
+    /// The financials last loaded, from the core's disk copy (no network): the window shows them at once while
+    /// `load` refreshes. Nil without one (or with the Rust data feeds off).
+    func cached(_ raw: String) async -> Financials? {
+        if let (_, f) = cache[SymbolMap.yahoo(raw)] { return f }
+        guard RustCore.enabled, RustCore.dataFeeds, let r = try? await RustData.call("finCached", ["symbol": raw]),
+              let o = r["r"] as? [String: Any] else { return nil }
+        return RustFinancials.financials(o)
+    }
+
+    /// "Clear cache": the copies kept in memory go too.
+    func forget() { cache.removeAll() }
+
     func load(_ raw: String) async throws -> Financials {
         let sym = SymbolMap.yahoo(raw)
         if let (t, f) = cache[sym], Date().timeIntervalSince(t) < 30 * 60 { return f }
@@ -375,7 +387,8 @@ struct EventDetailView: View {
 
 /// Reported revenue, GAAP diluted EPS, gross profit, operating and net income from SEC filings. Free and official.
 /// Quarterly values are 3-month facts; Q4 (not filed on its own) is derived as fiscal year minus Q1–Q3.
-/// Raw JSON is cached on disk for 24 hours.
+/// The CHARTIZER_RUST_DATA=0 path (chartizer-data's sec_series otherwise): the parsed series are kept on disk for
+/// 24 hours in the core's compact file (`CIK….series.json`, a few KB), not SEC's multi-MB raw answer.
 actor SECFacts {
     static let shared = SECFacts()
     private var mem: [Int: [String: [(Date, Double)]]] = [:]
@@ -384,25 +397,40 @@ actor SECFacts {
     func series(_ symbol: String) async -> [String: [(Date, Double)]] {
         guard SymbolMap.hasFinancials(symbol), let cik = await SECEarnings.shared.cikNumber(symbol) else { return [:] }
         if let m = mem[cik] { return m }
-        let file = dir.appendingPathComponent(String(format: "CIK%010d.json", cik))
-        var data: Data?
-        if let mod = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date,
-           Date().timeIntervalSince(mod) < 86400 { data = try? Data(contentsOf: file) }
-        if data == nil {
-            var req = URLRequest(url: URL(string: String(format: "https://data.sec.gov/api/xbrl/companyfacts/CIK%010d.json", cik))!)
-            req.timeoutInterval = 30
-            for (k, v) in await SECEarnings.shared.requestHeaders { req.setValue(v, forHTTPHeaderField: k) }
-            if let (d, r) = try? await Platform.session.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200 {
-                data = d
-                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                try? d.write(to: file)
-            } else {
-                data = try? Data(contentsOf: file)          // a stale copy beats nothing
-            }
+        let file = dir.appendingPathComponent(String(format: "CIK%010d.series.json", cik))
+        let disk = Self.readCompact(file)
+        if let disk, Date().timeIntervalSince(disk.fetched) < 86400 { mem[cik] = disk.series; return disk.series }
+        var req = URLRequest(url: URL(string: String(format: "https://data.sec.gov/api/xbrl/companyfacts/CIK%010d.json", cik))!)
+        req.timeoutInterval = 30
+        for (k, v) in await SECEarnings.shared.requestHeaders { req.setValue(v, forHTTPHeaderField: k) }
+        var out: [String: [(Date, Double)]]?
+        if let (d, r) = try? await Platform.session.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200, let parsed = Self.parse(d, now: Date()) {
+            out = parsed
+            Self.writeCompact(parsed, to: file)
+        } else {
+            out = disk?.series                       // a stale copy beats nothing
         }
-        guard let data, let out = Self.parse(data, now: Date()) else { return [:] }
+        guard let out else { return [:] }
         mem[cik] = out
         return out
+    }
+
+    /// `{"fetched": t, "series": {name: [[t, v]]}}` (chartizer-data's sec_compact_json).
+    static func writeCompact(_ s: [String: [(Date, Double)]], to file: URL) {
+        let series = s.mapValues { (pts: [(Date, Double)]) -> [[Double]] in pts.map { (p: (Date, Double)) -> [Double] in [p.0.timeIntervalSince1970, p.1] } }
+        let o: [String: Any] = ["fetched": Date().timeIntervalSince1970, "series": series]
+        guard let d = try? JSONSerialization.data(withJSONObject: o) else { return }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? d.write(to: file, options: .atomic)
+    }
+
+    static func readCompact(_ file: URL) -> (series: [String: [(Date, Double)]], fetched: Date)? {
+        guard let d = try? Data(contentsOf: file), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+              let t = (o["fetched"] as? NSNumber)?.doubleValue, let s = o["series"] as? [String: [[Double]]] else { return nil }
+        let series = s.mapValues { (pts: [[Double]]) -> [(Date, Double)] in
+            pts.compactMap { (p: [Double]) -> (Date, Double)? in p.count == 2 ? (Date(timeIntervalSince1970: p[0]), p[1]) : nil }
+        }
+        return (series, Date(timeIntervalSince1970: t))
     }
 
     /// companyfacts JSON to the quarterly and annual series (financials.rs); nil when it has no us-gaap facts.

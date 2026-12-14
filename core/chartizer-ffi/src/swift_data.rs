@@ -48,6 +48,39 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
             Ok(f) => json!({ "r": crate::swift_fin::fin_json(&f) }),
             Err(e) => json!({ "failed": e.to_string() }),
         }),
+        // The financials last loaded, from the disk copy (the window shows them at once while finLoad refreshes).
+        "finCached" => Ok(match chartizer_data::financials_cached(st(&v["symbol"])) {
+            Some((f, age)) => json!({ "r": crate::swift_fin::fin_json(&f), "age": age }),
+            None => json!({}),
+        }),
+        // Logos (logos.rs): what the disk holds, a fetch or background check, keeping the downsampled image.
+        "logoLookup" => {
+            let l = chartizer_data::logos::lookup(st(&v["key"]), net::now());
+            Ok(json!({ "png": l.png.map(|p| p.display().to_string()), "miss": l.miss, "due": l.due }))
+        }
+        "logoFetch" => {
+            let urls: Vec<String> = v["urls"].as_array().map(|a| a.iter().filter_map(|u| u.as_str().map(String::from)).collect()).unwrap_or_default();
+            let start = v["start"].as_u64().unwrap_or(0) as usize;
+            Ok(match chartizer_data::logos::fetch(st(&v["key"]), &urls, start, v["check"].as_bool().unwrap_or(false), net::now()) {
+                chartizer_data::logos::Fetch::New { bytes, hash, index } => json!({ "new": B64.encode(bytes), "hash": hash, "index": index }),
+                chartizer_data::logos::Fetch::Unchanged => json!({ "unchanged": true }),
+                chartizer_data::logos::Fetch::Failed => json!({ "failed": true }),
+            })
+        }
+        "logoStore" => {
+            let png = B64.decode(st(&v["png"])).unwrap_or_default();
+            Ok(json!({ "ok": chartizer_data::logos::store(st(&v["key"]), &png, st(&v["hash"]), st(&v["url"]), net::now()) }))
+        }
+        "logoMiss" => {
+            chartizer_data::logos::note_miss(st(&v["key"]));
+            Ok(json!({}))
+        }
+        // The cache folder: its size (Settings), "Clear cache".
+        "cacheStatus" => Ok(chartizer_data::cache::status().to_json()),
+        "cacheClear" => {
+            let (n, b) = chartizer_data::cache::clear();
+            Ok(json!({ "files": n, "bytes": b }))
+        }
         // A Yahoo API answer through the crumb session (the options chain's v7 call), as the bytes fetched.
         "yahooCrumbData" => Ok(match chartizer_data::yahoo_crumb_bytes(st(&v["url"])) {
             Ok(b) => json!({ "body": B64.encode(b) }),
