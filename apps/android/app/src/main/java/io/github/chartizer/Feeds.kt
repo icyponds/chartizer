@@ -34,17 +34,11 @@ private fun ChartModel.setCryptoFeed(symbol: String, feed: String?) {
     runCatching { JSONArray("[$r]").getString(0) }.getOrNull()?.let { feedPrefsFile.writeText(it) }
 }
 
-/** A crypto symbol as the core reads one (COINBASE:BTCUSD, KRAKEN:KASUSD, BTC-USD, OKX:BTCUSDT.P), with no network. */
-fun isCryptoSymbol(raw: String): Boolean {
-    var s = raw.uppercase()
-    if (s.endsWith(".P")) s = s.dropLast(2)
-    val exch = s.substringBefore(':', "")
-    val body = s.substringAfter(':')
-    val quotes = listOf("USD", "USDT", "USDC", "EUR", "BTC")
-    if ('-' in body) return body.split('-').let { it.size == 2 && it[1] in quotes }
-    val exchanges = setOf("COINBASE", "BINANCE", "BINANCEUS", "KRAKEN", "BITSTAMP", "GEMINI", "CRYPTO", "BITFINEX", "OKX", "BYBIT", "KUCOIN", "MEXC", "GATEIO", "BITGET", "HTX", "CRYPTOCOM", "HYPERLIQUID")
-    return exch in exchanges && quotes.any { body.endsWith(it) && body.length > it.length }
-}
+/** A crypto symbol as the core reads one (COINBASE:BTCUSD, KRAKEN:KASUSD, BTC-USD, OKX:BTCUSDT.P; symbols::crypto_product),
+ * with no network. */
+fun isCryptoSymbol(raw: String): Boolean =
+    call(JSONObject().put("fn", "swift.symbol").put("op", "cryptoProduct").put("raw", raw))
+        ?.let { runCatching { !JSONObject(it).isNull("r") }.getOrNull() } ?: false
 
 /** The Feed chip under the legend, for crypto charts only. */
 @Composable

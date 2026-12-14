@@ -74,19 +74,8 @@ public sealed partial class MainWindow
         _ = RefreshPerpLine();
     }
 
-    /// <summary>Crypto: what the core calls a crypto symbol (search kind), with no network.</summary>
-    private static bool IsCrypto(string symbol)
-    {
-        var s = symbol.ToUpperInvariant();
-        if (s.EndsWith(".P")) s = s[..^2];
-        var colon = s.IndexOf(':');
-        var exch = colon > 0 ? s[..colon] : "";
-        var body = colon > 0 ? s[(colon + 1)..] : s;
-        string[] quotes = { "USD", "USDT", "USDC", "EUR", "BTC" };
-        if (body.Contains('-')) { var p = body.Split('-'); return p.Length == 2 && quotes.Contains(p[1]); }
-        string[] exchanges = { "COINBASE", "BINANCE", "BINANCEUS", "KRAKEN", "BITSTAMP", "GEMINI", "CRYPTO", "BITFINEX", "OKX", "BYBIT", "KUCOIN", "MEXC", "GATEIO", "BITGET", "HTX", "CRYPTOCOM", "HYPERLIQUID" };
-        return exchanges.Contains(exch) && quotes.Any(q => body.EndsWith(q) && body.Length > q.Length);
-    }
+    /// <summary>Crypto: what the core calls a crypto symbol (symbols::crypto_product), with no network.</summary>
+    private static bool IsCrypto(string symbol) => Call(new { fn = "swift.symbol", op = "cryptoProduct", raw = symbol })?["r"] is JsonValue;
 
     private async Task ShowFeedMenu()
     {
