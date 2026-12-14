@@ -100,7 +100,7 @@ pub const SHELL_SUPPORT: &[(&str, &[&str])] = &[
     ("new_window", &["mac", "linux"]),
     ("close_window", &["mac", "linux", "windows"]),
     ("list_tabs", &["mac", "linux", "windows"]),
-    ("new_tab", &["mac"]),
+    ("new_tab", &["mac", "linux"]),
     ("select_tab", &["mac", "linux", "windows"]),
     ("close_tab", &["mac", "linux", "windows"]),
     ("show_watchlist", &["mac", "linux", "windows"]),

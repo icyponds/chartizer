@@ -22,18 +22,21 @@ fn every_shell_command_has_an_answer_on_each_desktop_port() {
     let shell: Vec<&str> = registry().iter().filter(|c| c.kind == control::Kind::Shell).map(|c| c.name).collect();
     assert_eq!(shell.len(), SHELL_SUPPORT.len());
     let missing: Vec<&str> = shell.iter().copied().filter(|n| !shell_supports(n, "linux")).collect();
-    assert_eq!(missing, ["new_tab"], "several windows, no window tabs on Linux");
+    assert!(missing.is_empty(), "several windows and window tabs on Linux: {missing:?}");
     for n in &shell {
-        if *n != "new_window" {
+        if !["new_window", "new_tab"].contains(n) {
             assert_eq!(shell_supports(n, "linux"), shell_supports(n, "windows"), "{n}: Linux and Windows answer the same");
         }
         assert!(shell_supports(n, "mac"), "{n}");
         assert!(!shell_supports(n, "android"), "{n}");
     }
-    assert_eq!(unavailable("new_tab", "Linux"), "new_tab isn't available on Linux");
-    // new_window: Linux opens one (several windows there); Windows still answers that it isn't available.
-    assert!(shell_supports("new_window", "linux"));
-    assert!(!shell_supports("new_window", "windows"));
+    // new_window / new_tab: Linux opens one (windows and window tabs there); Windows still answers that it isn't
+    // available.
+    for n in ["new_window", "new_tab"] {
+        assert!(shell_supports(n, "linux"), "{n}");
+        assert!(!shell_supports(n, "windows"), "{n}");
+    }
+    assert_eq!(unavailable("new_tab", "Windows"), "new_tab isn't available on Windows");
     assert_eq!(unavailable("new_window", "Windows"), "new_window isn't available on Windows");
     // What the Windows app asks over cz_call.
     let call = |v: Value| chartizer_ffi::call(&v);
