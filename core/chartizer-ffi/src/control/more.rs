@@ -15,6 +15,7 @@
 //! answers through `ShellHost`; `SHELL_SUPPORT` says which shell implements which today.
 
 use super::*;
+use chartizer_core::layers as lay;
 use chartizer_core::option_chain::{self as oc, OptionChain};
 use chartizer_core::options::{LegKind, OptionLeg, OptionModel, OptionStrategy, PayoffView};
 use chartizer_core::options_view as ov;
@@ -504,57 +505,20 @@ fn panes(ctx: &mut Ctx, name: &str, a: &Args) -> R {
 
 // MARK: - Visual order (Layers.swift; kept in prefs.json "chart.layers")
 
-fn layer_rank(key: &str, s: &Session) -> i32 {
-    match key {
-        "volume" => 0,
-        "price" => 2,
-        "ma" => 3,
-        "drawings" => 6,
-        k if k.starts_with("cmp:") => 5,
-        k => match s.studies.iter().find(|r| format!("st:{}", r.id) == k) {
-            Some(r) if matches!(r.study.kind, StudyKind::VpFixed | StudyKind::VpVisible) => 1,
-            _ => 4,
-        },
-    }
+fn layer_studies(s: &Session) -> Vec<lay::LayerStudy<'_>> {
+    s.studies.iter().map(|r| (r.id.as_str(), r.study.kind)).collect()
 }
 
 fn layers_present(s: &Session) -> Vec<String> {
-    let mut keys = vec!["volume".to_string(), "price".to_string()];
-    if !s.averages.is_empty() {
-        keys.push("ma".into());
-    }
-    keys.extend(s.studies.iter().filter(|r| r.study.kind.overlay()).map(|r| format!("st:{}", r.id)));
-    keys.extend(s.compare_symbols.iter().map(|c| format!("cmp:{c}")));
-    keys.push("drawings".into());
-    let mut e: Vec<(usize, String)> = keys.into_iter().enumerate().collect();
-    e.sort_by_key(|(i, k)| (layer_rank(k, s), *i));
-    e.into_iter().map(|(_, k)| k).collect()
+    lay::present(&layer_studies(s), !s.averages.is_empty(), &s.compare_symbols)
 }
 
 fn layers_resolve(order: &[String], present: &[String], s: &Session) -> Vec<String> {
-    let mut out: Vec<String> = order.iter().filter(|k| present.contains(k)).cloned().collect();
-    for k in present {
-        if out.contains(k) {
-            continue;
-        }
-        let r = layer_rank(k, s);
-        match out.iter().rposition(|x| layer_rank(x, s) <= r) {
-            Some(i) => out.insert(i + 1, k.clone()),
-            None => out.insert(0, k.clone()),
-        }
-    }
-    out
+    lay::resolve(order, present, &layer_studies(s))
 }
 
 fn layer_title(key: &str, s: &Session) -> String {
-    match key {
-        "volume" => "Volume".into(),
-        "price" => "Price".into(),
-        "ma" => "Moving averages".into(),
-        "drawings" => "Drawings".into(),
-        k if k.starts_with("cmp:") => format!("Compare {}", &k[4..]),
-        k => s.studies.iter().find(|r| format!("st:{}", r.id) == k).map(|r| r.study.kind.name().to_string()).unwrap_or_else(|| k.to_string()),
-    }
+    lay::title(key, &layer_studies(s))
 }
 
 fn layer_key(s: &Session, raw: &str) -> Result<String, String> {
@@ -611,22 +575,19 @@ fn layers(ctx: &mut Ctx, name: &str, a: &Args) -> R {
         let m = a.str("move").filter(|m| ["front", "forward", "backward", "back"].contains(&m.as_str())).ok_or("move: front, forward, backward or back")?;
         let k = layer_key(s, &item)?;
         let present = layers_present(s);
-        let mut cur = layers_resolve(&order, &present, s);
-        let i = cur.iter().position(|x| *x == k).ok_or("Not on the chart")?;
-        let to: i64 = match m.as_str() {
-            "front" => cur.len() as i64 - 1,
-            "back" => 0,
-            "forward" => i as i64 + 1,
-            _ => i as i64 - 1,
-        };
-        if to < 0 || to as usize >= cur.len() || to as usize == i {
-            return Err(format!("{} is already at the {}", layer_title(&k, s), if m == "front" || m == "forward" { "front" } else { "back" }));
+        if !layers_resolve(&order, &present, s).contains(&k) {
+            return Err("Not on the chart".into());
         }
-        cur.remove(i);
-        cur.insert(to as usize, k);
-        order = if cur == present { vec![] } else { cur };
+        let Some(cur) = lay::moved(&order, &k, &m, &present, &layer_studies(s)) else {
+            return Err(format!("{} is already at the {}", layer_title(&k, s), if m == "front" || m == "forward" { "front" } else { "back" }));
+        };
+        order = lay::stored(cur, &present);
     }
     let out = layer_list(s, &order);
+    if s.prefs.layers != order {
+        s.prefs.layers = order.clone();
+        s.chart.layers = s.resolved_layers();
+    }
     if order != before {
         edit_prefs(ctx, |m| set_or_remove(m, "chart.layers", json!(order)));
         ctx.chart_changed();

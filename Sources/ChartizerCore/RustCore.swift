@@ -4,7 +4,7 @@ import ChartizerFFI
 /// The Rust core (core/: chartizer-core, chartizer-data, through chartizer-ffi's C ABI): the app's platform-neutral
 /// logic. Required (Package.swift, build.sh, build-ios.sh and ios/project.yml all link it). Most of that logic has no
 /// Swift copy any more: bars (clean, resample, aggregate, Heikin-Ashi), indicators, moving averages, VWAP, symbol rules
-/// and instruments, time zones, futures names, option math and strategies, formulas' values, magnet; the Swift
+/// and instruments, time zones, futures names, option math and strategies, formulas' values, magnet, the visual order; the Swift
 /// functions are thin wrappers over the calls here (RustCorePure.swift has the small ones). A few paths still keep
 /// their Swift code as a fallback, used when `RustCore.enabled` is off or the Rust side can't answer: formula parsing
 /// and combining (Expr.parse, ExpressionProvider.combine), volume profiles (VolumeProfile.build / fixed), portfolios

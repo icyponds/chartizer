@@ -113,3 +113,28 @@ fn session_and_ops_json() {
     assert_eq!(v.as_array().unwrap().len(), ops.len());
     assert!(v.as_array().unwrap().iter().any(|o| o["k"] == "t"));
 }
+
+/// The price chart draws its layers in the visual order (crate::layers): shipped order when none is set, the given
+/// order otherwise; keys not on the chart are skipped.
+#[test]
+fn layers_follow_the_visual_order() {
+    let mut ch = Chart::new(theme::builtin()[0].clone());
+    ch.bars = bars(120);
+    ch.interval = chartizer_core::Interval::H1;
+    ch.overlays.push(Study::new(StudyKind::Bb).compute(&ch.bars, true));
+    ch.overlay_keys.push("st:bb".into());
+    let shipped = ch.render(900.0, 600.0);
+    ch.layers = ["volume", "price", "ma", "st:bb", "drawings"].map(String::from).to_vec();
+    assert_eq!(ch.render(900.0, 600.0), shipped, "the shipped order spelled out");
+    // Volume is two fills (rising and falling bars), first inside the plot's clip.
+    let n = 2;
+    let clip = shipped.iter().position(|o| matches!(o, Op::Clip(_))).unwrap();
+    let volume = &shipped[clip + 1..clip + 1 + n];
+    // Volume to the front: its ops come last, just before the last-price line and the unclip.
+    ch.layers = ["price", "st:bb", "drawings", "gone", "volume"].map(String::from).to_vec();
+    let moved = ch.render(900.0, 600.0);
+    assert_eq!(moved.len(), shipped.len());
+    let unclip = moved.iter().position(|o| matches!(o, Op::Unclip)).unwrap();
+    assert_eq!(&moved[unclip - 1 - n..unclip - 1], volume);
+    assert_ne!(moved, shipped);
+}

@@ -305,7 +305,13 @@ layout and drawing, and thin wrappers.
   server may read as a space.
 
 ### 7. Chart onto the core session and draw list (largest, riskiest)
-- [ ] Port Layers (visual order) first
+- [x] Port Layers (visual order) first: `chartizer-core/src/layers.rs` (shipped rank, present keys, resolve, moves,
+  titles) serves Layers.swift (memoized wrappers, one JSON call when the chart's studies / compares / order change),
+  the control commands (control/more.rs) and the core's draw list (`Chart::layers`, set by the session from prefs
+  "chart.layers"; the draw list used to put compares behind overlays and ignore the saved order). RustCoreTests.testLayers:
+  9,769 answers recorded from the Swift copy, 0 differences; "layer order ×100" 0.783 ms (Swift) → 0.054 ms.
+  Pending for the chart pieces below: a chart-pixel comparison (the MCP screenshot and `screencapture` leave a hidden
+  copy's chart canvas blank): an offscreen ImageRenderer render of ChartView with fixed bars, run at HEAD and after.
 - [ ] ChartView geometry, scales, pan / zoom, hit tests, drawings, events, profiles, legend onto session.rs; Swift paints the draw list with Core Graphics and forwards gestures
 
 ### 8. AI control

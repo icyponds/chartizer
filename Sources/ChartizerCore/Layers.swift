@@ -2,8 +2,9 @@ import Foundation
 
 /// Visual order of what's drawn on the price chart, back to front. Keys: "volume", "price", "ma" (the moving
 /// averages), "st:<study id>" (an overlay indicator), "cmp:<symbol>" (a compare), "drawings". Only keys the user has
-/// moved are stored; anything else takes its shipped place (`rank`). Indicator panes hold one indicator each, so
-/// order only matters on the price chart.
+/// moved are stored; anything else takes its shipped place. Indicator panes hold one indicator each, so order only
+/// matters on the price chart. The rules are the Rust core's (core/chartizer-core/src/layers.rs, which also orders
+/// the core's draw list); these are wrappers, memoized because the chart asks on every frame.
 enum LayerMove: String, CaseIterable, Identifiable {
     case front, forward, backward, back
     var id: String { rawValue }
@@ -26,59 +27,43 @@ enum LayerMove: String, CaseIterable, Identifiable {
 }
 
 enum Layers {
-    /// Shipped order: volume, volume profiles, price, averages, other overlays, compares, drawings.
-    static func rank(_ key: String, studies: [Study]) -> Int {
-        switch key {
-        case "volume": return 0
-        case "price": return 2
-        case "ma": return 3
-        case "drawings": return 6
-        default:
-            if key.hasPrefix("cmp:") { return 5 }
-            if key.hasPrefix("st:"), let s = studies.first(where: { "st:\($0.id)" == key }) {
-                return s.kind == .vpFixed || s.kind == .vpVisible ? 1 : 4
-            }
-            return 4
-        }
+    /// The inputs of the last `present` / `resolve` call and its answer (one entry each: a chart redraws with the same
+    /// ones until something changes).
+    private struct Memo<K: Equatable> {
+        var key: K?
+        var value: [String] = []
     }
+    private struct PresentKey: Equatable { let ids: [UUID]; let kinds: [StudyKind]; let averages: Bool; let compares: [String] }
+    private struct ResolveKey: Equatable { let order: [String]; let present: [String]; let ids: [UUID]; let kinds: [StudyKind] }
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var presentMemo = Memo<PresentKey>()
+    nonisolated(unsafe) private static var resolveMemo = Memo<ResolveKey>()
 
-    /// The keys present on a chart, in shipped order.
+    /// The keys present on a chart, in shipped order (volume, volume profiles, price, averages, other overlays,
+    /// compares, drawings).
     static func present(studies: [Study], hasAverages: Bool, compares: [String]) -> [String] {
-        var keys = ["volume", "price"]
-        if hasAverages { keys.append("ma") }
-        keys += studies.filter(\.kind.overlay).map { "st:\($0.id)" }
-        keys += compares.map { "cmp:\($0)" }
-        keys.append("drawings")
-        return keys.enumerated().sorted { (rank($0.element, studies: studies), $0.offset) < (rank($1.element, studies: studies), $1.offset) }
-            .map(\.element)
+        let k = PresentKey(ids: studies.map(\.id), kinds: studies.map(\.kind), averages: hasAverages, compares: compares)
+        lock.lock(); defer { lock.unlock() }
+        if presentMemo.key == k { return presentMemo.value }
+        let v = RustCore.layersPresent(studies: studies, hasAverages: hasAverages, compares: compares) ?? []
+        presentMemo = Memo(key: k, value: v)
+        return v
     }
 
     /// The present keys back to front: the stored order first, then each key the user hasn't moved placed after
     /// the last key ranked at or below it.
     static func resolve(_ order: [String], present: [String], studies: [Study]) -> [String] {
-        var out = order.filter { present.contains($0) }
-        for k in present where !out.contains(k) {
-            let r = rank(k, studies: studies)
-            if let i = out.lastIndex(where: { rank($0, studies: studies) <= r }) { out.insert(k, at: i + 1) }
-            else { out.insert(k, at: 0) }
-        }
-        return out
+        let k = ResolveKey(order: order, present: present, ids: studies.map(\.id), kinds: studies.map(\.kind))
+        lock.lock(); defer { lock.unlock() }
+        if resolveMemo.key == k { return resolveMemo.value }
+        let v = RustCore.layersResolve(order, present: present, studies: studies) ?? present
+        resolveMemo = Memo(key: k, value: v)
+        return v
     }
 
     /// The order after moving `key`, or nil when it can't move that way.
     static func moved(_ order: [String], key: String, _ move: LayerMove, present: [String], studies: [Study]) -> [String]? {
-        var cur = resolve(order, present: present, studies: studies)
-        guard let i = cur.firstIndex(of: key) else { return nil }
-        let to: Int
-        switch move {
-        case .front: to = cur.count - 1
-        case .back: to = 0
-        case .forward: to = i + 1
-        case .backward: to = i - 1
-        }
-        guard to >= 0, to < cur.count, to != i else { return nil }
-        cur.remove(at: i); cur.insert(key, at: to)
-        return cur
+        RustCore.layersMoved(order, key: key, move.rawValue, present: present, studies: studies) ?? nil
     }
 
     /// Whether `key` can move that way (for disabling menu items).
@@ -88,15 +73,6 @@ enum Layers {
 
     /// A key's name for people and agents.
     static func title(_ key: String, studies: [Study]) -> String {
-        switch key {
-        case "volume": return "Volume"
-        case "price": return "Price"
-        case "ma": return "Moving averages"
-        case "drawings": return "Drawings"
-        default:
-            if key.hasPrefix("cmp:") { return "Compare " + key.dropFirst(4) }
-            if let s = studies.first(where: { "st:\($0.id)" == key }) { return s.kind.rawValue }
-            return key
-        }
+        RustCore.layerTitle(key, studies: studies) ?? key
     }
 }

@@ -955,6 +955,55 @@ final class RustCoreTests: XCTestCase {
         report()
     }
 
+    /// The visual order on the price chart (Layers.swift, now the Rust core's layers.rs): shipped order, resolving a
+    /// saved order, moves, titles, against the Swift answers recorded before the Swift copy went.
+    func testLayers() {
+        func st(_ k: StudyKind, _ n: Int) -> Study {
+            var s = Study(k)
+            s.id = UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", n))!
+            return s
+        }
+        let sets: [[Study]] = [[], [st(.bb, 1)], [st(.vpVisible, 2), st(.bb, 3), st(.rsi, 4)],
+                               [st(.vpFixed, 5), st(.vwap, 6), st(.ichimoku, 7), st(.macd, 8), st(.vpVisible, 9)], [st(.rsi, 10), st(.atr, 11)]]
+        var seed: UInt64 = 11
+        func rnd(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(max(n, 1))) }
+        for (si, studies) in sets.enumerated() {
+            for averages in [false, true] {
+                for compares in [[], ["MSFT"], ["MSFT", "QQQ"]] as [[String]] {
+                    let tag = "\(si) \(averages) \(compares)"
+                    check("layers.present", tag, rust: { RustCore.layersPresent(studies: studies, hasAverages: averages, compares: compares) })
+                    let present = Layers.present(studies: studies, hasAverages: averages, compares: compares)
+                    var orders: [[String]] = [[], present, present.reversed(), ["price", "volume", "drawings"], ["st:nope", "foo", "price", "price"]]
+                    for _ in 0..<6 {
+                        var o = present
+                        for i in stride(from: o.count - 1, to: 0, by: -1) { o.swapAt(i, rnd(i + 1)) }
+                        o = Array(o.prefix(rnd(o.count + 1)))
+                        if rnd(3) == 0 { o.insert("cmp:GONE", at: rnd(o.count + 1)) }
+                        orders.append(o)
+                    }
+                    for (oi, order) in orders.enumerated() {
+                        check("layers.resolve", "\(tag) #\(oi)", rust: { RustCore.layersResolve(order, present: present, studies: studies) })
+                        for key in present + ["nope"] {
+                            for mv in LayerMove.allCases {
+                                check("layers.moved", "\(tag) #\(oi) \(key) \(mv)", rust: { RustCore.layersMoved(order, key: key, mv.rawValue, present: present, studies: studies) })
+                            }
+                        }
+                    }
+                    for key in present + ["st:nope", "cmp:", "foo", "st:"] {
+                        check("layers.title", "\(tag) \(key)", rust: { RustCore.layerTitle(key, studies: studies) })
+                    }
+                }
+            }
+        }
+        // A present list that isn't in shipped order (resolve takes what it's given).
+        let vp = st(.vpVisible, 12)
+        for order in [["price", "volume", "drawings"], ["drawings"], [], ["ma", "st:\(vp.id)"]] {
+            let present = ["drawings", "st:\(vp.id)", "volume", "price", "ma"]
+            check("layers.resolve", "odd \(order)", rust: { RustCore.layersResolve(order, present: present, studies: [vp]) })
+        }
+        report()
+    }
+
     /// What a call costs on the chart's hot paths (5,000 bars) on the Rust core, against what the Swift code took before
     /// its copies were removed (medians on an Apple-silicon Mac, release build, December 2026):
     /// `CHARTIZER_BENCH=1 swift test -c release -Xswiftc -enable-testing --filter RustCoreTests/testPerformance`.
@@ -981,6 +1030,9 @@ final class RustCoreTests: XCTestCase {
             let t: Double = 1.2e9 + Double(k) * 91 * 86400 + 20 * 86400
             markers.append(EventMarkers.Item(x: Double(k * 12), kind: kind, value: nil, estimate: nil, time: Date(timeIntervalSince1970: t)))
         }
+        // A chart's price-chart layers (ChartView.layerKeys, twice a frame: drawing and hit tests).
+        let layerStudies = [Study(.vpVisible), Study(.bb), Study(.rsi), Study(.vwap), Study(.macd), Study(.ichimoku)]
+        let layerOrder = ["price", "volume", "st:\(layerStudies[1].id)", "drawings"]
         let cases: [(String, Double, () -> Void)] = [
             ("heikinAshi", 0.110, { _ = heikinAshi(b) }),
             ("heikinAshi per frame", 0.107, { _ = HeikinAshiCache.bars(b) }),
@@ -995,6 +1047,10 @@ final class RustCoreTests: XCTestCase {
             ("magnet ×1000", 0.015, { for i in 0..<1000 { _ = Magnet.snapPrice(b[i], pointerY: 50, y: { CGFloat($0) }) } }),
             ("zone ×100", 0.327, { for _ in 0..<100 { _ = ChartTimeZone.zone("exchange", symbol: "AAPL") } }),
             ("marker layout ×100", 0.805, { for _ in 0..<100 { _ = EventMarkers.layout(markers, quarterly: quarters, plotMaxY: 500, r: 8) } }),
+            ("layer order ×100", 0.783, { for _ in 0..<100 {
+                let present = Layers.present(studies: layerStudies, hasAverages: true, compares: ["MSFT", "QQQ"])
+                _ = Layers.resolve(layerOrder, present: present, studies: layerStudies)
+            } }),
         ]
         var lines = [String](), slow = [String]()
         for (name, sw, f) in cases {

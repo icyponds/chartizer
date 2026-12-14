@@ -979,6 +979,7 @@ impl Session {
             .collect();
         let old: Vec<f64> = self.chart.panes.iter().map(|p| p.height).collect();
         let mut overlays = vec![];
+        let mut overlay_keys = vec![];
         let mut panes = vec![];
         let n_panes = self.studies.iter().filter(|s| !s.study.kind.overlay()).count();
         for r in self.studies.iter().filter(|r| !is_hidden(format!("st:{}", r.id))) {
@@ -993,14 +994,17 @@ impl Session {
             let (out, precision, level_fill) = s.styled(raw);
             if s.kind.overlay() {
                 overlays.push(out);
+                overlay_keys.push(format!("st:{}", r.id));
             } else {
                 let h = r.pane_height.or(old.get(panes.len()).copied()).unwrap_or_else(|| Chart::default_pane_height(self.size.1.max(400.0), n_panes));
                 panes.push(Pane { out, color: s.color.clone(), height: h, scale: 1.0, precision, level_fill });
             }
         }
         self.chart.overlays = overlays;
+        self.chart.overlay_keys = overlay_keys;
         self.chart.panes = panes;
         self.chart.profiles = self.profile_layers();
+        self.chart.layers = self.resolved_layers();
     }
 
     fn extras_key(&self) -> String {
@@ -1027,6 +1031,13 @@ impl Session {
         }
     }
 
+    /// The price chart's visual order, back to front (prefs "chart.layers" over the shipped order; crate::layers).
+    pub fn resolved_layers(&self) -> Vec<String> {
+        use crate::layers as lay;
+        let studies: Vec<lay::LayerStudy> = self.studies.iter().map(|r| (r.id.as_str(), r.study.kind)).collect();
+        lay::resolve(&self.prefs.layers, &lay::present(&studies, !self.averages.is_empty(), &self.compare_symbols), &studies)
+    }
+
     /// The volume profile studies as the chart draws them (fixed profiles built here, visible ones at render).
     fn profile_layers(&self) -> Vec<crate::chart::ProfileLayer> {
         use crate::volume_profile as vp;
@@ -1043,6 +1054,7 @@ impl Session {
                 let period = r.profile_period(self.interval);
                 let rows = s.n(0) as i64;
                 crate::chart::ProfileLayer {
+                    key: format!("st:{}", r.id),
                     visible,
                     rows,
                     value_area: s.p(1),
