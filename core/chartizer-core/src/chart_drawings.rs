@@ -2,19 +2,13 @@
 //! A child module of `chart`, so it shares the chart's private helpers.
 
 use super::*;
-use crate::drawings::{elapsed, index_of, seg_dist, snap_price, time_at_index, ChartPoint, Drawing, DrawingTool};
+use crate::drawings::{elapsed, index_of, snap_price, time_at_index, ChartPoint, Drawing, DrawingTool, Outline};
 use crate::format::{fmt, pct};
 
 const FIB_LEVELS: [(f64, &str); 7] =
     [(0.0, "#787B86"), (0.236, "#F23645"), (0.382, "#FF9800"), (0.5, "#4CAF50"), (0.618, "#089981"), (0.786, "#00BCD4"), (1.0, "#787B86")];
 
 type P = (f64, f64);
-
-/// What a drawing covers: line segments, and an area for the filled tools.
-struct Outline {
-    lines: Vec<(P, P)>,
-    area: Option<Rect>,
-}
 
 /// Label rectangles already placed, so range labels keep clear of them.
 struct Boxes(Vec<Rect>);
@@ -64,53 +58,19 @@ impl Chart {
 
     fn channel_offset(&self, d: &Drawing, f: &Frame) -> Option<f64> {
         let (a, b) = (self.drawing_xy(d.a, f), self.drawing_xy(d.b, f));
-        let c = self.drawing_xy(d.c?, f);
-        Some(c.1 - (a.1 + (b.1 - a.1) * (c.0 - a.0) / max2(b.0 - a.0, 0.001)))
+        Some(crate::drawings::channel_offset(a, b, self.drawing_xy(d.c?, f)))
     }
 
     fn outline(&self, d: &Drawing, f: &Frame, plot: Rect) -> Outline {
         let (a, b) = (self.drawing_xy(d.a, f), self.drawing_xy(d.b, f));
-        let lines = |l: Vec<(P, P)>| Outline { lines: l, area: None };
-        match d.tool {
-            DrawingTool::TrendLine => lines(vec![(a, b)]),
-            DrawingTool::Ray => {
-                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-                if dx.abs() < 0.001 {
-                    return lines(vec![(a, (a.0, if dy >= 0.0 { plot.max_y() } else { plot.y }))]);
-                }
-                let tx = if dx > 0.0 { plot.max_x() } else { plot.x };
-                lines(vec![(a, (tx, a.1 + dy * (tx - a.0) / dx))])
-            }
-            DrawingTool::HorizontalLine => lines(vec![((plot.x, a.1), (plot.max_x(), a.1))]),
-            DrawingTool::HorizontalRay => lines(vec![(a, (plot.max_x(), a.1))]),
-            DrawingTool::VerticalLine => lines(vec![((a.0, plot.y), (a.0, plot.max_y()))]),
-            DrawingTool::ParallelChannel => {
-                let mut l = vec![(a, b)];
-                if let Some(off) = self.channel_offset(d, f) {
-                    l.push(((a.0, a.1 + off), (b.0, b.1 + off)));
-                }
-                lines(l)
-            }
-            DrawingTool::Rectangle | DrawingTool::PriceRange | DrawingTool::FibRetracement => {
-                let r = Rect { x: a.0.min(b.0), y: a.1.min(b.1), w: (a.0 - b.0).abs(), h: (a.1 - b.1).abs() };
-                Outline { lines: rect_lines(r), area: Some(r) }
-            }
-            DrawingTool::LongPosition | DrawingTool::ShortPosition => {
-                let s = d.c.map(|c| self.drawing_xy(c, f)).unwrap_or(a);
-                let (top, bottom) = (b.1.min(s.1), b.1.max(s.1));
-                let r = Rect { x: a.0, y: top, w: max2(b.0 - a.0, 1.0), h: bottom - top };
-                Outline { lines: rect_lines(r), area: Some(r) }
-            }
-        }
+        crate::drawings::outline(d.tool, a, b, d.c.map(|c| self.drawing_xy(c, f)), plot)
     }
 
-    /// The topmost drawing at (x, y) within `tolerance` points of its outline (or inside an area tool).
+    /// The topmost drawing at (x, y) (crate::drawings::hit with a stroke `tolerance` wide).
     pub fn hit_drawing(&self, x: f64, y: f64, f: &Frame, tolerance: f64) -> Option<usize> {
         (0..self.drawings.len()).rev().find(|&i| {
             let d = &self.drawings[i];
-            let o = self.outline(d, f, f.plot);
-            o.lines.iter().any(|(a, b)| seg_dist((x, y), *a, *b) <= tolerance / 2.0)
-                || (d.tool.filled() && o.area.map(|r| r.contains(x, y)).unwrap_or(false))
+            crate::drawings::hit(&self.outline(d, f, f.plot), (x, y), tolerance)
         })
     }
 
@@ -234,7 +194,7 @@ impl Chart {
                 if let Some(r) = o.area {
                     ops.push(Op::Fill { path: vec![Seg::Rect(r)], color: c.opacity(0.12) });
                 }
-                stroke(ops, lines_path(&o.lines), c);
+                stroke(ops, lines_path(&o.segments()), c);
             }
             DrawingTool::ParallelChannel => {
                 let o = self.outline(d, f, plot);
@@ -245,13 +205,13 @@ impl Chart {
                     });
                     ops.push(Op::Stroke { path: line_path((a.0, a.1 + off / 2.0), (b.0, b.1 + off / 2.0)), color: c.opacity(0.6), width: 1.0, dash: vec![4.0, 3.0] });
                 }
-                stroke(ops, lines_path(&o.lines), c);
+                stroke(ops, lines_path(&o.segments()), c);
             }
             DrawingTool::HorizontalRay | DrawingTool::HorizontalLine => {
-                stroke(ops, lines_path(&self.outline(d, f, plot).lines), c);
+                stroke(ops, lines_path(&self.outline(d, f, plot).segments()), c);
                 self.label(ops, fmt(d.a.price), plot.max_x() - 4.0, a.1 - 9.0, c, true, boxes);
             }
-            _ => stroke(ops, lines_path(&self.outline(d, f, plot).lines), c),
+            _ => stroke(ops, lines_path(&self.outline(d, f, plot).segments()), c),
         }
         if is_sel {
             let (paper, blue) = (self.tc(&t.background), self.tc(palette::BLUE));
@@ -262,11 +222,6 @@ impl Chart {
             }
         }
     }
-}
-
-fn rect_lines(r: Rect) -> Vec<(P, P)> {
-    let (x0, y0, x1, y1) = (r.x, r.y, r.max_x(), r.max_y());
-    vec![((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))]
 }
 
 fn lines_path(l: &[(P, P)]) -> Vec<Seg> {

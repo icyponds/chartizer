@@ -1156,6 +1156,97 @@ final class RustCoreTests: XCTestCase {
         report()
     }
 
+    /// Drawings' geometry and edits (ChartDrawings, drawings.rs) against ChartView's Swift answers (recorded before its copy
+    /// went; the hit tests were Core Graphics' stroked-path `contains`).
+    func testDrawings() {
+        var seed: UInt64 = 55
+        func rnd() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 11) / Double(1 << 53) }
+        func pick<T>(_ a: [T]) -> T { a[min(Int(rnd() * Double(a.count)), a.count - 1)] }
+        var gappy = Self.bars(300, seed: 14, t0: 1_700_000_000, step: 3_600)
+        gappy = gappy.enumerated().map { (i: Int, x: Bar) -> Bar in
+            Bar(time: x.time.addingTimeInterval(Double(i / 7) * 172_800), open: x.open, high: x.high, low: x.low, close: x.close, volume: x.volume)
+        }
+        let sets: [(String, [Bar])] = [("daily", Self.bars(400, seed: 15)), ("gappy", gappy), ("one", Self.bars(1, seed: 16)), ("empty", [])]
+        for (name, b) in sets {
+            let t0 = b.first?.time.timeIntervalSinceReferenceDate ?? 0, span = Double(max(b.count, 1)) * 3_600 * 2
+            for k in 0..<300 {
+                let tag = "\(name) #\(k)"
+                let t = Date(timeIntervalSinceReferenceDate: pick([t0 - span * rnd(), t0 + span * rnd(), b.last.map { $0.time.timeIntervalSinceReferenceDate + rnd() * 1e5 } ?? 0,
+                                                                   b.isEmpty ? 0 : b[Int(rnd() * Double(b.count)) % b.count].time.timeIntervalSinceReferenceDate]))
+                let x = pick([-50.0, -0.5, 0, 0.49, 0.5, 7.5, Double(b.count) - 1, Double(b.count) + 3.2, rnd() * Double(b.count + 40) - 20])
+                check("drawings.index", tag, rust: { "\(ChartDrawings.index(of: t, bars: b))" })
+                if !b.isEmpty {
+                    check("drawings.time", tag, rust: { "\(ChartDrawings.time(atIndex: x, bars: b).timeIntervalSinceReferenceDate)" })
+                }
+                // A drag: handle or body, from one chart point to another.
+                func cp() -> ChartPoint {
+                    ChartPoint(time: b.isEmpty ? Date(timeIntervalSinceReferenceDate: rnd() * 1e8) : ChartDrawings.time(atIndex: rnd() * Double(b.count + 20) - 10, bars: b),
+                               price: 50 + rnd() * 100)
+                }
+                var d = Drawing(tool: pick(DrawingTool.allCases), a: cp(), b: cp())
+                if rnd() < 0.5 { d.c = cp() }
+                // A body drag needs bars (ChartView drags only in a chart with a frame).
+                let which = b.isEmpty ? pick([0, 1, 2]) : pick([-1, 0, 1, 2])
+                let s = cp(), n = cp()
+                check("drawings.drag", tag, rust: { Self.dkey(ChartDrawings.dragged(d, handle: which, from: s, to: n, bars: b)) })
+            }
+        }
+        // Outlines and hits, on screen: every tool, flat and tiny shapes, points near the outline.
+        let plots = [CGRect(x: 0, y: 0, width: 800, height: 500), CGRect(x: 0, y: 120, width: 1100.5, height: 380)]
+        for k in 0..<6000 {
+            let tool = DrawingTool.allCases[k % DrawingTool.allCases.count]
+            let plot = pick(plots)
+            func pt() -> CGPoint { CGPoint(x: plot.minX + rnd() * Double(plot.width), y: plot.minY + rnd() * Double(plot.height)) }
+            let a = pt()
+            var b = pt()
+            switch k / 11 % 7 {
+            case 1: b = CGPoint(x: a.x, y: b.y)
+            case 2: b = CGPoint(x: b.x, y: a.y)
+            case 3: b = a
+            case 4: b = CGPoint(x: a.x + rnd() * 0.002, y: b.y)
+            // Around Core Graphics' shortest stroked segment (1e-4). Not both sides tiny: below about 0.1 pt each, its
+            // corner joins come and go with the sizes (drawings.rs keeps them square), a shape no one can draw by hand.
+            case 5: b = rnd() < 0.5 ? CGPoint(x: a.x + rnd() * 3e-4, y: rnd() < 0.5 ? b.y : a.y) : CGPoint(x: b.x, y: a.y + rnd() * 3e-4)
+            default: break
+            }
+            let c: CGPoint? = rnd() < 0.7 ? pick([pt(), CGPoint(x: a.x, y: a.y + 40), CGPoint(x: b.x, y: b.y)]) : nil
+            let tag = "\(k)"
+            check("drawings.outline", tag, rust: { Self.pathKey(Self.path(ChartDrawings.outline(tool, a: a, b: b, c: c, plot: plot))) })
+            for j in 0..<8 {
+                // Near a point of the outline, or anywhere.
+                let base = pick([a, b, c ?? a, CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2), CGPoint(x: a.x, y: b.y), pt()])
+                let p = CGPoint(x: base.x + (rnd() - 0.5) * pick([4.0, 12, 30, 60]), y: base.y + (rnd() - 0.5) * pick([4.0, 12, 30, 60]))
+                let w: CGFloat = pick([10, 28])
+                check("drawings.hit", "\(tag).\(j)", rust: { "\(ChartDrawings.hit(tool, a: a, b: b, c: c, plot: plot, at: p, width: w))" })
+            }
+            let hs = c.map { [a, b, $0] } ?? [a, b]
+            let q = CGPoint(x: pick([a, b, c ?? b]).x + (rnd() - 0.5) * 40, y: pick([a, b, c ?? b]).y + (rnd() - 0.5) * 40)
+            let reach: CGFloat = pick([9, 24])
+            check("drawings.handle", tag, rust: { "\(String(describing: ChartDrawings.handle(at: q, in: hs, reach: reach)))" })
+        }
+        report()
+    }
+
+    static func dkey(_ d: Drawing) -> String {
+        [d.a, d.b, d.c].map { $0.map { "\($0.time.timeIntervalSinceReferenceDate),\($0.price)" } ?? "-" }.joined(separator: ";")
+    }
+
+    static func path(_ s: ChartDrawings.Shape) -> Path {
+        switch s {
+        case .rect(let r): return Path(r)
+        case .lines(let pts):
+            var p = Path()
+            for k in stride(from: 0, to: pts.count - 1, by: 2) { p.move(to: pts[k]); p.addLine(to: pts[k + 1]) }
+            return p
+        }
+    }
+
+    static func pathKey(_ p: Path) -> String {
+        var out: [String] = []
+        p.forEach { (e: Path.Element) in out.append("\(e)") }
+        return out.joined(separator: " ")
+    }
+
     static func flat(_ l: ChartAxes.Legend) -> [Double] { [Double(l.index), l.change, l.changePct] + l.compares }
 
     static func flat(_ a: ChartAxes.Axes) -> [Double] {
@@ -1230,6 +1321,7 @@ final class RustCoreTests: XCTestCase {
             ("legend ×100", 0.007, { for k in 0..<100 {
                 _ = ChartAxes.legend(bars: intra, view: axView, hover: CGPoint(x: Double(k * 7), y: 50), needY: true, compares: [vpLine])
             } }),
+            ("drawing index ×100", 0.006, { for k in 0..<100 { _ = ChartDrawings.index(of: intra[k * 37].time.addingTimeInterval(7), bars: intra) } }),
             ("pan step ×1000", .nan, { var o = 0.0; for _ in 0..<1000 { o = ChartViewport.scrollPan(o, dx: 3, plotWidth: 900, count: 150, n: 5000) } }),
             ("layer order ×100", 0.783, { for _ in 0..<100 {
                 let present = Layers.present(studies: layerStudies, hasAverages: true, compares: ["MSFT", "QQQ"])

@@ -856,3 +856,70 @@ pub extern "C" fn cz_legend_values(
         1
     })
 }
+
+// MARK: Drawings (chartizer_core::drawings; ChartView.swift's ChartDrawings)
+
+/// Drawing geometry and edits, by `op`, numbers in `a`, answers in `out` (10). `bars` (n, Swift's storage) for the
+/// time ↔ index ops; times are Swift's (seconds since 2001) throughout. Tools by their index in DrawingTool.ALL.
+/// 1 index_of(t) → index; 2 time_at_index(x) → t;
+/// 3 outline(tool, ax, ay, bx, by, has c, cx, cy, plot x, y, w, h) → 1, x, y, w, h (a rectangle) or 0, k, then k
+///   segments (x0, y0, x1, y1);
+/// 4 hit(the 12 of op 3, px, py, stroke width) → 1 or 0;
+/// 5 handle_at(px, py, reach, then 2 or 3 handles' x, y) → the handle (0: none);
+/// 6 drag_edit(which, at, ap, bt, bp, has c, ct, cp, start t, start p, now t, now p) → at, ap, bt, bp, ct, cp
+///   (c NaN: none). 1 an answer, 0 none, -1 failed.
+#[no_mangle]
+pub extern "C" fn cz_drawing(op: i32, bars: *const f64, n: usize, a: *const f64, na: usize, out: *mut f64) -> i32 {
+    use chartizer_core::chart::Rect;
+    use chartizer_core::drawings::{self as dw, ChartPoint, DrawingTool};
+    guarded(|| {
+        let a = slice(a, na);
+        if out.is_null() {
+            return -1;
+        }
+        let o = unsafe { std::slice::from_raw_parts_mut(out, 10) };
+        let b: &[Bar] = slice(bars as *const Bar, n);
+        let outline = |a: &[f64]| -> Option<dw::Outline> {
+            let tool = *DrawingTool::ALL.get(a[0] as usize)?;
+            let c = (a[5] != 0.0).then_some((a[6], a[7]));
+            Some(dw::outline(tool, (a[1], a[2]), (a[3], a[4]), c, Rect { x: a[8], y: a[9], w: a[10], h: a[11] }))
+        };
+        match (op, a.len()) {
+            (1, 1) => o[0] = dw::index_of(b, a[0]),
+            (2, 1) => o[0] = dw::time_at_index(b, a[0]),
+            (3, 12) => {
+                let Some(ol) = outline(a) else { return -1 };
+                match ol.area {
+                    Some(r) => o[..5].copy_from_slice(&[1.0, r.x, r.y, r.w, r.h]),
+                    None => {
+                        o[0] = 0.0;
+                        o[1] = ol.lines.len().min(2) as f64;
+                        for (k, (p, q)) in ol.lines.iter().take(2).enumerate() {
+                            o[2 + k * 4..6 + k * 4].copy_from_slice(&[p.0, p.1, q.0, q.1]);
+                        }
+                    }
+                }
+            }
+            (4, 15) => {
+                let Some(ol) = outline(a) else { return -1 };
+                o[0] = if dw::hit(&ol, (a[12], a[13]), a[14]) { 1.0 } else { 0.0 };
+            }
+            (5, 7) | (5, 9) => {
+                let hs: Vec<(f64, f64)> = a[3..].chunks_exact(2).map(|c| (c[0], c[1])).collect();
+                match dw::handle_at(&hs, (a[0], a[1]), a[2]) {
+                    Some(k) => o[0] = k as f64,
+                    None => return 0,
+                }
+            }
+            (6, 12) => {
+                let p = |t: f64, v: f64| ChartPoint { time: t, price: v };
+                let c = (a[5] != 0.0).then(|| p(a[6], a[7]));
+                let (pa, pb, pc) = dw::drag_edit(b, (p(a[1], a[2]), p(a[3], a[4]), c), a[0] as i64, p(a[8], a[9]), p(a[10], a[11]));
+                let pc = pc.unwrap_or(p(f64::NAN, f64::NAN));
+                o[..6].copy_from_slice(&[pa.time, pa.price, pb.time, pb.price, pc.time, pc.price]);
+            }
+            _ => return -1,
+        }
+        1
+    })
+}

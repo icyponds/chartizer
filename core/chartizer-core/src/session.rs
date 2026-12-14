@@ -5,7 +5,7 @@ use crate::chart::{moving_average, Chart, Pane, SeriesLine};
 use crate::format::{fmt, fmt_change};
 use crate::indicators::{MaKind, PriceSource, StudyKind};
 use crate::records::{MovingAverage, StudyRecord};
-use crate::drawings::{index_of, time_at_index, ChartPoint, Drawing, DrawingTool};
+use crate::drawings::{ChartPoint, Drawing, DrawingTool};
 use crate::watchlist::new_id;
 use crate::net_volume::{NetVolumeData, NetVolumeOptions};
 use std::collections::HashMap;
@@ -302,13 +302,13 @@ impl Session {
         let Some(f) = self.frame() else { return false };
         let Some(id) = self.chart.selected.clone() else { return false };
         let Some(d) = self.chart.drawings.iter().find(|d| d.id == id).cloned() else { return false };
-        let reach = if touch { 22.0 } else { 8.0 };
-        let handle = self.chart.handles(&d, &f).iter().position(|h| (h.0 - x).hypot(h.1 - y) <= reach);
+        // ChartView.drag: a handle within 9 points (24 on touch), else the drawing's stroke.
+        let handle = crate::drawings::handle_at(&self.chart.handles(&d, &f), (x, y), if touch { 24.0 } else { 9.0 });
         let on_body = self.chart.hit_drawing(x, y, &f, if touch { 28.0 } else { 10.0 }).map(|i| self.chart.drawings[i].id == id).unwrap_or(false);
         if handle.is_none() && !on_body {
             return false;
         }
-        let start = ChartPoint { time: time_at_index(&self.chart.bars, f.f_index(x)), price: f.price_at(y) };
+        let start = self.chart.chart_point(x, y, &f);
         self.drag = Some(DrawingDrag { id, handle, start, original: d });
         true
     }
@@ -317,29 +317,9 @@ impl Session {
         let (Some(dr), Some(f)) = (self.drag.clone(), self.frame()) else { return };
         let Some(i) = self.chart.drawings.iter().position(|d| d.id == dr.id) else { return };
         let mut d = dr.original.clone();
-        match dr.handle {
-            Some(h) => {
-                let p = self.chart.chart_point(x, y, &f);
-                match h {
-                    0 => d.a = p,
-                    1 => d.b = p,
-                    _ => d.c = Some(p),
-                }
-                // One-point tools keep both points together.
-                if d.tool.clicks() == 1 {
-                    d.b = d.a;
-                }
-            }
-            None => {
-                let bars = &self.chart.bars;
-                let di = (f.f_index(x) - index_of(bars, dr.start.time)).round();
-                let dp = f.price_at(y) - dr.start.price;
-                let shift = |p: ChartPoint| ChartPoint { time: time_at_index(bars, index_of(bars, p.time) + di), price: p.price + dp };
-                d.a = shift(d.a);
-                d.b = shift(d.b);
-                d.c = d.c.map(shift);
-            }
-        }
+        let now = self.chart.chart_point(x, y, &f);
+        let which = dr.handle.map(|h| h as i64).unwrap_or(-1);
+        (d.a, d.b, d.c) = crate::drawings::drag_edit(&self.chart.bars, (d.a, d.b, d.c), which, dr.start, now);
         self.chart.drawings[i] = d;
     }
 

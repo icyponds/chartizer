@@ -552,30 +552,15 @@ struct ChartView: View {
         guard !options.locked, activeTool == nil, let f = frame(plot) else { return }
         // Dragging a handle of the selected drawing moves that point (or the whole drawing from its body).
         if dragHandle == nil, dragStart == nil, let id = selected, let d = drawings.first(where: { $0.id == id }) {
-            let pts = handles(d, f)
-            if let k = pts.firstIndex(where: { hypot($0.x - g.startLocation.x, $0.y - g.startLocation.y) < (Platform.isMac ? 9 : 24) }) {
+            if let k = ChartDrawings.handle(at: g.startLocation, in: handles(d, f), reach: Platform.isMac ? 9 : 24) {
                 dragHandle = (id, k, d, chartPoint(g.startLocation, f))
             } else if hitTest(d, g.startLocation, f) {
                 dragHandle = (id, -1, d, chartPoint(g.startLocation, f))
             }
         }
         if let h = dragHandle {
-            var d = h.original
-            let now = chartPoint(g.location, f)
-            switch h.which {
-            case 0: d.a = now
-            case 1: d.b = now
-            case 2: d.c = now
-            default:
-                // Move the whole drawing by the drag delta (in bars and price).
-                let di = index(of: now.time) - index(of: h.startPoint.time)
-                let dp = now.price - h.startPoint.price
-                func shift(_ p: ChartPoint) -> ChartPoint {
-                    ChartPoint(time: time(atIndex: index(of: p.time) + di), price: p.price + dp)
-                }
-                d.a = shift(d.a); d.b = shift(d.b); d.c = d.c.map(shift)
-            }
-            onUpdateDrawing(d)
+            // A handle moves its point; the body moves the whole drawing by the drag delta (in bars and price).
+            onUpdateDrawing(ChartDrawings.dragged(h.original, handle: h.which, from: h.startPoint, to: chartPoint(g.location, f), bars: bars))
             return
         }
         // Dragging an indicator pane's axis stretches that pane only.
@@ -744,28 +729,10 @@ struct ChartView: View {
 
     // MARK: Time <-> index
 
-    private var barSpacing: TimeInterval {
-        guard bars.count > 1 else { return 86400 }
-        let n = min(bars.count - 1, 20)
-        return bars[bars.count - 1].time.timeIntervalSince(bars[bars.count - 1 - n].time) / Double(n)
-    }
+    private func time(atIndex x: Double) -> Date { ChartDrawings.time(atIndex: x, bars: bars) }
 
-    private func time(atIndex x: Double) -> Date {
-        guard !bars.isEmpty else { return Date() }
-        let i = safeInt(x.rounded())
-        if i < 0 { return bars[0].time.addingTimeInterval(Double(i) * barSpacing) }
-        if i >= bars.count { return bars[bars.count - 1].time.addingTimeInterval(Double(i - bars.count + 1) * barSpacing) }
-        return bars[i].time
-    }
-
-    private func index(of t: Date) -> Double {
-        guard let first = bars.first, let last = bars.last else { return 0 }
-        if t >= last.time { return Double(bars.count - 1) + t.timeIntervalSince(last.time) / barSpacing }
-        if t <= first.time { return t.timeIntervalSince(first.time) / barSpacing }
-        var lo = 0, hi = bars.count - 1
-        while lo + 1 < hi { let m = (lo + hi) / 2; if bars[m].time <= t { lo = m } else { hi = m } }
-        return Double(lo)
-    }
+    /// The fractional bar index of a time (past either end by the bar spacing).
+    private func index(of t: Date) -> Double { ChartDrawings.index(of: t, bars: bars) }
 
     // MARK: Geometry
 
@@ -1561,32 +1528,14 @@ struct ChartView: View {
 
     private func line(_ a: CGPoint, _ b: CGPoint) -> Path { var p = Path(); p.move(to: a); p.addLine(to: b); return p }
 
-    /// The hit-testable outline of a drawing.
+    /// A drawing's outline on screen (ChartDrawings), as a path.
     private func outline(_ d: Drawing, _ f: Frame, _ plot: CGRect) -> Path {
-        let a = point(d.a, f), b = point(d.b, f)
-        switch d.tool {
-        case .trendLine: return line(a, b)
-        case .ray:
-            let dx = b.x - a.x, dy = b.y - a.y
-            if abs(dx) < 0.001 { return line(a, CGPoint(x: a.x, y: dy >= 0 ? plot.maxY : plot.minY)) }
-            let tx = dx > 0 ? plot.maxX : plot.minX
-            return line(a, CGPoint(x: tx, y: a.y + dy * (tx - a.x) / dx))
-        case .horizontalLine: return line(CGPoint(x: plot.minX, y: a.y), CGPoint(x: plot.maxX, y: a.y))
-        case .horizontalRay: return line(a, CGPoint(x: plot.maxX, y: a.y))
-        case .verticalLine: return line(CGPoint(x: a.x, y: plot.minY), CGPoint(x: a.x, y: plot.maxY))
-        case .parallelChannel:
-            var p = line(a, b)
-            if let c = d.c {
-                let off = point(c, f).y - (a.y + (b.y - a.y) * (point(c, f).x - a.x) / max(b.x - a.x, 0.001))
-                p.addPath(line(CGPoint(x: a.x, y: a.y + off), CGPoint(x: b.x, y: b.y + off)))
-            }
+        switch ChartDrawings.outline(d.tool, a: point(d.a, f), b: point(d.b, f), c: d.c.map { point($0, f) }, plot: plot) {
+        case .rect(let r): return Path(r)
+        case .lines(let pts):
+            var p = Path()
+            for k in stride(from: 0, to: pts.count - 1, by: 2) { p.move(to: pts[k]); p.addLine(to: pts[k + 1]) }
             return p
-        case .rectangle, .priceRange, .fibRetracement:
-            return Path(CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y)))
-        case .longPosition, .shortPosition:
-            let s = d.c.map { point($0, f) } ?? a
-            let top = min(b.y, s.y), bottom = max(b.y, s.y)
-            return Path(CGRect(x: a.x, y: top, width: max(b.x - a.x, 1), height: bottom - top))
         }
     }
 
@@ -1732,9 +1681,8 @@ struct ChartView: View {
     }
 
     private func hitTest(_ d: Drawing, _ pt: CGPoint, _ f: Frame) -> Bool {
-        let p = outline(d, f, f.plot)
-        let filled: Set<DrawingTool> = [.rectangle, .priceRange, .longPosition, .shortPosition, .fibRetracement]
-        return p.strokedPath(StrokeStyle(lineWidth: Platform.isMac ? 10 : 28)).contains(pt) || (filled.contains(d.tool) && p.contains(pt))
+        ChartDrawings.hit(d.tool, a: point(d.a, f), b: point(d.b, f), c: d.c.map { point($0, f) }, plot: f.plot, at: pt,
+                          width: Platform.isMac ? 10 : 28)
     }
 
     // MARK: Legend

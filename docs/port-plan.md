@@ -343,7 +343,14 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
   Mac) and by ChartAxes.legend (`cz_legend_values`) for the price legend and the pane legends; Swift formats (locale)
   and lays out. RustCoreTests.testLegend: 4,000 answers recorded from the Swift copy, 0 differences. `chart-compare.sh`
   now also diffs the whole window captures (toolbar, side panels; the legends over the chart are in neither capture).
-- [ ] Drawings hit tests and edit math, compares' scaling, panes and
+- [x] Drawings hit tests and edit math: `chartizer-core/src/drawings.rs` (`index_of` / `time_at_index`, `outline`,
+  `hit`: Core Graphics' stroked-path `contains` with butt ends, square corners and its 1e-4 shortest segment, `handle_at`,
+  `drag_edit`), used by `Chart` / `Session` (whose drags now follow the Mac: 9 / 24 pt handle reach, magnet-aware start
+  and body moves, a one-point tool's second point left alone) and by ChartDrawings.swift (`cz_drawing`); ChartView draws.
+  RustCoreTests.testDrawings: 63,300 answers recorded from the Swift copy (hits from Core Graphics), 0 differences. Not
+  matched: a rectangle with both sides under about 0.1 pt, whose corner joins Core Graphics draws or drops by size.
+  `chart-compare.sh` gained a drawings step (8 tools, kept through the later steps).
+- [ ] Compares' scaling, compares' scaling, panes and
   indicator pane layout, event placement onto session.rs; Swift paints the draw list with Core Graphics
   and forwards gestures
 

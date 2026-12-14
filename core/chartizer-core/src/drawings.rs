@@ -236,6 +236,138 @@ pub fn elapsed(seconds: f64, intraday: bool) -> String {
     }
 }
 
+// MARK: Outlines, hit tests and edits (ChartView's `outline`, `hitTest`, handle and body drags)
+
+type P = (f64, f64);
+
+/// What a drawing covers on screen: line segments (each its own subpath), or a rectangle for the area tools.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outline {
+    pub lines: Vec<(P, P)>,
+    pub area: Option<crate::chart::Rect>,
+}
+
+impl Outline {
+    /// The rectangle's sides, for painters that stroke segments.
+    pub fn segments(&self) -> Vec<(P, P)> {
+        match self.area {
+            Some(r) => {
+                let (x0, y0, x1, y1) = (r.x, r.y, r.max_x(), r.max_y());
+                vec![((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))]
+            }
+            None => self.lines.clone(),
+        }
+    }
+}
+
+/// A drawing's outline from its points on screen (`c` the channel's width point or a position's stop) in `plot`.
+pub fn outline(tool: DrawingTool, a: P, b: P, c: Option<P>, plot: crate::chart::Rect) -> Outline {
+    use crate::chart::Rect;
+    let lines = |l: Vec<(P, P)>| Outline { lines: l, area: None };
+    match tool {
+        DrawingTool::TrendLine => lines(vec![(a, b)]),
+        DrawingTool::Ray => {
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            if dx.abs() < 0.001 {
+                return lines(vec![(a, (a.0, if dy >= 0.0 { plot.max_y() } else { plot.y }))]);
+            }
+            let tx = if dx > 0.0 { plot.max_x() } else { plot.x };
+            lines(vec![(a, (tx, a.1 + dy * (tx - a.0) / dx))])
+        }
+        DrawingTool::HorizontalLine => lines(vec![((plot.x, a.1), (plot.max_x(), a.1))]),
+        DrawingTool::HorizontalRay => lines(vec![(a, (plot.max_x(), a.1))]),
+        DrawingTool::VerticalLine => lines(vec![((a.0, plot.y), (a.0, plot.max_y()))]),
+        DrawingTool::ParallelChannel => {
+            let mut l = vec![(a, b)];
+            if let Some(c) = c {
+                let off = channel_offset(a, b, c);
+                l.push(((a.0, a.1 + off), (b.0, b.1 + off)));
+            }
+            lines(l)
+        }
+        DrawingTool::Rectangle | DrawingTool::PriceRange | DrawingTool::FibRetracement => {
+            Outline { lines: vec![], area: Some(Rect { x: a.0.min(b.0), y: a.1.min(b.1), w: (a.0 - b.0).abs(), h: (a.1 - b.1).abs() }) }
+        }
+        DrawingTool::LongPosition | DrawingTool::ShortPosition => {
+            let s = c.unwrap_or(a);
+            let (top, bottom) = (b.1.min(s.1), b.1.max(s.1));
+            Outline { lines: vec![], area: Some(Rect { x: a.0, y: top, w: (b.0 - a.0).max(1.0), h: bottom - top }) }
+        }
+    }
+}
+
+/// A channel's second line: how far below (+) or above the first it runs, from its width point.
+pub fn channel_offset(a: P, b: P, c: P) -> f64 {
+    c.1 - (a.1 + (b.1 - a.1) * (c.0 - a.0) / (b.0 - a.0).max(0.001))
+}
+
+/// Core Graphics drops segments this short when it strokes a path (measured: a rectangle 0.0001 wide strokes as
+/// its long sides alone, one 0.00011 wide as a rectangle).
+const MIN_SEGMENT: f64 = 1e-4;
+
+/// Inside a segment's stroke of `width` with butt ends (Core Graphics' default stroke): within width/2 of the line,
+/// between the ends. A segment of MIN_SEGMENT or shorter has none.
+fn in_band(p: P, a: P, b: P, width: f64) -> bool {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len = (dx * dx + dy * dy).sqrt();
+    if len <= MIN_SEGMENT || !len.is_finite() {
+        return false;
+    }
+    let along = ((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len;
+    let across = ((p.0 - a.0) * dy - (p.1 - a.1) * dx) / len;
+    along >= 0.0 && along <= len && across.abs() <= width / 2.0
+}
+
+/// A click at `p` on a drawing (ChartView.hitTest): within the outline's stroke of `width` (butt ends; a rectangle's
+/// corners mitred square), or inside an area tool's rectangle. A flat rectangle (no width or height past
+/// MIN_SEGMENT) is its long side's stroke, with flat ends (the 180° turns are bevelled).
+/// Not matched: a rectangle with both sides under about 0.1 pt, whose corner joins Core Graphics draws or drops by
+/// size (here always square).
+pub fn hit(o: &Outline, p: P, width: f64) -> bool {
+    let w2 = width / 2.0;
+    if let Some(r) = o.area {
+        let (wide, tall) = (r.w > MIN_SEGMENT, r.h > MIN_SEGMENT);
+        if wide && tall {
+            return p.0 >= r.x - w2 && p.0 <= r.max_x() + w2 && p.1 >= r.y - w2 && p.1 <= r.max_y() + w2;
+        }
+        // Its two long sides, nearly on top of each other.
+        if wide {
+            return in_band(p, (r.x, r.y), (r.max_x(), r.y), width) || in_band(p, (r.x, r.max_y()), (r.max_x(), r.max_y()), width);
+        }
+        if tall {
+            return in_band(p, (r.x, r.y), (r.x, r.max_y()), width) || in_band(p, (r.max_x(), r.y), (r.max_x(), r.max_y()), width);
+        }
+        return false;
+    }
+    o.lines.iter().any(|(a, b)| in_band(p, *a, *b, width))
+}
+
+/// The first handle within `reach` (strictly) of `p`.
+pub fn handle_at(handles: &[P], p: P, reach: f64) -> Option<usize> {
+    handles.iter().position(|h| (h.0 - p.0).hypot(h.1 - p.1) < reach)
+}
+
+/// A drawing's points after a drag from `start` to `now` (chart points under the pointer): handle 0, 1 or 2 moves
+/// that point, anything else moves them all by the drag's whole bars and price.
+pub fn drag_edit(bars: &[Bar], pts: (ChartPoint, ChartPoint, Option<ChartPoint>), which: i64, start: ChartPoint, now: ChartPoint)
+                 -> (ChartPoint, ChartPoint, Option<ChartPoint>) {
+    let (mut a, mut b, mut c) = pts;
+    match which {
+        0 => a = now,
+        1 => b = now,
+        2 => c = Some(now),
+        _ => {
+            let di = index_of(bars, now.time) - index_of(bars, start.time);
+            let dp = now.price - start.price;
+            let shift = |p: ChartPoint| ChartPoint { time: time_at_index(bars, index_of(bars, p.time) + di), price: p.price + dp };
+            a = shift(a);
+            b = shift(b);
+            c = c.map(shift);
+        }
+    }
+    (a, b, c)
+}
+
 /// Distance from a point to a segment.
 pub fn seg_dist(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);

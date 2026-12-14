@@ -2,7 +2,7 @@
 # Chart pixels and frame times of two builds of the Mac app, side by side in test copies (scripts/test-copy.sh).
 #
 #   scripts/chart-compare.sh <old app> <new app> [out dir]
-#       Pixels: both copies open AAPL daily and go through the same steps over MCP (indicators, a volume profile, a
+#       Pixels: both copies open AAPL daily and go through the same steps over MCP (drawings, indicators, a volume profile, a
 #       compare, log, percent, inverted, zoom and pan, a manual price scale, the visual order, chart types). After each
 #       step the chart canvas of each is drawn offscreen (ChartCaptures, debug hook CHARTIZER_CHART_PNG) and the PNGs are
 #       compared pixel by pixel, and so are the window captures (toolbar, side panels). Frame times: the median `draw` of 30 offscreen draws per step (CHARTIZER_FRAME_BENCH),
@@ -94,6 +94,14 @@ step() { # name wait [tool json]...
 
 start $A "$OLD" AAPL 1d; start $B "$NEW" AAPL 1d; sleep 12
 step base 2
+step drawings 2 add_drawing '{"tool":"Trend line","points":[{"time":"2026-03-02","price":215},{"time":"2026-10-01","price":300}]}' \
+  add_drawing '{"tool":"Rectangle","points":[{"time":"2025-11-03","price":260},{"time":"2026-01-05","price":285}]}' \
+  add_drawing '{"tool":"Fib retracement","points":[{"time":"2026-04-01","price":200},{"time":"2026-08-03","price":290}]}' \
+  add_drawing '{"tool":"Parallel channel","points":[{"time":"2025-08-01","price":200},{"time":"2025-12-01","price":270},{"time":"2025-10-01","price":215}]}' \
+  add_drawing '{"tool":"Long position","points":[{"time":"2026-11-02","price":320},{"time":"2026-12-01","price":345},{"time":"2026-12-01","price":305}]}' \
+  add_drawing '{"tool":"Ray","points":[{"time":"2025-09-02","price":230},{"time":"2025-10-01","price":245}]}' \
+  add_drawing '{"tool":"Horizontal ray","points":[{"time":"2026-06-01","price":250}]}' \
+  add_drawing '{"tool":"Date & price range","points":[{"time":"2026-05-01","price":210},{"time":"2026-07-01","price":240}]}'
 step studies 3 add_indicator '{"name":"Bollinger Bands"}' add_indicator '{"name":"RSI"}' add_indicator '{"name":"Volume Profile (Visible Range)"}'
 step compare 6 add_compare '{"symbol":"MSFT"}'
 step log 2 set_toggles '{"log":true}'
