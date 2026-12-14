@@ -69,11 +69,11 @@ jobs:
               return res["content"][0]
           def text(i):
               return json.loads(ok(i)["text"])
-          assert text(3) == "AAPL"
+          assert text(3) == "ok"
           assert text(4)["short"] == "RSI"
           st = text(5)
           assert st["symbol"] == "AAPL" and [s["short"] for s in st["indicators"]] == ["RSI"], st
-          assert "INTC" in text(6)["symbols"]
+          assert any("INTC" in sec["symbols"] for sec in text(6)["sections"]), text(6)
           assert len(text(7)["c"]) == 5
           ok(8); ok(9)
           st = text(10)
