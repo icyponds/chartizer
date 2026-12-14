@@ -171,6 +171,7 @@ jobs:
           Desktop "options-saved-menu" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "options"; CHARTIZER_OPTIONS_SAVED = "1" }
           if (-not ((Get-Content "$env:APPDATA\Chartizer\strategies.json" -Raw) -match 'Test spread')) { Write-Host "::error::strategy not saved"; $script:failed = $true }
           Remove-Item "$env:APPDATA\Chartizer\strategies.json" -ErrorAction SilentlyContinue
+          Desktop "options-payoff-zoomed" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "options"; CHARTIZER_OPTIONS_PRESET = "Iron condor"; CHARTIZER_PAYOFF_ZOOM = "5" }
           Desktop "options-condor-dark" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "options"; CHARTIZER_OPTIONS_PRESET = "Iron condor"; CHARTIZER_DARK = "1" }
           Desktop "portfolios" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "portfolios" }
           Desktop "compare-flyout" @{ CHARTIZER_DEMO = "1"; CHARTIZER_COMPARE = "QQQ,AAPL/MSFT"; CHARTIZER_POPUP = "compare" }
