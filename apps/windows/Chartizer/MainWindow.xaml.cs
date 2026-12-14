@@ -302,7 +302,7 @@ public sealed partial class MainWindow : Window
         else Error.IsOpen = false;
         Legend.Text = Native.Legend(chart);
         // The window's title ("NVDA · D"), as the taskbar and list_tabs show it.
-        Title = $"{Native.Display(Native.Symbol(chart))} · {Native.Interval(chart)}";
+        AppWindow.Title = $"{Native.Display(Native.Symbol(chart))} · {Native.Interval(chart)}";
         if (tabGroup != null) RefreshTabStrips();
         Canvas.Invalidate();
         _ = LoadEventsAfter(chart);
