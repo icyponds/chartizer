@@ -349,6 +349,21 @@ pub enum UsSession {
     Overnight,
 }
 
+/// The price that moves the chart's newest bar between reloads (Store.patchLastBar). On an intraday chart whose newest
+/// bar is a pre- or post-market bar (extended hours shown), the quote's price for that session (`ext`, labelled
+/// `ext_label` "pre" / "post"), when it has one; otherwise the regular price. Without it the regular close was
+/// written over the after-hours candle, and the chart flipped between the two at every reload.
+pub fn live_close(bar_time: f64, intraday: bool, price: f64, ext: Option<f64>, ext_label: Option<&str>) -> f64 {
+    let Some(e) = ext.filter(|e| e.is_finite() && *e > 0.0) else { return price };
+    if !intraday || !bar_time.is_finite() {
+        return price;
+    }
+    match (UsSession::of(bar_time), ext_label) {
+        (UsSession::Pre, Some("pre")) | (UsSession::Post, Some("post")) => e,
+        _ => price,
+    }
+}
+
 impl UsSession {
     pub fn name(self) -> &'static str {
         match self {

@@ -641,11 +641,13 @@ final class Store {
         return g.ok
     }
 
-    /// Moves the newest bar with the latest quote so the chart ticks between full reloads.
+    /// Moves the newest bar with the latest quote so the chart ticks between full reloads: with the pre- / post-market
+    /// price when that bar is a pre- / post-market one (the core's rule, symbols.rs `live_close`).
     private func patchLastBar() {
         guard let sym = barsSymbol, sym == selectedSymbol, let q = quotes[sym], let last = bars.last else { return }
-        bars[bars.count - 1] = Bar(time: last.time, open: last.open, high: max(last.high, q.price),
-                                   low: min(last.low, q.price), close: q.price, volume: last.volume)
+        let p = RustCore.liveClose(barTime: last.time, intraday: interval.isIntraday, quote: q)
+        bars[bars.count - 1] = Bar(time: last.time, open: last.open, high: max(last.high, p),
+                                   low: min(last.low, p), close: p, volume: last.volume)
     }
 
     private func startTimer() {
