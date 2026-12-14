@@ -135,14 +135,19 @@ public sealed partial class MainWindow
                 return ShellOk(new JsonObject { ["window"] = OpenWindows.Count });
             }
             case "list_tabs":
-                return ShellOk(new JsonArray(OpenWindows.Select(x => (JsonNode)new JsonObject
-                {
-                    ["tabs"] = new JsonArray(new JsonObject { ["window"] = x.WindowNumber, ["title"] = x.Title, ["key"] = x == LastActive }),
-                    ["showing"] = x.WindowNumber,
-                }).ToArray()));
+                return ShellOk(TabGroupsJson());
+            case "new_tab":
+            {
+                var tab = OpenNewTab((string?)args["symbol"]);
+                return ShellOk(new JsonObject { ["window"] = tab.WindowNumber });
+            }
             case "select_tab":
-                Activate();
+            {
+                // The tab shows in place of its group's tab in front.
+                if (TabMates().FirstOrDefault(m => !m.hiddenAsTab) is { } shown && shown != this) shown.ShowTab(this);
+                else Activate();
                 return ShellOk(new JsonObject { ["window"] = WindowNumber });
+            }
             case "close_window":
             case "close_tab":
                 // Window 1 is refused by the core ("The main window stays open").

@@ -126,6 +126,11 @@ jobs:
           $gj = Get-Content "$env:APPDATA\Chartizer\grid.json" -Raw | ConvertFrom-Json
           if (@($gj.windows).Count -ne 2) { Write-Host "::error::new window not saved: $(Get-Content "$env:APPDATA\Chartizer\grid.json" -Raw)"; $script:failed = $true }
           Remove-Item "$env:APPDATA\Chartizer\grid.json" -ErrorAction SilentlyContinue
+          # A window tab (Ctrl+T) on NVDA: the tab strip under the title bar, the new tab in front.
+          Desktop "new-tab" @{ CHARTIZER_DEMO = "1"; CHARTIZER_KEYS = "newtab" }
+          $gj = Get-Content "$env:APPDATA\Chartizer\grid.json" -Raw | ConvertFrom-Json
+          if (@($gj.windows | Where-Object { $_.tabGroup }).Count -ne 2) { Write-Host "::error::tab group not saved: $(Get-Content "$env:APPDATA\Chartizer\grid.json" -Raw)"; $script:failed = $true }
+          Remove-Item "$env:APPDATA\Chartizer\grid.json" -ErrorAction SilentlyContinue
           # The drawing-tools strip folded to one button.
           '{"draw.railCollapsed":true}' | Set-Content "$env:APPDATA\Chartizer\prefs.json"
           Shot "draw-tools-folded" @{ CHARTIZER_DEMO = "1" }
@@ -234,7 +239,8 @@ jobs:
             (Call 26 'set_preferences' '{"drawing_tools_folded":true}'),
             (Call 27 'list_index_feeds' '{"symbol":"NAS100"}'), (Call 28 'set_index_feed' '{"symbol":"NAS100","feed":"cash"}'),
             (Call 29 'get_perp_stats' '{"symbol":"HYPERLIQUID:BTCUSD.P"}'),
-            (Call 30 'select_chart' '{"chart":1,"window":2}'), (Call 31 'close_window' '{"window":2}'), (Call 32 'list_windows' '{}'))
+            (Call 30 'select_chart' '{"chart":1,"window":2}'), (Call 31 'close_window' '{"window":2}'), (Call 32 'list_windows' '{}'),
+            (Call 33 'new_tab' '{"symbol":"MSFT"}'), (Call 34 'list_tabs' '{}'), (Call 35 'close_tab' '{"window":2}'), (Call 36 'list_tabs' '{}'))
           $out = $lines | & ..\..\..\core\target\release\chartizer-mcp.exe
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           $r = @{}; foreach ($l in $out) { $m = $l | ConvertFrom-Json; $r[[int]$m.id] = $m }
@@ -262,6 +268,11 @@ jobs:
           if ($r[30].result.isError) { $fail += "select_chart window 2: $($r[30].result.content[0].text)" }
           if ($r[31].result.isError -or (Text 31).windows -ne 1) { $fail += "close_window: $($r[31].result.content[0].text)" }
           if (@(Text 32).Count -ne 1) { $fail += "list_windows after close: $($r[32].result.content[0].text)" }
+          # Window tabs: new_tab opens window 2 as a tab of window 1's group; close_tab closes it.
+          if ($r[33].result.isError -or (Text 33).window -ne 2) { $fail += "new_tab: $($r[33].result.content[0].text)" }
+          $tg = @(Text 34); if ($tg.Count -ne 1 -or @($tg[0].tabs).Count -ne 2 -or $tg[0].showing -ne 2) { $fail += "list_tabs: $($r[34].result.content[0].text)" }
+          if ($r[35].result.isError -or (Text 35).windows -ne 1) { $fail += "close_tab: $($r[35].result.content[0].text)" }
+          if (@(Text 36).Count -ne 1 -or @((Text 36)[0].tabs).Count -ne 1) { $fail += "list_tabs after close: $($r[36].result.content[0].text)" }
           $st = (Text 24).chart_style; if ($r[23].result.isError -or $st.thickness -ne 0.3 -or $st.areaOpacity -ne 0.4) { $fail += "set_chart_style: $($r[24].result.content[0].text)" }
           if ($r[25].result.isError) { $fail += "collapse_section: $($r[25].result.content[0].text)" }
           if ($r[26].result.isError) { $fail += "set_preferences: $($r[26].result.content[0].text)" }

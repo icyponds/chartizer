@@ -8,7 +8,7 @@ namespace Chartizer;
 
 /// <summary>Keyboard shortcuts (the Mac's menu keys, Ctrl for ⌘): Ctrl+Z / Ctrl+Y undo and redo, Ctrl+K symbol search,
 /// Ctrl+Shift+K compare, Ctrl+E financials, Ctrl+O options, Ctrl+/ indicators, Ctrl+S save the layout, Ctrl+N a new
-/// window, Ctrl+, settings;
+/// window, Ctrl+T a new tab, Ctrl+, settings;
 /// typing a letter or digit over the chart starts a symbol search with it. Text fields keep their own keys.</summary>
 public sealed partial class MainWindow
 {
@@ -28,6 +28,7 @@ public sealed partial class MainWindow
                 case (VirtualKey)191: StudiesButton.Flyout?.ShowAt(StudiesButton); return true; // the / key
                 case VirtualKey.S: SaveLayoutShortcut(); return true;
                 case VirtualKey.N: OpenNewWindow(); return true;
+                case VirtualKey.T: OpenNewTab(); return true;
             }
             return false;
         }
@@ -78,6 +79,7 @@ public sealed partial class MainWindow
                 break;
             case "indicators": StudiesButton.Flyout?.ShowAt(StudiesButton); break;
             case "newwindow": OpenNewWindow(); break;
+            case "newtab": OpenNewTab("NVDA"); break;
         }
     }
 }

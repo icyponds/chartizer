@@ -100,6 +100,7 @@ public sealed partial class MainWindow : Window
 
         OpenWindows.Add(this);
         TrackActive();
+        InitTabs();
         chart = Native.cz_chart_new(IsDark ? 1 : 0);
         InitGrid();
         Root.ActualThemeChanged += (_, _) => { foreach (var h in cells) Native.cz_chart_set_dark(h, IsDark ? 1 : 0); Canvas.Invalidate(); FillQuotes(null); };
@@ -302,6 +303,7 @@ public sealed partial class MainWindow : Window
         Legend.Text = Native.Legend(chart);
         // The window's title ("NVDA · D"), as the taskbar and list_tabs show it.
         Title = $"{Native.Display(Native.Symbol(chart))} · {Native.Interval(chart)}";
+        if (tabGroup != null) RefreshTabStrips();
         Canvas.Invalidate();
         _ = LoadEventsAfter(chart);
         RefreshDrawTools();

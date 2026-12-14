@@ -326,6 +326,8 @@ public sealed partial class MainWindow
             ["ownInterval"] = gridOwn.DeepClone(),
             ["showWatchlist"] = watchlistShown,
             ["frame"] = FrameJson(),
+            ["tabGroup"] = tabGroup,
+            ["tabShown"] = !hiddenAsTab,
         };
     }
 
@@ -501,6 +503,9 @@ public sealed partial class MainWindow
         var nw = new MenuFlyoutItem { Text = "New window", KeyboardAcceleratorTextOverride = "Ctrl+N" };
         nw.Click += (_, _) => OpenNewWindow();
         m.Items.Add(nw);
+        var nt = new MenuFlyoutItem { Text = "New tab", KeyboardAcceleratorTextOverride = "Ctrl+T" };
+        nt.Click += (_, _) => OpenNewTab();
+        m.Items.Add(nt);
         return m;
     }
 

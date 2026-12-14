@@ -116,7 +116,11 @@ public sealed partial class MainWindow
             foreach (var w in OpenWindows.ToList()) { w.SaveGrid(); w.Close(); }
             Application.Current.Exit();
         }
-        else if (!closingApp) ForgetWindow(windowId);
+        else
+        {
+            TabClosed();
+            if (!closingApp) ForgetWindow(windowId);
+        }
     }
 
     /// <summary>A new window (File > New Window on the Mac): its own grid, starting with a copy of the active chart.</summary>
@@ -144,5 +148,12 @@ public sealed partial class MainWindow
             if ((string?)saved["id"] is not { Length: > 0 } id || id == MainWindowId) continue;
             new MainWindow(id, (JsonObject)saved.DeepClone()).Activate();
         }
+        // The main window's own tab group comes from its saved grid too.
+        if (OpenWindows.FirstOrDefault(w => w.IsMainWindow) is { } main && main.SavedWindow() is { } ms)
+        {
+            main.tabGroup = (string?)ms["tabGroup"];
+            main.startGrid ??= ms;
+        }
+        HideBackTabs();
     }
 }
