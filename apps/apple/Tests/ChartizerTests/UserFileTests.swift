@@ -19,4 +19,21 @@ final class UserFileTests: XCTestCase {
         XCTAssertTrue(UserFile.write(Data("{}".utf8), to: u))
         XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent(kept[0]), encoding: .utf8), "{\"layouts\":[{\"na")
     }
+
+    /// The Apple apps read iCloud Drive themselves: a damaged synced file asks for the folder's copy, and the core
+    /// restores from it (what UserFile.read does with CloudSync.folderCopy) and gives the notice.
+    func testDamagedSyncedFileIsRestoredFromTheCopyHandedIn() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cz-userfile-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let u = dir.appendingPathComponent("watchlists.json")
+        try Data("{\"version\":1,\"watch".utf8).write(to: u)
+        let r = RustCore.call("userFileRead", ["path": u.path, "shellRestore": true])
+        XCTAssertEqual(r?["restore"] as? String, "watchlists.json")
+        let copy = "{\"version\":1,\"watchlists\":[],\"selectedListID\":null}"
+        let t = RustCore.call("userFileRestore", ["path": u.path, "text": copy])?["text"] as? String
+        XCTAssertNotNil(t)
+        XCTAssertEqual(try String(contentsOf: u, encoding: .utf8), t)
+        XCTAssertTrue(UserFile.notices().contains { $0.contains("restored it from your sync folder") })
+    }
 }

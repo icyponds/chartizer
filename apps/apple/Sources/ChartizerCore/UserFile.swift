@@ -3,11 +3,19 @@ import SwiftUI
 /// The user's own files (watchlists, layouts, settings, prefs.json, portfolios, strategies, themes, the grid), read
 /// and written by the core's one rule (chartizer_core::userfile): a file that doesn't read is moved aside next to
 /// itself (`<name>-damaged-<date and time>.json`), never written over, and the user is told; saves are whole (a
-/// temporary file renamed over the old one). The same rule runs on Linux, Windows and Android.
+/// temporary file renamed over the old one). A synced file that didn't read comes back from the sync folder's copy
+/// when that one reads ("restored from your sync folder"). The same rule runs on Linux, Windows and Android.
 enum UserFile {
-    /// The file's bytes; nil when it is missing, or didn't read and was moved aside.
+    /// The file's bytes; nil when it is missing, or didn't read and was moved aside. A synced file that didn't read is
+    /// restored from the sync folder's copy when sync is on and that copy reads (the core checks it and gives the
+    /// notice). prefs.json isn't: it holds the sync switch.
     static func read(_ url: URL) -> Data? {
-        (RustCore.call("userFileRead", ["path": url.path])?["text"] as? String).map { Data($0.utf8) }
+        let shell = url.lastPathComponent != "prefs.json"
+        guard let r = RustCore.call("userFileRead", ["path": url.path, "shellRestore": shell]) else { return nil }
+        if let t = r["text"] as? String { return Data(t.utf8) }
+        guard let name = r["restore"] as? String else { return nil }
+        let copy: Any = CloudSync.folderCopy(name) ?? NSNull()
+        return (RustCore.call("userFileRestore", ["path": url.path, "text": copy])?["text"] as? String).map { Data($0.utf8) }
     }
 
     /// Saves the file whole; false when it couldn't be (told through `notices` too).

@@ -44,6 +44,19 @@ fun ChartModel.resetSync() {
     folderSyncState.value = syncCall(JSONObject().put("fn", "syncSet").put("reset", true))
 }
 
+/** For reading the picked sync folder outside a composable (readUser's restore). */
+internal var appContext: Context? = null
+
+/** The picked sync folder's copy of `name`, when sync is on with a picked folder (userfile.rs restores a damaged
+ *  local file from it; a plain folder path the core reads itself). */
+fun syncFolderCopy(localDir: File, name: String): String? {
+    val ctx = appContext ?: return null
+    val st = call(JSONObject().put("fn", "syncStatus").put("localDir", localDir.absolutePath))?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
+    if (!st.optBoolean("enabled")) return null
+    val folder = st.optString("folder").takeIf { it.startsWith("content://") } ?: return null
+    return runCatching { val pf = PickedFolder(ctx, Uri.parse(folder)); pf.list()[name]?.let { pf.read(it.first) } }.getOrNull()
+}
+
 /** A folder picked with OpenDocumentTree: its files by name, read and written through DocumentsContract. */
 private class PickedFolder(private val ctx: Context, private val tree: Uri) {
     private val treeId = DocumentsContract.getTreeDocumentId(tree)

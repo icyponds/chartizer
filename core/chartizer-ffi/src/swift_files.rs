@@ -23,7 +23,7 @@ const FNS: &[&str] = &[
     "strategiesLoad", "strategiesText", "strategySave", "strategyDelete", "portfoliosLoad", "portfoliosText", "portfolioName",
     "themesText", "themeUniqueName", "themeNormalize", "themeExport", "themeBuiltins", "themeApply", "themeColors",
     "pfEditor", "pfNormalize", "pfLookup", "pfRows", "pfValue", "pfBook", "pfSymbolName",
-    "userFileRead", "userFileSave", "userFileNotices",
+    "userFileRead", "userFileRestore", "userFileSave", "userFileNotices",
 ];
 
 fn known(f: &str) -> bool {
@@ -35,9 +35,17 @@ fn run(f: &str, v: &Value) -> R {
     match f {
         // Every app's own files go through these (userfile.rs): a file that doesn't read is moved aside, never
         // written over, and a notice is kept for `userFileNotices`; saves are whole (temp file + rename).
-        "userFileRead" => Ok(match userfile::read(std::path::Path::new(st(&v["path"]))) {
-            Some(t) => json!({ "text": t }),
-            None => json!({}),
+        // With "shellRestore": the app reads its sync folder itself (iCloud Drive, Android's picked folder): a damaged
+        // synced file answers {"restore": <the folder's file name>}, for the app to read and hand to userFileRestore.
+        "userFileRead" => Ok(match userfile::load_for_shell(std::path::Path::new(st(&v["path"])), v["shellRestore"].as_bool().unwrap_or(false)) {
+            (userfile::Loaded::Text(t), _) => json!({ "text": t }),
+            (_, Some(name)) => json!({ "restore": name }),
+            _ => json!({}),
+        }),
+        // The sync folder's copy (null: none, sync off or unreadable) for a file userFileRead asked about.
+        "userFileRestore" => Ok(match userfile::restore(std::path::Path::new(st(&v["path"])), v["text"].as_str()) {
+            userfile::Loaded::Text(t) => json!({ "text": t }),
+            _ => json!({}),
         }),
         "userFileSave" => Ok(match userfile::save(std::path::Path::new(st(&v["path"])), st(&v["text"])) {
             Ok(()) => json!({}),

@@ -16,12 +16,21 @@ import java.io.File
 // The user's own files (watchlists, layouts, chart.json, prefs.json, portfolios, strategies, themes, the grid) go
 // through the core's one rule (chartizer_core::userfile): a file that doesn't read is moved aside next to itself
 // (<name>-damaged-<date and time>.json), never written over, and the user is told; saves are whole (a temporary file
-// renamed over the old one). The same rule runs on the Mac, iPhone, Linux and Windows.
+// renamed over the old one). A synced file that didn't read is restored from the sync folder's copy when sync is on
+// and that copy reads ("restored from your sync folder"). The same rule runs on the Mac, iPhone, Linux and Windows.
 
-/** The file's text; null when it is missing, or didn't read and was moved aside. */
-fun readUser(f: File): String? =
-    call(JSONObject().put("fn", "swift.userFileRead").put("path", f.path))?.let { runCatching { JSONObject(it) }.getOrNull() }
-        ?.takeIf { it.has("text") }?.getString("text")
+/** The file's text; null when it is missing, or didn't read and was moved aside. A synced file that didn't read is
+ *  restored from the picked sync folder's copy when that one reads (the core checks it and gives the notice). */
+fun readUser(f: File): String? {
+    val r = call(JSONObject().put("fn", "swift.userFileRead").put("path", f.path).put("shellRestore", true))
+        ?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
+    if (r.has("text")) return r.getString("text")
+    val name = r.optString("restore").takeIf { it.isNotEmpty() } ?: return null
+    val copy = f.absoluteFile.parentFile?.let { syncFolderCopy(it, name) }
+    val back = call(JSONObject().put("fn", "swift.userFileRestore").put("path", f.path).put("text", copy ?: JSONObject.NULL))
+        ?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
+    return if (back.has("text")) back.getString("text") else null
+}
 
 /** Saves the file whole; a failure is told through the notices. */
 fun writeUser(f: File, text: String) {

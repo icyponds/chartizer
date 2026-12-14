@@ -314,7 +314,7 @@ pub struct Plan {
 }
 
 /// Takes the folder's version but keeps this device's own keys.
-fn keep_local_only(remote: &str, local: Option<&str>, keys: &[&str]) -> serde_json::Result<String> {
+pub(crate) fn keep_local_only(remote: &str, local: Option<&str>, keys: &[&str]) -> serde_json::Result<String> {
     let Some(local) = local else { return Ok(remote.to_string()) };
     if keys.is_empty() {
         return Ok(remote.to_string());

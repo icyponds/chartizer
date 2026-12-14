@@ -309,6 +309,7 @@ class MainActivity : ComponentActivity() {
             // symbol switcher.
             panelSearchAtStart = extra("panel_search") != null
             val model = remember {
+                appContext = ctx.applicationContext
                 ChartModel(false, ctx.filesDir).also { m ->
                     extra("raw_prefs")?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { o -> o.keys().forEach { k -> m.setRawPref(k, o.get(k)) } }
                     m.loadPrefs(extra("prefs"), extra("popup")); m.initPortfolios(); m.loadCryptoFeeds(ctx.cacheDir)

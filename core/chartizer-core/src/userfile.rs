@@ -5,6 +5,13 @@
 //!   crash or a full disk, a sync conflict), is never written over: it is moved aside next to itself as
 //!   `<stem>-damaged-<local date and time>.<ext>`, a notice is kept for the app to show (`take_notices`), and the app
 //!   carries on as if the file weren't there. If it can't be moved aside, saving to that file is refused instead.
+//! - A synced file (sync.rs `FILES`) that doesn't read is restored from the sync folder's copy when sync is on and
+//!   that copy reads and passes the same checks (this device's own keys, `sync::local_only`, are not taken from it:
+//!   they go back to their defaults). The damaged file is still moved aside, and the notice says it was restored.
+//!   A copy that doesn't read is never used. Where the core can't read the folder (iCloud Drive on Apple, Android's
+//!   picked folder), the app reads that one file and hands it in (`load_for_shell`, `restore`). Without a restore,
+//!   the file's sync base is forgotten, so the next pass merges this device's fresh file with the folder's instead of
+//!   taking it as this device having deleted everything.
 //! - Saving writes a temporary file next to the target and renames it over, so the file is always whole; a save that
 //!   fails leaves a notice too. Each app shows the notices (`take_notices`, `userFileNotices` over the C ABI).
 
@@ -56,16 +63,77 @@ pub fn valid(name: &str, text: &str) -> bool {
 
 /// Reads a user file. See the module notes for what happens to one that doesn't read.
 pub fn load(path: &Path) -> Loaded {
+    load_for_shell(path, false).0
+}
+
+/// `load`, for an app that can read its sync folder itself (`shell_restore`): when a synced file didn't read and the
+/// core couldn't restore it, the answer also names the folder's file (`settings.json` for chart.json) for the app to
+/// read and hand to `restore`, which gives the notice. Without `shell_restore` the notice is given here.
+pub fn load_for_shell(path: &Path, shell_restore: bool) -> (Loaded, Option<&'static str>) {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let text = match std::fs::read(path) {
         Ok(b) => String::from_utf8(b).ok(),
-        Err(e) if e.kind() == ErrorKind::NotFound => return Loaded::Missing,
+        Err(e) if e.kind() == ErrorKind::NotFound => return (Loaded::Missing, None),
         Err(_) => None,
     };
     match text {
-        Some(t) if t.trim().is_empty() => Loaded::Missing,
-        Some(t) if valid(name, &t) => Loaded::Text(t),
-        _ => set_aside(path),
+        Some(t) if t.trim().is_empty() => (Loaded::Missing, None),
+        Some(t) if valid(name, &t) => (Loaded::Text(t), None),
+        _ => damaged(path, shell_restore),
+    }
+}
+
+/// Restores a damaged file (`load_for_shell` asked for it) from the sync folder's `copy` the app read, if it reads
+/// and passes the checks; otherwise the file stays missing. Gives the notice either way.
+pub fn restore(path: &Path, copy: Option<&str>) -> Loaded {
+    let Some(kept) = ASKED.lock().unwrap().as_mut().and_then(|m| m.remove(path)) else { return Loaded::Missing };
+    match copy.and_then(|c| restored_text(path, c)) {
+        Some(t) if save(path, &t).is_ok() => {
+            notice_restored(path, &kept);
+            Loaded::Text(t)
+        }
+        _ => {
+            forget_base(path);
+            notice_aside(path, &kept);
+            Loaded::Damaged(Some(kept))
+        }
+    }
+}
+
+/// The name a local file syncs under (sync.rs `FILES`; the ports keep settings.json as chart.json).
+pub fn sync_name(local: &str) -> Option<&'static str> {
+    crate::sync::FILES.iter().map(|f| f.0).find(|n| *n == local || crate::sync::local_name(n) == local)
+}
+
+/// The sync folder's `copy` as this device would keep it: None unless it reads and passes `valid`; this device's own
+/// keys are left out (they go back to their defaults rather than take another device's).
+fn restored_text(path: &Path, copy: &str) -> Option<String> {
+    let local = path.file_name()?.to_str()?;
+    let sname = sync_name(local)?;
+    if copy.trim().is_empty() || !valid(local, copy) || !valid(sname, copy) {
+        return None;
+    }
+    crate::sync::keep_local_only(copy, Some("{}"), crate::sync::local_only(sname)).ok()
+}
+
+/// The sync folder's copy of `path`, when sync is on here and the folder is one the core reads (sync.json in the
+/// file's folder: Linux, Windows, Android with a plain path; CHARTIZER_SYNC / CHARTIZER_SYNC_DIR as sync_call.rs).
+fn folder_copy(path: &Path) -> Option<String> {
+    let dir = path.parent()?;
+    let sname = sync_name(path.file_name()?.to_str()?)?;
+    let st = crate::sync::SyncState::load(dir);
+    if !(st.enabled || std::env::var("CHARTIZER_SYNC").is_ok_and(|v| v == "1")) {
+        return None;
+    }
+    let env = std::env::var("CHARTIZER_SYNC_DIR").ok();
+    let folder = st.folder_with(env.as_deref()).filter(|f| !f.starts_with("content://"))?;
+    std::fs::read_to_string(Path::new(&folder).join(sname)).ok()
+}
+
+/// Forgets the file's sync base (`<dir>/.sync-base/<sync name>`), so the next pass merges rather than deletes.
+fn forget_base(path: &Path) {
+    if let (Some(dir), Some(sname)) = (path.parent(), path.file_name().and_then(|n| n.to_str()).and_then(sync_name)) {
+        let _ = std::fs::remove_file(crate::sync::base_dir(dir).join(sname));
     }
 }
 
@@ -136,20 +204,40 @@ fn stamp() -> String {
     }
 }
 
-fn set_aside(path: &Path) -> Loaded {
+/// Damaged files whose sync copy the app was asked for (`load_for_shell`), and where each was moved.
+static ASKED: Mutex<Option<std::collections::HashMap<PathBuf, PathBuf>>> = Mutex::new(None);
+
+fn notice_aside(path: &Path, kept: &Path) {
+    NOTICES.lock().unwrap().push(format!("{} couldn't be read, so Chartizer started without it. The damaged file was kept as {} in the same folder.", file_name(path), file_name(kept)));
+}
+
+fn notice_restored(path: &Path, kept: &Path) {
+    NOTICES.lock().unwrap().push(format!("{} couldn't be read, so Chartizer restored it from your sync folder. The damaged file was kept as {} in the same folder.", file_name(path), file_name(kept)));
+}
+
+fn damaged(path: &Path, shell_restore: bool) -> (Loaded, Option<&'static str>) {
     let to = aside_path(path, &stamp());
-    let name = file_name(path);
-    match std::fs::rename(path, &to) {
-        Ok(()) => {
-            NOTICES.lock().unwrap().push(format!("{name} couldn't be read, so Chartizer started without it. The damaged file was kept as {} in the same folder.", file_name(&to)));
-            Loaded::Damaged(Some(to))
+    if let Err(e) = std::fs::rename(path, &to) {
+        let mut held = HELD.lock().unwrap();
+        if held.get_or_insert_with(HashSet::new).insert(path.to_path_buf()) {
+            NOTICES.lock().unwrap().push(format!("{} couldn't be read ({e}). Chartizer won't save over it until it is fixed or moved.", file_name(path)));
         }
-        Err(e) => {
-            let mut held = HELD.lock().unwrap();
-            if held.get_or_insert_with(HashSet::new).insert(path.to_path_buf()) {
-                NOTICES.lock().unwrap().push(format!("{name} couldn't be read ({e}). Chartizer won't save over it until it is fixed or moved."));
-            }
-            Loaded::Damaged(None)
+        return (Loaded::Damaged(None), None);
+    }
+    if let Some(t) = folder_copy(path).and_then(|c| restored_text(path, &c)) {
+        if save(path, &t).is_ok() {
+            notice_restored(path, &to);
+            return (Loaded::Text(t), None);
         }
     }
+    let sname = path.file_name().and_then(|n| n.to_str()).and_then(sync_name);
+    if shell_restore {
+        if let Some(s) = sname {
+            ASKED.lock().unwrap().get_or_insert_with(Default::default).insert(path.to_path_buf(), to.clone());
+            return (Loaded::Damaged(Some(to)), Some(s));
+        }
+    }
+    forget_base(path);
+    notice_aside(path, &to);
+    (Loaded::Damaged(Some(to)), None)
 }
