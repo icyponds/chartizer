@@ -22,8 +22,8 @@ against the code of each shell on 2026-12-14.
 | Data: Yahoo (stocks, ETFs, indices, futures, FX, rates), Coinbase, Kraken, Binance, OKX, Hyperliquid, CNBC yields, Deribit DVOL, crypto market caps and dominance | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | chartizer-data |
 | FRED series, optional FRED API key | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-14 tests | Mac / iPhone try FRED's free download first and use the key when it fails; Linux / Windows / Android need the key (FRED blocks the free download for them). The key stays in the OS secure store (Keychain, libsecret, Credential Manager, Android Keystore), never reachable through AI control |
 | Crypto feed picker (venue, spot, perp) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
-| Hyperliquid perp funding and open interest under the quote | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 1 |
-| Index sources for NAS100 / US500 / US30 / US2000 (Hyperliquid perp, CME futures, cash index) | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 2 |
+| Hyperliquid perp funding and open interest under the quote | ✓ | ✓ | open | ✓ | open | iOS 2026-12-12 sim; Windows 2026-12-14 CI | Open: 1 |
+| Index sources for NAS100 / US500 / US30 / US2000 (Hyperliquid perp, CME futures, cash index) | ✓ | ✓ | open | ✓ | open | iOS 2026-12-12 sim; Windows 2026-12-14 CI | Open: 2 |
 | Brokerage data sources (Schwab, E*TRADE, tastytrade, Tradier, Alpaca): order, on / off, sign in, test, status, setup help (ⓘ), Yahoo fallback | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI; iOS 2026-12-13 UI test | Core `chartizer_data::broker`; keys in the OS secure store; sign-ins per device. Not tested against live accounts |
 | Interactive Brokers (Client Portal Gateway) | ✓ | n/a | ✓ | ✓ | n/a | 2026-12-13 CI | n/a: IBKR's gateway runs on a computer and is reached at localhost; a phone can't reach it (Android lists it as unavailable, with that reason) |
 | Cache: last copy at once while refreshing, compact entries, 200 MB cap (least recently used out), Settings → Data Sources → Cache with Clear cache | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-14 sim, Linux build, Windows / Android CI | core cache.rs |
@@ -72,7 +72,7 @@ against the code of each shell on 2026-12-14.
 | Sync (iCloud Drive on Apple, a picked folder elsewhere; same files) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core `chartizer_core::sync` |
 | Settings export / import to a file | ✓ | ✓ | open | ✓ | open | iOS 2026-12-12 sim; Windows 2026-12-14 CI | Open: 18 |
 | Undo / redo of your own changes | ✓ | ✓ | open | ✓ | open | iOS 2026-12-12 sim; Windows 2026-12-14 CI | Open: 19 (Linux undoes only AI changes) |
-| Menus mark the current choice with a checkmark | ✓ | ✓ | open | open | open | iOS 2026-12-13 UI test | Open: 20 (some menus do) |
+| Menus mark the current choice with a checkmark | ✓ | ✓ | open | ✓ | open | iOS 2026-12-13 UI test; Windows 2026-12-14 CI | Open: 20 (some menus do) |
 | Menus in the platform's own place | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Mac menu bar, iPhone touch menus, GNOME main menu, WinUI command bar, Android menus |
 | Keyboard shortcuts (undo, timeframes, panels) | ✓ | n/a | open | ✓ | n/a | Mac; Windows 2026-12-14 CI | n/a: touch apps, no keyboard expected. Open: 21 (Linux has Ctrl+, and the panel keys only) |
 | Several windows, window tabs | ✓ | n/a | open | ✓ | n/a | Mac; Windows 2026-12-14 CI | n/a: a phone app has one window. Open: 22 |
@@ -84,9 +84,9 @@ against the code of each shell on 2026-12-14.
 Gaps found in the 2026-12-14 audit (24 and 25 carried over from the port). Each lands on every platform that lacks
 it, in one change. Technical follow-ups that aren't platform gaps are in `docs/follow-ups.md`.
 
-1. Hyperliquid perps on Linux, Windows and Android don't show funding and open interest under the quote (and the AI
-   tool `get_perp_stats` answers that it isn't available on Linux and Windows).
-2. Linux, Windows and Android have no way to pick the source of NAS100 / US500 / US30 / US2000 (Hyperliquid perp,
+1. Hyperliquid perps on Linux and Android don't show funding and open interest under the quote (and the AI tool
+   `get_perp_stats` answers that it isn't available on Linux).
+2. Linux and Android have no way to pick the source of NAS100 / US500 / US30 / US2000 (Hyperliquid perp,
    CME futures or the cash index); they always use the default and don't show which one (`list_index_feeds` and
    `set_index_feed` aren't available there either).
 3. Watchlists on Linux and Android: sections can't be collapsed, and there is no tab strip of lists (one list at a
@@ -110,7 +110,7 @@ it, in one change. Technical follow-ups that aren't platform gaps are in `docs/f
 17. The extended-hours shading color and opacity can't be set on Linux and Android (only through AI control on Linux).
 18. Linux and Android can't export or import settings to a file (sync works).
 19. Linux and Android have no undo / redo of your own changes (Linux undoes only what an AI agent did).
-20. Menus on Linux, Windows and Android don't all mark the current choice with a checkmark.
+20. Menus on Linux and Android don't all mark the current choice with a checkmark.
 21. Linux has only a few keyboard shortcuts (Settings, Financials, Options, Esc / Delete for drawings).
 22. Linux has one window: no second window or window tabs.
 23. On Linux the AI agent's window and grid commands can't be undone, and `new_window` / `new_tab` answer that they
