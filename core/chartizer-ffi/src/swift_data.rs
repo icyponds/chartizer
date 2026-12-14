@@ -53,6 +53,30 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
             Ok(b) => json!({ "body": B64.encode(b) }),
             Err(e) => json!({ "failed": e.to_string() }),
         }),
+        // RoutedProvider's leaves (router.rs): `{"symbol", "interval", "eth", "brokers", "prefs": {"crypto.feeds", "index.feeds"}}`
+        // → `{"bars"} | {"failed"}`, with the notes and the broker hub's state.
+        "routeBars" => {
+            let (r, mut notes) = route_setup(&v);
+            let out = match chartizer_data::router::leaf_bars(st(&v["symbol"]), interval(&v["interval"]).ok()?, r, &mut notes) {
+                Ok(b) => json!({ "bars": enc_bars(&b) }),
+                Err(e) => json!({ "failed": e.to_string() }),
+            };
+            Ok(route_reply(out, notes, r))
+        }
+        // `{"symbols", "brokers", "prefs"}` → `{"quotes": {symbol: {price, prev, ext, extLabel}}}`.
+        "routeQuotes" => {
+            let (r, mut notes) = route_setup(&v);
+            let q = chartizer_data::router::leaf_quotes(&symbols(&v), r, &mut notes);
+            let out = json!({ "quotes": q.iter().map(|(s, q)| (s.clone(), json!({ "price": hex(q.price), "prev": hex(q.previous_close),
+                "ext": q.ext.map(hex), "extLabel": q.ext_label }))).collect::<Map<_, _>>() });
+            Ok(route_reply(out, notes, r))
+        }
+        // Symbol search's requests (searchSymbols): `{"continuous": b64 | null, "yahoo": b64 | null}`.
+        "searchFetch" => {
+            let (chart, search) = chartizer_data::search_fetch(st(&v["q"]), v["continuous"].as_str());
+            let b = |x: Option<Vec<u8>>| x.map(|d| Value::String(B64.encode(d))).unwrap_or(Value::Null);
+            Ok(json!({ "continuous": b(chart), "yahoo": b(search) }))
+        }
         // One futures contract's daily closes for the curve: `{"c": {last, closes: [[t, close]]} | null}`.
         "curveContract" => {
             let (sym, month) = (st(&v["symbol"]), crate::swift_call::num(&v["month"]).ok()?);
@@ -161,4 +185,30 @@ pub extern "C" fn cz_http_reply(slot: *mut c_void, status: i32, body: *const u8,
         let b = if body.is_null() || len == 0 { vec![] } else { unsafe { std::slice::from_raw_parts(body, len) }.to_vec() };
         Ok((status as u16, b))
     });
+}
+
+/// A routed call's settings: the feed picks from prefs.json (as the shell holds them) loaded, the chart's ETH setting,
+/// brokers first or not.
+fn route_setup(v: &Value) -> (chartizer_data::router::Route, chartizer_data::router::Notes) {
+    let brokers = v["brokers"].as_bool().unwrap_or(false);
+    if let Some(p) = v.get("prefs").filter(|p| p.is_object()) {
+        chartizer_data::crypto::load_feeds(&p.to_string());
+    }
+    if brokers {
+        crate::swift_broker::install_hub_transport();
+    }
+    (chartizer_data::router::Route { extended: v["eth"].as_bool().unwrap_or(false), brokers }, Default::default())
+}
+
+/// The notes (names, currencies, crypto sources) and, when brokers were asked, the hub's state.
+fn route_reply(mut out: Value, n: chartizer_data::router::Notes, r: chartizer_data::router::Route) -> Value {
+    out["notes"] = json!({
+        "currencies": n.currencies.iter().map(|(s, c)| (s.clone(), json!(c))).collect::<Map<_, _>>(),
+        "names": n.names.iter().map(|(s, a, b, c)| (s.clone(), json!([a, b, c]))).collect::<Map<_, _>>(),
+        "crypto": n.crypto.iter().map(|(s, i)| (s.clone(), i.clone())).collect::<Map<_, _>>(),
+    });
+    if r.brokers {
+        out = crate::swift_broker::hub_state(out);
+    }
+    out
 }

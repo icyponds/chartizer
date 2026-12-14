@@ -301,7 +301,12 @@ struct RoutedProvider: DataProvider {
 
     /// Every leaf series passes through here: times in order without duplicates, candles whose high and low contain
     /// open and close, and, for Yahoo intraday, stray zero-volume extended-hours prints pulled back into line.
+    /// Brokers first for what Yahoo would serve (the data check asks Yahoo alone).
+    private var brokers: Bool { stocks is BrokerFirstProvider }
+
     private func leafBars(_ symbol: String, _ interval: Interval) async throws -> [Bar] {
+        // Routed by the core (router.rs) when the data feeds run there; the Swift routing below is the fallback.
+        if RustCore.enabled, RustCore.dataFeeds, !RustRoute.off { return try await RustRoute.bars(symbol, interval, brokers: brokers) }
         // An index name (NAS100, US500) shows the market picked for it: a perpetual, the future or the cash index.
         if let e = IndexCFD.effective(symbol) { return try await leafBars(e, interval) }
         let raw = try await rawLeafBars(symbol, interval)
@@ -350,6 +355,7 @@ struct RoutedProvider: DataProvider {
     }
 
     private func leafQuotes(_ symbols0: [String]) async throws -> [String: Quote] {
+        if RustCore.enabled, RustCore.dataFeeds, !RustRoute.off { return await RustRoute.quotes(symbols0, brokers: brokers) }
         let index = Dictionary(symbols0.compactMap { s in IndexCFD.effective(s).map { (s, $0) } }, uniquingKeysWith: { a, _ in a })
         if !index.isEmpty {
             var out = try await leafQuotes(Array(Set(symbols0.filter { index[$0] == nil } + index.values)))
@@ -405,6 +411,65 @@ struct RoutedProvider: DataProvider {
     }
 }
 
+
+// MARK: - The core's routing of plain symbols
+
+/// RoutedProvider's leaves routed by the core (chartizer_data::router): it is handed the feed picks and the ETH setting
+/// from prefs.json, and gives back, with the data, the names and currencies Yahoo answered and where each crypto chart's
+/// bars came from, noted here as the Swift providers noted them.
+enum RustRoute {
+    /// Tests: the Swift routing instead, to compare.
+    nonisolated(unsafe) static var off = false
+
+    private static func args(brokers: Bool) -> [String: Any] {
+        if brokers { BrokerHub.shared.prepare() }
+        let prefs: [String: Any] = ["crypto.feeds": LocalPrefs.shared.stringMap("crypto.feeds"),
+                                    "index.feeds": LocalPrefs.shared.stringMap("index.feeds")]
+        return ["brokers": brokers, "prefs": prefs, "eth": LocalPrefs.shared.bool("chart.eth")]
+    }
+
+    private static func apply(_ r: [String: Any], brokers: Bool) {
+        let n = r["notes"] as? [String: Any] ?? [:]
+        for (s, c) in (n["currencies"] as? [String: String]) ?? [:] { SymbolNames.shared.noteCurrency(s, c) }
+        for (s, a) in (n["names"] as? [String: [Any]]) ?? [:] where a.count == 3 {
+            SymbolNames.shared.note(s, name: a[0] as? String, exchange: a[1] as? String)
+            SymbolNames.shared.noteCurrency(s, a[2] as? String)
+        }
+        for (s, i) in (n["crypto"] as? [String: [String: Any]]) ?? [:] {
+            CryptoSources.shared.record(s, sources: (i["sources"] as? [String]) ?? [], seams: (i["seams"] as? [[String: Any]]) ?? [],
+                                        note: i["note"] as? String)
+        }
+        if brokers { BrokerHub.shared.applyState(r) }
+    }
+
+    static func bars(_ symbol: String, _ interval: Interval, brokers: Bool) async throws -> [Bar] {
+        var a = args(brokers: brokers)
+        a["symbol"] = symbol
+        a["interval"] = interval.rawValue
+        guard let r = await RustData.reply("routeBars", a) else { throw DataError.badResponse("Unexpected response") }
+        apply(r, brokers: brokers)
+        if let e = (r["failed"] ?? r["error"]) as? String { throw DataError.badResponse(e) }
+        guard let b = RustCore.bars(r["bars"]) else { throw DataError.badResponse("Unexpected response") }
+        return b
+    }
+
+    static func quotes(_ symbols: [String], brokers: Bool) async -> [String: Quote] {
+        guard !symbols.isEmpty else { return [:] }
+        var a = args(brokers: brokers)
+        a["symbols"] = symbols
+        guard let r = await RustData.reply("routeQuotes", a) else { return [:] }
+        apply(r, brokers: brokers)
+        var out: [String: Quote] = [:]
+        for (s, o) in (r["quotes"] as? [String: [String: Any]]) ?? [:] {
+            guard let price = RustCore.num(o["price"]), let prev = RustCore.num(o["prev"]) else { continue }
+            var q = Quote(price: price, previousClose: prev)
+            q.ext = RustCore.num(o["ext"])
+            q.extLabel = o["extLabel"] as? String
+            out[s] = q
+        }
+        return out
+    }
+}
 
 // MARK: - CNBC (government bond yields with real OHLC: every US tenor, foreign 10Ys, China 10Y): chartizer-data's cnbc.rs.
 

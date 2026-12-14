@@ -279,6 +279,8 @@ pub fn set_symbols(symbols: &[String], active: bool, demo: bool) {
     if !*st {
         *st = true;
         std::thread::spawn(poller);
+        // Without `native-http` (the Mac and iOS slices) the shell keeps the sockets and passes trades in.
+        #[cfg(feature = "native-http")]
         for v in Venue::ALL {
             std::thread::spawn(move || venue_thread(v));
         }
@@ -401,6 +403,7 @@ fn update_subscriptions(syms: &[String]) {
     }
 }
 
+#[cfg(feature = "native-http")]
 fn record_tick(v: Venue, id: &str, price: f64) {
     let Ok(mut s) = shared().lock() else { return };
     let syms: Vec<String> = s.streamed.iter().filter(|(_, m)| m.0 == v && m.1 == id).map(|(k, _)| k.clone()).collect();
@@ -416,6 +419,7 @@ fn record_tick(v: Venue, id: &str, price: f64) {
 }
 
 /// One venue's websocket: connects while it has markets, follows the wanted set, pings, reconnects with backoff.
+#[cfg(feature = "native-http")]
 fn venue_thread(v: Venue) {
     use std::io::ErrorKind;
     use tungstenite::Message;
@@ -494,8 +498,10 @@ fn venue_thread(v: Venue) {
     }
 }
 
+#[cfg(feature = "native-http")]
 type Ws = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
 
+#[cfg(feature = "native-http")]
 fn connect(url: &str) -> Result<(Ws, ()), String> {
     use std::net::{TcpStream, ToSocketAddrs};
     let rest = url.strip_prefix("wss://").ok_or("not wss")?;
@@ -514,6 +520,7 @@ fn connect(url: &str) -> Result<(Ws, ()), String> {
     Ok((ws, ()))
 }
 
+#[cfg(feature = "native-http")]
 fn tls() -> Arc<rustls::ClientConfig> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());

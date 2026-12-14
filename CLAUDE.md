@@ -113,9 +113,10 @@ against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each 
   indicators, MAs, VWAP, symbol rules, instruments, time zones, futures names, option math and strategies, option chain
   parsing and pricing, the strategy builder (presets, legs) and the options view's logic (chain table, payoff chart numbers), formula values, magnet, the price chart's visual order (layers.rs, which the core's draw list follows too), symbol search, financials parsing and merging (Swift only fetches), the
   financials sheet's logic, event marker layout, the futures curve's logic (which curve, contracts, the window's
-  numbers and texts; Swift fetches and draws), net dollar volume (legs, venue filter, FX, lines; Swift fetches), the brokers' requests and answers and their sign-in steps
-  (swift_broker.rs: Swift sends them with URLSession through `cz_broker_set_http` and keeps the Keychain, the browser and
-  the paste-back screen)): the Swift functions are thin wrappers. Only formula parsing / combining, volume profiles, the portfolio engine,
+  numbers and texts; Swift fetches and draws), net dollar volume (legs, venue filter, FX, lines; Swift fetches), the brokers' requests and answers, their sign-in steps
+  and the hub (order and on / off from prefs.json, statuses, the served-by record and the brokers-first routing; swift_broker.rs:
+  Swift sends the requests with URLSession through `cz_broker_set_http`, keeps tastytrade's DXLink websocket, the Keychain
+  (handed to the core on load and save, written back when the core changes a credential), the browser and the paste-back screen)): the Swift functions are thin wrappers. Only formula parsing / combining, volume profiles, the portfolio engine,
   financials keys / quarter labels and the Yahoo parse keep Swift code, used with
   `CHARTIZER_RUST_CORE_OFF=1` at run time (or when the Rust call fails); `CHARTIZER_RUST_DATA=0` for the Yahoo parse.
 - Hot paths are direct C calls (`core/chartizer-ffi/src/swift_fast.rs`: a `[Bar]`'s storage crosses as is, a chart's

@@ -312,14 +312,19 @@ pub fn ny_format(t: f64, format: &str) -> String {
     chrono_tz::America::New_York.timestamp_opt(t.floor() as i64, 0).single().map(|d| d.format(format).to_string()).unwrap_or_default()
 }
 
-/// Percent-encodes a query value as URLComponents does (letters, digits and -._~ kept; others as %XX).
+/// Percent-encodes a query value as URLComponents' queryItems do (the ASCII it keeps checked against Foundation:
+/// letters, digits and !$'()*+,-./:;?@_~; the rest, UTF-8 bytes included, as %XX).
 pub fn query_encode(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'!' | b'$' | b'\'' | b'(' | b')' | b'*' | b',' | b';' | b':' | b'@' | b'/' | b'?' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
+    encode_keeping(s, b"!$'()*+,-./:;?@_~")
+}
+
+/// `addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)`: letters, digits and !$&'()*+,-./;=@_~ kept.
+pub fn path_encode(s: &str) -> String {
+    encode_keeping(s, b"!$&'()*+,-./;=@_~")
+}
+
+fn encode_keeping(s: &str, keep: &[u8]) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || keep.contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
 /// ISO8601DateFormatter with `.withInternetDateTime` and `.withFractionalSeconds`: "2020-01-02T03:04:05.678Z" or with a

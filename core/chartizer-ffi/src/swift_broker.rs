@@ -29,7 +29,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub type HttpCallback = extern "C" fn(*const c_char) -> *mut c_char;
 
 static HTTP: Mutex<Option<HttpCallback>> = Mutex::new(None);
-static TOKENS: OnceLock<Arc<Tokens>> = OnceLock::new();
 
 extern "C" {
     fn free(p: *mut c_void);
@@ -44,7 +43,7 @@ pub extern "C" fn cz_broker_set_http(cb: Option<HttpCallback>) {
 }
 
 fn tokens() -> Arc<Tokens> {
-    TOKENS.get_or_init(|| Arc::new(Tokens::default())).clone()
+    broker::tokens()
 }
 
 /// Requests through the shell's callback.
@@ -126,7 +125,129 @@ fn with_saved(ctx: &Ctx, mut out: Value) -> Value {
 }
 
 pub fn call(f: &str, v: &Value) -> Result<Value, String> {
+    if let Some(r) = hub_call(f, v) {
+        return r;
+    }
     call_with(f, v, Arc::new(Shell { call: v["call"].clone() }))
+}
+
+fn status_json(st: &broker::Status) -> Value {
+    match st {
+        broker::Status::NotSetUp => json!({"kind": "notSetUp"}),
+        broker::Status::Connected { until } => json!({"kind": "connected", "until": until}),
+        broker::Status::NeedsSignIn(w) => json!({"kind": "needsSignIn", "text": w}),
+        broker::Status::Failed(w) => json!({"kind": "failed", "text": w}),
+    }
+}
+
+fn cap_of(v: &Value) -> Result<broker::Capability, String> {
+    let c = v["cap"].as_str().unwrap_or("");
+    [broker::Capability::Quotes, broker::Capability::Bars, broker::Capability::Options, broker::Capability::Search]
+        .into_iter()
+        .find(|x| x.id() == c)
+        .ok_or_else(|| "cap".to_string())
+}
+
+fn ids(v: &Value) -> Vec<String> {
+    v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+/// The hub's state, for the shell after a call: the version (Settings and the source label redraw when it moves),
+/// each broker's status and the credentials to write back to the Keychain.
+pub(crate) fn hub_state(mut out: Value) -> Value {
+    let saves: serde_json::Map<String, Value> =
+        broker::take_saves().into_iter().map(|(b, c)| (b.id().to_string(), json!(c.0))).collect();
+    out["hub"] = json!({
+        "version": broker::version(),
+        "status": BrokerId::ALL.iter().map(|b| (b.id().to_string(), status_json(&broker::status(*b)))).collect::<serde_json::Map<_, _>>(),
+        "saves": saves,
+    });
+    out
+}
+
+/// The hub on the Mac and iPhone (BrokerHub.swift is a thin wrapper): order and on / off (from prefs.json, which the
+/// shell keeps), the credentials the shell loaded from the Keychain, statuses, the served-by record and the routing.
+/// Its requests go out through the shell's HTTP callback (call 0: the hub's own transport there).
+/// The hub's requests through the shell's callback (call 0), from the first hub call on.
+pub(crate) fn install_hub_transport() {
+    static INSTALLED: OnceLock<()> = OnceLock::new();
+    INSTALLED.get_or_init(|| broker::set_transport(Some(Arc::new(Shell { call: json!(0) }))));
+}
+
+fn hub_call(f: &str, v: &Value) -> Option<Result<Value, String>> {
+    if f.starts_with("brokerHub") {
+        install_hub_transport();
+    }
+    let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
+    let b = || v["broker"].as_str().and_then(BrokerId::from_id).ok_or_else(|| "broker".to_string());
+    let r = (|| -> Result<Value, String> {
+        Ok(match f {
+            // {"order": [ids], "off": [ids]}
+            "brokerHubOrder" => {
+                let off = ids(&v["off"]).iter().filter_map(|x| BrokerId::from_id(x)).collect();
+                broker::set_order(broker::normalize_order(&ids(&v["order"])), off);
+                hub_state(json!({}))
+            }
+            // {"broker", "credential": {…} | null}: what the Keychain holds now.
+            "brokerHubCredential" => {
+                let c = v["credential"].as_object().map(|_| creds(v));
+                broker::set_credential(b()?, c);
+                hub_state(json!({}))
+            }
+            "brokerHubStatus" => hub_state(json!({})),
+            // {"broker", "status": {"kind", "until"?, "text"?}}
+            "brokerHubSetStatus" => {
+                let st = &v["status"];
+                let text = st["text"].as_str().unwrap_or("").to_string();
+                broker::set_status(
+                    b()?,
+                    match st["kind"].as_str().unwrap_or("") {
+                        "connected" => broker::Status::Connected { until: st["until"].as_f64() },
+                        "needsSignIn" => broker::Status::NeedsSignIn(text),
+                        "failed" => broker::Status::Failed(text),
+                        _ => broker::Status::NotSetUp,
+                    },
+                );
+                hub_state(json!({}))
+            }
+            "brokerHubDisconnect" => {
+                broker::disconnect(b()?);
+                hub_state(json!({}))
+            }
+            "brokerHubActive" => json!({"brokers": broker::active(cap_of(v)?).iter().map(|(b, _)| b.id()).collect::<Vec<_>>()}),
+            "brokerHubSources" => json!({"sources": broker::sources(&s("symbol")), "label": broker::label(&s("symbol"))}),
+            "brokerHubNoteFallback" => {
+                broker::note_fallback(&s("symbol"), cap_of(v)?);
+                hub_state(json!({}))
+            }
+            "brokerHubQuotes" => {
+                let syms = ids(&v["symbols"]);
+                let q = broker::route_quotes(&syms);
+                hub_state(json!({"quotes": q.iter().map(|(k, q)| (k.clone(), json!({"p": hex(q.price), "c": hex(q.previous_close),
+                    "x": opt_hex(q.ext), "xl": q.ext_label}))).collect::<serde_json::Map<_, _>>()}))
+            }
+            "brokerHubBars" => {
+                let i = Interval::from_name(&s("interval")).ok_or("interval")?;
+                hub_state(match broker::route_bars(&s("symbol"), i) {
+                    Some(x) => json!({"bars": enc_bars(&x)}),
+                    None => json!({}),
+                })
+            }
+            "brokerHubChain" => hub_state(match broker::route_option_chain(&s("symbol"), v["expiry"].as_f64(), v["rate"].as_f64().unwrap_or(0.0)) {
+                Some(c) => json!({"chain": chain_json(&c)}),
+                None => json!({}),
+            }),
+            "brokerHubSearch" => {
+                let h = broker::route_search(&s("query"));
+                hub_state(json!({"hits": h.iter().map(|x| json!([x.symbol, x.name, x.exchange, x.kind])).collect::<Vec<_>>()}))
+            }
+            _ => return Err(String::new()),
+        })
+    })();
+    match r {
+        Err(e) if e.is_empty() => None,
+        r => Some(r),
+    }
 }
 
 /// Sign-in steps (the shell saves what they answer in the Keychain and opens / reads the browser pages itself).
