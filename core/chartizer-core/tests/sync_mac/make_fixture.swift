@@ -1,7 +1,7 @@
 // Makes this fixture with the Mac's own merge code: CloudSync.swift's file list and three-way merge, taken verbatim,
 // driven by the syncNow loop below (plain file I/O instead of NSFileCoordinator, same order of writes).
 //
-//   SRC=Sources/ChartizerCore/CloudSync.swift; T=$(mktemp -d)
+//   SRC=apps/apple/Sources/ChartizerCore/CloudSync.swift; T=$(mktemp -d)
 //   { echo 'import Foundation'; echo 'enum CS {'; sed -n '/static let files:/,/^    \]$/p' $SRC
 //     sed -n '/static func equal(_ a: Data/,/^    }$/p' $SRC
 //     sed -n '/private func keepLocalOnly/,/^    }$/p' $SRC | sed 's/private func/static func/'

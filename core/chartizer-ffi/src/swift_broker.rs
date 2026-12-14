@@ -484,7 +484,7 @@ mod tests {
     #[test]
     fn sign_in_steps_match_the_recorded_swift_flows() {
         use chartizer_data::broker::http::Fake;
-        let p = format!("{}/../../Tests/ChartizerTests/fixtures/brokers/swift-recorded.json", env!("CARGO_MANIFEST_DIR"));
+        let p = format!("{}/../../apps/apple/Tests/ChartizerTests/fixtures/brokers/swift-recorded.json", env!("CARGO_MANIFEST_DIR"));
         let rec: Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
         let mut diffs: Vec<String> = vec![];
         let cases = rec["signIns"].as_array().unwrap();

@@ -1,8 +1,9 @@
 #!/bin/bash
 # Builds the Rust core's C ABI (core/chartizer-ffi) as a static library for the Mac and iOS apps: one fat library per
-# platform in build/rust/lib/<macos|ios|ios-simulator>, packaged as build/rust/ChartizerFFI.xcframework (gitignored)
+# platform in apps/apple/build/rust/lib/<macos|ios|ios-simulator>, packaged as apps/apple/build/rust/ChartizerFFI.xcframework
+# (gitignored; inside the Swift package, which SwiftPM requires of a binary target)
 # with the hand-written header in core/chartizer-ffi/include. ./build.sh, ./build-ios.sh and the Xcode project
-# (ios/project.yml) run it before they compile; a slice whose sources haven't changed isn't rebuilt.
+# (apps/apple/ios/project.yml) run it before they compile; a slice whose sources haven't changed isn't rebuilt.
 #   scripts/build-rust-core.sh                 every slice: macOS (arm64 + x86_64), iOS device (arm64), simulator (arm64 + x86_64)
 #   scripts/build-rust-core.sh macos           the macOS slice only
 #   scripts/build-rust-core.sh ios             the two iOS slices;   ios-device / ios-simulator   one of them
@@ -24,7 +25,7 @@ if [ -z "${CHARTIZER_RUST_ENV:-}" ]; then
   exec env -i "${keep[@]}" "$ROOT/scripts/build-rust-core.sh" "$@"
 fi
 
-OUT=build/rust
+OUT=apps/apple/build/rust
 INC=core/chartizer-ffi/include
 TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/core/target}
 
@@ -105,7 +106,7 @@ for name in "${stale[@]}"; do
 done
 
 # The xcframework holds every slice built so far (SwiftPM reads its macOS slice; the Xcode project links the iOS
-# slices from build/rust/lib directly).
+# slices from apps/apple/build/rust/lib directly).
 args=()
 for name in macos ios ios-simulator; do
   if [ -f "$OUT/lib/$name/libchartizer_ffi.a" ]; then args+=(-library "$OUT/lib/$name/libchartizer_ffi.a" -headers "$INC"); fi

@@ -1,11 +1,11 @@
 name: Mac and iOS
-# Builds the Rust core for macOS and the iOS simulator, runs the Swift test suite with the Rust core and with it
-# switched off at run time, builds the iOS app for the simulator and runs the smoke test on a throwaway simulator.
+# Builds the Rust core for macOS and the iOS simulator, runs the Swift test suite (the package in apps/apple),
+# builds the Mac app and the iOS app for the simulator, and runs the smoke and gesture tests on throwaway simulators.
 # No signing, no secrets.
 on:
   push:
     branches: [main, port/rust-core]
-    paths: ["Sources/**", "Tests/**", "ios/**", "core/**", "Package.swift", "build.sh", "build-ios.sh", "scripts/**", ".github/workflows/apple.yml"]
+    paths: ["apps/apple/**", "core/**", "build.sh", "build-ios.sh", "scripts/**", ".github/workflows/apple.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,7 +30,7 @@ jobs:
       - name: Rust core for Apple
         run: scripts/build-rust-core.sh
       - name: Swift tests (Rust core)
-        run: swift test
+        run: swift test --package-path apps/apple
       - name: Definition of done
         run: scripts/check-dod.sh
       - name: Mac app

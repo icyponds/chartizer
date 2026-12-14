@@ -3,7 +3,7 @@ import XCTest
 
 /// Writes core/golden/symbols.json: what the symbol rules (SymbolMap, Instrument, OCC, the translators, FuturesInfo,
 /// CurveSpec, IndexCFD) return for a broad list of real-world symbols. Runs only when asked:
-/// `GOLDEN_OUT=core/golden swift test --filter GoldenSymbolsTests`.
+/// `GOLDEN_OUT=$PWD/core/golden swift test --package-path apps/apple --filter GoldenSymbolsTests` (from the repository root).
 final class GoldenSymbolsTests: XCTestCase {
     // The goldens were the Swift code's answers (the reference the Rust core is checked against). The Swift copies are
     // gone (step 9 of docs/port-plan.md): every part comes from the Rust core now, and must export unchanged.

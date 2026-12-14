@@ -1,20 +1,23 @@
 #!/bin/bash
-# Builds Chartizer.app into ./dist. Needs Xcode Command Line Tools (xcode-select --install) and, for the Rust core
+# Builds the Mac app (the Swift package in apps/apple) into ./dist/Chartizer.app, or into $CHARTIZER_DIST/Chartizer.app
+# when that is set (a scratch folder, so a test build doesn't replace an installed copy). Needs Xcode Command Line Tools (xcode-select --install) and, for the Rust core
 # (required: the platform-neutral logic, core/), rustup with the macOS targets (scripts/build-rust-core.sh says
 # which are missing).
 set -euo pipefail
 cd "$(dirname "$0")"
-BUILD=.build
+PKG=apps/apple
+BUILD=$PKG/.build
+DIST=${CHARTIZER_DIST:-dist}
 if [[ "${CHARTIZER_RUST_CORE:-}" == "0" ]]; then
   echo "error: CHARTIZER_RUST_CORE=0 (the Swift-only app) is gone: the app needs the Rust core." >&2
   exit 1
 fi
 scripts/build-rust-core.sh macos
-swift build -c release --arch arm64 --disable-index-store --scratch-path "$BUILD"
-APP=dist/Chartizer.app
+swift build -c release --arch arm64 --disable-index-store --package-path "$PKG" --scratch-path "$BUILD"
+APP=$DIST/Chartizer.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp "$PKG/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "$BUILD/release/Chartizer" "$APP/Contents/MacOS/Chartizer"
 strip -x "$APP/Contents/MacOS/Chartizer" || true
 # SwiftPM records the deployment target as the SDK version too, which makes macOS run the app in its compatibility

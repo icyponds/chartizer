@@ -8,8 +8,8 @@ import XCTest
 /// or an AppCommand here.
 @MainActor final class ControlToolsTests: XCTestCase {
     static var fixture: URL {
-        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("core/chartizer-ffi/tests/fixtures/swift-tools.json")
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../core/chartizer-ffi/tests/fixtures/swift-tools.json").standardizedFileURL
     }
 
     func testToolListMatchesFixture() throws {

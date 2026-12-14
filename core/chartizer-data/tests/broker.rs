@@ -523,9 +523,10 @@ fn broker_modules_name_no_order_or_account_endpoints() {
     let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
     // The C ABI's broker calls and the Mac / iPhone shell's broker code (thin wrappers over this module).
     let repo = root.join("../..");
-    for f in ["core/chartizer-ffi/src/swift_broker.rs", "core/chartizer-ffi/src/broker_call.rs", "Sources/ChartizerCore/Brokers.swift",
-              "Sources/ChartizerCore/TokenBrokers.swift", "Tests/ChartizerTests/BrokerRecordTests.swift", "Sources/ChartizerCore/OAuthBrokers.swift", "Sources/ChartizerCore/ETrade.swift",
-              "Sources/ChartizerCore/IBKRBroker.swift", "Sources/ChartizerCore/DataSourcesView.swift"] {
+    for f in ["core/chartizer-ffi/src/swift_broker.rs", "core/chartizer-ffi/src/broker_call.rs", "apps/apple/Sources/ChartizerCore/Brokers.swift",
+              "apps/apple/Sources/ChartizerCore/TokenBrokers.swift", "apps/apple/Tests/ChartizerTests/BrokerRecordTests.swift",
+              "apps/apple/Sources/ChartizerCore/OAuthBrokers.swift", "apps/apple/Sources/ChartizerCore/ETrade.swift",
+              "apps/apple/Sources/ChartizerCore/IBKRBroker.swift", "apps/apple/Sources/ChartizerCore/DataSourcesView.swift"] {
         let p = repo.join(f);
         if p.exists() {
             files.push(p);

@@ -31,7 +31,7 @@ else
   echo "docs/parity.md is missing"; status=1
 fi
 # Indicators take their colors from the theme palette (Palette in Theme.swift), never literal colors.
-lit=$(grep -n '"#[0-9A-Fa-f]\{6\}"' Sources/ChartizerCore/Indicators.swift)
+lit=$(grep -n '"#[0-9A-Fa-f]\{6\}"' apps/apple/Sources/ChartizerCore/Indicators.swift)
 if [ -n "$lit" ]; then echo "Literal colors in indicator code (use Palette):"; echo "$lit" | sed 's/^/  /'; status=1; fi
 [ $status = 0 ] && echo "Definition of done: OK"
 exit $status

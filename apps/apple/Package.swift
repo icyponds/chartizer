@@ -2,14 +2,14 @@
 import PackageDescription
 import Foundation
 
-// The platform-neutral logic runs on the Rust core (core/), linked from build/rust/ChartizerFFI.xcframework, which
-// scripts/build-rust-core.sh makes (./build.sh runs it first). It is required: most of that logic has no Swift copy.
+// The platform-neutral logic runs on the Rust core (core/ at the repository root), linked from
+// build/rust/ChartizerFFI.xcframework in this package (apps/apple), which scripts/build-rust-core.sh makes (./build.sh runs it first). It is required: most of that logic has no Swift copy.
 let root = Context.packageDirectory
 guard FileManager.default.fileExists(atPath: root + "/build/rust/ChartizerFFI.xcframework/Info.plist") else {
     fatalError("""
 
         build/rust/ChartizerFFI.xcframework is missing: the app needs the Rust core (core/).
-        Build it with scripts/build-rust-core.sh macos (needs rustup and the Apple targets it names), or run ./build.sh.
+        From the repository root: scripts/build-rust-core.sh macos (needs rustup and the Apple targets it names), or run ./build.sh.
 
         """)
 }
@@ -31,7 +31,7 @@ let package = Package(
             swiftSettings: [.unsafeFlags(["-Osize"])],
             linkerSettings: [.linkedLibrary("iconv"), .linkedFramework("CoreFoundation")]
         ),
-        // Unit tests: `swift test` (they touch the test bundle's defaults only through MagnetState, which they restore).
+        // Unit tests: `swift test --package-path apps/apple` from the repository root (they touch the test bundle's defaults only through MagnetState, which they restore).
         .testTarget(
             name: "ChartizerTests",
             dependencies: ["Chartizer"],

@@ -1,4 +1,4 @@
-//! Direct C functions for the Swift apps' hot paths (`Sources/ChartizerCore/RustCore.swift`): bars and series cross as
+//! Direct C functions for the Swift apps' hot paths (`apps/apple/Sources/ChartizerCore/RustCore.swift`): bars and series cross as
 //! pointers and lengths, with no JSON or base64 on the way. The cold, rarely called functions stay on `cz_swift_call`
 //! (swift_call.rs).
 //!

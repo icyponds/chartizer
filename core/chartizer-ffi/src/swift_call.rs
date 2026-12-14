@@ -1,4 +1,4 @@
-//! The Swift apps' bridge (`Sources/ChartizerCore/RustCore.swift`, on by default): the
+//! The Swift apps' bridge (`apps/apple/Sources/ChartizerCore/RustCore.swift`, on by default): the
 //! platform-neutral functions the Mac and iOS apps run on the Rust core instead of their own Swift copies, one
 //! `cz_swift_call` each (`{"fn":"swift.<name>", …}`; the hot paths have direct calls in swift_fast.rs).
 //!

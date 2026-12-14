@@ -11,9 +11,9 @@ msg=$(grep -v '^#' "$1")
 # shared by the Mac and the iPhone apps counts for both.
 touched=""
 has() { echo "$staged" | grep -E "$1" | grep -qvE "$2"; }
-has '^Sources/Chartizer/' 'Control\.swift$|Commands\.swift$' && touched="$touched Mac"
-has '^Sources/ChartizerCore/' '^$' && touched="$touched Mac iPhone"
-has '^Sources/ChartizerMobile/' '^$' && touched="$touched iPhone"
+has '^apps/apple/Sources/Chartizer/' 'Control\.swift$|Commands\.swift$' && touched="$touched Mac"
+has '^apps/apple/Sources/ChartizerCore/' '^$' && touched="$touched Mac iPhone"
+has '^apps/apple/Sources/ChartizerMobile/' '^$' && touched="$touched iPhone"
 has '^apps/linux/' '^$' && touched="$touched Linux"
 has '^apps/windows/' '^$' && touched="$touched Windows"
 has '^apps/android/' '^$' && touched="$touched Android"

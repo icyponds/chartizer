@@ -13,8 +13,8 @@ import CryptoKit
 /// swift_broker.rs).
 final class BrokerRecordTests: XCTestCase {
     static let fixtureDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("fixtures/brokers")
-    static let cannedDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().appendingPathComponent("core/chartizer-data/tests/fixtures/broker")
+    static let cannedDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../../../core/chartizer-data/tests/fixtures/broker").standardizedFileURL
 
     static func canned(_ name: String) -> String {
         (try? String(contentsOf: cannedDir.appendingPathComponent(name), encoding: .utf8)) ?? "{}"

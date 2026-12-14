@@ -1,4 +1,4 @@
-//! The broker adapters against the Swift adapters' recorded behaviour (Tests/ChartizerTests/fixtures/brokers/
+//! The broker adapters against the Swift adapters' recorded behaviour (apps/apple/Tests/ChartizerTests/fixtures/brokers/
 //! swift-recorded.json, written by BrokerRecordTests before the Swift logic moved here): the same canned answers
 //! replayed through a fake transport must give the same requests (method, URL, headers with secrets hashed, body) and
 //! the same parsed results. `BROKER_DIFF=1` prints every difference instead of the count.
@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 fn recording() -> Value {
-    let p = format!("{}/../../Tests/ChartizerTests/fixtures/brokers/swift-recorded.json", env!("CARGO_MANIFEST_DIR"));
+    let p = format!("{}/../../apps/apple/Tests/ChartizerTests/fixtures/brokers/swift-recorded.json", env!("CARGO_MANIFEST_DIR"));
     serde_json::from_str(&std::fs::read_to_string(p).expect("recording")).unwrap()
 }
 

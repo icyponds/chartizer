@@ -521,7 +521,7 @@ final class RustCoreTests: XCTestCase {
     /// text has 17 digits, read by chartizer-data's parser: the bars the Swift parser read (the digest, recorded while it
     /// was there and equal to the last bit) and every number read exactly.
     func testYahooParse() throws {
-        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../core/chartizer-data/tests/fixtures/yahoo")
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../core/chartizer-data/tests/fixtures/yahoo")
         var bodies: [(String, Data, Bool)] = []
         for (f, fx) in [("spy_1d.json", false), ("eurusd_1d.json", true), ("aapl_5m.json", false), ("missing.json", false)] {
             bodies.append((f, try Data(contentsOf: dir.appendingPathComponent(f)), fx))

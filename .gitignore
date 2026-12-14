@@ -4,7 +4,7 @@ dist/
 .DS_Store
 *.xcuserstate
 xcuserdata/
-ios/*.xcodeproj/
+apps/apple/ios/*.xcodeproj/
 .swiftpm/
 .env
 .env.*
@@ -18,10 +18,10 @@ watchlists.json
 *.local.json
 # Made-up sample data for the sync tests
 !core/chartizer-core/tests/sync_mac/**/watchlists.json
-!Tests/ChartizerTests/fixtures/file-models/watchlists.json
+!apps/apple/Tests/ChartizerTests/fixtures/file-models/watchlists.json
 
 # The Rust core for the Swift apps (scripts/build-rust-core.sh)
-/build/
+/apps/apple/build/
 
 # Short-lived worktrees for parallel steps (removed when merged)
 /.worktrees/

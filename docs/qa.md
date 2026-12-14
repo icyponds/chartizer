@@ -9,7 +9,7 @@ Priority when something fails: crashes > wrong data > broken interactions > layo
 ## 0. Health
 
 - [ ] No new reports in `~/Library/Logs/DiagnosticReports/Chartizer-*.ips` (Mac and simulator apps)
-- [ ] `swift test` passes; `scripts/check-dod.sh` prints "Definition of done: OK"
+- [ ] `swift test --package-path apps/apple` passes; `scripts/check-dod.sh` prints "Definition of done: OK"
 - [ ] `CHARTIZER_VALIDATE=1`: no bad candles, out-of-order times or unexplained spikes on any feed / timeframe
 - [ ] CPU near zero when idle (markets closed), memory stable after switching 30 symbols
 - [ ] First run (empty support folder): shipped defaults, `Store.firstRunReport` identical on Mac and iOS

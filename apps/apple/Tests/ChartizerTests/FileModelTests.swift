@@ -48,7 +48,7 @@ enum WatchlistCases {
             "{\"version\":true,\"watchlists\":[{\"id\":\"\(a.uuidString)\",\"name\":\"x\",\"symbols\":[]}]}",
             "{\"version\":1,\"watchlists\":[{\"id\":\"\(a.uuidString)\",\"name\":\"esc \\u00e9 \\/ \\\"\",\"symbols\":[\"\\u0001\"]}]}",
         ]
-        if let d = try? Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../core/golden/sync.json")),
+        if let d = try? Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../core/golden/sync.json")),
            let s = String(data: d, encoding: .utf8) { out.append(s) }
         for _ in 0..<60 {
             let lists = FileFixtures.watchlists(&r)
@@ -210,7 +210,7 @@ enum SyncCases {
     static func answers(_ e: SyncEngine) -> [String: String] {
         var out: [String: String] = [:]
         // The recorded golden merges (core/golden/sync.json) and random ones.
-        let g = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../core/golden/sync.json")
+        let g = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../core/golden/sync.json")
         if let d = try? Data(contentsOf: g), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], let cases = o["cases"] as? [[String: Any]] {
             for (k, c) in cases.enumerated() {
                 out["golden.\(k)"] = e.merge(c["base"] as? String, c["local"] as! String, c["remote"] as! String, c["local_newer"] as! Bool, Set(c["local_only"] as! [String]))

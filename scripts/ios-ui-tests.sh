@@ -1,5 +1,5 @@
 #!/bin/sh
-# iOS gesture tests (ios/UITests): long-presses, menus, pinches, drags and double-taps in the running app, on a fresh
+# iOS gesture tests (apps/apple/ios/UITests): long-presses, menus, pinches, drags and double-taps in the running app, on a fresh
 # throwaway simulator that is deleted afterwards. Screenshots from each test are exported to $SHOTS if set.
 # Usage: scripts/ios-ui-tests.sh [device type, default "iPhone 17 Pro"] [-only-testing:ChartizerUITests/GestureTests/testX]
 cd "$(dirname "$0")/.." || exit 1
@@ -7,7 +7,7 @@ set -e
 # simctl can touch the terminal from the background while shutting the device down; on a CI runner that stopped the
 # script with SIGTTIN (exit 149) after the tests had passed. Ignore the terminal-access stop signals.
 trap '' TTIN TTOU
-(cd ios && xcodegen generate --quiet)
+(cd apps/apple/ios && xcodegen generate --quiet)
 RT=$(xcrun simctl list runtimes | grep -o 'com.apple.CoreSimulator.SimRuntime.iOS-[0-9-]*' | tail -1)
 DEV=$(xcrun simctl create chartizer-uitests "${1:-iPhone 17 Pro}" "$RT")
 OUT=$(mktemp -d)
@@ -26,7 +26,7 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 shift 2>/dev/null || true
 status=0
-xcodebuild test -quiet -project ios/ChartizerMobile.xcodeproj -scheme Chartizer -destination "id=$DEV" \
+xcodebuild test -quiet -project apps/apple/ios/ChartizerMobile.xcodeproj -scheme Chartizer -destination "id=$DEV" \
   -derivedDataPath "$DD" -resultBundlePath "$OUT/r.xcresult" CODE_SIGNING_ALLOWED=NO "$@" || status=$?
 if [ -n "$SHOTS" ]; then
   mkdir -p "$SHOTS"

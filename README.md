@@ -127,7 +127,7 @@ extended-hours stock data, financials and futures curves, all from free data sou
 ## iPhone and iPad
 
 The iOS app (iOS 17+) shares the Mac app's data feeds, charts, financials, options and futures curves
-(`Sources/ChartizerCore`), with a tab bar: **Watchlists**, **Chart**, **Search**, **Settings**. From a chart, the
+(`apps/apple/Sources/ChartizerCore`), with a tab bar: **Watchlists**, **Chart**, **Search**, **Settings**. From a chart, the
 buttons at the top open options, financials and the futures curve; the sliders button has indicators, chart type and
 style, and scale options. Pinch to zoom, drag to pan, long-press a watchlist row for more, swipe to remove.
 Settings and watchlists are saved on the device. AI control (MCP) is in the Mac app only: iOS apps can't
@@ -143,7 +143,7 @@ Build (needs Xcode with the iOS platform, `brew install xcodegen`, and rustup wi
 
 Install on your phone, either way:
 
-- **Xcode** (simplest): run `./build-ios.sh` once (it generates `ios/ChartizerMobile.xcodeproj`), open that project,
+- **Xcode** (simplest): run `./build-ios.sh` once (it generates `apps/apple/ios/ChartizerMobile.xcodeproj`), open that project,
   select the ChartizerMobile target → Signing & Capabilities → Team: your Apple ID (a free "Personal Team" works),
   plug in the phone, pick it as the destination and press Run. On the phone, turn on Settings → Privacy & Security →
   Developer Mode, and trust your developer profile under Settings → General → VPN & Device Management.
@@ -173,12 +173,13 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aar
 
 ```sh
 ./build.sh          # builds dist/Chartizer.app (builds the Rust core first: scripts/build-rust-core.sh)
-./clean.sh          # removes .build, dist and the generated iOS project (build output only)
+CHARTIZER_DIST=/tmp/out ./build.sh   # the same, into /tmp/out/Chartizer.app (./build-ios.sh takes it too)
+./clean.sh          # removes apps/apple/.build, apps/apple/build, dist and the generated iOS project
 open dist/Chartizer.app
 ```
 
-The Rust core is required: there is no Swift-only build any more. Plain `swift build` / `swift test` need
-`build/rust/ChartizerFFI.xcframework` (made by `scripts/build-rust-core.sh macos` or `./build.sh`) and stop with a
+The Rust core is required: there is no Swift-only build any more. Plain `swift build --package-path apps/apple` / `swift test --package-path apps/apple` need
+`apps/apple/build/rust/ChartizerFFI.xcframework` (made by `scripts/build-rust-core.sh macos` or `./build.sh`) and stop with a
 message saying so when it is missing. No logic has a Swift copy left to switch to: the Swift code is the shell (views,
 windows, menus, platform services) over the core.
 
@@ -312,7 +313,7 @@ The agent gets one tool for each feature:
 Every change shows a "Changed by AI agent" note in the window with an Undo button. The agent also has an `undo` tool. `undo_edit` and `redo_edit` step through the app's whole history (the person's changes and the agent's), like ⌘Z and ⇧⌘Z.
 The tool list (names, descriptions, parameters) comes from the Rust core's registry (`core/chartizer-ffi/src/control.rs`),
 the same on every platform; the Mac app runs the commands that act on its windows and live chart itself
-(`Sources/Chartizer/Control.swift`) and lets the core run the rest. A new feature needs its tool in the registry and,
+(`apps/apple/Sources/Chartizer/Control.swift`) and lets the core run the rest. A new feature needs its tool in the registry and,
 while the Mac's chart isn't on the core yet, the command in Control.swift.
 
 Every tool (130); a parameter a tool doesn't take is an error that lists the ones it does: `add_compare`, `add_drawing`, `add_indicator`, `add_option_leg`, `add_section`, `apply_preset`, `build_strategy`, `clear_pane_interval`, `close_tab`, `close_window`, `collapse_section`, `create_portfolio`, `create_theme`, `create_watchlist`, `delete_layout`, `delete_portfolio`, `delete_strategy`, `delete_theme`, `delete_watchlist`, `describe_symbol`, `disconnect_broker`, `export_settings`, `export_theme`, `get_appearance`, `get_bars`, `get_estimates`, `get_events`, `get_financials`, `get_futures_curve`, `get_greeks`, `get_net_volume`, `get_option_chain`, `get_option_expiries`, `get_payoff`, `get_perp_stats`, `get_portfolio_series`, `get_price_scale`, `get_quotes`, `get_settings`, `get_state`, `get_theme`, `get_time_zone`, `get_timeframes`, `get_visual_order`, `get_volume_profile`, `get_zoom`, `import_settings`, `import_theme`, `list_chart_types`, `list_crypto_feeds`, `list_data_sources`, `list_drawings`, `list_index_feeds`, `list_indicator_types`, `list_layouts`, `list_panes`, `list_portfolios`, `list_strategies`, `list_strategy_presets`, `list_tabs`, `list_themes`, `list_watchlists`, `list_windows`, `load_layout`, `load_strategy`, `move_indicator_pane`, `move_pane`, `move_watchlist`, `new_tab`, `new_window`, `open_panel`, `open_settings`, `pan_chart`, `redo_edit`, `remove_compare`, `remove_drawing`, `remove_indicator`, `remove_option_leg`, `remove_section`, `rename_layout`, `rename_section`, `rename_watchlist`, `reset_to_defaults`, `save_layout`, `save_strategy`, `screenshot`, `search`, `select_chart`, `select_tab`, `select_watchlist`, `set_appearance`, `set_chart_style`, `set_chart_sync`, `set_chart_type`, `set_crypto_feed`, `set_data_sources`, `set_grid`, `set_index_feed`, `set_magnet_mode`, `set_moving_averages`, `set_option_columns`, `set_option_strikes`, `set_pane_interval`, `set_pane_symbol`, `set_payoff_range`, `set_preferences`, `set_price_scale`, `set_setting`, `set_shared_timeframe`, `set_symbol`, `set_sync_enabled`, `set_theme`, `set_time_zone`, `set_timeframe`, `set_toggles`, `set_visibility`, `set_visual_order`, `set_zoom`, `show_event_card`, `show_watchlist`, `sync_now`, `sync_status`, `undo`, `undo_edit`, `update_indicator`, `update_portfolio`, `update_theme`, `watchlist_add`, `watchlist_move_symbol`, `watchlist_remove`.
@@ -356,7 +357,7 @@ groups, the starred ones and the current), `describe_symbol` (name, exchange, ki
 `favorite_timeframes` and `show_futures_names`.
 The core now lists every tool the Mac app has, with the same names, parameters and descriptions for the ones it took
 over from the Mac (core/chartizer-ffi/tests/control_more.rs compares with `tests/fixtures/swift-tools.json`, recorded
-from the Mac's list by `RECORD_SWIFT_TOOLS=1 swift test --filter ControlToolsTests`). Run in the core on every port:
+from the Mac's list by `RECORD_SWIFT_TOOLS=1 swift test --package-path apps/apple --filter ControlToolsTests`). Run in the core on every port:
 `list_panes`, `move_pane`, `move_indicator_pane`, `get_visual_order`, `set_visual_order`, `collapse_section`,
 `get_settings`, `set_setting` (keys, sign-ins and AI control stay read-only), `list_data_sources`, `set_data_sources`,
 `disconnect_broker` (the shell deletes the secure-store item), `list_crypto_feeds`, `set_crypto_feed`,
@@ -378,7 +379,7 @@ docs/parity.md).
 
 ## Settings and development notes
 
-Every setting has one shipped default, defined in `Sources/Chartizer/Defaults.swift`. Whatever you change is saved on
+Every setting has one shipped default, defined in `apps/apple/Sources/ChartizerCore/Defaults.swift`. Whatever you change is saved on
 your Mac in `~/Library/Application Support/Chartizer/`:
 
 - `settings.json`: chart state (timeframe, symbol, indicators, moving averages, chart options, divider position)
