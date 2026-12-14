@@ -20,6 +20,7 @@ pub mod events;
 pub mod layers;
 pub mod layouts;
 pub mod legend;
+pub mod logo;
 pub mod instrument;
 pub mod model;
 pub mod names;
