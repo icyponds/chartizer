@@ -97,7 +97,7 @@ pub const SHELL_SUPPORT: &[(&str, &[&str])] = &[
     ("open_panel", &["mac", "linux", "windows"]),
     ("open_settings", &["mac", "linux", "windows"]),
     ("list_windows", &["mac", "linux", "windows"]),
-    ("new_window", &["mac"]),
+    ("new_window", &["mac", "linux"]),
     ("close_window", &["mac", "linux", "windows"]),
     ("list_tabs", &["mac", "linux", "windows"]),
     ("new_tab", &["mac"]),
