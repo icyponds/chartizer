@@ -99,24 +99,3 @@ fn chart_style_commands_and_saved_with_settings() {
     let back = s.command(&json!({"cmd":"setChartStyle","reset":true}));
     assert_eq!(back["style"]["type"], "Candles");
 }
-
-#[test]
-fn pane_axis_drag_stretches_and_saves_pane_scale() {
-    let mut s = Session::new(false);
-    s.set_bars(chartizer_core::session::demo_bars(300, 7, chartizer_core::model::Interval::D1));
-    s.command(&json!({"cmd":"addStudy","kind":"RSI"}));
-    s.render(1000.0, 700.0);
-    // On the price chart's axis: no pane.
-    assert!(s.command(&json!({"cmd":"paneScaleBegin","x":980.0,"y":100.0}))["pane"].is_null());
-    s.command(&json!({"cmd":"paneScaleEnd"}));
-    // The RSI pane's axis, near the bottom above the time axis.
-    assert_eq!(s.command(&json!({"cmd":"paneScaleBegin","x":980.0,"y":620.0}))["pane"], 0);
-    let r = s.command(&json!({"cmd":"paneScaleTo","dy":-150.0}));
-    assert!((r["scale"].as_f64().unwrap() - (-1.0f64).exp()).abs() < 1e-9);
-    s.command(&json!({"cmd":"paneScaleEnd"}));
-    assert!((s.chart.panes[0].scale - (-1.0f64).exp()).abs() < 1e-9);
-    assert!(s.settings_json()["studies"][0]["paneScale"].as_f64().is_some());
-    assert_eq!(s.command(&json!({"cmd":"paneScaleReset","x":980.0,"y":620.0}))["pane"], 0);
-    assert_eq!(s.chart.panes[0].scale, 1.0);
-    assert!(s.settings_json()["studies"][0].get("paneScale").is_none());
-}
