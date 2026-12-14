@@ -635,3 +635,36 @@ pub fn import_bundle(text: &str) -> Option<Vec<(String, String)>> {
     let files = v.as_object()?.get("files")?.as_object()?;
     Some(FILES.iter().filter_map(|(name, _)| files.get(*name).map(|x| (name.to_string(), crate::swift_json::serialization(x)))).collect())
 }
+
+/// "Export settings…" for the apps that keep their files in `dir` under `local_name`s (Linux, Windows, Android): the
+/// same document as the Mac's `CloudSync.exportBundle`.
+pub fn export_dir(dir: &Path) -> String {
+    let files: Vec<(String, String)> =
+        FILES.iter().filter_map(|(name, _)| std::fs::read_to_string(dir.join(local_name(name))).ok().map(|t| (name.to_string(), t))).collect();
+    export_bundle(&files)
+}
+
+/// "Import…" into `dir` (the Mac's `CloudSync.importBundle`): each file of the document merged into this device's copy
+/// (nothing here is dropped; each file's device-only keys stay this device's), a file not here yet taken as is.
+/// Returns the synced names of the files that changed (re-read them), or an error when `text` isn't an export.
+pub fn import_dir(dir: &Path, text: &str) -> Result<Vec<String>, String> {
+    let files = import_bundle(text).ok_or_else(|| "Not a Chartizer settings file".to_string())?;
+    let mut changed = vec![];
+    for (name, remote) in files {
+        let p = dir.join(local_name(&name));
+        let merged = match std::fs::read_to_string(&p) {
+            Ok(local) => {
+                let m = merge_json(None, &local, &remote, false, local_only(&name)).map_err(|e| e.to_string())?;
+                if m == local {
+                    continue;
+                }
+                m
+            }
+            Err(_) => remote,
+        };
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        write_atomic(&p, &merged).map_err(|e| e.to_string())?;
+        changed.push(name);
+    }
+    Ok(changed)
+}

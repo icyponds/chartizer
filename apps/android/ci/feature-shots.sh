@@ -66,3 +66,64 @@ shot scale-inverted --es interval D --es scale "$(q 'invert,stretch')"
 # Volume profiles (visible range and fixed period) and net dollar volume (public market data; generated bars on failure).
 WAIT=25 shot volume-profile --es demo "$(q '')" --es demo_fallback 1 --es symbol SPY --es interval D --es studies "$(q 'VPVR,VP')"
 WAIT=25 shot net-volume --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'COINBASE:BTCUSD')" --es interval D --es studies "$(q 'Net $ Vol')"
+# Ticker logos: company logos and coin icons from the web (cached by the core), flags, commodity icons, metals, a
+# formula's two legs (logo_kind's rule). Network: give the downloads time.
+LOGOS='[{"op":"newList","name":"Logos","id":"B0000000-0000-4000-8000-000000000003"},{"op":"add","symbol":"AAPL"},{"op":"add","symbol":"MSFT"},{"op":"add","symbol":"COINBASE:BTCUSD"},{"op":"add","symbol":"US10Y"},{"op":"add","symbol":"NIKKEI"},{"op":"add","symbol":"GC1!"},{"op":"add","symbol":"CL1!"},{"op":"add","symbol":"ZC1!"},{"op":"add","symbol":"VIX"},{"op":"add","symbol":"NVDA/AMD"}]'
+WAIT=20 shot logos --es tab watchlist --es watchlist_ops "$(q "$LOGOS")"
+WAIT=15 shot financials-logo --es popup financials --es symbol AAPL
+# Chart style settings: extended-hours shading in a set color and opacity, the sheet open.
+shot style-sheet --es popup style --es symbol AAPL --es interval 15m --es prefs "$(q '{"chart.extHoursColor":"#2962FF","chart.extHoursOpacity":30}')"
+shot ext-hours --es symbol AAPL --es interval 15m --es prefs "$(q '{"chart.extHoursColor":"#2962FF","chart.extHoursOpacity":30}')"
+# Watchlist tab strip (several lists) with the Semis section folded.
+shot watchlist-collapsed --es tab watchlist --es watchlist_ops "$(q "$OPS")" --es collapse SEMIS
+# Watchlist badges: D (delayed: Tokyo, London) and EOD (FRED) beside the names, a post-market price under AAPL's.
+BADGES='[{"op":"newList","name":"Badges","id":"B0000000-0000-4000-8000-000000000004"},{"op":"add","symbol":"AAPL"},{"op":"add","symbol":"7203.T"},{"op":"add","symbol":"VOD.L"},{"op":"add","symbol":"FRED:SOFR"},{"op":"add","symbol":"US10Y"}]'
+WAIT=12 shot watchlist-badges --es tab watchlist --es watchlist_ops "$(q "$BADGES")" --es ext_demo AAPL
+# Chart style saved with the chart's settings: an area chart with a thick pink line and a heavy fill; thin bars.
+shot style-area --es interval D --es settings "$(q '{"chartStyle":{"type":"Area","areaOpacity":0.5,"lineWidth":3,"lineColor":"#E91E63"}}')"
+shot style-thin-candles --es interval D --es settings "$(q '{"chartStyle":{"type":"Candles","thickness":0.25,"monoBars":false,"upBody":"#2962FF","downBody":"#FF9800"}}')"
+# Settings export / import (the buttons' core calls, debug hook settings_io): the outcome in the Sync section, then
+# the imported watchlist in the tab strip.
+shot settings-file --es tab settings --es popup sync --es settings_io 1
+shot settings-file-imported --es tab watchlist --es settings_io 1
+# Zoom remembered as a candle width: a saved 18-point width shown on a daily and on an hourly chart alike.
+shot zoom-daily --es interval D --es settings "$(q '{"zoom":{"*|w":18}}')"
+shot zoom-hourly --es interval 1h --es settings "$(q '{"zoom":{"*|w":18}}')"
+# Indicator pane axis stretch: RSI's pane squeezed by a drag on its axis (saved with the indicator), MACD's untouched.
+shot pane-unstretched --es interval D --es studies "$(q 'RSI,MACD')"
+shot pane-stretch --es interval D --es studies "$(q 'RSI,MACD')" --es pane_drag 90
+# VWAP anchored to the month with ±1σ and ±2σ bands, and its settings (anchor, bands, fill).
+VW='{"studies":[{"id":"V","kind":"VWAP","params":[1,2,3],"colorHex":"#2962FF","vw":{"anchor":"M","bands":[true,true,false],"fill":true}}]}'
+shot vwap-month-bands --es interval 1h --es settings "$(q "$VW")"
+shot vwap-settings --es interval 1h --es popup studies --es settings "$(q "$VW")"
+# Dates with a calendar and quick dates: the portfolio editor's start date.
+shot portfolio-date --es popup portfolio-edit
+# The drawing tools strip folded to one button (and unfolded in the drawings shot above).
+shot drawing-rail-folded --es draw_demo 1 --es rail_folded 1
+# A perpetual's funding and open interest under the Feed chip; an index name's source (and its menu: Automatic,
+# Hyperliquid perpetual, CME futures, cash index); NAS100 picked from the perpetual shows its funding line.
+WAIT=15 shot perp-funding --es symbol "$(q 'HYPERLIQUID:BTCUSD.P')" --es interval 1h
+shot index-feed --es symbol NAS100 --es interval 1h
+shot index-feed-menu --es symbol NAS100 --es interval 1h --es popup index-feed
+shot index-feed-perp --es symbol NAS100 --es interval 1h --es index_feed perp
+# Options: the Columns choice (each side; strikes, All, Greeks above the chain), a chain with the chosen columns,
+# a saved strategy (Saved menu open), the payoff zoomed in, and the title's symbol switcher.
+shot options-columns --es popup options-columns
+shot options-chain-columns --es popup options --es raw_prefs "$(q '{"options.columns.phone":["iv","delta","bid","ask"],"options.strikes":6}')"
+shot options-saved --es popup "$(q 'options:Iron condor|save=Weekly condor')"
+shot options-payoff-zoom --es popup "$(q 'options:Bull call spread|zoom=0.4')"
+shot financials-switcher --es popup financials --es panel_search 1
+# A tapped line, volume or pane: selected (drawn stronger) with its Remove / Hide bar; Arrange all, front to back.
+shot select-volume --es select_series volume
+shot select-pane --es studies RSI --es select_series pane
+shot arrange-all --es studies "$(q 'BB,VWAP')" --es popup arrange
+# Undo / redo of your own changes: an indicator removed, the menu with Undo; and undone (the indicator back, Redo on).
+shot undo-menu --es studies "$(q 'RSI,MACD')" --es popup undo
+adb logcat -c
+WAIT=18 shot undone --es studies "$(q 'RSI,MACD')" --es popup undone
+adb logcat -d -s Chartizer > "$OUT/logcat-undone.txt" || true
+# Menus mark the current choice with a checkmark: the chart type, a crypto Feed menu, the layouts.
+shot menu-type-check --es popup type-menu
+shot menu-layouts-check --es popup layouts
+# The chart style sheet once the app is up (the first shot can catch the launch screen).
+WAIT=14 shot style-sheet-full --es popup style

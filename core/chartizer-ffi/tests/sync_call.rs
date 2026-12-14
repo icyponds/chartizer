@@ -91,3 +91,30 @@ fn overlay() {
     assert_eq!(v["locked"], json!(false));
     assert_eq!(v["drawings"], json!({}));
 }
+
+#[test]
+fn export_and_import_settings_files() {
+    let (a, b) = (temp("exp-a"), temp("exp-b"));
+    std::fs::write(a.join("watchlists.json"), r#"{"version":1,"watchlists":[{"id":"A","name":"Watchlist","symbols":["SPY","QQQ"]}],"selectedListID":"A"}"#).unwrap();
+    std::fs::write(a.join("chart.json"), r#"{"magnet":true,"symbol":"AAPL"}"#).unwrap();
+    std::fs::write(a.join("prefs.json"), r#"{"chart.rightMargin":9,"aiControl":true}"#).unwrap();
+    let text = c(json!({"fn":"syncExport","localDir": a.to_str().unwrap()}))["text"].as_str().unwrap().to_string();
+    let doc: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(doc["chartizer"], 1);
+    // chart.json goes out as the Mac's settings.json.
+    assert_eq!(doc["files"]["settings.json"]["magnet"], true);
+    assert!(doc["files"].get("chart.json").is_none());
+    // Into another device: new files taken as they are, existing ones merged with their device-only keys kept.
+    std::fs::write(b.join("prefs.json"), r#"{"chart.rightMargin":2,"aiControl":false}"#).unwrap();
+    let r = c(json!({"fn":"syncImport","localDir": b.to_str().unwrap(), "text": text}));
+    let changed: Vec<String> = r["changed"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect();
+    assert!(changed.contains(&"settings.json".to_string()) && changed.contains(&"prefs.json".to_string()));
+    assert!(r["reload"].as_array().unwrap().contains(&json!("chart.json")));
+    let p: Value = serde_json::from_str(&std::fs::read_to_string(b.join("prefs.json")).unwrap()).unwrap();
+    assert_eq!(p["chart.rightMargin"], 9);
+    assert_eq!(p["aiControl"], false);
+    assert_eq!(std::fs::read_to_string(b.join("watchlists.json")).unwrap().contains("QQQ"), true);
+    // The same document again changes nothing; a file that isn't an export is an error.
+    assert_eq!(c(json!({"fn":"syncImport","localDir": b.to_str().unwrap(), "text": text}))["changed"], json!([]));
+    assert!(call(&json!({"fn":"syncImport","localDir": b.to_str().unwrap(), "text": "{}"}))["error"].is_string());
+}

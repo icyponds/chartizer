@@ -39,11 +39,12 @@ fun ChartModel.initPortfolios() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PortfoliosSheet(model: ChartModel, onChart: (String) -> Unit, onDismiss: () -> Unit) {
+fun PortfoliosSheet(model: ChartModel, onChart: (String) -> Unit, startEditing: Boolean = false, onDismiss: () -> Unit) {
     val file = remember { model.portfoliosFile() }
     var text by remember { mutableStateOf(if (file.exists()) file.readText() else "") }
     var id by remember { mutableStateOf<String?>(null) }
-    var editing by remember { mutableStateOf(false) }
+    // Debug hook popup=portfolio-edit: the first portfolio's editor.
+    var editing by remember { mutableStateOf(startEditing) }
     var error by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableIntStateOf(0) }
     fun edit(op: JSONObject) {
@@ -119,9 +120,9 @@ fun PortfoliosSheet(model: ChartModel, onChart: (String) -> Unit, onDismiss: () 
             val probs = v.optJSONArray("problems") ?: JSONArray()
             for (i in 0 until probs.length()) Text(probs.getString(i), fontSize = 12.sp, color = pfColor("#F23645"))
             Text("Start and rules", style = MaterialTheme.typography.titleMedium)
-            var start by remember(pid, v.optString("startIso")) { mutableStateOf(v.optString("startIso").take(10)) }
-            OutlinedTextField(start, { start = it; if (Regex("\\d{4}-\\d{2}-\\d{2}").matches(it)) edit(JSONObject().put("op", "set").put("id", pid).put("start", it)) },
-                label = { Text("Start date (YYYY-MM-DD)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            // Typed, from the calendar or a quick date (Dates.kt).
+            val startDate = runCatching { java.time.LocalDate.parse(v.optString("startIso").take(10)) }.getOrNull() ?: java.time.LocalDate.now().minusYears(1)
+            DateField("Start date", startDate, Modifier.fillMaxWidth()) { d -> if (d.toString() != v.optString("startIso").take(10)) edit(JSONObject().put("op", "set").put("id", pid).put("start", d.toString())) }
             var sv by remember(pid, v.optDouble("startValue")) { mutableStateOf(v.optDouble("startValue").toLong().toString()) }
             OutlinedTextField(sv, { sv = it; it.toDoubleOrNull()?.takeIf { x -> x > 0 }?.let { x -> edit(JSONObject().put("op", "set").put("id", pid).put("startValue", x)) } },
                 label = { Text("Starting value") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
@@ -143,7 +144,7 @@ fun PortfoliosSheet(model: ChartModel, onChart: (String) -> Unit, onDismiss: () 
                 OutlinedButton(onClick = { curMenu = true }) { Text("Base currency: ${v.optString("base")}") }
                 DropdownMenu(curMenu, { curMenu = false }) {
                     val cs = v.optJSONArray("currencies") ?: JSONArray()
-                    for (i in 0 until cs.length()) DropdownMenuItem(text = { Text(cs.getString(i)) }, onClick = { curMenu = false; edit(JSONObject().put("op", "set").put("id", pid).put("base", cs.getString(i))) })
+                    for (i in 0 until cs.length()) DropdownMenuItem(text = { Text(cs.getString(i)) }, leadingIcon = { CheckMark(cs.getString(i) == v.optString("base")) }, onClick = { curMenu = false; edit(JSONObject().put("op", "set").put("id", pid).put("base", cs.getString(i))) })
                 }
             }
             v.optJSONObject("now")?.let { now ->

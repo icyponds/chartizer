@@ -25,19 +25,30 @@ fun ChartModel.refreshNames() {
             .put("futuresNames", prefs.optBoolean("watchlist.futuresNames", true))
     ) ?: return
     val m = HashMap<String, String>()
+    val d = HashMap<String, String>()
     r.keys().forEach { k ->
         val o = r.optJSONObject(k) ?: return@forEach
         if (!o.isNull("subtitle")) o.optString("subtitle").takeIf { it.isNotEmpty() }?.let { m[k] = it }
+        o.optJSONObject("delay")?.optString("badge")?.takeIf { it.isNotEmpty() }?.let { d[k] = it }
     }
     if (m != subtitles) subtitles = m
+    if (d != delays) delays = d
 }
 
 /** One poll's quotes and flashes into the model (quotes merged: the one-shot fetch fills in the rest). */
 private fun ChartModel.applyStream(r: JSONObject) {
     r.optJSONObject("quotes")?.let { q ->
         val next = HashMap(quotes)
-        q.keys().forEach { k -> q.optJSONArray(k)?.takeIf { it.length() >= 2 }?.let { a -> next[k] = a.optDouble(0) to a.optDouble(1) } }
+        val ext = HashMap(extQuotes)
+        q.keys().forEach { k ->
+            q.optJSONArray(k)?.takeIf { it.length() >= 2 }?.let { a ->
+                next[k] = a.optDouble(0) to a.optDouble(1)
+                // [price, previousClose, ext, extLabel]: the pre / post-market price, when there is one.
+                if (a.length() >= 4 && !a.isNull(2) && !a.isNull(3)) ext[k] = a.optDouble(2) to a.optString(3) else ext.remove(k)
+            }
+        }
         if (next != quotes) quotes = next
+        if (ext != extQuotes) extQuotes = ext
     }
     r.optJSONObject("flash")?.takeIf { it.length() > 0 }?.let { f ->
         val now = System.currentTimeMillis()
@@ -54,7 +65,7 @@ private fun ChartModel.applyStream(r: JSONObject) {
  * Debug hook `flashHook` (extra flash=SYMBOL): that row flashes up again every 300 ms, so a screenshot catches it lit.
  */
 @Composable
-fun StreamEffect(model: ChartModel, demo: Boolean, flashHook: String?) {
+fun StreamEffect(model: ChartModel, demo: Boolean, flashHook: String?, extHook: String? = null) {
     val symbols = model.rows.filter { !it.section }.map { it.symbol }
     val flashOn = model.prefs.optBoolean("flashTicks", true)
     val active = appForeground.value
@@ -71,6 +82,11 @@ fun StreamEffect(model: ChartModel, demo: Boolean, flashHook: String?) {
     }
     val futuresNames = model.prefs.optBoolean("watchlist.futuresNames", true)
     LaunchedEffect(symbols, futuresNames, model.quotes.size) { model.refreshNames() }
+    // Debug hook ext_demo=SYMBOL: a quote with a post-market price on that row (demo data has no quotes).
+    if (extHook != null) LaunchedEffect(extHook) {
+        delay(2000)
+        call(JSONObject().put("fn", "streamInject").put("symbol", extHook).put("price", 187.42).put("previousClose", 185.1).put("ext", 188.05).put("extLabel", "post"))
+    }
     if (flashHook != null) LaunchedEffect(flashHook) {
         delay(1500) // once the watchlist shows
         // Demo data has no quotes: one tick so the row shows a price beside its flash.

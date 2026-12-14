@@ -126,6 +126,7 @@ suspend fun ChartModel.loadCell(i: Int, demo: Boolean) {
     if (i == active) { load(null, null, demo); return }
     val h = cells.getOrNull(i) ?: return
     withContext(Dispatchers.IO) { lock.withLock { Core.take(Core.lib.cz_chart_load(h, "", "", if (demo) 1 else 0)) } }
+    restoreZoom(i, h)
     refresh()
     loadEventsAfter(h)
 }
@@ -276,7 +277,7 @@ fun LayoutMenu(model: ChartModel, demo: Boolean, expanded: Boolean, onDismiss: (
                 val id = l.getString("id")
                 DropdownMenuItem(
                     text = { Text(l.getString("name") + if (id == current && modified) "  •" else "") },
-                    leadingIcon = { RadioButton(selected = id == current, onClick = null) },
+                    leadingIcon = { CheckMark(id == current) },
                     onClick = { onDismiss(); model.editLayouts(JSONObject().put("op", "select").put("id", id)); get(id)?.let { model.applyLayout(it, demo, scope) } },
                 )
             }

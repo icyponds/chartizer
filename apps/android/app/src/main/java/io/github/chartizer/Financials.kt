@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -43,7 +44,17 @@ private suspend fun finView(base: JSONObject, extra: JSONObject.() -> Unit): JSO
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FinancialsSheet(model: ChartModel, demo: Boolean, startTab: String?, startAnnual: Boolean, onDismiss: () -> Unit) {
-    val symbol = remember { commandOn(model.handle, JSONObject().put("cmd", "layout").put("includeSymbol", true))?.optString("symbol") ?: "" }
+    val scope = rememberCoroutineScope()
+    // The chart's symbol; the title switches it in place (the chart follows).
+    val symbol = panelSymbol(model)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        key(symbol) { FinancialsBody(model, demo, symbol, startTab, startAnnual) { s -> scope.launch { model.load(s, null, demo) } } }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FinancialsBody(model: ChartModel, demo: Boolean, symbol: String, startTab: String?, startAnnual: Boolean, switchTo: (String) -> Unit) {
     val base = remember { JSONObject().put("fn", "finView").put("symbol", symbol).put("demo", demo).put("dark", model.dark).put("phone", true) }
     var tab by remember { mutableIntStateOf(finTabs.indexOfFirst { it.first == startTab }.takeIf { it >= 0 } ?: 1) }
     var overview by remember { mutableStateOf<JSONObject?>(null) }
@@ -57,10 +68,13 @@ fun FinancialsSheet(model: ChartModel, demo: Boolean, startTab: String?, startAn
         refreshing = false
         if (cached == null || (fresh != null && !fresh.has("error"))) overview = fresh
     }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    run {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp).fillMaxHeight(0.92f)) {
             val ov = overview
-            Text(ov?.optString("name")?.takeIf { it.isNotEmpty() && it != "null" } ?: symbol, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            PanelSymbolSwitcher(model, symbol, onPick = switchTo) {
+                TickerLogo(symbol, 28.dp)
+                Text(ov?.optString("name")?.takeIf { it.isNotEmpty() && it != "null" } ?: symbol, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Financials", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (refreshing) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)

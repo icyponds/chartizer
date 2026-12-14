@@ -155,7 +155,7 @@ fun CacheEntry() {
         headlineContent = { Text("Cache") },
         supportingContent = { Text(text) },
         trailingContent = {
-            TextButton(onClick = { call(JSONObject().put("fn", "cacheClear")); text = status() }) { Text("Clear cache") }
+            TextButton(onClick = { call(JSONObject().put("fn", "cacheClear")); forgetLogoMisses(); text = status() }) { Text("Clear cache") }
         },
     )
 }

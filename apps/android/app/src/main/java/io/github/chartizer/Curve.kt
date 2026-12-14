@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -37,6 +38,7 @@ private fun curveColor(h: String) = Color(android.graphics.Color.parseColor(h))
 @Composable
 fun CurveSheet(model: ChartModel, demo: Boolean, startOverlays: String?, onDismiss: () -> Unit) {
     val symbol = remember(model.loading, model.version) { commandOn(model.handle, JSONObject().put("cmd", "layout").put("includeSymbol", true))?.optString("symbol") ?: "" }
+    val scope = rememberCoroutineScope()
     val file = remember { File(model.filesDir, "curve-overlays.txt") }
     var overlays by remember { mutableStateOf(startOverlays ?: runCatching { file.readText().trim() }.getOrNull() ?: "1M") }
     var width by remember { mutableIntStateOf(0) }
@@ -55,7 +57,10 @@ fun CurveSheet(model: ChartModel, demo: Boolean, startOverlays: String?, onDismi
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp).fillMaxHeight(0.92f)) {
             val m = v
-            Text(m?.optString("title")?.takeIf { it.isNotEmpty() && it != "null" } ?: "Futures curve", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            // The title switches the symbol in place (the chart follows).
+            PanelSymbolSwitcher(model, symbol, onPick = { s -> scope.launch { model.load(s, null, demo) } }) {
+                Text(m?.optString("title")?.takeIf { it.isNotEmpty() && it != "null" } ?: "Futures curve", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            }
             m?.optString("subtitle")?.takeIf { it.isNotEmpty() && it != "null" }?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             Spacer(Modifier.height(12.dp))
             BoxWithConstraints(Modifier.fillMaxWidth()) {
