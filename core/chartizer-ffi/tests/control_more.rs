@@ -27,8 +27,16 @@ fn sorted_required(t: &Value) -> Vec<String> {
 /// Every Swift tool exists here; the ported ones are identical (name, description, parameters, mutates). The tools both
 /// had before keep a few platform wordings (folder sync vs iCloud Drive, the grid without window numbers): listed so a
 /// new difference fails.
+/// The tests here share the process-wide agent undo stack and edit history (control.rs `UNDO`, more.rs `HISTORY`):
+/// run in parallel, one test's `undo` could pop another's snapshot. They take turns.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 fn swift_parity() {
+    let _serial = serial();
     let swift = swift_tools();
     assert_eq!(swift.len(), 130);
     assert_eq!(tools().as_array().unwrap().len(), 130);
@@ -71,6 +79,7 @@ fn swift_parity() {
 
 #[test]
 fn validation() {
+    let _serial = serial();
     assert_eq!(validate("close_window", &json!({"window": 1})).unwrap_err(), "The main window stays open");
     assert!(validate("close_tab", &json!({})).unwrap_err().contains("Missing parameter window"));
     assert_eq!(validate("close_window", &json!({"window": "3"})).unwrap(), json!({"window": 3}));
@@ -116,6 +125,7 @@ fn go(s: &mut Session, state: &Value, cmd: &str, args: Value) -> Value {
 
 #[test]
 fn ported_commands() {
+    let _serial = serial();
     control::clear_undo();
     control::clear_history();
     let dir = std::env::temp_dir().join(format!("chartizer-control-more-{}", std::process::id()));
@@ -348,6 +358,7 @@ fn ported_commands() {
 /// what's in it beyond what it asked (no AI-control switch, contact email or other values), and none changes it.
 #[test]
 fn data_commands_keep_prefs_private() {
+    let _serial = serial();
     let prefs = r#"{"aiControl":true,"secContact":"someone@example.com","zzPrivate":"fakeprivatevalue123"}"#;
     let st = json!({"demo": true, "symbol": "SPY", "interval": "D", "prefsFile": prefs});
     for (cmd, args) in [

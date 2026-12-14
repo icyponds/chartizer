@@ -1,5 +1,5 @@
 //! AI control tools added with the scale switches, timeframes, futures names, volume profiles, net dollar volume, custom
-//! themes, folder sync and the grid (one test: the undo history is shared).
+//! themes, folder sync and the grid (the tests take turns: the undo history is shared).
 
 use chartizer_core::session::{demo_bars, Session};
 use chartizer_core::Interval;
@@ -10,8 +10,16 @@ fn go(s: &mut Session, cmd: &str, args: Value, state: Value) -> Value {
     run(Some(s), &json!({"command": cmd, "args": args, "state": state}))
 }
 
+/// The tests here share the process-wide agent undo stack and edit history (control.rs `UNDO`, more.rs `HISTORY`):
+/// run in parallel, one test's `undo` could pop another's snapshot. They take turns.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 fn new_tools() {
+    let _serial = serial();
     let names: Vec<&str> = registry().iter().map(|c| c.name).collect();
     for n in ["get_price_scale", "set_price_scale", "set_visibility", "get_timeframes", "describe_symbol", "get_volume_profile", "get_net_volume",
               "get_theme", "create_theme", "update_theme", "delete_theme", "export_theme", "import_theme", "sync_status", "sync_now",
@@ -105,6 +113,7 @@ fn new_tools() {
 
 #[test]
 fn mac_arguments() {
+    let _serial = serial();
     let st = json!({"demo": true});
     let mut s = Session::new(true);
     // Unknown parameters are refused with the list of known ones; a shell's own "_" keys pass.
@@ -146,6 +155,7 @@ fn mac_arguments() {
 /// step, keeps redo and the agent's stack, and hands back the snapshot to restore.
 #[test]
 fn token_history() {
+    let _serial = serial();
     let h = |args: Value| run(None, &json!({"command": "history", "args": args}))["result"].clone();
     h(json!({"op": "clear"}));
     assert_eq!(h(json!({"op": "note", "snap": {"n": 1}}))["pushed"], true);

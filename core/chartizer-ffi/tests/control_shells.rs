@@ -7,8 +7,16 @@ use chartizer_core::Interval;
 use chartizer_ffi::control::{self, event_card, pane_intervals, registry, run, shell_supports, single_window, unavailable, SHELL_SUPPORT};
 use serde_json::{json, Value};
 
+/// The tests here share the process-wide agent undo stack and edit history (control.rs `UNDO`, more.rs `HISTORY`):
+/// run in parallel, one test's `undo` could pop another's snapshot. They take turns.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 fn every_shell_command_has_an_answer_on_each_desktop_port() {
+    let _serial = serial();
     // Every shell command is either answered on Linux and Windows or listed as not available there; Android has no
     // AI-control transport and answers none.
     let shell: Vec<&str> = registry().iter().filter(|c| c.kind == control::Kind::Shell).map(|c| c.name).collect();
@@ -38,6 +46,7 @@ fn plan(v: Value) -> Value {
 
 #[test]
 fn shared_and_own_timeframes() {
+    let _serial = serial();
     // Two charts on the daily: chart 2 gets the hour as its own, the shared timeframe moves the others only.
     let r = plan(json!({"intervals": ["D", "D"], "op": "set", "cell": 1, "interval": "60"}));
     assert_eq!(r, json!({"intervals": ["D", "1h"], "own": [1], "shared": "D"}));
@@ -72,6 +81,7 @@ fn shared_and_own_timeframes() {
 
 #[test]
 fn event_card_picks_the_bubble_the_mac_would() {
+    let _serial = serial();
     let day = 86_400.0;
     let t0 = 1_767_225_600.0; // 2026-01-01 00:00 UTC
     let spots = json!([
@@ -123,6 +133,7 @@ fn utc_day(t: f64) -> String {
 /// beyond the settings asked for. Keys and sign-ins are never in that folder (the OS secure store holds them).
 #[test]
 fn shell_settings_path_keeps_the_switch_and_secrets_private() {
+    let _serial = serial();
     let dir = std::env::temp_dir().join(format!("cz-shell-settings-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
