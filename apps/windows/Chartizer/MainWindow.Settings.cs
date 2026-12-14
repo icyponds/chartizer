@@ -185,10 +185,11 @@ public sealed partial class MainWindow
                 box.SelectionChanged += (_, _) => { if (box.SelectedItem is string src) { Cmd(new { cmd = "updateStudy", id, source = src }); Changed(); } };
                 card.Children.Add(LabeledRow("Source", box));
             }
+            // VWAP's anchor and bands come first (VWAPSettings on the Mac), before the lines' looks.
+            VwapRows(card, st, id, rebuild);
             StyleRows(card, st, id);
             ProfileRows(card, st, id);
             NetVolumeRows(card, st, id);
-            VwapRows(card, st, id, rebuild);
             panel.Children.Add(Card(card));
         }
         return panel;
