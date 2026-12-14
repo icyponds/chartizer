@@ -969,6 +969,82 @@ impl Session {
             // The zoom as a candle width (points per bar; the Mac saves it per chart, the same on every timeframe):
             // "candleWidth" → {"width": n | null}; "setCandleWidth" {width} zooms to it at the next render, when the
             // plot's width is known (call it after new bars).
+            // The price chart's series under a click and their visual order (ChartView's seriesHit, legend and chart
+            // menus): "seriesAt" {x, y} → {"key": "ma:<id>" | "cmp:<symbol>" | "st:<id>" | "volume" | null};
+            // "selectSeries" {key | null} draws it stronger (and unselects the drawing); "removeSeries" {key} removes
+            // it (the volume is hidden instead) → {"removed", "prefs"}: prefs changed (save them); "layers" → {"items":
+            // front to back [{key, title, moves: {front, forward, backward, back}}], "custom"}; "moveLayer" {key, move}
+            // or {reset: true} → {"ok", "prefs"}.
+            "seriesAt" => json!({"key": self.chart.series_at(v["x"].as_f64().unwrap_or(-1.0), v["y"].as_f64().unwrap_or(-1.0), self.size.0, self.size.1)}),
+            "selectSeries" => {
+                self.chart.selected_series = v["key"].as_str().map(String::from);
+                if self.chart.selected_series.is_some() {
+                    self.chart.selected = None;
+                }
+                json!({"key": self.chart.selected_series})
+            }
+            "removeSeries" => {
+                let k = v["key"].as_str().unwrap_or("").to_string();
+                let mut prefs = false;
+                let removed = if let Some(id) = k.strip_prefix("st:") {
+                    let had = self.studies.iter().any(|r| r.id == id);
+                    self.remove_study(id);
+                    had
+                } else if let Some(id) = k.strip_prefix("ma:") {
+                    let n = self.averages.len();
+                    self.averages.retain(|m| m.id != id);
+                    self.recompute();
+                    n != self.averages.len()
+                } else if let Some(sym) = k.strip_prefix("cmp:") {
+                    let had = self.compare_symbols.iter().any(|c| c == sym);
+                    self.remove_compare(sym);
+                    had
+                } else if k == "volume" && !self.prefs.is_hidden("volume") {
+                    self.prefs.set_hidden("volume", true);
+                    self.recompute();
+                    prefs = true;
+                    true
+                } else {
+                    false
+                };
+                if removed && self.chart.selected_series.as_deref() == Some(k.as_str()) {
+                    self.chart.selected_series = None;
+                }
+                json!({"removed": removed, "prefs": prefs})
+            }
+            "layers" => {
+                use crate::layers as lay;
+                let studies: Vec<lay::LayerStudy> = self.studies.iter().map(|r| (r.id.as_str(), r.study.kind)).collect();
+                let present = lay::present(&studies, !self.averages.is_empty(), &self.compare_symbols);
+                let order = lay::resolve(&self.prefs.layers, &present, &studies);
+                let items: Vec<Value> = order
+                    .iter()
+                    .rev()
+                    .map(|k| {
+                        let title = if k == "ma" { format!("{} MAs", self.averages.len()) } else { lay::title(k, &studies) };
+                        let moves: serde_json::Map<String, Value> = lay::MOVES.iter().map(|m| (m.to_string(), json!(lay::moved(&self.prefs.layers, k, m, &present, &studies).is_some()))).collect();
+                        json!({"key": k, "title": title, "moves": moves})
+                    })
+                    .collect();
+                json!({"items": items, "custom": !self.prefs.layers.is_empty()})
+            }
+            "moveLayer" => {
+                use crate::layers as lay;
+                let studies: Vec<(String, StudyKind)> = self.studies.iter().map(|r| (r.id.clone(), r.study.kind)).collect();
+                let studies: Vec<lay::LayerStudy> = studies.iter().map(|(i, k)| (i.as_str(), *k)).collect();
+                let present = lay::present(&studies, !self.averages.is_empty(), &self.compare_symbols);
+                let next = if v["reset"] == true {
+                    Some(vec![])
+                } else {
+                    lay::moved(&self.prefs.layers, v["key"].as_str().unwrap_or(""), v["move"].as_str().unwrap_or(""), &present, &studies).map(|o| lay::stored(o, &present))
+                };
+                let ok = next.is_some();
+                if let Some(o) = next {
+                    self.prefs.layers = o;
+                    self.chart.layers = self.resolved_layers();
+                }
+                json!({"ok": ok, "layers": self.prefs.layers})
+            }
             "candleWidth" => json!({"width": self.candle_width()}),
             "setCandleWidth" => {
                 self.pending_width = v["width"].as_f64().filter(|w| *w > 0.0);
