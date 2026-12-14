@@ -90,13 +90,14 @@ shot settings-file-imported --es tab watchlist --es settings_io 1
 shot zoom-daily --es interval D --es settings "$(q '{"zoom":{"*|w":18}}')"
 shot zoom-hourly --es interval 1h --es settings "$(q '{"zoom":{"*|w":18}}')"
 # Indicator pane axis stretch: RSI's pane squeezed by a drag on its axis (saved with the indicator), MACD's untouched.
+shot pane-unstretched --es interval D --es studies "$(q 'RSI,MACD')"
 shot pane-stretch --es interval D --es studies "$(q 'RSI,MACD')" --es pane_drag 90
 # VWAP anchored to the month with ±1σ and ±2σ bands, and its settings (anchor, bands, fill).
 VW='{"studies":[{"id":"V","kind":"VWAP","params":[1,2,3],"colorHex":"#2962FF","vw":{"anchor":"M","bands":[true,true,false],"fill":true}}]}'
 shot vwap-month-bands --es interval 1h --es settings "$(q "$VW")"
 shot vwap-settings --es interval 1h --es popup studies --es settings "$(q "$VW")"
 # Dates with a calendar and quick dates: the portfolio editor's start date.
-shot portfolio-date --es popup portfolios
+shot portfolio-date --es popup portfolio-edit
 # The drawing tools strip folded to one button (and unfolded in the drawings shot above).
 shot drawing-rail-folded --es draw_demo 1 --es rail_folded 1
 # A perpetual's funding and open interest under the Feed chip; an index name's source (and its menu: Automatic,
@@ -122,3 +123,5 @@ WAIT=10 shot undone --es studies "$(q 'RSI,MACD')" --es popup undone
 # Menus mark the current choice with a checkmark: the chart type, a crypto Feed menu, the layouts.
 shot menu-type-check --es popup type-menu
 shot menu-layouts-check --es popup layouts
+# The chart style sheet once the app is up (the first shot can catch the launch screen).
+WAIT=14 shot style-sheet-full --es popup style

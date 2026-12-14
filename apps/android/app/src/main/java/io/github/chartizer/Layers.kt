@@ -49,7 +49,7 @@ fun ChartModel.seriesTitle(key: String): String {
     for (i in 0 until items.length()) items.getJSONObject(i).let { if (it.optString("key") == key) return it.optString("title") }
     if (key.startsWith("st:")) {
         val st = cmd("studies")?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray()
-        for (i in 0 until st.length()) st.getJSONObject(i).let { if (it.optString("id") == key.removePrefix("st:")) return it.optString("name") }
+        for (i in 0 until st.length()) st.getJSONObject(i).let { if (it.optString("id") == key.removePrefix("st:")) return it.optString("kind") }
     }
     if (key.startsWith("ma:")) return "Moving average"
     return key.removePrefix("cmp:")

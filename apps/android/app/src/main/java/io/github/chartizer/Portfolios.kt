@@ -39,11 +39,12 @@ fun ChartModel.initPortfolios() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PortfoliosSheet(model: ChartModel, onChart: (String) -> Unit, onDismiss: () -> Unit) {
+fun PortfoliosSheet(model: ChartModel, onChart: (String) -> Unit, startEditing: Boolean = false, onDismiss: () -> Unit) {
     val file = remember { model.portfoliosFile() }
     var text by remember { mutableStateOf(if (file.exists()) file.readText() else "") }
     var id by remember { mutableStateOf<String?>(null) }
-    var editing by remember { mutableStateOf(false) }
+    // Debug hook popup=portfolio-edit: the first portfolio's editor.
+    var editing by remember { mutableStateOf(startEditing) }
     var error by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableIntStateOf(0) }
     fun edit(op: JSONObject) {
