@@ -1,5 +1,6 @@
 package io.github.chartizer
 
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
