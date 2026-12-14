@@ -333,3 +333,44 @@ fn pane_under_a_tap() {
     assert_eq!(k["key"], format!("st:{id}"), "{k}");
     assert!(s.command(&json!({"cmd":"paneAt","x": plot.x + 10.0, "y": plot.y + 10.0}))["key"].is_null());
 }
+
+/// One venue rule on every platform: a venue is left out when an excluded entry matches its code or its title in any
+/// case, and two markets of one venue (USD and USDT) add up under its name.
+#[test]
+fn net_volume_venue_rule() {
+    let pair = |venue: &'static str, title: &'static str, quote: &'static str, symbol: &'static str| nv::PairRef { venue, title, base: "BTC", quote, perp: false, symbol };
+    let pairs = [
+        pair("COINBASE", "Coinbase", "USD", "COINBASE:BTCUSD"),
+        pair("KRAKEN", "Kraken", "USD", "KRAKEN:BTCUSD"),
+        pair("KRAKEN", "Kraken", "USDT", "KRAKEN:BTCUSDT"),
+        pair("OKX", "OKX", "USDT", "OKX:BTCUSDT"),
+        pair("BINANCE", "Binance", "USDT", "BINANCE:BTCUSDT"),
+    ];
+    let with = |x: &[&str]| NetVolumeOptions { excluded: x.iter().map(|s| s.to_string()).collect(), ..Default::default() };
+    for ex in [&["okx", "coinbase"][..], &["Okx", "COINBASE"], &["OKX", "Coinbase"]] {
+        let (fetch, left) = nv::venue_plan(&pairs, "BTC", &with(ex));
+        assert_eq!(left, vec!["Coinbase", "OKX"], "{ex:?}");
+        assert_eq!(fetch.iter().map(|f| f.1.as_str()).collect::<Vec<_>>(), vec!["KRAKEN:BTCUSD", "KRAKEN:BTCUSDT", "BINANCE:BTCUSDT"]);
+    }
+    assert!(nv::is_excluded(&["kraken".into()], "KRAKEN", "Kraken"));
+    assert!(nv::is_excluded(&["KRAKEN".into()], "kraken", "Kraken"));
+    assert!(!nv::is_excluded(&["Krak".into()], "KRAKEN", "Kraken"));
+
+    // Kraken's USD and USDT markets add up; a failed or empty fetch counts nothing.
+    let tz = chrono_tz::UTC;
+    let bar = |t: f64, v: f64| Bar { time: t, open: 100.0, high: 101.0, low: 99.0, close: 100.0, volume: v };
+    let day = 1_797_120_000.0;
+    let fetched = vec![
+        ("Kraken".to_string(), Some(vec![bar(day, 2.0), bar(day + 86400.0, 3.0)])),
+        ("Kraken".to_string(), Some(vec![bar(day, 5.0)])),
+        ("Binance".to_string(), Some(vec![bar(day, 7.0)])),
+        ("Bitstamp".to_string(), None),
+        ("Gemini".to_string(), Some(vec![])),
+    ];
+    let (sum, counted, dropped) = nv::venue_sum(&fetched, Interval::D1, tz, false);
+    assert_eq!(counted, vec!["Binance", "Kraken"]);
+    assert!(dropped.is_empty());
+    let at = |t: f64| sum[&chartizer_core::expr::bucket(t, Interval::D1, tz).to_bits()];
+    assert!((at(day) - (2.0 + 5.0 + 7.0) * 100.0).abs() < 1e-9, "{}", at(day));
+    assert!((at(day + 86400.0) - 300.0).abs() < 1e-9);
+}

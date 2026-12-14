@@ -319,3 +319,46 @@ fn parses_deribit_book_summary() {
     assert_eq!(later.underlying, 102000.0);
     assert!(oc::parse_deribit(&rows[4..], "BTC-USD", "BTC", None, NOW).is_err());
 }
+
+/// "Same expiry" is the New York day on every platform, whatever the device's zone: a chain expiring at 23:30 New York
+/// on Jan 7 (13:30 Jan 8 in Tokyo) is matched by a leg at 09:00 New York Jan 7 (23:00 Jan 7 in Tokyo), not by one at
+/// 00:30 New York Jan 8 (14:30 Jan 8 in Tokyo).
+#[test]
+fn same_expiry_is_the_new_york_day() {
+    use chrono::TimeZone;
+    let (chain_e, same_ny, same_tokyo) = (1_799_382_600.0, 1_799_330_400.0, 1_799_386_200.0);
+    let day = |t: f64, z: chrono_tz::Tz| z.timestamp_opt(t as i64, 0).unwrap().date_naive().to_string();
+    let (ny, tokyo) = (chrono_tz::America::New_York, chrono_tz::Asia::Tokyo);
+    assert_eq!((day(chain_e, ny), day(chain_e, tokyo)), ("2027-01-07".into(), "2027-01-08".into()));
+    assert_eq!((day(same_ny, ny), day(same_ny, tokyo)), ("2027-01-07".into(), "2027-01-07".into()));
+    assert_eq!((day(same_tokyo, ny), day(same_tokyo, tokyo)), ("2027-01-08".into(), "2027-01-08".into()));
+    assert!(oc::same_day(chain_e, same_ny));
+    assert!(!oc::same_day(chain_e, same_tokyo));
+
+    let mut c = ov::demo("SPY", None, NOW);
+    c.expiry = chain_e;
+    for k in c.calls.iter_mut().chain(c.puts.iter_mut()) {
+        k.expiry = chain_e;
+    }
+    let k = c.atm_strike().unwrap();
+    let listed = c.call(k).unwrap().clone();
+    // Adding a leg: the New York day takes the chain's contract (its expiry and fill), the Tokyo day doesn't.
+    let mut s = ov::strategy_for(&c);
+    ov::add_theoretical_leg(&mut s, Some(&c), LegKind::Call, 1, k, same_ny, None, c.underlying, 0.2, NOW);
+    assert_eq!(s.legs[0].expiry, chain_e);
+    assert_eq!(s.legs[0].price, listed.fill_price(1));
+    ov::add_theoretical_leg(&mut s, Some(&c), LegKind::Call, 1, k, same_tokyo, None, c.underlying, 0.2, NOW);
+    assert_eq!(s.legs.len(), 2);
+    assert_eq!(s.legs[1].expiry, same_tokyo);
+    assert_eq!(s.legs[1].iv, 0.2, "priced by the model");
+    // Moving a strike: filled from the chain on the New York day only.
+    let k2 = c.strikes()[c.strikes().iter().position(|x| *x == k).unwrap() + 1];
+    let mut leg = s.legs[1].clone();
+    leg.expiry = same_ny;
+    let moved = ov::set_strike(&leg, k2, &s, Some(&c), c.underlying, NOW);
+    assert_eq!(moved.price, c.call(k2).unwrap().fill_price(1));
+    leg.expiry = same_tokyo;
+    let moved = ov::set_strike(&leg, k2, &s, Some(&c), c.underlying, NOW);
+    assert_ne!(moved.price, c.call(k2).unwrap().fill_price(1));
+    assert_eq!(moved.iv, 0.2);
+}

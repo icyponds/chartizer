@@ -46,7 +46,7 @@ against the code of each shell on 2026-12-14.
 | VWAP anchors (period, bars in view, date) and ±σ bands | ✓ | ✓ | ✓ | ✓ | open | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI | Open: 9 |
 | Volume profiles (visible range, fixed period, style, outline width, opacity) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Opacity is a number field on Linux / Windows / Android, a slider on Apple |
 | Net Dollar Volume | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
-| Net Dollar Volume: one rule for leaving out a venue and for two markets of one venue | open | open | open | open | open | 2026-12-14 tests | Open: 25 |
+| Net Dollar Volume: one rule for leaving out a venue and for two markets of one venue | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-14 tests | A venue is left out when an excluded entry matches its code or title in any case; two markets of one venue (USD and USDT) add up. Core `net_volume::is_excluded` / `venue_plan` / `venue_sum`, which every shell calls (the Mac and iPhone through nvPlan / nvVenues, the others through chartizer-data) |
 | Compare symbols, formulas | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
 | Drawing tools (11), magnet, select / drag / delete / color, date & price range label | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI; iOS 2026-12-13 UI test | |
 | Drawing tools strip folds to one button (AI: `set_preferences` `drawing_tools_folded`) | ✓ | n/a | ✓ | ✓ | open | Mac; Linux 2026-12-14 CI; Windows 2026-12-14 CI | n/a: the iPhone's drawing bar shows only while drawing (from the pencil), so there is nothing to fold. Open: 10 |
@@ -59,7 +59,7 @@ against the code of each shell on 2026-12-14.
 | Options: Columns choice | ✓ | ✓ | ✓ | ✓ | open | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI | Open: 12 (Android shows three fixed columns) |
 | Options: strategy builder (presets, legs, payoff at expiry and on a date, IV shift, stats) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core options_view |
 | Options: saved strategies; the window shows the strategy an AI agent builds | ✓ | ✓ | ✓ | ✓ | open | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI | Open: 13 |
-| Options: one rule for "same expiry" (which calendar day a leg's contract is matched on) | open | open | open | open | open | 2026-12-14 tests | Open: 24 |
+| Options: one rule for "same expiry" (which calendar day a leg's contract is matched on) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-14 tests | The same New York calendar day (the exchange's), whatever the device's zone. Core `option_chain::same_day` in `options_view` (adding a leg, presets, moving a strike), which every shell calls; the Mac and iPhone no longer pass their zone, and their chain table's leg marks and expiry strip use the core's New York day too |
 | Options: payoff zoom (pinch / drag / double-tap, wheel on desktop) | ✓ | ✓ | ✓ | ✓ | open | iOS 2026-12-13 UI test; Linux 2026-12-14 CI; Windows 2026-12-14 CI | Open: 14 |
 | Panel title switches the symbol in place (Financials, Options, futures curve) | ✓ | ✓ | ✓ | ✓ | open | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI | Open: 15 |
 | Portfolios (PF: / PFGEO:), editor, list, duplicate, delete, Portfolios watchlist | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI |  |
@@ -116,11 +116,8 @@ it, in one change. Technical follow-ups that aren't platform gaps are in `docs/f
 22. Windows has one window: no second window or window tabs.
 23. On Windows the AI agent's window and grid commands can't be undone, and `new_window` / `new_tab` answer that
     they aren't available.
-24. Options: when a leg takes a chain's contract or a moved strike is filled, "same expiry" is the device's calendar
-    day on the Mac and iPhone but the New York day on Linux, Windows and Android. Pick one rule for all five.
-25. Net Dollar Volume: on Linux, Windows and Android a venue is left out by its code or title in any case, and two
-    markets of one venue (USD and USDT) add up; on the Mac and iPhone a venue is left out by its exact code only, and
-    the last market read under a name counts. Pick one rule for all five.
+24. (Closed: "same expiry" is the New York day on all five; the Mac and iPhone used the device's day.)
+25. (Closed: on all five a venue is left out by code or title in any case, and a venue's USD and USDT markets add up.)
 
 ## Platform notes
 

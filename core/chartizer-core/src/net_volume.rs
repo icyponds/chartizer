@@ -315,13 +315,19 @@ pub struct PairRef<'a> {
     pub symbol: &'a str,
 }
 
+/// Whether a venue is left out by hand: an excluded entry matches its code or its title, in any case ("okx", "OKX",
+/// "Coinbase", "coinbase"). The one rule on every platform.
+pub fn is_excluded(excluded: &[String], code: &str, title: &str) -> bool {
+    excluded.iter().any(|x| x.eq_ignore_ascii_case(code) || x.eq_ignore_ascii_case(title))
+}
+
 /// Which markets to read for a coin (USD and dollar-stablecoin markets, perpetuals if asked), named "Kraken" /
-/// "OKX perp", and the venues left out by hand (by exact venue code).
+/// "OKX perp", and the venues left out by hand (`is_excluded`: code or title, any case).
 pub fn venue_plan(pairs: &[PairRef], base: &str, o: &NetVolumeOptions) -> (Vec<(String, String)>, Vec<String>) {
     let (mut fetch, mut left_out) = (vec![], vec![]);
     for p in pairs.iter().filter(|p| p.base == base && ["USD", "USDT", "USDC"].contains(&p.quote) && (o.perps || !p.perp)) {
         let name = format!("{}{}", p.title, if p.perp { " perp" } else { "" });
-        if o.excluded.iter().any(|x| x == p.venue) {
+        if is_excluded(&o.excluded, p.venue, p.title) {
             left_out.push(name);
         } else {
             fetch.push((name, p.symbol.to_string()));
@@ -340,7 +346,8 @@ pub fn own_dollars(bars: &[Bar], interval: Interval, tz: Tz) -> Series {
 }
 
 /// The venues' bars (None: the fetch failed) summed per time with the wash-trade filter: the sum, the venues
-/// counted (any bars at all), and the bars dropped per venue. A name seen twice keeps its last bars.
+/// counted (any bars at all), and the bars dropped per venue. Two markets of one venue (USD and USDT, both named
+/// "Kraken") add up under that name; the venue's range at a time is its first market's (the filter's input).
 pub fn venue_sum(fetched: &[(String, Option<Vec<Bar>>)], interval: Interval, tz: Tz, drop_outliers: bool) -> (Series, Vec<String>, BTreeMap<String, usize>) {
     let mut data: BTreeMap<String, HashMap<u64, (f64, f64)>> = BTreeMap::new();
     for (name, bars) in fetched {
@@ -349,7 +356,10 @@ pub fn venue_sum(fetched: &[(String, Option<Vec<Bar>>)], interval: Interval, tz:
         for b in bars.iter().filter(|b| b.close > 0.0) {
             m.insert(bucket(b.time, interval, tz).to_bits(), (dollars(b), (b.high - b.low) / b.close));
         }
-        data.insert(name.clone(), m);
+        let e = data.entry(name.clone()).or_default();
+        for (t, (d, r)) in m {
+            e.entry(t).or_insert((0.0, r)).0 += d;
+        }
     }
     let (sum, dropped) = filtered(&data, drop_outliers);
     (sum, data.keys().cloned().collect(), dropped)
