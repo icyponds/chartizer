@@ -31,6 +31,10 @@ fn every_shell_command_has_an_answer_on_each_desktop_port() {
         assert!(!shell_supports(n, "android"), "{n}");
     }
     assert_eq!(unavailable("new_tab", "Linux"), "new_tab isn't available on Linux");
+    // new_window: Linux opens one (several windows there); Windows still answers that it isn't available.
+    assert!(shell_supports("new_window", "linux"));
+    assert!(!shell_supports("new_window", "windows"));
+    assert_eq!(unavailable("new_window", "Windows"), "new_window isn't available on Windows");
     // What the Windows app asks over cz_call.
     let call = |v: Value| chartizer_ffi::call(&v);
     assert_eq!(call(json!({"fn": "controlShellSupports", "command": "set_pane_symbol", "platform": "windows"}))["supported"], true);
