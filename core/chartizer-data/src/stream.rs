@@ -321,7 +321,7 @@ pub fn poll() -> Value {
     let mut quotes = serde_json::Map::new();
     for sym in &s.symbols {
         if let Some(q) = s.board.quotes.get(sym) {
-            quotes.insert(sym.clone(), json!([q.price, q.previous_close]));
+            quotes.insert(sym.clone(), json!([q.price, q.previous_close, q.ext, q.ext_label]));
         }
     }
     let streaming: Vec<&String> = s.symbols.iter().filter(|x| s.last_tick.get(*x).is_some_and(|t| t.elapsed() < Duration::from_secs(60))).collect();
