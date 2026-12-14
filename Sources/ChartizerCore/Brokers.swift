@@ -111,8 +111,40 @@ enum BrokerSecrets {
     /// Swapping the store (tests) hands its credentials to the core's hub.
     static var store: any SecretStore {
         get { lock.withLock { current } }
-        set { lock.withLock { current = newValue }; BrokerHub.shared.reloadCredentials() }
+        set { lock.withLock { current = newValue }; BrokerHub.shared.reloadCredentials(); FREDKey.load() }
     }
+}
+
+/// The person's FRED API key (Settings → Data Sources): one Keychain item, "fred.key", next to the brokers'
+/// "broker.<id>" items, handed to the core (fred.rs), which tries FRED's free download first and its API with this key
+/// when the download fails. Never shown again once saved, and not readable or settable through AI control.
+enum FREDKey {
+    static let item = "fred.key"
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var loaded = false
+
+    /// Reads the Keychain item into the core (again after tests swap the store).
+    static func load() {
+        let k = BrokerSecrets.store.read(item) ?? ""
+        _ = RustCore.call("fredSetKey", ["key": k])
+        lock.withLock { loaded = true }
+    }
+    /// Once, before the first request that may need it.
+    static func ensureLoaded() {
+        if !lock.withLock({ loaded }) { load() }
+    }
+    /// Saves (or with "" removes) the key and hands it to the core.
+    static func set(_ key: String) {
+        let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        BrokerSecrets.store.write(item, k)
+        _ = RustCore.call("fredSetKey", ["key": k])
+        lock.withLock { loaded = true }
+    }
+    static var status: [String: Any] {
+        ensureLoaded()
+        return RustCore.call("fredStatus", [:]) ?? [:]
+    }
+    static var isSet: Bool { status["hasKey"] as? Bool ?? false }
 }
 
 /// Everything a broker needs to sign requests, stored as one Keychain item ("broker.<id>"). Free-form keys because each

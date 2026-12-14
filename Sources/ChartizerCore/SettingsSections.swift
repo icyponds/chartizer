@@ -55,6 +55,23 @@ struct SettingsSectionContent: View {
     @StateVar private var secContact = LocalPrefs.shared.string("secContact")
     @StateVar private var aiControl = LocalPrefs.shared.bool("aiControl")
 
+    /// Data Sources: the brokers, the free sources, FRED's optional key.
+    @ViewBuilder private var dataSections: some View {
+        DataSourcesSettings()
+        Section {
+            TextField("Email for SEC (earnings dates)", text: $secContact)
+                #if os(iOS)
+                .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                #endif
+                .onChange(of: secContact) { _, v in LocalPrefs.shared.set(v, forKey: "secContact") }
+        } header: {
+            Text("Free sources")
+        } footer: {
+            Text("Stocks: your connected brokers first (above), then Yahoo, which is free and usually within a few seconds of live. Crypto streams live from the first exchange that lists the pair: Coinbase, Kraken, Binance (public data), then OKX; USD markets before USDT. An exchange prefix such as KRAKEN:BTCUSD picks one. Earnings dates come from SEC filings; SEC requires a contact email, which is sent only to SEC. Economic series come from FRED, DVOL from Deribit.")
+        }
+        FREDKeySettings()
+    }
+
     var body: some View {
         @Bindable var store = store
         switch section {
@@ -81,18 +98,7 @@ struct SettingsSectionContent: View {
                     .help("Empty space between the last candle and the price axis when a chart opens or goes back to the latest bar")
             }
         case .data:
-            DataSourcesSettings()
-            Section {
-                TextField("Email for SEC (earnings dates)", text: $secContact)
-                    #if os(iOS)
-                    .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    #endif
-                    .onChange(of: secContact) { _, v in LocalPrefs.shared.set(v, forKey: "secContact") }
-            } header: {
-                Text("Free sources")
-            } footer: {
-                Text("Stocks: your connected brokers first (above), then Yahoo, which is free and usually within a few seconds of live. Crypto streams live from the first exchange that lists the pair: Coinbase, Kraken, Binance (public data), then OKX; USD markets before USDT. An exchange prefix such as KRAKEN:BTCUSD picks one. Earnings dates come from SEC filings; SEC requires a contact email, which is sent only to SEC. Economic series come from FRED, DVOL from Deribit.")
-            }
+            dataSections
         case .sync:
             Section {
                 SyncSettingsSection()

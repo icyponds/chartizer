@@ -6,6 +6,8 @@
 //! D-Bus API; service "Chartizer", account "broker.<id>"). It is read at start and handed to the core in memory, and
 //! written when a connect or sign-in returns a new one. Never in settings files, the sync folder, logs or MCP.
 //! Sign-ins open the broker's page in the system browser; nothing here shows a web view.
+//! The optional FRED API key (FRED's series need it here: FRED's free download doesn't answer this app) is one more item,
+//! account "fred.key", handed to the core (cz_call `fredSetKey`, chartizer-ffi/src/fred_call.rs) the same way.
 //! Debug hook: CHARTIZER_POPUP=data-sources. With CHARTIZER_DEMO the keyring is not read (nothing connected).
 
 use crate::{config_dir, env, Shared, Ui};
@@ -35,6 +37,11 @@ fn store_set(id: &str, secret: &str) -> Result<(), String> {
     entry(id).ok_or("no secret service")?.set_password(secret).map_err(|e| format!("Couldn't save to the keyring: {e}"))
 }
 
+fn fred_entry() -> Option<keyring::Entry> {
+    let st = chartizer_ffi::call(&json!({"fn": "fredStatus"}));
+    keyring::Entry::new(SERVICE, st["account"].as_str().unwrap_or("fred.key")).ok()
+}
+
 pub(crate) fn store_delete(id: &str) {
     if let Some(e) = entry(id) {
         let _ = e.delete_credential();
@@ -56,6 +63,9 @@ pub fn init() {
             }
         }
         call(json!({"fn": "brokerLoad", "credentials": m}));
+        if let Some(k) = fred_entry().and_then(|e| e.get_password().ok()).filter(|k| !k.is_empty()) {
+            chartizer_ffi::call(&json!({"fn": "fredSetKey", "key": k}));
+        }
     });
 }
 
@@ -104,7 +114,59 @@ pub fn page(_dialog: &adw::PreferencesDialog, _state: &Shared, ui: &Rc<Ui>) -> a
     *refill.borrow_mut() = Some(f.clone());
     f(&list);
     reset_btn.connect_clicked(move |_| f(&call(json!({"fn": "brokerResetOrder"}))));
+    page.add(&fred_group(ui));
     page
+}
+
+/// FRED: the API key (masked, never shown again once saved), Remove, and FRED's page for a free key.
+fn fred_group(ui: &Rc<Ui>) -> adw::PreferencesGroup {
+    let st = chartizer_ffi::call(&json!({"fn": "fredStatus"}));
+    let group = adw::PreferencesGroup::builder().title("FRED").description(st["blurb"].as_str().unwrap_or("")).build();
+    let row = adw::PasswordEntryRow::builder().title(st["title"].as_str().unwrap_or("FRED API key")).show_apply_button(true).build();
+    let remove = gtk::Button::builder().label("Remove").valign(gtk::Align::Center).css_classes(["flat", "destructive-action"]).build();
+    let get = gtk::Button::builder().label("Get a free key").valign(gtk::Align::Center).css_classes(["flat"]).build();
+    group.set_header_suffix(Some(&get));
+    row.add_suffix(&remove);
+    let note = gtk::Label::builder().xalign(0.0).css_classes(["caption", "dim-label"]).margin_top(6).build();
+    let show = {
+        let (note, remove) = (note.clone(), remove.clone());
+        move |has: bool| {
+            note.set_label(if has { "A key is saved in the keyring." } else { "No key saved." });
+            remove.set_visible(has);
+        }
+    };
+    show(st["hasKey"].as_bool().unwrap_or(false));
+    let save = {
+        let show = show.clone();
+        move |key: String| {
+            let show = show.clone();
+            run(json!({"fn": "fredSetKey", "key": key.clone()}), move |r| {
+                // Into the keyring off the UI thread (the Secret Service may ask to unlock it).
+                std::thread::spawn(move || {
+                    if let Some(e) = fred_entry() {
+                        let _ = if key.is_empty() { e.delete_credential() } else { e.set_password(&key) };
+                    }
+                });
+                show(r["hasKey"].as_bool().unwrap_or(false));
+            });
+        }
+    };
+    {
+        let save = save.clone();
+        row.connect_apply(move |r| {
+            let k = r.text().trim().to_string();
+            r.set_text("");
+            if !k.is_empty() {
+                save(k);
+            }
+        });
+    }
+    remove.connect_clicked(move |_| save(String::new()));
+    let (ui, page_url) = (ui.clone(), st["keyPage"].as_str().unwrap_or("https://fredaccount.stlouisfed.org/apikeys").to_string());
+    get.connect_clicked(move |_| open_url(&ui, &page_url));
+    group.add(&row);
+    group.add(&note);
+    group
 }
 
 fn status_class(state: &str) -> &'static str {

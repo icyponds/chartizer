@@ -123,7 +123,8 @@ against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each 
   numbers and texts; Swift fetches and draws), net dollar volume (legs, venue filter, FX, lines; Swift fetches), the brokers' requests and answers, their sign-in steps
   and the hub (order and on / off from prefs.json, statuses, the served-by record and the brokers-first routing; swift_broker.rs:
   Swift sends the requests with URLSession through `cz_broker_set_http`, keeps tastytrade's DXLink websocket, the Keychain
-  (handed to the core on load and save, written back when the core changes a credential), the browser and the paste-back screen)): the Swift functions are thin wrappers. Only formula parsing / combining, volume profiles, the portfolio engine,
+  (handed to the core on load and save, written back when the core changes a credential), the browser and the paste-back screen), and the optional FRED API key (fred.rs:
+  the free download first on Apple, FRED's API with the key when it fails; Keychain item "fred.key", handed in with `fredSetKey`, never handed back or reachable through AI control)): the Swift functions are thin wrappers. Only formula parsing / combining, volume profiles, the portfolio engine,
   financials keys / quarter labels and the Yahoo parse keep Swift code, used with
   `CHARTIZER_RUST_CORE_OFF=1` at run time (or when the Rust call fails); `CHARTIZER_RUST_DATA=0` for the Yahoo parse.
 - Hot paths are direct C calls (`core/chartizer-ffi/src/swift_fast.rs`: a `[Bar]`'s storage crosses as is, a chart's

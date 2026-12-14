@@ -7,14 +7,176 @@
 //! 2026-12-13: only a few command-line tool User-Agents get through from those, and passing as one would be getting
 //! around the bot check, which the apps don't do). So on the Mac and iOS the request goes through URLSession (the
 //! transport in net.rs); on Linux, Windows and Android a FRED series fails with the network error, and the bond yields
-//! that have FRED as a fallback keep CNBC and Yahoo. FRED's official API (api.stlouisfed.org) would work everywhere
-//! but needs each user's own free API key: a setting the apps don't have yet.
+//! that have FRED as a fallback keep CNBC and Yahoo.
+//!
+//! FRED's official API (api.stlouisfed.org, series/observations) works everywhere but needs each person's own free
+//! API key, set in Settings and kept only in the OS's secure store (Keychain, libsecret, Credential Manager, Android
+//! Keystore); the shell hands it in with `set_key` and it is kept in memory only, never written, logged or shown
+//! (an error that would carry the request's address has the key taken out). One rule for every platform: where the
+//! public download works (the Mac and iPhone, through URLSession) it is tried first, and FRED's API serves when it
+//! fails and a key is set; elsewhere the API serves whenever a key is set, and without one a FRED series answers
+//! `NEED_KEY`. Which of the two served each series is recorded for the source label ("End of day (FRED API)").
 
 use crate::{net, DataError, Quote};
 use chartizer_core::bars::resample;
 use chartizer_core::{symbols, Bar, Interval};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+
+/// FRED's page where a free API key is requested.
+pub const KEY_PAGE: &str = "https://fredaccount.stlouisfed.org/apikeys";
+
+/// What a FRED series answers on Linux, Windows and Android without a key.
+pub const NEED_KEY: &str = "Add a free FRED key in Settings to chart FRED series (get one at fredaccount.stlouisfed.org/apikeys)";
+
+fn key_slot() -> &'static RwLock<Option<String>> {
+    static K: OnceLock<RwLock<Option<String>>> = OnceLock::new();
+    K.get_or_init(|| RwLock::new(None))
+}
+
+fn key() -> Option<String> {
+    key_slot().read().ok()?.clone()
+}
+
+/// The person's FRED API key, as the shell read it from the secure store or Settings set it (None or empty forgets
+/// it). Series fetched before are fetched again.
+pub fn set_key(k: Option<&str>) {
+    let k = k.map(str::trim).filter(|k| !k.is_empty()).map(String::from);
+    if let Ok(mut g) = key_slot().write() {
+        *g = k;
+    }
+    if let Ok(mut c) = cache().lock() {
+        c.clear();
+    }
+}
+
+/// Whether a key is set (Settings shows it as set; the key itself is never handed back).
+pub fn has_key() -> bool {
+    key().is_some()
+}
+
+// 0: by platform, 1: the public download works, 2: it doesn't.
+static PUBLIC: AtomicU8 = AtomicU8::new(0);
+
+/// Whether FRED's public download is tried: on the Mac and iPhone (built without `native-http`, every request goes
+/// through URLSession, which FRED answers), not where requests leave through ureq (FRED's bot check drops them).
+pub fn public_download() -> bool {
+    match PUBLIC.load(Ordering::Relaxed) {
+        1 => true,
+        2 => false,
+        _ => !cfg!(feature = "native-http"),
+    }
+}
+
+/// Tests: whether the public download is tried, else (None) by platform.
+pub fn set_public_download(on: Option<bool>) {
+    PUBLIC.store(match on { Some(true) => 1, Some(false) => 2, None => 0 }, Ordering::Relaxed);
+}
+
+const API: &str = "https://api.stlouisfed.org";
+const DOWNLOAD: &str = "https://fred.stlouisfed.org";
+
+fn bases() -> &'static RwLock<(String, String)> {
+    static B: OnceLock<RwLock<(String, String)>> = OnceLock::new();
+    B.get_or_init(|| RwLock::new((API.into(), DOWNLOAD.into())))
+}
+
+/// Tests: where FRED's API and its download are asked (a mock server); empty: FRED's own.
+pub fn set_bases(api: &str, download: &str) {
+    let pick = |u: &str, d: &str| if u.is_empty() { d.to_string() } else { u.trim_end_matches('/').to_string() };
+    if let Ok(mut b) = bases().write() {
+        *b = (pick(api, API), pick(download, DOWNLOAD));
+    }
+    if let Ok(mut c) = cache().lock() {
+        c.clear();
+    }
+}
+
+/// Which of FRED's two ways served a series.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Served {
+    Download,
+    Api,
+}
+
+impl Served {
+    /// The source label's name: "FRED" or "FRED API".
+    pub fn name(self) -> &'static str {
+        match self {
+            Served::Download => "FRED",
+            Served::Api => "FRED API",
+        }
+    }
+}
+
+/// How a FRED symbol's series was last served, when it has been loaded.
+pub fn served(symbol: &str) -> Option<Served> {
+    let id = symbols::fred_series(symbol)?;
+    cache().lock().ok()?.get(&id).map(|c| c.2)
+}
+
+/// The source to name in a FRED symbol's label: "FRED API" when the API served it, else "FRED".
+pub fn source_name(symbol: &str) -> &'static str {
+    served(symbol).unwrap_or(Served::Download).name()
+}
+
+/// A delay badge with FRED's source as it served the symbol: "End of day (FRED API)" when the API did.
+pub fn badge(raw: &str, d: Option<chartizer_core::feeds::FeedDelay>) -> Option<chartizer_core::feeds::FeedDelay> {
+    use chartizer_core::feeds::FeedDelay;
+    match d {
+        Some(FeedDelay::EndOfDay { source }) if source == "FRED" => Some(FeedDelay::EndOfDay { source: source_name(raw).into() }),
+        d => d,
+    }
+}
+
+/// FRED's API answer (`{"observations": [{"date", "value"}]}`) as the CSV's bars; "." (missing) is skipped.
+pub fn parse_api(body: &[u8]) -> Result<Vec<Bar>, DataError> {
+    let v = net::json(body).ok_or_else(|| DataError::BadResponse("Unexpected response from FRED".into()))?;
+    if let Some(m) = v["error_message"].as_str() {
+        return Err(DataError::BadResponse(format!("FRED: {m}")));
+    }
+    let rows = v["observations"].as_array().ok_or_else(|| DataError::BadResponse("Unexpected response from FRED".into()))?;
+    Ok(rows
+        .iter()
+        .filter_map(|o| {
+            let t = net::ny_day(o["date"].as_str()?)?;
+            let x = net::swift_double(o["value"].as_str()?)?;
+            Some(Bar { time: t, open: x, high: x, low: x, close: x, volume: 0.0 })
+        })
+        .collect())
+}
+
+fn scrub(m: String, key: &str) -> String {
+    m.replace(key, "…")
+}
+
+fn api(id: &str, key: &str) -> Result<Vec<Bar>, DataError> {
+    let base = bases().read().map(|b| b.0.clone()).unwrap_or_default();
+    let url = format!("{base}/fred/series/observations?series_id={}&api_key={}&file_type=json", net::query_encode(id), net::query_encode(key));
+    let headers = [("User-Agent", "Chartizer personal charting app"), ("Accept", "application/json")];
+    let (code, body) = net::send(&net::Request { method: "GET", url: &url, headers: &headers, body: None, timeout: 15 })
+        .map_err(|e| DataError::Network(scrub(e.to_string(), key)))?;
+    match code {
+        200 => parse_api(&body).map_err(|e| DataError::BadResponse(scrub(e.to_string(), key))),
+        // FRED says why in the body ("The value for variable api_key is not registered…").
+        400 | 401 | 403 | 429 => match parse_api(&body) {
+            Err(e) => Err(DataError::BadResponse(scrub(e.to_string(), key))),
+            Ok(_) => Err(DataError::BadResponse(format!("HTTP {code} from FRED's API"))),
+        },
+        _ => Err(DataError::BadResponse(format!("HTTP {code} from FRED's API"))),
+    }
+}
+
+fn download(id: &str) -> Result<Vec<Bar>, DataError> {
+    let base = bases().read().map(|b| b.1.clone()).unwrap_or_default();
+    let url = format!("{base}/graph/fredgraph.csv?id={id}");
+    let body = net::get(&url, &[("User-Agent", "Chartizer personal charting app")], 15).map_err(|e| match e {
+        DataError::BadResponse(m) if m.starts_with("HTTP ") => DataError::BadResponse(m.replace("from fred.stlouisfed.org", "from FRED")),
+        e => e,
+    })?;
+    Ok(parse(&body))
+}
 
 /// The CSV's rows as flat bars at New York midnight; a value FRED marks missing (".") or a row that doesn't read is
 /// skipped, as is the header.
@@ -33,7 +195,7 @@ pub fn parse(csv: &[u8]) -> Vec<Bar> {
     out
 }
 
-type Cache = Mutex<HashMap<String, (f64, Arc<Vec<Bar>>)>>;
+type Cache = Mutex<HashMap<String, (f64, Arc<Vec<Bar>>, Served)>>;
 
 fn cache() -> &'static Cache {
     static C: OnceLock<Cache> = OnceLock::new();
@@ -41,19 +203,28 @@ fn cache() -> &'static Cache {
 }
 
 fn series(id: &str) -> Result<Arc<Vec<Bar>>, DataError> {
-    if let Some((t, b)) = cache().lock().ok().and_then(|c| c.get(id).cloned()) {
+    if let Some((t, b, _)) = cache().lock().ok().and_then(|c| c.get(id).cloned()) {
         if net::now() - t < 15.0 * 60.0 {
             return Ok(b);
         }
     }
-    let url = format!("https://fred.stlouisfed.org/graph/fredgraph.csv?id={id}");
-    let body = net::get(&url, &[("User-Agent", "Chartizer personal charting app")], 15).map_err(|e| match e {
-        DataError::BadResponse(m) if m.starts_with("HTTP ") => DataError::BadResponse(m.replace("from fred.stlouisfed.org", "from FRED")),
-        e => e,
-    })?;
-    let b = Arc::new(parse(&body));
+    let key = key();
+    let (bars, how) = if public_download() {
+        // The public download first; FRED's API when it fails (blocked, timed out, an error) and a key is set.
+        match (download(id), key) {
+            (Ok(b), _) => (b, Served::Download),
+            (Err(_), Some(k)) => (api(id, &k)?, Served::Api),
+            (Err(e), None) => return Err(e),
+        }
+    } else {
+        match key {
+            Some(k) => (api(id, &k)?, Served::Api),
+            None => return Err(DataError::BadResponse(NEED_KEY.into())),
+        }
+    };
+    let b = Arc::new(bars);
     if let Ok(mut c) = cache().lock() {
-        c.insert(id.to_string(), (net::now(), b.clone()));
+        c.insert(id.to_string(), (net::now(), b.clone(), how));
     }
     Ok(b)
 }

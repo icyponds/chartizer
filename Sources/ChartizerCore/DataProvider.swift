@@ -432,6 +432,7 @@ enum RustRoute {
 
     private static func args(brokers: Bool) -> [String: Any] {
         if brokers { BrokerHub.shared.prepare() }
+        FREDKey.ensureLoaded()
         let prefs: [String: Any] = ["crypto.feeds": LocalPrefs.shared.stringMap("crypto.feeds"),
                                     "index.feeds": LocalPrefs.shared.stringMap("index.feeds")]
         return ["brokers": brokers, "prefs": prefs, "eth": LocalPrefs.shared.bool("chart.eth"), "tz": TimeZone.current.identifier]

@@ -36,9 +36,97 @@ fn swift_doubles() {
 #[test]
 #[ignore]
 fn live_without_apple_transport_is_dropped() {
+    // The download as the Mac would try it (here, without a key, FRED series answer "add a key" without asking).
+    chartizer_data::fred::set_public_download(Some(true));
     match chartizer_data::fred::bars("FRED:DGS10", chartizer_core::Interval::D1) {
         Err(chartizer_data::DataError::Network(_)) => {}
         Ok(b) => panic!("FRED answered ureq ({} bars): update fred.rs and the routing notes", b.len()),
         Err(e) => panic!("unexpected: {e}"),
     }
+}
+
+/// The FRED key rule, with a fake key and a mock FRED (the transport hook; no network): the API only where the public
+/// download doesn't work or failed, "add a key" without one, which source served for the label, and the key never in
+/// an error. One test: the key, the switches and the transport are process-wide.
+#[test]
+fn api_key_rule() {
+    use chartizer_core::feeds::FeedDelay;
+    use chartizer_core::Interval::D1;
+    use chartizer_data::{fred, net, DataError};
+    use std::sync::{Arc, Mutex};
+    const KEY: &str = "fakekey0123456789abcdef0123456789";
+    let api_body = br#"{"observations":[{"date":"2026-12-10","value":"4.10"},{"date":"2026-12-11","value":"."},{"date":"2026-12-12","value":"4.20"}]}"#;
+    let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
+    // The mock: the download answers `download` (status), the API the observations or why it refused.
+    let mock = |download: u16, api: u16| {
+        let rec = seen.clone();
+        net::set_transport(Some(Box::new(move |r: &net::Request| {
+            rec.lock().unwrap().push(r.url.to_string());
+            if r.url.starts_with("https://mock-download/") {
+                return if download == 0 { Err(format!("timed out: {}", r.url)) } else { Ok((download, b"DATE,DGS10\n2026-12-11,4.00\n".to_vec())) };
+            }
+            match api {
+                0 => Err(format!("connection reset: {}", r.url)),
+                200 => Ok((200, api_body.to_vec())),
+                c => Ok((c, format!(r#"{{"error_code":{c},"error_message":"Bad Request. The value {KEY} for variable api_key is not registered."}}"#).into_bytes())),
+            }
+        })));
+        fred::set_bases("https://mock-api", "https://mock-download");
+        seen.lock().unwrap().clear();
+    };
+    let label = |s: &str| match fred::badge(s, Some(FeedDelay::EndOfDay { source: "FRED".into() })) {
+        Some(FeedDelay::EndOfDay { source }) => source,
+        d => panic!("{d:?}"),
+    };
+
+    // Linux / Windows / Android: no public download.
+    fred::set_public_download(Some(false));
+    fred::set_key(None);
+    mock(200, 200);
+    match fred::bars("FRED:DGS10", D1) {
+        Err(DataError::BadResponse(m)) => assert_eq!(m, fred::NEED_KEY),
+        r => panic!("{r:?}"),
+    }
+    assert!(seen.lock().unwrap().is_empty(), "nothing asked without a key");
+    fred::set_key(Some(&format!("  {KEY}\n")));
+    assert!(fred::has_key());
+    mock(200, 200);
+    let b = fred::bars("FRED:DGS10", D1).unwrap();
+    assert_eq!(b.iter().map(|x| x.close).collect::<Vec<_>>(), vec![4.10, 4.20], "missing values skipped");
+    let urls = seen.lock().unwrap().clone();
+    assert_eq!(urls, vec![format!("https://mock-api/fred/series/observations?series_id=DGS10&api_key={KEY}&file_type=json")]);
+    assert_eq!(fred::served("FRED:DGS10"), Some(fred::Served::Api));
+    assert_eq!(label("FRED:DGS10"), "FRED API");
+    assert_eq!(fred::quote("FRED:DGS10").map(|q| (q.price, q.previous_close)), Some((4.20, 4.10)));
+    // A refused key, a dropped connection: said, without the key.
+    for api in [400, 0] {
+        mock(200, api);
+        let e = fred::bars("FRED:DGS10", D1).unwrap_err().to_string();
+        assert!(!e.contains(KEY), "{e}");
+        assert!(if api == 400 { e.contains("not registered") } else { e.contains("connection reset") }, "{e}");
+    }
+
+    // The Mac and iPhone: the public download first.
+    fred::set_public_download(Some(true));
+    mock(200, 200);
+    assert_eq!(fred::bars("FRED:DGS10", D1).unwrap().len(), 1);
+    assert_eq!(seen.lock().unwrap().len(), 1, "the download only");
+    assert_eq!(label("FRED:DGS10"), "FRED");
+    // Blocked or timed out: the API with the key.
+    for download in [403, 0] {
+        mock(download, 200);
+        assert_eq!(fred::bars("FRED:DGS10", D1).unwrap().len(), 2, "{download}");
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        assert_eq!(label("FRED:DGS10"), "FRED API");
+    }
+    // No key: as before (the download's own error).
+    fred::set_key(Some(""));
+    assert!(!fred::has_key());
+    mock(403, 200);
+    assert_eq!(fred::bars("FRED:DGS10", D1).unwrap_err().to_string(), "HTTP 403 from mock-download");
+    assert_eq!(seen.lock().unwrap().len(), 1);
+
+    fred::set_public_download(None);
+    fred::set_bases("", "");
+    net::set_transport(None);
 }

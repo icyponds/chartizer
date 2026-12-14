@@ -41,5 +41,5 @@ pub fn effective(raw: &str) -> Option<&'static str> {
 /// A symbol's delay badge.
 pub fn feed_delay(raw: &str) -> Option<FeedDelay> {
     let now = Now::new(crate::net::now(), chrono_tz::America::New_York);
-    feeds::feed_delay(raw, effective(raw), now)
+    crate::fred::badge(raw, feeds::feed_delay(raw, effective(raw), now))
 }

@@ -47,6 +47,8 @@ import javax.crypto.spec.GCMParameterSpec
 // leaves it), and only the ciphertext is kept, in private SharedPreferences. It is decrypted at start and handed to
 // the core in memory, and written when a connect or sign-in returns a new one. Never in settings files, the sync
 // folder, logs or MCP. Sign-ins open the broker's page in the browser (an ACTION_VIEW intent); no web view.
+// The optional FRED API key (FRED's series need it here: FRED's free download doesn't answer this app) is one more
+// item, "fred.key", encrypted the same way and handed to the core (cz_call fredSetKey, chartizer-ffi/src/fred_call.rs).
 // Debug hook: popup=data-sources (with tab=settings). With demo on, nothing is read from the store.
 
 /** Opens the Data sources dialog (the Settings entry, or the debug hook). */
@@ -76,8 +78,15 @@ private fun brokerStoreKey(): SecretKey {
     return g.generateKey()
 }
 
-private fun brokerStoreGet(ctx: Context, id: String): String? {
-    val enc = ctx.getSharedPreferences(BROKER_STORE_PREFS, Context.MODE_PRIVATE).getString("broker.$id", null) ?: return null
+private fun brokerStoreGet(ctx: Context, id: String): String? = storeGet(ctx, "broker.$id")
+
+private fun brokerStoreSet(ctx: Context, id: String, secret: String) = storeSet(ctx, "broker.$id", secret)
+
+private fun brokerStoreDelete(ctx: Context, id: String) = storeDelete(ctx, "broker.$id")
+
+/** One secure-store item ("broker.<id>", "fred.key"): decrypted with the Keystore key. */
+private fun storeGet(ctx: Context, item: String): String? {
+    val enc = ctx.getSharedPreferences(BROKER_STORE_PREFS, Context.MODE_PRIVATE).getString(item, null) ?: return null
     return runCatching {
         val b = Base64.decode(enc, Base64.NO_WRAP)
         val c = Cipher.getInstance("AES/GCM/NoPadding")
@@ -86,16 +95,18 @@ private fun brokerStoreGet(ctx: Context, id: String): String? {
     }.getOrNull()
 }
 
-private fun brokerStoreSet(ctx: Context, id: String, secret: String) {
+private fun storeSet(ctx: Context, item: String, secret: String) {
     val c = Cipher.getInstance("AES/GCM/NoPadding")
     c.init(Cipher.ENCRYPT_MODE, brokerStoreKey())
     val out = c.iv + c.doFinal(secret.toByteArray(Charsets.UTF_8))
-    ctx.getSharedPreferences(BROKER_STORE_PREFS, Context.MODE_PRIVATE).edit().putString("broker.$id", Base64.encodeToString(out, Base64.NO_WRAP)).apply()
+    ctx.getSharedPreferences(BROKER_STORE_PREFS, Context.MODE_PRIVATE).edit().putString(item, Base64.encodeToString(out, Base64.NO_WRAP)).apply()
 }
 
-private fun brokerStoreDelete(ctx: Context, id: String) {
-    ctx.getSharedPreferences(BROKER_STORE_PREFS, Context.MODE_PRIVATE).edit().remove("broker.$id").apply()
+private fun storeDelete(ctx: Context, item: String) {
+    ctx.getSharedPreferences(BROKER_STORE_PREFS, Context.MODE_PRIVATE).edit().remove(item).apply()
 }
+
+private const val FRED_ITEM = "fred.key"
 
 /** Reset to defaults: the shipped order, every broker on (connections are kept). */
 fun ChartModel.resetDataSources() {
@@ -109,8 +120,13 @@ fun DataSourcesEffect(model: ChartModel, demo: Boolean, openNow: Boolean) {
     val ctx = LocalContext.current
     LaunchedEffect(Unit) {
         val creds = JSONObject()
-        if (!demo) withContext(Dispatchers.IO) { for (id in BROKER_IDS) brokerStoreGet(ctx, id)?.let { creds.put(id, it) } }
+        var fred: String? = null
+        if (!demo) withContext(Dispatchers.IO) {
+            for (id in BROKER_IDS) brokerStoreGet(ctx, id)?.let { creds.put(id, it) }
+            fred = storeGet(ctx, FRED_ITEM)?.takeIf { it.isNotEmpty() }
+        }
         model.brokerCall(JSONObject().put("fn", "brokerLoad").put("credentials", creds))
+        fred?.let { model.brokerCall(JSONObject().put("fn", "fredSetKey").put("key", it)) }
         dataSourcesRevision.intValue++
         if (openNow) dataSourcesOpen.value = true
     }
@@ -124,7 +140,7 @@ fun DataSourcesEffect(model: ChartModel, demo: Boolean, openNow: Boolean) {
 fun DataSourcesEntry(@Suppress("UNUSED_PARAMETER") model: ChartModel) {
     ListItem(
         headlineContent = { Text("Data sources") },
-        supportingContent = { Text("Brokerage accounts for real-time quotes, charts and option chains (read-only)") },
+        supportingContent = { Text("Brokerage accounts for real-time quotes, charts and option chains (read-only), and the FRED API key") },
         modifier = Modifier.clickable { dataSourcesOpen.value = true },
     )
 }
@@ -156,9 +172,43 @@ private fun DataSourcesDialog(model: ChartModel, onDismiss: () -> Unit) {
                             BrokerCard(model, r, list, usable, open == r.optString("id")) { open = if (open == r.optString("id")) null else r.optString("id") }
                         }
                     }
+                    FredKeyCard(model)
                 }
             }
         }
+    }
+}
+
+/** FRED: the API key (masked, never shown again once saved), Remove, and FRED's page for a free key. */
+@Composable
+private fun FredKeyCard(model: ChartModel) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var st by remember { mutableStateOf(model.brokerCall(JSONObject().put("fn", "fredStatus"))) }
+    var draft by remember { mutableStateOf("") }
+    fun set(key: String) {
+        draft = ""
+        st = model.brokerCall(JSONObject().put("fn", "fredSetKey").put("key", key))
+        scope.launch(Dispatchers.IO) { if (key.isEmpty()) storeDelete(ctx, FRED_ITEM) else storeSet(ctx, FRED_ITEM, key) }
+    }
+    val has = st.optBoolean("hasKey")
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("FRED", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+        Text(st.optString("blurb"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedTextField(
+            value = draft, onValueChange = { draft = it }, singleLine = true,
+            label = { Text(st.optString("title", "FRED API key")) },
+            placeholder = { Text(if (has) "Key saved" else st.optString("placeholder")) },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = { draft.trim().takeIf { it.isNotEmpty() }?.let { set(it) } }, enabled = draft.isNotBlank()) { Text("Save") }
+            if (has) OutlinedButton(onClick = { set("") }) { Text("Remove") }
+            TextButton(onClick = { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(st.optString("keyPage")))) } }) { Text("Get a free key") }
+        }
+        Text(if (has) "A key is saved, encrypted with this device's Keystore." else "No key saved.", style = MaterialTheme.typography.bodySmall)
     }
 }
 
