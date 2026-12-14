@@ -237,6 +237,8 @@ jobs:
           run vwap-week-bands CHARTIZER_DEMO=1 CHARTIZER_INTERVAL=15m CHARTIZER_SETTINGS="$VW"
           # The chart's right-click menu over the volume (selected, drawn stronger): Visual order, Arrange all, Hide volume.
           screen chart-menu-volume CHARTIZER_DEMO=1 CHARTIZER_STUDIES=BB CHARTIZER_CHART_MENU=volume
+          # Undo of the person's own change: RSI then MACD added, one Ctrl+Z (RSI stays, MACD is gone).
+          screen undo-own-change XDG_CONFIG_HOME=$RUNNER_TEMP/undo-config CHARTIZER_DEMO=1 CHARTIZER_UNDO_DEMO=1
           screen search-toyota CHARTIZER_DEMO=1 CHARTIZER_SEARCH=toyota
           screen search-crude CHARTIZER_DEMO=1 CHARTIZER_SEARCH=crude
           screen search-btc-venues CHARTIZER_DEMO=1 CHARTIZER_SEARCH=btc

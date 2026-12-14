@@ -56,6 +56,7 @@ fn load_layouts() -> LayoutFile {
 fn save_layouts(f: &LayoutFile) {
     let _ = std::fs::create_dir_all(crate::config_dir());
     let _ = std::fs::write(layouts_path(), serde_json::to_string_pretty(&f.to_json()).unwrap_or_default());
+    crate::undo::changed();
 }
 
 /// Which chart a point of the area is in, and the point in that chart's own coordinates.

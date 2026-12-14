@@ -33,6 +33,7 @@ mod style;
 mod themes;
 mod sync;
 mod timeframes;
+mod undo;
 mod zoom;
 
 use adw::prelude::*;
@@ -102,6 +103,7 @@ pub(crate) fn save_lists(f: &WatchlistFile) {
     let d = config_dir();
     let _ = std::fs::create_dir_all(&d);
     let _ = std::fs::write(d.join("watchlists.json"), f.to_json());
+    undo::changed();
 }
 
 fn apply_theme(st: &mut State) {
@@ -433,6 +435,11 @@ fn build(app: &adw::Application) {
         tools.append(Some("Options"), Some("win.options"));
         tools.append(Some("Portfolios"), Some("win.portfolios"));
         menu.append_section(None, &tools);
+        let edit = gio::Menu::new();
+        edit.append(Some("Undo"), Some("win.undo"));
+        edit.append(Some("Redo"), Some("win.redo"));
+        menu.append_section(None, &edit);
+        undo::install(app, &state, &ui);
         let general = gio::Menu::new();
         general.append(Some("Settings"), Some("win.settings"));
         menu.append_section(None, &general);

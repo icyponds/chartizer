@@ -66,6 +66,7 @@ pub fn set_folded(on: bool) {
     }
     let _ = std::fs::create_dir_all(crate::config_dir());
     let _ = std::fs::write(crate::config_dir().join("prefs.json"), chartizer_core::prefs::file_text(&m));
+    crate::undo::changed();
     if let Some(f) = SET_FOLDED.with(|f| f.borrow().clone()) {
         f(on);
     }

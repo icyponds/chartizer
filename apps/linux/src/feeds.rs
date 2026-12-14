@@ -109,6 +109,7 @@ fn choose_index(state: &Shared, ui: &Rc<Ui>, symbol: &str, feed: Option<&str>) {
     let Some(next) = r["prefs"].as_str() else { return };
     let _ = std::fs::create_dir_all(config_dir());
     let _ = std::fs::write(prefs_path(), next);
+    crate::undo::changed();
     chartizer_data::crypto::load_feeds(next);
     sync(state);
     load(state, ui);
@@ -167,6 +168,7 @@ fn choose(state: &Shared, ui: &Rc<Ui>, symbol: &str, feed: Option<&str>) {
     let next = chartizer_core::crypto::set_feed_in_prefs(&old, symbol, feed);
     let _ = std::fs::create_dir_all(config_dir());
     let _ = std::fs::write(prefs_path(), &next);
+    crate::undo::changed();
     chartizer_data::crypto::load_feeds(&next);
     sync(state);
     load(state, ui);

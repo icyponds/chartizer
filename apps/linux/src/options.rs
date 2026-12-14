@@ -50,6 +50,7 @@ fn set_pref(key: &str, v: Option<Value>) {
     };
     let _ = std::fs::create_dir_all(crate::config_dir());
     let _ = std::fs::write(crate::config_dir().join("prefs.json"), chartizer_core::prefs::file_text(&m));
+    crate::undo::changed();
 }
 
 /// The chain's columns each side ("options.columns"; the shipped ones by default).
@@ -199,10 +200,11 @@ pub fn show_builder(ui: &Rc<Ui>) {
 /// Mac's), or loads / deletes a saved one.
 fn strategies(command: &str, name: &str) -> Value {
     let path = crate::config_dir().join("strategies.json");
-    let r = chartizer_ffi::control::run(None, &json!({"command": command, "args": {"name": name, "open": false}, "state": {"localDir": crate::config_dir(), "strategies": std::fs::read_to_string(&path).unwrap_or_default()}}));
+    let r = chartizer_ffi::control::run(None, &json!({"command": command, "args": {"name": name, "open": false}, "state": {"localDir": crate::config_dir(), "strategies": std::fs::read_to_string(&path).unwrap_or_default(), "shellUndo": true}}));
     if let Some(text) = r["changes"]["strategies"].as_str() {
         let _ = std::fs::create_dir_all(crate::config_dir());
         let _ = std::fs::write(&path, text);
+        crate::undo::changed();
     }
     r
 }

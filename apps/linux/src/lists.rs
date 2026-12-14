@@ -217,6 +217,7 @@ pub fn toggle_collapsed(state: &Shared, ui: &Rc<Ui>, section: &str) {
     }
     let _ = std::fs::create_dir_all(crate::config_dir());
     let _ = std::fs::write(crate::config_dir().join("prefs.json"), chartizer_core::prefs::file_text(&m));
+    crate::undo::changed();
     fill_list(state, ui);
 }
 

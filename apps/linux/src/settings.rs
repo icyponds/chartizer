@@ -19,6 +19,7 @@ pub fn save(state: &Shared) {
     // Written over the old file: keys another device synced (the Mac's settings.json) are kept.
     let old = std::fs::read_to_string(d.join("chart.json")).unwrap_or_default();
     let _ = std::fs::write(d.join("chart.json"), chartizer_core::sync::overlay(&old, &state.borrow().s.settings_json()));
+    crate::undo::changed();
 }
 
 fn cmd(state: &Shared, ui: &Rc<Ui>, v: Value) -> Value {

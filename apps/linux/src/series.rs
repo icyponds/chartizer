@@ -55,6 +55,7 @@ fn save_layers(state: &Shared, layers: &Value) {
     }
     let _ = std::fs::create_dir_all(config_dir());
     let _ = std::fs::write(&p, chartizer_core::prefs::file_text(&m));
+    crate::undo::changed();
     crate::prefs::apply_all(state, &json!({"chart.layers": layers}));
 }
 

@@ -188,6 +188,7 @@ fn dispatch(req: Value) -> Value {
                     CTX.with(|c| {
                         if let Some((state, ui)) = c.borrow().as_ref() {
                             apply(state, ui, &changes);
+                            crate::undo::rebase(state);
                             if mutates {
                                 show_toast(state, ui, &name);
                             }
@@ -202,7 +203,7 @@ fn dispatch(req: Value) -> Value {
 }
 
 /// What the core needs from the shell: the files it edits and the chart's defaults.
-fn state_json(state: &Shared) -> Value {
+pub(crate) fn state_json(state: &Shared) -> Value {
     let st = state.borrow();
     json!({
         "watchlists": st.lists.to_json(),
@@ -238,13 +239,15 @@ fn handle(state: &Shared, ui: &Rc<Ui>, req: &Value) -> Step {
 }
 
 /// Runs a chart command on the main thread and applies what it changed.
-fn run_session(state: &Shared, ui: &Rc<Ui>, mut q: Value, toast: bool) -> Value {
+pub(crate) fn run_session(state: &Shared, ui: &Rc<Ui>, mut q: Value, toast: bool) -> Value {
     q["state"] = state_json(state);
     let r = {
         let mut st = state.borrow_mut();
         control::run(Some(&mut st.s), &q)
     };
     apply(state, ui, &r["changes"]);
+    // The history already holds this change (or put it back): the next change of the person's starts from here.
+    crate::undo::rebase(state);
     if toast && r["mutates"] == true {
         show_toast(state, ui, q["command"].as_str().unwrap_or(""));
     }

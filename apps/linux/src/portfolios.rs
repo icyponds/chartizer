@@ -185,6 +185,7 @@ fn edit(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, op: Value) -> Option<
         let f = r["file"].as_str().unwrap_or("").to_string();
         let _ = std::fs::create_dir_all(config_dir());
         let _ = std::fs::write(path(), &f);
+        crate::undo::changed();
         ed.borrow_mut().file = f;
     }
     if let Some(id) = r["id"].as_str() {
