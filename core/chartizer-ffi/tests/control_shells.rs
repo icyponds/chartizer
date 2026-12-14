@@ -36,6 +36,7 @@ fn every_shell_command_has_an_answer_on_each_desktop_port() {
     assert_eq!(call(json!({"fn": "controlShellSupports", "command": "set_pane_symbol", "platform": "windows"}))["supported"], true);
     assert_eq!(call(json!({"fn": "controlShellSupports", "command": "new_window", "platform": "windows"}))["supported"], true);
     assert_eq!(call(json!({"fn": "controlShellSupports", "command": "new_tab", "platform": "windows"}))["supported"], true);
+    assert!(call(json!({"fn": "controlUndoDepth"}))["depth"].is_u64());
     assert_eq!(call(json!({"fn": "gridName", "preset": {"groups": [2, 2], "columns": false}}))["name"], "2 × 2");
     assert_eq!(call(json!({"fn": "studyShorts", "kinds": ["Stochastic RSI", "nope"]})), json!(["Stoch RSI"]));
     assert!(single_window(&json!({})).is_ok());

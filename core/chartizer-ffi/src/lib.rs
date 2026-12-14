@@ -523,6 +523,8 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
         "controlTools" => control::tools(),
         "controlInfo" => control::info(v["command"].as_str().unwrap_or("")),
         // Shell commands' shared logic: a grid's shared / own timeframes, the bubble show_event_card means.
+        // How many agent steps the core can undo (a shell keeping its own window steps orders them by it).
+        "controlUndoDepth" => serde_json::json!({"depth": control::undo_depth()}),
         "controlShellSupports" => serde_json::json!({"supported": control::shell_supports(v["command"].as_str().unwrap_or(""), v["platform"].as_str().unwrap_or(""))}),
         // A grid's name ("2x1", "1+2"…) and its charts' indicators by short name, for a shell's list_windows.
         "gridName" => serde_json::json!({"name": GridPreset::from_json(&v["preset"]).map(|p| p.name()).unwrap_or_default()}),
