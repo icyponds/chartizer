@@ -292,7 +292,7 @@ struct ChartView: View {
                 .onChanged { g in eventPopover = nil; drag(g, plot: plot) }
                 .onEnded { _ in
                     let moved = dragStart != nil && !options.autoScale
-                    dragStart = nil; dragHandle = nil
+                    dragStart = nil; dragHandle = nil; core.viewOp(4, 1)
                     if moved { reportPriceScale() }
                     endPaneStretch()
                 })
@@ -300,7 +300,7 @@ struct ChartView: View {
                 .onChanged { g in pinch(g, plot: plot) }
                 .onEnded { _ in
                     if pricePinchStart != nil { pricePinchStart = nil; reportPriceScale() }
-                    zoomStart = nil; endPaneStretch()
+                    zoomStart = nil; core.viewOp(4, 0); endPaneStretch()
                 })
             // While a drawing tool is picked, two quick taps are two points, not "reset view".
             // On the price axis (the chart's or a pane's) it puts that scale back on auto.
@@ -354,11 +354,11 @@ struct ChartView: View {
         .onChange(of: syncView) { _, v in applyView(v) }
         .onChange(of: store.panRequest) { _, r in
             guard paneEditable, let r else { return }
-            rightOffset = r.latest ? homeOffset : clampOffset(rightOffset + r.bars)
+            setView(offset: r.latest ? homeOffset : clampOffset(rightOffset + r.bars))
         }
         .onChange(of: rightOffset) { _, o in if paneEditable { store.panOffset = o } }
         // A chart sitting at the latest bar follows a new right margin.
-        .onChange(of: store.rightMargin) { old, new in if abs(rightOffset + Double(old)) < 0.5 { rightOffset = -Double(new) } }
+        .onChange(of: store.rightMargin) { old, new in if abs(rightOffset + Double(old)) < 0.5 { setView(offset: -Double(new)) } }
         // Event cards opened or closed by an AI agent (show_event_card), on the live chart.
         .onChange(of: store.eventCardRequest) { _, r in
             guard paneEditable, let r else { return }
@@ -419,7 +419,7 @@ struct ChartView: View {
                         return
                     }
                     if zoomStart == nil { zoomStart = visibleCount }
-                    visibleCount = ChartViewport.pinchZoom(zoomStart!, magnification: g.magnification, plotWidth: ref.plotWidth, n: bars.count)
+                    adopt(core.viewOp(2, Double(g.magnification), .nan, 0, Double(ref.plotWidth)))
     }
 
     // MARK: Price axis stretch
@@ -472,8 +472,9 @@ struct ChartView: View {
         guard let v, bars.count > 1 else { return }
         let a = bars.lastIndex { $0.time <= v.start } ?? 0, b = bars.lastIndex { $0.time <= v.end } ?? 0
         let count = clampCount(Double(max(b - a, 10))), off = Double(bars.count - 1 - b)
-        if abs(count - visibleCount) > 0.5 { visibleCount = count }
-        if abs(off - rightOffset) > 0.5 { rightOffset = clampOffset(off) }
+        let c: Double = abs(count - visibleCount) > 0.5 ? count : visibleCount
+        let o: Double = abs(off - rightOffset) > 0.5 ? ChartViewport.clampOffset(off, count: c, n: bars.count) : rightOffset
+        setView(count: c, offset: o)
     }
 
     /// Sets the zoom without saving it again (it's already the saved one).
@@ -490,17 +491,24 @@ struct ChartView: View {
 
     private func applyZoom(_ z: Double) {
         // Room left past the last bar (for the next earnings date) shrinks with the zoom, so the candles stay in view.
-        guard let v = ChartViewport.applyZoom(z, count: visibleCount, offset: rightOffset, plotWidth: ref.plotWidth, n: bars.count) else { return }
+        let v: CoreChart.ViewState = core.viewOp(5, z, .nan, 0, Double(ref.plotWidth))
+        guard v.moved else { return }
         restoringZoom = true
-        visibleCount = v.count
-        if v.offset != rightOffset { rightOffset = v.offset }
+        adopt(v)
     }
 
     /// The shipped zoom: 150 bars on a Mac, about 5 points per bar on a phone.
     private var defaultCount: Double {
         Platform.isMac || ref.plotWidth >= 700 || ref.plotWidth <= 1 ? 150 : clampCount(max(40, ref.plotWidth / 5))
     }
-    private func resetView() { visibleCount = defaultCount; rightOffset = homeOffset; manualRange = nil; onSetAutoScale(true) }
+    private func resetView() { setView(count: defaultCount, offset: homeOffset); manualRange = nil; onSetAutoScale(true) }
+    /// The session's view after it moved: ChartView's copies follow (they redraw the chart and run the observers).
+    private func adopt(_ v: CoreChart.ViewState) {
+        if v.count != visibleCount { visibleCount = v.count }
+        if v.offset != rightOffset { rightOffset = v.offset }
+    }
+    /// Moves the session's view (NaN keeps that number).
+    private func setView(count: Double = .nan, offset: Double = .nan) { adopt(core.viewOp(0, count, offset)) }
     /// Where the chart sits at the latest bar: the right margin's empty bars after the last candle.
     private var homeOffset: Double { -Double(store.rightMargin) }
     /// Candles between about 60 px wide (zoomed in) and 1 px (zoomed out), whatever the length of the history.
@@ -517,12 +525,8 @@ struct ChartView: View {
             // sheet) lies over the chart, and the wheel over that window must scroll that window.
             guard hover != nil, !ref.locked, WindowTracker.id(of: e.window) != nil else { return e }
             let dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
-            if abs(dx) > abs(dy) {
-                rightOffset = ChartViewport.scrollPan(rightOffset, dx: dx, plotWidth: ref.plotWidth, count: viewCount, n: bars.count)
-            } else if dy != 0 {
-                // dy > 0 zooms in, dy < 0 zooms out.
-                visibleCount = ChartViewport.scrollZoom(visibleCount, dy: dy, precise: e.hasPreciseScrollingDeltas, plotWidth: ref.plotWidth, n: bars.count)
-            }
+            // Sideways pans; dy > 0 zooms in, dy < 0 zooms out.
+            adopt(core.viewOp(1, Double(dx), Double(dy), e.hasPreciseScrollingDeltas ? 1 : 0, Double(ref.plotWidth)))
             return nil
         }
         #endif
@@ -571,7 +575,7 @@ struct ChartView: View {
             setManual(ChartViewport.axisStretch(s.range, ty: Double(g.translation.height)))
             return
         }
-        rightOffset = ChartViewport.dragPan(s.offset, tx: Double(g.translation.width), perBar: f.perBar, count: visibleCount, n: bars.count)
+        adopt(core.viewOp(3, Double(g.translation.width), Double(f.perBar)))
         // While auto is on, small vertical wobble during a sideways pan doesn't unfix the scale.
         guard !options.autoScale || abs(g.translation.height) > 12 else { return }
         setManual(ChartViewport.dragPrice(s.range, ty: Double(g.translation.height), plotHeight: plot.height, inverted: options.inverted))
@@ -791,6 +795,7 @@ struct ChartView: View {
     private var core: CoreChart {
         if let c = ref.core { return c }
         let c = CoreChart(dark: T.dark)
+        c.viewOp(0, visibleCount, rightOffset)
         ref.core = c
         return c
     }
@@ -821,7 +826,7 @@ struct ChartView: View {
         let stretch: (k: Int, stretch: Double)? = paneStretch.flatMap { (d: (id: UUID, k: Double)) -> (k: Int, stretch: Double)? in
             ps.firstIndex { $0.id == d.id }.map { (k: $0, stretch: d.k) }
         }
-        core.view(size: size, rightOffset: rightOffset, visibleCount: viewCount, manual: manualRange, hover: hover,
+        core.view(size: size, manual: manualRange, hover: hover,
                   sync: hover == nil ? syncTime : nil, paneDrag: drag, paneStretch: stretch, keepouts: keepouts)
         core.paint(ctx)
     }
@@ -1020,7 +1025,7 @@ struct ChartView: View {
         // Leave room past the last candle so the next earnings date shows.
         if let next = fin?.nextEarnings, rightOffset == homeOffset, !bars.isEmpty {
             let ahead = index(of: next) - Double(bars.count - 1)
-            if ahead > 0, ahead < visibleCount * 0.3 { rightOffset = min(homeOffset, -(ahead + 3)) }
+            if ahead > 0, ahead < visibleCount * 0.3 { setView(offset: min(homeOffset, -(ahead + 3))) }
         }
     }
 

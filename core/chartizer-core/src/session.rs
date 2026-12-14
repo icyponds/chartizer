@@ -91,6 +91,8 @@ pub struct Session {
     /// The shell's own rule for 24-hour VWAP sessions, when it mirrors one (the Mac's counts perpetual-backed index
     /// names too); else `utc_sessions`.
     pub utc_override: Option<bool>,
+    /// A pinch's starting count and a drag's starting offset, while one is under way.
+    pub view_gesture: (Option<f64>, Option<f64>),
     /// From the last recompute, for a shell's legend and hit tests: the hidden averages' values by id and hidden
     /// compare lines (lined up with the bars) by symbol (the shown ones are the chart's), and each event marker's bar
     /// and place in `events`.
@@ -175,6 +177,7 @@ impl Session {
             prefs: Default::default(),
             study_outputs: vec![],
             utc_override: None,
+            view_gesture: (None, None),
             ma_values: vec![],
             compare_values: vec![],
             event_slots: vec![],
@@ -375,6 +378,59 @@ impl Session {
         }
         self.bars_for = key;
         self.recompute();
+    }
+
+    /// Sets the bars across the plot and the bars scrolled off the right as they are (NaN: keeps that one); the
+    /// shell's own moves (a restored zoom, a synced range, a reset) come in here.
+    pub fn view_set(&mut self, count: f64, offset: f64) {
+        if !count.is_nan() {
+            self.chart.visible_count = count;
+        }
+        if !offset.is_nan() {
+            self.chart.right_offset = offset;
+        }
+    }
+
+    /// A wheel or trackpad scroll over a plot `plot_width` wide: sideways pans, otherwise `dy` > 0 zooms in
+    /// (`precise`: a trackpad's deltas).
+    pub fn view_scroll(&mut self, dx: f64, dy: f64, precise: bool, plot_width: f64) {
+        let (n, c) = (self.chart.bars.len(), &mut self.chart);
+        if dx.abs() > dy.abs() {
+            c.right_offset = crate::viewport::scroll_pan(c.right_offset, dx, plot_width, c.visible_count, n);
+        } else if dy != 0.0 {
+            c.visible_count = crate::viewport::scroll_zoom(c.visible_count, dy, precise, plot_width, n);
+        }
+    }
+
+    /// A pinch over the plot, `magnification` since it began (the count it began with is kept until `view_end`).
+    pub fn view_pinch(&mut self, magnification: f64, plot_width: f64) {
+        let start = *self.view_gesture.0.get_or_insert(self.chart.visible_count);
+        self.chart.visible_count = crate::viewport::pinch_zoom(start, magnification, plot_width, self.chart.bars.len());
+    }
+
+    /// A drag `tx` points sideways since it began, at `per_bar` points a bar (the offset it began with is kept until
+    /// `view_end`).
+    pub fn view_drag(&mut self, tx: f64, per_bar: f64) {
+        let start = *self.view_gesture.1.get_or_insert(self.chart.right_offset);
+        self.chart.right_offset = crate::viewport::drag_pan(start, tx, per_bar, self.chart.visible_count, self.chart.bars.len());
+    }
+
+    /// The pinch (`drag` false) or the drag is over.
+    pub fn view_end(&mut self, drag: bool) {
+        if drag {
+            self.view_gesture.1 = None;
+        } else {
+            self.view_gesture.0 = None;
+        }
+    }
+
+    /// A zoom set from outside (the saved candle width, an agent): `target` bars across, the room past the last bar
+    /// shrunk with it. False when the count hardly changes (nothing moves).
+    pub fn view_zoom(&mut self, target: f64, plot_width: f64) -> bool {
+        let c = &mut self.chart;
+        let Some((count, offset)) = crate::viewport::apply_zoom(target, c.visible_count, c.right_offset, plot_width, c.bars.len()) else { return false };
+        (c.visible_count, c.right_offset) = (count, offset);
+        true
     }
 
     pub fn reset_view(&mut self) {

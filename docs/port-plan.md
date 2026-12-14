@@ -423,6 +423,15 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
       antialiasing noise in drawings); AI control: 0 of 272 answers differ. Frame times: on screen 3.73 vs 4.15 ms
       (means of 5 rounds), draw equal (the second copy's slot reads 0.012–0.019 ms higher with the same build in
       both); the core's recompute alone 0.150 vs 0.149 ms. Mac stripped binary 10,257,808 bytes.
+    - [x] (d2) The bars in view are the session's: the wheel / trackpad scroll, the pinch zoom and the drag pan run in
+      the session on its own count and offset (`cz_view`; it keeps a pinch's and a drag's start until each ends), and
+      ChartView's moves (a restored or agent zoom, pan_chart, a synced range, the right margin, reset, room for the
+      next earnings) go in through it; ChartView's `visibleCount` / `rightOffset` only follow the session's answers
+      (they drive the redraw and the save / sync observers), and `cz_mirror_view` no longer carries them. The
+      viewport's pan / zoom wrappers left ChartViewport.swift. chart-compare against (d1): 0 differences on the chart
+      canvas but the noise the old build shows against itself (99 px ±1 in base, 3 px drawings); AI control: 0 of 272
+      differ. Frame times: on screen 3.56 vs 3.53 ms, draw 0.55 vs 0.52 ms (means of 4 rounds; draw within the
+      second slot's bias). Mac stripped binary 10,257,856 bytes.
   - [ ] (e) The session commands to cz_control.
 
 ### 8. AI control

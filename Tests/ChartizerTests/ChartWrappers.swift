@@ -184,3 +184,10 @@ extension ChartSeries {
         return idx
     }
 }
+
+extension ChartViewport {
+    /// Sideways scroll of `dx` points (the app scrolls through the session's `cz_view`).
+    static func scrollPan(_ offset: Double, dx: Double, plotWidth: CGFloat, count: Double, n: Int) -> Double {
+        one(3, 5, offset, dx, Double(plotWidth), count, Double(n)) ?? offset
+    }
+}

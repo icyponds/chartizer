@@ -185,8 +185,8 @@ impl Session {
     /// The view the Swift chart is at (viewport, crosshair, another chart's crosshair time) for the next render.
     pub fn mirror_view(&mut self, m: &MirrorView) {
         self.size = (m.width, m.height);
-        self.chart.right_offset = m.right_offset;
-        self.chart.visible_count = m.visible_count;
+        // NaN: the session's own (a shell that moves the view through `view_*`).
+        self.view_set(m.visible_count, m.right_offset);
         self.chart.manual_range = m.manual_range;
         self.chart.hover = m.hover;
         self.chart.sync_time = m.sync_time;

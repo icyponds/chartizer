@@ -59,6 +59,47 @@ pub extern "C" fn cz_mirror_studies(h: *mut Session, ids: *const c_char) -> *mut
     .unwrap_or(std::ptr::null_mut())
 }
 
+/// Moves the session's view and gives it back (`out`: bars across, bars scrolled off the right). `op` 0 sets them
+/// (`a`, `b`; NaN keeps one), 1 a scroll (`a` dx, `b` dy, `c` precise, `d` plot width), 2 a pinch (`a`
+/// magnification, `d` plot width), 3 a drag (`a` points sideways, `b` points a bar), 4 ends the pinch (`a` 0) or the drag (1), 5 a zoom
+/// from outside (`a` bars, `d` plot width; returns 0 when nothing moves). -1 on a bad call.
+#[no_mangle]
+pub extern "C" fn cz_view(h: *mut Session, op: i32, a: f64, b: f64, c: f64, d: f64, out: *mut f64) -> i32 {
+    guarded(|| {
+        let Some(s) = session(h) else { return -1 };
+        let moved = match op {
+            0 => {
+                s.view_set(a, b);
+                true
+            }
+            1 => {
+                s.view_scroll(a, b, c != 0.0, d);
+                true
+            }
+            2 => {
+                s.view_pinch(a, d);
+                true
+            }
+            3 => {
+                s.view_drag(a, b);
+                true
+            }
+            4 => {
+                s.view_end(a != 0.0);
+                true
+            }
+            5 => s.view_zoom(a, d),
+            _ => return -1,
+        };
+        if !out.is_null() {
+            let o = unsafe { std::slice::from_raw_parts_mut(out, 2) };
+            o[0] = s.chart.visible_count;
+            o[1] = s.chart.right_offset;
+        }
+        moved as i32
+    })
+}
+
 /// What the session computed in its last recompute for a shell's legend and hit tests (`*len` numbers, owned by the
 /// session until its next recompute): `kind` 0 an average's values (`key`: its id), 1 a compare line lined up with the
 /// bars (`key`: its symbol), 2 the event markers as (bar, place in the mirrored events) pairs. NULL when there is none.
@@ -288,6 +329,39 @@ mod tests {
         let mut n = 0;
         assert!(!cz_drawlist_nums(d, &mut n).is_null() && n > 0);
         cz_drawlist_free(d);
+        cz_chart_free_for_test(h);
+    }
+
+    #[test]
+    fn moves_the_view() {
+        use chartizer_core::viewport::{drag_pan, pinch_zoom, scroll_pan};
+        let h = Box::into_raw(Box::new(Session::new(false)));
+        let bars: Vec<f64> = (0..500).flat_map(|i| [i as f64 * 86_400.0, 100.0, 101.0, 99.0, 100.5, 1000.0]).collect();
+        assert_eq!(cz_mirror_bars(h, bars.as_ptr(), 500, std::ptr::null()), 1);
+        let mut o = [0.0; 2];
+        assert_eq!(cz_view(h, 0, 100.0, -5.0, 0.0, 0.0, o.as_mut_ptr()), 1);
+        assert_eq!(o, [100.0, -5.0]);
+        // NaN in the mirrored view keeps the session's own.
+        let view = [800.0, 500.0, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN];
+        assert_eq!(cz_mirror_view(h, view.as_ptr(), view.len()), 1);
+        assert_eq!(cz_view(h, 0, f64::NAN, f64::NAN, 0.0, 0.0, o.as_mut_ptr()), 1);
+        assert_eq!(o, [100.0, -5.0]);
+        cz_view(h, 1, 30.0, 2.0, 1.0, 700.0, o.as_mut_ptr());
+        assert_eq!(o, [100.0, scroll_pan(-5.0, 30.0, 700.0, 100.0, 500)]);
+        let off = o[1];
+        // A pinch measures from the count it began with, until it ends; a drag from its own start meanwhile.
+        cz_view(h, 2, 2.0, f64::NAN, 0.0, 700.0, o.as_mut_ptr());
+        cz_view(h, 3, 40.0, 7.0, 0.0, 0.0, o.as_mut_ptr());
+        cz_view(h, 4, 1.0, f64::NAN, 0.0, 0.0, o.as_mut_ptr());
+        cz_view(h, 2, 4.0, f64::NAN, 0.0, 700.0, o.as_mut_ptr());
+        assert_eq!(o[0], pinch_zoom(100.0, 4.0, 700.0, 500));
+        assert_eq!(o[1], drag_pan(off, 40.0, 7.0, pinch_zoom(100.0, 2.0, 700.0, 500), 500));
+        cz_view(h, 4, 0.0, f64::NAN, 0.0, 0.0, o.as_mut_ptr());
+        cz_view(h, 2, 0.5, f64::NAN, 0.0, 700.0, o.as_mut_ptr());
+        assert_eq!(o[0], pinch_zoom(pinch_zoom(100.0, 4.0, 700.0, 500), 0.5, 700.0, 500));
+        // A zoom from outside that hardly changes the count moves nothing.
+        assert_eq!(cz_view(h, 5, o[0], f64::NAN, 0.0, 700.0, o.as_mut_ptr()), 0);
+        assert_eq!(cz_view(h, 9, 0.0, 0.0, 0.0, 0.0, o.as_mut_ptr()), -1);
         cz_chart_free_for_test(h);
     }
 

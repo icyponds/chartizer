@@ -105,6 +105,10 @@ CzStudies *cz_mirror_studies(CzChart *h, const char *ids);
 /* An average's values (kind 0, key: its id), a compare line (1, key: its symbol) or the event markers' (bar, event)
    pairs (2) from the session's last recompute; *len numbers, owned by the session. */
 const double *cz_mirror_series(CzChart *h, int32_t kind, const char *key, size_t *len);
+/* Moves the session's view and writes it to out[2] (bars across, bars off the right): op 0 set (a, b; NaN keeps),
+   1 scroll (a dx, b dy, c precise, d plot width), 2 pinch (a magnification, d plot width), 3 drag (a points, b points
+   a bar), 4 end of the pinch (a 0) or drag (a 1), 5 zoom from outside (a bars, d plot width; 0 when nothing moves). */
+int32_t cz_view(CzChart *h, int32_t op, double a, double b, double c, double d, double *out);
 CzDrawList *cz_mirror_render(CzChart *h);
 const double *cz_drawlist_nums(const CzDrawList *d, size_t *n);
 const uint8_t *cz_drawlist_text(const CzDrawList *d, size_t *n);

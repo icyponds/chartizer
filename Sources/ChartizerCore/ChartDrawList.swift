@@ -196,14 +196,26 @@ final class CoreChart {
         return s
     }
 
-    /// The view for the next render: size, right offset, bars across, hand-set range, crosshair, synced time, and the
-    /// boxes drawing labels keep clear of (legend, tools over the chart).
-    func view(size: CGSize, rightOffset: Double, visibleCount: Double, manual: (lo: Double, hi: Double)?, hover: CGPoint?, sync: Date?,
+    /// The session's view (bars across, bars scrolled off the right) after `op` moved it (cz_view: 0 set, NaN keeps;
+    /// 1 scroll; 2 pinch; 3 drag; 4 end of a pinch or drag; 5 a zoom from outside); `moved` false when nothing did.
+    struct ViewState { var count: Double; var offset: Double; var moved: Bool }
+    @discardableResult
+    func viewOp(_ op: Int32, _ a: Double = .nan, _ b: Double = .nan, _ c: Double = 0, _ d: Double = 0) -> ViewState {
+        var out: (Double, Double) = (.nan, .nan)
+        let rc: Int32 = withUnsafeMutablePointer(to: &out) { (p: UnsafeMutablePointer<(Double, Double)>) -> Int32 in
+            p.withMemoryRebound(to: Double.self, capacity: 2) { (o: UnsafeMutablePointer<Double>) -> Int32 in cz_view(handle, op, a, b, c, d, o) }
+        }
+        return ViewState(count: out.0, offset: out.1, moved: rc == 1)
+    }
+
+    /// The view for the next render (the bars in view are the session's own, `viewOp`): size, hand-set range,
+    /// crosshair, synced time, and the boxes drawing labels keep clear of (legend, tools over the chart).
+    func view(size: CGSize, manual: (lo: Double, hi: Double)?, hover: CGPoint?, sync: Date?,
               paneDrag: (k: Int, height: Double)?, paneStretch: (k: Int, stretch: Double)?, keepouts: [CGRect]) {
         let n = 13 + 4 * keepouts.count
         withUnsafeTemporaryAllocation(of: Double.self, capacity: n) { (b: UnsafeMutableBufferPointer<Double>) -> Void in
             let p = b.baseAddress!
-            p[0] = Double(size.width); p[1] = Double(size.height); p[2] = rightOffset; p[3] = visibleCount
+            p[0] = Double(size.width); p[1] = Double(size.height); p[2] = .nan; p[3] = .nan
             p[4] = manual?.lo ?? .nan; p[5] = manual?.hi ?? .nan
             p[6] = hover.map { Double($0.x) } ?? .nan; p[7] = hover.map { Double($0.y) } ?? .nan
             p[8] = sync?.timeIntervalSince1970 ?? .nan

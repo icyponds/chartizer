@@ -27,7 +27,7 @@ enum ChartViewport {
                              showVolume: showVolume, manual: manual, scale: scale) ?? nil
     }
 
-    private static func one(_ op: Int32, _ na: Int, _ a0: Double, _ a1: Double, _ a2: Double, _ a3: Double = 0, _ a4: Double = 0) -> Double? {
+    static func one(_ op: Int32, _ na: Int, _ a0: Double, _ a1: Double, _ a2: Double, _ a3: Double = 0, _ a4: Double = 0) -> Double? {
         (RustCore.viewport2(op, a0, a1, a2, a3, a4, count: na) ?? nil)?.0
     }
 
@@ -40,31 +40,6 @@ enum ChartViewport {
     static func clampCount(_ c: Double, plotWidth: CGFloat, n: Int) -> Double { one(1, 3, c, Double(plotWidth), Double(n)) ?? c }
 
     static func clampOffset(_ o: Double, count: Double, n: Int) -> Double { one(2, 3, o, count, Double(n)) ?? o }
-
-    /// Sideways scroll of `dx` points.
-    static func scrollPan(_ offset: Double, dx: Double, plotWidth: CGFloat, count: Double, n: Int) -> Double {
-        one(3, 5, offset, dx, Double(plotWidth), count, Double(n)) ?? offset
-    }
-
-    /// A drag of `tx` points from where it started.
-    static func dragPan(_ start: Double, tx: Double, perBar: CGFloat, count: Double, n: Int) -> Double {
-        one(4, 5, start, tx, Double(perBar), count, Double(n)) ?? start
-    }
-
-    /// Wheel / trackpad: dy > 0 zooms in.
-    static func scrollZoom(_ count: Double, dy: Double, precise: Bool, plotWidth: CGFloat, n: Int) -> Double {
-        one(5, 5, count, dy, precise ? 1 : 0, Double(plotWidth), Double(n)) ?? count
-    }
-
-    static func pinchZoom(_ start: Double, magnification: Double, plotWidth: CGFloat, n: Int) -> Double {
-        one(6, 4, start, magnification, Double(plotWidth), Double(n)) ?? start
-    }
-
-    /// A zoom set from outside: the count and the offset (room past the last bar shrinks with the zoom); nil when the
-    /// count hardly changes.
-    static func applyZoom(_ target: Double, count: Double, offset: Double, plotWidth: CGFloat, n: Int) -> (count: Double, offset: Double)? {
-        two(7, 5, target, count, offset, Double(plotWidth), Double(n)).map { ($0.lo, $0.hi) }
-    }
 
     /// Dragging the price axis stretches (down) or squeezes (up) the range around its middle.
     static func axisStretch(_ r: Range, ty: Double) -> Range { two(8, 3, r.lo, r.hi, ty) ?? r }
