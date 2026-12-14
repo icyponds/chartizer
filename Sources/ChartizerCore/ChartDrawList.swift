@@ -208,15 +208,25 @@ final class CoreChart {
         return ViewState(count: out.0, offset: out.1, moved: rc == 1)
     }
 
-    /// The view for the next render (the bars in view are the session's own, `viewOp`): size, hand-set range,
-    /// crosshair, synced time, and the boxes drawing labels keep clear of (legend, tools over the chart).
-    func view(size: CGSize, manual: (lo: Double, hi: Double)?, hover: CGPoint?, sync: Date?,
+    /// The session's hand-set price range (nil: auto-fitted) after `op` moved it (cz_price: 0 set, 1 price pinch,
+    /// 2 drag, 3 end of a pinch or drag).
+    func priceOp(_ op: Int32, _ a: Double = .nan, _ b: Double = .nan, _ c: Double = .nan, _ d: Double = 0, _ e: Double = 0) -> (lo: Double, hi: Double)? {
+        var out: (Double, Double) = (.nan, .nan)
+        _ = withUnsafeMutablePointer(to: &out) { (p: UnsafeMutablePointer<(Double, Double)>) -> Int32 in
+            p.withMemoryRebound(to: Double.self, capacity: 2) { (o: UnsafeMutablePointer<Double>) -> Int32 in cz_price(handle, op, a, b, c, d, e, o) }
+        }
+        return out.0.isNaN || out.1.isNaN ? nil : (out.0, out.1)
+    }
+
+    /// The view for the next render (the bars in view and the hand-set range are the session's own, `viewOp`,
+    /// `priceOp`): size, crosshair, synced time, and the boxes drawing labels keep clear of (legend, tools over the chart).
+    func view(size: CGSize, hover: CGPoint?, sync: Date?,
               paneDrag: (k: Int, height: Double)?, paneStretch: (k: Int, stretch: Double)?, keepouts: [CGRect]) {
         let n = 13 + 4 * keepouts.count
         withUnsafeTemporaryAllocation(of: Double.self, capacity: n) { (b: UnsafeMutableBufferPointer<Double>) -> Void in
             let p = b.baseAddress!
             p[0] = Double(size.width); p[1] = Double(size.height); p[2] = .nan; p[3] = .nan
-            p[4] = manual?.lo ?? .nan; p[5] = manual?.hi ?? .nan
+            p[4] = .nan; p[5] = .nan
             p[6] = hover.map { Double($0.x) } ?? .nan; p[7] = hover.map { Double($0.y) } ?? .nan
             p[8] = sync?.timeIntervalSince1970 ?? .nan
             p[9] = paneDrag.map { Double($0.k) } ?? .nan; p[10] = paneDrag?.height ?? .nan

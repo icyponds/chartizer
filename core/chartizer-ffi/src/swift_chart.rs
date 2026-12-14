@@ -100,6 +100,31 @@ pub extern "C" fn cz_view(h: *mut Session, op: i32, a: f64, b: f64, c: f64, d: f
     })
 }
 
+/// Moves the session's hand-set price range and gives it back (`out`: low, high; NaN when the range is auto-fitted).
+/// `op` 0 sets it (`a`, `b`; NaN: auto), 1 a pinch over the price axis (`a` magnification; `b`, `c` the range in view
+/// when it began), 2 a drag (`a` points down; `b`, `c` the range in view when it began; `d` the plot's height; `e` 0
+/// over the plot, 1 over an inverted plot, 2 on the price axis), 3 ends the pinch (`a` 0) or the drag (1). -1 on a
+/// bad call.
+#[no_mangle]
+pub extern "C" fn cz_price(h: *mut Session, op: i32, a: f64, b: f64, c: f64, d: f64, e: f64, out: *mut f64) -> i32 {
+    guarded(|| {
+        let Some(s) = session(h) else { return -1 };
+        match op {
+            0 => s.price_set((!a.is_nan() && !b.is_nan()).then_some((a, b))),
+            1 => s.price_pinch(a, (b, c)),
+            2 => s.price_drag(a, (b, c), e == 2.0, d, e == 1.0),
+            3 => s.price_end(a != 0.0),
+            _ => return -1,
+        }
+        if !out.is_null() {
+            let o = unsafe { std::slice::from_raw_parts_mut(out, 2) };
+            let r = s.chart.manual_range.unwrap_or((f64::NAN, f64::NAN));
+            (o[0], o[1]) = r;
+        }
+        1
+    })
+}
+
 /// What the session computed in its last recompute for a shell's legend and hit tests (`*len` numbers, owned by the
 /// session until its next recompute): `kind` 0 an average's values (`key`: its id), 1 a compare line lined up with the
 /// bars (`key`: its symbol), 2 the event markers as (bar, place in the mirrored events) pairs. NULL when there is none.
@@ -362,6 +387,33 @@ mod tests {
         // A zoom from outside that hardly changes the count moves nothing.
         assert_eq!(cz_view(h, 5, o[0], f64::NAN, 0.0, 700.0, o.as_mut_ptr()), 0);
         assert_eq!(cz_view(h, 9, 0.0, 0.0, 0.0, 0.0, o.as_mut_ptr()), -1);
+        cz_chart_free_for_test(h);
+    }
+
+    #[test]
+    fn moves_the_price_range() {
+        use chartizer_core::viewport::{axis_stretch, drag_price, pinch_price};
+        let h = Box::into_raw(Box::new(Session::new(false)));
+        let mut o = [0.0; 2];
+        assert_eq!(cz_price(h, 0, 10.0, 20.0, f64::NAN, 0.0, 0.0, o.as_mut_ptr()), 1);
+        assert_eq!(o, [10.0, 20.0]);
+        // NaN in the mirrored view keeps the session's range.
+        let view = [800.0, 500.0, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN];
+        assert_eq!(cz_mirror_view(h, view.as_ptr(), view.len()), 1);
+        assert_eq!(unsafe { &*h }.chart.manual_range, Some((10.0, 20.0)));
+        // A pinch and a drag each measure from the range they began with, until each ends.
+        cz_price(h, 1, 2.0, 10.0, 20.0, 0.0, 0.0, o.as_mut_ptr());
+        cz_price(h, 1, 4.0, 0.0, 0.0, 0.0, 0.0, o.as_mut_ptr());
+        assert_eq!(o, <[f64; 2]>::from(pinch_price((10.0, 20.0), 4.0)));
+        cz_price(h, 3, 0.0, 0.0, 0.0, 0.0, 0.0, o.as_mut_ptr());
+        cz_price(h, 2, 30.0, 12.0, 18.0, 400.0, 2.0, o.as_mut_ptr());
+        assert_eq!(o, <[f64; 2]>::from(axis_stretch((12.0, 18.0), 30.0)));
+        cz_price(h, 2, 60.0, 0.0, 0.0, 400.0, 1.0, o.as_mut_ptr());
+        assert_eq!(o, <[f64; 2]>::from(drag_price((12.0, 18.0), 60.0, 400.0, true)));
+        cz_price(h, 3, 1.0, 0.0, 0.0, 0.0, 0.0, o.as_mut_ptr());
+        cz_price(h, 0, f64::NAN, f64::NAN, 0.0, 0.0, 0.0, o.as_mut_ptr());
+        assert!(o[0].is_nan() && o[1].is_nan());
+        assert_eq!(cz_price(h, 7, 0.0, 0.0, 0.0, 0.0, 0.0, o.as_mut_ptr()), -1);
         cz_chart_free_for_test(h);
     }
 

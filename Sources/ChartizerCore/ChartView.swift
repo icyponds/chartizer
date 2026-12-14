@@ -42,8 +42,8 @@ struct ChartOptions: Equatable {
 /// stretch, not kept in old prices.
 private struct DropRange: ViewModifier {
     let keys: [String]
-    @Binding var range: (lo: Double, hi: Double)?
-    func body(content: Content) -> some View { content.onChange(of: keys) { _, _ in range = nil } }
+    let drop: () -> Void
+    func body(content: Content) -> some View { content.onChange(of: keys) { _, _ in drop() } }
 }
 
 /// A fixed price range as a stretch and shift of the auto-fitted one (see ChartView.savedPriceScale).
@@ -292,14 +292,14 @@ struct ChartView: View {
                 .onChanged { g in eventPopover = nil; drag(g, plot: plot) }
                 .onEnded { _ in
                     let moved = dragStart != nil && !options.autoScale
-                    dragStart = nil; dragHandle = nil; core.viewOp(4, 1)
+                    dragStart = nil; dragHandle = nil; core.viewOp(4, 1); _ = core.priceOp(3, 1)
                     if moved { reportPriceScale() }
                     endPaneStretch()
                 })
             .simultaneousGesture(MagnifyGesture()
                 .onChanged { g in pinch(g, plot: plot) }
                 .onEnded { _ in
-                    if pricePinchStart != nil { pricePinchStart = nil; reportPriceScale() }
+                    if pricePinchStart != nil { pricePinchStart = nil; _ = core.priceOp(3, 0); reportPriceScale() }
                     zoomStart = nil; core.viewOp(4, 0); endPaneStretch()
                 })
             // While a drawing tool is picked, two quick taps are two points, not "reset view".
@@ -395,11 +395,11 @@ struct ChartView: View {
         .onChange(of: ThemeState.shared.id) { _, _ in recompute() }
         .onChange(of: events.count) { _, _ in recompute() }
         .onChange(of: compares) { _, _ in recompute() }
-        .onChange(of: options.log) { _, _ in manualRange = nil; onSetAutoScale(true) }
-        .onChange(of: options.percent) { _, _ in manualRange = nil; onSetAutoScale(true) }
+        .onChange(of: options.log) { _, _ in setRange(nil); onSetAutoScale(true) }
+        .onChange(of: options.percent) { _, _ in setRange(nil); onSetAutoScale(true) }
         .onChange(of: options.autoScale) { _, auto in autoScaleChanged(auto) }
         .onChange(of: activeTool) { _, _ in pending = [] }
-        .modifier(DropRange(keys: [symbol, interval.rawValue, paneEditable ? String(store.priceScaleVersion) : ""], range: $manualRange))
+        .modifier(DropRange(keys: [symbol, interval.rawValue, paneEditable ? String(store.priceScaleVersion) : ""], drop: { setRange(nil) }))
     }
 
     /// Pinch: time zoom, or over the price axis a stretch of prices (that pane's, or the chart's).
@@ -414,7 +414,7 @@ struct ChartView: View {
                         }
                         guard let f = frame(plot) else { return }
                         if pricePinchStart == nil { pricePinchStart = (f.lo, f.hi) }
-                        manualRange = ChartViewport.pinchPrice(pricePinchStart!, magnification: g.magnification)
+                        manualRange = core.priceOp(1, Double(g.magnification), pricePinchStart!.lo, pricePinchStart!.hi)
                         if options.autoScale { onSetAutoScale(false) }
                         return
                     }
@@ -442,7 +442,7 @@ struct ChartView: View {
 
     private func resetPriceScale(at y: CGFloat, _ plot: CGRect) {
         if let id = paneAt(y, plot) { onPaneScale(id, nil); return }
-        manualRange = nil
+        setRange(nil)
         onSetAutoScale(true)
         onPriceScaleChange(nil)
     }
@@ -501,7 +501,9 @@ struct ChartView: View {
     private var defaultCount: Double {
         Platform.isMac || ref.plotWidth >= 700 || ref.plotWidth <= 1 ? 150 : clampCount(max(40, ref.plotWidth / 5))
     }
-    private func resetView() { setView(count: defaultCount, offset: homeOffset); manualRange = nil; onSetAutoScale(true) }
+    private func resetView() { setView(count: defaultCount, offset: homeOffset); setRange(nil); onSetAutoScale(true) }
+    /// Fixes the session's price range (nil: auto-fitted); ChartView's copy follows.
+    private func setRange(_ r: (lo: Double, hi: Double)?) { manualRange = core.priceOp(0, r?.lo ?? .nan, r?.hi ?? .nan) }
     /// The session's view after it moved: ChartView's copies follow (they redraw the chart and run the observers).
     private func adopt(_ v: CoreChart.ViewState) {
         if v.count != visibleCount { visibleCount = v.count }
@@ -565,20 +567,21 @@ struct ChartView: View {
         }
         if dragStart == nil { dragStart = (rightOffset, (f.lo, f.hi), g.startLocation.x > plot.maxX) }
         let s = dragStart!
-        // Fixes the price scale at `r` and turns "auto" off, on a vertical drag.
-        func setManual(_ r: (lo: Double, hi: Double)) {
-            manualRange = r
+        // Fixes the price scale (the session moves it from the range the drag began with) and turns "auto" off:
+        // `how` 2 on the price axis, else 0 or 1 (inverted) over the plot.
+        func setManual(_ how: Double) {
+            manualRange = core.priceOp(2, Double(g.translation.height), s.range.lo, s.range.hi, Double(plot.height), how)
             if options.autoScale { onSetAutoScale(false) }
         }
         if s.axis {
             // Dragging the price axis stretches (up) or squeezes (down) the scale around its middle.
-            setManual(ChartViewport.axisStretch(s.range, ty: Double(g.translation.height)))
+            setManual(2)
             return
         }
         adopt(core.viewOp(3, Double(g.translation.width), Double(f.perBar)))
         // While auto is on, small vertical wobble during a sideways pan doesn't unfix the scale.
         guard !options.autoScale || abs(g.translation.height) > 12 else { return }
-        setManual(ChartViewport.dragPrice(s.range, ty: Double(g.translation.height), plotHeight: plot.height, inverted: options.inverted))
+        setManual(options.inverted ? 1 : 0)
     }
 
     private func tap(at loc: CGPoint, plot: CGRect) {
@@ -796,6 +799,7 @@ struct ChartView: View {
         if let c = ref.core { return c }
         let c = CoreChart(dark: T.dark)
         c.viewOp(0, visibleCount, rightOffset)
+        _ = c.priceOp(0, manualRange?.lo ?? .nan, manualRange?.hi ?? .nan)
         ref.core = c
         return c
     }
@@ -826,7 +830,7 @@ struct ChartView: View {
         let stretch: (k: Int, stretch: Double)? = paneStretch.flatMap { (d: (id: UUID, k: Double)) -> (k: Int, stretch: Double)? in
             ps.firstIndex { $0.id == d.id }.map { (k: $0, stretch: d.k) }
         }
-        core.view(size: size, manual: manualRange, hover: hover,
+        core.view(size: size, hover: hover,
                   sync: hover == nil ? syncTime : nil, paneDrag: drag, paneStretch: stretch, keepouts: keepouts)
         core.paint(ctx)
     }
@@ -979,13 +983,13 @@ struct ChartView: View {
 
     private func autoScaleChanged(_ auto: Bool) {
         if auto {
-            manualRange = nil
+            setRange(nil)
             if savedPriceScale != nil { onPriceScaleChange(nil) }
             return
         }
         let noRange: Bool = manualRange == nil
         let noSaved: Bool = savedPriceScale == nil
-        if noRange && noSaved { manualRange = ref.lastRange }
+        if noRange && noSaved { setRange(ref.lastRange) }
     }
 
     /// The chart itself, in one Canvas (timed with CHARTIZER_FRAME_BENCH).

@@ -109,6 +109,10 @@ const double *cz_mirror_series(CzChart *h, int32_t kind, const char *key, size_t
    1 scroll (a dx, b dy, c precise, d plot width), 2 pinch (a magnification, d plot width), 3 drag (a points, b points
    a bar), 4 end of the pinch (a 0) or drag (a 1), 5 zoom from outside (a bars, d plot width; 0 when nothing moves). */
 int32_t cz_view(CzChart *h, int32_t op, double a, double b, double c, double d, double *out);
+/* Moves the session's hand-set price range and writes it to out[2] (NaN: auto): op 0 set (a, b; NaN auto), 1 price
+   pinch (a magnification; b, c the range at its start), 2 drag (a points down; b, c the range at its start; d plot
+   height; e 0 plot, 1 inverted plot, 2 price axis), 3 end of the pinch (a 0) or drag (a 1). */
+int32_t cz_price(CzChart *h, int32_t op, double a, double b, double c, double d, double e, double *out);
 CzDrawList *cz_mirror_render(CzChart *h);
 const double *cz_drawlist_nums(const CzDrawList *d, size_t *n);
 const uint8_t *cz_drawlist_text(const CzDrawList *d, size_t *n);

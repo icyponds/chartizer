@@ -18,6 +18,9 @@ use crate::{Bar, Interval};
 mod mirror;
 pub use mirror::MirrorView;
 
+/// A price range: low, high.
+pub type PriceRange = (f64, f64);
+
 /// Defaults.swift: symbol, timeframe, themes and the moving averages.
 pub mod defaults {
     use super::*;
@@ -93,6 +96,8 @@ pub struct Session {
     pub utc_override: Option<bool>,
     /// A pinch's starting count and a drag's starting offset, while one is under way.
     pub view_gesture: (Option<f64>, Option<f64>),
+    /// A price pinch's and a price drag's starting range, while one is under way.
+    pub price_gesture: (Option<PriceRange>, Option<PriceRange>),
     /// From the last recompute, for a shell's legend and hit tests: the hidden averages' values by id and hidden
     /// compare lines (lined up with the bars) by symbol (the shown ones are the chart's), and each event marker's bar
     /// and place in `events`.
@@ -178,6 +183,7 @@ impl Session {
             study_outputs: vec![],
             utc_override: None,
             view_gesture: (None, None),
+            price_gesture: (None, None),
             ma_values: vec![],
             compare_values: vec![],
             event_slots: vec![],
@@ -431,6 +437,34 @@ impl Session {
         let Some((count, offset)) = crate::viewport::apply_zoom(target, c.visible_count, c.right_offset, plot_width, c.bars.len()) else { return false };
         (c.visible_count, c.right_offset) = (count, offset);
         true
+    }
+
+    /// Fixes the price range (None: auto-fitted again).
+    pub fn price_set(&mut self, range: Option<(f64, f64)>) {
+        self.chart.manual_range = range;
+    }
+
+    /// A pinch over the price axis, `magnification` since it began, around the middle of the range it began with
+    /// (`start`, the range in view then; kept until `price_end`).
+    pub fn price_pinch(&mut self, magnification: f64, start: (f64, f64)) {
+        let s = *self.price_gesture.0.get_or_insert(start);
+        self.chart.manual_range = Some(crate::viewport::pinch_price(s, magnification));
+    }
+
+    /// A drag `ty` points down since it began, from the range in view then (`start`, kept until `price_end`): on the
+    /// price axis it stretches the range around its middle, over the plot (`plot_h` tall) it moves with the pointer.
+    pub fn price_drag(&mut self, ty: f64, start: (f64, f64), axis: bool, plot_h: f64, inverted: bool) {
+        let s = *self.price_gesture.1.get_or_insert(start);
+        self.chart.manual_range = Some(if axis { crate::viewport::axis_stretch(s, ty) } else { crate::viewport::drag_price(s, ty, plot_h, inverted) });
+    }
+
+    /// The price pinch (`drag` false) or drag is over.
+    pub fn price_end(&mut self, drag: bool) {
+        if drag {
+            self.price_gesture.1 = None;
+        } else {
+            self.price_gesture.0 = None;
+        }
     }
 
     pub fn reset_view(&mut self) {

@@ -14,6 +14,7 @@ pub struct MirrorView {
     pub height: f64,
     pub right_offset: f64,
     pub visible_count: f64,
+    /// A hand-set price range to take (None keeps the session's own: a shell that sets it through `price_*`).
     pub manual_range: Option<(f64, f64)>,
     pub hover: Option<(f64, f64)>,
     pub sync_time: Option<f64>,
@@ -187,7 +188,9 @@ impl Session {
         self.size = (m.width, m.height);
         // NaN: the session's own (a shell that moves the view through `view_*`).
         self.view_set(m.visible_count, m.right_offset);
-        self.chart.manual_range = m.manual_range;
+        if m.manual_range.is_some() {
+            self.chart.manual_range = m.manual_range;
+        }
         self.chart.hover = m.hover;
         self.chart.sync_time = m.sync_time;
         self.chart.label_keepouts = Some(m.keepouts.clone());

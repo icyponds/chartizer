@@ -432,6 +432,13 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
       canvas but the noise the old build shows against itself (99 px ±1 in base, 3 px drawings); AI control: 0 of 272
       differ. Frame times: on screen 3.56 vs 3.53 ms, draw 0.55 vs 0.52 ms (means of 4 rounds; draw within the
       second slot's bias). Mac stripped binary 10,257,856 bytes.
+    - [x] (d3) The hand-set price range is the session's: the price-axis drag, the price pinch and the vertical drag
+      run in the session (`cz_price`; it keeps each one's starting range until it ends), ChartView's clears and
+      restores (auto on, log / percent, reset, another symbol or saved scale, auto off at the last fitted range) go in
+      through it, and ChartView's `manualRange` only follows its answers; `cz_mirror_view` no longer carries it. The
+      price wrappers left ChartViewport.swift. chart-compare against (d2): 0 differences on every chart canvas, plain
+      and with the crosshair; AI control: 0 of 272 differ. Frame times: on screen 3.61 vs 3.55 ms, draw 0.54 vs
+      0.52 ms (means of 4 rounds, within the second slot's bias). Mac stripped binary 10,257,904 bytes.
   - [ ] (e) The session commands to cz_control.
 
 ### 8. AI control

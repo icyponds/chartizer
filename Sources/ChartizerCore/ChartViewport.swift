@@ -41,16 +41,6 @@ enum ChartViewport {
 
     static func clampOffset(_ o: Double, count: Double, n: Int) -> Double { one(2, 3, o, count, Double(n)) ?? o }
 
-    /// Dragging the price axis stretches (down) or squeezes (up) the range around its middle.
-    static func axisStretch(_ r: Range, ty: Double) -> Range { two(8, 3, r.lo, r.hi, ty) ?? r }
-
-    static func pinchPrice(_ r: Range, magnification: Double) -> Range { two(9, 3, r.lo, r.hi, magnification) ?? r }
-
-    /// A vertical drag moves the range with the pointer.
-    static func dragPrice(_ r: Range, ty: Double, plotHeight: CGFloat, inverted: Bool) -> Range {
-        two(10, 5, r.lo, r.hi, ty, Double(plotHeight), inverted ? 1 : 0) ?? r
-    }
-
     /// A fixed range as a stretch and shift of the auto-fitted one.
     static func priceScale(manual m: Range, auto a: Range) -> PriceScale? {
         two(11, 4, m.lo, m.hi, a.lo, a.hi).map { PriceScale(stretch: $0.lo, shift: $0.hi) }
