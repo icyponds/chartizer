@@ -61,6 +61,28 @@ internal static class ChartPainter
         return CanvasGeometry.CreateGroup(rc, segments.ToArray(), CanvasFilledRegionDetermination.Winding);
     }
 
+    // A chart uses a handful of text styles: each format is made once, not for every label of every frame.
+    private static readonly Dictionary<(bool Mono, float Size, bool Bold, bool Center), CanvasTextFormat> formats = new();
+
+    private static CanvasTextFormat Format(bool mono, float size, bool bold, bool center)
+    {
+        lock (formats)
+        {
+            if (formats.TryGetValue((mono, size, bold, center), out var f)) return f;
+            f = new CanvasTextFormat
+            {
+                FontFamily = mono ? "Cascadia Mono, Consolas" : "Segoe UI Variable Text, Segoe UI",
+                FontSize = size,
+                FontWeight = bold ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                HorizontalAlignment = center ? CanvasHorizontalAlignment.Center : CanvasHorizontalAlignment.Left,
+                VerticalAlignment = CanvasVerticalAlignment.Center,
+                WordWrapping = CanvasWordWrapping.NoWrap,
+            };
+            formats[(mono, size, bold, center)] = f;
+            return f;
+        }
+    }
+
     public static void Paint(CanvasDrawingSession ds, ICanvasResourceCreator rc, string json)
     {
         using var doc = JsonDocument.Parse(json);
@@ -110,15 +132,7 @@ internal static class ChartPainter
                 }
                 case "t":
                 {
-                    using var fmt = new CanvasTextFormat
-                    {
-                        FontFamily = op.GetProperty("m").GetBoolean() ? "Cascadia Mono, Consolas" : "Segoe UI Variable Text, Segoe UI",
-                        FontSize = F(op.GetProperty("z")),
-                        FontWeight = op.GetProperty("B").GetBoolean() ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
-                        HorizontalAlignment = op.GetProperty("a").GetInt32() == 1 ? CanvasHorizontalAlignment.Center : CanvasHorizontalAlignment.Left,
-                        VerticalAlignment = CanvasVerticalAlignment.Center,
-                        WordWrapping = CanvasWordWrapping.NoWrap,
-                    };
+                    var fmt = Format(op.GetProperty("m").GetBoolean(), F(op.GetProperty("z")), op.GetProperty("B").GetBoolean(), op.GetProperty("a").GetInt32() == 1);
                     // The anchor is the left edge or the center, vertically centered on y.
                     var x = op.GetProperty("x").GetDouble();
                     var y = op.GetProperty("y").GetDouble();

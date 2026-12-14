@@ -54,6 +54,9 @@ public sealed partial class MainWindow
             ?? new() { new(0, 0, w, h) };
     }
 
+    /// <summary>The other cells' legend line (made once).</summary>
+    private static readonly CanvasTextFormat CellLegendFormat = new() { FontFamily = "Segoe UI Variable Text", FontSize = 12 };
+
     /// <summary>Draws every chart at its frame; the active one is outlined when there are several.</summary>
     private void PaintGrid(CanvasControl sender, CanvasDrawingSession ds)
     {
@@ -75,8 +78,7 @@ public sealed partial class MainWindow
                 {
                     string legend;
                     lock (chartLock) legend = Native.Legend(cells[i]);
-                    using var fmt = new CanvasTextFormat { FontFamily = "Segoe UI Variable Text", FontSize = 12 };
-                    ds.DrawText(legend, 12, 8, IsDark ? Microsoft.UI.Colors.Gainsboro : Microsoft.UI.Colors.DimGray, fmt);
+                    ds.DrawText(legend, 12, 8, IsDark ? Microsoft.UI.Colors.Gainsboro : Microsoft.UI.Colors.DimGray, CellLegendFormat);
                 }
             }
         }
