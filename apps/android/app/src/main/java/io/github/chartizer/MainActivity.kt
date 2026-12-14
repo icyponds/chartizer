@@ -367,14 +367,23 @@ fun App(model: ChartModel, extra: (String) -> String?) {
         // Debug hook: pane_drag=<dy> drags the first indicator pane's price axis by dy points (down squeezes), as a
         // finger would, once the chart is drawn.
         extra("pane_drag")?.toDoubleOrNull()?.let { dy ->
-            kotlinx.coroutines.delay(800)
-            val f = model.lastFrames.getOrNull(model.active) ?: return@let
-            val x = f[2] - 20.0
-            val y = generateSequence(f[3] - 40.0) { it - 10.0 }.takeWhile { it > 0 }
-                .firstOrNull { y -> model.cmd("paneAxisBegin", "x" to x, "y" to y)?.let { JSONObject(it).opt("pane") } is Int } ?: return@let
-            model.cmd("paneAxisBegin", "x" to x, "y" to y)
-            model.cmd("paneAxisTo", "dy" to dy)
+            // Once the bars are in and the chart has been drawn (its size known to the session).
+            var y: Double? = null
+            var x = 0.0
+            for (attempt in 0 until 40) {
+                kotlinx.coroutines.delay(500)
+                val f = model.lastFrames.getOrNull(model.active) ?: continue
+                if (model.loading) continue
+                x = f[2] - 20.0
+                y = generateSequence(f[3] - 40.0) { it - 5.0 }.takeWhile { it > 0 }
+                    .firstOrNull { yy -> model.cmd("paneAxisBegin", "x" to x, "y" to yy)?.let { JSONObject(it).opt("pane") }.let { it is Number } }
+                if (y != null) break
+            }
+            val yy = y ?: return@let
+            model.cmd("paneAxisBegin", "x" to x, "y" to yy)
+            val r = model.cmd("paneAxisTo", "dy" to dy)
             model.cmd("paneAxisEnd")
+            android.util.Log.i("Chartizer", "pane_drag at $x,$yy: $r")
             model.afterSettingsChange()
         }
     }
@@ -422,11 +431,17 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     // Debug hook: popup=undo removes the first indicator (a change of yours), then opens the menu with Undo / Redo;
     // popup=undone also undoes it.
     var undoHook by remember { mutableStateOf(false) }
-    LaunchedEffect(popup, model.loading) {
-        if ((popup != "undo" && popup != "undone") || model.loading || undoHook) return@LaunchedEffect
-        delay(800)
-        val first = model.studyInfo.optJSONObject(0)?.optString("id") ?: return@LaunchedEffect
-        model.cmd("removeStudy", "id" to first)
+    LaunchedEffect(Unit) {
+        if (popup != "undo" && popup != "undone") return@LaunchedEffect
+        var first: String? = null
+        for (attempt in 0 until 30) {
+            delay(500)
+            model.cmd("studies")?.let { runCatching { org.json.JSONArray(it) }.getOrNull() }?.optJSONObject(0)?.optString("id")?.let { first = it }
+            if (first != null && model.lastSnap != null && !model.loading) break
+        }
+        val id = first ?: return@LaunchedEffect
+        if (model.lastSnap == null) model.lastSnap = model.snapNow()
+        model.cmd("removeStudy", "id" to id)
         model.afterSettingsChange()
         delay(1200)
         if (popup == "undone") model.undoRedo("undo", demo)
