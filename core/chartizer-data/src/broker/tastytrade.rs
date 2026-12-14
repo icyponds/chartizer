@@ -112,7 +112,25 @@ pub fn bars(ctx: &Ctx, sym: &str, interval: Interval) -> Result<Vec<Bar>, Broker
         return Err(BrokerError::Bad("No DXLink token".into()));
     };
     let (period, days) = candle_period(interval);
-    dxlink::fetch(url, token, &format!("{sym}{{={period}}}"), ctx.now - days * 86400.0)
+    let (symbol, from) = (format!("{sym}{{={period}}}"), ctx.now - days * 86400.0);
+    // Without `native-http` (the Mac and iPhone) the shell keeps the websocket: a "WEBSOCKET" request through the
+    // broker transport carries the messages to send and answers the FEED_DATA messages received (401: DXLink refused
+    // the token).
+    #[cfg(not(feature = "native-http"))]
+    {
+        let msgs: Vec<String> = dxlink::messages(token, &symbol, from).iter().map(|m| m.to_string()).collect();
+        let r = ctx
+            .http
+            .send(&super::http::Req { method: "WEBSOCKET", url: url.to_string(), headers: vec![], body: Some(serde_json::to_string(&msgs).unwrap_or_default()) })
+            .map_err(BrokerError::Network)?;
+        if r.status == 401 {
+            return Err(BrokerError::Auth(if r.body.is_empty() { "DXLink refused the quote token".into() } else { r.body }));
+        }
+        let texts: Vec<String> = serde_json::from_str(&r.body).unwrap_or_default();
+        Ok(dxlink_rows(&texts))
+    }
+    #[cfg(feature = "native-http")]
+    dxlink::fetch(url, token, &symbol, from)
 }
 
 /// For a shell that keeps the websocket (the Mac and iPhone): the quote token's DXLink address and the messages to send
@@ -129,6 +147,11 @@ pub fn dxlink_plan(ctx: &Ctx, sym: &str, interval: Interval) -> Result<(String, 
 /// The candles in the FEED_DATA messages a shell received (later ones replace earlier ones at the same time), sorted,
 /// as the chart wants them.
 pub fn dxlink_bars(messages: &[String], interval: Interval) -> Vec<Bar> {
+    super::as_chart_bars(super::BrokerId::Tastytrade, dxlink_rows(messages), interval)
+}
+
+/// The candles in FEED_DATA messages, sorted, at DXLink's own bar size.
+pub fn dxlink_rows(messages: &[String]) -> Vec<Bar> {
     let mut rows: std::collections::BTreeMap<i64, Bar> = Default::default();
     for t in messages {
         let Ok(o) = serde_json::from_str::<Value>(t) else { continue };
@@ -139,7 +162,7 @@ pub fn dxlink_bars(messages: &[String], interval: Interval) -> Vec<Bar> {
             rows.insert((b.time * 1000.0) as i64, b);
         }
     }
-    super::as_chart_bars(super::BrokerId::Tastytrade, rows.into_values().collect(), interval)
+    rows.into_values().collect()
 }
 
 pub fn option_chain(ctx: &Ctx, underlying: &str, chart_symbol: &str, expiry: Option<f64>, rate: f64) -> Result<OptionChain, BrokerError> {

@@ -707,6 +707,8 @@ struct Hub {
     off: HashSet<BrokerId>,
     served: HashMap<String, HashMap<&'static str, String>>,
     pending: HashMap<BrokerId, Pending>,
+    /// Credentials changed by a request (E*TRADE's last use) for the shell to put back in its secure store.
+    saves: Vec<(BrokerId, Creds)>,
     /// Bumped on every change the Settings page or the chart's source label should show.
     version: u64,
 }
@@ -721,7 +723,8 @@ fn with_hub<R>(f: impl FnOnce(&mut Hub) -> R) -> R {
     f(&mut g)
 }
 
-fn tokens() -> Arc<Tokens> {
+/// Short-lived access tokens, conids and notes, shared by the hub and the shells' broker calls.
+pub fn tokens() -> Arc<Tokens> {
     static T: OnceLock<Arc<Tokens>> = OnceLock::new();
     T.get_or_init(|| Arc::new(Tokens::default())).clone()
 }
@@ -800,7 +803,8 @@ pub fn status(b: BrokerId) -> Status {
     with_hub(|h| status_in(h, b, now))
 }
 
-fn set_status(b: BrokerId, s: Status) {
+/// A status the shell knows (a sign-in that just finished).
+pub fn set_status(b: BrokerId, s: Status) {
     with_hub(|h| {
         if h.statuses.get(&b) != Some(&s) {
             h.statuses.insert(b, s);
@@ -950,6 +954,28 @@ pub fn note_fallback(symbol: &str, cap: Capability) {
     }
 }
 
+/// After a broker call: a credential value the call wants saved (E*TRADE's last use, kept in the credential as the
+/// Mac keeps it) goes into the hub's copy and the shell's queue (`take_saves`).
+fn note_saves(b: BrokerId, ctx: &Ctx) {
+    let Some(t) = ctx.tokens.get(etrade::SAVE_LAST_USE, ctx.now) else { return };
+    ctx.tokens.clear_prefix(etrade::SAVE_LAST_USE);
+    with_hub(|h| {
+        let Some(c) = h.creds.get_mut(&b) else { return };
+        if c.get("token") != ctx.creds.get("token") {
+            return;
+        }
+        c.set("lastUse", t);
+        let c = c.clone();
+        h.saves.retain(|(x, _)| *x != b);
+        h.saves.push((b, c));
+    });
+}
+
+/// The credentials to write back to the secure store since the last call (each broker's latest).
+pub fn take_saves() -> Vec<(BrokerId, Creds)> {
+    with_hub(|h| std::mem::take(&mut h.saves))
+}
+
 /// A failed request: a refused sign-in asks for a new one; anything else is shown and the next source is tried.
 fn failed(b: BrokerId, e: &BrokerError) {
     match e {
@@ -1006,7 +1032,9 @@ pub fn route_quotes(symbols: &[String]) -> HashMap<String, Quote> {
             continue;
         }
         let keys: Vec<String> = map.keys().cloned().collect();
-        match quotes(b, &ctx, &keys) {
+        let r = quotes(b, &ctx, &keys);
+        note_saves(b, &ctx);
+        match r {
             Ok(q) => {
                 if !q.is_empty() {
                     succeeded(b);
@@ -1029,13 +1057,14 @@ pub fn route_bars(symbol: &str, interval: Interval) -> Option<Vec<Bar>> {
     let now = crate::now();
     for (b, ctx) in active(Capability::Bars) {
         let Some(bs) = broker_symbol(symbol, b, now) else { continue };
-        match bars(b, &ctx, &bs, interval) {
+        // As the Mac's adapters gave them: at the broker's own bar size where that is the timeframe, else resampled.
+        let r = chart_bars(b, &ctx, &bs, interval);
+        note_saves(b, &ctx);
+        match r {
             Ok(v) if !v.is_empty() => {
                 succeeded(b);
                 record(symbol, Capability::Bars, b.title());
-                let mut v = v;
-                v.sort_by(|a, b| a.time.total_cmp(&b.time));
-                return Some(chartizer_core::bars::resample(&v, interval, chrono_tz::America::New_York));
+                return Some(v);
             }
             Ok(_) => {}
             Err(e) => failed(b, &e),
@@ -1049,7 +1078,9 @@ pub fn route_option_chain(symbol: &str, expiry: Option<f64>, rate: f64) -> Optio
     let now = crate::now();
     for (b, ctx) in active(Capability::Options) {
         let Some(u) = broker_symbol(symbol, b, now) else { continue };
-        match option_chain(b, &ctx, &u, symbol, expiry, rate) {
+        let r = option_chain(b, &ctx, &u, symbol, expiry, rate);
+        note_saves(b, &ctx);
+        match r {
             Ok(mut c) if !c.calls.is_empty() || !c.puts.is_empty() => {
                 succeeded(b);
                 c.price(now.t);
@@ -1067,7 +1098,9 @@ pub fn route_option_chain(symbol: &str, expiry: Option<f64>, rate: f64) -> Optio
 pub fn route_search(q: &str) -> Vec<SearchHit> {
     let now = crate::now();
     for (b, ctx) in active(Capability::Search) {
-        if let Ok(hits) = search(b, &ctx, q) {
+        let r = search(b, &ctx, q);
+        note_saves(b, &ctx);
+        if let Ok(hits) = r {
             if !hits.is_empty() {
                 return hits.into_iter().map(|h| SearchHit { symbol: chart_symbol(&h.symbol, b, now), ..h }).collect();
             }

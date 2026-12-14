@@ -108,9 +108,10 @@ final class MemorySecretStore: SecretStore, @unchecked Sendable {
 enum BrokerSecrets {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var current: any SecretStore = KeychainSecretStore()
+    /// Swapping the store (tests) hands its credentials to the core's hub.
     static var store: any SecretStore {
         get { lock.withLock { current } }
-        set { lock.withLock { current = newValue } }
+        set { lock.withLock { current = newValue }; BrokerHub.shared.reloadCredentials() }
     }
 }
 
@@ -128,9 +129,11 @@ struct BrokerCredentials: Codable, Sendable, Equatable {
               let c = try? JSONDecoder().decode(BrokerCredentials.self, from: d) else { return BrokerCredentials() }
         return c
     }
-    func save(_ b: BrokerID) {
+    /// Writes the Keychain item; `push`: hand it to the core's hub too (false when the core made the change).
+    func save(_ b: BrokerID, push: Bool = true) {
         let s = (try? JSONEncoder().encode(self)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
         BrokerSecrets.store.write("broker.\(b.rawValue)", values.isEmpty ? "" : s)
+        if push { BrokerHub.shared.pushCredential(b) }
     }
 }
 
@@ -169,16 +172,21 @@ extension BrokerAdapter {
 
 // MARK: - Hub: order, status, routing
 
-/// The connected brokers, their order and status, and which source served what (for the chart's source label).
+/// The connected brokers, their order and status, and which source served what (for the chart's source label): the
+/// core's hub (chartizer_data::broker, through swift_broker.rs). This keeps the Keychain (each broker's credential is
+/// handed to the core when it is loaded or saved, and what the core changes is written back), prefs.json's order and
+/// on / off, the URLSession transport and the change notifications.
 final class BrokerHub: @unchecked Sendable {
     static let shared = BrokerHub()
     static let changed = Notification.Name("BrokerHubChanged")
     /// Order, on / off, a new connection or a disconnection: data should be loaded again.
     static let configChanged = Notification.Name("BrokerHubConfigChanged")
     private let lock = NSLock()
-    private var statuses: [BrokerID: BrokerStatus] = [:]
-    private var served: [String: [BrokerCapability: String]] = [:]
-    /// Tests swap the network.
+    private var version: UInt64 = 0
+    private var connected: Set<BrokerID> = []
+    private var pushedOrder: [String]?
+    private var synced = false
+    /// The transport of the hub's own requests (tests swap the network).
     var transport: any HTTPTransport = URLSessionTransport()
 
     // Order and on / off: prefs.json "data.sources" (synced with the other preferences), default Defaults.dataSources.
@@ -188,22 +196,100 @@ final class BrokerHub: @unchecked Sendable {
             for b in BrokerID.allCases where !o.contains(b) { o.append(b) }
             return o
         }
-        set { LocalPrefs.shared.set(newValue.map(\.rawValue), forKey: "data.sources"); notify(config: true) }
+        set { LocalPrefs.shared.set(newValue.map(\.rawValue), forKey: "data.sources"); syncOrder(); notify(config: true) }
     }
     var disabled: Set<BrokerID> {
         get { Set(LocalPrefs.shared.strings("data.sources.off").compactMap(BrokerID.init(rawValue:))) }
-        set { LocalPrefs.shared.set(newValue.isEmpty ? nil : newValue.map(\.rawValue).sorted(), forKey: "data.sources.off"); notify(config: true) }
+        set { LocalPrefs.shared.set(newValue.isEmpty ? nil : newValue.map(\.rawValue).sorted(), forKey: "data.sources.off"); syncOrder(); notify(config: true) }
+    }
+
+    /// A hub call (no network: answered at once).
+    @discardableResult
+    private func core(_ fn: String, _ args: [String: Any] = [:]) -> [String: Any]? {
+        ensureSynced()
+        let r = RustCore.call(fn, args)
+        if let r { apply(r) }
+        return r
+    }
+
+    /// A routed call: it waits for the brokers, so it runs on the broker queue.
+    private func routed(_ fn: String, _ args: [String: Any]) async -> [String: Any]? {
+        ensureSynced()
+        syncOrder()
+        let r = await RustBroker.call(fn, args, transport: transport)
+        if let r { apply(r) }
+        return r
+    }
+
+    /// The core's credentials and order, once (and again whenever the secret store is swapped: tests).
+    private func ensureSynced() {
+        guard lock.withLock({ () -> Bool in let first = !synced; synced = true; return first }) else { return }
+        syncOrder()
+        reloadCredentials()
+    }
+
+    private func syncOrder() {
+        let o = order.map(\.rawValue), off = disabled.map(\.rawValue).sorted()
+        let key = o + ["|"] + off
+        guard lock.withLock({ () -> Bool in let c = pushedOrder != key; pushedOrder = key; return c }) else { return }
+        if let r = RustCore.call("brokerHubOrder", ["order": o, "off": off]) { apply(r) }
+    }
+
+    /// Hands every broker's credential from the secret store to the core (IBKR's only on the Mac).
+    func reloadCredentials() {
+        lock.withLock { synced = true }
+        for b in BrokerID.allCases { pushCredential(b) }
+    }
+
+    /// The credential as saved now (with the Tradier token earlier versions kept in their own item).
+    fileprivate func pushCredential(_ b: BrokerID) {
+        var c = BrokerCredentials.load(b)
+        if b == .tradier, c["token"] == nil, let legacy = BrokerSecrets.store.read("tradier"), !legacy.isEmpty { c["token"] = legacy }
+        let cred: Any = BrokerID.available.contains(b) && !c.values.isEmpty ? c.values : NSNull()
+        if let r = RustCore.call("brokerHubCredential", ["broker": b.rawValue, "credential": cred]) { apply(r) }
+    }
+
+    /// After a hub call: credentials to write back, and notifications when something shown changed.
+    private func apply(_ r: [String: Any]) {
+        guard let h = r["hub"] as? [String: Any] else { return }
+        for (id, v) in (h["saves"] as? [String: [String: String]]) ?? [:] {
+            if let b = BrokerID(rawValue: id) { BrokerCredentials(values: v).save(b, push: false) }
+        }
+        let v = (h["version"] as? NSNumber)?.uint64Value ?? 0
+        let now = Set(((h["status"] as? [String: [String: Any]]) ?? [:]).compactMap { (k: String, s: [String: Any]) -> BrokerID? in
+            s["kind"] as? String == "connected" ? BrokerID(rawValue: k) : nil
+        })
+        let (moved, grew) = lock.withLock { () -> (Bool, Bool) in
+            let m = v != version, g = !now.isSubset(of: connected)
+            version = v; connected = now
+            return (m, g)
+        }
+        if moved { notify(config: grew) }
+    }
+
+    static func status(_ s: [String: Any]?) -> BrokerStatus {
+        let text = s?["text"] as? String ?? ""
+        switch s?["kind"] as? String {
+        case "connected": return .connected(until: (s?["until"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) })
+        case "needsSignIn": return .needsSignIn(text)
+        case "failed": return .failed(text)
+        default: return .notSetUp
+        }
     }
 
     func status(_ b: BrokerID) -> BrokerStatus {
-        if let s = lock.withLock({ statuses[b] }) { return s }
-        return adapter(b) == nil ? .notSetUp : .connected(until: nil)
+        Self.status(((core("brokerHubStatus")?["hub"] as? [String: Any])?["status"] as? [String: [String: Any]])?[b.rawValue])
     }
+
     func setStatus(_ b: BrokerID, _ s: BrokerStatus) {
-        let (changed, wasConnected) = lock.withLock { () -> (Bool, Bool) in
-            let old = statuses[b]; statuses[b] = s; return (old != s, old?.isConnected ?? false)
+        var o: [String: Any]
+        switch s {
+        case .notSetUp: o = ["kind": "notSetUp"]
+        case .connected(let d): o = ["kind": "connected"]; if let d { o["until"] = d.timeIntervalSince1970 }
+        case .needsSignIn(let w): o = ["kind": "needsSignIn", "text": w]
+        case .failed(let w): o = ["kind": "failed", "text": w]
         }
-        if changed { notify(config: s.isConnected && !wasConnected) }
+        core("brokerHubSetStatus", ["broker": b.rawValue, "status": o])
     }
 
     /// The adapter for a broker with credentials on this device, else nil.
@@ -219,35 +305,27 @@ final class BrokerHub: @unchecked Sendable {
         return RustBrokerClient(b, credentials: c, transport: transport)
     }
 
-    /// Connected, switched-on brokers offering `cap`, in the person's order.
+    /// Connected, switched-on brokers offering `cap`, in the person's order (the core's choice).
     func active(_ cap: BrokerCapability) -> [any BrokerAdapter] {
-        let off = disabled
-        return order.filter { !off.contains($0) && $0.capabilities.contains(cap) }.compactMap { b in
-            if case .needsSignIn = status(b) { return nil }
-            return adapter(b)
-        }
+        syncOrder()
+        let ids = (core("brokerHubActive", ["cap": cap.rawValue])?["brokers"] as? [String]) ?? []
+        return ids.compactMap { BrokerID(rawValue: $0).flatMap(adapter) }
     }
 
-    func record(_ symbol: String, _ cap: BrokerCapability, _ source: String) {
-        let changed = lock.withLock { () -> Bool in
-            let c = served[symbol.uppercased()]?[cap] != source
-            served[symbol.uppercased(), default: [:]][cap] = source
-            return c
-        }
-        if changed { notify() }
+    func sources(_ symbol: String) -> [BrokerCapability: String] {
+        let m = (core("brokerHubSources", ["symbol": symbol])?["sources"] as? [String: String]) ?? [:]
+        return Dictionary(uniqueKeysWithValues: m.compactMap { (k: String, v: String) -> (BrokerCapability, String)? in BrokerCapability(rawValue: k).map { ($0, v) } })
     }
-    func sources(_ symbol: String) -> [BrokerCapability: String] { lock.withLock { served[symbol.uppercased()] ?? [:] } }
 
-    /// A failed request: a refused sign-in asks for a new one; anything else is shown and the next source is tried.
-    func failed(_ b: BrokerID, _ e: Error) {
-        if case BrokerError.auth(let why) = e { setStatus(b, .needsSignIn(why)) }
-        else if case BrokerError.unsupported = e {} else { setStatus(b, .failed(e.localizedDescription)) }
+    /// The free feed served `symbol` for `cap` (noted only while a broker is in play).
+    func noteFallback(_ symbol: String, _ cap: BrokerCapability) {
+        core("brokerHubNoteFallback", ["symbol": symbol, "cap": cap.rawValue])
     }
 
     func disconnect(_ b: BrokerID) {
-        BrokerCredentials().save(b)
+        BrokerCredentials().save(b, push: false)
         RustBroker.forget(b)
-        lock.withLock { statuses[b] = nil }
+        core("brokerHubDisconnect", ["broker": b.rawValue])
         notify(config: true)
     }
 
@@ -263,44 +341,42 @@ final class BrokerHub: @unchecked Sendable {
     static func brokerSymbol(_ s: String, _ b: BrokerID) -> String? {
         RustCore.call("brokerSymbol", ["broker": b.rawValue, "symbol": s, "now": Date().timeIntervalSince1970])?["symbol"] as? String
     }
+
+    // MARK: Routing (the core's route_*)
+
+    /// Quotes from the brokers, in order, for the symbols they carry.
+    func routeQuotes(_ symbols: [String]) async -> [String: Quote] {
+        guard !symbols.isEmpty else { return [:] }
+        return RustBrokerClient.quotes(await routed("brokerHubQuotes", ["symbols": symbols]))
+    }
+
+    /// Bars from the first broker that has them for this symbol, nil when none does.
+    func routeBars(_ symbol: String, interval: Interval) async -> [Bar]? {
+        RustCore.bars(await routed("brokerHubBars", ["symbol": symbol, "interval": interval.rawValue])?["bars"])
+    }
 }
 
-/// Stocks, ETFs, indices and options: brokers first, in order, per capability; Yahoo (`fallback`) for the rest.
+/// Stocks, ETFs, indices and options: brokers first, in order, per capability (the core's routing); Yahoo (`fallback`)
+/// for the rest.
 struct BrokerFirstProvider: DataProvider {
     let fallback: DataProvider
     var hub: BrokerHub { .shared }
 
     func quotes(symbols: [String]) async throws -> [String: Quote] {
-        var left = symbols, out: [String: Quote] = [:]
-        for a in hub.active(.quotes) where !left.isEmpty {
-            var map: [String: String] = [:]          // broker symbol -> chart symbol
-            for s in left { if let b = BrokerHub.brokerSymbol(s, a.broker) { map[b] = s } }
-            guard !map.isEmpty else { continue }
-            do {
-                let q = try await a.quotes(Array(map.keys))
-                if !q.isEmpty, case .failed = hub.status(a.broker) { hub.setStatus(a.broker, .connected(until: nil)) }
-                for (b, v) in q { if let s = map[b] { out[s] = v; hub.record(s, .quotes, a.broker.title) } }
-                left.removeAll { out[$0] != nil }
-            } catch { hub.failed(a.broker, error) }
-        }
+        var out = await hub.routeQuotes(symbols)
+        let left = symbols.filter { out[$0] == nil }
         if !left.isEmpty {
             let q = try await fallback.quotes(symbols: left)
             for (s, v) in q { out[s] = v }
-            if !hub.active(.quotes).isEmpty { for s in q.keys { hub.record(s, .quotes, "Yahoo") } }
+            for s in q.keys { hub.noteFallback(s, .quotes) }
         }
         return out
     }
 
     func bars(symbol: String, interval: Interval) async throws -> [Bar] {
-        for a in hub.active(.bars) {
-            guard let b = BrokerHub.brokerSymbol(symbol, a.broker) else { continue }
-            do {
-                let bars = try await a.bars(b, interval: interval)
-                if !bars.isEmpty { hub.record(symbol, .bars, a.broker.title); return bars }
-            } catch { hub.failed(a.broker, error) }
-        }
+        if let b = await hub.routeBars(symbol, interval: interval) { return b }
         let bars = try await fallback.bars(symbol: symbol, interval: interval)
-        if !hub.active(.quotes).isEmpty || !hub.active(.bars).isEmpty { hub.record(symbol, .bars, "Yahoo") }
+        hub.noteFallback(symbol, .bars)
         return bars
     }
 
@@ -310,32 +386,22 @@ struct BrokerFirstProvider: DataProvider {
 extension BrokerHub {
     /// "Quotes: E*TRADE · chart history: Yahoo", for the chart's source label; nil when no broker is involved.
     func label(_ symbol: String) -> String? {
-        let s = sources(symbol)
-        guard let q = s[.quotes] ?? s[.bars] else { return nil }
-        let h = s[.bars] ?? "Yahoo"
-        return q == h ? q : "\(q) quotes · \(h) history"
+        core("brokerHubSources", ["symbol": symbol])?["label"] as? String
     }
 
-    /// The option chain from the first connected broker that has one for this symbol.
+    /// The option chain from the first connected broker that has one for this symbol, priced.
     func optionChain(_ symbol: String, expiry: Date?, rate: Double) async -> OptionChain? {
-        for a in active(.options) {
-            guard let u = Self.brokerSymbol(symbol, a.broker) else { continue }
-            do {
-                var c = try await a.optionChain(underlying: u, chartSymbol: symbol, expiry: expiry, rate: rate)
-                guard !c.calls.isEmpty || !c.puts.isEmpty else { continue }
-                c.price()
-                record(symbol, .options, a.broker.title)
-                return c
-            } catch { failed(a.broker, error) }
-        }
-        return nil
+        var a: [String: Any] = ["symbol": symbol, "rate": rate]
+        if let expiry { a["expiry"] = expiry.timeIntervalSince1970 }
+        guard let c = (await routed("brokerHubChain", a))?["chain"] as? [String: Any] else { return nil }
+        let b = order.first { $0.title == c["source"] as? String } ?? .tradier
+        var chain = RustBrokerClient.chain(c, chartSymbol: symbol, rate: rate, broker: b)
+        chain.price()
+        return chain
     }
 
     func search(_ q: String) async -> [SearchHit] {
-        for a in active(.search) {
-            if let hits = try? await a.search(q), !hits.isEmpty { return hits }
-        }
-        return []
+        RustBrokerClient.hits(await routed("brokerHubSearch", ["query": q]))
     }
 }
 
@@ -424,14 +490,36 @@ private let brokerHTTPCallback: @convention(c) (UnsafePointer<CChar>?) -> Unsafe
     }
     guard let p, let req = (try? JSONSerialization.jsonObject(with: Data(bytes: p, count: strlen(p)))) as? [String: Any],
           let urlText = req["url"] as? String, let url = URL(string: urlText) else { return answer(["error": "bad request"]) }
-    let transport = RustBroker.transport((req["call"] as? NSNumber)?.intValue ?? -1) ?? URLSessionTransport()
+    let callID = (req["call"] as? NSNumber)?.intValue ?? -1
+    var chosen: any HTTPTransport = RustBroker.transport(callID) ?? (callID == 0 ? BrokerHub.shared.transport : URLSessionTransport())
+    // The hub's requests to IBKR's gateway on this Mac (self-signed certificate).
+    if callID == 0, chosen is URLSessionTransport, ["localhost", "127.0.0.1", "::1"].contains(url.host ?? "") { chosen = LocalGatewayTransport() }
+    let transport = chosen
+    final class Box: @unchecked Sendable { var value: [String: Any] = ["error": "no answer"] }
+    let box = Box()
+    let done = DispatchSemaphore(value: 0)
+    // tastytrade's DXLink candles: the core's messages out, the FEED_DATA messages back (the websocket stays here).
+    if req["method"] as? String == "WEBSOCKET" {
+        let msgs = ((req["body"] as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String]) ?? []
+        Task.detached {
+            do {
+                let texts = try await DXLinkCandles.fetch(url: url, messages: msgs)
+                let d = (try? JSONSerialization.data(withJSONObject: texts)) ?? Data("[]".utf8)
+                box.value = ["status": 200, "body": String(decoding: d, as: UTF8.self)]
+            } catch BrokerError.auth(let why) {
+                box.value = ["status": 401, "body": why]
+            } catch {
+                box.value = ["error": error.localizedDescription]
+            }
+            done.signal()
+        }
+        done.wait()
+        return answer(box.value)
+    }
     var r = URLRequest(url: url)
     r.httpMethod = req["method"] as? String ?? "GET"
     for h in (req["headers"] as? [[String]]) ?? [] where h.count == 2 { r.setValue(h[1], forHTTPHeaderField: h[0]) }
     if let b = req["body"] as? String { r.httpBody = Data(b.utf8) }
-    final class Box: @unchecked Sendable { var value: [String: Any] = ["error": "no answer"] }
-    let box = Box()
-    let done = DispatchSemaphore(value: 0)
     let request = r
     Task.detached {
         do {
@@ -476,9 +564,13 @@ struct RustBrokerClient: BrokerAdapter {
     }
 
     func quotes(_ symbols: [String]) async throws -> [String: Quote] {
-        let r = try await run("brokerQuotes", ["symbols": symbols])
+        Self.quotes(try await run("brokerQuotes", ["symbols": symbols]))
+    }
+
+    /// The quotes in a broker call's answer.
+    static func quotes(_ r: [String: Any]?) -> [String: Quote] {
         var out: [String: Quote] = [:]
-        for (s, v) in (r["quotes"] as? [String: [String: Any]]) ?? [:] {
+        for (s, v) in (r?["quotes"] as? [String: [String: Any]]) ?? [:] {
             guard let p = RustCore.num(v["p"]), let c = RustCore.num(v["c"]) else { continue }
             out[s] = Quote(price: p, previousClose: c, ext: RustCore.num(v["x"]), extLabel: v["xl"] as? String)
         }
@@ -507,6 +599,11 @@ struct RustBrokerClient: BrokerAdapter {
         if let expiry { a["expiry"] = expiry.timeIntervalSince1970 }
         let r = try await run("brokerChain", a)
         guard let c = r["chain"] as? [String: Any] else { throw BrokerError.bad("No chain") }
+        return Self.chain(c, chartSymbol: chartSymbol, rate: rate, broker: broker)
+    }
+
+    /// The chain in a broker call's answer.
+    static func chain(_ c: [String: Any], chartSymbol: String, rate: Double, broker: BrokerID) -> OptionChain {
         func contract(_ d: [String: Any]) -> OptionContract? {
             guard let id = d["id"] as? String, let k = RustCore.num(d["strike"]), let e = RustCore.num(d["expiry"]) else { return nil }
             return OptionContract(id: id, right: (d["right"] as? String) == "C" ? .call : .put, strike: k,
@@ -526,8 +623,12 @@ struct RustBrokerClient: BrokerAdapter {
 
     func search(_ query: String) async throws -> [SearchHit] {
         guard broker.capabilities.contains(.search) else { throw BrokerError.unsupported }
-        let r = try await run("brokerSearch", ["query": query])
-        return ((r["hits"] as? [[String]]) ?? []).compactMap { (h: [String]) -> SearchHit? in
+        return Self.hits(try await run("brokerSearch", ["query": query]))
+    }
+
+    /// The hits in a broker call's answer.
+    static func hits(_ r: [String: Any]?) -> [SearchHit] {
+        ((r?["hits"] as? [[String]]) ?? []).compactMap { (h: [String]) -> SearchHit? in
             h.count == 4 ? SearchHit(symbol: h[0], name: h[1], exchange: h[2], kind: h[3]) : nil
         }
     }
