@@ -122,6 +122,8 @@ jobs:
           # Keyboard: typing over the chart starts a symbol search; Ctrl+/ opens the indicators.
           Shot "keys-type-search" @{ CHARTIZER_DEMO = "1"; CHARTIZER_KEYS = "search" }
           Desktop "keys-indicators" @{ CHARTIZER_DEMO = "1"; CHARTIZER_KEYS = "indicators" }
+          # More drawing tools with the tool in use checked.
+          Desktop "draw-more-checked" @{ CHARTIZER_DEMO = "1"; CHARTIZER_KEYS = "drawmenu" }
           # A second window (Ctrl+N): a copy of the active chart, beside the main window; saved in grid.json.
           Desktop "new-window" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SYMBOL = "NVDA"; CHARTIZER_KEYS = "newwindow" }
           $gj = Get-Content "$env:APPDATA\Chartizer\grid.json" -Raw | ConvertFrom-Json

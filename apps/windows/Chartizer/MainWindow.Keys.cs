@@ -80,6 +80,10 @@ public sealed partial class MainWindow
             case "indicators": StudiesButton.Flyout?.ShowAt(StudiesButton); break;
             case "newwindow": OpenNewWindow(); break;
             case "newtab": OpenNewTab("NVDA"); break;
+            case "drawmenu" when moreTools is { } mt && mt.Names.Count > 0:
+                SetTool(mt.Names[0]);
+                mt.Button.Flyout?.ShowAt(mt.Button);
+                break;
         }
     }
 }

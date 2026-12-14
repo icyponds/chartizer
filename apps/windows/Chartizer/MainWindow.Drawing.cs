@@ -31,6 +31,9 @@ public sealed partial class MainWindow
 
     /// <summary>Folds the drawing-tools strip to one button, or shows it in full; kept in prefs.json (only when folded,
     /// as the default is shown).</summary>
+    /// <summary>The "More drawing tools" button and its tools (CI: the menu with the tool in use checked).</summary>
+    private (Button Button, List<string> Names)? moreTools;
+
     private void SetToolRailFolded(bool folded, bool save = true)
     {
         if (save)
@@ -113,6 +116,7 @@ public sealed partial class MainWindow
             foreach (var (n, i) in moreItems) i.IsChecked = n == tool;
         };
         more.Flyout = menu;
+        moreTools = (more, moreItems.Select(m => m.Name).ToList());
         bar.Children.Add(more);
         bar.Children.Add(new MenuFlyoutSeparator());
         magnetButton = new ToggleButton { Content = Glyph((string?)icons?["magnet"] ?? ""), Width = 36, Height = 34, Padding = new Thickness(0), BorderThickness = new Thickness(0) };
