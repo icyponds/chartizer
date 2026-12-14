@@ -352,6 +352,7 @@ public sealed partial class MainWindow
             case "compare": CompareButton.Flyout?.ShowAt(CompareButton); break;
             case "grid": GridFlyout().ShowAt(GridButton); break;
             case "prefs": _ = OpenPrefs(); break;
+            case "style": _ = OpenChartStyle(); break;
             case "sync": syncScrollIntoView = true; _ = OpenPrefs(); break;
             case "data-sources": _ = OpenDataSources(); break;
             case "theme-edit": _ = OpenThemeEditorHook(); break;

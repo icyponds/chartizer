@@ -117,7 +117,10 @@ public sealed partial class MainWindow : Window
             StudiesMenu.Items.Add(item);
         }
         SyncStudiesMenu();
-        TypeBox.SelectedIndex = 1;
+        // The saved chart type (settings' chartStyle), without saving it again.
+        syncingHeader = true;
+        TypeBox.SelectedIndex = Math.Max(0, TypeBox.Items.IndexOf((string?)Cmd(new { cmd = "chartStyle" })?["style"]?["type"]));
+        syncingHeader = false;
 
         // A narrower watchlist in small windows, so the chart's controls fit beside the caption buttons.
         Root.SizeChanged += (_, e) =>
@@ -408,6 +411,7 @@ public sealed partial class MainWindow : Window
     {
         if (syncingHeader) return;
         lock (chartLock) Native.cz_chart_set_type(chart, (uint)Math.Max(0, TypeBox.SelectedIndex));
+        SaveChartSettings();
         Canvas.Invalidate();
     }
 
