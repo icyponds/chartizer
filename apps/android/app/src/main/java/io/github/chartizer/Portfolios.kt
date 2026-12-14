@@ -143,7 +143,7 @@ fun PortfoliosSheet(model: ChartModel, onChart: (String) -> Unit, onDismiss: () 
                 OutlinedButton(onClick = { curMenu = true }) { Text("Base currency: ${v.optString("base")}") }
                 DropdownMenu(curMenu, { curMenu = false }) {
                     val cs = v.optJSONArray("currencies") ?: JSONArray()
-                    for (i in 0 until cs.length()) DropdownMenuItem(text = { Text(cs.getString(i)) }, onClick = { curMenu = false; edit(JSONObject().put("op", "set").put("id", pid).put("base", cs.getString(i))) })
+                    for (i in 0 until cs.length()) DropdownMenuItem(text = { Text(cs.getString(i)) }, leadingIcon = { CheckMark(cs.getString(i) == v.optString("base")) }, onClick = { curMenu = false; edit(JSONObject().put("op", "set").put("id", pid).put("base", cs.getString(i))) })
                 }
             }
             v.optJSONObject("now")?.let { now ->

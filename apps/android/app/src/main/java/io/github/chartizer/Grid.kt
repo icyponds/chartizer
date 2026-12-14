@@ -277,7 +277,7 @@ fun LayoutMenu(model: ChartModel, demo: Boolean, expanded: Boolean, onDismiss: (
                 val id = l.getString("id")
                 DropdownMenuItem(
                     text = { Text(l.getString("name") + if (id == current && modified) "  •" else "") },
-                    leadingIcon = { RadioButton(selected = id == current, onClick = null) },
+                    leadingIcon = { CheckMark(id == current) },
                     onClick = { onDismiss(); model.editLayouts(JSONObject().put("op", "select").put("id", id)); get(id)?.let { model.applyLayout(it, demo, scope) } },
                 )
             }

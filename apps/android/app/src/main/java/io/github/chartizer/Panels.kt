@@ -97,3 +97,9 @@ fun PanelSymbolSearch(model: ChartModel, current: String, onDismiss: () -> Unit,
         },
     )
 }
+
+/** A menu's mark for the current choice (MenuChoice): a checkmark, or the same room left empty. */
+@Composable
+fun CheckMark(on: Boolean) {
+    if (on) Icon(Icons.Filled.Check, "Selected") else Spacer(Modifier.size(24.dp))
+}

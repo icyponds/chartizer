@@ -119,3 +119,6 @@ shot arrange-all --es studies "$(q 'BB,VWAP')" --es popup arrange
 # Undo / redo of your own changes: an indicator removed, the menu with Undo; and undone (the indicator back, Redo on).
 shot undo-menu --es studies "$(q 'RSI,MACD')" --es popup undo
 WAIT=10 shot undone --es studies "$(q 'RSI,MACD')" --es popup undone
+# Menus mark the current choice with a checkmark: the chart type, a crypto Feed menu, the layouts.
+shot menu-type-check --es popup type-menu
+shot menu-layouts-check --es popup layouts

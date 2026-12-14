@@ -414,7 +414,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     var query by remember { mutableStateOf(searchDemo ?: "") }
     // The first search hit, which the keyboard's search key opens (else the text as typed).
     var firstHit by remember { mutableStateOf<String?>(null) }
-    var typeMenu by remember { mutableStateOf(false) }
+    var typeMenu by remember { mutableStateOf(popup == "type-menu") }
     var studySheet by remember { mutableStateOf(false) }
     // Debug hook: popup=style opens the chart style settings.
     var styleSheet by remember { mutableStateOf(popup == "style") }
@@ -483,8 +483,9 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                 Box {
                     IconButton(onClick = { typeMenu = true }) { Icon(Icons.Filled.CandlestickChart, "Chart type") }
                     DropdownMenu(expanded = typeMenu, onDismissRequest = { typeMenu = false }) {
+                        val currentType = remember(model.version) { model.cmd("chartStyle")?.let { JSONObject(it).optJSONObject("style")?.optString("type") } }
                         model.types.forEachIndexed { i, t ->
-                            DropdownMenuItem(text = { Text(t) }, onClick = { typeMenu = false; model.edit { Core.lib.cz_chart_set_type(it, i) }; model.afterSettingsChange() })
+                            DropdownMenuItem(text = { Text(t) }, leadingIcon = { CheckMark(t == currentType) }, onClick = { typeMenu = false; model.edit { Core.lib.cz_chart_set_type(it, i) }; model.afterSettingsChange() })
                         }
                         HorizontalDivider()
                         DropdownMenuItem(text = { Text("Style settings…") }, onClick = { typeMenu = false; styleSheet = true })

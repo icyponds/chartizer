@@ -82,7 +82,7 @@ fun FeedChip(model: ChartModel, demo: Boolean) {
             } else {
                 val current = if (m.isNull("current")) null else m.getString("current")
                 val def = if (m.isNull("default")) "first exchange that lists it" else m.getString("default")
-                DropdownMenuItem(text = { Text("Default: $def, longest history") }, leadingIcon = { RadioButton(selected = current == null, onClick = null) }, onClick = { choose(null) })
+                DropdownMenuItem(text = { Text("Default: $def, longest history") }, leadingIcon = { CheckMark(current == null) }, onClick = { choose(null) })
                 for ((key, title) in listOf("spot" to "Spot", "perp" to "Perpetual futures")) {
                     val items = m.optJSONArray(key) ?: continue
                     if (items.length() == 0) continue
@@ -91,7 +91,7 @@ fun FeedChip(model: ChartModel, demo: Boolean) {
                     for (i in 0 until items.length()) {
                         val item = items.getJSONObject(i)
                         val feed = item.getString("symbol")
-                        DropdownMenuItem(text = { Text(item.getString("label")) }, leadingIcon = { RadioButton(selected = current == feed, onClick = null) }, onClick = { choose(feed) })
+                        DropdownMenuItem(text = { Text(item.getString("label")) }, leadingIcon = { CheckMark(current == feed) }, onClick = { choose(feed) })
                     }
                 }
             }
@@ -154,12 +154,12 @@ fun IndexFeedChip(model: ChartModel, demo: Boolean, openAtStart: Boolean = false
             val choice = info.optString("choice")
             if (!adding) {
                 DropdownMenuItem(text = { Text("Automatic: ${info.optString("automatic_source")}") },
-                    leadingIcon = { RadioButton(selected = choice == "automatic", onClick = null) }, onClick = { choose("automatic") })
+                    leadingIcon = { CheckMark(choice == "automatic") }, onClick = { choose("automatic") })
                 HorizontalDivider()
                 for (i in 0 until feeds.length()) {
                     val f = feeds.getJSONObject(i)
                     DropdownMenuItem(text = { Text("${f.optString("source")} · ${f.optString("freshness")}") },
-                        leadingIcon = { RadioButton(selected = choice == f.optString("feed"), onClick = null) }, onClick = { choose(f.optString("feed")) })
+                        leadingIcon = { CheckMark(choice == f.optString("feed")) }, onClick = { choose(f.optString("feed")) })
                 }
                 HorizontalDivider()
                 DropdownMenuItem(text = { Text("Add one source as its own watchlist row…") }, onClick = { adding = true })
