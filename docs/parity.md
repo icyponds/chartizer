@@ -75,9 +75,9 @@ against the code of each shell on 2026-12-14.
 | Menus mark the current choice with a checkmark | ✓ | ✓ | open | open | open | iOS 2026-12-13 UI test | Open: 20 (some menus do) |
 | Menus in the platform's own place | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Mac menu bar, iPhone touch menus, GNOME main menu, WinUI command bar, Android menus |
 | Keyboard shortcuts (undo, timeframes, panels) | ✓ | n/a | open | ✓ | n/a | Mac; Windows 2026-12-14 CI | n/a: touch apps, no keyboard expected. Open: 21 (Linux has Ctrl+, and the panel keys only) |
-| Several windows, window tabs | ✓ | n/a | open | open | n/a | Mac | n/a: a phone app has one window. Open: 22 |
+| Several windows, window tabs | ✓ | n/a | open | ✓ | n/a | Mac; Windows 2026-12-14 CI | n/a: a phone app has one window. Open: 22 |
 | AI control (MCP server, `chartizer-mcp`), off by default, Undo notice | ✓ | n/a | ✓ | ✓ | n/a | 2026-12-14 tests | n/a: the owner decided the iPhone and Android have no AI control: "no new way into the phone" (a phone app can't host a server other apps reach without opening it to every app on the device). Keys, sign-ins and the AI-control switch stay unreachable |
-| AI control: window and grid commands, and undoing them | ✓ | n/a | open | open | n/a | 2026-12-14 tests | n/a: no AI control on phones. Open: 23 (the commands work on Linux / Windows; `new_window` / `new_tab` and undo of window / grid commands don't) |
+| AI control: window and grid commands, and undoing them | ✓ | n/a | open | ✓ | n/a | 2026-12-14 tests; Windows 2026-12-14 CI | n/a: no AI control on phones. Open: 23 (the commands work on Linux; `new_window` / `new_tab` and undo of window / grid commands don't) |
 
 ## Open items
 
@@ -112,9 +112,9 @@ it, in one change. Technical follow-ups that aren't platform gaps are in `docs/f
 19. Linux and Android have no undo / redo of your own changes (Linux undoes only what an AI agent did).
 20. Menus on Linux, Windows and Android don't all mark the current choice with a checkmark.
 21. Linux has only a few keyboard shortcuts (Settings, Financials, Options, Esc / Delete for drawings).
-22. Linux and Windows have one window: no second window or window tabs.
-23. On Linux and Windows the AI agent's window and grid commands can't be undone, and `new_window` / `new_tab`
-    answer that they aren't available.
+22. Linux has one window: no second window or window tabs.
+23. On Linux the AI agent's window and grid commands can't be undone, and `new_window` / `new_tab` answer that they
+    aren't available.
 24. Options: when a leg takes a chain's contract or a moved strike is filled, "same expiry" is the device's calendar
     day on the Mac and iPhone but the New York day on Linux, Windows and Android. Pick one rule for all five.
 25. Net Dollar Volume: on Linux, Windows and Android a venue is left out by its code or title in any case, and two
