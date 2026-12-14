@@ -1,0 +1,98 @@
+#!/bin/bash
+# Chart pixels and frame times of two builds of the Mac app, side by side in test copies (scripts/test-copy.sh).
+#
+#   scripts/chart-compare.sh <old app> <new app> [out dir]
+#       Pixels: both copies open AAPL daily and go through the same steps over MCP (indicators, a volume profile, a
+#       compare, log, percent, inverted, zoom and pan, a manual price scale, the visual order, chart types). After each
+#       step the chart canvas of each is drawn offscreen (ChartCaptures, debug hook CHARTIZER_CHART_PNG) and the PNGs are
+#       compared pixel by pixel. Frame times: the median `draw` of 30 offscreen draws per step (CHARTIZER_FRAME_BENCH),
+#       then, on BTC-USD 1m with live ticks for 20 s, the median of the frames drawn on screen.
+#       Exits 1 when any step's pixels differ. Daily stock bars are only stable while the market is closed (or compare
+#       two copies of one build first to see what moves between runs).
+# The copies are stopped at the end; PNGs and timings stay in the out dir (default $TMPDIR/chart-compare).
+set -uo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+OLD=${1:?old app}; NEW=${2:?new app}; OUT=${3:-${TMPDIR:-/tmp}/chart-compare}
+TC="$ROOT/scripts/test-copy.sh"
+mkdir -p "$OUT"
+
+# Pixel diff: count and bounding box of differing pixels.
+DIFF="$OUT/pxdiff"
+if [ ! -x "$DIFF" ]; then
+  cat > "$OUT/pxdiff.swift" <<'SWIFT'
+import CoreGraphics
+import ImageIO
+import Foundation
+func load(_ p: String) -> (Int, Int, [UInt8])? {
+    guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: p) as CFURL, nil),
+          let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+    let w = img.width, h = img.height
+    var buf = [UInt8](repeating: 0, count: w * h * 4)
+    let ctx = CGContext(data: &buf, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+    return (w, h, buf)
+}
+let a = CommandLine.arguments
+guard let x = load(a[1]), let y = load(a[2]) else { print("unreadable"); exit(2) }
+if x.0 != y.0 || x.1 != y.1 { print("size \(x.0)x\(x.1) vs \(y.0)x\(y.1)"); exit(1) }
+var n = 0, x0 = Int.max, y0 = Int.max, x1 = -1, y1 = -1
+for i in 0..<(x.0 * x.1) where x.2[i * 4..<i * 4 + 4] != y.2[i * 4..<i * 4 + 4] {
+    n += 1
+    let px = i % x.0, py = i / x.0
+    x0 = min(x0, px); x1 = max(x1, px); y0 = min(y0, py); y1 = max(y1, py)
+}
+print(n == 0 ? "0 pixels differ (\(x.0)x\(x.1))" : "\(n) pixels differ in x \(x0)...\(x1), y \(y0)...\(y1) (from the top)")
+exit(n == 0 ? 0 : 1)
+SWIFT
+  swiftc -O -o "$DIFF" "$OUT/pxdiff.swift" || exit 2
+fi
+
+mcp() { # copy tool json
+  printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"chart-compare","version":"1"}}}' \
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\"arguments\":$3}}" \
+    | CHARTIZER_SOCKET="$ROOT/.test-copies/$1/data/control.sock" "$ROOT/.test-copies/$1/Chartizer.app/Contents/MacOS/chartizer-mcp" >/dev/null 2>&1
+}
+start() { # copy app symbol interval
+  "$TC" stop "$1" >/dev/null 2>&1; rm -rf "${OUT:?}/$1"
+  "$TC" start "$1" "$2" -- CHARTIZER_SYMBOL="$3" CHARTIZER_INTERVAL="$4" CHARTIZER_CHART_PNG="$OUT/$1" CHARTIZER_FRAME_BENCH=30 >/dev/null
+  sleep 2; osascript -e "tell application id \"local.chartizer.tc-$1\" to reopen"
+}
+capture() { for c in "$@"; do rm -f "$OUT/$c"/chart-*; mcp "$c" screenshot '{}'; done; }
+A=cmp-old; B=cmp-new; fail=0
+trap '"$TC" stop $A >/dev/null 2>&1; "$TC" stop $B >/dev/null 2>&1' EXIT
+
+step() { # name wait [tool json]...
+  local name=$1 wait=$2; shift 2
+  while [ $# -gt 0 ]; do mcp $A "$1" "$2"; mcp $B "$1" "$2"; shift 2; done
+  sleep "$wait"; capture $A $B
+  for f in "$OUT/$A"/chart-*.png; do
+    [ -f "$f" ] || { echo "$name: no chart captured"; fail=1; continue; }
+    local k; k=$(basename "$f" .png)
+    r=$("$DIFF" "$f" "$OUT/$B/$k.png") || fail=1
+    printf '%-8s %s: %s\n         old %s         new %s\n' "$name" "$k" "$r" "$(cat "$OUT/$A/$k.txt" 2>/dev/null)" "$(cat "$OUT/$B/$k.txt" 2>/dev/null)"
+    cp "$f" "$OUT/$name-$k-old.png"; cp "$OUT/$B/$k.png" "$OUT/$name-$k-new.png"
+  done
+}
+
+start $A "$OLD" AAPL 1d; start $B "$NEW" AAPL 1d; sleep 12
+step base 2
+step studies 3 add_indicator '{"name":"Bollinger Bands"}' add_indicator '{"name":"RSI"}' add_indicator '{"name":"Volume Profile (Visible Range)"}'
+step compare 6 add_compare '{"symbol":"MSFT"}'
+step log 2 set_toggles '{"log":true}'
+step percent 2 set_toggles '{"log":false,"percent":true}'
+step invert 2 set_toggles '{"percent":false,"invert":true}'
+step zoom 2 set_toggles '{"invert":false}' set_zoom '{"width":60}' pan_chart '{"bars":20}'
+step manual 2 set_price_scale '{"auto":false,"stretch":1.4,"shift":5}'
+step order 2 set_price_scale '{"auto":true}' set_visual_order '{"item":"volume","move":"front"}'
+step line 2 set_chart_type '{"type":"Line"}'
+step bars 2 set_chart_type '{"type":"Bars"}'
+
+# Live ticks: frames drawn on screen while BTC-USD 1m ticks.
+for c in $A $B; do "$TC" stop $c >/dev/null 2>&1; done
+start $A "$OLD" BTC-USD 1m; start $B "$NEW" BTC-USD 1m; sleep 10
+for c in $A $B; do mcp $c add_indicator '{"name":"Bollinger Bands"}'; mcp $c add_indicator '{"name":"RSI"}'; done
+capture $A $B; sleep 20; capture $A $B
+echo "ticks    old $(cat "$OUT/$A/chart-0.txt" 2>/dev/null)"
+echo "         new $(cat "$OUT/$B/chart-0.txt" 2>/dev/null)"
+exit $fail

@@ -208,6 +208,20 @@ fn ported_commands() {
     s.prefs.right_margin = 30;
     go(&mut s, &state, "undo_edit", json!({}));
     assert_eq!(s.prefs.right_margin, 12);
+    // Undoing a visual-order change puts the live chart's order back too (it lives in prefs.json).
+    let v = go(&mut s, &state, "set_visual_order", json!({"item": "volume", "move": "front"}));
+    keep(&mut state, &v);
+    assert_eq!(s.chart.layers.last().map(String::as_str), Some("volume"));
+    let r = go(&mut s, &state, "undo_edit", json!({}));
+    assert!(!r["changes"]["prefsFile"].as_str().unwrap().contains("chart.layers"), "{r}");
+    keep(&mut state, &r);
+    assert!(s.prefs.layers.is_empty());
+    assert_eq!(s.chart.layers.first().map(String::as_str), Some("volume"));
+    let r = go(&mut s, &state, "redo_edit", json!({}));
+    keep(&mut state, &r);
+    assert_eq!(s.chart.layers.last().map(String::as_str), Some("volume"), "{r}");
+    let r = go(&mut s, &state, "set_visual_order", json!({"reset": true}));
+    keep(&mut state, &r);
 
     // Options builder (demo chains).
     let b = run(None, &json!({"command": "build_strategy", "args": {"symbol": "SPY", "preset": "Iron condor"}, "state": state}));
