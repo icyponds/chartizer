@@ -74,7 +74,7 @@ pub const BUILT_IN: &[(&str, &str, &str, &str)] = &[
     ("COINBASE:SOLUSD", "Solana / US Dollar", "crypto", "solana sol"),
 ];
 
-const BY_CODE: &[(&str, &str, &str)] = &[
+pub(crate) const BY_CODE: &[(&str, &str, &str)] = &[
     ("NMS", "🇺🇸", "NASDAQ"),
     ("NGM", "🇺🇸", "NASDAQ"),
     ("NCM", "🇺🇸", "NASDAQ"),
@@ -140,7 +140,7 @@ const BY_CODE: &[(&str, &str, &str)] = &[
     ("NIM", "🇺🇸", "NASDAQ"),
 ];
 
-const BY_SUFFIX: &[(&str, &str, &str)] = &[
+pub(crate) const BY_SUFFIX: &[(&str, &str, &str)] = &[
     ("T", "🇯🇵", "Tokyo"),
     ("TW", "🇹🇼", "Taiwan"),
     ("TWO", "🇹🇼", "Taipei Exchange"),

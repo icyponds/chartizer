@@ -232,7 +232,8 @@ cd ../apps/windows/Chartizer
 msbuild Chartizer.csproj /restore /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64
 ```
 
-The app is unpackaged and self-contained; CI uploads it as a zip (`windows.yml`).
+The app is unpackaged and self-contained; CI uploads it as a zip (`windows.yml`). Windows draws flag emoji as two
+letters, so the app bundles the flags it can show as small images (`Assets/Flags`, [THIRD_PARTY.md](THIRD_PARTY.md)).
 
 ### Android
 
@@ -443,4 +444,5 @@ user's choice to the local config, never to the repo.
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). Bundled third-party files (the Windows app's country flags, from flag-icons, MIT) and
+their licenses: [THIRD_PARTY.md](THIRD_PARTY.md).

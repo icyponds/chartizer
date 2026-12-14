@@ -218,4 +218,33 @@ mod tests {
         assert_eq!(k("7203.T").to_json()["urls"].as_array().map(|a| a.len()), Some(1));
         assert_eq!(path_encode("A B^"), "A%20B%5E");
     }
+
+    /// Windows draws flag emoji as letters, so it bundles a picture of every flag the core can name (logos and
+    /// search's exchange names): a new country here needs its PNG there (THIRD_PARTY.md says how).
+    #[test]
+    fn windows_bundles_every_flag() {
+        fn code(emoji: &str) -> Option<String> {
+            let c: Vec<char> = emoji.chars().take(2).collect();
+            (c.len() == 2 && c.iter().all(|x| ('\u{1F1E6}'..='\u{1F1FF}').contains(x)))
+                .then(|| c.iter().map(|x| char::from_u32(*x as u32 - 0x1F1E6 + 'a' as u32).unwrap()).collect())
+        }
+        let mut symbols: Vec<String> = BOND_PREFIX.iter().map(|p| format!("{p}10Y")).collect();
+        symbols.extend(COUNTRY_INDICES.iter().map(|(s, _)| s.to_string()));
+        symbols.extend(["SPX", "UNRATE", "DE10Y", "JP10Y", "GB10Y", "IT10Y", "FR10Y", "FRED:IRLTLT01EAM156N", "SSE:000001"].map(String::from));
+        let mut codes: Vec<String> = symbols
+            .iter()
+            .filter_map(|s| match k(s) {
+                LogoKind::Flag(f) => code(&f),
+                _ => None,
+            })
+            .collect();
+        codes.extend(crate::search::BY_CODE.iter().chain(crate::search::BY_SUFFIX).filter_map(|p| code(p.1)));
+        codes.push("us".into()); // exchange_name's futures and FRED
+        codes.sort();
+        codes.dedup();
+        assert!(codes.len() > 20);
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/windows/Chartizer/Assets/Flags");
+        let missing: Vec<&String> = codes.iter().filter(|c| !dir.join(format!("{c}.png")).exists()).collect();
+        assert!(missing.is_empty(), "no flag image in {} for {missing:?}", dir.display());
+    }
 }
