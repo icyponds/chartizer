@@ -71,7 +71,7 @@ against the code of each shell on 2026-12-14.
 | Settings: every setting, Reset to defaults | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Grouped as each platform does it (Mac tabs, iPhone pages, libadwaita pages, one Windows dialog, the Android Settings tab) |
 | Sync (iCloud Drive on Apple, a picked folder elsewhere; same files) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core `chartizer_core::sync` |
 | Settings export / import to a file | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
-| Undo / redo of your own changes | ✓ | ✓ | ✓ | ✓ | open | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI | Open: 19 (Windows undoes only AI changes) |
+| Undo / redo of your own changes | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
 | Menus mark the current choice with a checkmark | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-13 UI test; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
 | Menus in the platform's own place | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Mac menu bar, iPhone touch menus, GNOME main menu, WinUI command bar, Android menus |
 | Keyboard shortcuts (undo, timeframes, panels) | ✓ | n/a | ✓ | ✓ | n/a | Mac; Linux 2026-12-14 CI; Windows 2026-12-14 CI | n/a: touch apps, no keyboard expected |
@@ -102,7 +102,7 @@ it, in one change. Technical follow-ups that aren't platform gaps are in `docs/f
 16. (Closed: Android's date fields have the presets menu.)
 17. (Closed: Android sets the extended-hours shading color and opacity.)
 18. (Closed: Android exports and imports settings to a file.)
-19. Android has no undo / redo of your own changes.
+19. (Closed: Android undoes and redoes your own changes.)
 20. (Closed: Android's menus mark the current choice with a checkmark.)
 21. (Closed: every desktop has the Mac's keyboard shortcuts.)
 22. (Closed: Linux and Windows have several windows and window tabs.)
