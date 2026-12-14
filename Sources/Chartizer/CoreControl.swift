@@ -34,18 +34,70 @@ enum CoreControl {
     /// Commands the live chart's session runs (`CoreChart.live`, cz_control), with the app's state.
     static let runOnChart: Set<String> = [
         "get_time_zone", "get_timeframes", "get_visual_order", "list_chart_types", "list_drawings", "list_indicator_types", "list_panes",
+        "add_compare", "remove_compare", "set_chart_style", "set_chart_type", "set_magnet_mode", "set_toggles",
     ]
 
-    /// When an agent's command last changed something (uptime seconds).
-    @MainActor static var changedAt: TimeInterval = 0
+    /// The Store's chart settings in cz_mirror_state's keys: the session takes them before a command, so it acts on
+    /// what the person sees now (its own mirror is from the chart's last draw).
+    @MainActor static func chartState(_ s: Store) -> String {
+        let sym: String = s.selectedSymbol ?? ""
+        var t: String = "{\"symbol\":\(CoreChart.json(sym)),\"interval\":\(CoreChart.json(s.interval.rawValue)),"
+        t += "\"prefs\":\(LocalPrefs.shared.fileText() ?? "{}"),"
+        t += "\"settings\":{\"studies\":\(CoreChart.json(s.studies)),\"movingAverages\":\(CoreChart.json(s.movingAverages)),"
+        t += "\"drawings\":\(CoreChart.json(s.drawings[sym] ?? [])),\"compareSymbols\":\(CoreChart.json(s.compareSymbols)),"
+        let magnet: Bool = MagnetState.shared.mode, log: Bool = s.logScale, pct: Bool = s.percentScale
+        t += "\"magnet\":\(magnet),\"logScale\":\(log),\"percentScale\":\(pct),"
+        let inverted: Bool = s.inverted, auto: Bool = s.autoScale
+        t += "\"inverted\":\(inverted),\"autoScale\":\(auto)},"
+        t += "\"style\":\(CoreChart.json(s.chartStyle)),\"layers\":\(CoreChart.json(s.layerOrder)),"
+        let hidden: String = CoreChart.json(s.hiddenSeries.sorted())
+        let locked: Bool = s.locked, fromCompare: Bool = s.percentFromCompare
+        t += "\"hidden\":\(hidden),\"locked\":\(locked),\"percentFromCompare\":\(fromCompare)}"
+        return t
+    }
 
-    /// Runs one of `runOnChart` on the live chart's session, once it has taken the last change (its next draw).
-    @MainActor static func runOnChart(_ name: String, _ args: [String: Any], store: Store) async throws -> Any {
-        let until: TimeInterval = ProcessInfo.processInfo.systemUptime + 0.3
-        while let c = CoreChart.live, c.mirroredAt < changedAt, ProcessInfo.processInfo.systemUptime < until {
-            try? await Task.sleep(for: .milliseconds(10))
+    /// Takes what a command changed on the session (`before` → `after`, cz_control's snapshots) into the Store.
+    @MainActor static func take(_ before: [String: Any], _ after: [String: Any], into s: Store) {
+        func at(_ v: [String: Any], _ path: [String]) -> Any? {
+            var x: Any? = v
+            for k in path { x = (x as? [String: Any])?[k] }
+            return x
         }
+        func changed(_ path: String...) -> Any? {
+            guard let b = at(after, path) else { return nil }
+            if let a = at(before, path), NSDictionary(dictionary: ["v": a]).isEqual(to: ["v": b]) { return nil }
+            return b
+        }
+        func decode<T: Decodable>(_ v: Any, as _: T.Type) -> T? {
+            guard let d = try? JSONSerialization.data(withJSONObject: v, options: .fragmentsAllowed) else { return nil }
+            return try? JSONDecoder().decode(T.self, from: d)
+        }
+        if let v = changed("symbol") as? String { s.selectedSymbol = v }
+        if let v = changed("interval") as? String, let i = Interval(rawValue: v) { s.interval = i }
+        if let v = changed("settings", "studies"), let x = decode(v, as: [Study].self) { s.studies = x }
+        if let v = changed("settings", "movingAverages"), let x = decode(v, as: [MovingAverage].self) { s.movingAverages = x }
+        if let v = changed("settings", "compareSymbols") as? [String] { s.compareSymbols = v }
+        if let v = changed("settings", "drawings") as? [String: Any], let sym = s.selectedSymbol {
+            let x: [Drawing] = decode(v[sym] ?? [Any](), as: [Drawing].self) ?? []
+            s.drawings[sym] = x.isEmpty ? nil : x
+        }
+        if let v = changed("settings", "magnet") as? Bool { MagnetState.shared.mode = v }
+        if let v = changed("settings", "logScale") as? Bool { s.logScale = v }
+        if let v = changed("settings", "percentScale") as? Bool { s.percentScale = v }
+        if let v = changed("settings", "inverted") as? Bool { s.inverted = v }
+        if let v = changed("settings", "autoScale") as? Bool { s.autoScale = v }
+        if let v = changed("style"), let x = decode(v, as: ChartStyle.self) { s.chartStyle = x }
+        if let v = changed("options", "locked") as? Bool { s.locked = v }
+        if let v = changed("prefs", "chart.eth") as? Bool { s.extendedHours = v }
+        // Last: setting the % scale clears the Store's "comparing switched it" flag.
+        if let v = at(after, ["options", "fromCompare"]) as? Bool { s.percentFromCompare = v }
+    }
+
+    /// Runs one of `runOnChart` on the live chart's session, after it took the Store's settings; a change comes back
+    /// into the Store (the Store keeps the undo snapshots and edit history: `shellUndo`).
+    @MainActor static func runOnChart(_ name: String, _ args: [String: Any], store: Store) async throws -> Any {
         guard let chart = CoreChart.live else { throw ControlError("No chart window") }
+        chart.mirrorState(chartState(store))
         var st: [String: Any] = state(store)
         // The Store's settings as they are now (the session takes them at the chart's next draw).
         let sym: String = store.selectedSymbol ?? ""
@@ -54,10 +106,13 @@ enum CoreControl {
         let zone: TimeZone = ChartTimeZone.zone(setting, symbol: sym)
         st["exchangeZone"] = exchange.identifier
         st["zone"] = zone.identifier
+        let changing: Bool = mutates(name)
+        if changing { st["shellUndo"] = true; st["withSnapshot"] = true }
         let req: [String: Any] = ["command": name, "args": args, "state": st]
         guard let d = try? JSONSerialization.data(withJSONObject: req), let text = String(data: d, encoding: .utf8),
               let reply = chart.control(text),
               let r = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] else { throw ControlError("Bad answer") }
+        if changing, let b = r["before"] as? [String: Any], let a = r["snapshot"] as? [String: Any] { take(b, a, into: store) }
         guard r["ok"] as? Bool == true else { throw ControlError(r["error"] as? String ?? "Failed") }
         return r["result"] ?? NSNull()
     }

@@ -123,7 +123,10 @@ pub struct Session {
     pub compare_bars: std::collections::HashMap<String, Vec<Bar>>,
     compare_interval: Option<Interval>,
     /// The % scale was switched on by the first compare (and goes off with the last).
-    percent_from_compare: bool,
+    /// Comparing switched the scale to % (it goes back when the last compare goes).
+    pub percent_from_compare: bool,
+    /// The chart's lock (no zoom, pan or drawing edits by gesture): the Mac's toggle.
+    pub locked: bool,
     /// Earnings and dividends of `events_symbol` (Store.events), and its next earnings date.
     pub events: Vec<crate::events::ChartEvent>,
     pub events_symbol: String,
@@ -179,6 +182,7 @@ impl Session {
             compare_bars: Default::default(),
             compare_interval: None,
             percent_from_compare: false,
+            locked: false,
             events: vec![],
             events_symbol: String::new(),
             prefs: Default::default(),

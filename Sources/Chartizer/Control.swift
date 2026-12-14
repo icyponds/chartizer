@@ -572,27 +572,6 @@ enum AppCommands {
             s.setZoomWidth(w, cell: cell)
             return ["candle_width": s.zoomWidth(cell) ?? w]
         })
-        c.append(AppCommand(name: "set_chart_type") { (s: Store, a: CommandArgs) async throws -> Any in
-            let t = try a.string("type")
-            guard let c = ChartType.allCases.first(where: { $0.rawValue.lowercased() == t.lowercased() }) else { throw ControlError("Unknown chart type \(t)") }
-            s.chartStyle.type = c; return c.rawValue
-        })
-        c.append(AppCommand(name: "set_chart_style") { (s: Store, a: CommandArgs) async throws -> Any in
-            if a.bool("reset") == true { let t = s.chartStyle.type; s.chartStyle = Defaults.chartStyle; s.chartStyle.type = t }
-            if let o = a.object("style") {
-                var cur = (json(s.chartStyle) as? [String: Any]) ?? [:]
-                for (k, v) in o { cur[k] = v }
-                let d = try JSONSerialization.data(withJSONObject: cur)
-                s.chartStyle = try JSONDecoder().decode(ChartStyle.self, from: d)
-            }
-            return json(s.chartStyle)
-        })
-        c.append(AppCommand(name: "set_toggles") { (s: Store, a: CommandArgs) async throws -> Any in
-            if let v = a.bool("log") { s.logScale = v }; if let v = a.bool("percent") { s.percentScale = v }
-            if let v = a.bool("invert") { s.inverted = v }; if let v = a.bool("auto") { s.autoScale = v }
-            if let v = a.bool("eth") { s.extendedHours = v }; if let v = a.bool("locked") { s.locked = v }
-            return state(s)["toggles"]!
-        })
         c.append(AppCommand(name: "set_visibility") { (s: Store, a: CommandArgs) async throws -> Any in
             let k = try a.string("key"), v = a.bool("visible") ?? true
             if s.hiddenSeries.contains(k) == v { s.toggleHidden(k) }
@@ -823,12 +802,6 @@ enum AppCommands {
         })
 
         // Compares
-        c.append(AppCommand(name: "add_compare") { (s: Store, a: CommandArgs) async throws -> Any in s.addCompare(try a.string("symbol")); return s.compareSymbols })
-        c.append(AppCommand(name: "remove_compare") { (s: Store, a: CommandArgs) async throws -> Any in
-            if a.bool("all") == true { s.compareSymbols = []; s.compareBars = [:] }
-            else { let x = try a.string("symbol").uppercased(); s.compareSymbols.removeAll { $0 == x }; s.compareBars[x] = nil }
-            return s.compareSymbols
-        })
 
         // Drawings
         c.append(AppCommand(name: "add_drawing") { (s: Store, a: CommandArgs) async throws -> Any in
@@ -988,10 +961,6 @@ enum AppCommands {
         OptionsCommands.add(&c)
         PortfolioCommands.add(&c)
         SettingsCommands.add(&c)
-        c.append(AppCommand(name: "set_magnet_mode") { (s: Store, a: CommandArgs) async throws -> Any in
-            MagnetState.shared.mode = a.bool("on") ?? false
-            return ["magnet_mode": MagnetState.shared.mode]
-        })
         c.append(AppCommand(name: "undo_edit") { (s: Store, _: CommandArgs) async throws -> Any in
             guard s.canUndo else { throw ControlError("Nothing to undo") }
             s.undoUserChange()
@@ -1074,14 +1043,14 @@ enum AppCommands {
     /// Runs a command for an agent: the core checks the arguments (or runs it), then toast and undo snapshot for changes.
     static func run(_ name: String, _ args: [String: Any], store: Store) async throws -> Any {
         if CoreControl.runByCore.contains(name) { return try await CoreControl.run(name, args, store: store) }
-        if CoreControl.runOnChart.contains(name) { return try await CoreControl.runOnChart(name, try CoreControl.check(name, args), store: store) }
         let checked = try CoreControl.check(name, args)
-        guard let c = find(name) else { throw ControlError("Unknown command \(name)") }
+        let onChart: Bool = CoreControl.runOnChart.contains(name)
+        let c: AppCommand? = find(name)
+        guard onChart || c != nil else { throw ControlError("Unknown command \(name)") }
         let mutates = CoreControl.mutates(name)
         if mutates && name != "undo" { store.snapshotForAgent() }
-        let r = try await c.run(store, CommandArgs(raw: checked))
+        let r: Any = onChart ? try await CoreControl.runOnChart(name, checked, store: store) : try await c!.run(store, CommandArgs(raw: checked))
         if mutates && name != "undo" { store.agentToast = AgentToast(text: "Changed by AI agent: " + name.replacingOccurrences(of: "_", with: " ")) }
-        if mutates { CoreControl.changedAt = ProcessInfo.processInfo.systemUptime }
         return r
     }
 }

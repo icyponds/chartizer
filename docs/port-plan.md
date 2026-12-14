@@ -457,6 +457,17 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
       change waits for the chart's next draw (up to 0.3 s). get_zoom / get_price_scale read the Store's saved zoom
       and price scale per grid cell: they move with set_zoom / set_price_scale in (e2). control-compare against (d4):
       0 of 272 differ; chart-compare 0 on the chart canvas (but the old build's own noise).
+    - [x] (e2a) Changing chart commands on the session, first group: add_compare, remove_compare, set_chart_style,
+      set_chart_type, set_magnet_mode, set_toggles (their Swift runners are gone). Before every command the session
+      takes the Store's settings as they are now (`CoreControl.chartState`: symbol, timeframe, prefs.json, studies,
+      averages, drawings, compares, scale switches, magnet, style, layers, hidden series, lock, "comparing switched to
+      %"), so reads need no wait for a draw any more (the (e1) bridge is gone); a change comes back into the Store from
+      the session's snapshots before and after it (`CoreControl.take`: only what changed, through the Store's own
+      setters, so the person's undo, saving and reloading work as before). The Store keeps the undo snapshots and the
+      edit history (`shellUndo`: the core pushes nothing of its own). The core answers as the Mac: set_toggles takes
+      `locked` (the session keeps it) and reports it instead of the magnet, set_magnet_mode `{magnet_mode}` and off
+      without `on`, add_compare / remove_compare the list (a symbol already there or not there is no error).
+      control-compare against (e1): 0 of 272 differ.
 
 ### 8. AI control
 - [x] The 46 Swift-only commands in the core (control/more.rs: same names, parameters, descriptions; window / tab

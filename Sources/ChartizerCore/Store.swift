@@ -263,7 +263,7 @@ final class Store {
     var logScale = false { didSet { scheduleUISave() } }
     var percentScale = false { didSet { scheduleUISave(); percentFromCompare = false } }
     /// True while % scale is on only because a compare turned it on.
-    @ObservationIgnored private var percentFromCompare = false
+    @ObservationIgnored var percentFromCompare = false
     var inverted = false { didSet { scheduleUISave() } }
     var autoScale = true { willSet { if newValue != autoScale { noteUserChange() } } didSet { scheduleUISave() } }
     /// Extended trading hours (pre/post-market) on intraday stock charts.

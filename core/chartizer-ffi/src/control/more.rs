@@ -340,7 +340,7 @@ pub(super) fn check_args(c: &Command, args: &Value, state: &Value) -> Result<(),
             }
         }
     }
-    for (cmd, p) in [("set_toggles", "locked"), ("set_price_scale", "indicator")] {
+    for (cmd, p) in [("set_price_scale", "indicator")] {
         if c.name == cmd && !args[p].is_null() {
             return Err(format!("{cmd}: {p} isn't available here yet"));
         }

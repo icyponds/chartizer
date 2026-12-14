@@ -260,7 +260,7 @@ pub fn snapshot(s: &Session) -> Value {
         "interval": s.interval.name(),
         "settings": s.settings_json(),
         "style": serde_json::to_value(&s.chart.style).unwrap_or(Value::Null),
-        "options": {"log": o.log, "percent": o.percent, "inverted": o.inverted, "auto": o.auto_scale},
+        "options": {"log": o.log, "percent": o.percent, "inverted": o.inverted, "auto": o.auto_scale, "locked": s.locked, "fromCompare": s.percent_from_compare},
         "prefs": s.prefs.to_json(),
         "view": {"count": s.chart.visible_count, "offset": s.chart.right_offset},
         "range": s.chart.manual_range.map(|r| json!([r.0, r.1])),
@@ -293,6 +293,8 @@ pub fn restore(s: &mut Session, v: &Value) {
     opts.percent = o["percent"].as_bool().unwrap_or(opts.percent);
     opts.inverted = o["inverted"].as_bool().unwrap_or(opts.inverted);
     opts.auto_scale = o["auto"].as_bool().unwrap_or(opts.auto_scale);
+    s.locked = o["locked"].as_bool().unwrap_or(s.locked);
+    s.percent_from_compare = o["fromCompare"].as_bool().unwrap_or(s.percent_from_compare);
     if let (Some(c), Some(off)) = (v["view"]["count"].as_f64(), v["view"]["offset"].as_f64()) {
         s.chart.visible_count = c;
         s.chart.right_offset = off;
@@ -557,6 +559,8 @@ pub fn run(s: Option<&mut Session>, req: &Value) -> Value {
         return undo(&mut ctx);
     }
     let before = if c.mutates { Some(more::snap_now(&ctx)) } else { None };
+    let with_snapshot = state["withSnapshot"].as_bool() == Some(true);
+    let snapshot_before = if with_snapshot { ctx.s().ok().map(|s| snapshot(s)) } else { None };
     let r = exec(&mut ctx, &name, &Args(args));
     let mut out = match r {
         Ok(v) => json!({"ok": true, "result": v}),
@@ -568,7 +572,8 @@ pub fn run(s: Option<&mut Session>, req: &Value) -> Value {
             || after.builder != b.builder
             || ["watchlists", "layouts", "portfolios", "strategies", "prefsFile"].iter().any(|k| ctx.changes.get(*k).is_some_and(|v| v != &b.files[*k]))
             || ctx.changes.contains_key("applyLayout");
-        if changed {
+        // A shell that keeps its own undo snapshots and edit history (the Mac's Store) says so.
+        if changed && state["shellUndo"].as_bool() != Some(true) {
             more::push_edit(b.clone());
             if let Ok(mut u) = UNDO.lock() {
                 u.push(b);
@@ -581,6 +586,14 @@ pub fn run(s: Option<&mut Session>, req: &Value) -> Value {
         out["mutates"] = json!(changed);
     } else {
         out["mutates"] = json!(false);
+    }
+    // The chart as the command left it, for a shell that takes it back into its own state (the Mac's Store).
+    // (and before it, so the shell takes only what changed).
+    if with_snapshot {
+        if let Ok(s) = ctx.s() {
+            out["snapshot"] = snapshot(s);
+        }
+        out["before"] = snapshot_before.unwrap_or(Value::Null);
     }
     out["changes"] = Value::Object(ctx.changes);
     out
@@ -761,6 +774,9 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
                 if v {
                     s.chart.manual_range = None;
                 }
+            }
+            if let Some(v) = a.bool("locked") {
+                s.locked = v;
             }
             if let Some(v) = a.bool("eth") {
                 if v != s.prefs.extended_hours {
@@ -957,15 +973,16 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             Ok(v)
         }
         "add_compare" => {
-            let sym = a.need("symbol")?;
+            // The symbol without spaces; one already there (or the chart's own) changes nothing.
+            let sym = a.need("symbol")?.replace(' ', "");
             let s = ctx.s()?;
-            if !s.add_compare(&sym) {
-                return Err(format!("{} is already on the chart", sym.trim().to_uppercase()));
-            }
+            let added = s.add_compare(&sym);
             let list = s.compare_symbols.clone();
-            ctx.chart_changed();
-            ctx.reload();
-            Ok(json!({"compares": list}))
+            if added {
+                ctx.chart_changed();
+                ctx.reload();
+            }
+            Ok(json!(list))
         }
         "remove_compare" => {
             let s = ctx.s()?;
@@ -975,14 +992,13 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
                 }
             } else {
                 let sym = a.need("symbol")?.trim().to_uppercase();
-                if !s.compare_symbols.contains(&sym) {
-                    return Err(format!("{sym} isn't compared"));
+                if s.compare_symbols.contains(&sym) {
+                    s.remove_compare(&sym);
                 }
-                s.remove_compare(&sym);
             }
             let list = s.compare_symbols.clone();
             ctx.chart_changed();
-            Ok(json!({"compares": list}))
+            Ok(json!(list))
         }
         "list_drawings" => {
             let s = ctx.s()?;
@@ -1036,10 +1052,10 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             Ok(json!({"drawings": n}))
         }
         "set_magnet_mode" => {
-            let on = a.bool("on").ok_or("Missing parameter on")?;
+            let on = a.bool("on").unwrap_or(false);
             ctx.s()?.chart.magnet = on;
             ctx.chart_changed();
-            Ok(json!({"magnet": on}))
+            Ok(json!({"magnet_mode": on}))
         }
         "get_time_zone" => {
             // A shell that keeps its own settings (the Mac's Store) says them in the request: its prefs.json and the
@@ -1336,7 +1352,7 @@ fn zoom_json(s: &Session) -> Value {
 
 fn toggles(s: &Session) -> Value {
     let o = s.chart.options;
-    json!({"log": o.log, "percent": o.percent, "invert": o.inverted, "auto": o.auto_scale, "eth": s.prefs.extended_hours, "magnet": s.chart.magnet})
+    json!({"log": o.log, "percent": o.percent, "invert": o.inverted, "auto": o.auto_scale, "eth": s.prefs.extended_hours, "locked": s.locked})
 }
 
 fn appearance(s: &Session) -> Value {

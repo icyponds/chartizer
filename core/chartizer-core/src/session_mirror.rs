@@ -120,6 +120,12 @@ impl Session {
         if let Some(z) = v["zone"].as_str().and_then(|z| z.parse::<chrono_tz::Tz>().ok()) {
             self.chart.tz = z;
         }
+        if let Some(b) = v["locked"].as_bool() {
+            self.locked = b;
+        }
+        if let Some(b) = v["percentFromCompare"].as_bool() {
+            self.percent_from_compare = b;
+        }
         if let Some(z) = v.get("secondZone") {
             self.chart.second_zone = z.as_str().and_then(|z| z.parse().ok());
         }

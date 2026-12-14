@@ -34,7 +34,6 @@ import XCTest
         XCTAssertEqual(here.intersection(CoreControl.runOnChart), [], "run twice")
         XCTAssertEqual(CoreControl.runByCore.intersection(CoreControl.runOnChart), [], "run twice")
         XCTAssertTrue(CoreControl.runByCore.allSatisfy { !CoreControl.mutates($0) })
-        XCTAssertTrue(CoreControl.runOnChart.allSatisfy { !CoreControl.mutates($0) })
     }
 
     func testArgumentChecks() throws {

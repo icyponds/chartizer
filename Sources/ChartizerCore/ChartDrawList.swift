@@ -31,8 +31,6 @@ final class CoreChart {
 
     /// The live chart's session (the one an agent's chart commands act on): the editable chart that drew last.
     nonisolated(unsafe) static weak var live: CoreChart?
-    /// When this chart last mirrored its state (uptime seconds).
-    var mirroredAt: TimeInterval = 0
 
     /// One AI-control request run on this chart's session (cz_control): the reply's text.
     func control(_ request: String) -> String? {
@@ -179,7 +177,12 @@ final class CoreChart {
         return Array(UnsafeBufferPointer(start: p, count: n))
     }
 
-    private static func json<T: Encodable>(_ v: T) -> String {
+    /// Mirrors state given as cz_mirror_state's JSON (only the keys present change).
+    func mirrorState(_ text: String) {
+        _ = text.withCString { (p: UnsafePointer<CChar>) -> Int32 in cz_mirror_state(handle, p) }
+    }
+
+    static func json<T: Encodable>(_ v: T) -> String {
         (try? JSONEncoder().encode(v)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
     }
 
