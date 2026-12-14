@@ -118,6 +118,7 @@ private fun StudiesPage(model: ChartModel) {
                     }
                     StyleRows(model, st, id)
                     VolumeProfileRows(model, st, id)
+                    VwapRows(model, st, id)
                     NetVolumeRows(model, st, id)
                     st.optJSONArray("sources")?.let { sources ->
                         Text("Source", style = MaterialTheme.typography.labelLarge)
@@ -182,6 +183,33 @@ private fun VolumeProfileRows(model: ChartModel, st: JSONObject, id: String) {
         add(Triple("stats", "Stats", false))
     }
     switches.forEach { (k, title, def) -> OptionSwitch(title, vp.optBoolean(k, def)) { vpSet(k, it) } }
+}
+
+/** A VWAP's anchor (a period, the bars in view, or a date), its ±σ bands and their fill (VWAPSettings). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VwapRows(model: ChartModel, st: JSONObject, id: String) {
+    val vw = st.optJSONObject("vwap") ?: return
+    fun send(o: JSONObject) { model.command(JSONObject().put("cmd", "updateStudy").put("id", id).put("vwap", o)); model.afterSettingsChange() }
+    val anchors = vw.optJSONArray("anchors") ?: JSONArray()
+    val choices = (0 until anchors.length()).map { anchors.getJSONArray(it).let { a -> a.getString(0) to a.getString(1) } }
+    val raw = if (vw.isNull("anchor")) "" else vw.optString("anchor")
+    val current = if (raw.startsWith("t:")) "date" else raw
+    Choice("Anchor", choices.firstOrNull { it.first == current }?.second ?: current, choices.map { it.second }, Modifier.width(220.dp)) { t ->
+        val k = choices.firstOrNull { it.second == t }?.first ?: ""
+        send(JSONObject().put("anchor", if (k.isEmpty()) JSONObject.NULL else k))
+    }
+    if (current == "date" && !vw.isNull("date")) {
+        DateField("From", localDateOf(vw.optDouble("date")), Modifier.fillMaxWidth()) { d -> send(JSONObject().put("anchor", "t:${d.startSeconds()}")) }
+    }
+    val bands = vw.optJSONArray("bands") ?: JSONArray()
+    val mult = vw.optJSONArray("multiples") ?: JSONArray()
+    for (k in 0 until 3) {
+        OptionSwitch("Band ±%sσ".format(mult.optDouble(k, (k + 1).toDouble()).let { if (it % 1 == 0.0) it.toLong().toString() else it.toString() }), bands.optBoolean(k)) { on ->
+            send(JSONObject().put("bands", JSONArray((0 until 3).map { if (it == k) on else bands.optBoolean(it) })))
+        }
+    }
+    OptionSwitch("Band fill", vw.optBoolean("fill", true)) { send(JSONObject().put("fill", it)) }
 }
 
 /** Net dollar volume (NetVolumeSettings): mode, venues, perpetuals, outliers and the venues left out, with the venue

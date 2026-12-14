@@ -6,12 +6,14 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -93,15 +95,33 @@ fun WatchlistScreen(model: ChartModel, popup: String?, open: (String) -> Unit) {
             },
             actions = { IconButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, "Add symbol") } },
         )
+        // Every watchlist as a tab, like the Mac's tab strip; tap one to show it.
+        if (model.lists.size > 1) {
+            val sel = model.lists.indexOfFirst { it.first == model.listId }.coerceAtLeast(0)
+            PrimaryScrollableTabRow(selectedTabIndex = sel, edgePadding = 8.dp) {
+                model.lists.forEachIndexed { i, (id, name) ->
+                    Tab(selected = i == sel, onClick = { if (id != model.listId) edit(op("select", "id" to id)) }, text = { Text(name, maxLines = 1) })
+                }
+            }
+        }
+        // Rows under a folded section are hidden (the header stays).
+        val shown = run {
+            var folded = false
+            model.rows.withIndex().filter { (_, r) -> if (r.section) { folded = model.isCollapsed(r.name); true } else !folded }
+        }
         LazyColumn(Modifier.fillMaxSize()) {
-            itemsIndexed(model.rows, key = { _, r -> r.symbol }) { i, r ->
+            items(shown, key = { it.value.symbol }) { (i, r) ->
                 Box {
                     if (r.section) {
+                        // Tap to fold it; long-press to rename or remove it.
                         Row(
-                            Modifier.fillMaxWidth().combinedClickable(onClick = {}, onLongClick = { rowMenu = i })
-                                .padding(start = 16.dp, top = 16.dp, bottom = 4.dp, end = 8.dp),
+                            Modifier.fillMaxWidth().combinedClickable(onClick = { model.toggleCollapsed(r.name) }, onLongClick = { rowMenu = i })
+                                .padding(start = 12.dp, top = 16.dp, bottom = 4.dp, end = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            Icon(if (model.isCollapsed(r.name)) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Filled.KeyboardArrowDown,
+                                if (model.isCollapsed(r.name)) "Expand section" else "Collapse section",
+                                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp).padding(end = 2.dp))
                             Text(r.name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
                         }
                     } else {
@@ -158,7 +178,16 @@ private fun QuoteRow(model: ChartModel, r: Row, onClick: () -> Unit, onLongClick
     val sub = model.subtitles[r.symbol]
     ListItem(
         leadingContent = { TickerLogo(r.symbol, 28.dp) },
-        headlineContent = { Text(r.name, fontWeight = FontWeight.SemiBold) },
+        headlineContent = {
+            Row(verticalAlignment = Alignment.Top) {
+                Text(r.name, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                // Small orange superscript "D" (or grey "EOD") right of the name: a delayed feed (FeedDelay.swift).
+                model.delays[r.symbol]?.let { b ->
+                    Text(b, fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 3.dp),
+                        color = if (b == "D") Color(0xFFFF9800) else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
         supportingContent = if (sub != null) {
             { Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
         } else null,
@@ -168,6 +197,9 @@ private fun QuoteRow(model: ChartModel, r: Row, onClick: () -> Unit, onLongClick
                 val pc = if (q.second != 0.0) (q.first - q.second) / q.second * 100 else 0.0
                 Column(horizontalAlignment = Alignment.End) {
                     Text(Core.take(Core.lib.cz_format_price(q.first)) ?: "", fontFamily = FontFamily.Monospace, color = if (lit) tint else Color.Unspecified)
+                    model.extQuotes[r.symbol]?.let { (e, l) ->
+                        Text("$l ${Core.take(Core.lib.cz_format_price(e)) ?: ""}", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     Surface(color = if (pc >= 0) Color(0xFF089981) else Color(0xFFF23645), shape = MaterialTheme.shapes.small) {
                         Text("%+.2f%%".format(pc), color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp))
                     }

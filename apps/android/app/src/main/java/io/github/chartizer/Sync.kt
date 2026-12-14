@@ -34,7 +34,7 @@ private val folderSyncMutex = Mutex()
 private var folderSyncStamp = ""
 private var folderSyncPending: String? = null
 
-private fun ChartModel.syncCall(o: JSONObject): JSONObject =
+fun ChartModel.syncCall(o: JSONObject): JSONObject =
     call(o.put("localDir", filesDir.absolutePath))?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
 
 private fun ChartModel.syncStampNow(): String = syncCall(JSONObject().put("fn", "syncStamp")).optString("stamp")
@@ -126,7 +126,7 @@ suspend fun ChartModel.runSync(ctx: Context) {
 }
 
 /** Reads synced files back in after a pass brought changes from another device (Store.reloadSynced). */
-private fun ChartModel.reloadSynced(names: Set<String>) {
+fun ChartModel.reloadSynced(names: Set<String>) {
     if (names.isEmpty()) return
     if ("watchlists.json" in names) {
         val f = File(filesDir, "watchlists.json")
@@ -137,6 +137,7 @@ private fun ChartModel.reloadSynced(names: Set<String>) {
     if ("prefs.json" in names) {
         val f = File(filesDir, "prefs.json")
         if (f.exists()) runCatching { JSONObject(f.readText()) }.getOrNull()?.let { applyPrefsAll(it) }
+        loadCollapsed()
     }
     if ("chart.json" in names) loadSettings(null)
     // layouts.json is read when the layouts menu opens.
@@ -193,6 +194,24 @@ private fun describeFolderSync(s: JSONObject): String = when (s.optString("state
     else -> "Off"
 }
 
+/** What the last settings export / import did (the Sync section shows it). */
+val settingsFileStatus = mutableStateOf("")
+
+/** Debug hook settings_io=1 (CI): exports the settings document, then imports one holding a watchlist "Imported" and
+ *  a right margin of 20 bars, through the same core calls as the buttons; the Sync section shows the outcome. */
+fun ChartModel.settingsFileDemo(cacheDir: File) {
+    val text = syncCall(JSONObject().put("fn", "syncExport")).optString("text")
+    File(cacheDir, "Chartizer settings.json").writeText(text)
+    val files = JSONObject(text).optJSONObject("files") ?: JSONObject()
+    val wl = Core.take(Core.lib.cz_watchlist_apply(watchlistJson, JSONObject().put("op", "newList").put("name", "Imported").put("id", "B0000000-0000-4000-8000-0000000000AA").toString())) ?: watchlistJson
+    val doc = JSONObject().put("chartizer", 1).put("files", JSONObject().put("watchlists.json", JSONObject(wl)).put("prefs.json", JSONObject().put("chart.rightMargin", 20)))
+    val r = syncCall(JSONObject().put("fn", "syncImport").put("text", doc.toString()))
+    val reload = r.optJSONArray("reload")
+    reloadSynced((0 until (reload?.length() ?: 0)).map { reload!!.getString(it) }.toSet())
+    val c = r.optJSONArray("changed")
+    settingsFileStatus.value = "Exported ${files.length()} files · " + if (r.has("error")) r.optString("error") else "Imported: " + (0 until (c?.length() ?: 0)).joinToString(", ") { c!!.getString(it) }
+}
+
 /** The Sync section of the Settings tab. */
 @Composable
 fun SyncSection(model: ChartModel) {
@@ -230,6 +249,41 @@ fun SyncSection(model: ChartModel) {
             headlineContent = { Text("Folder") },
             supportingContent = { Text(folderLabel(s)) },
             trailingContent = { TextButton(onClick = { picker.launch(null) }, enabled = !s.optBoolean("envFolder")) { Text("Choose…") } },
+        )
+        // Export / import to a file (SyncSettings.swift): the Mac's document, merged in on import (cz_call syncExport /
+        // syncImport).
+        var fileStatus by settingsFileStatus
+        val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+            if (uri != null) fileStatus = runCatching {
+                val text = model.syncCall(JSONObject().put("fn", "syncExport")).optString("text")
+                ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: throw IOException("Can't write the file")
+                "Exported"
+            }.getOrElse { it.message ?: it.toString() }
+        }
+        val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) fileStatus = runCatching {
+                val text = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: throw IOException("Can't read the file")
+                val r = model.syncCall(JSONObject().put("fn", "syncImport").put("text", text))
+                if (r.has("error")) r.optString("error") else {
+                    val reload = r.optJSONArray("reload")
+                    model.reloadSynced((0 until (reload?.length() ?: 0)).map { reload!!.getString(it) }.toSet())
+                    val c = r.optJSONArray("changed")
+                    val changed = (0 until (c?.length() ?: 0)).map { c!!.getString(it) }
+                    if (changed.isEmpty()) "Nothing new to import" else "Imported: " + changed.joinToString(", ")
+                }
+            }.getOrElse { it.message ?: it.toString() }
+        }
+        ListItem(
+            headlineContent = { Text("Settings file") },
+            supportingContent = {
+                Column {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { exporter.launch("Chartizer settings.json") }) { Text("Export settings…") }
+                        OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }) { Text("Import…") }
+                    }
+                    if (fileStatus.isNotEmpty()) Text(fileStatus)
+                }
+            },
         )
         ListItem(
             headlineContent = { Text("Status") },

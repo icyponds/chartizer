@@ -41,7 +41,39 @@ fun ChartModel.loadPrefs(extra: String?, popup: String? = null) {
     extra?.let { e -> runCatching { JSONObject(e) }.getOrNull()?.let { applyPrefsAll(it) } }
     if (popup == "theme-demo" || popup == "theme-edit") customThemeDemo()
     applyPrefsAll(JSONObject())
+    loadCollapsed()
     call(JSONObject().put("fn", "setSecContact").put("contact", prefs.optString("secContact")))
+}
+
+/** A prefs.json key the shell keeps itself (the core's session doesn't read it), e.g. "watchlist.collapsed". */
+fun ChartModel.rawPref(key: String): Any? =
+    if (prefsFile.exists()) runCatching { JSONObject(prefsFile.readText()) }.getOrNull()?.opt(key) else null
+
+fun ChartModel.setRailFolded(on: Boolean) {
+    railFolded = on
+    setRawPref("draw.railCollapsed", on)
+}
+
+fun ChartModel.loadCollapsed() {
+    railFolded = rawPref("draw.railCollapsed") == true
+    collapsed = (rawPref("watchlist.collapsed") as? JSONArray)?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
+}
+
+fun ChartModel.setCollapsed(next: Set<String>) {
+    collapsed = next
+    setRawPref("watchlist.collapsed", JSONArray(next.sorted()))
+}
+
+fun ChartModel.toggleCollapsed(section: String) {
+    val k = "$listId|$section"
+    setCollapsed(if (k in collapsed) collapsed - k else collapsed + k)
+}
+
+/** Writes such a key (null removes it), keeping the rest of the file. */
+fun ChartModel.setRawPref(key: String, value: Any?) {
+    val file = if (prefsFile.exists()) runCatching { JSONObject(prefsFile.readText()) }.getOrDefault(JSONObject()) else JSONObject()
+    if (value == null) file.remove(key) else file.put(key, value)
+    prefsFile.writeText(file.toString(2))
 }
 
 fun ChartModel.setPref(change: JSONObject) {
@@ -155,6 +187,8 @@ fun SettingsScreen(model: ChartModel, demo: Boolean, startOnZones: Boolean = fal
             Box(Modifier.fillMaxWidth().padding(top = 24.dp), contentAlignment = Alignment.Center) {
                 OutlinedButton(onClick = {
                     model.cmd("resetPrefs")?.let { model.applyPrefsAll(JSONObject(it)) }
+                    model.setCollapsed(emptySet())
+                    model.setRailFolded(false)
                     model.resetSync()
                     model.resetDataSources()
                     model.setPref(JSONObject())

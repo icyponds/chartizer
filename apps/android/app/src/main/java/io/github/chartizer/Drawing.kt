@@ -8,6 +8,8 @@ import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -43,6 +45,19 @@ suspend fun PointerInputScope.chartGestures(model: ChartModel, demo: Boolean = f
         val f = model.lastFrames.getOrNull(cell)
         val ox = if (model.cells.size > 1 && f != null) f[0] else 0f
         val oy = if (model.cells.size > 1 && f != null) f[1] else 0f
+        // The same on an indicator pane's axis stretches that pane, saved with the indicator.
+        val onPane = model.cmd("paneAxisBegin", "x" to x, "y" to y)?.let { JSONObject(it).opt("pane") } is Int
+        if (onPane) {
+            val y0 = down.position.y
+            drag(down.id) { c ->
+                model.cmd("paneAxisTo", "dy" to ((c.position.y - y0) / density).toDouble())
+                model.refresh()
+                c.consume()
+            }
+            model.cmd("paneAxisEnd")
+            model.afterSettingsChange()
+            return@awaitEachGesture
+        }
         // A vertical drag on the price axis stretches (up) or squeezes (down) the scale; auto-fit goes off.
         val onAxis = model.cmd("scaleDragBegin", "x" to x, "y" to y)?.let { JSONObject(it).optBoolean("axis") } == true
         if (onAxis) {
@@ -71,11 +86,13 @@ suspend fun PointerInputScope.chartGestures(model: ChartModel, demo: Boolean = f
             if (moved) model.afterSettingsChange()
             return@awaitEachGesture
         }
+        var zoomed = false
         do {
             val event = awaitPointerEvent()
             if (event.changes.any { it.positionChanged() }) {
                 val pan = event.calculatePan()
                 val zoom = event.calculateZoom()
+                if (zoom != 1f) zoomed = true
                 model.edit {
                     Core.lib.cz_chart_pan(it, (pan.x / density).toDouble())
                     if (zoom != 1f) Core.lib.cz_chart_zoom(it, (1.0 / zoom))
@@ -83,6 +100,8 @@ suspend fun PointerInputScope.chartGestures(model: ChartModel, demo: Boolean = f
                 event.changes.forEach { if (it.positionChanged()) it.consume() }
             }
         } while (event.changes.any { it.pressed })
+        // The pinch is over: remember the zoom (Zoom.kt).
+        if (zoomed) model.saveZoom()
     }
 }
 
@@ -94,8 +113,18 @@ fun DrawingTools(model: ChartModel, modifier: Modifier = Modifier) {
     val ds = model.drawState
     var more by remember { mutableStateOf(false) }
     fun setTool(name: String?) { model.cmd("setTool", "tool" to name); model.afterSettingsChange() }
+    // Folded to one button (the Mac's ToolRail; prefs.json "draw.railCollapsed").
+    if (model.railFolded) {
+        Surface(modifier, shape = MaterialTheme.shapes.large, tonalElevation = 3.dp, shadowElevation = 2.dp) {
+            IconButton(onClick = { model.setRailFolded(false) }) { Icon(Icons.Filled.Draw, "Show drawing tools") }
+        }
+        return
+    }
     Surface(modifier, shape = MaterialTheme.shapes.large, tonalElevation = 3.dp, shadowElevation = 2.dp) {
         Column(Modifier.padding(2.dp)) {
+            IconButton(onClick = { model.setRailFolded(true) }, modifier = Modifier.height(28.dp)) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Hide drawing tools", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             for (i in 0 until tools.length()) {
                 val t = tools.getJSONObject(i)
                 if (!t.optBoolean("favorite")) continue

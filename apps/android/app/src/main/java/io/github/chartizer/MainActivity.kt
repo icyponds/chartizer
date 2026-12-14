@@ -87,6 +87,9 @@ class ChartModel(dark: Boolean, val filesDir: File) {
     var flashes by mutableStateOf(mapOf<String, Pair<Boolean, Long>>())
     var flashStyle by mutableStateOf(JSONObject())
     var subtitles by mutableStateOf(mapOf<String, String>())
+    /** Pre / post-market price and its label ("pre", "post") per symbol, and the D / EOD badge of delayed feeds. */
+    var extQuotes by mutableStateOf(mapOf<String, Pair<Double, String>>())
+    var delays by mutableStateOf(mapOf<String, String>())
     /** The scale switches as the core reports them (Session::command "scale"), refreshed with every redraw. */
     var scale by mutableStateOf(JSONObject())
     /** Demo data (generated bars): the extras of volume profiles and net volume come from the same source. */
@@ -140,6 +143,12 @@ class ChartModel(dark: Boolean, val filesDir: File) {
 
     val sections: List<String> get() = rows.filter { it.section }.map { it.name }
 
+    /** Folded watchlist sections, as the Mac keeps them in prefs.json "watchlist.collapsed": "<list id>|<SECTION>". */
+    var collapsed by mutableStateOf(setOf<String>())
+    fun isCollapsed(section: String) = "$listId|$section" in collapsed
+    /** The drawing tools strip folded to one button (prefs.json "draw.railCollapsed"). */
+    var railFolded by mutableStateOf(false)
+
     /** One watchlist edit, applied by the core (WatchlistFile::apply) and saved. Returns whether it changed. */
     fun editList(op: JSONObject): Boolean {
         val next = Core.take(Core.lib.cz_watchlist_apply(watchlistJson, op.toString())) ?: return false
@@ -180,6 +189,7 @@ class ChartModel(dark: Boolean, val filesDir: File) {
         val err = withContext(Dispatchers.IO) { lock.withLock { Core.take(Core.lib.cz_chart_load(handle, symbol ?: "", iv ?: "", if (demo) 1 else 0)) } }
         error = err
         loading = false
+        restoreZoom(active, handle)
         cmd("compares")?.let { compares = JSONObject(it) }
         refresh()
         if (symbol != null || iv != null) followActive(demo, kotlinx.coroutines.MainScope())
@@ -231,6 +241,8 @@ class ChartModel(dark: Boolean, val filesDir: File) {
     }
 
     private val settingsFile = File(filesDir, "chart.json")
+    /** Saved zooms as candle widths (Zoom.kt): chart.json "zoom". */
+    var zoom = JSONObject()
     /** The indicators on the chart as the core describes them (Session::command "studies"). */
     var studyInfo by mutableStateOf(org.json.JSONArray())
     var averages by mutableStateOf(org.json.JSONArray())
@@ -254,7 +266,8 @@ class ChartModel(dark: Boolean, val filesDir: File) {
         // Written over the old file: keys another device synced (the Mac's settings.json) are kept.
         cmd("settings")?.let { v ->
             val old = if (settingsFile.exists()) settingsFile.readText() else ""
-            call(JSONObject().put("fn", "syncOverlay").put("file", old).put("value", JSONObject(v)))?.let { settingsFile.writeText(JSONObject(it).optString("text", v)) }
+            val value = JSONObject(v).apply { if (zoom.length() > 0) put("zoom", zoom) }
+            call(JSONObject().put("fn", "syncOverlay").put("file", old).put("value", value))?.let { settingsFile.writeText(JSONObject(it).optString("text", v)) }
         }
         cmd("studies")?.let { studyInfo = org.json.JSONArray(it) }
         cmd("averages")?.let { averages = org.json.JSONArray(it) }
@@ -267,6 +280,7 @@ class ChartModel(dark: Boolean, val filesDir: File) {
     fun loadSettings(extra: String?) {
         maKinds = cmd("maKinds")?.let { org.json.JSONArray(it) }?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList()
         val saved = if (settingsFile.exists()) settingsFile.readText() else null
+        listOfNotNull(saved, extra).forEach { t -> runCatching { JSONObject(t) }.getOrNull()?.optJSONObject("zoom")?.let { zoom = it } }
         listOfNotNull(saved, extra).forEach { s -> runCatching { JSONObject(s) }.getOrNull()?.let { cmd("applySettings", "settings" to it) } }
         afterSettingsChange()
     }
@@ -310,7 +324,13 @@ fun App(model: ChartModel, extra: (String) -> String?) {
     LaunchedEffect(Unit) {
         // Debug hook: watchlist_ops, a JSON array of watchlist edits applied at start (CI screenshots).
         extra("watchlist_ops")?.let { ops -> val a = org.json.JSONArray(ops); for (i in 0 until a.length()) model.editList(a.getJSONObject(i)) }
+        // Debug hook: rail_folded=1 folds the drawing tools strip.
+        if (extra("rail_folded") != null) model.setRailFolded(true)
+        // Debug hook: collapse=SECTION,… folds those sections of the shown list.
+        extra("collapse")?.split(",")?.forEach { model.toggleCollapsed(it.trim().uppercase()) }
         model.loadSettings(extra("settings"))
+        // Debug hook: settings_io=1 exports and imports a settings file (Sync.kt).
+        if (extra("settings_io") != null) model.settingsFileDemo(java.io.File(model.filesDir.parentFile, "cache"))
         extra("studies")?.let { s -> model.chooseStudies(s.split(",").map { it.trim().uppercase() }.toSet(), extras = false) }
         extra("hover")?.split(",")?.mapNotNull { it.trim().toDoubleOrNull() }?.takeIf { it.size == 2 }?.let {
             Core.lib.cz_chart_hover(model.handle, it[0], it[1])
@@ -324,10 +344,23 @@ fun App(model: ChartModel, extra: (String) -> String?) {
         model.restoreGrid(extra("grid"), demo, this, extra("grid_sizes"))
         // Debug hook: scale=invert,log,percent,noauto,stretch (the price axis dragged 120 points), after the load.
         extra("scale")?.let { model.applyScaleHook(it, demo, this) }
+        // Debug hook: pane_drag=<dy> drags the first indicator pane's price axis by dy points (down squeezes), as a
+        // finger would, once the chart is drawn.
+        extra("pane_drag")?.toDoubleOrNull()?.let { dy ->
+            kotlinx.coroutines.delay(800)
+            val f = model.lastFrames.getOrNull(model.active) ?: return@let
+            val x = f[2] - 20.0
+            val y = generateSequence(f[3] - 40.0) { it - 10.0 }.takeWhile { it > 0 }
+                .firstOrNull { y -> model.cmd("paneAxisBegin", "x" to x, "y" to y)?.let { JSONObject(it).opt("pane") } is Int } ?: return@let
+            model.cmd("paneAxisBegin", "x" to x, "y" to y)
+            model.cmd("paneAxisTo", "dy" to dy)
+            model.cmd("paneAxisEnd")
+            model.afterSettingsChange()
+        }
     }
     // Live quotes and tick flashes (Stream.kt); the one-shot fetch fills in rows the stream hasn't quoted yet.
     // Debug hook: flash=SYMBOL keeps that watchlist row's flash lit.
-    StreamEffect(model, demo, extra("flash"))
+    StreamEffect(model, demo, extra("flash"), extra("ext_demo"))
     LaunchedEffect(Unit) {
         if (demo) return@LaunchedEffect
         while (true) { delay(15_000); model.refreshQuotes(); delay(45_000) }
@@ -408,7 +441,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                     IconButton(onClick = { typeMenu = true }) { Icon(Icons.Filled.CandlestickChart, "Chart type") }
                     DropdownMenu(expanded = typeMenu, onDismissRequest = { typeMenu = false }) {
                         model.types.forEachIndexed { i, t ->
-                            DropdownMenuItem(text = { Text(t) }, onClick = { typeMenu = false; model.edit { Core.lib.cz_chart_set_type(it, i) } })
+                            DropdownMenuItem(text = { Text(t) }, onClick = { typeMenu = false; model.edit { Core.lib.cz_chart_set_type(it, i) }; model.afterSettingsChange() })
                         }
                         HorizontalDivider()
                         DropdownMenuItem(text = { Text("Style settings…") }, onClick = { typeMenu = false; styleSheet = true })
@@ -457,13 +490,17 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                             detectTapGestures(
                                 onDoubleTap = { p ->
                                     if (model.dividerEven(p.x / density, p.y / density)) return@detectTapGestures
-                                    // On the price axis: back to auto-fit.
+                                    // On the price axis: back to auto-fit (an indicator pane's: fitted again).
                                     val (_, ax, ay) = model.cellAt(p.x / density, p.y / density)
+                                    if (model.cmd("paneAxisReset", "x" to ax, "y" to ay)?.let { JSONObject(it).opt("pane") } is Int) {
+                                        model.afterSettingsChange()
+                                        return@detectTapGestures
+                                    }
                                     if (model.cmd("scaleDragBegin", "x" to ax, "y" to ay)?.let { JSONObject(it).optBoolean("axis") } == true) {
                                         model.cmd("scaleDragEnd"); model.cmd("resetScale"); model.afterSettingsChange()
                                         return@detectTapGestures
                                     }
-                                    if (model.drawState.isNull("tool") || !model.drawState.has("tool")) model.edit { Core.lib.cz_chart_reset_view(it) } },
+                                    if (model.drawState.isNull("tool") || !model.drawState.has("tool")) { model.edit { Core.lib.cz_chart_reset_view(it) }; model.saveZoom() } },
                                 onTap = { p ->
                                     val (_, lx, ly) = model.cellAt(p.x / density, p.y / density)
                                     if (!model.drawState.has("tool") || model.drawState.isNull("tool")) {

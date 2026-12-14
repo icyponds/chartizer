@@ -74,3 +74,28 @@ WAIT=15 shot financials-logo --es popup financials --es symbol AAPL
 # Chart style settings: extended-hours shading in a set color and opacity, the sheet open.
 shot style-sheet --es popup style --es symbol AAPL --es interval 15m --es prefs "$(q '{"chart.extHoursColor":"#2962FF","chart.extHoursOpacity":30}')"
 shot ext-hours --es symbol AAPL --es interval 15m --es prefs "$(q '{"chart.extHoursColor":"#2962FF","chart.extHoursOpacity":30}')"
+# Watchlist tab strip (several lists) with the Semis section folded.
+shot watchlist-collapsed --es tab watchlist --es watchlist_ops "$(q "$OPS")" --es collapse SEMIS
+# Watchlist badges: D (delayed: Tokyo, London) and EOD (FRED) beside the names, a post-market price under AAPL's.
+BADGES='[{"op":"newList","name":"Badges","id":"B0000000-0000-4000-8000-000000000004"},{"op":"add","symbol":"AAPL"},{"op":"add","symbol":"7203.T"},{"op":"add","symbol":"VOD.L"},{"op":"add","symbol":"FRED:SOFR"},{"op":"add","symbol":"US10Y"}]'
+WAIT=12 shot watchlist-badges --es tab watchlist --es watchlist_ops "$(q "$BADGES")" --es ext_demo AAPL
+# Chart style saved with the chart's settings: an area chart with a thick pink line and a heavy fill; thin bars.
+shot style-area --es interval D --es settings "$(q '{"chartStyle":{"type":"Area","areaOpacity":0.5,"lineWidth":3,"lineColor":"#E91E63"}}')"
+shot style-thin-candles --es interval D --es settings "$(q '{"chartStyle":{"type":"Candles","thickness":0.25,"monoBars":false,"upBody":"#2962FF","downBody":"#FF9800"}}')"
+# Settings export / import (the buttons' core calls, debug hook settings_io): the outcome in the Sync section, then
+# the imported watchlist in the tab strip.
+shot settings-file --es tab settings --es popup sync --es settings_io 1
+shot settings-file-imported --es tab watchlist --es settings_io 1
+# Zoom remembered as a candle width: a saved 18-point width shown on a daily and on an hourly chart alike.
+shot zoom-daily --es interval D --es settings "$(q '{"zoom":{"*|w":18}}')"
+shot zoom-hourly --es interval 1h --es settings "$(q '{"zoom":{"*|w":18}}')"
+# Indicator pane axis stretch: RSI's pane squeezed by a drag on its axis (saved with the indicator), MACD's untouched.
+shot pane-stretch --es interval D --es studies "$(q 'RSI,MACD')" --es pane_drag 90
+# VWAP anchored to the month with ±1σ and ±2σ bands, and its settings (anchor, bands, fill).
+VW='{"studies":[{"id":"V","kind":"VWAP","params":[1,2,3],"colorHex":"#2962FF","vw":{"anchor":"M","bands":[true,true,false],"fill":true}}]}'
+shot vwap-month-bands --es interval 1h --es settings "$(q "$VW")"
+shot vwap-settings --es interval 1h --es popup studies --es settings "$(q "$VW")"
+# Dates with a calendar and quick dates: the portfolio editor's start date.
+shot portfolio-date --es popup portfolios
+# The drawing tools strip folded to one button (and unfolded in the drawings shot above).
+shot drawing-rail-folded --es draw_demo 1 --es rail_folded 1
