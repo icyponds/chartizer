@@ -399,7 +399,10 @@ public sealed partial class MainWindow
             foreach (var p in group["presets"]!.AsArray())
             {
                 var preset = p!["preset"]!;
-                var b = new Button { Content = PresetIcon(preset), Padding = new Thickness(6, 4, 6, 4), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0) };
+                // The grid in use is marked (checked), as the Mac's menu ticks it.
+                var on = JsonNode.DeepEquals(preset, gridPreset);
+                var b = new ToggleButton { Content = PresetIcon(preset), IsChecked = on, Padding = new Thickness(6, 4, 6, 4), BorderThickness = new Thickness(0) };
+                if (!on) b.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
                 ToolTipService.SetToolTip(b, (string?)p["name"]);
                 b.Click += (_, _) => { fly.Hide(); SetPreset(preset); };
                 row.Children.Add(b);

@@ -111,7 +111,8 @@ public sealed partial class MainWindow
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 var pick = new Button
                 {
-                    Content = new TextBlock { Text = (string?)iv?["long"] ?? name, FontWeight = name == current ? FontWeights.SemiBold : FontWeights.Normal },
+                    // The current timeframe: a checkmark (MenuChoice on the Mac).
+                    Content = new TextBlock { Text = (name == current ? "\u2713  " : "     ") + ((string?)iv?["long"] ?? name), FontWeight = name == current ? FontWeights.SemiBold : FontWeights.Normal },
                     HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
                     Background = name == current ? (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"] : transparent,
                     BorderThickness = new Thickness(0), Padding = new Thickness(10, 5, 10, 5),

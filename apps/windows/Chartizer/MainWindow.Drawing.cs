@@ -97,13 +97,21 @@ public sealed partial class MainWindow
         }
         var more = Plain(new FontIcon { Glyph = "", FontSize = 14 }, "More drawing tools");
         var menu = new MenuFlyout { Placement = FlyoutPlacementMode.Right };
+        var moreItems = new List<(string Name, ToggleMenuFlyoutItem Item)>();
         foreach (var t in tools.Where(t => (bool?)t!["favorite"] != true))
         {
             var name = (string?)t!["name"] ?? "";
-            var item = new MenuFlyoutItem { Text = name, Icon = Glyph((string?)t["icon"] ?? "") };
-            item.Click += (_, _) => SetTool(name);
+            // The tool being placed is checked (MenuChoice on the Mac).
+            var item = new ToggleMenuFlyoutItem { Text = name, Icon = Glyph((string?)t["icon"] ?? "") };
+            item.Click += (_, _) => SetTool(item.IsChecked ? name : null);
             menu.Items.Add(item);
+            moreItems.Add((name, item));
         }
+        menu.Opening += (_, _) =>
+        {
+            var tool = (string?)Cmd(new { cmd = "drawState" })?["tool"];
+            foreach (var (n, i) in moreItems) i.IsChecked = n == tool;
+        };
         more.Flyout = menu;
         bar.Children.Add(more);
         bar.Children.Add(new MenuFlyoutSeparator());
