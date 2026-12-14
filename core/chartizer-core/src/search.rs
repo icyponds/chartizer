@@ -74,7 +74,7 @@ pub const BUILT_IN: &[(&str, &str, &str, &str)] = &[
     ("COINBASE:SOLUSD", "Solana / US Dollar", "crypto", "solana sol"),
 ];
 
-const BY_CODE: &[(&str, &str, &str)] = &[
+pub(crate) const BY_CODE: &[(&str, &str, &str)] = &[
     ("NMS", "🇺🇸", "NASDAQ"),
     ("NGM", "🇺🇸", "NASDAQ"),
     ("NCM", "🇺🇸", "NASDAQ"),
@@ -140,7 +140,7 @@ const BY_CODE: &[(&str, &str, &str)] = &[
     ("NIM", "🇺🇸", "NASDAQ"),
 ];
 
-const BY_SUFFIX: &[(&str, &str, &str)] = &[
+pub(crate) const BY_SUFFIX: &[(&str, &str, &str)] = &[
     ("T", "🇯🇵", "Tokyo"),
     ("TW", "🇹🇼", "Taiwan"),
     ("TWO", "🇹🇼", "Taipei Exchange"),
@@ -348,7 +348,7 @@ pub fn is_continuous_future(q: &str) -> bool {
     (1..=4).contains(&root.len()) && root.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
-/// Crypto search hits, one per exchange that lists the coin (Store.search, step 3b): "BTC / US Dollar" on
+/// Crypto search hits, one per exchange that lists the coin (Store.search): "BTC / US Dollar" on
 /// "🌐 Kraken", perpetuals as "perp".
 pub fn crypto_hits(pairs: &[crate::crypto::Pair]) -> Vec<SearchHit> {
     pairs

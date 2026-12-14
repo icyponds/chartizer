@@ -11,7 +11,7 @@ using Windows.Storage.Streams;
 namespace Chartizer;
 
 /// <summary>Ticker logos (Logos.swift): which one a symbol gets is the core's (logoKind: a company or coin image, a
-/// country flag, an icon on a tinted circle, a metal's symbol, the first letter; formulas show two legs). Images come
+/// country flag (bundled images, `Flag`), an icon on a tinted circle, a metal's symbol, the first letter; formulas show two legs). Images come
 /// through the core's disk cache (logoLookup / logoFetch / logoStore / logoMiss: it fetches and re-checks them weekly);
 /// this downsamples them to 36 px. At most four downloads at a time; a symbol with no logo shows its letter.</summary>
 public sealed partial class MainWindow
@@ -53,11 +53,7 @@ public sealed partial class MainWindow
             case "remote":
                 return RemoteLogo((string?)k["key"] ?? "", k["urls"]?.AsArray().Select(u => (string?)u ?? "").ToList() ?? new(), size);
             case "flag":
-            {
-                // Windows draws flag emoji as their two letters: show the country code on a soft disc.
-                var cc = new string(((string?)k["text"] ?? "").EnumerateRunes().Select(r => r.Value is >= 0x1F1E6 and <= 0x1F1FF ? (char)('A' + r.Value - 0x1F1E6) : '?').ToArray());
-                return Disc(size, new SolidColorBrush(Windows.UI.Color.FromArgb(40, 128, 128, 128)), Text(cc, size * 0.4, Secondary));
-            }
+                return Flag(FlagCode((string?)k["text"]) ?? "", size);
             case "symbol":
                 return Disc(size, new SolidColorBrush(ParseColor((string?)k["color"])), Glyph((string?)k["icon"] ?? "", size * 0.52));
             case "metal":
@@ -118,17 +114,56 @@ public sealed partial class MainWindow
                 logoLoads.Remove(key);
             }
             if (png == null) return;
-            var bmp = new BitmapImage();
-            using (var ms = new InMemoryRandomAccessStream())
-            {
-                await ms.WriteAsync(png.AsBuffer());
-                ms.Seek(0);
-                await bmp.SetSourceAsync(ms);
-            }
+            var bmp = await Bitmap(png);
             host.Children.Clear();
             // A white disc behind the logo (dark themes: a faint one), clipped round like the Mac's.
             host.Children.Add(new Ellipse { Fill = new SolidColorBrush(IsDark ? Windows.UI.Color.FromArgb(40, 255, 255, 255) : Microsoft.UI.Colors.White) });
             host.Children.Add(new Ellipse { Fill = new ImageBrush { ImageSource = bmp, Stretch = Stretch.Uniform } });
+        }
+        Show();
+        return host;
+    }
+
+    private static async Task<BitmapImage> Bitmap(byte[] png)
+    {
+        var bmp = new BitmapImage();
+        using var ms = new InMemoryRandomAccessStream();
+        await ms.WriteAsync(png.AsBuffer());
+        ms.Seek(0);
+        await bmp.SetSourceAsync(ms);
+        return bmp;
+    }
+
+    /// <summary>Country code → the bundled flag's PNG (null: none bundled).</summary>
+    private static readonly Dictionary<string, byte[]?> flagBytes = new();
+
+    /// <summary>"US" for a flag emoji (two regional indicator letters) at the start of the text, else null.</summary>
+    private static string? FlagCode(string? text)
+    {
+        var r = (text ?? "").EnumerateRunes().Take(2).ToArray();
+        return r.Length == 2 && r.All(x => x.Value is >= 0x1F1E6 and <= 0x1F1FF) ? new string(r.Select(x => (char)('A' + x.Value - 0x1F1E6)).ToArray()) : null;
+    }
+
+    /// <summary>A country's flag on a disc. Windows draws flag emoji as their two letters, so the flags the core can
+    /// name (logo.rs, search.rs) are bundled as 48 px PNGs (Assets/Flags, from flag-icons, MIT: THIRD_PARTY.md); a
+    /// code without one shows its letters.</summary>
+    private FrameworkElement Flag(string cc, double size)
+    {
+        if (!flagBytes.TryGetValue(cc, out var png))
+        {
+            var path = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "Flags", cc.ToLowerInvariant() + ".png");
+            flagBytes[cc] = png = cc.Length == 2 && File.Exists(path) ? File.ReadAllBytes(path) : null;
+        }
+        var soft = new SolidColorBrush(Windows.UI.Color.FromArgb(40, 128, 128, 128));
+        if (png == null) return Disc(size, soft, Text(cc, size * 0.4, Secondary));
+        var host = new Grid { Width = size, Height = size };
+        host.Children.Add(new Ellipse { Fill = soft });
+        async void Show()
+        {
+            var bmp = await Bitmap(png);
+            host.Children.Add(new Ellipse { Fill = new ImageBrush { ImageSource = bmp, Stretch = Stretch.UniformToFill } });
+            // A faint rim, so white fields (Japan, Korea) keep their round edge on a white list.
+            host.Children.Add(new Ellipse { Stroke = soft, StrokeThickness = 1 });
         }
         Show();
         return host;

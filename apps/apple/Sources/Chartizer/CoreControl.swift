@@ -3,9 +3,9 @@ import ChartizerFFI
 
 /// The AI-control registry of the Rust core (core/chartizer-ffi/src/control.rs over `cz_control`): the tool list the
 /// app serves (names, descriptions, parameters, which commands change something), the argument checks of the commands
-/// the app runs itself (AppCommands), and the commands that need nothing of the app's own state, which the core runs.
-/// The chart, studies, drawings, layouts, watchlists, windows, panels and the options builder stay here until the
-/// Mac's chart runs on the core's session (docs/port-plan.md, step 8's open item).
+/// the app runs itself (AppCommands: windows, tabs, panels, the options builder, brokers, feeds, sync), and the
+/// commands the core runs: the data commands, the live chart's on its session (`runOnChart`), the files'
+/// (`runOnFiles`) and the undo tools (`runOnHistory`).
 enum CoreControl {
     /// One request, answered on this thread (the list and the checks: no network).
     static func call(_ req: [String: Any]) -> [String: Any] {

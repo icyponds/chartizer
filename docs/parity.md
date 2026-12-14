@@ -32,7 +32,7 @@ against the code of each shell on 2026-12-14.
 | Watchlist tab strip (several lists side by side) | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
 | Watchlist rows: live price and change, tick flash, names under symbols (futures, econ, bonds, crypto, "Spread") | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core `chartizer_data::stream`, `names` |
 | Watchlist rows: ticker logos | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | Core logo.rs picks the logo and logos.rs fetches and re-checks them; Apple, Linux and Android draw them |
-| Watchlist rows: flag, extended-hours price, D (delayed) / EOD badges | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
+| Watchlist rows: flag, extended-hours price, D (delayed) / EOD badges | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | Windows draws flag emoji as two letters, so it shows bundled flag images (flag-icons, MIT; THIRD_PARTY.md) in the watchlist and the search's exchange names; the others draw the emoji |
 | Chart: 13 chart types, volume, last-price tag | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | The core's draw list, painted with Core Graphics / Cairo / Win2D / Android canvas |
 | Chart style: bar thickness, area fill, baseline level and the other style settings | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
 | Pan, zoom, crosshair and OHLC legend | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Drag / wheel; touch: drag, pinch, long-press crosshair |

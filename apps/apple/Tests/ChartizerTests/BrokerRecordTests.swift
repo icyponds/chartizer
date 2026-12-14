@@ -296,7 +296,7 @@ final class BrokerRecordTests: XCTestCase {
 
     override func setUp() { BrokerSecrets.store = MemorySecretStore() }
 
-    /// What changed on purpose since the recording (port-plan step 6 follow-ups, on every platform): E*TRADE's authorize
+    /// What changed on purpose since the recording (on every platform): E*TRADE's authorize
     /// address percent-encodes a "+" in the request token (URLComponents left it, which a server may read as a space).
     static func sinceRecording(_ key: String, _ v: Any?) -> Any? {
         guard key == "result", let s = v as? String, s.contains("/etws/authorize?"), let r = s.range(of: "&token=") else { return v }

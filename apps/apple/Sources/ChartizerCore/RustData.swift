@@ -131,28 +131,6 @@ enum RustData {
         if let e = obj["failed"] as? String { throw DataError.badResponse(e) }
         return obj
     }
-
-    /// A source's bars for a symbol and timeframe.
-    static func bars(_ fn: String, symbol: String, interval: Interval) async throws -> [Bar] {
-        let r = try await call(fn, ["symbol": symbol, "interval": interval.rawValue])
-        guard let b = RustCore.bars(r["bars"]) else { throw DataError.badResponse("Unexpected response") }
-        return b
-    }
-
-    /// A source's quotes (the symbols without one are left out).
-    static func quotes(_ fn: String, symbols: [String]) async -> [String: Quote] {
-        guard !symbols.isEmpty, let r = try? await call(fn, ["symbols": symbols]) else { return [:] }
-        return quotes(r["quotes"])
-    }
-
-    static func quotes(_ v: Any?) -> [String: Quote] {
-        var out: [String: Quote] = [:]
-        for (s, q) in (v as? [String: Any]) ?? [:] {
-            guard let a = q as? [Any], a.count >= 2, let p = RustCore.num(a[0]), let c = RustCore.num(a[1]) else { continue }
-            out[s] = Quote(price: p, previousClose: c)
-        }
-        return out
-    }
 }
 
 extension RustCore {

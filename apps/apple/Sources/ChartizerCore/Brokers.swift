@@ -380,18 +380,6 @@ final class BrokerHub: @unchecked Sendable {
         RustCore.call("brokerSymbol", ["broker": b.rawValue, "symbol": s, "now": Date().timeIntervalSince1970])?["symbol"] as? String
     }
 
-    // MARK: Routing (the core's route_*)
-
-    /// Quotes from the brokers, in order, for the symbols they carry.
-    func routeQuotes(_ symbols: [String]) async -> [String: Quote] {
-        guard !symbols.isEmpty else { return [:] }
-        return RustBrokerClient.quotes(await routed("brokerHubQuotes", ["symbols": symbols]))
-    }
-
-    /// Bars from the first broker that has them for this symbol, nil when none does.
-    func routeBars(_ symbol: String, interval: Interval) async -> [Bar]? {
-        RustCore.bars(await routed("brokerHubBars", ["symbol": symbol, "interval": interval.rawValue])?["bars"])
-    }
 }
 
 extension BrokerHub {

@@ -23,21 +23,3 @@ enum CapSeries: String, CaseIterable {
     /// "CRYPTOCAP:TOTAL", "CRYPTOCAP:BTC.D", or the bare dominance / TOTAL names.
     static func of(_ raw: String) -> CapSeries? { (RustCore.optString("cap", raw) ?? nil).flatMap(CapSeries.init(rawValue:)) }
 }
-
-/// The series' fetching, caching (Platform.cacheDir/cryptocap) and arithmetic run in chartizer-data (cap.rs).
-struct CryptoCapProvider {
-    static let shared = CryptoCapProvider()
-
-    func bars(_ s: CapSeries, interval: Interval) async throws -> [Bar] {
-        try await RustData.bars("capBars", symbol: "CRYPTOCAP:" + s.rawValue, interval: interval)
-    }
-
-    /// Latest value with the change over 24 hours.
-    func quote(_ s: CapSeries) async throws -> Quote {
-        let symbol = "CRYPTOCAP:" + s.rawValue
-        guard let q = await RustData.quotes("capQuotes", symbols: [symbol])[symbol] else {
-            throw DataError.badResponse("No quote for \(symbol)")
-        }
-        return q
-    }
-}

@@ -1,4 +1,4 @@
-//! Deribit's DVOL (bitcoin and ether implied volatility indices; DeribitDVOLProvider in DataProvider.swift): the free
+//! Deribit's DVOL (bitcoin and ether implied volatility indices): the free
 //! public API, at most ~1,000 points per call, paged back with its continuation.
 
 use crate::{net, DataError, Quote};

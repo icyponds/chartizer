@@ -1,4 +1,4 @@
-//! Crypto market-cap series (CryptoCap.swift's CryptoCapProvider): TOTAL, TOTAL2, TOTAL3, OTHERS, dominance (BTC.D,
+//! Crypto market-cap series: TOTAL, TOTAL2, TOTAL3, OTHERS, dominance (BTC.D,
 //! ETH.D, USDT.D, USDC.D, OTHERS.D) and single-coin market caps (CRYPTOCAP:BTC, ETH, USDT, USDC). All free and keyless:
 //! - CoinMarketCap's web data: total market cap with BTC / ETH dominance, daily since April 2013, 5-minute, 15-minute
 //!   and hourly samples, and the latest value;

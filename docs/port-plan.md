@@ -7,7 +7,7 @@ files (`core/golden`), recorded digests (`apps/apple/Tests/ChartizerTests/fixtur
 chart (`scripts/chart-compare.sh`) and of the AI-control answers (`scripts/control-compare.py`). The Swift copies
 of the logic are gone; the Swift code is the Apple shells.
 
-Code comments refer to these steps:
+The steps:
 
 1. Pure functions with an existing bridge (bars, indicators, VWAP, symbols, option math, formulas …); then the
    Swift fallbacks were deleted.

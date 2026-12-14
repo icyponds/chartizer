@@ -1,13 +1,13 @@
-//! The Mac and iOS apps' crypto exchanges on chartizer-data (step 5): the market lists (downloaded a day at a time,
-//! cached in Platform.cacheDir), routing a symbol to an exchange, the Feed menu's markets, search hits, bars (with
-//! the older history stitched in front and where it came from), quotes and perpetual stats. Swift keeps the feed
+//! The Mac and iOS apps' crypto exchanges on chartizer-data: the market lists (downloaded a day at a time,
+//! cached in Platform.cacheDir), routing a symbol to an exchange, the Feed menu's markets, search hits and perpetual
+//! stats (bars and quotes go through the router, swift_data.rs `routeBars` / `routeQuotes`). Swift keeps the feed
 //! choices (prefs.json) and hands Rust the market a symbol is set to; CryptoVenues.swift wraps these calls. The
 //! websockets stay URLSession's (CryptoStream.swift); their subscribe messages and trades are the core's (stream.rs).
 
-use crate::swift_call::{enc_bars, hex, interval, st, R};
+use crate::swift_call::{hex, st, R};
 use chartizer_core::crypto::{Directory, Pair, Venue};
 use chartizer_data::crypto;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::sync::Arc;
 
 pub fn dispatch(f: &str, v: &Value) -> Option<R> {
@@ -27,33 +27,6 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
         "cryptoResolve" => Ok(json!({ "pair": cached().resolve(st(&v["raw"])).as_ref().map(pair_json) })),
         "cryptoFeeds" => Ok(json!({ "pairs": cached().feeds(st(&v["raw"])).iter().map(pair_json).collect::<Vec<_>>() })),
         "cryptoSearch" => Ok(json!({ "pairs": cached().search(st(&v["query"])).iter().map(pair_json).collect::<Vec<_>>() })),
-        "cryptoBars" => {
-            let iv = interval(&v["interval"]).ok()?;
-            Ok(match crypto::bars_with_sources(st(&v["raw"]), iv, v["picked"].as_bool().unwrap_or(false)) {
-                Ok((b, info)) => json!({ "bars": enc_bars(&b), "info": info }),
-                Err(e) => json!({ "error": e.to_string() }),
-            })
-        }
-        // `{"symbols": [[symbol, market it reads]]}` → `{"quotes": {symbol: [price, previous close]}}`.
-        "cryptoQuotes" => {
-            let jobs: Vec<(String, String)> = v["symbols"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|p| Some((p.get(0)?.as_str()?.to_string(), p.get(1)?.as_str()?.to_string())))
-                .collect();
-            let handles: Vec<_> = jobs
-                .into_iter()
-                .map(|(s, raw)| std::thread::spawn(move || (s, crypto::pair_now(&raw).and_then(|p| crypto::market_quote(&p).ok()))))
-                .collect();
-            let mut out = Map::new();
-            for h in handles {
-                if let Ok((s, Some(q))) = h.join() {
-                    out.insert(s, json!([hex(q.price), hex(q.previous_close)]));
-                }
-            }
-            Ok(json!({ "quotes": out }))
-        }
         "cryptoPerpStats" => Ok(match pair_of(&v["pair"]).and_then(|p| crypto::market_perp_stats(&p)) {
             Some(s) => {
                 let h = |k: &str| s.get(k).and_then(Value::as_f64).map(hex);

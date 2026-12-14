@@ -552,8 +552,8 @@ pub fn run(s: Option<&mut Session>, req: &Value) -> Value {
         return json!({"ok": false, "error": format!("Unknown command {name}")});
     };
     if req["check"].as_bool() == Some(true) {
-        // Only the parameter check, for a command the shell runs itself with its own rules (the Mac's session and
-        // window commands until step 7).
+        // Only the parameter check, for a command the shell runs itself with its own rules (the Mac's window,
+        // panel and broker commands).
         return match more::unknown_args(&c, args).map(|_| args.clone()) {
             Ok(a) => json!({"ok": true, "args": a, "kind": c.kind.name(), "mutates": c.mutates}),
             Err(e) => json!({"ok": false, "error": e, "mutates": false, "changes": {}}),

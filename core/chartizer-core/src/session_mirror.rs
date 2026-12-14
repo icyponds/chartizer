@@ -1,4 +1,4 @@
-//! The Mac's chart mirrored into a session (step 7 of docs/port-plan.md): the Swift ChartView hands over what it
+//! The Mac's chart mirrored into a session: the Swift ChartView hands over what it
 //! shows (its bars, the Store's settings and prefs, the theme and style it draws with) and the view it is at, and
 //! paints the session's draw list. Nothing here fetches or resets the view: the Swift side owns both for now.
 

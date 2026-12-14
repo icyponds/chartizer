@@ -204,8 +204,16 @@ struct BrokerFirstProvider: DataProvider {
     let fallback: DataProvider
     var hub: BrokerHub { .shared }
 
+    /// The core's brokers-first calls (swift_broker.rs `brokerHubQuotes` / `brokerHubBars`), with the hub's state.
+    private func routed(_ fn: String, _ args: [String: Any]) async -> [String: Any]? {
+        hub.prepare()
+        let r = await RustBroker.call(fn, args, transport: hub.transport)
+        if let r { hub.applyState(r) }
+        return r
+    }
+
     func quotes(symbols: [String]) async throws -> [String: Quote] {
-        var out = await hub.routeQuotes(symbols)
+        var out = symbols.isEmpty ? [:] : RustBrokerClient.quotes(await routed("brokerHubQuotes", ["symbols": symbols]))
         let left = symbols.filter { out[$0] == nil }
         if !left.isEmpty {
             let q = try await fallback.quotes(symbols: left)
@@ -216,7 +224,7 @@ struct BrokerFirstProvider: DataProvider {
     }
 
     func bars(symbol: String, interval: Interval) async throws -> [Bar] {
-        if let b = await hub.routeBars(symbol, interval: interval) { return b }
+        if let b = RustCore.bars(await routed("brokerHubBars", ["symbol": symbol, "interval": interval.rawValue])?["bars"]) { return b }
         let bars = try await fallback.bars(symbol: symbol, interval: interval)
         hub.noteFallback(symbol, .bars)
         return bars

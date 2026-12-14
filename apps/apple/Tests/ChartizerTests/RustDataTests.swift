@@ -3,80 +3,47 @@ import XCTest
 
 /// The feeds that run on chartizer-data (RustData.swift, core/chartizer-ffi/src/swift_data.rs). Their parsing is
 /// checked against the Swift answers recorded before the Swift copies went, in the Rust tests
-/// (core/chartizer-data/tests: fred, …); here the bridge itself, and with `CHARTIZER_LIVE=1` each feed through the
+/// (core/chartizer-data/tests: fred, …); here, with `CHARTIZER_LIVE=1`, each feed through the core's router and the
 /// app's URLSession transport.
 final class RustDataTests: XCTestCase {
-    func testQuoteDecoding() {
-        let q = RustData.quotes(["A": [RustCore.hex(1.5), RustCore.hex(1.25)], "B": ["x"], "C": [RustCore.hex(2)]])
-        XCTAssertEqual(q.count, 1)
-        XCTAssertEqual(q["A"]?.price, 1.5)
-        XCTAssertEqual(q["A"]?.previousClose, 1.25)
-    }
-
-    func testUnknownSymbolsGiveNothing() async throws {
-        let b = try await FREDProvider.shared.bars(symbol: "AAPL", interval: .d1)
-        XCTAssertTrue(b.isEmpty)
-        let q = try await FREDProvider.shared.quotes(symbols: ["AAPL"])
-        XCTAssertTrue(q.isEmpty)
-    }
-
     private var live: Bool { ProcessInfo.processInfo.environment["CHARTIZER_LIVE"] == "1" }
 
-    func testLiveFRED() async throws {
-        try XCTSkipUnless(live, "CHARTIZER_LIVE=1")
-        let b = try await FREDProvider.shared.bars(symbol: "FRED:DGS10", interval: .d1)
-        XCTAssertGreaterThan(b.count, 10_000)
-        let w = try await FREDProvider.shared.bars(symbol: "FRED:DGS10", interval: .w1)
-        XCTAssertLessThan(w.count, b.count)
-        let q = try await FREDProvider.shared.quotes(symbols: ["FRED:DGS10"])
-        XCTAssertEqual(q["FRED:DGS10"]?.price, b.last?.close)
-    }
-}
-
-extension RustDataTests {
-    func testLiveCNBC() async throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["CHARTIZER_LIVE"] == "1", "CHARTIZER_LIVE=1")
-        let b = try await CNBCProvider.shared.bars(symbol: "US10Y", interval: .d1)
-        XCTAssertGreaterThan(b.count, 5000)
-        let h = try await CNBCProvider.shared.bars(symbol: "DE10Y", interval: .h1)
-        XCTAssertGreaterThan(h.count, 100)
-        let q = try await CNBCProvider.shared.quotes(symbols: ["US10Y", "DE10Y", "AAPL"])
-        XCTAssertEqual(Set(q.keys), ["US10Y", "DE10Y"])
-    }
-
-    func testLiveDVOL() async throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["CHARTIZER_LIVE"] == "1", "CHARTIZER_LIVE=1")
-        let b = try await DeribitDVOLProvider().bars(symbol: "DVOL", interval: .d1)
-        XCTAssertGreaterThan(b.count, 1000)
-        let m = try await DeribitDVOLProvider().bars(symbol: "ETHDVOL", interval: .m15)
-        XCTAssertGreaterThan(m.count, 100)
-        let q = try await DeribitDVOLProvider().quotes(symbols: ["DERIBIT:DVOL"])
+    /// FRED, CNBC yields, Deribit DVOL and crypto market caps through the core's router, as the app asks for them.
+    func testLiveFeedsThroughRouter() async throws {
+        try XCTSkipUnless(live, "CHARTIZER_LIVE=1 (with CHARTIZER_CACHE_DIR set: the market caps are cached on disk)")
+        let r = RoutedProvider(brokers: false)
+        let fred = try await r.bars(symbol: "FRED:DGS10", interval: .d1)
+        XCTAssertGreaterThan(fred.count, 10_000)
+        let fredW = try await r.bars(symbol: "FRED:DGS10", interval: .w1)
+        XCTAssertLessThan(fredW.count, fred.count)
+        let cnbc = try await r.bars(symbol: "US10Y", interval: .d1)
+        XCTAssertGreaterThan(cnbc.count, 5000)
+        let dvol = try await r.bars(symbol: "DVOL", interval: .d1)
+        XCTAssertGreaterThan(dvol.count, 1000)
+        let ethDvol = try await r.bars(symbol: "ETHDVOL", interval: .m15)
+        XCTAssertGreaterThan(ethDvol.count, 100)
+        let total = try await r.bars(symbol: "CRYPTOCAP:TOTAL", interval: .d1)
+        XCTAssertGreaterThan(total.count, 4000)
+        let btcD = try await r.bars(symbol: "BTC.D", interval: .m15)
+        XCTAssertGreaterThan(btcD.count, 1000)
+        let q = try await r.quotes(symbols: ["FRED:DGS10", "US10Y", "DERIBIT:DVOL", "USDT.D"])
+        XCTAssertEqual(q["FRED:DGS10"]?.price, fred.last?.close)
+        XCTAssertNotNil(q["US10Y"])
         XCTAssertGreaterThan(q["DERIBIT:DVOL"]?.price ?? 0, 0)
+        XCTAssertGreaterThan(q["USDT.D"]?.price ?? 0, 1)
     }
 }
 
 extension RustDataTests {
-    /// The roll fix through the bridge: fewer than two bars come back as they went; the May 2020 expiry's -37
-    /// settlement takes the second month's (live: EIA's table, cached in a scratch folder by the test run).
-    func testLiveCryptoCap() async throws {
-        try XCTSkipUnless(live, "CHARTIZER_LIVE=1 (with CHARTIZER_CACHE_DIR set: the series are cached on disk)")
-        let t = try await CryptoCapProvider.shared.bars(.total, interval: .d1)
-        XCTAssertGreaterThan(t.count, 4000)
-        let d = try await CryptoCapProvider.shared.bars(.btcD, interval: .m15)
-        XCTAssertGreaterThan(d.count, 1000)
-        let q = try await CryptoCapProvider.shared.quote(.usdtD)
-        XCTAssertGreaterThan(q.price, 1)
-    }
-
     func testLiveHyperliquid() async throws {
         try XCTSkipUnless(live, "CHARTIZER_LIVE=1 (with CHARTIZER_CACHE_DIR set: the market lists are cached on disk)")
-        let m = MultiCryptoProvider()
-        let b = try await m.bars(symbol: "HYPERLIQUID:BTCUSD.P", interval: .h1)
+        let r = RoutedProvider(brokers: false)
+        let b = try await r.bars(symbol: "HYPERLIQUID:BTCUSD.P", interval: .h1)
         XCTAssertGreaterThan(b.count, 4000)
-        let q = try await m.quotes(symbols: ["HYPERLIQUID:BTCUSD.P", "HYPERLIQUID:HYPEUSDC", "HYPERLIQUID:XYZ100USD.P"])
+        let q = try await r.quotes(symbols: ["HYPERLIQUID:BTCUSD.P", "HYPERLIQUID:HYPEUSDC", "HYPERLIQUID:XYZ100USD.P"])
         XCTAssertEqual(q.count, 3)
         let p = try XCTUnwrap(CryptoDirectory.shared.resolve("HYPERLIQUID:BTCUSD.P"))
-        let stats = await m.perpStats(p)
+        let stats = await MultiCryptoProvider().perpStats(p)
         let st = try XCTUnwrap(stats)
         XCTAssertGreaterThan(st["open_interest_usd"] as? Double ?? 0, 1e6)
     }
@@ -107,7 +74,7 @@ extension RustDataTests {
         XCTAssertEqual(dir.resolve("BINANCE:BTCUSDT")?.ws, "btcusdt")
         XCTAssertTrue(dir.feeds(for: "CRYPTO:BTCUSD").contains { $0.venue == .okx && $0.perp })
         XCTAssertGreaterThan(dir.search("ETH").count, 3)
-        let m = MultiCryptoProvider()
+        let m = RoutedProvider(brokers: false)
         let d = try await m.bars(symbol: "CRYPTO:BTCUSD", interval: .d1)
         XCTAssertGreaterThan(d.count, 3000)      // Coinbase daily history since 2015
         XCTAssertNotNil(CryptoSources.shared.info("CRYPTO:BTCUSD"))
@@ -118,7 +85,7 @@ extension RustDataTests {
         let q = try await m.quotes(symbols: ["CRYPTO:BTCUSD", "KRAKEN:ETHUSD", "BINANCE:SOLUSDT", "OKX:BTCUSDT.P"])
         XCTAssertEqual(q.count, 4)
         let p = try XCTUnwrap(dir.resolve("OKX:BTCUSDT.P"))
-        let st = await m.perpStats(p)
+        let st = await MultiCryptoProvider().perpStats(p)
         XCTAssertEqual(st?["funding_period"] as? String, "8h")
     }
 
@@ -146,8 +113,7 @@ extension RustDataTests {
 
     /// The core's routing, live: bars on four timeframes and quotes for every kind of source (stocks, FX, futures with
     /// the WTI fix, CNBC and FRED yields, DVOL, market caps and dominance, crypto on several exchanges, an index name, an
-    /// unknown symbol), formulas and portfolios, with the names, currencies and crypto sources noted. (Until step 9 of
-    /// docs/port-plan.md this compared the core's answers with the Swift routing's, which matched.)
+    /// unknown symbol), formulas and portfolios, with the names, currencies and crypto sources noted.
     func testLiveRouting() async throws {
         try XCTSkipUnless(live, "CHARTIZER_LIVE=1")
         BrokerSecrets.store = MemorySecretStore()
@@ -211,20 +177,12 @@ extension RustDataTests {
         XCTAssertGreaterThan(bars, 50, "most series loaded")
     }
 
-    func testWTIFixShortInput() async {
-        let one = [Bar(time: Date(timeIntervalSince1970: 1587355200), open: 18, high: 18, low: -40, close: -37.63, volume: 1)]
-        let out = await WTIRoll.fix(one)
-        XCTAssertEqual(out.map(\.close), [-37.63])
-        XCTAssertTrue(WTIRoll.applies("CL=F"))
-        XCTAssertFalse(WTIRoll.applies("CL1!") && WTIRoll.applies("AAPL"))
-    }
-
+    /// The router's WTI roll fix: the May 2020 contract's -37 settlement on Apr 20, 2020 takes the second month's
+    /// (EIA's table), so the continuous daily chart stays positive.
     func testLiveWTIFix() async throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["CHARTIZER_LIVE"] == "1", "CHARTIZER_LIVE=1")
-        let t0 = Date(timeIntervalSince1970: 1587268800), t1 = Date(timeIntervalSince1970: 1587355200)   // Apr 19 and 20, 2020
-        let b = [Bar(time: t0, open: 18, high: 18.5, low: 17, close: 18.27, volume: 1), Bar(time: t1, open: 17.7, high: 17.9, low: -40.3, close: -37.63, volume: 1)]
-        let out = await WTIRoll.fix(b)
-        XCTAssertGreaterThan(out[1].close, 0)
-        XCTAssertEqual(out[1].open, 18.27)
+        try XCTSkipUnless(live, "CHARTIZER_LIVE=1")
+        let b = try await RoutedProvider(brokers: false).bars(symbol: "CL1!", interval: .d1)
+        let day = try XCTUnwrap(b.first { abs($0.time.timeIntervalSince1970 - 1587355200) < 86_400 })
+        XCTAssertGreaterThan(day.close, 0)
     }
 }

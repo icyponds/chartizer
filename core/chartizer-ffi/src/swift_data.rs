@@ -1,12 +1,13 @@
-//! The Mac and iOS apps' data feeds on chartizer-data (step 5 of docs/port-plan.md): the fetching, paging, caching and
-//! reading of each source run here, one `cz_swift_call` per bars / quotes request (`{"fn":"swift.<source>Bars"}` …),
-//! made off the main thread by RustData.swift. The bytes travel through the app's URLSession (`cz_set_http`): Swift
-//! is handed each request as JSON and answers with `cz_http_reply` before its callback returns.
+//! The Mac and iOS apps' data feeds on chartizer-data: the fetching, paging, caching and reading of each source run
+//! here (bars and quotes through the router, `routeBars` / `routeQuotes`; events, financials, logos), one
+//! `cz_swift_call` per request, made off the main thread by RustData.swift. The bytes travel through the app's
+//! URLSession (`cz_set_http`): Swift is handed each request as JSON and answers with `cz_http_reply` before its
+//! callback returns.
 
 use crate::swift_call::{enc_bars, hex, interval, st, R};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
-use chartizer_data::{net, DataError, Quote};
+use chartizer_data::net;
 use serde_json::{json, Map, Value};
 use std::ffi::{c_char, c_void, CStr, CString};
 
@@ -16,18 +17,9 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
             net::set_cache_dir(st(&v["cacheDir"]));
             Ok(json!({}))
         }
-        "fredBars" => bars(chartizer_data::fred::bars(st(&v["symbol"]), interval(&v["interval"]).ok()?)),
-        "fredQuotes" => Ok(quotes(v, chartizer_data::fred::quote)),
-        "dvolBars" => bars(chartizer_data::dvol::bars(st(&v["symbol"]), interval(&v["interval"]).ok()?)),
-        "dvolQuotes" => Ok(quotes(v, chartizer_data::dvol::quote)),
-        "wtiFix" => crate::swift_call::dec_bars(&v["bars"]).map(|b| json!({ "bars": enc_bars(&chartizer_data::wti::fix(&b)) })),
-        "cnbcBars" => bars(chartizer_data::cnbc::bars(st(&v["symbol"]), interval(&v["interval"]).ok()?)),
-        "capBars" => bars(chartizer_data::cap::bars(st(&v["symbol"]), interval(&v["interval"]).ok()?)),
-        "capQuotes" => Ok(quotes(v, |s| chartizer_data::cap::quote(s).ok())),
         "events" => Ok(events(&chartizer_data::events(st(&v["symbol"]), st(&v["contact"])))),
         "yahooEvents" => Ok(events(&chartizer_data::yahoo_events(st(&v["symbol"])))),
         "splits" => Ok(json!({ "splits": chartizer_data::splits(st(&v["symbol"])).iter().map(|s| json!([hex(s.date), hex(s.factor), s.ratio])).collect::<Vec<_>>() })),
-        "cnbcQuotes" => Ok(batch(chartizer_data::cnbc::quotes(&symbols(v)))),
         // A company's financials: Yahoo (crumb session), SEC filings and Nasdaq forecasts fetched and merged.
         "finLoad" => Ok(match chartizer_data::financials(st(&v["symbol"]), st(&v["contact"])) {
             Ok(f) => json!({ "r": crate::swift_fin::fin_json(&f) }),
@@ -120,26 +112,8 @@ fn events(e: &[chartizer_core::events::ChartEvent]) -> Value {
     json!({ "events": e.iter().map(|e| json!([kind(e.kind), hex(e.time), e.value.map(hex), e.estimate.map(hex)])).collect::<Vec<_>>() })
 }
 
-/// `{"bars"}`, or `{"failed": message}` for the source's own error (Swift throws it as DataError.badResponse).
-pub(crate) fn bars(r: Result<Vec<chartizer_core::Bar>, DataError>) -> R {
-    Ok(match r {
-        Ok(b) => json!({ "bars": enc_bars(&b) }),
-        Err(DataError::BadResponse(m)) | Err(DataError::Network(m)) => json!({ "failed": m }),
-    })
-}
-
 pub(crate) fn symbols(v: &Value) -> Vec<String> {
     v["symbols"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect()
-}
-
-/// `{"quotes": {symbol: [price, previous close]}}` for the symbols that have one, asked one at a time.
-pub(crate) fn quotes(v: &Value, f: impl Fn(&str) -> Option<Quote>) -> Value {
-    batch(symbols(v).into_iter().filter_map(|s| f(&s).map(|q| (s, q))).collect())
-}
-
-pub(crate) fn batch(q: std::collections::HashMap<String, Quote>) -> Value {
-    let out: Map<String, Value> = q.into_iter().map(|(s, q)| (s, json!([hex(q.price), hex(q.previous_close)]))).collect();
-    json!({ "quotes": out })
 }
 
 // MARK: - URLSession as the transport
