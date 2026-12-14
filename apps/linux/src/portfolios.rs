@@ -194,6 +194,7 @@ fn edit(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, op: Value) -> Option<
     if let Some(w) = r["watchlists"].as_str().and_then(chartizer_core::watchlist::WatchlistFile::parse) {
         crate::save_lists(&w);
         state.borrow_mut().lists = w;
+        crate::windows::lists_changed(state);
         fill_list(state, ui);
     }
     None

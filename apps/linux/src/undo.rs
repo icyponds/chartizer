@@ -69,9 +69,20 @@ fn step(redo: bool) {
     }
 }
 
+/// The window in front (crate::windows): Ctrl+Z undoes there.
+pub fn set_app(state: &Shared, ui: &Rc<Ui>) {
+    let same = APP.with(|a| a.borrow().as_ref().is_some_and(|(s, _)| Rc::ptr_eq(s, state)));
+    APP.with(|a| *a.borrow_mut() = Some((state.clone(), ui.clone())));
+    if !same {
+        let state = state.clone();
+        glib::idle_add_local_once(move || rebase(&state));
+    }
+}
+
 /// The window's undo and redo actions and their shortcuts; the base taken once the app has loaded.
 pub fn install(app: &adw::Application, state: &Shared, ui: &Rc<Ui>) {
-    APP.with(|a| *a.borrow_mut() = Some((state.clone(), ui.clone())));
+    let first = APP.with(|a| a.borrow().is_none());
+    set_app(state, ui);
     for (name, redo, keys) in [("undo", false, ["<Control>z"].as_slice()), ("redo", true, ["<Control><Shift>z", "<Control>y"].as_slice())] {
         let act = gio::SimpleAction::new(name, None);
         let ui2 = ui.clone();
@@ -89,7 +100,7 @@ pub fn install(app: &adw::Application, state: &Shared, ui: &Rc<Ui>) {
     glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
         rebase(&state);
         // Debug hook CHARTIZER_UNDO_DEMO=1 (CI): RSI added, then MACD two seconds later, then one undo (RSI stays).
-        if crate::env("CHARTIZER_UNDO_DEMO").is_some() {
+        if first && crate::env("CHARTIZER_UNDO_DEMO").is_some() {
             let add = |state: &Shared, kind: &str| {
                 state.borrow_mut().s.command(&json!({"cmd":"addStudy","kind":kind}));
                 crate::settings::save(state);

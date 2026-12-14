@@ -439,7 +439,7 @@ pub fn try_plan_intervals(state: &Shared, mut op: Value) -> Result<Vec<usize>, S
 }
 
 /// The window's grid as a GridSnapshot (Grid.swift), every chart's setup with its symbol.
-fn snapshot(st: &crate::State) -> Value {
+pub(crate) fn snapshot(st: &crate::State) -> Value {
     let cells: Vec<Value> = (0..st.grid.cells.len())
         .map(|i| if i == st.grid.active { st.s.capture_layout("", true) } else { st.grid.cells[i].capture_layout("", true) })
         .collect();
@@ -462,6 +462,10 @@ fn snapshot(st: &crate::State) -> Value {
 
 /// windows.json-like local state: this window's grid, so it comes back next time.
 pub fn save_window(state: &Shared) {
+    // The first window's grid comes back; the others are for this run.
+    if crate::windows::number(state) != 1 {
+        return;
+    }
     let st = state.borrow();
     let _ = std::fs::create_dir_all(crate::config_dir());
     let _ = std::fs::write(crate::config_dir().join("grid.json"), snapshot(&st).to_string());

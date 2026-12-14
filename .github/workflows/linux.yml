@@ -67,7 +67,11 @@ jobs:
             call 48 set_preferences '{"drawing_tools_folded":false}'
             call 49 set_option_columns '{"columns":["bid","ask","iv","delta"]}'
             call 50 build_strategy '{"symbol":"SPY","preset":"Bull call spread"}'; sleep 4; call 51 save_strategy '{"name":"Agent spread"}'
-            call 52 list_strategies '{}'; } | ../../core/target/release/chartizer-mcp > mcp.out
+            call 52 list_strategies '{}'
+            call 53 new_window '{}'; sleep 3; call 54 list_windows '{}'; call 55 list_tabs '{}'; call 56 close_window '{"window":2}'; sleep 1
+            call 57 list_windows '{}'; call 58 close_window '{"window":1}'
+            call 59 undo '{}'; sleep 3; call 60 list_windows '{}'; call 61 set_grid '{"rows":2,"cols":2,"window":1}'; sleep 2; call 62 list_windows '{}'
+            call 63 undo '{}'; sleep 2; call 64 list_windows '{}'; } | ../../core/target/release/chartizer-mcp > mcp.out
           python3 - <<'PY'
           import json
           r = {m["id"]: m for m in map(json.loads, open("mcp.out"))}
@@ -163,6 +167,20 @@ jobs:
           assert any(x["name"] == "Agent spread" for x in text(52)), text(52)
           sv = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/strategies.json"))
           assert any(x["name"] == "Agent spread" for x in sv), sv
+          # Several windows (item 22 / 23): a second window opens, is listed and closes; the first stays.
+          assert text(53)["window"] == 2, text(53)
+          assert [w["window"] for w in text(54)] == [1, 2], text(54)
+          assert len(text(55)) == 2, text(55)
+          ok(56)
+          assert [w["window"] for w in text(57)] == [1], text(57)
+          assert r[58]["result"].get("isError") and "main window stays open" in r[58]["result"]["content"][0]["text"], r[58]
+          # Undoing them (item 23): the closed window comes back, a grid change goes back.
+          ok(59)
+          assert [w["window"] for w in text(60)] == [1, 2], text(60)
+          ok(61)
+          assert text(62)[0]["layout"] != text(60)[0]["layout"], (text(60), text(62))
+          ok(63)
+          assert text(64)[0]["layout"] == text(60)[0]["layout"], (text(60), text(64))
           print("MCP OK")
           PY
           pkill -f target/release/chartizer || true
@@ -253,6 +271,8 @@ jobs:
           screen events-card CHARTIZER_DEMO=1 CHARTIZER_EVENTS=card
           screen prefs CHARTIZER_DEMO=1 CHARTIZER_POPUP=prefs
           screen keyboard-shortcuts CHARTIZER_DEMO=1 CHARTIZER_POPUP=shortcuts
+          # A second window (Ctrl+N), opened from the first and switched to QQQ.
+          screen two-windows CHARTIZER_DEMO=1 CHARTIZER_NEW_WINDOW=1
           screen theme-editor CHARTIZER_DEMO=1 CHARTIZER_THEME_DEMO=1 CHARTIZER_POPUP=theme-edit
           screen financials-eps CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials
           screen financials-overview CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_FIN_TAB=overview

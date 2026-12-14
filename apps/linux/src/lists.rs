@@ -24,6 +24,7 @@ pub fn edit(state: &Shared, ui: &Rc<Ui>, op: Value) {
     let changed = state.borrow_mut().lists.apply(&op);
     if changed {
         save_lists(&state.borrow().lists);
+        crate::windows::lists_changed(state);
         fill_list(state, ui);
         rebuild_menu(state, ui);
         if matches!(op["op"].as_str(), Some("add" | "select" | "newList")) {
@@ -692,6 +693,11 @@ fn poll(state: &Shared, ui: &Rc<Ui>) {
     }
     if !changed.is_empty() {
         update_rows(state, ui, &changed);
+        // The other windows keep the same quotes (the rows themselves are shared by symbol).
+        let qs: Vec<(String, Quote)> = { let st = state.borrow(); changed.iter().filter_map(|s| st.quotes.get(s).map(|q| (s.clone(), q.clone()))).collect() };
+        for (o, _) in crate::windows::others(state) {
+            o.borrow_mut().quotes.extend(qs.iter().cloned());
+        }
     }
     if let Some(f) = r["flash"].as_object().filter(|f| !f.is_empty()) {
         install_css(&r["style"]);

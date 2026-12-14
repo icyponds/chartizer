@@ -11,12 +11,14 @@ use chartizer_core::symbols::crypto_product;
 use gtk::{gio, glib};
 use serde_json::Value;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 thread_local! {
-    static BUTTON: RefCell<Option<gtk::MenuButton>> = const { RefCell::new(None) };
-    /// The funding / open interest line under the legend, and which symbol it is for.
-    static PERP: RefCell<Option<(gtk::Label, String)>> = const { RefCell::new(None) };
+    /// Each window's Feed button, by its state (crate::windows::key).
+    static BUTTON: RefCell<HashMap<usize, gtk::MenuButton>> = RefCell::new(HashMap::new());
+    /// Each window's funding / open interest line under the legend, and which symbol it is for.
+    static PERP: RefCell<HashMap<usize, (gtk::Label, String)>> = RefCell::new(HashMap::new());
 }
 
 fn prefs_path() -> std::path::PathBuf {
@@ -44,8 +46,9 @@ fn perp_symbol(sym: &str) -> Option<String> {
 /// Shows the button for a crypto chart or an index name, with where its prices come from; the perp line follows.
 pub fn sync(state: &Shared) {
     let sym = state.borrow().s.symbol.clone();
+    let key = crate::windows::key(state);
     BUTTON.with(|b| {
-        if let Some(b) = b.borrow().as_ref() {
+        if let Some(b) = b.borrow().get(&key) {
             let index = chartizer_data::index::info(&sym);
             let crypto = crypto_product(&sym).is_some();
             b.set_visible(crypto || index.is_some());
@@ -57,27 +60,30 @@ pub fn sync(state: &Shared) {
         }
     });
     let perp = perp_symbol(&sym);
-    PERP.with(|p| {
-        if let Some((l, cur)) = p.borrow_mut().as_mut() {
-            let next = perp.clone().unwrap_or_default();
-            if *cur != next {
-                *cur = next;
-                l.set_visible(false);
-                refresh_perp(l.clone(), perp.clone());
-            }
-        }
+    let hit = PERP.with(|p| {
+        let mut p = p.borrow_mut();
+        let (l, cur) = p.get_mut(&key)?;
+        let next = perp.clone().unwrap_or_default();
+        (*cur != next).then(|| {
+            *cur = next;
+            l.set_visible(false);
+            l.clone()
+        })
     });
+    if let Some(l) = hit {
+        refresh_perp(key, l, perp);
+    }
 }
 
 /// Fetches the perpetual's funding and open interest (off the main thread) into the line.
-fn refresh_perp(label: gtk::Label, perp: Option<String>) {
+fn refresh_perp(key: usize, label: gtk::Label, perp: Option<String>) {
     let Some(perp) = perp else { return };
     let demo = crate::env("CHARTIZER_DEMO").is_some();
     glib::spawn_future_local(async move {
         let p2 = perp.clone();
         let r = gio::spawn_blocking(move || chartizer_ffi::call(&serde_json::json!({"fn": "perpStats", "symbol": p2, "demo": demo}))).await.unwrap_or(Value::Null);
         // Still the chart's perpetual?
-        if PERP.with(|p| p.borrow().as_ref().map(|(_, s)| s == &perp)) != Some(true) {
+        if PERP.with(|p| p.borrow().get(&key).map(|(_, s)| s == &perp)) != Some(true) {
             return;
         }
         if let Some(line) = r["line"].as_str() {
@@ -91,12 +97,19 @@ fn refresh_perp(label: gtk::Label, perp: Option<String>) {
 pub fn perp_label(state: &Shared) -> gtk::Label {
     let l = gtk::Label::builder().xalign(0.0).halign(gtk::Align::Start).margin_start(10).visible(false).css_classes(["caption", "dim-label", "numeric"]).build();
     l.set_can_target(false);
-    PERP.with(|p| *p.borrow_mut() = Some((l.clone(), String::new())));
+    let key = crate::windows::key(state);
+    PERP.with(|p| p.borrow_mut().insert(key, (l.clone(), String::new())));
     sync(state);
-    let l2 = l.clone();
+    let l2 = l.downgrade();
     glib::timeout_add_seconds_local(30, move || {
-        let perp = PERP.with(|p| p.borrow().as_ref().map(|(_, s)| s.clone())).filter(|s| !s.is_empty());
-        refresh_perp(l2.clone(), perp);
+        // Until the window closes.
+        let Some(l2) = l2.upgrade() else {
+            PERP.with(|p| p.borrow_mut().remove(&key));
+            BUTTON.with(|b| b.borrow_mut().remove(&key));
+            return glib::ControlFlow::Break;
+        };
+        let perp = PERP.with(|p| p.borrow().get(&key).map(|(_, s)| s.clone())).filter(|s| !s.is_empty());
+        refresh_perp(key, l2, perp);
         glib::ControlFlow::Continue
     });
     l
@@ -236,7 +249,7 @@ pub fn button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
             }
         });
     });
-    BUTTON.with(|x| *x.borrow_mut() = Some(b.clone()));
+    BUTTON.with(|x| x.borrow_mut().insert(crate::windows::key(state), b.clone()));
     sync(state);
     b
 }

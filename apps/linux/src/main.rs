@@ -35,6 +35,7 @@ mod themes;
 mod sync;
 mod timeframes;
 mod undo;
+mod windows;
 mod zoom;
 
 use adw::prelude::*;
@@ -73,7 +74,15 @@ pub(crate) struct State {
 
 pub(crate) type Shared = Rc<RefCell<State>>;
 
+thread_local! {
+    /// Building a second window: the debug hooks are for the first one only.
+    static HOOKS_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub(crate) fn env(k: &str) -> Option<String> {
+    if HOOKS_OFF.with(|h| h.get()) && !matches!(k, "CHARTIZER_DEMO" | "CHARTIZER_DARK") {
+        return None;
+    }
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
@@ -321,6 +330,24 @@ pub(crate) fn fill_list(state: &Shared, ui: &Rc<Ui>) {
 }
 
 fn build(app: &adw::Application) {
+    build_window(app, None);
+    // Debug hook: CHARTIZER_NEW_WINDOW=1 opens a second window on QQQ (CI screenshots).
+    if env("CHARTIZER_NEW_WINDOW").is_some() {
+        glib::timeout_add_local_once(std::time::Duration::from_millis(2500), || {
+            if let Some((s, _)) = windows::get(1) {
+                let (s2, u2) = windows::open(&s);
+                s2.borrow_mut().s.symbol = "QQQ".into();
+                load(&s2, &u2);
+            }
+        });
+    }
+}
+
+/// A window: the first at start (`from` None: the saved chart and grid, the debug hooks, AI control's server, sync,
+/// the quote stream), or another opened from `from` (its chart copied).
+pub(crate) fn build_window(app: &adw::Application, from: Option<&Shared>) -> (Shared, Rc<Ui>) {
+    let first = from.is_none();
+    HOOKS_OFF.with(|h| h.set(!first));
     let mut s = Session::new(false);
     if let Some(sym) = env("CHARTIZER_SYMBOL") {
         s.symbol = sym;
@@ -341,6 +368,17 @@ fn build(app: &adw::Application) {
     }
     if env("CHARTIZER_DARK").is_some() {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
+    }
+    if let Some(f) = from {
+        // The chart it was opened from (its settings, symbol and timeframe); a single chart.
+        let (settings, sym, iv) = {
+            let f = f.borrow();
+            (f.s.settings_json(), f.s.symbol.clone(), f.s.interval)
+        };
+        let mut st = state.borrow_mut();
+        st.s.apply_settings(&settings);
+        st.s.symbol = sym;
+        st.s.interval = iv;
     }
     apply_theme(&mut state.borrow_mut());
 
@@ -436,6 +474,9 @@ fn build(app: &adw::Application) {
         tools.append(Some("Options"), Some("win.options"));
         tools.append(Some("Portfolios"), Some("win.portfolios"));
         menu.append_section(None, &tools);
+        let file = gio::Menu::new();
+        file.append(Some("New Window"), Some("win.new-window"));
+        menu.append_section(None, &file);
         let edit = gio::Menu::new();
         edit.append(Some("Undo"), Some("win.undo"));
         edit.append(Some("Redo"), Some("win.redo"));
@@ -484,6 +525,10 @@ fn build(app: &adw::Application) {
         let s2 = search.clone();
         add("symbol-search", &["<Control>k"], Box::new(move || {
             s2.grab_focus();
+        }));
+        let st2 = state.clone();
+        add("new-window", &["<Control>n"], Box::new(move || {
+            windows::open(&st2);
         }));
         let c2 = compare_btn.clone();
         add("compare", &["<Control><Shift>k"], Box::new(move || c2.popup()));
@@ -923,11 +968,16 @@ fn build(app: &adw::Application) {
         println!("{}", sync::import_from(&state, &ui, &p));
     }
     load(&state, &ui);
-    grid::restore(&state, &ui);
-    control::init(&state, &ui);
-    sync::init(&state, &ui);
-    sources::init();
-    lists::start_stream(&state, &ui);
+    windows::add(&state, &ui);
+    if first {
+        grid::restore(&state, &ui);
+        control::init(&state, &ui);
+        sync::init(&state, &ui);
+        sources::init();
+        lists::start_stream(&state, &ui);
+    }
+    HOOKS_OFF.with(|h| h.set(false));
+    (state, ui)
 }
 
 fn main() -> glib::ExitCode {
