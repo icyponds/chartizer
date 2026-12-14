@@ -90,3 +90,17 @@ fn prefs_keys_read_as_the_mac_does() {
     assert_eq!(p::read(&m(r#"{"flashTicks": false, "flashTicks": true,}"#), "flashTicks"), json!(false));
     assert!(p::parse_file("{,}").is_none() && p::parse_file(r#"{"a":01}"#).is_none() && p::parse_file(r#"{"a":1e400}"#).is_none());
 }
+
+#[test]
+fn extended_hours_shading_follows_its_prefs() {
+    let mut s = Session::new(false);
+    s.symbol = "AAPL".into();
+    s.interval = Interval::M15;
+    s.set_bars(demo_bars(200, 1, Interval::M15));
+    let (_, o) = s.chart.ext_session.expect("intraday stock chart shades extended hours");
+    assert!((o - 0.08).abs() < 1e-12);
+    s.command(&json!({"cmd": "applyPrefs", "prefs": {"chart.extHoursColor": "#2962FF", "chart.extHoursOpacity": 30}}));
+    let (c, o) = s.chart.ext_session.unwrap();
+    assert!((o - 0.30).abs() < 1e-12);
+    assert_eq!(c, chartizer_core::chart::Rgba::hex("#2962FF"));
+}

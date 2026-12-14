@@ -237,9 +237,18 @@ impl Session {
     /// Applies a prefs object (the keys present); the shells save `prefs_json` to prefs.json.
     pub fn apply_prefs(&mut self, v: &Value) {
         let margin = self.prefs.right_margin;
+        let shading = self.chart.ext_session;
         self.prefs.apply(v);
         self.apply_theme();
         self.apply_time_zone();
+        // The extended-hours shading (its color, opacity or the theme's tint) is worked out in recompute.
+        if shading.is_some() {
+            let c = if self.prefs.ext_hours_color.is_empty() { self.chart.theme.session_tint() } else { &self.prefs.ext_hours_color };
+            let now = (crate::chart::Rgba::hex(c), self.prefs.ext_hours_opacity.clamp(0.0, 100.0) / 100.0);
+            if shading != Some(now) {
+                self.recompute();
+            }
+        }
         if self.prefs.right_margin != margin && self.chart.right_offset == -(margin as f64) {
             self.chart.right_offset = -(self.prefs.right_margin as f64);
         }
