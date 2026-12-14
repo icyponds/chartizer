@@ -1172,6 +1172,20 @@
     "name" : "get_time_zone"
   },
   {
+    "description" : "Timeframes in the picker by group, with the starred ones (shown as chips beside it) and the current one.",
+    "inputSchema" : {
+      "properties" : {
+
+      },
+      "required" : [
+
+      ],
+      "type" : "object"
+    },
+    "mutates" : false,
+    "name" : "get_timeframes"
+  },
+  {
     "description" : "What's drawn on the price chart, back to front: price, volume, moving averages, overlay indicators, compares, drawings.",
     "inputSchema" : {
       "properties" : {

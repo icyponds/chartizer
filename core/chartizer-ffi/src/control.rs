@@ -496,6 +496,9 @@ pub fn run(s: Option<&mut Session>, req: &Value) -> Value {
     if name == "list" {
         return json!({"ok": true, "result": tools()});
     }
+    if name == "history" {
+        return more::history(&Args(args));
+    }
     if name == "note_edit" {
         let mut ctx = Ctx { s, state, changes: Map::new(), demo: false };
         return more::note_edit(&mut ctx);
@@ -503,6 +506,14 @@ pub fn run(s: Option<&mut Session>, req: &Value) -> Value {
     let Some(c) = registry().into_iter().find(|c| c.name == name) else {
         return json!({"ok": false, "error": format!("Unknown command {name}")});
     };
+    if req["check"].as_bool() == Some(true) {
+        // Only the parameter check, for a command the shell runs itself with its own rules (the Mac's session and
+        // window commands until step 7).
+        return match more::unknown_args(&c, args).map(|_| args.clone()) {
+            Ok(a) => json!({"ok": true, "args": a, "kind": c.kind.name(), "mutates": c.mutates}),
+            Err(e) => json!({"ok": false, "error": e, "mutates": false, "changes": {}}),
+        };
+    }
     if c.kind == Kind::Shell {
         // The shell runs it (`run_with_shell`, or itself over the C ABI) with the arguments checked here.
         return match validate(&name, args) {
@@ -515,6 +526,9 @@ pub fn run(s: Option<&mut Session>, req: &Value) -> Value {
     }
     if c.kind == Kind::Session && s.is_none() {
         return json!({"ok": false, "error": format!("{name} needs the chart")});
+    }
+    if let (Kind::Data, Some(p)) = (c.kind, state["prefsFile"].as_str()) {
+        chartizer_data::crypto::load_feeds(p); // the feed picks as the shell holds them
     }
     let mut ctx = Ctx { s, state, changes: Map::new(), demo: state["demo"].as_bool().unwrap_or(false) };
     if name == "undo" {
@@ -1146,7 +1160,7 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
         }
         "get_price_scale" | "set_price_scale" | "set_visibility" | "get_timeframes" | "get_volume_profile" => chart_extra(ctx, name, a),
         "describe_symbol" => {
-            let sym = a.need("symbol")?.trim().to_uppercase();
+            let sym = a.need("symbol")?; // as given, as the Mac answers
             if !ctx.demo && chartizer_core::names::describe(&sym, chartizer_core::names::now()).is_none() {
                 let _ = chartizer_data::quote(&sym); // fetches the name with the quote
             }
@@ -1677,7 +1691,42 @@ fn options(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             "theta_per_day": r(g.theta, 4), "vega_per_vol_point": r(g.vega, 4), "rho_per_point": r(g.rho, 4), "rate": r(rate, 4)}));
     }
     if name == "list_strategy_presets" {
-        return Ok(chartizer_core::options_view::presets_json());
+        // Each preset with what it is for and its legs (offsets in strike steps; target delta when picked by delta).
+        use chartizer_core::{options::LegKind, presets};
+        return Ok(Value::Array(
+            presets::GROUPS
+                .iter()
+                .map(|g| {
+                    let ps: Vec<Value> = presets::PRESETS
+                        .iter()
+                        .filter(|p| p.group == *g)
+                        .map(|p| {
+                            let legs: Vec<Value> = p
+                                .legs
+                                .iter()
+                                .map(|l| {
+                                    let t = match l.0 {
+                                        LegKind::Underlying => "shares",
+                                        LegKind::Call => "call",
+                                        LegKind::Put => "put",
+                                    };
+                                    let mut d = json!({"type": t, "quantity": l.1, "strike_offset": l.2});
+                                    if l.3 {
+                                        d["later_expiry"] = json!(true);
+                                    }
+                                    if let Some(t) = l.4 {
+                                        d["target_delta"] = json!(t);
+                                    }
+                                    d
+                                })
+                                .collect();
+                            json!({"name": p.name, "description": p.blurb, "legs": legs})
+                        })
+                        .collect();
+                    json!({"group": g, "presets": ps})
+                })
+                .collect(),
+        ));
     }
     let mut q = json!({"fn": "optionsView", "symbol": ctx.symbol(a), "demo": ctx.demo, "w": 600, "h": 300});
     if let Some(e) = a.str("expiry") {
@@ -1993,10 +2042,26 @@ fn describe(sym: &str) -> Value {
         out["exchange"] = json!(e);
         out["contract_month"] = json!(m);
     }
+    // What the symbol is, and each source's symbol for it by its rules ("lookup" where the source needs its own id).
+    if let Some(i) = chartizer_core::instrument::Instrument::parse(sym, now) {
+        let mut ij = crate::swift_pure::inst_json(&i);
+        if let Some(k) = i.strike {
+            ij["strike"] = json!(k);
+        }
+        out["instrument"] = ij;
+        let ps: Map<String, Value> = chartizer_core::instrument::translators()
+            .iter()
+            .map(|t| (t.provider().to_string(), t.symbol(&i, now).map(Value::String).unwrap_or(if t.needs_lookup(&i) { json!("lookup") } else { Value::Null })))
+            .collect();
+        out["provider_symbols"] = Value::Object(ps);
+    }
+    if chartizer_core::symbols::crypto_product(sym).is_some() {
+        out["crypto_market"] = chartizer_data::crypto::pair(sym).map(|p| json!({"symbol": p.symbol(), "exchange": p.venue.title(), "perpetual": p.perp})).unwrap_or(Value::Null);
+        out["crypto_feed_choice"] = json!(chartizer_data::crypto::feed(sym).unwrap_or_else(|| "default".into()));
+    }
     if let Some(f) = names::futures(sym, now) {
         out["futures_root"] = json!(f.root);
         out["contract_month"] = json!(f.month.clone().unwrap_or_else(|| "front month".into()));
-        out["futures_name"] = json!(f.label());
         out["data_symbol"] = json!(chartizer_core::symbols::yahoo(sym, now));
     }
     out

@@ -151,6 +151,19 @@ enum RustData {
         }
     }
 
+    /// An AI-control request run by the core (`cz_control` without a chart: its data commands), on the data queue.
+    static func control(_ json: String) async -> String? {
+        _ = ready
+        return await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in
+            queue.async {
+                guard let p = json.withCString({ cz_control(nil, $0) }) else { c.resume(returning: nil); return }
+                let s = String(cString: p)
+                cz_free(p)
+                c.resume(returning: s)
+            }
+        }
+    }
+
     /// A data call's whole reply, failures included (nil: no answer).
     static func reply(_ fn: String, _ args: [String: Any]) async -> [String: Any]? {
         guard let s = await text(fn, args) else { return nil }
