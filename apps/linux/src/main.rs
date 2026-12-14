@@ -447,7 +447,7 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
     side.set_content(Some(&scroller));
 
     // Header bar: symbol, timeframe, chart type, indicators.
-    let search = gtk::SearchEntry::builder().placeholder_text("Symbol, name or formula").width_chars(20).search_delay(150).build();
+    let search = gtk::SearchEntry::builder().placeholder_text("Symbol, name or formula").width_chars(14).search_delay(150).build();
     let tf = timeframes::widgets();
     let type_names: Vec<&str> = ChartType::ALL.iter().map(|t| t.name()).collect();
     let type_drop = gtk::DropDown::from_strings(&type_names);
@@ -465,7 +465,9 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
     let header = adw::HeaderBar::new();
     header.pack_start(&search);
     let tf_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    tf_box.append(&tf.chips);
+    // The chips scroll sideways when the header is short of room, so the buttons after them stay on screen.
+    let chips_scroll = gtk::ScrolledWindow::builder().child(&tf.chips).hscrollbar_policy(gtk::PolicyType::External).vscrollbar_policy(gtk::PolicyType::Never).propagate_natural_width(true).min_content_width(120).build();
+    tf_box.append(&chips_scroll);
     tf_box.append(&tf.picker);
     header.pack_start(&tf_box);
     header.pack_start(&type_drop);
