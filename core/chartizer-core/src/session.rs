@@ -114,6 +114,8 @@ pub struct Session {
     pub averages: Vec<MovingAverage>,
     /// Last size rendered, for hit testing and pane heights.
     pub size: (f64, f64),
+    /// An indicator pane axis drag under way: the pane and the stretch it began with.
+    pane_axis: Option<(usize, f64)>,
     /// A saved candle width to zoom to at the next render (its plot width known then): `setCandleWidth`.
     pub pending_width: Option<f64>,
     /// Drawings by symbol (Store.drawings); the chart holds the current symbol's.
@@ -178,6 +180,7 @@ impl Session {
             averages: MovingAverage::defaults(|_| new_id()),
             size: (1000.0, 700.0),
             pending_width: None,
+            pane_axis: None,
             drawings: Default::default(),
             drawings_symbol: String::new(),
             drag: None,
@@ -532,6 +535,33 @@ impl Session {
         h
     }
 
+    /// The indicator pane whose price axis is at (x, y) (beside the pane, right of the plots), by index.
+    pub fn pane_axis_at(&self, x: f64, y: f64) -> Option<usize> {
+        let (w, h) = self.size;
+        let plot = self.chart.plot_rect(w, h);
+        if x < plot.max_x() || x > w {
+            return None;
+        }
+        let hs = self.chart.pane_heights(h - self.chart.time_axis_height());
+        crate::panes::at_y(plot, &hs, self.chart.panes_above, y)
+    }
+
+    /// Saves pane `k`'s stretch with its indicator ("paneScale", as the Mac's Study.paneScale; None or about 1: fitted).
+    fn set_pane_scale(&mut self, k: usize, v: Option<f64>) {
+        let Some(id) = self.chart.pane_keys.get(k).and_then(|key| key.strip_prefix("st:")).map(str::to_string) else { return };
+        if let Some(r) = self.studies.iter_mut().find(|r| r.id == id) {
+            match v.filter(|v| (v - 1.0).abs() >= 0.02) {
+                Some(v) => {
+                    r.extra.insert("paneScale".into(), json!(v));
+                }
+                None => {
+                    r.extra.remove("paneScale");
+                }
+            }
+        }
+        self.recompute();
+    }
+
     /// The pane stretch (`resize` false) or resize is over.
     pub fn pane_end(&mut self, resize: bool) {
         if resize {
@@ -874,6 +904,37 @@ impl Session {
             "scaleDragEnd" => {
                 self.scale_drag_end();
                 self.scale_json()
+            }
+            // An indicator pane's price axis (ChartView's pane stretch): a drag from (x, y) on it stretches the pane
+            // (up) or squeezes it (down), saved with the indicator when it ends; a double tap fits it again.
+            // "paneAxisBegin" {x, y} → {"pane": k | null}; "paneAxisTo" {dy} (points down since it began) →
+            // {"stretch"}; "paneAxisEnd" → {"stretch" | null}; "paneAxisReset" {x, y} → {"pane": k | null}.
+            "paneAxisBegin" => {
+                let k = self.pane_axis_at(v["x"].as_f64().unwrap_or(-1.0), v["y"].as_f64().unwrap_or(-1.0));
+                self.pane_axis = k.map(|k| (k, self.chart.panes.get(k).map(|p| p.scale).unwrap_or(1.0)));
+                self.pane_gesture.0 = None;
+                json!({"pane": k})
+            }
+            "paneAxisTo" => match self.pane_axis {
+                Some((k, start)) => json!({"stretch": self.pane_stretch(k, false, v["dy"].as_f64().unwrap_or(0.0), start)}),
+                None => json!({"stretch": null}),
+            },
+            "paneAxisEnd" => {
+                let st = self.chart.pane_stretch;
+                self.pane_end(false);
+                if let (Some((k, _)), Some((_, v))) = (self.pane_axis.take(), st) {
+                    self.set_pane_scale(k, Some(v));
+                    json!({"stretch": v})
+                } else {
+                    json!({"stretch": null})
+                }
+            }
+            "paneAxisReset" => {
+                let k = self.pane_axis_at(v["x"].as_f64().unwrap_or(-1.0), v["y"].as_f64().unwrap_or(-1.0));
+                if let Some(k) = k {
+                    self.set_pane_scale(k, None);
+                }
+                json!({"pane": k})
             }
             "resetScale" => {
                 self.set_auto_scale(true);
