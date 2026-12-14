@@ -1,3 +1,4 @@
+import ChartizerFFI
 import Foundation
 
 // Net Dollar Volume: an indicator pane with the traded value behind a symbol or a portfolio. Volume is turned into
@@ -78,17 +79,23 @@ final class NetVolumeService: @unchecked Sendable {
         return s
     }
 
-    static func compute(_ k: Key, provider: DataProvider) async -> Series {
-        let bucket = { (t: Date) in ExpressionProvider.bucket(t, k.interval) }
-        // The legs: a portfolio's holdings with their side, or the symbol itself.
-        var legs: [(name: String, symbol: String, sign: Double, fx: String?)] = []
-        if let p = PortfolioBook.shared.portfolio(k.symbol) {
-            for h in p.holdings {
-                let cur = h.currency?.uppercased()
-                legs.append((SymbolMap.display(h.symbol), h.symbol, h.sign, cur.flatMap { $0.isEmpty || $0 == p.base.uppercased() ? nil : "FX:\($0)\(p.base.uppercased())" }))
-            }
-        } else { legs = [(SymbolMap.display(k.symbol), k.symbol, 1, nil)] }
+    /// A leg: a portfolio holding with its side and FX pair into the base currency, or the symbol itself.
+    struct Leg: Sendable { let name: String; let symbol: String; let sign: Double; let fx: String? }
 
+    static func legs(_ symbol: String, portfolio: Portfolio?) -> [Leg] {
+        var a: [String: Any] = ["symbol": symbol]
+        if let p = portfolio {
+            let hs = p.holdings.map { (h: Holding) -> [Any] in [h.symbol, h.short, h.currency.map { $0 as Any } ?? NSNull()] }
+            a["portfolio"] = ["base": p.base, "holdings": hs] as [String: Any]
+        }
+        let rows = (RustCore.call("nvLegs", a)?["r"] as? [[Any]]) ?? []
+        return rows.map { (r: [Any]) -> Leg in
+            Leg(name: r[0] as? String ?? "", symbol: r[1] as? String ?? "", sign: (r[2] as? NSNumber)?.doubleValue ?? 1, fx: r[3] as? String)
+        }
+    }
+
+    static func compute(_ k: Key, provider: DataProvider) async -> Series {
+        let legs = legs(k.symbol, portfolio: PortfolioBook.shared.portfolio(k.symbol))
         var out = Series()
         var perLeg: [[Date: Double]] = Array(repeating: [:], count: legs.count)
         await withTaskGroup(of: (Int, [Date: Double], VenueReport?).self) { g in
@@ -100,7 +107,7 @@ final class NetVolumeService: @unchecked Sendable {
                         (dv, report) = await venues(base: base, k: k, provider: provider)
                     }
                     if dv.isEmpty, let b = try? await provider.bars(symbol: leg.symbol, interval: k.interval) {
-                        for bar in b { dv[bucket(bar.time), default: 0] += dollars(bar) }
+                        dv = ownDollars(b, interval: k.interval)
                     }
                     if let fx = leg.fx, let f = try? await provider.bars(symbol: fx, interval: k.interval.isIntraday ? k.interval : .d1) {
                         dv = convert(dv, fx: f, interval: k.interval)
@@ -114,122 +121,177 @@ final class NetVolumeService: @unchecked Sendable {
             }
         }
         out.venues.sort { $0.coin < $1.coin }
-        (out.net, out.gross) = combine(perLeg, signs: legs.map(\.sign))
-        out.holdings = legs.indices.map { i in (legs[i].name, perLeg[i].mapValues { $0 * legs[i].sign }) }
+        let sums = assemble(perLeg, legs: legs)
+        out.net = sums.net; out.gross = sums.gross; out.holdings = sums.holdings
         return out
     }
 
     static func dollars(_ b: Bar) -> Double { b.volume * (b.high + b.low + b.close) / 3 }
 
+    // Series cross to the core as {"t", "v"} in time order.
+    static func enc(_ m: [Date: Double]) -> [String: Any] {
+        let e = m.sorted { $0.key < $1.key }
+        return ["t": RustCore.enc(e.map { $0.key.timeIntervalSince1970 }), "v": RustCore.enc(e.map(\.value))]
+    }
+
+    static func dec(_ v: Any?) -> [Date: Double] {
+        let o = v as? [String: Any]
+        let t = RustCore.dec(o?["t"]) ?? [], x = RustCore.dec(o?["v"]) ?? []
+        var m: [Date: Double] = [:]
+        for (a, b) in zip(t, x) { m[Date(timeIntervalSince1970: a)] = b }
+        return m
+    }
+
+    private static func clock(_ interval: Interval) -> [String: Any] { ["interval": interval.rawValue, "tz": RustCore.deviceZone] }
+
+    /// A leg's own dollar volume per (bucketed) time.
+    static func ownDollars(_ bars: [Bar], interval: Interval) -> [Date: Double] {
+        var a = clock(interval)
+        a["bars"] = RustCore.enc(bars)
+        return dec(RustCore.call("nvOwn", a))
+    }
+
+    /// Net (signed by side), gross, and each holding signed by side.
+    static func assemble(_ perLeg: [[Date: Double]], legs: [Leg]) -> (net: [Date: Double], gross: [Date: Double], holdings: [(name: String, values: [Date: Double])]) {
+        let a: [String: Any] = ["legs": perLeg.map(enc), "signs": RustCore.enc(legs.map(\.sign)), "names": legs.map(\.name)]
+        let r = RustCore.call("nvAssemble", a)
+        let hs = (r?["holdings"] as? [Any]) ?? []
+        let holdings = legs.indices.map { (i: Int) -> (name: String, values: [Date: Double]) in (legs[i].name, i < hs.count ? dec(hs[i]) : [:]) }
+        return (dec(r?["net"]), dec(r?["gross"]), holdings)
+    }
+
     static func combine(_ legs: [[Date: Double]], signs: [Double]) -> (net: [Date: Double], gross: [Date: Double]) {
-        var net: [Date: Double] = [:], gross: [Date: Double] = [:]
-        for (i, l) in legs.enumerated() {
-            for (t, v) in l { net[t, default: 0] += signs[i] * v; gross[t, default: 0] += v }
+        let names = legs.indices.map { (i: Int) -> String in "\(i)" }
+        let r = RustCore.call("nvAssemble", ["legs": legs.map(enc), "signs": RustCore.enc(signs), "names": names])
+        return (dec(r?["net"]), dec(r?["gross"]))
+    }
+
+    /// Sums the venues per time, leaving out a venue's bar whose log(dollar volume ÷ range) is more than 3 robust
+    /// standard deviations (1.4826 × MAD, at least 0.25) above the venues' median then.
+    static func filtered(_ data: [String: [Date: (dv: Double, range: Double)]], dropOutliers: Bool) -> ([Date: Double], [String: Int]) {
+        var d: [String: Any] = [:]
+        for (k, m) in data {
+            let e = m.sorted { $0.key < $1.key }
+            d[k] = ["t": RustCore.enc(e.map { $0.key.timeIntervalSince1970 }), "dv": RustCore.enc(e.map(\.value.dv)), "range": RustCore.enc(e.map(\.value.range))]
         }
-        return (net, gross)
+        let r = RustCore.call("nvFiltered", ["data": d, "drop": dropOutliers])
+        let dropped = ((r?["filtered"] as? [String: Any]) ?? [:]).mapValues { ($0 as? NSNumber)?.intValue ?? 0 }
+        return (dec(r?["sum"]), dropped)
     }
 
     /// Multiplies by the FX rate of each time (the last one at or before it).
     static func convert(_ dv: [Date: Double], fx: [Bar], interval: Interval) -> [Date: Double] {
-        let rates = fx.map { (ExpressionProvider.bucket($0.time, interval), $0.close) }.sorted { $0.0 < $1.0 }
-        guard !rates.isEmpty else { return dv }
-        return dv.reduce(into: [:]) { o, e in
-            let r = rates.last { $0.0 <= e.key }?.1 ?? rates[0].1
-            o[e.key] = e.value * r
-        }
+        var a = clock(interval)
+        a["dv"] = enc(dv); a["fx"] = RustCore.enc(fx)
+        guard let r = RustCore.call("nvConvert", a) else { return dv }
+        return dec(r)
+    }
+
+    /// Which markets to read for a coin (USD and dollar-stablecoin markets, perpetuals if asked) and which venues
+    /// were left out by hand.
+    static func venuePlan(_ pairs: [CryptoPair], base: String, options: NetVolumeOptions) -> (fetch: [(name: String, symbol: String)], leftOut: [String]) {
+        let ps = pairs.map { (p: CryptoPair) -> [Any] in [p.venue.rawValue, p.venue.title, p.base, p.quote, p.perp, p.symbol] }
+        let r = RustCore.call("nvPlan", ["pairs": ps, "base": base, "options": optionsJSON(options)])
+        let fetch = ((r?["fetch"] as? [[String]]) ?? []).map { (f: [String]) -> (name: String, symbol: String) in (f.first ?? "", f.last ?? "") }
+        return (fetch, (r?["leftOut"] as? [String]) ?? [])
+    }
+
+    static func optionsJSON(_ o: NetVolumeOptions) -> [String: Any] {
+        ["mode": o.mode.rawValue, "allVenues": o.allVenues, "perps": o.perps, "dropOutliers": o.dropOutliers, "excluded": o.excluded]
+    }
+
+    /// The venues' bars summed per time with the wash-trade filter: the sum, the venues counted, bars dropped per venue.
+    static func venueSum(_ fetched: [(name: String, bars: [Bar]?)], interval: Interval, dropOutliers: Bool) -> (sum: [Date: Double], counted: [String], filtered: [String: Int]) {
+        var a = clock(interval)
+        a["fetched"] = fetched.map { (f: (name: String, bars: [Bar]?)) -> [Any] in [f.name, f.bars.map { RustCore.enc($0) as Any } ?? NSNull()] }
+        a["drop"] = dropOutliers
+        let r = RustCore.call("nvVenues", a)
+        let filtered = ((r?["filtered"] as? [String: Any]) ?? [:]).mapValues { ($0 as? NSNumber)?.intValue ?? 0 }
+        return (dec(r?["sum"]), (r?["counted"] as? [String]) ?? [], filtered)
     }
 
     /// A coin's dollar volume summed across venues (USD and dollar-stablecoin markets), with the wash-trade filter.
     static func venues(base: String, k: Key, provider: DataProvider) async -> ([Date: Double], VenueReport) {
         await CryptoDirectory.shared.ensureLoaded()
         var report = VenueReport(coin: base)
-        let pairs = CryptoDirectory.shared.search(base).filter { p in
-            p.base == base && ["USD", "USDT", "USDC"].contains(p.quote) && (k.options.perps || !p.perp)
-        }
-        var data: [String: [Date: (dv: Double, range: Double)]] = [:]
-        await withTaskGroup(of: (String, [Bar]?).self) { g in
-            for p in pairs {
-                let name = p.venue.title + (p.perp ? " perp" : "")
-                if k.options.excluded.contains(p.venue.rawValue) { report.leftOut.append(name); continue }
-                g.addTask { (name, try? await provider.bars(symbol: p.symbol, interval: k.interval)) }
+        let plan = venuePlan(CryptoDirectory.shared.search(base), base: base, options: k.options)
+        report.leftOut = plan.leftOut
+        var got: [Int: [Bar]?] = [:]
+        await withTaskGroup(of: (Int, [Bar]?).self) { g in
+            for (i, f) in plan.fetch.enumerated() {
+                g.addTask { (i, try? await provider.bars(symbol: f.symbol, interval: k.interval)) }
             }
-            for await (name, bars) in g {
-                guard let bars, !bars.isEmpty else { continue }
-                var m: [Date: (Double, Double)] = [:]
-                for b in bars where b.close > 0 { m[ExpressionProvider.bucket(b.time, k.interval)] = (dollars(b), (b.high - b.low) / b.close) }
-                data[name] = m
-            }
+            for await (i, bars) in g { got[i] = bars }
         }
-        report.counted = data.keys.sorted()
-        let (sum, dropped) = filtered(data, dropOutliers: k.options.dropOutliers)
-        report.filtered = dropped
-        return (sum, report)
+        let fetched = plan.fetch.indices.map { (i: Int) -> (name: String, bars: [Bar]?) in (plan.fetch[i].name, got[i] ?? nil) }
+        let r = venueSum(fetched, interval: k.interval, dropOutliers: k.options.dropOutliers)
+        report.counted = r.counted
+        report.filtered = r.filtered
+        return (r.sum, report)
     }
 
-    /// Sums the venues per time, leaving out a venue's bar whose log(dollar volume ÷ range) is more than 3 robust
-    /// standard deviations (1.4826 × MAD, at least 0.25) above the venues' median then.
-    static func filtered(_ data: [String: [Date: (dv: Double, range: Double)]], dropOutliers: Bool) -> ([Date: Double], [String: Int]) {
-        var times = Set<Date>()
-        for m in data.values { times.formUnion(m.keys) }
-        var sum: [Date: Double] = [:], dropped: [String: Int] = [:]
-        for t in times {
-            // In venue order, so the sum comes out the same on every run.
-            let here = data.compactMap { v, m in m[t].map { (v, $0) } }.sorted { $0.0 < $1.0 }
-            var drop = Set<String>()
-            if dropOutliers, here.count >= 3 {
-                let x = here.filter { $0.1.dv > 0 }.map { ($0.0, log($0.1.dv) - log(max($0.1.range, 1e-4))) }
-                if x.count >= 3 {
-                    let med = median(x.map(\.1))
-                    let mad = median(x.map { abs($0.1 - med) })
-                    let sigma = max(1.4826 * mad, 0.25)
-                    for (v, xv) in x where xv > med + 3 * sigma { drop.insert(v) }
-                }
-            }
-            for (v, e) in here {
-                if drop.contains(v) { dropped[v, default: 0] += 1 } else { sum[t, default: 0] += e.dv }
-            }
-        }
-        return (sum, dropped)
-    }
-
-    static func median(_ a: [Double]) -> Double {
-        let s = a.sorted(); guard !s.isEmpty else { return 0 }
-        return s.count % 2 == 1 ? s[s.count / 2] : (s[s.count / 2 - 1] + s[s.count / 2]) / 2
-    }
+    static func median(_ a: [Double]) -> Double { RustCore.num(RustCore.call("nvMedian", ["a": RustCore.enc(a)])?["r"]) ?? 0 }
 
     /// The indicator's lines on the chart's bars.
     static func output(_ st: Study, symbol: String, interval: Interval, bars: [Bar]) -> StudyOutput {
-        let o = st.netVolumeOptions
-        let k = Key(symbol: symbol, interval: interval, options: o)
-        let s = symbol.isEmpty ? nil : shared.series(k)
-        let times = bars.map { ExpressionProvider.bucket($0.time, interval) }
-        func aligned(_ m: [Date: Double]) -> [Double] { times.map { m[$0] ?? .nan } }
+        let k = Key(symbol: symbol, interval: interval, options: st.netVolumeOptions)
+        return output(st, symbol: symbol, interval: interval, bars: bars, series: symbol.isEmpty ? nil : shared.series(k))
+    }
+
+    /// The lines for these bars from a loaded series (nil: not in yet, the chart's own dollar volume) and the venues'
+    /// note. The core's (net_volume.rs: line_specs, note; the values per bar through `cz_nv_line`).
+    static func output(_ st: Study, symbol: String, interval: Interval, bars: [Bar], series s: Series?) -> StudyOutput {
+        var a: [String: Any] = ["options": optionsJSON(st.netVolumeOptions), "color": st.colorHex, "symbol": symbol]
+        if let s {
+            a["holdings"] = s.holdings.map(\.name)
+            a["venues"] = s.venues.map { (r: VenueReport) -> [String: Any] in ["coin": r.coin, "counted": r.counted, "leftOut": r.leftOut, "filtered": r.filtered] }
+        }
         var out = StudyOutput()
-        // Until the venues are in, the chart's own bars.
-        let own = bars.map(dollars)
-        switch o.mode {
-        case .net, .gross:
-            let v = s.map { aligned(o.mode == .net ? $0.net : $0.gross) } ?? own
-            out.lines = [StudyLine(name: o.mode == .net ? "Net $" : "Gross $", values: v, colorHex: st.colorHex, style: .histogram,
-                                   colors: v.map { $0 < 0 ? Palette.down : st.colorHex })]
-        case .holdings:
-            let hs = s?.holdings ?? [(SymbolMap.display(symbol), Dictionary(zip(times, own), uniquingKeysWith: { a, _ in a }))]
-            out.lines = hs.enumerated().map { i, h in
-                StudyLine(name: h.name, values: aligned(h.values), colorHex: i == 0 ? st.colorHex : Palette.series[i % Palette.series.count])
+        out.levels = [0]
+        guard let r = RustCore.call("nvLines", a) else { return out }
+        let down = r["down"] as? String ?? Palette.down
+        let specs = (r["lines"] as? [[Any]]) ?? []
+        out.lines = specs.map { (l: [Any]) -> StudyLine in
+            let color = l[1] as? String ?? st.colorHex
+            let histogram = (l[2] as? Bool) ?? false
+            let source = l[3] as? String ?? "own"
+            let i = (l[4] as? NSNumber)?.intValue ?? 0
+            var m: [Date: Double] = [:]
+            switch source {
+            case "net": m = s?.net ?? [:]
+            case "gross": m = s?.gross ?? [:]
+            case "holding": m = s.map { i < $0.holdings.count ? $0.holdings[i].values : [:] } ?? [:]
+            default: break
+            }
+            let code: Int32 = source == "own" ? 1 : (source == "ownFirst" ? 2 : 0)
+            let (values, neg) = lineValues(bars, interval: interval, source: code, series: m)
+            let colors = histogram ? neg.map { (n: UInt8) -> String in n == 1 ? down : color } : nil
+            return StudyLine(name: l[0] as? String ?? "", values: values, colorHex: color, style: histogram ? .histogram : .line, colors: colors)
+        }
+        out.note = r["note"] as? String
+        out.noteDetail = r["detail"] as? String
+        return out
+    }
+
+    /// A line's values on the bars (direct C call: the bars cross as they are), and which are below zero.
+    private static func lineValues(_ bars: [Bar], interval: Interval, source: Int32, series: [Date: Double]) -> ([Double], [UInt8]) {
+        var keys: [Double] = [], vals: [Double] = []
+        keys.reserveCapacity(series.count); vals.reserveCapacity(series.count)
+        for (t, v) in series { keys.append(t.timeIntervalSince1970); vals.append(v) }
+        var out = [Double](repeating: .nan, count: bars.count)
+        var neg = [UInt8](repeating: 0, count: bars.count)
+        let rc = RustCore.withBars(bars) { (bp: UnsafePointer<Double>?) -> Int32 in
+            keys.withUnsafeBufferPointer { (kp: UnsafeBufferPointer<Double>) -> Int32 in
+                vals.withUnsafeBufferPointer { (vp: UnsafeBufferPointer<Double>) -> Int32 in
+                    out.withUnsafeMutableBufferPointer { (op: inout UnsafeMutableBufferPointer<Double>) -> Int32 in
+                        neg.withUnsafeMutableBufferPointer { (np: inout UnsafeMutableBufferPointer<UInt8>) -> Int32 in
+                            cz_nv_line(bp, bars.count, RustCore.refOffset, interval.rawValue, RustCore.deviceZone, source, kp.baseAddress, vp.baseAddress, keys.count,
+                                       op.baseAddress, np.baseAddress)
+                        }
+                    }
+                }
             }
         }
-        out.levels = [0]
-        if let v = s?.venues, !v.isEmpty {
-            let filteredBars = v.reduce(0) { $0 + $1.filtered.values.reduce(0, +) }
-            let venues = Set(v.flatMap(\.counted)).count
-            out.note = "\(venues) venue\(venues == 1 ? "" : "s")" + (filteredBars > 0 ? " · \(filteredBars) filtered" : "")
-            out.noteDetail = v.map { r in
-                var line = "\(r.coin): " + (r.counted.isEmpty ? "no venue" : r.counted.joined(separator: ", "))
-                if !r.leftOut.isEmpty { line += "; left out: " + r.leftOut.joined(separator: ", ") }
-                if !r.filtered.isEmpty { line += "; filtered: " + r.filtered.sorted { $0.key < $1.key }.map { "\($0.key) (\($0.value) bars)" }.joined(separator: ", ") }
-                return line
-            }.joined(separator: "\n")
-        }
-        return out
+        return rc == 1 ? (out, neg) : ([Double](repeating: .nan, count: bars.count), neg)
     }
 }

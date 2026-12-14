@@ -247,7 +247,20 @@ hash order, a different order each launch. The other platforms now write the Mac
   own curve chart, summary, tip and table (the other platforms) now come from the same model, so their axis and
   `String(format:)` texts match the Mac's. Checked against the recorded Swift answers
   (fixtures/rust-core/testFuturesCurve.json: ~3,300 results, 0 differences).
-- [ ] Net volume
+- [x] Net volume (net_volume.rs through swift_nv.rs): a portfolio's legs (side, FX pair into the base currency), which
+  crypto markets to read and which venues were left out, each leg's dollar volume per bucketed time, the venues'
+  wash-trade filter (Swift's sort for the medians: a NaN stays where it was), FX conversion, adding the legs up, and the
+  indicator's lines and venue note. The lines' values per bar go through a direct C call (`cz_nv_line`: 5,000 bars
+  in 0.22 ms). Swift keeps the fetches (its providers, brokers first, and the crypto directory) and the cache. A venue's
+  bars now line up in the venue plan's order rather than in the order the fetches finish; that only matters for two
+  markets with the same name. Checked against the recorded Swift answers (fixtures/rust-core/testNetVolume.json: 712
+  results, 0 differences).
+  Follow-up (parity: pick one rule for every platform later): on Linux, Windows and Android (chartizer-data
+  extras.rs) a venue is left out by its code or title in any case, and two markets of one venue (USD and USDT) add
+  up. On the Mac and iPhone a venue is left out by its exact code only, and the last market read under a name counts.
+
+Done: the screens' non-UI logic runs in the core. Swift keeps the fetches the data agent hasn't moved, the views'
+layout and drawing, and thin wrappers.
 
 ### 5. Feeds onto chartizer-data
 - [ ] Port what's missing first: FRED, CNBC and DVOL fetches, crypto market cap (CMC / Gecko), WTIRoll, Hyperliquid (markets, bars, contexts, perp stats), IndexCFD choice / freshness, FeedDelay, DataValidation
