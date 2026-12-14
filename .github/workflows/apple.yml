@@ -47,7 +47,7 @@ jobs:
       - name: iOS gesture tests (throwaway simulator)
         run: |
           DT=$(xcrun simctl list devicetypes | grep -o '^iPhone [0-9]* Pro (' | tail -1 | sed 's/ ($//')
-          SHOTS=ios-ui-screens scripts/ios-ui-tests.sh "$DT"
+          SHOTS=ios-ui-screens scripts/ios-ui-tests.sh "$DT" </dev/null
       - uses: actions/upload-artifact@v4
         if: always()
         with:
