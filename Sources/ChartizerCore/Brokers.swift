@@ -221,6 +221,12 @@ final class BrokerHub: @unchecked Sendable {
         return r
     }
 
+    /// Before the core routes with the brokers: credentials and order handed over.
+    func prepare() { ensureSynced(); syncOrder() }
+
+    /// The hub's state in a routed call's reply (credentials to save, notifications).
+    func applyState(_ r: [String: Any]) { apply(r) }
+
     /// The core's credentials and order, once (and again whenever the secret store is swapped: tests).
     private func ensureSynced() {
         guard lock.withLock({ () -> Bool in let first = !synced; synced = true; return first }) else { return }

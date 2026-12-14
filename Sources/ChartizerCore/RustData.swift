@@ -49,10 +49,52 @@ enum RustData {
         var error: String?
     }
 
+    /// Tests: answers kept by request (clock values in the address set aside), so two code paths see the same data.
+    final class Memo: @unchecked Sendable {
+        private let lock = NSLock()
+        private var answers: [String: (Int32, Data)] = [:]
+        init() {}
+        /// The request with its body decoded and clock values (ISO times, Unix seconds or milliseconds) floored to
+        /// 10 minutes, so the same request made a few seconds later finds the same answer.
+        static func key(_ text: String) -> String {
+            var t = text
+            if let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] {
+                let body = (o["body"] as? String).flatMap { Data(base64Encoded: $0) }.map { String(decoding: $0, as: UTF8.self) } ?? ""
+                t = "\(o["method"] ?? "") \(o["url"] ?? "") \(body)"
+            }
+            let iso = ISO8601DateFormatter()
+            return replace(replace(t, #"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"#) { m in
+                iso.date(from: m).map { iso.string(from: Date(timeIntervalSince1970: ($0.timeIntervalSince1970 / 600).rounded(.down) * 600)) } ?? m
+            }, #"\b\d{10}(\d{3})?\b"#) { m in
+                guard let v = Double(m) else { return m }
+                let unit: Double = m.count == 13 ? 600_000 : 600
+                return String(Int64((v / unit).rounded(.down) * unit))
+            }
+        }
+        private static func replace(_ s: String, _ pattern: String, _ f: (String) -> String) -> String {
+            let re = try! NSRegularExpression(pattern: pattern)
+            var out = "", last = s.startIndex
+            for m in re.matches(in: s, range: NSRange(s.startIndex..., in: s)) {
+                guard let r = Range(m.range, in: s) else { continue }
+                out += s[last..<r.lowerBound] + f(String(s[r]))
+                last = r.upperBound
+            }
+            return out + s[last...]
+        }
+        func get(_ k: String) -> (Int32, Data)? { lock.withLock { answers[k] } }
+        func put(_ k: String, _ v: (Int32, Data)) { lock.withLock { if answers[k] == nil { answers[k] = v } } }
+    }
+    nonisolated(unsafe) static var memo: Memo?
+
     /// One request from the core, performed synchronously (the core's calls run on `queue`).
     private static func perform(_ slot: UnsafeMutableRawPointer?, _ request: UnsafePointer<CChar>?) {
         let reply = Reply()
         let text = request.map { String(cString: $0) } ?? ""
+        let memoKey = memo.map { _ in Memo.key(text) }
+        if let m = memo, let k = memoKey, let (status, data) = m.get(k) {
+            data.withUnsafeBytes { raw in cz_http_reply(slot, status, raw.baseAddress?.assumingMemoryBound(to: UInt8.self), raw.count, nil) }
+            return
+        }
         guard let obj = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
               let urlText = obj["url"] as? String, let url = URL(string: urlText) else {
             cz_http_reply(slot, -1, nil, 0, "bad request")
@@ -82,6 +124,7 @@ enum RustData {
             cz_http_reply(slot, -1, nil, 0, reply.error ?? "network error")
             return
         }
+        if let m = memo, let k = memoKey { m.put(k, (reply.status, reply.data)) }
         reply.data.withUnsafeBytes { raw in
             cz_http_reply(slot, reply.status, raw.baseAddress?.assumingMemoryBound(to: UInt8.self), raw.count, nil)
         }
@@ -101,6 +144,12 @@ enum RustData {
                 c.resume(returning: s)
             }
         }
+    }
+
+    /// A data call's whole reply, failures included (nil: no answer).
+    static func reply(_ fn: String, _ args: [String: Any]) async -> [String: Any]? {
+        guard let s = await text(fn, args) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any]
     }
 
     /// A data call's reply; a source's own failure (`failed`) is thrown as it worded it.

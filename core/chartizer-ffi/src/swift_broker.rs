@@ -154,7 +154,7 @@ fn ids(v: &Value) -> Vec<String> {
 
 /// The hub's state, for the shell after a call: the version (Settings and the source label redraw when it moves),
 /// each broker's status and the credentials to write back to the Keychain.
-fn hub_state(mut out: Value) -> Value {
+pub(crate) fn hub_state(mut out: Value) -> Value {
     let saves: serde_json::Map<String, Value> =
         broker::take_saves().into_iter().map(|(b, c)| (b.id().to_string(), json!(c.0))).collect();
     out["hub"] = json!({
@@ -168,10 +168,15 @@ fn hub_state(mut out: Value) -> Value {
 /// The hub on the Mac and iPhone (BrokerHub.swift is a thin wrapper): order and on / off (from prefs.json, which the
 /// shell keeps), the credentials the shell loaded from the Keychain, statuses, the served-by record and the routing.
 /// Its requests go out through the shell's HTTP callback (call 0: the hub's own transport there).
-fn hub_call(f: &str, v: &Value) -> Option<Result<Value, String>> {
+/// The hub's requests through the shell's callback (call 0), from the first hub call on.
+pub(crate) fn install_hub_transport() {
     static INSTALLED: OnceLock<()> = OnceLock::new();
+    INSTALLED.get_or_init(|| broker::set_transport(Some(Arc::new(Shell { call: json!(0) }))));
+}
+
+fn hub_call(f: &str, v: &Value) -> Option<Result<Value, String>> {
     if f.starts_with("brokerHub") {
-        INSTALLED.get_or_init(|| broker::set_transport(Some(Arc::new(Shell { call: json!(0) }))));
+        install_hub_transport();
     }
     let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
     let b = || v["broker"].as_str().and_then(BrokerId::from_id).ok_or_else(|| "broker".to_string());

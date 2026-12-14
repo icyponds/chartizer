@@ -24,6 +24,7 @@ pub mod hyperliquid;
 pub mod index;
 pub mod net;
 pub mod portfolio;
+pub mod router;
 pub mod stream;
 pub mod wti;
 pub use portfolio::set_portfolios;
@@ -194,48 +195,8 @@ pub fn bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>
 }
 
 fn leaf_bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
-    // An index name (NAS100, US500) shows the market picked for it: a perpetual, the future or the cash index.
-    if let Some(e) = index::effective(symbol) {
-        return leaf_bars(e, interval, extended);
-    }
-    // Crypto market caps and dominance (cap.rs); spike repair except for the stablecoins' supply, whose jumps are real.
-    if let Some(c) = symbols::cap_series(symbol) {
-        return Ok(clean(&cap::bars(symbol, interval)?, !matches!(c, "USDT" | "USDC"), false));
-    }
-    if symbols::crypto_product(symbol).is_some() {
-        return crypto::bars(symbol, interval);
-    }
-    // The free feeds the Mac app routes by symbol (RoutedProvider.source). Bond yields from CNBC, else FRED or Yahoo
-    // (^TNX) when CNBC is down; spike repair for CNBC, none for FRED's rates.
-    if symbols::cnbc_symbol(symbol).is_some() {
-        let raw = match cnbc::bars(symbol, interval) {
-            Ok(b) if !b.is_empty() => b,
-            _ if symbols::fred_series(symbol).is_some() => fred::bars(symbol, interval)?,
-            _ => return yahoo_bars(symbol, interval, extended),
-        };
-        return Ok(clean(&raw, true, false));
-    }
-    if symbols::fred_series(symbol).is_some() {
-        return Ok(clean(&fred::bars(symbol, interval)?, false, false));
-    }
-    if symbols::dvol_currency(symbol).is_some() {
-        return Ok(clean(&dvol::bars(symbol, interval)?, false, false));
-    }
-    // A connected broker first (Settings > Data sources), Yahoo for the rest.
-    if let Some(b) = broker::route_bars(symbol, interval) {
-        return Ok(clean(&b, true, interval.is_intraday()));
-    }
-    // CL=F's daily and longer charts with the dislocated expiry days taken from the second month (wti.rs).
-    if !interval.is_intraday() && wti::applies(symbol) {
-        let fixed = wti::fix(&yahoo_bars(symbol, Interval::D1, extended)?);
-        let out = if interval == Interval::D1 { fixed } else { resample(&fixed, interval, chrono_tz::America::New_York) };
-        return Ok(clean(&out, true, false));
-    }
-    let out = yahoo_bars(symbol, interval, extended);
-    if out.is_ok() {
-        broker::note_fallback(symbol, broker::Capability::Bars);
-    }
-    out
+    // The Mac's routing (router.rs): source by symbol, brokers first for what Yahoo would serve, cleaned.
+    router::leaf_bars(symbol, interval, router::Route { extended, brokers: true }, &mut router::Notes::default())
 }
 
 /// The latest price and previous close (crypto: change since 00:00 UTC, as in the Mac app).
@@ -257,34 +218,10 @@ fn quote_with(symbol: &str, brokers: bool) -> Result<Quote, DataError> {
             _ => Err(DataError::BadResponse(format!("No quote for {symbol}"))),
         };
     }
-    if let Some(e) = index::effective(symbol) {
-        return quote_with(e, brokers);
-    }
-    if symbols::cap_series(symbol).is_some() {
-        return cap::quote(symbol);
-    }
-    if symbols::crypto_product(symbol).is_some() {
-        return crypto::quote(symbol);
-    }
-    if symbols::cnbc_symbol(symbol).is_some() {
-        return cnbc::quotes(&[symbol.to_string()]).remove(symbol).ok_or_else(|| DataError::BadResponse(format!("No quote for {symbol}")));
-    }
-    if symbols::fred_series(symbol).is_some() {
-        return fred::quote(symbol).ok_or_else(|| DataError::BadResponse(format!("No quote for {symbol}")));
-    }
-    if symbols::dvol_currency(symbol).is_some() {
-        return dvol::quote(symbol).ok_or_else(|| DataError::BadResponse(format!("No quote for {symbol}")));
-    }
-    if brokers {
-        if let Some(q) = broker::route_quotes(&[symbol.to_string()]).remove(symbol) {
-            return Ok(q);
-        }
-    }
-    let q = yahoo_quote(symbol);
-    if q.is_ok() {
-        broker::note_fallback(symbol, broker::Capability::Quotes);
-    }
-    q
+    let r = router::Route { extended: false, brokers };
+    router::leaf_quotes(&[symbol.to_string()], r, &mut router::Notes::default())
+        .remove(symbol)
+        .ok_or_else(|| DataError::BadResponse(format!("No quote for {symbol}")))
 }
 
 fn currencies() -> &'static Mutex<HashMap<String, String>> {
@@ -347,12 +284,6 @@ pub fn yahoo_raw(symbol: &str, interval: Interval, extended: bool) -> Result<(Ve
     Ok((out, r["meta"]["currency"].as_str().map(String::from)))
 }
 
-fn yahoo_bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
-    let (out, _) = yahoo_raw(symbol, interval, extended)?;
-    // As in the Mac app: resampled, then cleaned (spike repair; intraday zero-volume prints pulled into line).
-    let out = resample(&out, interval, chrono_tz::America::New_York);
-    Ok(clean(&out, true, interval.is_intraday()))
-}
 
 /// What a Yahoo quote answer says besides the price: the name, the exchange and the currency (for the watchlist
 /// subtitles and the legend).
@@ -395,10 +326,6 @@ pub fn yahoo_quote_meta(symbol: &str) -> Result<(Quote, QuoteMeta), DataError> {
     parse_yahoo_quote(&r, ext).ok_or_else(|| DataError::BadResponse(format!("No price for {symbol}")))
 }
 
-fn yahoo_quote(symbol: &str) -> Result<Quote, DataError> {
-    yahoo_quote_meta(symbol).map(|(q, _)| q)
-}
-
 /// Quotes for many symbols, fetched in parallel; symbols that fail are left out. A portfolio ("PF:NAME") is valued
 /// from its holdings' quotes (fetched with the rest) and the shares its series ended with.
 pub fn quotes(syms: &[String]) -> Vec<(String, Quote)> {
@@ -438,17 +365,9 @@ pub fn quotes(syms: &[String]) -> Vec<(String, Quote)> {
 }
 
 fn leaf_quotes(syms: &[String]) -> Vec<(String, Quote)> {
-    // Connected brokers first, in batches; the free feeds for what they don't carry.
-    let mut served = broker::route_quotes(syms);
-    let handles: Vec<_> = syms
-        .iter()
-        .filter(|s| !served.contains_key(*s))
-        .cloned()
-        .map(|s| std::thread::spawn(move || quote_with(&s, false).ok().map(|q| (s, q))))
-        .collect();
-    let mut out: Vec<(String, Quote)> = syms.iter().filter_map(|s| served.remove(s).map(|q| (s.clone(), q))).collect();
-    out.extend(handles.into_iter().filter_map(|h| h.join().ok().flatten()));
-    out
+    // The Mac's routing (router.rs): grouped by source, brokers first for what Yahoo would serve.
+    let mut q = router::leaf_quotes(syms, router::Route { extended: false, brokers: true }, &mut router::Notes::default());
+    syms.iter().filter_map(|s| q.remove(s).map(|x| (s.clone(), x))).collect()
 }
 
 /// Coinbase Exchange public candles and stats (no account needed).

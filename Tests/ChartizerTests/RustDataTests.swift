@@ -144,6 +144,47 @@ extension RustDataTests {
         XCTAssertEqual(fut.first?.symbol, "HE1!")
     }
 
+    /// RoutedProvider's leaves routed by the core against the Swift routing, side by side on the same answers (each
+    /// request fetched once, replayed for the second path): bars on four timeframes and quotes for every kind of source
+    /// (stocks, FX, futures with the WTI fix, CNBC and FRED yields, DVOL, market caps and dominance, crypto on several
+    /// exchanges, an index name, an unknown symbol), with the names, currencies and crypto sources noted.
+    func testLiveRoutingMatchesSwift() async throws {
+        try XCTSkipUnless(live, "CHARTIZER_LIVE=1")
+        BrokerSecrets.store = MemorySecretStore()
+        RustData.memo = RustData.Memo()
+        defer { RustData.memo = nil; RustRoute.off = false }
+        let p = RoutedProvider(stocks: BrokerFirstProvider(fallback: YahooProvider()))
+        let syms = ["AAPL", "SPY", "FX:EURUSD", "CL1!", "ES1!", "GC1!", "US10Y", "DE10Y", "FRED:DGS10", "DVOL", "CRYPTOCAP:TOTAL",
+                    "BTC.D", "USDT.D", "COINBASE:BTC-USD", "BINANCE:ETHUSDT", "KRAKEN:XBTUSD", "NAS100", "ZZZZQQX"]
+        let ivs: [Interval] = [.d1, .w1, .h1, .m5]
+        func run() async -> [String: Any] {
+            var o: [String: Any] = [:]
+            for s in syms {
+                for iv in ivs {
+                    do { o["bars \(s) \(iv.rawValue)"] = BrokerRecordTests.enc(try await p.bars(symbol: s, interval: iv)) }
+                    catch { o["bars \(s) \(iv.rawValue)"] = "error: \(error.localizedDescription)" }
+                }
+            }
+            o["quotes"] = BrokerRecordTests.enc((try? await p.quotes(symbols: syms)) ?? [:])
+            for s in syms {
+                o["currency \(s)"] = SymbolNames.shared.currency(s) ?? "-"
+                o["crypto \(s)"] = CryptoSources.shared.info(s) ?? "-"
+            }
+            return o
+        }
+        RustRoute.off = true
+        let old = await run()
+        RustRoute.off = false
+        let new = await run()
+        var diffs: [String] = []
+        BrokerRecordTests.diff("route", BrokerRecordTests.normal(old), BrokerRecordTests.normal(new), &diffs)
+        // The stablecoin dominance's last point is stamped with the time it was computed.
+        diffs.removeAll { $0.hasPrefix("route.bars USDT.D ") && $0.contains("][0]:") }
+        XCTAssertEqual(diffs.count, 0, diffs.prefix(20).joined(separator: "\n"))
+        let bars = old.filter { $0.key.hasPrefix("bars") && !($0.value is String) }.count
+        XCTAssertGreaterThan(bars, 50, "most series loaded")
+    }
+
     func testWTIFixShortInput() async {
         let one = [Bar(time: Date(timeIntervalSince1970: 1587355200), open: 18, high: 18, low: -40, close: -37.63, volume: 1)]
         let out = await WTIRoll.fix(one)
