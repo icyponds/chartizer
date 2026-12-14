@@ -28,19 +28,19 @@ against the code of each shell on 2026-12-14.
 | Interactive Brokers (Client Portal Gateway) | ✓ | n/a | ✓ | ✓ | n/a | 2026-12-13 CI | n/a: IBKR's gateway runs on a computer and is reached at localhost; a phone can't reach it (Android lists it as unavailable, with that reason) |
 | Cache: last copy at once while refreshing, compact entries, 200 MB cap (least recently used out), Settings → Data Sources → Cache with Clear cache | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-14 sim, Linux build, Windows / Android CI | core cache.rs |
 | Watchlists: several lists, sections, add / remove / reorder / move to a section, rename list or section | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI; iOS 2026-12-13 UI test | Core `WatchlistFile::apply` |
-| Watchlist: collapse a section | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 3 |
-| Watchlist tab strip (several lists side by side) | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 3 |
+| Watchlist: collapse a section | ✓ | ✓ | open | ✓ | open | iOS 2026-12-12 sim; Windows 2026-12-14 CI | Open: 3 |
+| Watchlist tab strip (several lists side by side) | ✓ | ✓ | open | ✓ | open | iOS 2026-12-12 sim; Windows 2026-12-14 CI | Open: 3 |
 | Watchlist rows: live price and change, tick flash, names under symbols (futures, econ, bonds, crypto, "Spread") | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core `chartizer_data::stream`, `names` |
 | Watchlist rows: ticker logos | ✓ | ✓ | open | ✓ | open | iOS 2026-12-12 sim; Windows 2026-12-14 CI | Open: 4. Core logos.rs fetches and re-checks them; the Apple and Windows shells draw them |
 | Watchlist rows: flag, extended-hours price, D (delayed) / EOD badges | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 5 |
 | Chart: 13 chart types, volume, last-price tag | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | The core's draw list, painted with Core Graphics / Cairo / Win2D / Android canvas |
 | Chart style: bar thickness, area fill, baseline level and the other style settings | ✓ | ✓ | open | ✓ | open | iOS 2026-12-12 sim; Windows 2026-12-14 CI | Open: 6 (themes and their colors are there) |
 | Pan, zoom, crosshair and OHLC legend | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Drag / wheel; touch: drag, pinch, long-press crosshair |
-| Zoom remembered per chart as candle width (holds across timeframes) | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 7 |
+| Zoom remembered per chart as candle width (holds across timeframes) | ✓ | ✓ | open | ✓ | open | iOS 2026-12-12 sim; Windows 2026-12-14 CI | Open: 7 |
 | Timeframes: all 24, starred ones as chips | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | prefs.json `tf.favorites` |
 | Scale: log, %, invert, auto, ETH (floating capsule) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
 | Price-axis stretch and double-click / double-tap to fit: main chart | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI; iOS 2026-12-13 UI test | |
-| Price-axis stretch: indicator panes | ✓ | ✓ | open | open | open | iOS 2026-12-13 UI test | Open: 8 |
+| Price-axis stretch: indicator panes | ✓ | ✓ | open | ✓ | open | iOS 2026-12-13 UI test; Windows 2026-12-14 CI | Open: 8 |
 | Indicators: add, remove, panes, every input, source, MA type, line styles, levels, decimals, my default / reset | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Saved as Swift's Study shape |
 | Moving averages editor (8 types, source, offset, width, dash) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
 | VWAP anchors (period, bars in view, date) and ±σ bands | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 9 |
@@ -49,7 +49,7 @@ against the code of each shell on 2026-12-14.
 | Net Dollar Volume: one rule for leaving out a venue and for two markets of one venue | open | open | open | open | open | 2026-12-14 tests | Open: 25 |
 | Compare symbols, formulas | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
 | Drawing tools (11), magnet, select / drag / delete / color, date & price range label | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI; iOS 2026-12-13 UI test | |
-| Drawing tools strip folds to one button (AI: `set_preferences` `drawing_tools_folded`) | ✓ | n/a | open | open | open | Mac | n/a: the iPhone's drawing bar shows only while drawing (from the pencil), so there is nothing to fold. Open: 10 |
+| Drawing tools strip folds to one button (AI: `set_preferences` `drawing_tools_folded`) | ✓ | n/a | open | ✓ | open | Mac; Windows 2026-12-14 CI | n/a: the iPhone's drawing bar shows only while drawing (from the pencil), so there is nothing to fold. Open: 10 |
 | Select a line, volume, profile or pane on the chart and remove it | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 11 (drawings can be selected everywhere) |
 | Visual order of what's under the pointer, Arrange all | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 11 |
 | Events: E / D bubbles and cards | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
@@ -70,7 +70,7 @@ against the code of each shell on 2026-12-14.
 | Time zone of the time axis, plus your own zone; right margin | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
 | Settings: every setting, Reset to defaults | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Grouped as each platform does it (Mac tabs, iPhone pages, libadwaita pages, one Windows dialog, the Android Settings tab) |
 | Sync (iCloud Drive on Apple, a picked folder elsewhere; same files) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core `chartizer_core::sync` |
-| Settings export / import to a file | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 18 |
+| Settings export / import to a file | ✓ | ✓ | open | ✓ | open | iOS 2026-12-12 sim; Windows 2026-12-14 CI | Open: 18 |
 | Undo / redo of your own changes | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 19 (Linux / Windows undo only AI changes) |
 | Menus mark the current choice with a checkmark | ✓ | ✓ | open | open | open | iOS 2026-12-13 UI test | Open: 20 (some menus do) |
 | Menus in the platform's own place | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Mac menu bar, iPhone touch menus, GNOME main menu, WinUI command bar, Android menus |
@@ -89,18 +89,17 @@ it, in one change. Technical follow-ups that aren't platform gaps are in `docs/f
 2. Linux, Windows and Android have no way to pick the source of NAS100 / US500 / US30 / US2000 (Hyperliquid perp,
    CME futures or the cash index); they always use the default and don't show which one (`list_index_feeds` and
    `set_index_feed` aren't available there either).
-3. Watchlists on Linux, Windows and Android: sections can't be collapsed, and there is no tab strip of lists (one
-   list at a time from a menu).
+3. Watchlists on Linux and Android: sections can't be collapsed, and there is no tab strip of lists (one list at a
+   time from a menu).
 4. Linux and Android show no ticker logos (watchlist rows, Financials, Options).
 5. Watchlist rows on Linux, Windows and Android have no flag, no extended-hours price and no D / EOD badge for
    delayed data.
 6. The chart style settings (bar thickness, area fill, baseline level …) are missing on Linux and Android; only themes
    and their colors can be set.
-7. Linux, Windows and Android don't remember each chart's zoom: switching timeframes or restarting resets it.
-8. The price axis of an indicator pane can't be stretched on Linux, Windows and Android (the main chart's can).
+7. Linux and Android don't remember each chart's zoom: switching timeframes or restarting resets it.
+8. The price axis of an indicator pane can't be stretched on Linux and Android (the main chart's can).
 9. VWAP on Linux, Windows and Android has no anchor choice (period, bars in view, date) and no ±σ bands.
-10. The drawing tools strip can't be folded on Linux, Windows or Android, and the AI command that folds it does
-    nothing there.
+10. The drawing tools strip can't be folded on Linux or Android, and the AI command that folds it does nothing there.
 11. On Linux, Windows and Android only drawings can be clicked and removed; lines, volume, profiles and panes can't,
     and there is no Visual order / Arrange all.
 12. Options on Linux, Windows and Android have no Columns choice (Android shows only delta, bid and ask).
@@ -110,7 +109,7 @@ it, in one change. Technical follow-ups that aren't platform gaps are in `docs/f
 15. On Linux, Windows and Android the Financials, Options and futures curve titles don't switch the symbol in place.
 16. Date fields on Linux, Windows and Android have no presets menu.
 17. The extended-hours shading color and opacity can't be set on Linux and Android (only through AI control on Linux).
-18. Linux, Windows and Android can't export or import settings to a file (sync works).
+18. Linux and Android can't export or import settings to a file (sync works).
 19. Linux, Windows and Android have no undo / redo of your own changes (Linux / Windows undo only what an AI agent
     did).
 20. Menus on Linux, Windows and Android don't all mark the current choice with a checkmark.
