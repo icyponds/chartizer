@@ -166,6 +166,8 @@ jobs:
           run theme-custom-dark CHARTIZER_DEMO=1 CHARTIZER_THEME_DEMO=1 CHARTIZER_STUDIES=BB,RSI CHARTIZER_PREFS='{"appearance":"dark"}'
           # Watchlist rows: a tick flash kept lit, futures names under the tickers.
           run tick-flash CHARTIZER_DEMO=1 CHARTIZER_FLASH=AAPL
+          # Logos, the post-market line under the price, D (delayed) / EOD badges.
+          run watchlist-badges CHARTIZER_DEMO=1 CHARTIZER_EXT=AAPL,SPY CHARTIZER_LIST_SYMBOLS='AAPL,SPY,CL1!,GC1!,ZCZ26,FRED:SOFR,US10Y,DE10Y,COINBASE:BTCUSD,NVDA/AMD'
           run futures-names CHARTIZER_DEMO=1 CHARTIZER_LIST_SYMBOLS='ZC1!,ZCZ26,CL2!,ES1!,GC1!,SPY'
           # The scale capsule (inverted, axis stretched), volume profiles and net dollar volume (venue sums load after
           # the bars: a longer wait).

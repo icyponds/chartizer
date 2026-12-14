@@ -234,6 +234,7 @@ pub(crate) fn fill_list(state: &Shared, ui: &Rc<Ui>) {
     let (show_futures, now) = (st.s.prefs.show_futures_names, chartizer_core::names::now());
     let mut rows = vec![];
     let (folded, list_id) = (lists::collapsed(), st.lists.current().id.clone());
+    let badges = lists::delay_badges(&st.lists.current().symbols.iter().filter(|s| watchlist::section(s).is_none()).cloned().collect::<Vec<_>>());
     let mut hidden = false;
     for (index, s) in st.lists.current().symbols.iter().enumerate() {
         if let Some(sec) = watchlist::section(s) {
@@ -265,22 +266,39 @@ pub(crate) fn fill_list(state: &Shared, ui: &Rc<Ui>) {
         let names = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
         let name = gtk::Label::builder().label(display(s)).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
         name.add_css_class("heading");
+        // The ticker, then its "D" / "EOD" badge when the feed is delayed or end of day.
+        let top = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(3).build();
+        top.append(&name);
+        if let Some((b, delayed, tip)) = badges.get(s) {
+            let color = if *delayed { "#FF9800" } else { "alpha(currentColor, 0.55)" };
+            let l = gtk::Label::builder().use_markup(true).valign(gtk::Align::Start).tooltip_text(tip.as_str()).build();
+            l.set_markup(&format!("<span size='x-small' weight='bold'{}>{b}</span>", if *delayed { format!(" foreground='{color}'") } else { String::new() }));
+            if !*delayed {
+                l.add_css_class("dim-label");
+            }
+            top.append(&l);
+        }
         let sub_text = chartizer_core::names::subtitle(s, show_futures, now);
         let sub = gtk::Label::builder().label(&sub_text).xalign(0.0).visible(!sub_text.is_empty()).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["caption", "dim-label"]).build();
-        names.append(&name);
+        names.append(&top);
         names.append(&sub);
         hb.append(&names);
         let price = gtk::Label::builder().xalign(1.0).css_classes(["numeric"]).build();
+        let ext = gtk::Label::builder().xalign(1.0).visible(false).css_classes(["caption", "dim-label", "numeric"]).build();
+        let last = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).build();
+        last.append(&price);
+        last.append(&ext);
         let chg = gtk::Label::builder().xalign(1.0).width_chars(8).css_classes(["numeric"]).build();
         if let Some(q) = st.quotes.get(s) {
             price.set_label(&fmt(q.price));
+            lists::set_ext(&ext, q);
             chg.set_markup(&lists::change_markup(q, dark));
         }
-        hb.append(&price);
+        hb.append(&last);
         hb.append(&chg);
         let row = gtk::ListBoxRow::builder().child(&hb).build();
         row.set_widget_name(s);
-        lists::register_row(s, lists::RowWidgets { row: row.clone(), price, change: chg, subtitle: sub });
+        lists::register_row(s, lists::RowWidgets { row: row.clone(), price, change: chg, subtitle: sub, ext });
         ui.list.append(&row);
         rows.push((row, index));
     }

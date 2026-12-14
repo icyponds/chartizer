@@ -496,6 +496,33 @@ pub struct RowWidgets {
     pub price: gtk::Label,
     pub change: gtk::Label,
     pub subtitle: gtk::Label,
+    /// "post 231.40" under the price.
+    pub ext: gtk::Label,
+}
+
+/// The pre / post-market line under the price ("pre 231.40"), hidden when the quote has none.
+pub fn set_ext(l: &gtk::Label, q: &Quote) {
+    match (q.ext, q.ext_label) {
+        (Some(e), Some(label)) => {
+            l.set_label(&format!("{label} {}", fmt(e)));
+            l.set_visible(true);
+        }
+        _ => l.set_visible(false),
+    }
+}
+
+/// The "D" (delayed, orange) / "EOD" (end of day, dim) badge after each ticker, with its tooltip (FeedDelay.swift's
+/// DelayBadge; the core's feed delays in symbolNames).
+pub fn delay_badges(symbols: &[String]) -> HashMap<String, (String, bool, String)> {
+    let r = chartizer_ffi::call(&json!({"fn":"symbolNames","symbols":symbols,"futuresNames":true}));
+    let mut out = HashMap::new();
+    for (sym, e) in r.as_object().into_iter().flatten() {
+        let d = &e["delay"];
+        if let Some(b) = d["badge"].as_str() {
+            out.insert(sym.clone(), (b.to_string(), d["kind"] == "delayed", d["tooltip"].as_str().unwrap_or("").to_string()));
+        }
+    }
+    out
 }
 
 thread_local! {
@@ -598,7 +625,14 @@ fn seed_demo(syms: &[String]) {
         let seed = s.bytes().fold(7u64, |h, b| h.wrapping_mul(31).wrapping_add(b as u64));
         let bars = chartizer_core::session::demo_bars(30, seed % 1000, chartizer_core::Interval::D1);
         if let [.., prev, last] = &bars[..] {
-            chartizer_ffi::call(&json!({"fn":"streamInject","symbol":s,"price":last.close,"previousClose":prev.close}));
+            // Debug hook: CHARTIZER_EXT=AAPL,… gives those tickers a post-market price too (CI screenshots).
+            let ext = env("CHARTIZER_EXT").is_some_and(|e| e.split(',').any(|x| x.trim() == s));
+            let mut q = json!({"fn":"streamInject","symbol":s,"price":last.close,"previousClose":prev.close});
+            if ext {
+                q["ext"] = json!((last.close * 1.0042 * 100.0).round() / 100.0);
+                q["extLabel"] = json!("post");
+            }
+            chartizer_ffi::call(&q);
         }
     }
 }
@@ -632,9 +666,16 @@ fn poll(state: &Shared, ui: &Rc<Ui>) {
         let mut st = state.borrow_mut();
         for (sym, q) in r["quotes"].as_object().into_iter().flatten() {
             let (Some(price), Some(prev)) = (q[0].as_f64(), q[1].as_f64()) else { continue };
-            let same = st.quotes.get(sym).is_some_and(|o| o.price == price && o.previous_close == prev);
+            // The pre / post-market price, when the quote has one.
+            let ext = q[2].as_f64();
+            let ext_label = match q[3].as_str() {
+                Some("pre") => Some("pre"),
+                Some("post") => Some("post"),
+                _ => None,
+            };
+            let same = st.quotes.get(sym).is_some_and(|o| o.price == price && o.previous_close == prev && o.ext == ext && o.ext_label == ext_label);
             if !same {
-                st.quotes.insert(sym.clone(), Quote { price, previous_close: prev, ..Default::default() });
+                st.quotes.insert(sym.clone(), Quote { price, previous_close: prev, ext, ext_label });
                 changed.push(sym.clone());
             }
         }
@@ -660,6 +701,7 @@ fn update_rows(state: &Shared, _ui: &Rc<Ui>, syms: &[String]) {
         ROWS.with(|r| {
             for w in r.borrow().get(sym).into_iter().flatten() {
                 w.price.set_label(&fmt(q.price));
+                set_ext(&w.ext, &q);
                 w.change.set_markup(&change_markup(&q, dark));
                 w.subtitle.set_label(&sub);
                 w.subtitle.set_visible(!sub.is_empty());
