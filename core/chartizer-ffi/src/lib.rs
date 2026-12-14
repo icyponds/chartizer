@@ -570,6 +570,10 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
             let r = control::run(None, &json!({"command": "get_perp_stats", "args": {"symbol": v["symbol"]}, "state": {"demo": v["demo"]}}));
             if r["ok"] == true { r["result"].clone() } else { json!({"error": r["error"]}) }
         }
+        // The options builder AI control edits (Options window): `{"fn":"optionsBuilder","set"?}` → `{"strategy":
+        // {name, symbol, multiplier, model, rate, yield, view, legs: [{kind, quantity, strike, expiry, price, iv}]}, "spot",
+        // "daysForward", "ivShift"}` or null; `set` (that shape, or null) puts the window's strategy there first.
+        "optionsBuilder" => control::options_builder(v),
         // Ticker logos: which one (logoKind), the disk copy, fetch / re-check, keep (swift_data.rs; chartizer_data::logos).
         f if f.starts_with("logo") => swift_call::call(v),
         // The Mac and iOS apps (swift_call.rs; they call it through cz_swift_call).

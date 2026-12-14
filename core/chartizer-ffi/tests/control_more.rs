@@ -259,6 +259,17 @@ fn ported_commands() {
     assert!(b["result"]["payoff"].as_array().unwrap().len() >= 20);
     assert_eq!(b["changes"]["panel"], "options");
     assert_eq!(b["mutates"], true);
+    // A shell's Options window reads the strategy the agent built, and puts its own back.
+    let w = chartizer_ffi::call(&json!({"fn": "optionsBuilder"}));
+    assert_eq!(w["strategy"]["legs"].as_array().unwrap().len(), 4, "{w}");
+    assert_eq!(w["strategy"]["symbol"], "SPY");
+    let mut mine = w.clone();
+    mine["strategy"]["legs"].as_array_mut().unwrap().truncate(2);
+    let back = chartizer_ffi::call(&json!({"fn": "optionsBuilder", "set": mine}));
+    assert_eq!(back["strategy"]["legs"].as_array().unwrap().len(), 2);
+    let p = run(None, &json!({"command": "get_payoff", "args": {}, "state": state}));
+    assert_eq!(p["result"]["legs"].as_array().unwrap().len(), 2, "{p}");
+    chartizer_ffi::call(&json!({"fn": "optionsBuilder", "set": w}));
     let b = run(None, &json!({"command": "add_option_leg", "args": {"type": "shares", "quantity": 100, "strike": 500}, "state": state}));
     assert_eq!(b["result"]["legs"][4]["type"], "shares", "{b}");
     assert_eq!(b["result"]["legs"][4]["strike"], Value::Null);

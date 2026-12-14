@@ -1438,6 +1438,22 @@ pub(super) fn builder_snapshot() -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// The options builder for a shell's Options window (`{"fn":"optionsBuilder"}`): `set` (a snapshot as
+/// builder_snapshot gives, or null to clear) makes the window's strategy the one AI control's builder commands see;
+/// the answer is the builder as it stands (null before any), so a window shows the strategy an agent built.
+pub(crate) fn options_builder(v: &Value) -> Value {
+    if let Some(set) = v.get("set") {
+        let same = BUILDER.lock().ok().and_then(|b| b.as_ref().map(|b| b.strategy.symbol.eq_ignore_ascii_case(set["strategy"]["symbol"].as_str().unwrap_or("")))).unwrap_or(false);
+        if !same {
+            if let Ok(mut b) = BUILDER.lock() {
+                *b = None;
+            }
+        }
+        restore_builder(set);
+    }
+    builder_snapshot()
+}
+
 fn restore_builder(v: &Value) {
     if let Ok(mut b) = BUILDER.lock() {
         if v.is_null() {
