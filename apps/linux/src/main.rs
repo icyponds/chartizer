@@ -264,7 +264,7 @@ pub(crate) fn fill_list(state: &Shared, ui: &Rc<Ui>) {
         hb.append(&logos::widget(s, 20));
         // The ticker over its name ("Corn · Dec 2026" for futures), then price and change.
         let names = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
-        let name = gtk::Label::builder().label(display(s)).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        let name = gtk::Label::builder().label(display(s)).xalign(0.0).width_chars(5).ellipsize(gtk::pango::EllipsizeMode::End).build();
         name.add_css_class("heading");
         // The ticker, then its "D" / "EOD" badge when the feed is delayed or end of day.
         let top = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(3).build();
