@@ -1754,16 +1754,22 @@ pub fn ops_json(ops: &[crate::chart::Op]) -> String {
     use crate::chart::{Anchor, Face, Op, Rgba, Seg, Weight};
     use std::fmt::Write;
     fn n(out: &mut String, v: f64) {
-        if v.is_finite() {
-            let r = (v * 100.0).round() / 100.0;
-            let _ = write!(out, "{r}");
-        } else {
-            out.push('0');
+        json_num(out, v)
+    }
+    // A list uses a handful of colors many times: each is formatted once.
+    let mut colors: Vec<([u32; 4], usize, usize)> = Vec::new();
+    let mut c = |out: &mut String, c: Rgba| {
+        let key = [c.r.to_bits(), c.g.to_bits(), c.b.to_bits(), c.a.to_bits()];
+        if let Some(&(_, at, len)) = colors.iter().find(|e| e.0 == key) {
+            out.extend_from_within(at..at + len);
+            return;
         }
-    }
-    fn c(out: &mut String, c: Rgba) {
+        let at = out.len();
         let _ = write!(out, "[{:.4},{:.4},{:.4},{:.4}]", c.r, c.g, c.b, c.a);
-    }
+        if colors.len() < 32 {
+            colors.push((key, at, out.len() - at));
+        }
+    };
     fn p(out: &mut String, segs: &[Seg]) {
         out.push('[');
         let mut first = true;
@@ -1776,18 +1782,19 @@ pub fn ops_json(ops: &[crate::chart::Op]) -> String {
                 n(out, *v);
             }
         };
-        for s in segs.iter().flat_map(|s| match s {
-            // The JSON list has no arcs: corners as short lines.
-            Seg::RoundRect(r, k) => crate::chart::round_rect_lines(*r, *k),
-            _ => vec![s.clone()],
-        }) {
+        let mut seg = |out: &mut String, s: &Seg| match *s {
+            Seg::Move(x, y) => put(out, &[0.0, x, y]),
+            Seg::Line(x, y) => put(out, &[1.0, x, y]),
+            Seg::Rect(r) => put(out, &[2.0, r.x, r.y, r.w, r.h]),
+            Seg::Ellipse(r) => put(out, &[3.0, r.x, r.y, r.w, r.h]),
+            Seg::RoundRect(..) => {}
+            Seg::Close => put(out, &[4.0]),
+        };
+        for s in segs {
             match s {
-                Seg::Move(x, y) => put(out, &[0.0, x, y]),
-                Seg::Line(x, y) => put(out, &[1.0, x, y]),
-                Seg::Rect(r) => put(out, &[2.0, r.x, r.y, r.w, r.h]),
-                Seg::Ellipse(r) => put(out, &[3.0, r.x, r.y, r.w, r.h]),
-                Seg::RoundRect(..) => {}
-                Seg::Close => put(out, &[4.0]),
+                // The JSON list has no arcs: corners as short lines.
+                Seg::RoundRect(r, k) => crate::chart::round_rect_lines(*r, *k).iter().for_each(|s| seg(out, s)),
+                _ => seg(out, s),
             }
         }
         out.push(']');
@@ -1866,6 +1873,35 @@ pub fn ops_json(ops: &[crate::chart::Op]) -> String {
     }
     out.push(']');
     out
+}
+
+/// A draw-list number as `ops_json` writes it: rounded to hundredths, then printed as Rust prints that f64 (shortest
+/// form, no exponent, "-0" for a negative zero), without going through the float formatter for the usual sizes.
+pub fn json_num(out: &mut String, v: f64) {
+    use std::fmt::Write;
+    if !v.is_finite() {
+        out.push('0');
+        return;
+    }
+    let k = (v * 100.0).round();
+    if k.abs() >= 1e13 {
+        let _ = write!(out, "{}", k / 100.0);
+        return;
+    }
+    // Below 1e11 the hundredths are exact in the shortest form, so the digits of k are the digits printed.
+    if k.is_sign_negative() {
+        out.push('-');
+    }
+    let a = k.abs() as u64;
+    let _ = write!(out, "{}", a / 100);
+    let f = (a % 100) as u8;
+    if f != 0 {
+        out.push('.');
+        out.push((b'0' + f / 10) as char);
+        if f % 10 != 0 {
+            out.push((b'0' + f % 10) as char);
+        }
+    }
 }
 
 /// `ops_json` read back (for Rust shells that get a draw list through `cz_call`'s JSON). Unknown entries are skipped.
