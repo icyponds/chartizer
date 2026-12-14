@@ -962,15 +962,21 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
         }
     }
     // Debug hook: CHARTIZER_WATCHLIST_OPS, a JSON array of watchlist edits applied at start (CI screenshots).
+    // The first run writes the default lists; a file that doesn't read (half-written, a sync conflict) is left as
+    // it is rather than replaced by the defaults.
+    let mut save = std::fs::read_to_string(config_dir().join("watchlists.json")).map_or(true, |t| t.trim().is_empty());
     if let Some(ops) = env("CHARTIZER_WATCHLIST_OPS").and_then(|j| serde_json::from_str::<Vec<serde_json::Value>>(&j).ok()) {
         // Once per config folder: a list it makes (by id) that is already there means the edits ran before.
         let done = ops.iter().any(|op| op["op"] == "newList" && op["id"].as_str().is_some_and(|id| state.borrow().lists.watchlists.iter().any(|w| w.id == id)));
         for op in ops.into_iter().filter(|_| !done) {
             state.borrow_mut().lists.apply(&op);
+            save = true;
         }
         lists::rebuild_menu(&state, &ui);
     }
-    save_lists(&state.borrow().lists);
+    if save {
+        save_lists(&state.borrow().lists);
+    }
     lists::collapse_hook(&state);
     lists::list_symbols_hook(&state);
     fill_list(&state, &ui);

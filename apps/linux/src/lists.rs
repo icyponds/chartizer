@@ -551,9 +551,16 @@ thread_local! {
 
 const FLASH_CLASSES: [&str; 4] = ["flash-up-1", "flash-up-2", "flash-down-1", "flash-down-2"];
 
-/// Forgets the rows (the list is being rebuilt).
+/// Forgets the rows taken out of their list (one tab's list is being rebuilt): the other tabs' rows stay, so their
+/// prices keep updating.
 pub fn clear_rows() {
-    ROWS.with(|r| r.borrow_mut().clear());
+    ROWS.with(|r| {
+        let mut r = r.borrow_mut();
+        for ws in r.values_mut() {
+            ws.retain(|w| w.row.parent().is_some());
+        }
+        r.retain(|_, ws| !ws.is_empty());
+    });
 }
 
 pub fn register_row(symbol: &str, w: RowWidgets) {

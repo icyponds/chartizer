@@ -159,17 +159,26 @@ fn fred_group(ui: &Rc<Ui>) -> adw::PreferencesGroup {
     };
     show(st["hasKey"].as_bool().unwrap_or(false));
     let save = {
-        let show = show.clone();
+        let (show, note) = (show.clone(), note.clone());
         move |key: String| {
-            let show = show.clone();
+            let (show, note) = (show.clone(), note.clone());
             run(json!({"fn": "fredSetKey", "key": key.clone()}), move |r| {
-                // Into the keyring off the UI thread (the Secret Service may ask to unlock it).
-                std::thread::spawn(move || {
-                    if let Some(e) = fred_entry() {
-                        let _ = if key.is_empty() { e.delete_credential() } else { e.set_password(&key) };
+                show(r["hasKey"].as_bool().unwrap_or(false));
+                // Into the keyring off the UI thread (the Secret Service may ask to unlock it); a failure is shown.
+                glib::spawn_future_local(async move {
+                    let stored = gio::spawn_blocking(move || {
+                        let e = fred_entry().ok_or_else(|| "no secret service".to_string())?;
+                        match if key.is_empty() { e.delete_credential() } else { e.set_password(&key) } {
+                            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                            Err(e) => Err(e.to_string()),
+                        }
+                    })
+                    .await
+                    .unwrap_or_else(|_| Err("the keyring call failed".into()));
+                    if let Err(e) = stored {
+                        note.set_label(&format!("Couldn't save to the keyring: {e}. The key is used until Chartizer quits."));
                     }
                 });
-                show(r["hasKey"].as_bool().unwrap_or(false));
             });
         }
     };

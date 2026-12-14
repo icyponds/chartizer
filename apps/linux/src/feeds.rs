@@ -17,8 +17,9 @@ use std::rc::Rc;
 thread_local! {
     /// Each window's Feed button, by its state (crate::windows::key).
     static BUTTON: RefCell<HashMap<usize, gtk::MenuButton>> = RefCell::new(HashMap::new());
-    /// Each window's funding / open interest line under the legend, and which symbol it is for.
-    static PERP: RefCell<HashMap<usize, (gtk::Label, String)>> = RefCell::new(HashMap::new());
+    /// Each window's funding / open interest line under the legend (weak, so a closed tab's line goes and its timer
+    /// stops), and which symbol it is for.
+    static PERP: RefCell<HashMap<usize, (glib::WeakRef<gtk::Label>, String)>> = RefCell::new(HashMap::new());
 }
 
 fn prefs_path() -> std::path::PathBuf {
@@ -63,6 +64,7 @@ pub fn sync(state: &Shared) {
     let hit = PERP.with(|p| {
         let mut p = p.borrow_mut();
         let (l, cur) = p.get_mut(&key)?;
+        let l = l.upgrade()?;
         let next = perp.clone().unwrap_or_default();
         (*cur != next).then(|| {
             *cur = next;
@@ -98,14 +100,24 @@ pub fn perp_label(state: &Shared) -> gtk::Label {
     let l = gtk::Label::builder().xalign(0.0).halign(gtk::Align::Start).margin_start(10).visible(false).css_classes(["caption", "dim-label", "numeric"]).build();
     l.set_can_target(false);
     let key = crate::windows::key(state);
-    PERP.with(|p| p.borrow_mut().insert(key, (l.clone(), String::new())));
+    PERP.with(|p| p.borrow_mut().insert(key, (l.downgrade(), String::new())));
     sync(state);
     let l2 = l.downgrade();
     glib::timeout_add_seconds_local(30, move || {
         // Until the window closes.
         let Some(l2) = l2.upgrade() else {
-            PERP.with(|p| p.borrow_mut().remove(&key));
-            BUTTON.with(|b| b.borrow_mut().remove(&key));
+            // Unless a newer tab took over the key (the state's address) and has its own line.
+            let gone = PERP.with(|p| {
+                let mut p = p.borrow_mut();
+                let dead = p.get(&key).is_some_and(|(w, _)| w.upgrade().is_none());
+                if dead {
+                    p.remove(&key);
+                }
+                dead
+            });
+            if gone {
+                BUTTON.with(|b| b.borrow_mut().remove(&key));
+            }
             return glib::ControlFlow::Break;
         };
         let perp = PERP.with(|p| p.borrow().get(&key).map(|(_, s)| s.clone())).filter(|s| !s.is_empty());
