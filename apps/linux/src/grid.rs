@@ -29,13 +29,19 @@ pub struct Grid {
     pub size: (f64, f64),
     /// The divider being dragged, and how far the drag had gone at the last update.
     pub dragging: Option<(GridDivider, f64)>,
+    /// The timeframe every chart follows unless it has its own (Grid.swift's sharedInterval; None: the first chart's),
+    /// and the charts (0-based) with their own (ownInterval). The core keeps the rules (`control::pane_intervals`).
+    pub shared: Option<String>,
+    pub own: Vec<usize>,
+    /// The watchlist sidebar shown (show_watchlist), saved with the grid.
+    pub show_watchlist: bool,
 }
 
 impl Default for Grid {
     fn default() -> Self {
         let preset = GridPreset::single();
         let shares = GridShares::even(&preset);
-        Grid { preset, cells: vec![Session::new(false)], active: 0, sync: GridSync::default(), frames: vec![], layouts: load_layouts(), pointer: None, shares, size: (0.0, 0.0), dragging: None }
+        Grid { preset, cells: vec![Session::new(false)], active: 0, sync: GridSync::default(), frames: vec![], layouts: load_layouts(), pointer: None, shares, size: (0.0, 0.0), dragging: None, shared: None, own: vec![], show_watchlist: true }
     }
 }
 
@@ -271,15 +277,23 @@ pub fn load_cell(state: &Shared, ui: &Rc<Ui>, i: usize) {
     glib::spawn_future_local(async move {
         let (s2, seed) = (symbol.clone(), 42 + i as u64);
         // Its earnings and dividends too, when the symbol is new to it.
-        let r = gio::spawn_blocking(move || {
-            let evs = (!demo && need_events).then(|| chartizer_data::events(&s2, &contact));
-            (if demo { Ok(demo_bars(600, seed, interval)) } else { chartizer_data::bars(&s2, interval, eth) }, evs)
-        })
-        .await;
-        let (r, events) = match r {
-            Ok((b, e)) => (Ok(b), e),
-            Err(e) => (Err(e), None),
-        };
+        // The events load beside the bars and are shown when they arrive: they never hold the chart back.
+        if !demo && need_events {
+            let (state, ui, symbol, s3) = (state.clone(), ui.clone(), symbol.clone(), symbol.clone());
+            glib::spawn_future_local(async move {
+                let evs = gio::spawn_blocking(move || chartizer_data::events(&s3, &contact)).await.unwrap_or_default();
+                let mut guard = state.borrow_mut();
+                let st = &mut *guard;
+                let a = st.grid.active;
+                let Some(s) = (if i == a { Some(&mut st.s) } else { st.grid.cells.get_mut(i) }) else { return };
+                if s.symbol == symbol {
+                    s.set_events(&symbol, evs, None);
+                    drop(guard);
+                    ui.area.queue_draw();
+                }
+            });
+        }
+        let r = gio::spawn_blocking(move || if demo { Ok(demo_bars(600, seed, interval)) } else { chartizer_data::bars(&s2, interval, eth) }).await;
         let mut guard = state.borrow_mut();
         let st = &mut *guard;
         let a = st.grid.active;
@@ -292,9 +306,6 @@ pub fn load_cell(state: &Shared, ui: &Rc<Ui>, i: usize) {
             if !bars.is_empty() {
                 loaded = true;
                 let missing = s.missing_compares();
-                if let Some(evs) = events {
-                    s.set_events(&symbol, evs, None);
-                }
                 s.set_bars(bars);
                 for (k, c) in missing.into_iter().enumerate() {
                     let b = if demo { Ok(demo_bars(600, 43 + k as u64, interval)) } else { chartizer_data::bars(&c, interval, eth) };
@@ -334,6 +345,7 @@ pub fn set_preset(state: &Shared, ui: &Rc<Ui>, p: GridPreset) {
             st.grid.active = n - 1;
         }
         st.grid.cells.truncate(n);
+        st.grid.own.retain(|k| *k < n);
         st.grid.shares = GridShares::even(&p);
         st.grid.preset = p;
         old..n
@@ -349,35 +361,79 @@ pub fn set_preset(state: &Shared, ui: &Rc<Ui>, p: GridPreset) {
     });
 }
 
-/// Applies a symbol or timeframe change of the active chart to the others, when the grid follows it.
+/// Applies a symbol or timeframe change of the active chart to the others, when the grid follows it. The timeframe
+/// goes through the core's rules (Grid.swift's syncIntervalToGrid): one chart or "same timeframe" sync make it the
+/// shared one, else the active chart has its own unless it matches.
 pub fn follow(state: &Shared, ui: &Rc<Ui>) {
-    let todo: Vec<usize> = {
+    let iv = state.borrow().s.interval.name().to_string();
+    let (sync, a) = {
+        let st = state.borrow();
+        (st.grid.sync.interval, st.grid.active)
+    };
+    let mut todo = plan_intervals(state, json!({"op": "active", "active": a, "sync": sync, "interval": iv}));
+    {
         let mut st = state.borrow_mut();
         let st = &mut *st;
-        let (sym, iv, sync, a) = (st.s.symbol.clone(), st.s.interval, st.grid.sync, st.grid.active);
-        let mut v = vec![];
+        let (sym, sync) = (st.s.symbol.clone(), st.grid.sync);
         for (i, c) in st.grid.cells.iter_mut().enumerate() {
-            if i == a {
-                continue;
-            }
-            let mut changed = false;
-            if sync.symbol && c.symbol != sym {
+            if i != st.grid.active && sync.symbol && c.symbol != sym {
                 c.symbol = sym.clone();
-                changed = true;
-            }
-            if sync.interval && c.interval != iv {
-                c.interval = iv;
-                changed = true;
-            }
-            if changed {
-                v.push(i);
+                if !todo.contains(&i) {
+                    todo.push(i);
+                }
             }
         }
-        v
-    };
-    for i in todo {
-        load_cell(state, ui, i);
     }
+    for i in todo {
+        if i != a {
+            load_cell(state, ui, i);
+        }
+    }
+}
+
+/// Each chart's timeframe, the active one's from the live chart.
+fn intervals(st: &crate::State) -> Vec<String> {
+    (0..st.grid.cells.len()).map(|i| if i == st.grid.active { st.s.interval } else { st.grid.cells[i].interval }.name().to_string()).collect()
+}
+
+/// The grid's shared timeframe and the charts with their own (`control::pane_intervals`'s answer for this grid).
+pub fn interval_state(st: &crate::State) -> Value {
+    let q = json!({"intervals": intervals(st), "own": st.grid.own, "shared": st.grid.shared});
+    chartizer_ffi::control::pane_intervals(&q).unwrap_or(Value::Null)
+}
+
+/// Runs one of `control::pane_intervals`' ops on this grid and keeps the answer: the charts' new timeframes (the
+/// active one's too), the shared one and the overrides. Answers the charts whose timeframe changed (the shell
+/// reloads them); an error for a bad chart or timeframe.
+pub fn plan_intervals(state: &Shared, op: Value) -> Vec<usize> {
+    try_plan_intervals(state, op).unwrap_or_default()
+}
+
+pub fn try_plan_intervals(state: &Shared, mut op: Value) -> Result<Vec<usize>, String> {
+    let mut st = state.borrow_mut();
+    let st = &mut *st;
+    let before = intervals(st);
+    op["intervals"] = json!(before);
+    op["own"] = json!(st.grid.own);
+    op["shared"] = json!(st.grid.shared);
+    let r = chartizer_ffi::control::pane_intervals(&op)?;
+    let after: Vec<String> = r["intervals"].as_array().map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
+    st.grid.own = r["own"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64().map(|x| x as usize)).collect()).unwrap_or_default();
+    st.grid.shared = r["shared"].as_str().map(String::from);
+    let mut changed = vec![];
+    for (i, (b, a)) in before.iter().zip(&after).enumerate() {
+        if b != a {
+            if let Some(iv) = chartizer_ffi::control::parse_interval(a) {
+                if i == st.grid.active {
+                    st.s.interval = iv;
+                } else {
+                    st.grid.cells[i].interval = iv;
+                }
+                changed.push(i);
+            }
+        }
+    }
+    Ok(changed)
 }
 
 /// The window's grid as a GridSnapshot (Grid.swift), every chart's setup with its symbol.
@@ -390,7 +446,14 @@ fn snapshot(st: &crate::State) -> Value {
         "cells": cells,
         "active": st.grid.active,
         "sync": st.grid.sync.to_json(),
+        "showWatchlist": st.grid.show_watchlist,
     });
+    if let Some(s) = &st.grid.shared {
+        v["sharedInterval"] = json!(s);
+    }
+    if !st.grid.own.is_empty() {
+        v["ownInterval"] = json!(st.grid.own);
+    }
     st.grid.shares.fit(&st.grid.preset).write(&mut v);
     v
 }
@@ -435,6 +498,8 @@ pub fn apply_snapshot(state: &Shared, ui: &Rc<Ui>, g: &Value, keep_symbols: bool
         st.grid.shares = GridShares::from_json(&p, g);
         st.grid.preset = p;
         st.grid.sync = GridSync::from_json(&g["sync"]);
+        st.grid.shared = g["sharedInterval"].as_str().map(String::from);
+        st.grid.own = g["ownInterval"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64().map(|x| x as usize)).filter(|k| *k < st.grid.cells.len()).collect()).unwrap_or_default();
         let a = g["active"].as_u64().unwrap_or(0) as usize;
         st.grid.active = a.min(st.grid.cells.len() - 1);
         let a = st.grid.active;
@@ -474,6 +539,10 @@ pub fn restore(state: &Shared, ui: &Rc<Ui>) {
     if let Some(g) = std::fs::read_to_string(crate::config_dir().join("grid.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
         if g["cells"].as_array().map(|c| c.len()).unwrap_or(0) > 1 {
             apply_snapshot(state, ui, &g, false);
+        }
+        if g["showWatchlist"] == false {
+            state.borrow_mut().grid.show_watchlist = false;
+            ui.split.set_show_sidebar(false);
         }
     }
 }

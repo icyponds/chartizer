@@ -106,7 +106,7 @@ public sealed partial class MainWindow : Window
         // A narrower watchlist in small windows, so the chart's controls fit beside the caption buttons.
         Root.SizeChanged += (_, e) =>
         {
-            var w = new GridLength(e.NewSize.Width < 1150 ? 230 : 280);
+            var w = new GridLength(!watchlistShown ? 0 : e.NewSize.Width < 1150 ? 230 : 280);
             SideColumn.Width = TitleSideColumn.Width = w;
             // Narrow windows: the text buttons become compact (their tooltips keep the names).
             var narrow = e.NewSize.Width < 1300;
@@ -239,6 +239,7 @@ public sealed partial class MainWindow : Window
         else Error.IsOpen = false;
         Legend.Text = Native.Legend(chart);
         Canvas.Invalidate();
+        _ = LoadEventsAfter(chart);
         RefreshDrawTools();
         RefreshCompares();
         SyncFeedButton();

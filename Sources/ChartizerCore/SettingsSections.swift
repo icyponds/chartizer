@@ -55,7 +55,7 @@ struct SettingsSectionContent: View {
     @StateVar private var secContact = LocalPrefs.shared.string("secContact")
     @StateVar private var aiControl = LocalPrefs.shared.bool("aiControl")
 
-    /// Data Sources: the brokers, the free sources, FRED's optional key.
+    /// Data Sources: the brokers, the free sources, FRED's optional key, the cache.
     @ViewBuilder private var dataSections: some View {
         DataSourcesSettings()
         Section {
@@ -70,6 +70,7 @@ struct SettingsSectionContent: View {
             Text("Stocks: your connected brokers first (above), then Yahoo, which is free and usually within a few seconds of live. Crypto streams live from the first exchange that lists the pair: Coinbase, Kraken, Binance (public data), then OKX; USD markets before USDT. An exchange prefix such as KRAKEN:BTCUSD picks one. Earnings dates come from SEC filings; SEC requires a contact email, which is sent only to SEC. Economic series come from FRED, DVOL from Deribit.")
         }
         FREDKeySettings()
+        CacheSettings()
     }
 
     var body: some View {

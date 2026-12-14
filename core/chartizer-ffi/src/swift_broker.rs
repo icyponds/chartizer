@@ -528,7 +528,12 @@ mod tests {
             if got_err.is_none() {
                 match f {
                     "brokerEtradeStart" => {
-                        check(&mut diffs, "url", &c["result"], &r["authorizeUrl"]);
+                        // Since the recording, "+" in the request token is percent-encoded (port-plan step 6).
+                        let want = c["result"].as_str().map(|u| match u.split_once("&token=") {
+                            Some((a, t)) => json!(format!("{a}&token={}", t.replace('+', "%2B"))),
+                            None => json!(u),
+                        });
+                        check(&mut diffs, "url", &want.unwrap_or(Value::Null), &r["authorizeUrl"]);
                         check(&mut diffs, "requestToken", &after["etrade"]["values"]["requestToken"], &r["requestToken"]);
                         check(&mut diffs, "requestSecret", &after["etrade"]["values"]["requestSecret"], &r["requestSecret"]);
                     }

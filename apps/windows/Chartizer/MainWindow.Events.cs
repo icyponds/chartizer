@@ -26,7 +26,7 @@ public sealed partial class MainWindow
         return Windows.UI.Color.FromArgb(255, Convert.ToByte(h[..2], 16), Convert.ToByte(h[2..4], 16), Convert.ToByte(h[4..6], 16));
     }
 
-    private void EventCard(JsonObject spot, double x, double y)
+    private Flyout EventCard(JsonObject spot, double x, double y)
     {
         var kind = (string?)spot["kind"] ?? "";
         var date = (string?)spot["date"] ?? "";
@@ -82,6 +82,7 @@ public sealed partial class MainWindow
         }
         var fly = new Flyout { Content = panel };
         fly.ShowAt(Canvas, new FlyoutShowOptions { Position = new Windows.Foundation.Point(x, y - 10), Placement = FlyoutPlacementMode.Top });
+        return fly;
     }
 
     /// <summary>Debug hooks: CHARTIZER_DEMO / CHARTIZER_EVENTS=demo generated events; CHARTIZER_EVENTS=card the latest

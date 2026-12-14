@@ -1,8 +1,8 @@
 //! `cz_call` functions for the crypto Feed menu (CryptoFeedMenu.swift). The choice per symbol lives in prefs.json
 //! ("crypto.feeds"), which the shell owns: it passes the file's text and writes back what it gets.
 //!
-//! `{"fn":"cryptoFeedsLoad","prefs","cacheDir"?}` (at start: the choices bars and quotes follow; where to cache the
-//! exchanges' market lists) → null;
+//! `{"fn":"cryptoFeedsLoad","prefs","cacheDir"?}` (at start: the choices bars and quotes follow; the cache folder:
+//! the exchanges' market lists, financials, events, SEC series) → null;
 //! `{"fn":"cryptoFeeds","symbol"}` → `{"default","current","source","spot":[{symbol,label,…}],"perp":[…]}` (blocks:
 //! the exchanges' market lists may download); `{"fn":"cryptoFeedSet","prefs","symbol","feed"}` (feed null: back to the
 //! default) → prefs.json's new text.
@@ -14,7 +14,8 @@ pub fn call(v: &Value) -> Value {
     let sym = v["symbol"].as_str().unwrap_or("").trim();
     match v["fn"].as_str().unwrap_or("") {
         "cryptoFeedsLoad" => {
-            chartizer_data::crypto::set_cache_dir(v["cacheDir"].as_str().unwrap_or(""));
+            // The feeds' whole cache folder (market lists, financials, events, SEC series), not only the crypto lists.
+            chartizer_data::net::set_cache_dir(v["cacheDir"].as_str().unwrap_or(""));
             chartizer_data::crypto::load_feeds(prefs);
             Value::Null
         }

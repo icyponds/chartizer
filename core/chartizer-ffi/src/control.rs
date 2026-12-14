@@ -33,7 +33,7 @@ use std::sync::Mutex;
 
 mod more;
 mod shared;
-pub use more::{clear_history, run_with_shell, validate, ShellHost, SECTIONS, SHELL_SUPPORT};
+pub use more::{clear_history, event_card, pane_intervals, run_with_shell, shell_supports, single_window, unavailable, validate, ShellHost, SECTIONS, SHELL_SUPPORT};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {

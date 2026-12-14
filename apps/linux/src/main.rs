@@ -122,6 +122,9 @@ pub(crate) struct Ui {
     compare_list: gtk::Box,
     /// Syncs the drawing toolbar with the core (set once the toolbar exists).
     refresh_tools: RefCell<Option<Rc<dyn Fn()>>>,
+    /// The watchlist sidebar beside the chart (show_watchlist) and the symbol search field (open_panel search).
+    split: adw::OverlaySplitView,
+    search: gtk::SearchEntry,
 }
 
 pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
@@ -356,7 +359,7 @@ fn build(app: &adw::Application) {
     bp.add_setter(&split, "collapsed", Some(&true.to_value()));
     window.add_breakpoint(bp);
 
-    let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone(), legend_box: legend_box.clone(), tf, scale: scale_capsule, type_drop: type_drop.clone(), syncing: Default::default(), refresh_studies: RefCell::new(None), compare_chips: compare_chips.clone(), compare_list: gtk::Box::new(gtk::Orientation::Vertical, 2), refresh_tools: RefCell::new(None) });
+    let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone(), legend_box: legend_box.clone(), tf, scale: scale_capsule, type_drop: type_drop.clone(), syncing: Default::default(), refresh_studies: RefCell::new(None), compare_chips: compare_chips.clone(), compare_list: gtk::Box::new(gtk::Orientation::Vertical, 2), refresh_tools: RefCell::new(None), split: split.clone(), search: search.clone() });
     timeframes::install(&state, &ui);
     scale::install(&state, &ui);
     let compare_btn = compare::button(&state, &ui);

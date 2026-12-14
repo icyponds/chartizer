@@ -245,9 +245,20 @@ public sealed partial class MainWindow
         var h = cells[i];
         await Task.Run(() => { lock (chartLock) Native.Load(h, "", "", demo || cellDemo); });
         Canvas.Invalidate();
+        await LoadEventsAfter(h);
     }
 
     private bool cellDemo;
+
+    /// <summary>A new symbol's earnings and dividends arrive after its bars (they never hold the chart back): waits
+    /// for them off the lock, shows them under it and redraws.</summary>
+    private async Task LoadEventsAfter(IntPtr h)
+    {
+        var changed = await Task.Run(() => Native.EventsWait(h) && Lock(() => Native.EventsApply(h)));
+        if (changed) Canvas.Invalidate();
+    }
+
+    private bool Lock(Func<bool> f) { lock (chartLock) return f(); }
 
     /// <summary>Changes the grid: new charts copy the active one's setup and symbol (as setPreset).</summary>
     private void SetPreset(JsonNode preset)
@@ -273,6 +284,7 @@ public sealed partial class MainWindow
             Native.cz_chart_free(h);
         }
         gridPreset = preset.DeepClone();
+        gridOwn = new JsonArray(gridOwn.Select(x => (int?)x ?? -1).Where(k => k >= 0 && k < n).Select(k => (JsonNode)k).ToArray());
         gridShares = SharesFor(gridPreset, null, null);
         foreach (var i in added) LoadCell(i);
         SaveGrid();
@@ -280,21 +292,19 @@ public sealed partial class MainWindow
         DispatcherQueue.TryEnqueue(SyncHeader);
     }
 
-    /// <summary>Applies a symbol or timeframe change of the active chart to the others, when the grid follows it.</summary>
+    /// <summary>Applies a symbol or timeframe change of the active chart to the others, when the grid follows it.
+    /// The timeframe goes through the core's rules (controlPaneIntervals "active", Grid.swift's syncIntervalToGrid): one
+    /// chart or "same timeframe" sync make it the shared one, else the active chart has its own unless it matches.</summary>
     private void FollowActive()
     {
+        PlanIntervals(new JsonObject { ["op"] = "active", ["active"] = active, ["sync"] = (bool?)gridSync["interval"] == true, ["interval"] = Native.Interval(chart) }, reload: false);
         if (cells.Count <= 1) return;
         var sym = Native.Symbol(chart);
-        var iv = Native.Interval(chart);
         for (var i = 0; i < cells.Count; i++)
         {
             if (i == active) continue;
-            var changed = false;
-            var l = new JsonObject();
-            if ((bool?)gridSync["symbol"] == true && Native.Symbol(cells[i]) != sym) { l["symbol"] = sym; changed = true; }
-            if ((bool?)gridSync["interval"] == true && Native.Interval(cells[i]) != iv) { l["interval"] = iv; changed = true; }
-            if (!changed) continue;
-            lock (chartLock) Native.Command(cells[i], new JsonObject { ["cmd"] = "applyLayout", ["layout"] = l }.ToJsonString());
+            if ((bool?)gridSync["symbol"] != true || Native.Symbol(cells[i]) == sym) continue;
+            lock (chartLock) Native.Command(cells[i], new JsonObject { ["cmd"] = "applyLayout", ["layout"] = new JsonObject { ["symbol"] = sym } }.ToJsonString());
             LoadCell(i);
         }
     }
@@ -310,6 +320,9 @@ public sealed partial class MainWindow
             ["outer"] = shares["outer"]?.DeepClone(),
             ["inner"] = shares["inner"]?.DeepClone(),
             ["sync"] = gridSync.DeepClone(),
+            ["sharedInterval"] = gridShared,
+            ["ownInterval"] = gridOwn.DeepClone(),
+            ["showWatchlist"] = watchlistShown,
         };
     }
 
@@ -332,6 +345,8 @@ public sealed partial class MainWindow
             lock (chartLock) Native.Command(cells[i], new JsonObject { ["cmd"] = "applyLayout", ["layout"] = l }.ToJsonString());
         }
         if (g["sync"] is JsonObject s) gridSync = (JsonObject)s.DeepClone();
+        gridShared = (string?)g["sharedInterval"];
+        gridOwn = new JsonArray((g["ownInterval"] as JsonArray ?? new JsonArray()).Select(x => (int?)x ?? -1).Where(k => k >= 0 && k < cells.Count).Select(k => (JsonNode)k).ToArray());
         gridShares = SharesFor(gridPreset, g["outer"], g["inner"]);
         var a = Math.Clamp((int?)g["active"] ?? 0, 0, cells.Count - 1);
         active = a;
@@ -360,8 +375,11 @@ public sealed partial class MainWindow
             PlaceLegend();
             return;
         }
-        if (File.Exists(GridPath) && JsonNode.Parse(File.ReadAllText(GridPath)) is { } saved && (saved["cells"]?.AsArray().Count ?? 0) > 1)
-            ApplySnapshot(saved, false);
+        if (File.Exists(GridPath) && JsonNode.Parse(File.ReadAllText(GridPath)) is { } saved)
+        {
+            if ((saved["cells"]?.AsArray().Count ?? 0) > 1) ApplySnapshot(saved, false);
+            if ((bool?)saved["showWatchlist"] == false) SetWatchlistShown(false);
+        }
     }
 
     // MARK: Menus

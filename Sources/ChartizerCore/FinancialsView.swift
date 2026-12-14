@@ -11,6 +11,8 @@ struct FinancialsView: View {
     @Environment(\.dismiss) private var dismiss
     @StateVar private var data: Financials?
     @StateVar private var error: String?
+    /// The cached copy is showing while a fresh one loads (a small spinner by the title).
+    @StateVar private var refreshing = false
     @StateVar private var tab: Tab = Tab(rawValue: ProcessInfo.processInfo.environment["CHARTIZER_FIN_TAB"] ?? LocalPrefs.shared.string("fin.tab")) ?? .earnings
     @StateVar private var dividends: [ChartEvent] = []
     @StateVar private var splits: [(date: Date, factor: Double, ratio: String)] = []
@@ -32,6 +34,7 @@ struct FinancialsView: View {
                     Text(data?.name ?? SymbolMap.display(symbol)).font(.title3.weight(.semibold)).lineLimit(1)
                     Text(SymbolMap.display(symbol)).foregroundStyle(.secondary)
                 }
+                if refreshing { ProgressView().controlSize(.small).help("Refreshing…") }
                 Spacer()
             }
             if let data {
@@ -75,7 +78,10 @@ struct FinancialsView: View {
         .task(id: symbol) {
             async let divs = (try? YahooProvider().events(symbol: symbol)) ?? []
             async let sp = (try? YahooProvider().splits(symbol: symbol)) ?? []
-            do { data = try await FinancialsProvider.shared.load(symbol) } catch { self.error = error.localizedDescription }
+            // The copy kept from the last time shows at once; a failed refresh keeps it.
+            if let c = await FinancialsProvider.shared.cached(symbol) { data = c; refreshing = true }
+            do { data = try await FinancialsProvider.shared.load(symbol) } catch { if !refreshing { self.error = error.localizedDescription } }
+            refreshing = false
             dividends = await divs.filter { $0.kind == .dividend && ($0.value ?? 0) > 0 }.sorted { $0.time < $1.time }
             splits = await sp
         }

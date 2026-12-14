@@ -14,6 +14,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 pub mod broker;
+pub mod cache;
 pub mod cap;
 pub mod cnbc;
 pub mod crypto;
@@ -22,6 +23,7 @@ pub mod extras;
 pub mod fred;
 pub mod hyperliquid;
 pub mod index;
+pub mod logos;
 pub mod net;
 pub mod portfolio;
 pub mod router;
@@ -498,12 +500,73 @@ pub fn events(symbol: &str, contact: &str) -> Vec<chartizer_core::events::ChartE
     if other_source || chartizer_core::expr::Expr::parse(symbol).is_some() || chartizer_core::portfolio::Portfolio::is_portfolio(symbol) {
         return vec![];
     }
-    let (sym, c) = (symbol.to_string(), contact.to_string());
-    let sec = std::thread::spawn(move || sec_earnings(&sym, &c));
-    let mut out = yahoo_events(symbol);
-    out.extend(sec.join().unwrap_or_default());
-    out.sort_by(|a, b| a.time.total_cmp(&b.time));
+    let mem = events_mem();
+    if let Some((t, e)) = mem.lock().ok().and_then(|g| g.get(symbol).cloned()) {
+        if now().t - t < 30.0 * 60.0 {
+            return e;
+        }
+    }
+    // The compact history on disk (a few KB a symbol): fresh for 12 hours, and a stale copy beats an empty answer.
+    let file = net::cache_dir().map(|d| d.join("events").join(format!("{}.json", safe_name(&symbols::yahoo(symbol, now())))));
+    let disk = file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| events_read(&v));
+    let out = match disk {
+        Some((e, t)) if now().t - t < 12.0 * 3600.0 => {
+            if let Some(f) = &file {
+                cache::touch(f);
+            }
+            e
+        }
+        stale => {
+            let (sym, c) = (symbol.to_string(), contact.to_string());
+            let sec = std::thread::spawn(move || sec_earnings(&sym, &c));
+            let mut out = yahoo_events(symbol);
+            out.extend(sec.join().unwrap_or_default());
+            out.sort_by(|a, b| a.time.total_cmp(&b.time));
+            match stale {
+                Some((e, _)) if out.is_empty() => e,
+                _ => {
+                    if let (Some(f), false) = (&file, out.is_empty()) {
+                        cache::write(f, events_json(&out, now().t).to_string().as_bytes());
+                    }
+                    out
+                }
+            }
+        }
+    };
+    if let Ok(mut g) = mem.lock() {
+        g.insert(symbol.to_string(), (now().t, out.clone()));
+    }
     out
+}
+
+type EventsMem = Mutex<HashMap<String, (f64, Vec<chartizer_core::events::ChartEvent>)>>;
+fn events_mem() -> &'static EventsMem {
+    static M: OnceLock<EventsMem> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The events' disk copy: `{"fetched": t, "e": [[kind, time, value, estimate]]}`.
+pub fn events_json(e: &[chartizer_core::events::ChartEvent], fetched: f64) -> Value {
+    serde_json::json!({"fetched": fetched, "e": e.iter().map(|x| serde_json::json!([x.kind.name(), x.time, x.value, x.estimate])).collect::<Vec<_>>()})
+}
+
+/// `events_json` read back: (events, fetched).
+pub fn events_read(v: &Value) -> Option<(Vec<chartizer_core::events::ChartEvent>, f64)> {
+    use chartizer_core::events::{ChartEvent, EventKind};
+    let e = v["e"]
+        .as_array()?
+        .iter()
+        .filter_map(|x| {
+            let kind = match x[0].as_str()? {
+                "dividend" => EventKind::Dividend,
+                "earnings" => EventKind::Earnings,
+                "upcoming" => EventKind::Upcoming,
+                _ => return None,
+            };
+            Some(ChartEvent { time: x[1].as_f64()?, kind, value: x[2].as_f64(), estimate: x[3].as_f64() })
+        })
+        .collect();
+    Some((e, v["fetched"].as_f64()?))
 }
 
 /// A Yahoo chart result's (`chart.result[0]`, asked with `events=div`) dividends and earnings, oldest first.
@@ -541,31 +604,60 @@ pub fn splits(symbol: &str) -> Vec<chartizer_core::financials::Split> {
     dividends(symbol).1
 }
 
+type DividendsMem = Mutex<HashMap<String, (f64, Vec<chartizer_core::events::ChartEvent>, Vec<chartizer_core::financials::Split>)>>;
+fn dividends_mem() -> &'static DividendsMem {
+    static M: OnceLock<DividendsMem> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 /// Dividends (amount > 0) and splits for the Financials window's Dividends tab, oldest first: one weekly Yahoo chart
 /// over the full history (3-month bars keep only one dividend each). Empty for symbols Yahoo doesn't chart; cached in
 /// memory for 30 minutes.
 pub fn dividends(symbol: &str) -> (Vec<chartizer_core::events::ChartEvent>, Vec<chartizer_core::financials::Split>) {
-    use chartizer_core::events::ChartEvent;
-    use chartizer_core::financials::{parse_dividends_splits, Split};
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    type Entry = (f64, Vec<ChartEvent>, Vec<Split>);
-    static CACHE: OnceLock<Mutex<HashMap<String, Entry>>> = OnceLock::new();
+    use chartizer_core::financials::parse_dividends_splits;
     if chartizer_core::expr::Expr::parse(symbol).is_some() || symbols::crypto_product(symbol).is_some() || chartizer_core::portfolio::Portfolio::is_portfolio(symbol) {
         return (vec![], vec![]);
     }
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let cache = dividends_mem();
     if let Some((t, d, s)) = cache.lock().ok().and_then(|g| g.get(symbol).cloned()) {
         if now().t - t < 30.0 * 60.0 {
             return (d, s);
         }
     }
-    let Ok(r) = chart_with(symbol, "max", "1wk", false, "&events=div%7Csplit") else { return (vec![], vec![]) };
+    let Ok(r) = chart_with(symbol, "max", "1wk", false, "&events=div%7Csplit") else { return dividends_cached(symbol).unwrap_or_default() };
     let (d, s) = parse_dividends_splits(&r);
+    if let Some(f) = dividends_file(symbol) {
+        let splits: Vec<Value> = s.iter().map(|x| serde_json::json!([x.date, x.factor, x.ratio])).collect();
+        let mut j = events_json(&d, now().t);
+        j["splits"] = Value::Array(splits);
+        cache::write(&f, j.to_string().as_bytes());
+    }
     if let Ok(mut g) = cache.lock() {
         g.insert(symbol.to_string(), (now().t, d.clone(), s.clone()));
     }
     (d, s)
+}
+
+fn dividends_file(symbol: &str) -> Option<std::path::PathBuf> {
+    net::cache_dir().map(|d| d.join("events").join(format!("{}.div.json", safe_name(&symbols::yahoo(symbol, now())))))
+}
+
+/// The dividends and splits last loaded (the Financials window's Dividends tab, shown at once while `dividends`
+/// refreshes): the compact disk copy, no network.
+pub fn dividends_cached(symbol: &str) -> Option<(Vec<chartizer_core::events::ChartEvent>, Vec<chartizer_core::financials::Split>)> {
+    if let Some((_, d, s)) = dividends_mem().lock().ok().and_then(|g| g.get(symbol).cloned()) {
+        return Some((d, s));
+    }
+    let f = dividends_file(symbol)?;
+    let v: Value = serde_json::from_slice(&std::fs::read(&f).ok()?).ok()?;
+    let (d, _) = events_read(&v)?;
+    let s = v["splits"]
+        .as_array()?
+        .iter()
+        .filter_map(|x| Some(chartizer_core::financials::Split { date: x[0].as_f64()?, factor: x[1].as_f64()?, ratio: x[2].as_str()?.to_string() }))
+        .collect();
+    cache::touch(&f);
+    Some((d, s))
 }
 
 fn sec_get(url: &str, contact: &str) -> Option<Value> {
@@ -749,57 +841,123 @@ fn nasdaq_forecasts(sym: &str) -> Vec<chartizer_core::financials::Forecast> {
     }
 }
 
+type SecMem = Mutex<HashMap<u64, chartizer_core::financials::Series>>;
+fn sec_mem() -> &'static SecMem {
+    static MEM: OnceLock<SecMem> = OnceLock::new();
+    MEM.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The compact SEC file: the parsed series only (the ~12 years of revenue, EPS and income lines the Financials window
+/// shows), a few KB instead of SEC's multi-MB raw companyfacts answer. `{"fetched": t, "series": {name: [[t, v]]}}`.
+pub fn sec_compact_json(series: &chartizer_core::financials::Series, fetched: f64) -> Value {
+    let m: serde_json::Map<String, Value> = series.iter().map(|(k, v)| (k.clone(), Value::Array(v.iter().map(|(t, x)| serde_json::json!([t, x])).collect()))).collect();
+    serde_json::json!({"fetched": fetched, "series": m})
+}
+
+/// `sec_compact_json` read back: (series, fetched).
+pub fn sec_compact_read(v: &Value) -> Option<(chartizer_core::financials::Series, f64)> {
+    let fetched = v["fetched"].as_f64()?;
+    let mut out = chartizer_core::financials::Series::new();
+    for (k, pts) in v["series"].as_object()? {
+        let p: Vec<(f64, f64)> = pts.as_array()?.iter().filter_map(|x| Some((x[0].as_f64()?, x[1].as_f64()?))).collect();
+        out.insert(k.clone(), p);
+    }
+    Some((out, fetched))
+}
+
 /// SEC filings' series for a company (empty without a CIK, e.g. without a contact email SEC refuses the ticker list).
-/// Parsed series are kept in memory per CIK.
+/// Parsed series are kept in memory per CIK, and on disk as the compact file (net::cache_dir()/sec/CIK….series.json)
+/// for a day; a stale copy beats nothing. An older raw companyfacts file (the Mac's cache before) is read once,
+/// replaced by the compact one and removed.
 fn sec_series(symbol: &str, contact: &str) -> chartizer_core::financials::Series {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    static MEM: OnceLock<Mutex<HashMap<u64, chartizer_core::financials::Series>>> = OnceLock::new();
     if !symbols::has_financials(symbol, now()) {
         return Default::default();
     }
     let ticker = symbols::yahoo(symbol, now()).to_uppercase();
     let Some(cik) = sec_cik(&ticker, contact) else { return Default::default() };
-    let mem = MEM.get_or_init(|| Mutex::new(HashMap::new()));
+    let mem = sec_mem();
     if let Some(m) = mem.lock().ok().and_then(|g| g.get(&cik).cloned()) {
         return m;
     }
-    // The raw answer is kept on disk for a day (net::cache_dir()/sec, as the Mac kept it); a stale copy beats nothing.
-    let file = net::cache_dir().map(|d| d.join("sec").join(format!("CIK{cik:010}.json")));
-    let fresh = file.as_ref().and_then(|f| std::fs::metadata(f).ok()?.modified().ok()?.elapsed().ok()).map(|a| a.as_secs() < 86_400).unwrap_or(false);
-    let disk = || file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| net::json(&b));
-    let v = if fresh { disk() } else { None };
-    let v = v.or_else(|| {
-        let url = format!("https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010}.json");
-        let ua = if contact.trim().is_empty() { "Chartizer personal charting app".to_string() } else { format!("Chartizer {}", contact.trim()) };
-        match net::get(&url, &[("User-Agent", &ua), ("Accept", "application/json")], 30) {
-            Ok(b) => {
-                if let Some(f) = &file {
-                    let _ = std::fs::create_dir_all(f.parent().unwrap());
-                    let _ = std::fs::write(f, &b);
-                }
-                net::json(&b)
-            }
-            Err(_) => disk(),
+    let dir = net::cache_dir().map(|d| d.join("sec"));
+    let file = dir.as_ref().map(|d| d.join(format!("CIK{cik:010}.series.json")));
+    let raw = dir.as_ref().map(|d| d.join(format!("CIK{cik:010}.json")));
+    let disk = file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| sec_compact_read(&v));
+    let keep = |out: chartizer_core::financials::Series, fetched: f64| {
+        if let Some(f) = &file {
+            cache::write(f, sec_compact_json(&out, fetched).to_string().as_bytes());
         }
+        out
+    };
+    // Migration: the raw answer an older version kept.
+    let disk = disk.or_else(|| {
+        let r = raw.as_ref()?;
+        let fetched = std::fs::metadata(r).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64();
+        let v = std::fs::read(r).ok().and_then(|b| net::json(&b));
+        let _ = std::fs::remove_file(r);
+        let out = chartizer_core::financials::parse_sec_facts(&v?, now().t);
+        Some((keep(out, fetched), fetched))
     });
-    let Some(v) = v else { return Default::default() };
-    let out = chartizer_core::financials::parse_sec_facts(&v, now().t);
+    let out = match disk {
+        Some((s, fetched)) if now().t - fetched < 86_400.0 => {
+            if let Some(f) = &file {
+                cache::touch(f);
+            }
+            s
+        }
+        stale => {
+            let url = format!("https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010}.json");
+            let ua = if contact.trim().is_empty() { "Chartizer personal charting app".to_string() } else { format!("Chartizer {}", contact.trim()) };
+            match net::get(&url, &[("User-Agent", &ua), ("Accept", "application/json")], 30).ok().and_then(|b| net::json(&b)) {
+                Some(v) => keep(chartizer_core::financials::parse_sec_facts(&v, now().t), now().t),
+                None => match stale {
+                    Some((s, _)) => s,
+                    None => return Default::default(),
+                },
+            }
+        }
+    };
     if let Ok(mut g) = mem.lock() {
         g.insert(cik, out.clone());
     }
     out
 }
 
+type FinMem = Mutex<HashMap<String, (f64, chartizer_core::financials::Financials)>>;
+fn fin_mem() -> &'static FinMem {
+    static CACHE: OnceLock<FinMem> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn safe_name(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '=' || c == '^' { c } else { '_' }).collect()
+}
+
+fn fin_file(sym: &str) -> Option<std::path::PathBuf> {
+    net::cache_dir().map(|d| d.join("fin").join(format!("{}.json", safe_name(sym))))
+}
+
+/// The financials last loaded for a symbol, read from the disk copy (the Financials window shows it at once while
+/// `financials` refreshes): (financials, seconds since they were fetched). Instant; no network.
+pub fn financials_cached(symbol: &str) -> Option<(chartizer_core::financials::Financials, f64)> {
+    let sym = symbols::yahoo(symbol, now());
+    if let Some((t, f)) = fin_mem().lock().ok().and_then(|g| g.get(&sym).cloned()) {
+        return Some((f, now().t - t));
+    }
+    let file = fin_file(&sym)?;
+    let v: Value = serde_json::from_slice(&std::fs::read(&file).ok()?).ok()?;
+    let f = chartizer_core::financials::Financials::from_json(&v["f"])?;
+    cache::touch(&file);
+    Some((f, now().t - v["fetched"].as_f64().unwrap_or(0.0)))
+}
+
 /// A company's financials (FinancialsProvider.load): Yahoo timeseries and quoteSummary, SEC filings and Nasdaq
-/// forecasts fetched in parallel and merged; cached in memory for 30 minutes. `sec_contact`: the email the person gave
-/// for SEC (sent to SEC only); without it SEC contributes nothing.
+/// forecasts fetched in parallel and merged; cached in memory for 30 minutes and kept on disk as the compact
+/// `to_json` (net::cache_dir()/fin, what the window shows, for `financials_cached`). `sec_contact`: the email the
+/// person gave for SEC (sent to SEC only); without it SEC contributes nothing.
 pub fn financials(symbol: &str, sec_contact: &str) -> Result<chartizer_core::financials::Financials, DataError> {
-    use chartizer_core::financials::{assemble, Financials};
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<HashMap<String, (f64, Financials)>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    use chartizer_core::financials::assemble;
+    let cache = fin_mem();
     let sym = symbols::yahoo(symbol, now());
     if let Some((t, f)) = cache.lock().ok().and_then(|g| g.get(&sym).cloned()) {
         if now().t - t < 30.0 * 60.0 {
@@ -818,10 +976,30 @@ pub fn financials(symbol: &str, sec_contact: &str) -> Result<chartizer_core::fin
     let forecasts = forecasts.join().unwrap_or_default();
     let f = assemble(summary, ts, sec, &forecasts)
         .ok_or_else(|| DataError::BadResponse(format!("No financial data for {}", symbols::display(symbol))))?;
+    if let Some(file) = fin_file(&sym) {
+        cache::write(&file, serde_json::json!({"fetched": now().t, "f": f.to_json()}).to_string().as_bytes());
+    }
     if let Ok(mut g) = cache.lock() {
         g.insert(sym, (now().t, f.clone()));
     }
     Ok(f)
+}
+
+/// Forgets the in-memory copies of what the cache folder holds ("Clear cache").
+pub fn forget_cached() {
+    if let Ok(mut g) = fin_mem().lock() {
+        g.clear();
+    }
+    if let Ok(mut g) = sec_mem().lock() {
+        g.clear();
+    }
+    if let Ok(mut g) = events_mem().lock() {
+        g.clear();
+    }
+    if let Ok(mut g) = dividends_mem().lock() {
+        g.clear();
+    }
+    logos::forget();
 }
 
 // MARK: Options (OptionsProvider)

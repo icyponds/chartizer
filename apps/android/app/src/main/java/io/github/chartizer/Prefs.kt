@@ -150,6 +150,7 @@ fun SettingsScreen(model: ChartModel, demo: Boolean, startOnZones: Boolean = fal
         }
         item { SyncSection(model) }
         item { DataSourcesEntry(model) }
+        item { CacheEntry() }
         item {
             Box(Modifier.fillMaxWidth().padding(top = 24.dp), contentAlignment = Alignment.Center) {
                 OutlinedButton(onClick = {

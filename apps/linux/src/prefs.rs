@@ -121,7 +121,7 @@ pub(crate) fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>)
     let s = |k: &str| p[k].as_str().unwrap_or("").to_string();
 
     // General: appearance and themes.
-    let general = adw::PreferencesPage::builder().title("Chart").icon_name("x-office-presentation-symbolic").build();
+    let general = adw::PreferencesPage::builder().title("Chart").name("chart").icon_name("x-office-presentation-symbolic").build();
     let look = adw::PreferencesGroup::builder().title("Appearance").build();
     let appearances: Vec<(String, String)> = choices["appearances"].as_array().into_iter().flatten().map(|a| (a[0].as_str().unwrap_or("").into(), a[1].as_str().unwrap_or("").into())).collect();
     let mode = combo("Appearance", &appearances, &s("appearance"));

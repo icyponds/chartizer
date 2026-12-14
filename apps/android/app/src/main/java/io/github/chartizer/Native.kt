@@ -12,6 +12,8 @@ interface CoreLib : Library {
     fun cz_chart_free(h: Pointer)
     fun cz_chart_set_dark(h: Pointer, dark: Int)
     fun cz_chart_load(h: Pointer, symbol: String, interval: String, demo: Int): Pointer?
+    fun cz_chart_events_wait(h: Pointer): Int
+    fun cz_chart_events_apply(h: Pointer): Int
     fun cz_chart_set_type(h: Pointer, index: Int)
     fun cz_chart_set_studies(h: Pointer, shorts: String)
     fun cz_chart_toggle_study(h: Pointer, short: String, on: Int)

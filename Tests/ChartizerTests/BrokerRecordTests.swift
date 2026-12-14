@@ -296,6 +296,29 @@ final class BrokerRecordTests: XCTestCase {
 
     override func setUp() { BrokerSecrets.store = MemorySecretStore() }
 
+    /// What changed on purpose since the recording (port-plan step 6 follow-ups, on every platform): E*TRADE's authorize
+    /// address percent-encodes a "+" in the request token (URLComponents left it, which a server may read as a space).
+    static func sinceRecording(_ key: String, _ v: Any?) -> Any? {
+        guard key == "result", let s = v as? String, s.contains("/etws/authorize?"), let r = s.range(of: "&token=") else { return v }
+        return String(s[..<r.upperBound]) + s[r.upperBound...].replacingOccurrences(of: "+", with: "%2B")
+    }
+
+    /// The two broker fixes through the Mac's own wrappers: a NaN DXLink volume is 0; the E*TRADE authorize address
+    /// carries "+" (and the other reserved characters) percent-encoded. Canned answers only, no broker contacted.
+    func testDXLinkNaNVolumeAndETradeAuthorizeEncoding() async throws {
+        let feed = Self.canned("dxlink_feed.json")
+        let r = try await RustBroker.run("brokerDxlinkBars", ["messages": [feed], "interval": Interval.d1.rawValue], transport: Recorder([]))
+        let bars = try XCTUnwrap(RustCore.bars(r["bars"]))
+        XCTAssertEqual(bars.count, 2)
+        XCTAssertEqual(bars[1].volume, 0, "a NaN volume is 0")
+        XCTAssertEqual(bars[0].volume, 48_000_000)
+        defer { Self.forgetTokens() }
+        Self.forgetTokens()
+        let rec = Recorder([("/oauth/request_token", 200, "oauth_token=a%2Bb%2Fc%3D&oauth_token_secret=dummy-sec&oauth_callback_confirmed=true")])
+        let u = try await ETradeClient.startSignIn(consumerKey: "dummy-ck", consumerSecret: "dummy-cs", sandbox: true, transport: rec)
+        XCTAssertEqual(u.absoluteString, "https://us.etrade.com/e/t/etws/authorize?key=dummy-ck&token=a%2Bb%2Fc%3D")
+    }
+
     func testRecordedBrokerBehaviour() async throws {
         let file = Self.fixtureDir.appendingPathComponent("swift-recorded.json")
         let rec = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
@@ -322,7 +345,7 @@ final class BrokerRecordTests: XCTestCase {
             RustBroker.nowOverride = now
             let s = try XCTUnwrap(byName[name])
             let got = Self.normal(await Self.runSignIn(s, now: Date(timeIntervalSince1970: now))) as! [String: Any]
-            for k in ["result", "error", "requests", "after"] { Self.diff(name + "." + k, c[k], got[k], &diffs) }
+            for k in ["result", "error", "requests", "after"] { Self.diff(name + "." + k, Self.sinceRecording(k, c[k]), got[k], &diffs) }
         }
         let pure = try XCTUnwrap(rec["pure"] as? [String: Any])
         for (s, m) in (pure["brokerSymbol"] as? [String: [String: Any]]) ?? [:] {

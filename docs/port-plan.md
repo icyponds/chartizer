@@ -285,6 +285,20 @@ layout and drawing, and thin wrappers.
 - [x] Symbol search's two requests (Yahoo's chart for a continuous future, Yahoo's search) made by chartizer-data (`search_fetch`); the reading was already the core's (`searchAssemble`). URLs as URLComponents / `.urlPathAllowed` built them (tests/search_urls.rs)
 - [x] ureq behind chartizer-data's `native-http` feature (default on; chartizer-ffi passes it through): the Mac and iOS slices are built with `--no-default-features` (scripts/build-rust-core.sh), so every request goes through URLSession; stripped Mac binary 9,944,080 → 9,532,544 bytes. The websockets (tungstenite, rustls, webpki-roots: chartizer-data's stream threads and tastytrade's DXLink fetch) are in the same feature, since on Apple Swift keeps the sockets: → 8,544,976 bytes
 - [x] Remove the legacy TradierProvider (unused: Tradier is a broker source, step 6)
+- [x] Leaner cache (cache.rs, logos.rs; all five platforms): a 200 MB cap with LRU eviction on writes; SEC company
+  facts kept as the parsed series (an older raw `CIK….json` is read once, replaced and removed); financials, events and
+  dividends kept compactly on disk and shown at once while they refresh (Financials window spinner on every platform);
+  event markers load after the bars everywhere (cz_chart_events_wait / _apply on Windows and Android, Linux grid
+  cells); logos re-checked after a week (If-Modified-Since, else hash) and redrawn only when they changed; Settings →
+  Cache with Clear cache on every platform. Measured (2026-12-14, 20 large US stocks): a Mac test copy's cache after
+  browsing them (chart, Financials, events) is 1.3 MB (SEC series 3–8 KB a company instead of SEC's raw companyfacts
+  answer; financials ~25 KB, events ~15 KB, logos 192 KB); the Financials window after a restart shows its copy in
+  0.3 ms (median) instead of 2.2 s of fetching, events 168 ms → 0.2 ms (chartizer-data harness, cold vs disk copy).
+  Follow-ups: the transport doesn't hand response headers back, so logos send If-Modified-Since with the last check's
+  time instead of the server's ETag / Last-Modified (a changed image is still caught by the hash); the cap is fixed
+  (no setting yet); SEC's company_tickers.json (~1 MB, once per run) isn't kept on disk; no read-only `get_cache_status`
+  AI-control tool yet (the tool lists are recorded in several fixtures; add with the next control change);
+  Linux, Windows and Android show no ticker logos yet (logos.rs is ready for them).
 
 Done: every feed runs on chartizer-data on all five platforms; Swift keeps the URLSession transport, the sockets
 and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback until step 9).
@@ -297,8 +311,7 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
   The Mac is the reference for every platform: without an expiry asked for, a chain is the first expiry ahead (was about
   a month out on Linux / Windows / Android); query strings are written as URLComponents writes them; E*TRADE's last use
   lives in the credential (the shell saves it) and its quotes carry the after-hours price (`Quote.ext` / `ext_label`);
-  bars are resampled as each Swift adapter did (`broker::chart_bars`); tastytrade search symbols use "." ("BRK.B"); a
-  NaN DXLink volume stays NaN as on the Mac. Texts: `blurb_apple` / `setup_steps_apple` say "this Mac" / Terminal.
+  bars are resampled as each Swift adapter did (`broker::chart_bars`); tastytrade search symbols use "." ("BRK.B"). Texts: `blurb_apple` / `setup_steps_apple` say "this Mac" / Terminal.
   Switch-over: the Mac and iPhone run the core's adapters (core/chartizer-ffi/src/swift_broker.rs; `RustBrokerClient` in
   Brokers.swift is the one adapter). The core builds every request and reads every answer, the sign-in steps included
   (E*TRADE request / access token and its OAuth 1 signing, Schwab's pasted address and code exchange, tastytrade's
@@ -308,9 +321,11 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
   gone; BrokerRecordTests replays the recording through the wrappers (0 differences). Still in Swift: BrokerHub's order
   / on-off / status / served-by record, BrokerFirstProvider's fallbacks and `label` (orchestration over Swift's prefs
   and notifications; the core's `route_*` serve the other platforms).
-  Follow-ups (candidate fixes for every platform, kept as the Mac does for now): a NaN DXLink volume stays NaN (should
-  probably be 0); E*TRADE's authorize address leaves a "+" in the request token unencoded (URLComponents), which a
-  server may read as a space.
+  Follow-ups, done 2026-12-14 in the core for every platform (a behaviour change on the Mac and iPhone too): a NaN
+  DXLink volume is 0 (`dxlink::parse_compact`; was NaN); E*TRADE's authorize address percent-encodes "+" and the other
+  reserved characters of the request token and key (`etrade::authorize_url`, RFC 3986 `oauth::encode`; URLComponents
+  left "+", which a server may read as a space). Tests on canned answers: tests/broker.rs, broker_swift.rs and
+  BrokerRecordTests (the recording kept as made; `sinceRecording` / the dxlink row note the two changes).
 
 ### 7. Chart onto the core session and draw list (largest, riskiest)
 - [x] Port Layers (visual order) first: `chartizer-core/src/layers.rs` (shipped rank, present keys, resolve, moves,
@@ -383,7 +398,16 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
 - [x] The 46 Swift-only commands in the core (control/more.rs: same names, parameters, descriptions; window / tab
   commands defined and checked by the core, answered by the shell through `ShellHost`); undo_edit / redo_edit with a
   redo stack; tool list compared with the Swift list (tests/fixtures/swift-tools.json). Pending: index feeds and perp
-  stats (chartizer-data, step 5); window / tab commands on Linux beyond list_windows / open_settings, Windows, Android.
+  stats (chartizer-data, step 5).
+- [x] Window / tab commands on Linux and Windows (2026-12-14): every shell command answered except `new_window` /
+  `new_tab` (one window, no tabs there: "isn't available on Linux / Windows", `control::SHELL_SUPPORT`); the shared
+  logic in the core (`pane_intervals`: shared / own timeframes as Grid.swift; `event_card`: the Mac's bubble pick;
+  cz_call `controlPaneIntervals`, `controlEventCard`, `controlShellSupports`, `gridName`, `studyShorts`); data commands'
+  changes applied on both (strategies.json, the Options panel, deleted sign-ins); Windows checks shell arguments in the
+  core and passes `grid.active`; both CI MCP steps drive them. Android has no transport (docs/parity.md has a proposal:
+  adb-forwarded abstract socket with a token). Open: the Linux / Windows Options windows keep their own strategy, not the
+  builder's (`build_strategy` opens them on the chart's symbol); window / grid commands aren't in `undo` there;
+  `set_preferences drawing_tools_folded` has no strip to fold on Linux.
 - [x] Control.swift a thin adapter over cz_control: the Mac serves the core's tool list (CoreControl.swift; the 129
   recorded Swift tools unchanged, ControlToolsTests, plus get_timeframes, new on the Mac), the core checks every call's
   parameters (the Mac's "doesn't take" message, parameters in the Mac's order) and runs the commands that need nothing

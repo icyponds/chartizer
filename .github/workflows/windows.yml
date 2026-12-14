@@ -149,7 +149,11 @@ jobs:
             '{"jsonrpc":"2.0","id":2,"method":"tools/list"}',
             (Call 3 'set_symbol' '{"symbol":"AAPL"}'), (Call 4 'add_indicator' '{"name":"RSI"}'), (Call 5 'get_state' '{}'),
             (Call 6 'undo' '{}'), (Call 7 'get_state' '{}'), (Call 8 'screenshot' '{}'),
-            (Call 9 'get_timeframes' '{}'), (Call 10 'sync_status' '{}'), (Call 11 'set_grid' '{"rows":1,"cols":2}'))
+            (Call 9 'get_timeframes' '{}'), (Call 10 'sync_status' '{}'), (Call 11 'set_grid' '{"rows":1,"cols":2}'),
+            (Call 12 'set_pane_interval' '{"chart":2,"timeframe":"1h"}'), (Call 13 'set_shared_timeframe' '{"timeframe":"W"}'),
+            (Call 14 'clear_pane_interval' '{}'), (Call 15 'set_pane_symbol' '{"chart":2,"symbol":"MSFT"}'), (Call 16 'show_watchlist' '{"shown":false}'),
+            (Call 17 'list_tabs' '{}'), (Call 18 'new_window' '{}'), (Call 19 'list_windows' '{}'), (Call 20 'show_event_card' '{"type":"next_earnings"}'),
+            (Call 21 'open_panel' '{"panel":"search","query":"spy"}'), (Call 22 'close_tab' '{"window":3}'))
           $out = $lines | & ..\..\..\core\target\release\chartizer-mcp.exe
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           $r = @{}; foreach ($l in $out) { $m = $l | ConvertFrom-Json; $r[[int]$m.id] = $m }
@@ -163,6 +167,16 @@ jobs:
           if ((Text 5).symbol -ne "AAPL" -or @((Text 5).indicators).Count -ne 1) { $fail += "state after add: $($r[5].result.content[0].text)" }
           if (@((Text 7).indicators).Count -ne 0) { $fail += "undo: $($r[7].result.content[0].text)" }
           if ($r[8].result.content[0].type -ne "image") { $fail += "screenshot" }
+          # Window and grid commands (the shell's; one window, no tabs).
+          foreach ($i in 12..17 + 19..21) { if ($r[$i].result.isError) { $fail += "call $i : $($r[$i].result.content[0].text)" } }
+          $g = Text 12; if ($g.charts[1].timeframe -ne "1h" -or -not $g.charts[1].own_timeframe) { $fail += "set_pane_interval: $($r[12].result.content[0].text)" }
+          $g = Text 13; if ($g.shared_timeframe -ne "W" -or $g.charts[0].timeframe -ne "W" -or $g.charts[1].timeframe -ne "1h") { $fail += "set_shared_timeframe: $($r[13].result.content[0].text)" }
+          $g = Text 14; if ($g.charts[1].timeframe -ne "W" -or $g.charts[1].own_timeframe) { $fail += "clear_pane_interval: $($r[14].result.content[0].text)" }
+          if ((Text 15).charts[1].symbol -ne "MSFT") { $fail += "set_pane_symbol: $($r[15].result.content[0].text)" }
+          if ((Text 16).watchlist_shown -ne $false) { $fail += "show_watchlist: $($r[16].result.content[0].text)" }
+          if (-not $r[18].result.isError -or $r[18].result.content[0].text -notlike "*isn't available on Windows*") { $fail += "new_window: $($r[18].result.content[0].text)" }
+          if (@(Text 19).Count -ne 1) { $fail += "list_windows: $($r[19].result.content[0].text)" }
+          if (-not $r[22].result.isError -or $r[22].result.content[0].text -notlike "*there are 1*") { $fail += "close_tab: $($r[22].result.content[0].text)" }
           if ($fail) { $fail | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
           Write-Host "MCP OK: $($r[2].result.tools.Count) tools"
       - name: Zip

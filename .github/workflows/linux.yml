@@ -49,7 +49,13 @@ jobs:
             call 6 watchlist_add '{"symbol":"INTC"}'; call 7 get_bars '{"count":5}'; call 8 undo '{}'; call 9 undo '{}'; call 10 get_state '{}'
             call 11 screenshot '{}'
             call 12 get_timeframes '{}'; call 13 set_price_scale '{"stretch":1.5}'; call 14 get_price_scale '{}'
-            call 15 describe_symbol '{"symbol":"ZCZ26"}'; call 16 set_grid '{"rows":1,"cols":2}'; } | ../../core/target/release/chartizer-mcp > mcp.out
+            call 15 describe_symbol '{"symbol":"ZCZ26"}'; call 16 set_grid '{"rows":1,"cols":2}'
+            call 17 set_pane_interval '{"chart":2,"timeframe":"1h"}'; call 18 set_shared_timeframe '{"timeframe":"W"}'
+            call 19 clear_pane_interval '{}'; call 20 set_pane_symbol '{"chart":2,"symbol":"MSFT"}'; call 21 show_watchlist '{"shown":false}'
+            call 22 list_tabs '{}'; call 23 new_tab '{}'; call 24 open_settings '{"section":"sync"}'; call 25 open_settings '{"close":true}'
+            call 26 open_panel '{"panel":"search","query":"spy"}'; call 27 open_panel '{"panel":"none"}'
+            call 28 show_event_card '{"type":"next_earnings"}'; call 29 list_windows '{}'; call 30 select_tab '{"window":1}'
+            call 31 close_window '{"window":2}'; } | ../../core/target/release/chartizer-mcp > mcp.out
           python3 - <<'PY'
           import json
           r = {m["id"]: m for m in map(json.loads, open("mcp.out"))}
@@ -82,6 +88,22 @@ jobs:
           d = text(15)
           assert d["futures_root"].startswith("ZC") and d["contract_month"], d
           assert text(16)["charts"] == 2
+          # Window and grid commands (the shell's; one window, no tabs).
+          g = text(17)
+          assert g["charts"][1]["timeframe"] == "1h" and g["charts"][1]["own_timeframe"] and not g["charts"][0]["own_timeframe"], g
+          g = text(18)
+          assert g["shared_timeframe"] == "W" and g["charts"][0]["timeframe"] == "W" and g["charts"][1]["timeframe"] == "1h", g
+          g = text(19)
+          assert [c["timeframe"] for c in g["charts"]] == ["W", "W"] and not any(c["own_timeframe"] for c in g["charts"]), g
+          assert text(20)["charts"][1]["symbol"] == "MSFT"
+          assert text(21)["watchlist_shown"] is False
+          assert text(22)[0]["showing"] == 1
+          assert r[23]["result"].get("isError") and "isn't available on Linux" in r[23]["result"]["content"][0]["text"], r[23]
+          for i in (24, 25, 26, 27, 28, 30):
+              ok(i)
+          w = text(29)
+          assert len(w) == 1 and w[0]["layout"] and w[0]["watchlist_shown"] is False, w
+          assert r[31]["result"].get("isError") and "there are 1" in r[31]["result"]["content"][0]["text"], r[31]
           print("MCP OK")
           PY
           pkill -f target/release/chartizer || true

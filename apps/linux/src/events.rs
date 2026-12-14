@@ -48,7 +48,7 @@ pub fn click(state: &Shared, ui: &Rc<Ui>, x: f64, y: f64) -> bool {
 }
 
 /// The event's card, pointing at its bubble: what it is, when, and its numbers.
-pub fn card(ui: &Rc<Ui>, spot: &Value, x: f64, y: f64) {
+pub fn card(ui: &Rc<Ui>, spot: &Value, x: f64, y: f64) -> gtk::Popover {
     let pop = gtk::Popover::new();
     pop.set_parent(&ui.area);
     pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32 - 8, y as i32 - 8, 16, 16)));
@@ -127,6 +127,7 @@ pub fn card(ui: &Rc<Ui>, spot: &Value, x: f64, y: f64) {
         glib::idle_add_local_once(move || p.unparent());
     });
     pop.popup();
+    pop
 }
 
 /// Debug hook CHARTIZER_EVENTS=card: the card of the latest earnings bubble on screen.

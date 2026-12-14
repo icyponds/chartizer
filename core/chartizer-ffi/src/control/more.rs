@@ -88,26 +88,153 @@ fn option_column_ids() -> Vec<String> {
 
 // MARK: - Shell commands
 
-/// What each shell implements of the `Kind::Shell` commands today (the Mac runs them all in Control.swift). A shell
-/// that doesn't answers "<name> isn't available on <platform>".
+/// What each shell implements of the `Kind::Shell` commands (the Mac runs them all in Control.swift). The Linux and
+/// Windows apps have one window and no window tabs: `list_tabs` shows that one tab, `select_tab` / `close_tab` /
+/// `close_window` answer for it, and opening a second window or tab is "not available" there (`unavailable`). Android
+/// has no AI-control transport (no `chartizer-mcp` connection; docs/parity.md), so it is in no list.
 pub const SHELL_SUPPORT: &[(&str, &[&str])] = &[
     ("screenshot", &["mac", "linux", "windows"]),
     ("open_panel", &["mac", "linux", "windows"]),
-    ("open_settings", &["mac", "linux"]),
-    ("list_windows", &["mac", "linux"]),
+    ("open_settings", &["mac", "linux", "windows"]),
+    ("list_windows", &["mac", "linux", "windows"]),
     ("new_window", &["mac"]),
-    ("close_window", &["mac"]),
-    ("list_tabs", &["mac"]),
+    ("close_window", &["mac", "linux", "windows"]),
+    ("list_tabs", &["mac", "linux", "windows"]),
     ("new_tab", &["mac"]),
-    ("select_tab", &["mac"]),
-    ("close_tab", &["mac"]),
-    ("show_watchlist", &["mac"]),
-    ("show_event_card", &["mac"]),
-    ("set_pane_symbol", &["mac"]),
-    ("set_pane_interval", &["mac"]),
-    ("clear_pane_interval", &["mac"]),
-    ("set_shared_timeframe", &["mac"]),
+    ("select_tab", &["mac", "linux", "windows"]),
+    ("close_tab", &["mac", "linux", "windows"]),
+    ("show_watchlist", &["mac", "linux", "windows"]),
+    ("show_event_card", &["mac", "linux", "windows"]),
+    ("set_pane_symbol", &["mac", "linux", "windows"]),
+    ("set_pane_interval", &["mac", "linux", "windows"]),
+    ("clear_pane_interval", &["mac", "linux", "windows"]),
+    ("set_shared_timeframe", &["mac", "linux", "windows"]),
 ];
+
+/// The answer of a shell command a platform doesn't have (`platform`: "Linux", "Windows"…).
+pub fn unavailable(name: &str, platform: &str) -> String {
+    format!("{name} isn't available on {platform}")
+}
+
+/// Whether `platform` ("mac", "linux", "windows", "android") implements shell command `name`.
+pub fn shell_supports(name: &str, platform: &str) -> bool {
+    SHELL_SUPPORT.iter().any(|(n, p)| *n == name && p.contains(&platform))
+}
+
+/// The window number a one-window shell answers for: `window` (default 1) must be 1, else the Mac's "No window N;
+/// there are 1".
+pub fn single_window(args: &Value) -> Result<(), String> {
+    match args["window"].as_i64() {
+        None | Some(1) => Ok(()),
+        Some(w) => Err(format!("No window {w}; there are 1")),
+    }
+}
+
+/// The window's shared timeframe and the charts with their own (Grid.swift's sharedInterval / ownInterval), for a
+/// shell's grid. `v`: {"intervals": [each chart's timeframe], "own": [0-based charts with their own], "shared":
+/// timeframe or null, "active", "sync" (the grid's "same timeframe"), "op", "cell", "interval"}. Ops:
+/// - "set": chart `cell` gets `interval` as its own (back to shared when it is the shared one; set_pane_interval);
+/// - "clear": chart `cell` (or, without it, every chart) back on the shared timeframe (clear_pane_interval);
+/// - "shared": the shared timeframe; every chart without its own follows (set_shared_timeframe);
+/// - "active": the active chart's timeframe changed to `interval` (the header): one chart or "same timeframe" sync
+///   make it the shared one for all, else the active chart has its own unless it matches (syncIntervalToGrid);
+/// - anything else: the state as is (a chart whose timeframe isn't the shared one counts as having its own).
+///
+/// Answers {"intervals", "own", "shared"}: the shell reloads the charts whose timeframe changed.
+pub fn pane_intervals(v: &Value) -> Result<Value, String> {
+    let mut iv: Vec<String> = v["intervals"].as_array().map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
+    let n = iv.len();
+    let tf = |k: &str| -> Result<String, String> {
+        let t = v[k].as_str().unwrap_or("");
+        parse_interval(t).map(|i| i.name().to_string()).ok_or_else(|| "Unknown timeframe".to_string())
+    };
+    let mut shared = v["shared"].as_str().and_then(parse_interval).map(|i| i.name().to_string()).or_else(|| iv.first().cloned()).unwrap_or_else(|| "D".into());
+    let mut own: Vec<bool> = (0..n).map(|k| iv[k] != shared).collect();
+    for k in v["own"].as_array().into_iter().flatten().filter_map(Value::as_u64) {
+        if let Some(o) = own.get_mut(k as usize) {
+            *o = true;
+        }
+    }
+    let cell = v["cell"].as_u64().map(|c| c as usize);
+    if let Some(c) = cell.filter(|c| *c >= n) {
+        return Err(format!("No chart {}; the window has {n}", c + 1));
+    }
+    match v["op"].as_str().unwrap_or("") {
+        "set" => {
+            let c = cell.ok_or("Missing parameter chart")?;
+            let i = tf("interval")?;
+            own[c] = i != shared;
+            iv[c] = i;
+        }
+        "clear" => match cell {
+            Some(c) => {
+                own[c] = false;
+                iv[c] = shared.clone();
+            }
+            None => {
+                own = vec![false; n];
+                iv = vec![shared.clone(); n];
+            }
+        },
+        "shared" => {
+            shared = tf("interval")?;
+            for k in 0..n {
+                if !own[k] {
+                    iv[k] = shared.clone();
+                }
+            }
+        }
+        "active" => {
+            let i = tf("interval")?;
+            let a = v["active"].as_u64().unwrap_or(0) as usize;
+            if n <= 1 || v["sync"].as_bool() == Some(true) {
+                shared = i.clone();
+                own = vec![false; n];
+                iv = vec![i; n];
+            } else if a < n {
+                own[a] = i != shared;
+                iv[a] = i;
+            }
+        }
+        _ => {}
+    }
+    let own: Vec<usize> = (0..n).filter(|k| own[*k]).collect();
+    Ok(json!({"intervals": iv, "own": own, "shared": shared}))
+}
+
+/// show_event_card on a shell: the bubble meant among the active chart's `eventSpots` (the session's), as the Mac's
+/// chart picks it (of the type asked, the nearest to the date, within 4 days; next_earnings without a date: the nearest
+/// to now). `args` are the checked ones (`validate`). Answers {"spot": the bubble or null, "shown": what the Mac
+/// answers ("earnings 2026-01-29", "not found on screen")}.
+pub fn event_card(spots: &Value, args: &Value, now: f64) -> Value {
+    let kind = match args["type"].as_str() {
+        Some("next_earnings") => Some("upcoming"),
+        Some(k) => Some(k),
+        None => None,
+    };
+    // The Mac reads the date as midnight UTC.
+    let at = args["date"].as_str().and_then(|d| parse_time(&json!(d))).unwrap_or(now);
+    let day = |t: f64| iso(t)[..10].to_string();
+    let best = spots
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| kind.is_none_or(|k| s["kind"] == k))
+        .filter_map(|s| s["time"].as_f64().map(|t| (s, t)))
+        .min_by(|a, b| (a.1 - at).abs().total_cmp(&(b.1 - at).abs()))
+        .filter(|(_, t)| (t - at).abs() < 4.0 * 86_400.0 || day(*t) == day(at));
+    match best {
+        Some((s, t)) => {
+            let k = match s["kind"].as_str() {
+                Some("dividend") => "dividend",
+                Some("upcoming") => "next earnings",
+                _ => "earnings",
+            };
+            json!({"spot": s, "shown": format!("{k} {}", day(t))})
+        }
+        None => json!({"spot": null, "shown": "not found on screen"}),
+    }
+}
 
 /// A shell's side of the window / tab commands: it gets the arguments the core checked (`validate`) and answers.
 pub trait ShellHost {

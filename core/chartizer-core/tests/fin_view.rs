@@ -145,3 +145,12 @@ fn parse_dividends_and_splits() {
     assert_eq!((s[0].ratio.as_str(), s[0].factor), ("1:10", 0.1));
     assert_eq!(s[1].ratio, "4:1");
 }
+
+/// The compact copy the apps keep on disk reads back as the same financials (dates are whole seconds already).
+#[test]
+fn financials_json_round_trips() {
+    let f = chartizer_core::fin_view::demo(1_765_000_000.0);
+    let back = chartizer_core::financials::Financials::from_json(&f.to_json()).expect("reads");
+    assert_eq!(back.to_json(), f.to_json());
+    assert_eq!(back, f);
+}

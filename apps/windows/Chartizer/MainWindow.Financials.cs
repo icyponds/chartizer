@@ -35,6 +35,23 @@ public sealed partial class MainWindow
         dlg.Resources["ContentDialogMaxHeight"] = 820.0;
         var shown = dlg.ShowAsync();
 
+        // The copy kept from the last time shows at once, with a small ring while the fresh one loads; a failed
+        // refresh keeps it.
+        var cachedQuery = Base("overview", 400);
+        cachedQuery["cached"] = true;
+        var cached = demo ? null : await View(cachedQuery);
+        var tabNames = new[] { ("overview", "Overview"), ("earnings", "Earnings"), ("estimates", "Estimates"), ("dividends", "Dividends"), ("statements", "Statements") };
+        var tabIndex = Array.FindIndex(tabNames, t => t.Item1 == startTab);
+        if (tabIndex < 0) tabIndex = 1;
+        if (cached != null && cached["error"] == null)
+        {
+            Show(cached, true);
+            var fresh = await View(Base("overview", 400));
+            if (fresh != null && fresh["error"] == null) Show(fresh, false);
+            else Show(cached, false);
+            await shown;
+            return;
+        }
         var ov = await View(Base("overview", 400));
         host.Children.Clear();
         if (ov == null || ov["error"] != null)
@@ -47,46 +64,63 @@ public sealed partial class MainWindow
             await shown;
             return;
         }
-        if ((string?)ov["name"] is { Length: > 0 } name) dlg.Title = $"{name} · Financials";
-
-        var content = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        var tabs = new SelectorBar();
-        var tabNames = new[] { ("overview", "Overview"), ("earnings", "Earnings"), ("estimates", "Estimates"), ("dividends", "Dividends"), ("statements", "Statements") };
-        foreach (var (_, text) in tabNames) tabs.Items.Add(new SelectorBarItem { Text = text });
-        UIElement Page(string tab)
-        {
-            var stack = new StackPanel { Spacing = 16, Padding = new Thickness(0, 4, 16, 8) };
-            switch (tab)
-            {
-                case "overview": BuildOverview(stack, ov); break;
-                case "estimates": stack.Children.Add(EstimatesCard(startAnnual, Base, View)); break;
-                case "dividends": stack.Children.Add(DividendsPage(startAnnual, Base, View)); break;
-                case "statements": stack.Children.Add(StatementsCard(startAnnual, Base, View)); break;
-                default:
-                    stack.Children.Add(MetricCard("eps", startAnnual, Base, View));
-                    stack.Children.Add(MetricCard("revenue", startAnnual, Base, View));
-                    break;
-            }
-            // The statement has its own source line (SEC filings).
-            if (tab != "statements")
-                stack.Children.Add(new TextBlock { Text = (string?)ov["source"] ?? "", Foreground = Secondary, FontSize = 12, TextWrapping = TextWrapping.Wrap });
-            return new ScrollViewer { Content = stack };
-        }
-        tabs.SelectionChanged += (_, _) =>
-        {
-            var i = tabs.SelectedItem is SelectorBarItem it ? tabs.Items.IndexOf(it) : 1;
-            content.Content = Page(tabNames[Math.Max(0, i)].Item1);
-        };
-        var root = new Grid { RowSpacing = 12 };
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition());
-        root.Children.Add(tabs);
-        Grid.SetRow(content, 1);
-        root.Children.Add(content);
-        host.Children.Add(root);
-        var start = Array.FindIndex(tabNames, t => t.Item1 == startTab);
-        tabs.SelectedItem = tabs.Items[start >= 0 ? start : 1];
+        Show(ov, false);
         await shown;
+
+        // The tabs for these financials (again after a refresh, on the tab in view); answers that tab's index.
+        int Show(JsonObject data, bool refreshing)
+        {
+            if ((string?)data["name"] is { Length: > 0 } name) dlg.Title = $"{name} · Financials";
+            var content = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            var tabs = new SelectorBar();
+            foreach (var (_, text) in tabNames) tabs.Items.Add(new SelectorBarItem { Text = text });
+            UIElement Page(string tab)
+            {
+                var stack = new StackPanel { Spacing = 16, Padding = new Thickness(0, 4, 16, 8) };
+                switch (tab)
+                {
+                    case "overview": BuildOverview(stack, data); break;
+                    case "estimates": stack.Children.Add(EstimatesCard(startAnnual, Base, View)); break;
+                    case "dividends": stack.Children.Add(DividendsPage(startAnnual, Base, View)); break;
+                    case "statements": stack.Children.Add(StatementsCard(startAnnual, Base, View)); break;
+                    default:
+                        stack.Children.Add(MetricCard("eps", startAnnual, Base, View));
+                        stack.Children.Add(MetricCard("revenue", startAnnual, Base, View));
+                        break;
+                }
+                // The statement has its own source line (SEC filings).
+                if (tab != "statements")
+                    stack.Children.Add(new TextBlock { Text = (string?)data["source"] ?? "", Foreground = Secondary, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+                return new ScrollViewer { Content = stack };
+            }
+            tabs.SelectionChanged += (_, _) =>
+            {
+                var i = tabs.SelectedItem is SelectorBarItem it ? tabs.Items.IndexOf(it) : 1;
+                tabIndex = Math.Max(0, i);
+                content.Content = Page(tabNames[tabIndex].Item1);
+            };
+            var bar = new Grid();
+            bar.ColumnDefinitions.Add(new ColumnDefinition());
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            bar.Children.Add(tabs);
+            if (refreshing)
+            {
+                var ring = new ProgressRing { IsActive = true, Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center };
+                ToolTipService.SetToolTip(ring, "Refreshing…");
+                Grid.SetColumn(ring, 1);
+                bar.Children.Add(ring);
+            }
+            var root = new Grid { RowSpacing = 12 };
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition());
+            root.Children.Add(bar);
+            Grid.SetRow(content, 1);
+            root.Children.Add(content);
+            host.Children.Clear();
+            host.Children.Add(root);
+            tabs.SelectedItem = tabs.Items[tabIndex];
+            return tabIndex;
+        }
     }
 
     private Border Card(params UIElement[] children)

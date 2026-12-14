@@ -205,6 +205,18 @@ All free and keyless; quotes may be delayed depending on the exchange.
 
 Chartizer is a personal tool, not financial advice. Respect each source's terms of use.
 
+### Cache
+
+Downloads are kept in the cache folder (`~/Library/Caches/Chartizer` on the Mac, the app's cache folder elsewhere),
+the same way on every platform (the core's `cache.rs`): only what the app shows, compactly. Financials keep the
+merged numbers the Financials window draws (a few KB a symbol; SEC filings keep the parsed revenue, EPS and income
+series, not SEC's multi-MB raw answer), chart events (dividends, earnings, splits) their short history, ticker logos
+their 36 px image. The Financials window shows the last copy at once with a small spinner while it refreshes (a
+failed refresh keeps it); event markers appear under the chart when they arrive and never hold the chart back. Logos
+are checked again in the background after a week (If-Modified-Since, else the bytes compared) and replaced only when
+they changed. The folder is capped at 200 MB: the least recently used files go first, checked on writes. **Settings →
+Data Sources → Cache** shows its size and **Clear cache** empties it (settings, layouts and watchlists aren't in it).
+
 ### Brokerage accounts (optional)
 
 Connect the brokerage accounts you have in **Settings → Data Sources** (Mac and iPhone). Interactive Brokers is first
@@ -355,10 +367,15 @@ from the Mac's list by `RECORD_SWIFT_TOOLS=1 swift test --filter ControlToolsTes
 count once the shell notes them with `note_edit`). Pending in the core (they answer with an error until chartizer-data
 has the feeds): `list_index_feeds`, `set_index_feed`, `get_perp_stats`.
 Window commands are the shell's: the core defines and checks them (`control::validate`, `run_with_shell`), each shell
-answers. Today Linux answers `list_windows` and `open_settings` (besides `screenshot` and `open_panel`); `new_window`,
-`close_window`, `list_tabs`, `new_tab`, `select_tab`, `close_tab`, `show_watchlist`, `show_event_card`,
-`set_pane_symbol`, `set_pane_interval`, `clear_pane_interval` and `set_shared_timeframe` are Mac-only so far
-(`control::SHELL_SUPPORT`).
+answers (`control::SHELL_SUPPORT`). Linux and Windows answer all of them: `list_windows`, `show_watchlist`,
+`set_pane_symbol`, `set_pane_interval`, `clear_pane_interval`, `set_shared_timeframe` (the grid's shared and own
+timeframes follow the core's rules, `control::pane_intervals`, saved with the grid), `show_event_card` (the bubble picked
+by the core, `control::event_card`), `open_settings` (a section, or close), `open_panel` (every panel, `search` and
+`none` included, with `symbol` and the financials `tab`), `screenshot`; `list_tabs`, `select_tab`, `close_tab` and
+`close_window` answer for their one window. They have one window and no window tabs, so `new_window` and `new_tab`
+answer "… isn't available on Linux" / "on Windows". What a data command changes (saved strategies, the Options panel
+for the options builder, a forgotten sign-in) is applied there too. Android has no AI control: it has no transport for
+the bridge yet (see docs/parity.md).
 
 ## Settings and development notes
 

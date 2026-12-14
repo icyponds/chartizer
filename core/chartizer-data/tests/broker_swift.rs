@@ -247,7 +247,14 @@ fn pure_answers_match_the_recorded_swift_ones() {
         let h = a.header("GET", o["url"].as_str().unwrap(), &extra, o["nonce"].as_str().unwrap(), o["timestamp"].as_i64().unwrap());
         diff(&format!("oauth {} {token:?}", o["url"]), &o["header"], &json!(h), &mut diffs);
     }
-    diff("dxlink", &p["dxlink"], &enc_bars(&tastytrade::dxlink::parse_compact(&json!(serde_json::from_str::<Value>(
+    // Since the recording, a NaN DXLink volume is 0 on every platform (port-plan step 6 follow-up).
+    let mut dx = p["dxlink"].clone();
+    for row in dx.as_array_mut().unwrap() {
+        if row[5] == "nan" {
+            row[5] = json!(0.0);
+        }
+    }
+    diff("dxlink", &dx, &enc_bars(&tastytrade::dxlink::parse_compact(&json!(serde_json::from_str::<Value>(
         &std::fs::read_to_string(format!("{}/tests/fixtures/broker/dxlink_feed.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap()["data"]))), &mut diffs);
     let now = chartizer_core::futures::Now::new(rec["recordedAt"].as_f64().unwrap(), chrono_tz::America::New_York);
     for (s, m) in p["brokerSymbol"].as_object().unwrap() {
