@@ -489,20 +489,6 @@ struct ThemePicker: View {
     }
 }
 
-extension Color {
-    /// Light enough that black text reads better on it than white.
-    var isLight: Bool {
-        #if os(macOS)
-        guard let c = NSColor(self).usingColorSpace(.sRGB) else { return false }
-        let (r, g, b) = (c.redComponent, c.greenComponent, c.blueComponent)
-        #else
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
-        #endif
-        return 0.299 * r + 0.587 * g + 0.114 * b > 0.62
-    }
-}
-
 /// Settings rows: appearance, and the theme for light and for dark mode.
 struct AppearanceSettings: View {
     @Environment(Store.self) private var store

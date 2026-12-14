@@ -235,18 +235,9 @@ final class Store {
 
     // MARK: Data
 
-    @ObservationIgnored private var tokenCache: String?
-    var tradierToken: String {
-        get {
-            if tokenCache == nil { tokenCache = Keychain.read("tradier") ?? "" }
-            return tokenCache!
-        }
-        set { Keychain.write("tradier", newValue); tokenCache = newValue; Task { await reloadAll() } }
-    }
-
     var dataProvider: DataProvider {
-        // Crypto -> Coinbase, "AAPL/COST"-style expressions, stocks -> Yahoo (or Tradier when chosen).
-        // Stocks, ETFs, indices: connected brokers first (Settings → Data sources), Yahoo for the rest.
+        // Every symbol goes through the core's router: crypto venues, "AAPL/COST"-style expressions, and stocks,
+        // ETFs and indices from connected brokers first (Settings → Data sources), Yahoo for the rest.
         RoutedProvider()
     }
 
@@ -431,12 +422,6 @@ final class Store {
         guard zoomBars["\(cell)|w"] != v || zoomBars["*|w"] != v else { return }
         zoomBars["\(cell)|w"] = v
         zoomBars["*|w"] = v
-    }
-    func setZoom(_ bars: Double, cell: UUID, _ iv: Interval) {
-        let v = (bars * 10).rounded() / 10
-        guard zoomBars["\(cell)|\(iv.rawValue)"] != v || zoomBars["*|\(iv.rawValue)"] != v else { return }
-        zoomBars["\(cell)|\(iv.rawValue)"] = v
-        zoomBars["*|\(iv.rawValue)"] = v
     }
     /// The active chart of the live window, which the top bar and agents act on.
     var activeCellID: UUID? {

@@ -1320,23 +1320,6 @@ struct WatchColumns<A: View, B: View, C: View>: View {
     }
 }
 
-/// Remembers the main window's size and position across launches (AppKit's frame autosave, kept in the app's
-/// local preferences).
-struct WindowFrameSaver: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let v = NSView()
-        DispatchQueue.main.async {
-            guard let w = v.window else { return }
-            w.setFrameUsingName("ChartizerMain")
-            w.setFrameAutosaveName("ChartizerMain")
-        }
-        return v
-    }
-    func updateNSView(_ nsView: NSView, context: Context) {}
-}
-
-
-
 /// Quit always works (Dock, ⌘Q, the app menu, an AppleEvent): AppKit refuses to terminate while a sheet is attached
 /// ("User canceled"), so open sheets, popovers and modal sessions are closed first. State is saved on the
 /// willTerminate notification (Store).

@@ -59,31 +59,6 @@ extension Store {
     }
 }
 
-/// "Add to watchlist" button that asks which section to put the ticker in.
-struct AddToWatchlistMenu: View {
-    @Environment(Store.self) private var store
-    let symbol: () -> String
-    var onDone: () -> Void = {}
-
-    var body: some View {
-        let sections = store.currentList?.sections ?? []
-        if sections.isEmpty {
-            Button("Add to watchlist") { store.add(symbol(), toSection: nil); onDone() }
-        } else {
-            Menu("Add to watchlist…") {
-                Section("Add to section") {
-                    ForEach(sections, id: \.self) { s in
-                        Button(s.capitalized) { store.add(symbol(), toSection: s); onDone() }
-                    }
-                }
-                Divider()
-                Button("Add to end of list") { store.add(symbol(), toSection: nil); onDone() }
-            }
-            .fixedSize()
-        }
-    }
-}
-
 /// Name prompt used for new / renamed sections.
 struct SectionNameSheet: View {
     let title: String

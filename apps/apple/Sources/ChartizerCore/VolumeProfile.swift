@@ -34,8 +34,6 @@ struct VPOptions: Codable, Hashable {
 
     var extendsVA: Bool { extendVA ?? false }
     var showsPriorLevels: Bool { priorLevels ?? false }
-    var showsOpenLines: Bool { openLines ?? false }
-    var showsStats: Bool { stats ?? false }
 
     /// How the rows are drawn: filled bars, only the histogram's stepped outline, or both. nil: from `outline`
     /// (settings saved before the style existed).
