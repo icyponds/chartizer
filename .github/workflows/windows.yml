@@ -97,6 +97,12 @@ jobs:
           Write-Host "import: $imp"
           if ($imp -notlike "Imported*watchlists*") { Write-Host "::error::settings import: $imp"; $script:failed = $true }
           Remove-Item "$env:APPDATA\Chartizer\watchlists.json" -ErrorAction SilentlyContinue
+          # Zoom kept as candle width: zoomed in on the daily chart, then the weekly one opens at the same width.
+          Shot "zoom-daily" @{ CHARTIZER_DEMO = "1"; CHARTIZER_INTERVAL = "D"; CHARTIZER_ZOOM_IN = "12" }
+          Write-Host "chart.json zoom: $((Get-Content "$env:APPDATA\Chartizer\chart.json" -Raw | ConvertFrom-Json).zoom | ConvertTo-Json -Compress)"
+          Shot "zoom-weekly-restored" @{ CHARTIZER_DEMO = "1"; CHARTIZER_INTERVAL = "W" }
+          if (-not (Get-Content "$env:APPDATA\Chartizer\chart.json" -Raw | ConvertFrom-Json).zoom.'*|w') { Write-Host "::error::zoom not saved"; $script:failed = $true }
+          Remove-Item "$env:APPDATA\Chartizer\chart.json" -ErrorAction SilentlyContinue
           # Menus and flyouts are popups outside a XAML capture: take those from the desktop.
           function Desktop($name, $vars) {
             Remove-Item env:CHARTIZER_SCREENSHOT -ErrorAction SilentlyContinue

@@ -263,6 +263,7 @@ public sealed partial class MainWindow : Window
             lock (chartLock) return Native.Load(chart, symbol ?? "", interval ?? "", demo);
         });
         if (token != loadToken) return;
+        RestoreZoom(active);
         if (err != null)
         {
             Error.Message = err;
@@ -278,7 +279,7 @@ public sealed partial class MainWindow : Window
         SyncFeedButton();
         BuildIntervalChips();
         if (symbol != null || interval != null) FollowActive();
-        if (!drawDemoDone) { drawDemoDone = true; RestoreGrid(); await Task.Delay(300); DrawDemoIfAsked(); EventsDebug(); ScaleDebug(); FlashDebug(); SettingsBundleDebug(); }
+        if (!drawDemoDone) { drawDemoDone = true; RestoreGrid(); await Task.Delay(300); DrawDemoIfAsked(); EventsDebug(); ScaleDebug(); FlashDebug(); SettingsBundleDebug(); ZoomDebug(); }
         if (screenshot != null)
         {
             await Task.Delay(2500);
@@ -390,6 +391,7 @@ public sealed partial class MainWindow : Window
             if (pt.Properties.IsHorizontalMouseWheel) Native.cz_chart_pan(chart, -delta / 2.0);
             else Native.cz_chart_zoom(chart, delta > 0 ? 0.9 : 1.1);
         }
+        if (!pt.Properties.IsHorizontalMouseWheel) NoteZoom(active);
         Canvas.Invalidate();
         e.Handled = true;
     }
@@ -400,6 +402,7 @@ public sealed partial class MainWindow : Window
         if (AxisDoubleClick(Local(e.GetPosition(Canvas)))) return;
         if ((string?)Cmd(new { cmd = "drawState" })?["tool"] != null) return;
         lock (chartLock) Native.cz_chart_reset_view(chart);
+        NoteZoom(active);
         Canvas.Invalidate();
     }
 

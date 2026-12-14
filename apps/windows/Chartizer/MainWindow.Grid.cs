@@ -244,6 +244,7 @@ public sealed partial class MainWindow
         if (i == active) { Load(null, null); return; }
         var h = cells[i];
         await Task.Run(() => { lock (chartLock) Native.Load(h, "", "", demo || cellDemo); });
+        RestoreZoom(i);
         Canvas.Invalidate();
         await LoadEventsAfter(h);
     }

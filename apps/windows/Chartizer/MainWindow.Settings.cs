@@ -23,7 +23,12 @@ public sealed partial class MainWindow
     private void LoadChartSettings()
     {
         if (!File.Exists(ChartSettingsPath)) return;
-        try { Native.Command(chart, new JsonObject { ["cmd"] = "applySettings", ["settings"] = JsonNode.Parse(File.ReadAllText(ChartSettingsPath)) }.ToJsonString()); }
+        try
+        {
+            var saved = JsonNode.Parse(File.ReadAllText(ChartSettingsPath));
+            Native.Command(chart, new JsonObject { ["cmd"] = "applySettings", ["settings"] = saved?.DeepClone() }.ToJsonString());
+            LoadZoomWidths(saved?["zoom"] as JsonObject);
+        }
         catch (JsonException) { }
     }
 
@@ -32,7 +37,9 @@ public sealed partial class MainWindow
         Directory.CreateDirectory(ConfigDir);
         // Written over the old file: keys another device synced (the Mac's settings.json) are kept.
         var file = File.Exists(ChartSettingsPath) ? File.ReadAllText(ChartSettingsPath) : "";
-        var merged = Native.Call(new JsonObject { ["fn"] = "syncOverlay", ["file"] = file, ["value"] = Cmd(new { cmd = "settings" }) }.ToJsonString());
+        var value = Cmd(new { cmd = "settings" }) as JsonObject ?? new JsonObject();
+        value["zoom"] = ZoomJson(file);
+        var merged = Native.Call(new JsonObject { ["fn"] = "syncOverlay", ["file"] = file, ["value"] = value }.ToJsonString());
         File.WriteAllText(ChartSettingsPath, (string?)JsonNode.Parse(merged)?["text"] ?? "{}");
     }
 
