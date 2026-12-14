@@ -364,20 +364,18 @@ impl Chart {
         Rect { x: 0.0, y: above, w: max2(width - AXIS_WIDTH, 10.0), h: max2(height - TIME_AXIS_HEIGHT - all, 10.0) }
     }
 
-    /// Candles between about 60 pt wide and 1 pt, whatever the length of the history.
+    /// Candles between about 60 pt wide and 1 pt, whatever the length of the history (crate::viewport).
     pub fn clamp_count(&self, c: f64, plot_width: f64) -> f64 {
-        let w = max2(plot_width, 300.0);
-        min2(max2(c, max2(w / 60.0, 5.0)), max2(w, self.bars.len() as f64 + 20.0))
+        crate::viewport::clamp_count(c, plot_width, self.bars.len())
     }
 
     pub fn clamp_offset(&self, o: f64) -> f64 {
-        min2(max2(o, -self.visible_count * 0.8), max2(self.bars.len() as f64 - 5.0, 0.0))
+        crate::viewport::clamp_offset(o, self.visible_count, self.bars.len())
     }
 
     /// Pan by `dx` points (positive: back in time).
     pub fn pan(&mut self, dx: f64, plot_width: f64) {
-        let per_bar = max2(plot_width / self.visible_count, 0.5);
-        self.right_offset = self.clamp_offset(self.right_offset + dx / per_bar);
+        self.right_offset = crate::viewport::scroll_pan(self.right_offset, dx, plot_width, self.visible_count, self.bars.len());
     }
 
     /// Zoom by a factor (> 1: more bars), keeping the right edge.
@@ -389,57 +387,13 @@ impl Chart {
     }
 
     pub fn frame(&self, plot: Rect) -> Option<Frame> {
-        if self.bars.is_empty() {
-            return None;
-        }
-        let n = self.bars.len();
-        let last_f = (n - 1) as f64 - self.right_offset;
-        let per_bar = plot.w / self.visible_count;
-        let end = (safe_int(last_f.ceil()) + 1).clamp(0, n as i64) as usize;
-        let start = safe_int((last_f - self.visible_count).floor()).min(n as i64 - 1).max(0) as usize;
-        if start >= end {
-            return None;
-        }
-        let base = self.bars[start].close;
-        let proto = Frame { start, end, last_index: last_f, per_bar, lo: 0.0, hi: 1.0, plot, opts: self.options, base };
-        let (mut lo, mut hi) = (f64::INFINITY, -f64::INFINITY);
-        for b in &self.bars[start..end] {
-            lo = min2(lo, proto.v(b.low, None));
-            hi = max2(hi, proto.v(b.high, None));
-        }
-        for c in &self.compares {
-            if c.values.len() != n {
-                continue;
-            }
-            let cb = (start..end).find(|i| !c.values[*i].is_nan()).map(|i| c.values[i]);
-            for i in start..end {
-                if c.values[i].is_nan() {
-                    continue;
-                }
-                let u = if self.options.percent { proto.v(c.values[i], cb) } else { proto.v(c.values[i], None) };
-                lo = min2(lo, u);
-                hi = max2(hi, u);
-            }
-        }
-        if !lo.is_finite() || !hi.is_finite() {
-            lo = 0.0;
-            hi = 1.0;
-        }
-        if hi <= lo {
-            hi = lo + 1.0;
-        }
-        let pad = (hi - lo) * 0.08;
-        let range = (hi - lo) + 2.0 * pad;
-        let has_volume = self.show_volume && self.bars[start..end].iter().any(|b| b.volume > 0.0);
-        let mut r = (lo - pad - range * if has_volume { 0.2 } else { 0.0 }, hi + pad);
-        if !self.options.auto_scale {
-            if let Some(m) = self.manual_range {
-                r = m;
-            } else if let Some(ps) = self.price_scale {
-                r = ps.apply(r.0, r.1);
-            }
-        }
-        Some(Frame { lo: r.0, hi: r.1, ..proto })
+        self.fit(plot).map(|f| f.frame)
+    }
+
+    /// The frame and the auto-fitted range (crate::viewport::fit).
+    pub fn fit(&self, plot: Rect) -> Option<crate::viewport::Fit> {
+        let lines: Vec<&[f64]> = self.compares.iter().map(|c| &c.values[..]).collect();
+        crate::viewport::fit(&self.bars, &lines, self.right_offset, self.visible_count, plot, self.options, self.show_volume, self.manual_range, self.price_scale)
     }
 
     /// The bar under x (for legends), or the last bar.

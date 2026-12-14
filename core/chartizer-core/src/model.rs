@@ -1,7 +1,9 @@
 //! Market data types (Models.swift).
 
 /// One OHLCV bar. `time` is seconds since 1970 (UTC), as Swift's `Date.timeIntervalSince1970`.
+/// `repr(C)`: the Swift apps hand their `[Bar]` storage (six doubles a bar) to the direct calls as it is.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub struct Bar {
     pub time: f64,
     pub open: f64,

@@ -674,3 +674,81 @@ mod tests {
     }
 }
 
+
+// MARK: Chart viewport (chartizer_core::viewport; ChartView.swift's ChartViewport)
+
+/// The chart's frame: `bars` (n, Swift's storage; times unused), `cmp` the visible compare lines one after another
+/// (`ncmp` lines of n values), `view` = [offset, count, plot x, y, w, h], `flags` bits: 1 log, 2 percent, 4 inverted,
+/// 8 auto scale, 16 volume shown, 32 a hand-set range in `range[0..2]`, 64 a saved scale (stretch, shift) in
+/// `range[2..4]`. `out` (9): start, end, fractional last index, points a bar, lo, hi, percent base, auto lo, auto hi.
+/// 1 an answer, 0 none (no bars, nothing in view).
+#[no_mangle]
+pub extern "C" fn cz_chart_frame(bars: *const f64, n: usize, cmp: *const f64, ncmp: usize, view: *const f64, flags: i32, range: *const f64, out: *mut f64) -> i32 {
+    use chartizer_core::chart::{ChartOptions, Rect};
+    use chartizer_core::theme::PriceScale;
+    guarded(|| {
+        let v = slice(view, 6);
+        let r = slice(range, 4);
+        if v.len() != 6 || r.len() != 4 || out.is_null() {
+            return -1;
+        }
+        let b: &[Bar] = slice(bars as *const Bar, n);
+        let all = slice(cmp, n * ncmp);
+        let lines: Vec<&[f64]> = if n == 0 { vec![] } else { all.chunks_exact(n).collect() };
+        let opts = ChartOptions { log: flags & 1 != 0, percent: flags & 2 != 0, inverted: flags & 4 != 0, auto_scale: flags & 8 != 0 };
+        let plot = Rect { x: v[2], y: v[3], w: v[4], h: v[5] };
+        let manual = (flags & 32 != 0).then(|| (r[0], r[1]));
+        let scale = (flags & 64 != 0).then(|| PriceScale { stretch: r[2], shift: r[3] });
+        let Some(f) = chartizer_core::viewport::fit(b, &lines, v[0], v[1], plot, opts, flags & 16 != 0, manual, scale) else { return 0 };
+        let fr = f.frame;
+        let o = unsafe { std::slice::from_raw_parts_mut(out, 9) };
+        o.copy_from_slice(&[fr.start as f64, fr.end as f64, fr.last_index, fr.per_bar, fr.lo, fr.hi, fr.base, f.auto.0, f.auto.1]);
+        1
+    })
+}
+
+/// The viewport's gestures and clamps (chartizer_core::viewport), by `op`, numbers in `a`, answers in `out`:
+/// 1 clamp_count(c, plot w, n) → c; 2 clamp_offset(o, count, n) → o; 3 scroll_pan(offset, dx, plot w, count, n) → o;
+/// 4 drag_pan(start, tx, per bar, count, n) → o; 5 scroll_zoom(count, dy, precise, plot w, n) → c;
+/// 6 pinch_zoom(start, magnification, plot w, n) → c; 7 apply_zoom(target, count, offset, plot w, n) → c, o (0: no change);
+/// 8 axis_stretch(lo, hi, ty) → lo, hi; 9 pinch_price(lo, hi, magnification) → lo, hi;
+/// 10 drag_price(lo, hi, ty, plot h, inverted) → lo, hi; 11 price_scale_of(lo, hi, auto lo, auto hi) → stretch, shift
+/// (0: none); 12 scale apply(stretch, shift, lo, hi) → lo, hi.
+#[no_mangle]
+pub extern "C" fn cz_viewport(op: i32, a: *const f64, na: usize, out: *mut f64) -> i32 {
+    use chartizer_core::viewport as vp;
+    guarded(|| {
+        let a = slice(a, na);
+        let need = [0usize, 3, 3, 5, 5, 5, 4, 5, 3, 3, 5, 4, 4];
+        if op < 1 || op as usize >= need.len() || a.len() != need[op as usize] || out.is_null() {
+            return -1;
+        }
+        let o = unsafe { std::slice::from_raw_parts_mut(out, 2) };
+        let n = |x: f64| x.max(0.0) as usize;
+        let two = |o: &mut [f64], p: (f64, f64)| {
+            o[0] = p.0;
+            o[1] = p.1;
+        };
+        match op {
+            1 => o[0] = vp::clamp_count(a[0], a[1], n(a[2])),
+            2 => o[0] = vp::clamp_offset(a[0], a[1], n(a[2])),
+            3 => o[0] = vp::scroll_pan(a[0], a[1], a[2], a[3], n(a[4])),
+            4 => o[0] = vp::drag_pan(a[0], a[1], a[2], a[3], n(a[4])),
+            5 => o[0] = vp::scroll_zoom(a[0], a[1], a[2] != 0.0, a[3], n(a[4])),
+            6 => o[0] = vp::pinch_zoom(a[0], a[1], a[2], n(a[3])),
+            7 => match vp::apply_zoom(a[0], a[1], a[2], a[3], n(a[4])) {
+                Some(p) => two(o, p),
+                None => return 0,
+            },
+            8 => two(o, vp::axis_stretch((a[0], a[1]), a[2])),
+            9 => two(o, vp::pinch_price((a[0], a[1]), a[2])),
+            10 => two(o, vp::drag_price((a[0], a[1]), a[2], a[3], a[4] != 0.0)),
+            11 => match vp::price_scale_of((a[0], a[1]), (a[2], a[3])) {
+                Some(p) => two(o, (p.stretch, p.shift)),
+                None => return 0,
+            },
+            _ => two(o, chartizer_core::theme::PriceScale { stretch: a[0], shift: a[1] }.apply(a[2], a[3])),
+        }
+        1
+    })
+}

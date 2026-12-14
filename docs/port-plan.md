@@ -318,7 +318,17 @@ layout and drawing, and thin wrappers.
 - [x] Pixel and frame-time check for the chart pieces: `scripts/chart-compare.sh <old app> <new app>` (ChartCapture.swift:
   each chart's canvas drawn offscreen with the same `draw`, `CHARTIZER_CHART_PNG`, `CHARTIZER_FRAME_BENCH`). Two copies of
   one build: 0 pixels differ on all 11 steps; offscreen draw 0.55–1.37 ms per step, within ~5 % between copies.
-- [ ] ChartView geometry, scales, pan / zoom, hit tests, drawings, events, profiles, legend onto session.rs; Swift paints the draw list with Core Graphics and forwards gestures
+- [x] Viewport, zoom, pan, auto-scale and price scales (log / percent / inverted, hand-set range, saved stretch and
+  shift): `chartizer-core/src/viewport.rs` (`fit`, clamps, scroll / drag pan, wheel / pinch / set zoom, axis stretch,
+  price pinch and drag, the scale saved from a hand-set range), used by `Chart` and by ChartViewport.swift through
+  direct calls (`cz_chart_frame`, `cz_viewport`: numbers in stack tuples, the bars and a compare line as their own
+  storage; `Bar` is `repr(C)`). RustCoreTests.testViewport: 11,400 answers recorded from the Swift copy, 0 differences.
+  `chart-compare.sh` old (428985e) vs new: 0 pixels differ on all 11 steps; offscreen draw and live-tick frames
+  unchanged (within run-to-run noise); "viewport frame ×100" 0.039 ms (Swift) → 0.032 ms. The per-point mapping
+  (`Frame.x`, `y`, `price(atY:)`) stays in Swift as the painter's arithmetic (same formulas as the core's `Frame`).
+- [ ] Crosshair and hover readouts, axis ticks and labels, drawings hit tests and edit math, compares' scaling, panes and
+  indicator pane layout, event placement, legend values onto session.rs; Swift paints the draw list with Core Graphics
+  and forwards gestures
 
 ### 8. AI control
 - [x] The 46 Swift-only commands in the core (control/more.rs: same names, parameters, descriptions; window / tab

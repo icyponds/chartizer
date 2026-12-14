@@ -41,6 +41,7 @@ pub mod sync;
 pub mod ta;
 pub mod theme;
 pub mod validate;
+pub mod viewport;
 pub mod volume_profile;
 pub mod vwap;
 pub mod watchlist;

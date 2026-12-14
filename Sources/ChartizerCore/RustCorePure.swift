@@ -75,6 +75,75 @@ extension RustCore {
         studies([s], b, intraday: true, utc: utc, visibleStart: from)?.first
     }
 
+    // MARK: Chart viewport (ChartViewport.swift; core viewport.rs)
+
+    /// The chart's frame (cz_chart_frame), once or more a frame: the numbers cross in stack tuples, the bars and a
+    /// single compare line as their own storage (several compare lines go over as one buffer).
+    static func viewportFit(bars: [Bar], compares: [[Double]], offset: Double, count: Double, plot: CGRect, options: ChartOptions,
+                            showVolume: Bool, manual: ChartViewport.Range?, scale: PriceScale?) -> ChartViewport.Fit?? {
+        guard rawBars else { return nil }
+        var flags: Int32 = 0
+        if options.log { flags |= 1 }
+        if options.percent { flags |= 2 }
+        if options.inverted { flags |= 4 }
+        if options.autoScale { flags |= 8 }
+        if showVolume { flags |= 16 }
+        if manual != nil { flags |= 32 }
+        if scale != nil { flags |= 64 }
+        var view = (offset, count, Double(plot.minX), Double(plot.minY), Double(plot.width), Double(plot.height))
+        var range = (manual?.lo ?? 0, manual?.hi ?? 0, scale?.stretch ?? 0, scale?.shift ?? 0)
+        var out = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        let n = bars.count
+        let rc: Int32 = withBars(bars) { (b: UnsafePointer<Double>?) -> Int32 in
+            withUnsafePointer(to: &view) { (v: UnsafePointer<(Double, Double, Double, Double, Double, Double)>) -> Int32 in
+                withUnsafePointer(to: &range) { (r: UnsafePointer<(Double, Double, Double, Double)>) -> Int32 in
+                    withUnsafeMutablePointer(to: &out) { (o: UnsafeMutablePointer<(Double, Double, Double, Double, Double, Double, Double, Double, Double)>) -> Int32 in
+                        let vp = UnsafeRawPointer(v).assumingMemoryBound(to: Double.self)
+                        let rp = UnsafeRawPointer(r).assumingMemoryBound(to: Double.self)
+                        let op = UnsafeMutableRawPointer(o).assumingMemoryBound(to: Double.self)
+                        let lines = compares.filter { (l: [Double]) -> Bool in l.count == n }
+                        if lines.count <= 1 {
+                            let one: [Double] = lines.first ?? []
+                            return one.withUnsafeBufferPointer { (c: UnsafeBufferPointer<Double>) -> Int32 in
+                                cz_chart_frame(b, n, c.baseAddress, lines.count, vp, flags, rp, op)
+                            }
+                        }
+                        let all: [Double] = lines.flatMap { $0 }
+                        return all.withUnsafeBufferPointer { (c: UnsafeBufferPointer<Double>) -> Int32 in
+                            cz_chart_frame(b, n, c.baseAddress, lines.count, vp, flags, rp, op)
+                        }
+                    }
+                }
+            }
+        }
+        if rc == 0 { return .some(nil) }
+        guard rc == 1 else { return nil }
+        return .some(ChartViewport.Fit(start: Int(out.0), end: Int(out.1), lastIndexF: out.2, perBar: CGFloat(out.3), lo: out.4, hi: out.5,
+                                       base: out.6, auto: (out.7, out.8)))
+    }
+
+    /// cz_viewport: one gesture or clamp by `op` (swift_fast.rs lists them), up to five numbers in, two out;
+    /// `.some(nil)` for "no change".
+    static func viewport2(_ op: Int32, _ a0: Double, _ a1: Double, _ a2: Double, _ a3: Double = 0, _ a4: Double = 0, count na: Int) -> (Double, Double)?? {
+        var a = (a0, a1, a2, a3, a4)
+        var out = (0.0, 0.0)
+        let rc: Int32 = withUnsafePointer(to: &a) { (p: UnsafePointer<(Double, Double, Double, Double, Double)>) -> Int32 in
+            withUnsafeMutablePointer(to: &out) { (o: UnsafeMutablePointer<(Double, Double)>) -> Int32 in
+                cz_viewport(op, UnsafeRawPointer(p).assumingMemoryBound(to: Double.self), na, UnsafeMutableRawPointer(o).assumingMemoryBound(to: Double.self))
+            }
+        }
+        if rc == 0 { return .some(nil) }
+        return rc == 1 ? .some(out) : nil
+    }
+
+    /// The same with the numbers in an array (tests).
+    static func viewport(_ op: Int32, _ a: [Double]) -> [Double]?? {
+        guard a.count <= 5 else { return nil }
+        let p = a + [Double](repeating: 0, count: 5 - a.count)
+        guard let r = viewport2(op, p[0], p[1], p[2], p[3], p[4], count: a.count) else { return nil }
+        return .some(r.map { [$0.0, $0.1] })
+    }
+
     // MARK: Visual order (Layers.swift)
 
     static func layerArgs(_ op: String, _ studies: [Study]) -> [String: Any] {

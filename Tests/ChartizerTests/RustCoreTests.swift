@@ -1004,6 +1004,76 @@ final class RustCoreTests: XCTestCase {
         report()
     }
 
+    /// cz_viewport's one-number answers.
+    static func vp1(_ op: Int32, _ a: [Double]) -> [Double]?? { RustCore.viewport(op, a).map { $0.map { Array($0.prefix(1)) } } }
+
+    /// The chart's viewport (ChartViewport.swift): the frame (bars in view, price range, auto range) for many views,
+    /// scale modes and compare lines, and every zoom / pan / price-axis gesture.
+    func testViewport() {
+        var seed: UInt64 = 21
+        func rnd() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 11) / Double(1 << 53) }
+        func pick<T>(_ a: [T]) -> T { a[min(Int(rnd() * Double(a.count)), a.count - 1)] }
+        let long = Self.bars(500, seed: 9)
+        let noVol = Self.bars(40, seed: 10).map { (x: Bar) -> Bar in Bar(time: x.time, open: x.open, high: x.high, low: x.low, close: x.close, volume: 0) }
+        let negative = Self.bars(60, seed: 11).enumerated().map { (i: Int, x: Bar) -> Bar in
+            (20..<30).contains(i) ? Bar(time: x.time, open: x.open, high: x.high, low: -5, close: -1, volume: x.volume) : x
+        }
+        let sets: [(String, [Bar])] = [("long", long), ("short", Array(long.prefix(8))), ("noVol", noVol), ("negative", negative), ("one", [long[0]]), ("empty", [])]
+        func line(_ b: [Bar], _ k: Double, nanEvery: Int) -> [Double] {
+            b.enumerated().map { (i: Int, x: Bar) -> Double in nanEvery > 0 && i % nanEvery == 0 ? .nan : x.close * k + Double(i % 7) }
+        }
+        let fitEq: (ChartViewport.Fit?, ChartViewport.Fit?) -> Bool = { Self.fingerprint($0 as Any) == Self.fingerprint($1 as Any) }
+        for (name, b) in sets {
+            let cmpSets: [[[Double]]] = [[], [line(b, 0.5, nanEvery: 0)], [line(b, 1.7, nanEvery: 5), line(b, 0.02, nanEvery: 0)], [[1, 2, 3]],
+                                         [b.map { _ in Double.nan }]]
+            for k in 0..<400 {
+                let cmp = pick(cmpSets)
+                let offset = pick([-30.0, -2, 0, 0.5, 3.7, 100, 480, 1000, rnd() * 600 - 100])
+                let count = pick([5.0, 37.5, 150, 600, 1, rnd() * 800 + 1])
+                let plot = pick([CGRect(x: 0, y: 0, width: 800, height: 500), CGRect(x: 0, y: 120, width: 1100.5, height: 380), CGRect(x: 0, y: 0, width: 10, height: 10)])
+                let o = ChartOptions(log: rnd() < 0.4, inverted: rnd() < 0.3, percent: rnd() < 0.4, locked: false, autoScale: rnd() < 0.5)
+                let manual: ChartViewport.Range? = rnd() < 0.4 ? (90 + rnd() * 10, 130 + rnd() * 10) : nil
+                let scale: PriceScale? = rnd() < 0.5 ? PriceScale(stretch: 0.5 + rnd(), shift: rnd() - 0.5) : nil
+                let vol = rnd() < 0.7
+                let tag = "\(name) #\(k)"
+                check("viewport.fit", tag, rust: { RustCore.viewportFit(bars: b, compares: cmp, offset: offset, count: count, plot: plot, options: o,
+                                                   showVolume: vol, manual: manual, scale: scale) })
+            }
+        }
+        // Gestures and clamps.
+        let eq: ([Double]?, [Double]?) -> Bool = { Self.fingerprint($0 as Any) == Self.fingerprint($1 as Any) }
+        for k in 0..<600 {
+            let n = pick([0, 1, 8, 150, 5000])
+            let w = CGFloat(pick([10.0, 299, 300, 800, 1337.5, 4000]))
+            let c = pick([1.0, 5, 13.3, 150, 900, 1e6, rnd() * 2000])
+            let off = pick([-500.0, -40, -1, 0, 2.5, 140, 1e6, rnd() * 400 - 200])
+            let d = pick([-30.0, -1, 0, 0.25, 4, 120, rnd() * 200 - 100])
+            let m = pick([0.01, 0.05, 0.5, 1, 1.7, 20])
+            let r: ChartViewport.Range = pick([(100, 120), (0, 0), (-5, 5), (rnd() * 100, rnd() * 100 + 100)])
+            let t = "\(k)"
+            check("viewport.clampCount", t, rust: { Self.vp1(1, [c, Double(w), Double(n)]) })
+            check("viewport.clampOffset", t, rust: { Self.vp1(2, [off, c, Double(n)]) })
+            check("viewport.scrollPan", t, rust: { Self.vp1(3, [off, d, Double(w), c, Double(n)]) })
+            check("viewport.dragPan", t, rust: { Self.vp1(4, [off, d, Double(w / 100), c, Double(n)]) })
+            for precise in [false, true] {
+                check("viewport.scrollZoom", "\(t) \(precise)", rust: { Self.vp1(5, [c, d / 10, precise ? 1 : 0, Double(w), Double(n)]) })
+            }
+            check("viewport.pinchZoom", t, rust: { Self.vp1(6, [c, m, Double(w), Double(n)]) })
+            let target = pick([c, c + 0.005, 150, 3, rnd() * 900])
+            check("viewport.applyZoom", t, rust: { RustCore.viewport(7, [target, c, off, Double(w), Double(n)]) })
+            check("viewport.axisStretch", t, rust: { RustCore.viewport(8, [r.lo, r.hi, d]) })
+            check("viewport.pinchPrice", t, rust: { RustCore.viewport(9, [r.lo, r.hi, m]) })
+            for inv in [false, true] {
+                check("viewport.dragPrice", "\(t) \(inv)", rust: { RustCore.viewport(10, [r.lo, r.hi, d, Double(w / 2), inv ? 1 : 0]) })
+            }
+            let a: ChartViewport.Range = pick([(90, 110), (5, 5), (10, 0), (rnd() * 50, rnd() * 50 + 60)])
+            check("viewport.priceScale", t, rust: { RustCore.viewport(11, [r.lo, r.hi, a.lo, a.hi]) })
+            let ps = PriceScale(stretch: m, shift: d / 100)
+            check("viewport.scaleApply", t, rust: { RustCore.viewport(12, [ps.stretch, ps.shift, a.lo, a.hi]) })
+        }
+        report()
+    }
+
     /// What a call costs on the chart's hot paths (5,000 bars) on the Rust core, against what the Swift code took before
     /// its copies were removed (medians on an Apple-silicon Mac, release build, December 2026):
     /// `CHARTIZER_BENCH=1 swift test -c release -Xswiftc -enable-testing --filter RustCoreTests/testPerformance`.
@@ -1030,6 +1100,8 @@ final class RustCoreTests: XCTestCase {
             let t: Double = 1.2e9 + Double(k) * 91 * 86400 + 20 * 86400
             markers.append(EventMarkers.Item(x: Double(k * 12), kind: kind, value: nil, estimate: nil, time: Date(timeIntervalSince1970: t)))
         }
+        // One frame's viewport: 150 of 5,000 bars and a compare line.
+        let vpLine = b.map { $0.close * 0.5 }, vpPlot = CGRect(x: 0, y: 0, width: 900, height: 500)
         // A chart's price-chart layers (ChartView.layerKeys, twice a frame: drawing and hit tests).
         let layerStudies = [Study(.vpVisible), Study(.bb), Study(.rsi), Study(.vwap), Study(.macd), Study(.ichimoku)]
         let layerOrder = ["price", "volume", "st:\(layerStudies[1].id)", "drawings"]
@@ -1047,6 +1119,11 @@ final class RustCoreTests: XCTestCase {
             ("magnet ×1000", 0.015, { for i in 0..<1000 { _ = Magnet.snapPrice(b[i], pointerY: 50, y: { CGFloat($0) }) } }),
             ("zone ×100", 0.327, { for _ in 0..<100 { _ = ChartTimeZone.zone("exchange", symbol: "AAPL") } }),
             ("marker layout ×100", 0.805, { for _ in 0..<100 { _ = EventMarkers.layout(markers, quarterly: quarters, plotMaxY: 500, r: 8) } }),
+            ("viewport frame ×100", 0.039, { for k in 0..<100 {
+                _ = ChartViewport.fit(bars: b, compares: [vpLine], offset: Double(k), count: 150, plot: vpPlot, options: ChartOptions(), showVolume: true,
+                                      manual: nil, scale: nil)
+            } }),
+            ("pan step ×1000", .nan, { var o = 0.0; for _ in 0..<1000 { o = ChartViewport.scrollPan(o, dx: 3, plotWidth: 900, count: 150, n: 5000) } }),
             ("layer order ×100", 0.783, { for _ in 0..<100 {
                 let present = Layers.present(studies: layerStudies, hasAverages: true, compares: ["MSFT", "QQQ"])
                 _ = Layers.resolve(layerOrder, present: present, studies: layerStudies)

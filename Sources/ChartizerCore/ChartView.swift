@@ -51,10 +51,7 @@ private struct DropRange: ViewModifier {
 struct PriceScale: Codable, Equatable {
     var stretch: Double
     var shift: Double = 0
-    func apply(_ a: (lo: Double, hi: Double)) -> (lo: Double, hi: Double) {
-        let h = a.hi - a.lo, mid = (a.hi + a.lo) / 2 + shift * h, half = h * stretch / 2
-        return (mid - half, mid + half)
-    }
+    func apply(_ a: (lo: Double, hi: Double)) -> (lo: Double, hi: Double) { ChartViewport.apply(self, to: a) }
 }
 
 private final class ChartRef {
@@ -423,13 +420,12 @@ struct ChartView: View {
                         }
                         guard let f = frame(plot) else { return }
                         if pricePinchStart == nil { pricePinchStart = (f.lo, f.hi) }
-                        let s = pricePinchStart!, mid = (s.lo + s.hi) / 2, half = (s.hi - s.lo) / 2 / max(g.magnification, 0.05)
-                        manualRange = (mid - half, mid + half)
+                        manualRange = ChartViewport.pinchPrice(pricePinchStart!, magnification: g.magnification)
                         if options.autoScale { onSetAutoScale(false) }
                         return
                     }
                     if zoomStart == nil { zoomStart = visibleCount }
-                    visibleCount = clampCount(zoomStart! / g.magnification)
+                    visibleCount = ChartViewport.pinchZoom(zoomStart!, magnification: g.magnification, plotWidth: ref.plotWidth, n: bars.count)
     }
 
     // MARK: Price axis stretch
@@ -463,9 +459,8 @@ struct ChartView: View {
 
     /// Saves the fixed range as a stretch and shift of the auto-fitted one.
     private func reportPriceScale() {
-        guard let m = manualRange, let a = ref.autoRange, a.hi > a.lo else { return }
-        let h = a.hi - a.lo
-        onPriceScaleChange(PriceScale(stretch: (m.hi - m.lo) / h, shift: ((m.hi + m.lo) / 2 - (a.hi + a.lo) / 2) / h))
+        guard let m = manualRange, let a = ref.autoRange, let ps = ChartViewport.priceScale(manual: m, auto: a) else { return }
+        onPriceScaleChange(ps)
     }
 
     // MARK: Interaction
@@ -504,12 +499,11 @@ struct ChartView: View {
     }
 
     private func applyZoom(_ z: Double) {
-        let c = clampCount(z)
-        guard abs(c - visibleCount) > 0.01 else { return }
-        restoringZoom = true
-        visibleCount = c
         // Room left past the last bar (for the next earnings date) shrinks with the zoom, so the candles stay in view.
-        if rightOffset < 0 { rightOffset = max(rightOffset, -c * 0.3) }
+        guard let v = ChartViewport.applyZoom(z, count: visibleCount, offset: rightOffset, plotWidth: ref.plotWidth, n: bars.count) else { return }
+        restoringZoom = true
+        visibleCount = v.count
+        if v.offset != rightOffset { rightOffset = v.offset }
     }
 
     /// The shipped zoom: 150 bars on a Mac, about 5 points per bar on a phone.
@@ -520,11 +514,8 @@ struct ChartView: View {
     /// Where the chart sits at the latest bar: the right margin's empty bars after the last candle.
     private var homeOffset: Double { -Double(store.rightMargin) }
     /// Candles between about 60 px wide (zoomed in) and 1 px (zoomed out), whatever the length of the history.
-    private func clampCount(_ c: Double) -> Double {
-        let w = Double(max(ref.plotWidth, 300))
-        return min(max(c, max(w / 60, 5)), max(w, Double(bars.count) + 20))
-    }
-    private func clampOffset(_ o: Double) -> Double { min(max(o, -visibleCount * 0.8), max(Double(bars.count) - 5, 0)) }
+    private func clampCount(_ c: Double) -> Double { ChartViewport.clampCount(c, plotWidth: ref.plotWidth, n: bars.count) }
+    private func clampOffset(_ o: Double) -> Double { ChartViewport.clampOffset(o, count: visibleCount, n: bars.count) }
 
     /// Trackpad / mouse wheel: scroll down zooms in, scroll up zooms out; sideways scroll pans.
 
@@ -537,12 +528,10 @@ struct ChartView: View {
             guard hover != nil, !ref.locked, WindowTracker.id(of: e.window) != nil else { return e }
             let dx = e.scrollingDeltaX, dy = e.scrollingDeltaY
             if abs(dx) > abs(dy) {
-                let perBar = max(ref.plotWidth / viewCount, 0.5)
-                rightOffset = clampOffset(rightOffset + dx / perBar)
+                rightOffset = ChartViewport.scrollPan(rightOffset, dx: dx, plotWidth: ref.plotWidth, count: viewCount, n: bars.count)
             } else if dy != 0 {
                 // dy > 0 zooms in, dy < 0 zooms out.
-                let step = e.hasPreciseScrollingDeltas ? 0.01 : 0.1
-                visibleCount = clampCount(visibleCount * (1 - dy * step))
+                visibleCount = ChartViewport.scrollZoom(visibleCount, dy: dy, precise: e.hasPreciseScrollingDeltas, plotWidth: ref.plotWidth, n: bars.count)
             }
             return nil
         }
@@ -604,17 +593,13 @@ struct ChartView: View {
         }
         if s.axis {
             // Dragging the price axis stretches (up) or squeezes (down) the scale around its middle.
-            let mid = (s.range.lo + s.range.hi) / 2, half = (s.range.hi - s.range.lo) / 2
-            let k = exp(Double(g.translation.height) / 150)
-            setManual((mid - half * k, mid + half * k))
+            setManual(ChartViewport.axisStretch(s.range, ty: Double(g.translation.height)))
             return
         }
-        rightOffset = clampOffset(s.offset + g.translation.width / f.perBar)
+        rightOffset = ChartViewport.dragPan(s.offset, tx: Double(g.translation.width), perBar: f.perBar, count: visibleCount, n: bars.count)
         // While auto is on, small vertical wobble during a sideways pan doesn't unfix the scale.
         guard !options.autoScale || abs(g.translation.height) > 12 else { return }
-        let unitsPerPx = (s.range.hi - s.range.lo) / Double(plot.height)
-        let dy = Double(g.translation.height) * unitsPerPx * (options.inverted ? -1 : 1)
-        setManual((s.range.lo + dy, s.range.hi + dy))
+        setManual(ChartViewport.dragPrice(s.range, ty: Double(g.translation.height), plotHeight: plot.height, inverted: options.inverted))
     }
 
     private func tap(at loc: CGPoint, plot: CGRect) {
@@ -827,40 +812,17 @@ struct ChartView: View {
     }
 
     private func frame(_ plot: CGRect) -> Frame? {
-        guard !bars.isEmpty else { return nil }
-        let lastF = Double(bars.count - 1) - rightOffset
-        let perBar = plot.width / viewCount
-        let end = max(0, min(bars.count, safeInt(lastF.rounded(.up)) + 1))
-        let start = max(0, min(safeInt((lastF - viewCount).rounded(.down)), bars.count - 1))
-        guard start < end else { return nil }
-        let base = bars[start].close
-        let proto = Frame(start: start, end: end, lastIndexF: lastF, perBar: perBar, lo: 0, hi: 1,
-                          plot: plot, opts: options, base: base)
-        var lo = Double.infinity, hi = -Double.infinity
-        for i in start..<end { lo = min(lo, proto.v(bars[i].low)); hi = max(hi, proto.v(bars[i].high)) }
-        for (k, line) in compareLines.enumerated() where line.count == bars.count
-            && (k >= compares.count || compareVisible(compares[k].symbol)) {
-            let cb = (start..<end).first { !line[$0].isNaN }.map { line[$0] }
-            for i in start..<end where !line[i].isNaN {
-                // In $ mode compares share the price axis; in % mode each is measured from its own start.
-                let u = options.percent ? proto.v(line[i], base: cb) : proto.v(line[i])
-                lo = min(lo, u); hi = max(hi, u)
-            }
+        // The compare lines shown (hidden ones don't widen the range).
+        var lines: [[Double]] = []
+        for (k, line) in compareLines.enumerated() where line.count == bars.count && (k >= compares.count || compareVisible(compares[k].symbol)) {
+            lines.append(line)
         }
-        // Log scale of a negative price (e.g. WTI in April 2020) gives NaN; never let that reach Int() conversions.
-        if !lo.isFinite || !hi.isFinite { lo = 0; hi = 1 }
-        if hi <= lo { hi = lo + 1 }
-        let pad = (hi - lo) * 0.08
-        let range = (hi - lo) + 2 * pad
-        // Leave the bottom ~20% for volume so candles don't sit on the bars.
-        let hasVolume = showVolume && bars[start..<end].contains { $0.volume > 0 }
-        var r = (lo: lo - pad - range * (hasVolume ? 0.2 : 0), hi: hi + pad)
-        ref.autoRange = r
-        if options.autoScale { ref.lastRange = r }
-        else if let m = manualRange { r = m }
-        else if let ps = savedPriceScale { r = ps.apply(r) }
-        return Frame(start: start, end: end, lastIndexF: lastF, perBar: perBar,
-                     lo: r.lo, hi: r.hi, plot: plot, opts: options, base: base)
+        guard let fit = ChartViewport.fit(bars: bars, compares: lines, offset: rightOffset, count: viewCount, plot: plot, options: options,
+                                          showVolume: showVolume, manual: manualRange, scale: savedPriceScale) else { return nil }
+        ref.autoRange = fit.auto
+        if options.autoScale { ref.lastRange = fit.auto }
+        return Frame(start: fit.start, end: fit.end, lastIndexF: fit.lastIndexF, perBar: fit.perBar,
+                     lo: fit.lo, hi: fit.hi, plot: plot, opts: options, base: fit.base)
     }
 
     // MARK: Drawing
