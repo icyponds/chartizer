@@ -274,6 +274,33 @@ impl Session {
         self.chart.style.kind = t;
     }
 
+    pub fn chart_style_json(&self) -> Value {
+        json!({
+            "style": serde_json::to_value(&self.chart.style).unwrap_or(Value::Null),
+            "applied": serde_json::to_value(self.chart.theme.apply(&self.chart.style)).unwrap_or(Value::Null),
+            "defaults": crate::ui_state::chart_style_default(),
+        })
+    }
+
+    /// Changes the fields of `fields` (the saved shape: "upBody", "thickness" …); `reset` first goes back to the
+    /// default style (with `keep_type` the chart type stays).
+    pub fn set_chart_style(&mut self, fields: Option<&serde_json::Map<String, Value>>, reset: bool, keep_type: bool) {
+        if reset {
+            let k = self.chart.style.kind;
+            self.chart.style = theme::ChartStyle::default();
+            if keep_type {
+                self.chart.style.kind = k;
+            }
+        }
+        if let Some(o) = fields {
+            let mut cur = serde_json::to_value(&self.chart.style).unwrap_or(json!({}));
+            for (k, v) in o {
+                cur[k] = v.clone();
+            }
+            self.chart.style = theme::ChartStyle::from_value(&cur);
+        }
+    }
+
     /// New bars for the current symbol and timeframe: the view goes back to the latest bar.
     /// Keeps the chart's drawings in step with the symbol shown (called before anything that reads them).
     pub fn sync_drawings(&mut self) {
@@ -852,6 +879,13 @@ impl Session {
             "volumeProfile" => self.volume_profile_json(v["id"].as_str()),
             "netVolume" => self.net_volume_json(v["id"].as_str()),
             "needsExtras" => json!({"needs": self.extras_request().is_some()}),
+            // The chart style (type, candle parts, bar thickness, area fill, baseline level …): `style` as saved,
+            // `applied` with the theme's colors for fields still at their defaults (what the color pickers show).
+            "chartStyle" => self.chart_style_json(),
+            "setChartStyle" => {
+                self.set_chart_style(v["style"].as_object(), v["reset"].as_bool().unwrap_or(false), v["keepType"].as_bool().unwrap_or(false));
+                self.chart_style_json()
+            }
             other => json!({"error": format!("unknown command {other}")}),
         }
     }
@@ -933,10 +967,14 @@ impl Session {
             "percentScale": self.chart.options.percent,
             "inverted": self.chart.options.inverted,
             "autoScale": self.chart.options.auto_scale,
+            "chartStyle": serde_json::to_value(&self.chart.style).unwrap_or(Value::Null),
         })
     }
 
     pub fn apply_settings(&mut self, v: &Value) {
+        if v.get("chartStyle").is_some_and(Value::is_object) {
+            self.chart.style = theme::ChartStyle::from_value(&v["chartStyle"]);
+        }
         if let Some(a) = v.get("studies").and_then(Value::as_array) {
             self.studies = a.iter().filter_map(StudyRecord::from_json).collect();
             for s in &mut self.studies {

@@ -798,18 +798,7 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
         }
         "set_chart_style" => {
             let s = ctx.s()?;
-            if a.bool("reset") == Some(true) {
-                let k = s.chart.style.kind;
-                s.chart.style = ChartStyle::default();
-                s.chart.style.kind = k;
-            }
-            if let Some(o) = a.0["style"].as_object() {
-                let mut cur = serde_json::to_value(&s.chart.style).unwrap_or(json!({}));
-                for (k, v) in o {
-                    cur[k] = v.clone();
-                }
-                s.chart.style = ChartStyle::from_value(&cur);
-            }
+            s.set_chart_style(a.0["style"].as_object(), a.bool("reset") == Some(true), true);
             let v = serde_json::to_value(&s.chart.style).unwrap_or(Value::Null);
             ctx.chart_changed();
             Ok(v)
