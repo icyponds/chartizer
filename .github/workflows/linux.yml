@@ -58,7 +58,8 @@ jobs:
             call 31 close_window '{"window":2}'
             call 32 set_preferences '{"extended_hours_color":"#2962FF","extended_hours_opacity":25}'
             call 33 show_watchlist '{"shown":true}'; call 34 collapse_section '{"name":"stocks","collapsed":true}'; call 35 screenshot '{}'
-            call 36 export_settings "{\"path\":\"$RUNNER_TEMP/cz-export.json\"}"; call 37 import_settings "{\"path\":\"$RUNNER_TEMP/cz-export.json\"}"; } | ../../core/target/release/chartizer-mcp > mcp.out
+            call 36 export_settings "{\"path\":\"$RUNNER_TEMP/cz-export.json\"}"; call 37 import_settings "{\"path\":\"$RUNNER_TEMP/cz-export.json\"}"
+            call 38 set_chart_style '{"style":{"thickness":0.3,"upBody":"#26A69A"}}'; } | ../../core/target/release/chartizer-mcp > mcp.out
           python3 - <<'PY'
           import json
           r = {m["id"]: m for m in map(json.loads, open("mcp.out"))}
@@ -122,6 +123,11 @@ jobs:
           b = json.load(open(os.environ["RUNNER_TEMP"] + "/cz-export.json"))
           assert b["chartizer"] == 1 and "watchlists.json" in b["files"] and "prefs.json" in b["files"], b.keys()
           assert text(37)["changed"] == [], text(37)
+          # Chart style (item 6): the change is the chart's, saved with it.
+          cs = text(38)
+          assert abs(cs["thickness"] - 0.3) < 1e-9 and cs["upBody"] == "#26A69A", cs
+          saved = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/chart.json"))
+          assert abs(saved["chartStyle"]["thickness"] - 0.3) < 1e-9, saved.get("chartStyle")
           print("MCP OK")
           PY
           pkill -f target/release/chartizer || true
@@ -203,6 +209,7 @@ jobs:
           screen options-chain CHARTIZER_DEMO=1 CHARTIZER_POPUP=options
           screen options-condor-dark CHARTIZER_DEMO=1 CHARTIZER_POPUP=options CHARTIZER_OPTIONS_PRESET="Iron condor" CHARTIZER_DARK=1
           screen portfolios CHARTIZER_DEMO=1 CHARTIZER_POPUP=portfolios
+          run style-area CHARTIZER_DEMO=1 CHARTIZER_SETTINGS='{"chartStyle":{"type":"Area","areaOpacity":0.5,"lineColor":"#E91E63","lineWidth":3}}'
           screen style-popover CHARTIZER_DEMO=1 CHARTIZER_PREFS='{"chart.extHoursColor":"#2962FF","chart.extHoursOpacity":30}' CHARTIZER_POPUP=style
           screen compare-popover CHARTIZER_DEMO=1 CHARTIZER_COMPARE=QQQ,AAPL/MSFT CHARTIZER_POPUP=compare
           # Settings sync through a folder: on for this run (not saved), synced once with a temp folder.

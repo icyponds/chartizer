@@ -703,6 +703,7 @@ fn build(app: &adw::Application) {
                 return;
             }
             state.borrow_mut().s.chart.style.kind = ChartType::ALL[d.selected() as usize];
+            settings::save(&state);
             ui.area.queue_draw();
         });
     }
