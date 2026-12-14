@@ -21,9 +21,9 @@ public sealed partial class MainWindow
     /// <summary>An options builder command through AI control's runner (saved strategies), its changes applied.</summary>
     private JsonObject? OptionsCommand(string command, JsonObject args) => RunSession(command, args, toast: false) as JsonObject;
 
-    private async Task OpenOptions(string? preset = null, bool fromBuilder = false)
+    private async Task OpenOptions(string? preset = null, bool fromBuilder = false, string? forSymbol = null)
     {
-        var symbol = Native.Symbol(chart);
+        var symbol = forSymbol ?? Native.Symbol(chart);
         var demo = Environment.GetEnvironmentVariable("CHARTIZER_DEMO") is { Length: > 0 };
         double? expiry = null, hover = null;
         double days = 0, ivShift = 0, payW = 440;
@@ -54,8 +54,11 @@ public sealed partial class MainWindow
 
         var host = new Grid { Width = Math.Min(1180, Root.ActualWidth - 100), Height = Math.Min(700, Root.ActualHeight - 200) };
         host.Children.Add(new ProgressRing { IsActive = true, Width = 40, Height = 40 });
-        var titleBar = LogoTitle(symbol, "Options", out var titleText);
+        ContentDialog? dlgRef = null;
+        StackPanel Title(string sym, out TextBlock label) => SwitcherTitle(sym, "Options", out label, s => SwitchPanel(dlgRef!, s, x => OpenOptions(forSymbol: x)));
+        var titleBar = Title(symbol, out var titleText);
         var dlg = new ContentDialog { Title = titleBar, Content = host, CloseButtonText = "Close", XamlRoot = Root.XamlRoot };
+        dlgRef = dlg;
         dlg.Resources["ContentDialogMaxWidth"] = 1260.0;
         dlg.Resources["ContentDialogMaxHeight"] = 900.0;
         var shown = dlg.ShowAsync();
@@ -288,7 +291,7 @@ public sealed partial class MainWindow
             if ((string?)b["strategy"]!["symbol"] is { Length: > 0 } bs && !bs.Equals(symbol, StringComparison.OrdinalIgnoreCase))
             {
                 symbol = bs;
-                titleBar = LogoTitle(symbol, "Options", out titleText);
+                titleBar = Title(symbol, out titleText);
                 dlg.Title = titleBar;
             }
             strategy = new JsonObject

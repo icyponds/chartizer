@@ -15,9 +15,9 @@ public sealed partial class MainWindow
 
     private void Curve_Click(object sender, RoutedEventArgs e) => _ = OpenCurve();
 
-    private async Task OpenCurve()
+    private async Task OpenCurve(string? forSymbol = null)
     {
-        var symbol = Native.Symbol(chart);
+        var symbol = forSymbol ?? Native.Symbol(chart);
         var demo = Environment.GetEnvironmentVariable("CHARTIZER_DEMO") is { Length: > 0 };
         var overlays = Environment.GetEnvironmentVariable("CHARTIZER_CURVE_OVERLAYS")
             ?? (File.Exists(CurveOverlaysPath) ? File.ReadAllText(CurveOverlaysPath).Trim() : "1M");
@@ -32,8 +32,10 @@ public sealed partial class MainWindow
 
         var host = new Grid { Width = Math.Min(860, Root.ActualWidth - 120), Height = Math.Min(640, Root.ActualHeight - 200) };
         host.Children.Add(new ProgressRing { IsActive = true, Width = 40, Height = 40 });
-        var titleBar = LogoTitle(symbol, "Futures curve", out var titleText);
+        ContentDialog? dlgRef = null;
+        var titleBar = SwitcherTitle(symbol, "Futures curve", out var titleText, s => SwitchPanel(dlgRef!, s, x => OpenCurve(x)));
         var dlg = new ContentDialog { Title = titleBar, Content = host, CloseButtonText = "Close", XamlRoot = Root.XamlRoot };
+        dlgRef = dlg;
         dlg.Resources["ContentDialogMaxWidth"] = 940.0;
         dlg.Resources["ContentDialogMaxHeight"] = 820.0;
         var shown = dlg.ShowAsync();

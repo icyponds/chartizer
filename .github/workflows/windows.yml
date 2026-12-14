@@ -172,6 +172,8 @@ jobs:
           if (-not ((Get-Content "$env:APPDATA\Chartizer\strategies.json" -Raw) -match 'Test spread')) { Write-Host "::error::strategy not saved"; $script:failed = $true }
           Remove-Item "$env:APPDATA\Chartizer\strategies.json" -ErrorAction SilentlyContinue
           Desktop "options-payoff-zoomed" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "options"; CHARTIZER_OPTIONS_PRESET = "Iron condor"; CHARTIZER_PAYOFF_ZOOM = "5" }
+          # A panel's title switches the symbol: the switcher open over Financials.
+          Desktop "panel-switcher" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "financials"; CHARTIZER_PANEL_SWITCH = "1" }
           Desktop "options-condor-dark" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "options"; CHARTIZER_OPTIONS_PRESET = "Iron condor"; CHARTIZER_DARK = "1" }
           Desktop "portfolios" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "portfolios" }
           Desktop "compare-flyout" @{ CHARTIZER_DEMO = "1"; CHARTIZER_COMPARE = "QQQ,AAPL/MSFT"; CHARTIZER_POPUP = "compare" }
