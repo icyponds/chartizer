@@ -170,6 +170,9 @@ pub fn select(ui: &Rc<Ui>) {
 
 /// Closes a tab (its window when it is the last one).
 pub fn close(ui: &Rc<Ui>) {
+    // Gone from the list at once (the window itself may close a moment later).
+    WINDOWS.with(|w| w.borrow_mut().retain(|(_, u)| !Rc::ptr_eq(u, ui)));
+    refocus();
     if ui.tabs.n_pages() > 1 {
         ui.tabs.close_page(&ui.page());
     } else {

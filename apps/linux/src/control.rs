@@ -264,7 +264,9 @@ fn grids() -> Vec<(usize, Value)> {
 }
 
 /// After an agent's command: what it changed in the windows and grids, as one undo step.
-fn note_window_step(before: &[(usize, Value)], depth0: usize) {
+fn note_window_step(before: &[(usize, Value)], depth0: usize, name: &str, target: usize) {
+    // Opening or closing a window or tab is that step alone (the grids around it may move a little meanwhile).
+    let opens_or_closes = matches!(name, "new_window" | "new_tab" | "close_window" | "close_tab");
     let after = grids();
     let depth = core_steps();
     let core = depth > depth0;
@@ -272,7 +274,7 @@ fn note_window_step(before: &[(usize, Value)], depth0: usize) {
     for (k, g) in before {
         match after.iter().find(|(k2, _)| k2 == k) {
             None => steps.push(WindowStep::Closed { grid: g.clone() }),
-            Some((_, g2)) if g2 != g => steps.push(WindowStep::Grid { window: *k, grid: g.clone() }),
+            Some((_, g2)) if g2 != g && !opens_or_closes && *k == target => steps.push(WindowStep::Grid { window: *k, grid: g.clone() }),
             _ => {}
         }
     }
@@ -359,7 +361,8 @@ fn handle(state: &Shared, ui: &Rc<Ui>, req: &Value) -> Step {
     if info["mutates"] == true && window_cmd {
         let (before, depth0) = (grids(), core_steps());
         let step = handle_one(state, ui, req, name, &info);
-        note_window_step(&before, depth0);
+        let target = req["args"]["window"].as_i64().and_then(|n| crate::windows::get(n.max(0) as usize)).map(|(s, _)| crate::windows::key(&s)).unwrap_or_else(|| crate::windows::key(state));
+        note_window_step(&before, depth0, name, target);
         return step;
     }
     handle_one(state, ui, req, name, &info)
