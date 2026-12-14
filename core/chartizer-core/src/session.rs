@@ -114,6 +114,8 @@ pub struct Session {
     pub averages: Vec<MovingAverage>,
     /// Last size rendered, for hit testing and pane heights.
     pub size: (f64, f64),
+    /// A saved candle width to zoom to at the next render (its plot width known then): `setCandleWidth`.
+    pub pending_width: Option<f64>,
     /// Drawings by symbol (Store.drawings); the chart holds the current symbol's.
     pub drawings: std::collections::BTreeMap<String, Vec<Drawing>>,
     drawings_symbol: String,
@@ -175,6 +177,7 @@ impl Session {
             studies: vec![],
             averages: MovingAverage::defaults(|_| new_id()),
             size: (1000.0, 700.0),
+            pending_width: None,
             drawings: Default::default(),
             drawings_symbol: String::new(),
             drag: None,
@@ -890,6 +893,14 @@ impl Session {
             "needsExtras" => json!({"needs": self.extras_request().is_some()}),
             // The chart style (type, candle parts, bar thickness, area fill, baseline level …): `style` as saved,
             // `applied` with the theme's colors for fields still at their defaults (what the color pickers show).
+            // The zoom as a candle width (points per bar; the Mac saves it per chart, the same on every timeframe):
+            // "candleWidth" → {"width": n | null}; "setCandleWidth" {width} zooms to it at the next render, when the
+            // plot's width is known (call it after new bars).
+            "candleWidth" => json!({"width": self.candle_width()}),
+            "setCandleWidth" => {
+                self.pending_width = v["width"].as_f64().filter(|w| *w > 0.0);
+                json!({"ok": self.pending_width.is_some()})
+            }
             "chartStyle" => self.chart_style_json(),
             "setChartStyle" => {
                 self.set_chart_style(v["style"].as_object(), v["reset"].as_bool().unwrap_or(false), v["keepType"].as_bool().unwrap_or(false));
@@ -1532,7 +1543,27 @@ impl Session {
     pub fn render(&mut self, w: f64, h: f64) -> Vec<crate::chart::Op> {
         self.sync_drawings();
         self.size = (w, h);
+        if let Some(cw) = self.pending_width.filter(|_| !self.chart.bars.is_empty()) {
+            self.pending_width = None;
+            self.set_candle_width(cw);
+        }
         self.chart.render(w, h)
+    }
+
+    /// The zoom as the width of a bar in points (the plot's width over the bars across), which the Mac saves per chart
+    /// and keeps across timeframes (Store.zoomWidth); None before bars.
+    pub fn candle_width(&self) -> Option<f64> {
+        let pw = self.chart.plot_rect(self.size.0, self.size.1).w;
+        (pw > 1.0 && self.chart.visible_count > 0.0 && !self.chart.bars.is_empty()).then(|| pw / self.chart.visible_count)
+    }
+
+    /// Zooms to bars `width` points wide (the saved candle width) at the plot's current width.
+    pub fn set_candle_width(&mut self, width: f64) -> bool {
+        let pw = self.chart.plot_rect(self.size.0, self.size.1).w;
+        if !(width > 0.0) || pw <= 1.0 {
+            return false;
+        }
+        self.view_zoom(pw / width, pw)
     }
 }
 
