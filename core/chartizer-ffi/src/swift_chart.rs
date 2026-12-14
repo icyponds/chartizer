@@ -125,6 +125,25 @@ pub extern "C" fn cz_price(h: *mut Session, op: i32, a: f64, b: f64, c: f64, d: 
     })
 }
 
+/// An indicator pane gesture on pane `k` (its place top to bottom); returns the pane's stretch or height (NaN for an
+/// end, -1 on a bad call). `op` 0 a pinch on its axis (`a` magnification, `b` its stretch when it began), 1 a drag on
+/// its axis (`a` points down, `b` the same), 2 ends the stretch, 3 a resize (`a` points taller, `b` its height when it
+/// began), 4 ends the resize.
+#[no_mangle]
+pub extern "C" fn cz_pane(h: *mut Session, op: i32, k: usize, a: f64, b: f64) -> f64 {
+    let Some(s) = session(h) else { return -1.0 };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match op {
+        0 | 1 => s.pane_stretch(k, op == 0, a, b),
+        2 | 4 => {
+            s.pane_end(op == 4);
+            f64::NAN
+        }
+        3 => s.pane_resize(k, a, b),
+        _ => -1.0,
+    }))
+    .unwrap_or(-1.0)
+}
+
 /// What the session computed in its last recompute for a shell's legend and hit tests (`*len` numbers, owned by the
 /// session until its next recompute): `kind` 0 an average's values (`key`: its id), 1 a compare line lined up with the
 /// bars (`key`: its symbol), 2 the event markers as (bar, place in the mirrored events) pairs. NULL when there is none.
@@ -414,6 +433,32 @@ mod tests {
         cz_price(h, 0, f64::NAN, f64::NAN, 0.0, 0.0, 0.0, o.as_mut_ptr());
         assert!(o[0].is_nan() && o[1].is_nan());
         assert_eq!(cz_price(h, 7, 0.0, 0.0, 0.0, 0.0, 0.0, o.as_mut_ptr()), -1);
+        cz_chart_free_for_test(h);
+    }
+
+    #[test]
+    fn moves_panes() {
+        let h = Box::into_raw(Box::new(Session::new(false)));
+        // A stretch measures from the stretch it began with until it ends, within 0.05 and 20.
+        assert_eq!(cz_pane(h, 0, 1, 2.0, 1.5), 0.75);
+        assert_eq!(cz_pane(h, 0, 1, 4.0, 9.0), 0.375);
+        assert_eq!(cz_pane(h, 0, 1, 1000.0, 9.0), 0.05);
+        assert_eq!(unsafe { &*h }.chart.pane_stretch, Some((1, 0.05)));
+        // NaN in the mirrored view keeps the session's own.
+        let view = [800.0, 500.0, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN, f64::NAN];
+        assert_eq!(cz_mirror_view(h, view.as_ptr(), view.len()), 1);
+        assert_eq!(unsafe { &*h }.chart.pane_stretch, Some((1, 0.05)));
+        assert!(cz_pane(h, 2, 0, 0.0, 0.0).is_nan());
+        assert_eq!(unsafe { &*h }.chart.pane_stretch, None);
+        assert_eq!(cz_pane(h, 1, 0, 150.0, 2.0), 2.0 * 1f64.exp());
+        cz_pane(h, 2, 0, 0.0, 0.0);
+        // A resize from the height it began with, within 40 and 600.
+        assert_eq!(cz_pane(h, 3, 2, 30.0, 100.0), 130.0);
+        assert_eq!(cz_pane(h, 3, 2, -90.0, 500.0), 40.0);
+        assert_eq!(unsafe { &*h }.chart.pane_drag, Some((2, 40.0)));
+        cz_pane(h, 4, 0, 0.0, 0.0);
+        assert_eq!(unsafe { &*h }.chart.pane_drag, None);
+        assert_eq!(cz_pane(h, 9, 0, 0.0, 0.0), -1.0);
         cz_chart_free_for_test(h);
     }
 

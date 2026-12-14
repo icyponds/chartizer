@@ -98,6 +98,8 @@ pub struct Session {
     pub view_gesture: (Option<f64>, Option<f64>),
     /// A price pinch's and a price drag's starting range, while one is under way.
     pub price_gesture: (Option<PriceRange>, Option<PriceRange>),
+    /// A pane stretch's starting stretch and a pane resize's starting height, while one is under way.
+    pub pane_gesture: (Option<f64>, Option<f64>),
     /// From the last recompute, for a shell's legend and hit tests: the hidden averages' values by id and hidden
     /// compare lines (lined up with the bars) by symbol (the shown ones are the chart's), and each event marker's bar
     /// and place in `events`.
@@ -184,6 +186,7 @@ impl Session {
             utc_override: None,
             view_gesture: (None, None),
             price_gesture: (None, None),
+            pane_gesture: (None, None),
             ma_values: vec![],
             compare_values: vec![],
             event_slots: vec![],
@@ -464,6 +467,34 @@ impl Session {
             self.price_gesture.1 = None;
         } else {
             self.price_gesture.0 = None;
+        }
+    }
+
+    /// Stretches indicator pane `k` on its axis from the stretch it began with (`start`, kept until `pane_end`): a
+    /// pinch by `amount` (its magnification) or a drag of `amount` points down. Between 0.05 and 20.
+    pub fn pane_stretch(&mut self, k: usize, pinch: bool, amount: f64, start: f64) -> f64 {
+        let s = *self.pane_gesture.0.get_or_insert(start);
+        let v = if pinch { s / amount } else { s * (amount / 150.0).exp() };
+        let v = v.clamp(0.05, 20.0);
+        self.chart.pane_stretch = Some((k, v));
+        v
+    }
+
+    /// Resizes indicator pane `k` from the height it began with (`start`, kept until `pane_end`) by `dh` points:
+    /// between 40 and 600.
+    pub fn pane_resize(&mut self, k: usize, dh: f64, start: f64) -> f64 {
+        let s = *self.pane_gesture.1.get_or_insert(start);
+        let h = (s + dh).clamp(40.0, 600.0);
+        self.chart.pane_drag = Some((k, h));
+        h
+    }
+
+    /// The pane stretch (`resize` false) or resize is over.
+    pub fn pane_end(&mut self, resize: bool) {
+        if resize {
+            (self.pane_gesture.1, self.chart.pane_drag) = (None, None);
+        } else {
+            (self.pane_gesture.0, self.chart.pane_stretch) = (None, None);
         }
     }
 

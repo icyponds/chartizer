@@ -113,6 +113,10 @@ int32_t cz_view(CzChart *h, int32_t op, double a, double b, double c, double d, 
    pinch (a magnification; b, c the range at its start), 2 drag (a points down; b, c the range at its start; d plot
    height; e 0 plot, 1 inverted plot, 2 price axis), 3 end of the pinch (a 0) or drag (a 1). */
 int32_t cz_price(CzChart *h, int32_t op, double a, double b, double c, double d, double e, double *out);
+/* An indicator pane gesture on pane k (top to bottom); returns its stretch or height (NaN for an end, -1 on a bad
+   call): op 0 axis pinch (a magnification, b stretch at its start), 1 axis drag (a points down, b the same), 2 end of
+   the stretch, 3 resize (a points taller, b height at its start), 4 end of the resize. */
+double cz_pane(CzChart *h, int32_t op, size_t k, double a, double b);
 CzDrawList *cz_mirror_render(CzChart *h);
 const double *cz_drawlist_nums(const CzDrawList *d, size_t *n);
 const uint8_t *cz_drawlist_text(const CzDrawList *d, size_t *n);

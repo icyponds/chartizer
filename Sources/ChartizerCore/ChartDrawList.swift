@@ -218,10 +218,15 @@ final class CoreChart {
         return out.0.isNaN || out.1.isNaN ? nil : (out.0, out.1)
     }
 
+    /// An indicator pane gesture on pane `k` (cz_pane: 0 axis pinch, 1 axis drag, 2 end of the stretch, 3 resize,
+    /// 4 end of the resize): the pane's stretch or height as the session has it now.
+    @discardableResult
+    func paneOp(_ op: Int32, _ k: Int = 0, _ a: Double = 0, _ b: Double = 0) -> Double { cz_pane(handle, op, k, a, b) }
+
     /// The view for the next render (the bars in view and the hand-set range are the session's own, `viewOp`,
     /// `priceOp`): size, crosshair, synced time, and the boxes drawing labels keep clear of (legend, tools over the chart).
     func view(size: CGSize, hover: CGPoint?, sync: Date?,
-              paneDrag: (k: Int, height: Double)?, paneStretch: (k: Int, stretch: Double)?, keepouts: [CGRect]) {
+              keepouts: [CGRect]) {
         let n = 13 + 4 * keepouts.count
         withUnsafeTemporaryAllocation(of: Double.self, capacity: n) { (b: UnsafeMutableBufferPointer<Double>) -> Void in
             let p = b.baseAddress!
@@ -229,8 +234,7 @@ final class CoreChart {
             p[4] = .nan; p[5] = .nan
             p[6] = hover.map { Double($0.x) } ?? .nan; p[7] = hover.map { Double($0.y) } ?? .nan
             p[8] = sync?.timeIntervalSince1970 ?? .nan
-            p[9] = paneDrag.map { Double($0.k) } ?? .nan; p[10] = paneDrag?.height ?? .nan
-            p[11] = paneStretch.map { Double($0.k) } ?? .nan; p[12] = paneStretch?.stretch ?? .nan
+            p[9] = .nan; p[10] = .nan; p[11] = .nan; p[12] = .nan
             for (k, r) in keepouts.enumerated() {
                 p[13 + 4 * k] = Double(r.minX); p[14 + 4 * k] = Double(r.minY)
                 p[15 + 4 * k] = Double(r.width); p[16 + 4 * k] = Double(r.height)

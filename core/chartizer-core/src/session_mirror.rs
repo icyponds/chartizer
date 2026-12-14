@@ -194,7 +194,12 @@ impl Session {
         self.chart.hover = m.hover;
         self.chart.sync_time = m.sync_time;
         self.chart.label_keepouts = Some(m.keepouts.clone());
-        self.chart.pane_drag = m.pane_drag;
-        self.chart.pane_stretch = m.pane_stretch;
+        // None: the session's own (a shell that resizes and stretches panes through `pane_*`).
+        if m.pane_drag.is_some() {
+            self.chart.pane_drag = m.pane_drag;
+        }
+        if m.pane_stretch.is_some() {
+            self.chart.pane_stretch = m.pane_stretch;
+        }
     }
 }

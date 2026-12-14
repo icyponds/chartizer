@@ -409,7 +409,7 @@ struct ChartView: View {
                     if zoomStart == nil, g.startLocation.x > plot.maxX {
                         if let id = paneAt(g.startLocation.y, plot) {
                             if paneDragStart == nil { paneDragStart = (id, paneScale(id)) }
-                            paneStretch = (id, clampStretch(paneDragStart!.k / g.magnification))
+                            stretchPane(id, pinch: true, Double(g.magnification))
                             return
                         }
                         guard let f = frame(plot) else { return }
@@ -424,7 +424,6 @@ struct ChartView: View {
 
     // MARK: Price axis stretch
 
-    private func clampStretch(_ k: Double) -> Double { min(max(k, 0.05), 20) }
     private func paneScale(_ id: UUID) -> Double { studies.first { $0.id == id }?.paneScale ?? 1 }
 
     /// The indicator pane at a y, if any.
@@ -434,7 +433,14 @@ struct ChartView: View {
         return ps[k].id
     }
 
+    /// The session stretches the pane from the stretch it began with (`paneDragStart`); ChartView's copy follows.
+    private func stretchPane(_ id: UUID, pinch: Bool, _ amount: Double) {
+        guard let k = paneStudies.firstIndex(where: { (s: Study) -> Bool in s.id == id }), let start = paneDragStart?.k else { return }
+        paneStretch = (id, core.paneOp(pinch ? 0 : 1, k, amount, start))
+    }
+
     private func endPaneStretch() {
+        core.paneOp(2)
         guard let p = paneStretch else { paneDragStart = nil; return }
         onPaneScale(p.id, abs(p.k - 1) < 0.02 ? nil : p.k)
         paneStretch = nil; paneDragStart = nil
@@ -562,7 +568,7 @@ struct ChartView: View {
         // Dragging an indicator pane's axis stretches that pane only.
         if dragStart == nil, g.startLocation.x > plot.maxX, let id = paneDragStart?.id ?? paneAt(g.startLocation.y, plot) {
             if paneDragStart == nil { paneDragStart = (id, paneScale(id)) }
-            paneStretch = (id, clampStretch(paneDragStart!.k * exp(Double(g.translation.height) / 150)))
+            stretchPane(id, pinch: false, Double(g.translation.height))
             return
         }
         if dragStart == nil { dragStart = (rightOffset, (f.lo, f.hi), g.startLocation.x > plot.maxX) }
@@ -822,16 +828,7 @@ struct ChartView: View {
         let inset: CGFloat = legendInset(top: plot.minY + 8, height: mainLegendHeight)
         var keepouts: [CGRect] = [CGRect(x: plot.minX + 8 + inset, y: plot.minY + 8, width: mainLegendWidth, height: mainLegendHeight)]
         if legendClearance != .zero { keepouts.append(legendClearance.offsetBy(dx: -globalOrigin.x, dy: -globalOrigin.y)) }
-        // Gestures under way: a pane being resized or stretched on its axis (by its place top to bottom).
-        let ps: [Study] = paneStudies
-        let drag: (k: Int, height: Double)? = paneDrag.flatMap { (d: (id: UUID, start: CGFloat, height: CGFloat)) -> (k: Int, height: Double)? in
-            ps.firstIndex { $0.id == d.id }.map { (k: $0, height: Double(d.height)) }
-        }
-        let stretch: (k: Int, stretch: Double)? = paneStretch.flatMap { (d: (id: UUID, k: Double)) -> (k: Int, stretch: Double)? in
-            ps.firstIndex { $0.id == d.id }.map { (k: $0, stretch: d.k) }
-        }
-        core.view(size: size, hover: hover,
-                  sync: hover == nil ? syncTime : nil, paneDrag: drag, paneStretch: stretch, keepouts: keepouts)
+        core.view(size: size, hover: hover, sync: hover == nil ? syncTime : nil, keepouts: keepouts)
         core.paint(ctx)
     }
 
@@ -897,11 +894,11 @@ struct ChartView: View {
                             let start = paneDrag?.id == st.id ? paneDrag!.start : panes[k]
                             // Above the price chart the handle is the pane's bottom edge, below it its top edge.
                             let dh = k < panesAbove ? v.translation.height : -v.translation.height
-                            paneDrag = (st.id, start, min(max(start + dh, 40), 600))
+                            paneDrag = (st.id, start, CGFloat(core.paneOp(3, k, Double(dh), Double(start))))
                         }
                         .onEnded { _ in
                             if let p = paneDrag, paneEditable { store.setPaneHeight(p.id, Double(p.height)) }
-                            paneDrag = nil
+                            paneDrag = nil; core.paneOp(4)
                         })
                     .offset(y: paneTop(plot, panes, k) + (k < panesAbove ? panes[k] : 0) - 3)
                     .help("Drag to resize")

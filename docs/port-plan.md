@@ -439,6 +439,13 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
       price wrappers left ChartViewport.swift. chart-compare against (d2): 0 differences on every chart canvas, plain
       and with the crosshair; AI control: 0 of 272 differ. Frame times: on screen 3.61 vs 3.55 ms, draw 0.54 vs
       0.52 ms (means of 4 rounds, within the second slot's bias). Mac stripped binary 10,257,904 bytes.
+    - [x] (d4) Indicator pane gestures are the session's: the axis stretch (pinch or drag) and the divider resize run
+      in the session (`cz_pane`; it keeps each one's start until it ends, with Swift's limits), ChartView's
+      `paneStretch` / `paneDrag` only follow its answers and `cz_mirror_view` no longer carries them. chart-compare
+      against (d3): 0 differences on the chart canvas but the noise the old build shows against itself (99 px ±1 in
+      base, 3 px drawings); AI control: 0 of 272 differ. Frame times on a quiet machine: on screen 3.49 vs 3.45 ms,
+      draw 0.52 vs 0.51 ms (means of 6 rounds; new lower on screen in 3, draw within the second slot's bias). Mac
+      stripped binary 10,257,936 bytes.
   - [ ] (e) The session commands to cz_control.
 
 ### 8. AI control
