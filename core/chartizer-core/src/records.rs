@@ -161,6 +161,16 @@ impl StudyRecord {
             "periods": if k == StudyKind::VpFixed { json!(crate::volume_profile::PERIODS.iter().map(|i| json!({"name": i.name(), "title": i.long_name()})).collect::<Vec<_>>()) } else { Value::Null },
             "vp": if matches!(k, StudyKind::VpFixed | StudyKind::VpVisible) { self.vp_options().to_json() } else { Value::Null },
             "nv": if k == StudyKind::NetVolume { self.net_volume_options().to_json() } else { Value::Null },
+            "vwap": if k == StudyKind::Vwap {
+                let o = self.study.vwap_options();
+                json!({
+                    "anchor": o.anchor, "bands": (0..3).map(|i| o.bands.get(i) == Some(&true)).collect::<Vec<_>>(), "fill": o.fill,
+                    "multiples": (0..3).map(|i| self.study.p(i)).collect::<Vec<_>>(),
+                    "date": o.anchor.as_deref().and_then(|a| a.strip_prefix("t:")).and_then(|t| t.parse::<f64>().ok()),
+                    "anchors": [["", if intraday { "Auto (session)" } else { "Auto (year)" }], ["D", "Session (day)"], ["W", "Week"], ["M", "Month"],
+                                ["3M", "Quarter"], ["6M", "Half year"], ["12M", "Year"], ["visible", "Bars in view"], ["date", "From a date…"]],
+                })
+            } else { Value::Null },
             "nvModes": if k == StudyKind::NetVolume { json!([["net", "Net (long − short)"], ["gross", "Gross"], ["holdings", "By holding"]]) } else { Value::Null },
         })
     }
@@ -344,12 +354,30 @@ impl StudyRecord {
         if kind == StudyKind::NetVolume {
             merge(&mut self.extra, "nv", v.get("nv"));
         }
+        // VWAP (VWAPSettings): "vwap": {"anchor"?: "D" | "W" | "M" | "3M" | "6M" | "12M" | "visible" | "t:<seconds>" |
+        // null (auto), "bands"?: [±1σ, ±2σ, ±3σ shown], "fill"?: the inner band shaded}, kept as the Swift Study.vw.
+        if kind == StudyKind::Vwap {
+            if let Some(p) = v.get("vwap").and_then(Value::as_object) {
+                let mut o = self.study.vwap_options();
+                if let Some(a) = p.get("anchor") {
+                    o.anchor = a.as_str().filter(|r| *r == "visible" || r.strip_prefix("t:").is_some_and(|t| t.parse::<f64>().is_ok()) || ["D", "W", "M", "3M", "6M", "12M"].contains(r)).map(String::from);
+                }
+                if let Some(b) = p.get("bands").and_then(Value::as_array) {
+                    o.bands = (0..3).map(|k| b.get(k).and_then(Value::as_bool).unwrap_or(false)).collect();
+                }
+                if let Some(f) = p.get("fill").and_then(Value::as_bool) {
+                    o.fill = f;
+                }
+                self.extra.insert("vw".into(), json!({"anchor": o.anchor, "bands": o.bands, "fill": o.fill}));
+                self.study.vwap = Some(o);
+            }
+        }
     }
 
     pub fn reset(&mut self) {
         let kind = self.study.kind;
         self.study = Study::new(kind);
-        for k in ["style", "period", "vp", "nv"] {
+        for k in ["style", "period", "vp", "nv", "vw"] {
             self.extra.remove(k);
         }
     }
