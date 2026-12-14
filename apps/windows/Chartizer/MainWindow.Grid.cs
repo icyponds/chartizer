@@ -213,6 +213,7 @@ public sealed partial class MainWindow
         active = i;
         chart = cells[i];
         SyncHeader();
+        ResetUndoBase();
     }
 
     private void SyncHeader()

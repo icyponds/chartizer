@@ -81,6 +81,7 @@ public sealed partial class MainWindow
     private MenuFlyout ChartMenu(Windows.Foundation.Point p)
     {
         var menu = new MenuFlyout();
+        AddUndoItems(menu);
         var ds = Cmd(new { cmd = "drawState" });
         var drawing = ds?["selected"] != null;
         if (drawing)

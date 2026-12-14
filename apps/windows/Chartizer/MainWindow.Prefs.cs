@@ -37,6 +37,12 @@ public sealed partial class MainWindow
             var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
                 .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
             if (ctrl && (int)e.Key == 188) { e.Handled = true; _ = OpenPrefs(); }
+            // Undo / redo of your own changes (a text field keeps its own).
+            var typing = e.OriginalSource is TextBox or AutoSuggestBox or NumberBox or PasswordBox;
+            var shiftDown = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift)
+                .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+            if (ctrl && !typing && e.Key == Windows.System.VirtualKey.Z) { e.Handled = true; UndoRedo(shiftDown ? "redo" : "undo"); }
+            if (ctrl && !typing && e.Key == Windows.System.VirtualKey.Y) { e.Handled = true; UndoRedo("redo"); }
             var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift)
                 .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
             if (ctrl && shift && e.Key == Windows.System.VirtualKey.F) { e.Handled = true; _ = OpenFinancials(); }

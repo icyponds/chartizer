@@ -100,6 +100,10 @@ jobs:
           # The volume selected (drawn stronger); the chart's menu with Visual order and Arrange all.
           Shot "series-selected" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SELECT_SERIES = "volume" }
           Desktop "chart-menu-arrange" @{ CHARTIZER_DEMO = "1"; CHARTIZER_STUDIES = "VWAP"; CHARTIZER_CHART_MENU = "300,200" }
+          # Undo of your own change: an indicator removed, the menu with Undo / Redo; then undone (RSI back).
+          Desktop "undo-menu" @{ CHARTIZER_DEMO = "1"; CHARTIZER_STUDIES = "RSI"; CHARTIZER_UNDO = "undo" }
+          Shot "undo-undone" @{ CHARTIZER_DEMO = "1"; CHARTIZER_STUDIES = "RSI"; CHARTIZER_UNDO = "undone" }
+          Remove-Item "$env:APPDATA\Chartizer\chart.json" -ErrorAction SilentlyContinue
           # The drawing-tools strip folded to one button.
           '{"draw.railCollapsed":true}' | Set-Content "$env:APPDATA\Chartizer\prefs.json"
           Shot "draw-tools-folded" @{ CHARTIZER_DEMO = "1" }

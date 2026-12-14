@@ -183,6 +183,7 @@ public sealed partial class MainWindow : Window
     {
         Directory.CreateDirectory(ConfigDir);
         File.WriteAllText(WatchlistPath, watchlistJson);
+        NoteEdit();
     }
 
     /// <summary>Rebuilds the rows and the list picker from watchlistJson.</summary>
@@ -279,7 +280,7 @@ public sealed partial class MainWindow : Window
         SyncFeedButton();
         BuildIntervalChips();
         if (symbol != null || interval != null) FollowActive();
-        if (!drawDemoDone) { drawDemoDone = true; RestoreGrid(); await Task.Delay(300); DrawDemoIfAsked(); EventsDebug(); ScaleDebug(); FlashDebug(); SettingsBundleDebug(); ZoomDebug(); SeriesDebug(); }
+        if (!drawDemoDone) { drawDemoDone = true; RestoreGrid(); await Task.Delay(300); DrawDemoIfAsked(); EventsDebug(); ScaleDebug(); FlashDebug(); SettingsBundleDebug(); ZoomDebug(); SeriesDebug(); ResetUndoBase(); UndoDebug(); }
         if (screenshot != null)
         {
             await Task.Delay(2500);

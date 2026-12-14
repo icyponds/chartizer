@@ -219,7 +219,15 @@ public sealed partial class MainWindow
         string raw;
         lock (chartLock) raw = Native.Control(chart, q.ToJsonString());
         var r = JsonNode.Parse(raw) as JsonObject ?? new JsonObject { ["ok"] = false, ["error"] = "No answer" };
-        if (r["changes"] is JsonObject ch) ApplyControlChanges(ch);
+        if (r["changes"] is JsonObject ch)
+        {
+            // An agent's change has its own undo (the notice, the undo tool): not a step of yours.
+            var was = restoring;
+            restoring = true;
+            try { ApplyControlChanges(ch); }
+            finally { restoring = was; }
+            if (!was) ResetUndoBase();
+        }
         if (toast && (bool?)r["mutates"] == true) ShowAgentNotice(name);
         return r;
     }

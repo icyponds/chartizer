@@ -41,6 +41,7 @@ public sealed partial class MainWindow
         value["zoom"] = ZoomJson(file);
         var merged = Native.Call(new JsonObject { ["fn"] = "syncOverlay", ["file"] = file, ["value"] = value }.ToJsonString());
         File.WriteAllText(ChartSettingsPath, (string?)JsonNode.Parse(merged)?["text"] ?? "{}");
+        NoteEdit();
     }
 
     /// <summary>Ticks the Indicators menu from what's on the chart.</summary>
