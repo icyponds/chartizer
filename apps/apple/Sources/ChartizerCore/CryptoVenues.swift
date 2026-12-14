@@ -129,38 +129,9 @@ final class CryptoDirectory: @unchecked Sendable {
     func search(_ query: String) -> [CryptoPair] { Self.pairs("cryptoSearch", ["query": query]) }
 }
 
-// MARK: - REST: bars and quotes per venue
+// MARK: - Perpetuals' funding and open interest (bars and quotes go through the core's router)
 
-struct MultiCryptoProvider: DataProvider {
-    private func pair(_ s: String) async -> CryptoPair? {
-        await CryptoDirectory.shared.ensureLoaded()
-        if let p = CryptoDirectory.shared.resolve(s) { return p }
-        await CryptoDirectory.shared.awaitRefresh()
-        return CryptoDirectory.shared.resolve(s)
-    }
-
-    /// A symbol's bars from chartizer-data (crypto.rs): its exchange's, and on daily and longer charts of a spot
-    /// symbol's default feed older history from the exchange that has the most, joined where the two agree within 1%.
-    func bars(symbol: String, interval: Interval) async throws -> [Bar] {
-        await CryptoDirectory.shared.ensureLoaded()
-        let picked = CryptoDirectory.shared.feed(for: symbol)
-        let r = try await RustData.call("cryptoBars", ["raw": picked ?? symbol, "interval": interval.rawValue, "picked": picked != nil])
-        guard let bars = RustCore.bars(r["bars"]) else { throw DataError.badResponse("Unexpected response") }
-        if let info = r["info"] as? [String: Any] {
-            CryptoSources.shared.record(symbol, sources: (info["sources"] as? [String]) ?? [],
-                                        seams: (info["seams"] as? [[String: Any]]) ?? [], note: info["note"] as? String)
-        }
-        return bars
-    }
-
-    /// Last price and the 00:00 UTC open (Hyperliquid: over the last 24 hours), per symbol, from chartizer-data.
-    func quotes(symbols: [String]) async throws -> [String: Quote] {
-        guard !symbols.isEmpty else { return [:] }
-        await CryptoDirectory.shared.ensureLoaded()
-        let jobs: [[String]] = symbols.map { [$0, CryptoDirectory.shared.market(for: $0)] }
-        return RustData.quotes((try? await RustData.call("cryptoQuotes", ["symbols": jobs]))?["quotes"])
-    }
-
+struct MultiCryptoProvider {
     /// Funding and open interest of a perpetual (Hyperliquid: hourly funding; OKX: 8-hour).
     func perpStats(_ p: CryptoPair) async -> [String: Any]? {
         guard p.perp else { return nil }

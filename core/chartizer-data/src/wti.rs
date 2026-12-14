@@ -1,4 +1,4 @@
-//! The WTI roll fix (WTIRoll in DataProvider.swift). Yahoo's CL=F is the raw front month, so on the expiring
+//! The WTI roll fix. Yahoo's CL=F is the raw front month, so on the expiring
 //! contract's last days it shows things like the May 2020 contract's −37 settlement, which a rolled USOIL / CL1!
 //! series never shows. On those days, where the front month dislocates from the second month, the second month's
 //! settlement is used (EIA's "Cushing, OK Crude Oil Future Contract 2", free, daily since 1985), downloaded at most

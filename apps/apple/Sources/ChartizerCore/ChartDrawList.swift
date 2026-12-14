@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 import ChartizerFFI
 
-/// The chart on a core session (step 7 of docs/port-plan.md): ChartView mirrors what it shows into a Rust `Session`
+/// The chart on a core session: ChartView mirrors what it shows into a Rust `Session`
 /// (core/chartizer-core/src/session_mirror.rs) and paints that session's draw list with `DrawListPainter`.
 /// This is how the Mac and iOS draw the chart, as Linux, Windows and Android do.
 final class CoreChart {

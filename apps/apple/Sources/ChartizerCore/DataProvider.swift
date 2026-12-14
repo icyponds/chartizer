@@ -46,32 +46,6 @@ struct YahooProvider {
     }
 }
 
-// MARK: - FRED (St. Louis Fed) economic series: chartizer-data's fred.rs (the free CSV download, kept 15 minutes).
-
-struct FREDProvider: DataProvider {
-    static let shared = FREDProvider()
-
-    func bars(symbol: String, interval: Interval) async throws -> [Bar] {
-        try await RustData.bars("fredBars", symbol: symbol, interval: interval)
-    }
-
-    func quotes(symbols: [String]) async throws -> [String: Quote] {
-        await RustData.quotes("fredQuotes", symbols: symbols)
-    }
-}
-
-// MARK: - Deribit DVOL (bitcoin and ether implied volatility indices): chartizer-data's dvol.rs.
-
-struct DeribitDVOLProvider: DataProvider {
-    func bars(symbol: String, interval: Interval) async throws -> [Bar] {
-        try await RustData.bars("dvolBars", symbol: symbol, interval: interval)
-    }
-
-    func quotes(symbols: [String]) async throws -> [String: Quote] {
-        await RustData.quotes("dvolQuotes", symbols: symbols)
-    }
-}
-
 // MARK: - Router: crypto -> Coinbase/Kraken/Binance/OKX/Hyperliquid, everything else -> Yahoo.
 
 /// Every series goes through this: drops non-finite bars, sorts and dedupes times (keeping the latest copy), turns
@@ -179,34 +153,5 @@ enum RustRoute {
             out[s] = q
         }
         return out
-    }
-}
-
-// MARK: - CNBC (government bond yields with real OHLC: every US tenor, foreign 10Ys, China 10Y): chartizer-data's cnbc.rs.
-
-struct CNBCProvider: DataProvider {
-    static let shared = CNBCProvider()
-
-    func bars(symbol: String, interval: Interval) async throws -> [Bar] {
-        try await RustData.bars("cnbcBars", symbol: symbol, interval: interval)
-    }
-
-    func quotes(symbols: [String]) async throws -> [String: Quote] {
-        await RustData.quotes("cnbcQuotes", symbols: symbols)
-    }
-}
-
-// MARK: - WTI roll fix
-
-/// Yahoo's CL=F is the raw front month, so on the expiring contract's last days it shows things like the May 2020
-/// contract's −37 settlement; those days take the second month's settlement (EIA, daily since 1985): chartizer-data's
-/// wti.rs, which keeps EIA's table a day in Platform.cacheDir (eia-rclc2.json).
-enum WTIRoll {
-    static func applies(_ symbol: String) -> Bool { SymbolMap.yahoo(symbol) == "CL=F" }
-
-    /// Daily bars in, daily bars out.
-    static func fix(_ bars: [Bar]) async -> [Bar] {
-        guard bars.count > 1, let r = try? await RustData.call("wtiFix", ["bars": RustCore.enc(bars)]), let b = RustCore.bars(r["bars"]) else { return bars }
-        return b
     }
 }

@@ -45,7 +45,16 @@ public sealed partial class MainWindow
         void Put(FrameworkElement e, int col) { Grid.SetColumn(e, col); g.Children.Add(e); }
         Put(new TextBlock { Text = h.Display, FontWeight = FontWeights.SemiBold }, 0);
         Put(new TextBlock { Text = h.Name, TextTrimming = TextTrimming.CharacterEllipsis }, 1);
-        Put(new TextBlock { Text = h.Where, Opacity = 0.65, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, 2);
+        // "🇯🇵 Tokyo · stock": the flag as its image (Windows draws flag emoji as letters), then the text.
+        var where = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+        var whereText = h.Where;
+        if (FlagCode(whereText) is { } cc)
+        {
+            where.Children.Add(Flag(cc, 13));
+            whereText = string.Concat(whereText.EnumerateRunes().Skip(2).Select(r => r.ToString())).TrimStart();
+        }
+        where.Children.Add(new TextBlock { Text = whereText, Opacity = 0.65, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        Put(where, 2);
         Button Small(string glyph, string tip, Action click)
         {
             var b = new Button { Content = new FontIcon { Glyph = glyph, FontSize = 12 }, Padding = new Thickness(6, 3, 6, 3), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0) };

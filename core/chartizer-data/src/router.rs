@@ -1,5 +1,4 @@
-//! Leaf routing as the Mac's RoutedProvider did it in Swift (until step 9 of docs/port-plan.md; RoutedProvider now
-//! calls here): which source serves a plain symbol, the fallbacks between them, the connected brokers in front of
+//! Leaf routing (the Mac's RoutedProvider calls here): which source serves a plain symbol, the fallbacks between them, the connected brokers in front of
 //! Yahoo, the WTI roll fix, and each series' cleaning. Every platform routes through here.
 //!
 //! What the Mac and iPhone keep for themselves comes back in `Notes`: the names and currencies Yahoo answered (their

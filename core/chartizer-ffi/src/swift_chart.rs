@@ -1,4 +1,4 @@
-//! The Mac's chart on a core session (step 7): Swift mirrors its chart into a `Session` and paints the session's draw
+//! The Mac's chart on a core session: Swift mirrors its chart into a `Session` and paints the session's draw
 //! list (ChartDrawList.swift). Direct calls: bars cross as their own storage, the draw list comes back as one buffer
 //! of numbers and one of UTF-8 text, no JSON per frame.
 
