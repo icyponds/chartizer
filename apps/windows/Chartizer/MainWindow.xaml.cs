@@ -198,13 +198,22 @@ public sealed partial class MainWindow : Window
         ListNames = lists.EnumerateArray().Select(l => (l.GetProperty("id").GetString() ?? "", l.GetProperty("name").GetString() ?? "")).ToList();
         rows.Clear();
         var index = 0;
+        // Every section header shows; tickers under a collapsed one don't (Index stays the position in the full list).
+        var collapsed = CollapsedSections();
+        var hidden = false;
         foreach (var sym in list.GetProperty("symbols").EnumerateArray().Select(x => x.GetString() ?? ""))
         {
-            if (sym.StartsWith("###")) rows.Add(new Row { Symbol = sym, Name = sym[3..], IsSection = true, Index = index });
-            else rows.Add(new Row { Symbol = sym, Name = Native.Display(sym), Index = index, Logo = Logo(sym) });
+            if (sym.StartsWith("###"))
+            {
+                hidden = collapsed.Contains($"{CurrentListId}|{sym[3..]}");
+                rows.Add(new Row { Symbol = sym, Name = sym[3..], IsSection = true, Index = index, Logo = Chevron(hidden) });
+            }
+            else if (!hidden) rows.Add(new Row { Symbol = sym, Name = Native.Display(sym), Index = index, Logo = Logo(sym) });
             index++;
         }
+        listCount = index;
         ListButton.Content = CurrentListName;
+        BuildListStrip();
         FillQuotes(null);
         RefreshNames();
     }
@@ -238,6 +247,7 @@ public sealed partial class MainWindow : Window
     private void Watchlist_ItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is Row { IsSection: false } r) Load(r.Symbol, null);
+        else if (e.ClickedItem is Row { IsSection: true } s) ToggleCollapsed(s.Name);
     }
 
     // MARK: Chart

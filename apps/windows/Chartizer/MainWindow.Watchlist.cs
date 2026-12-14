@@ -92,6 +92,94 @@ public sealed partial class MainWindow
         return m;
     }
 
+    // MARK: Collapsed sections and the tab strip
+
+    /// <summary>How many entries the shown list has (sections included), hidden rows too.</summary>
+    private int listCount;
+
+    /// <summary>prefs.json "watchlist.collapsed": "&lt;list id&gt;|&lt;SECTION&gt;" for each collapsed section (the Mac's keys;
+    /// AI control's collapse_section writes the same).</summary>
+    private HashSet<string> CollapsedSections()
+    {
+        try
+        {
+            if (File.Exists(PrefsPath) && JsonNode.Parse(File.ReadAllText(PrefsPath))?["watchlist.collapsed"] is JsonArray a)
+                return a.Select(x => (string?)x ?? "").ToHashSet();
+        }
+        catch (Exception ex) when (ex is JsonException or IOException) { }
+        return new();
+    }
+
+    private void ToggleCollapsed(string section)
+    {
+        var set = CollapsedSections();
+        var k = $"{CurrentListId}|{section}";
+        if (!set.Remove(k)) set.Add(k);
+        JsonObject file;
+        try { file = File.Exists(PrefsPath) ? JsonNode.Parse(File.ReadAllText(PrefsPath)) as JsonObject ?? new() : new(); }
+        catch (JsonException) { file = new(); }
+        if (set.Count == 0) file.Remove("watchlist.collapsed");
+        else file["watchlist.collapsed"] = new JsonArray(set.OrderBy(x => x).Select(x => (JsonNode?)x).ToArray());
+        Directory.CreateDirectory(ConfigDir);
+        File.WriteAllText(PrefsPath, file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        ShowWatchlist();
+        RefreshQuotes();
+    }
+
+    private static FontIcon Chevron(bool collapsed) => new()
+    {
+        Glyph = collapsed ? "\uE76C" : "\uE70D", FontSize = 9, Width = 18, Opacity = 0.6, VerticalAlignment = VerticalAlignment.Center,
+    };
+
+    /// <summary>The lists as tabs (the Mac's strip): the shown one filled; click to open, right-click to move,
+    /// rename or delete. Hidden while there is one list.</summary>
+    private void BuildListStrip()
+    {
+        ListStrip.Children.Clear();
+        ListStripScroll.Visibility = ListNames.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        for (var k = 0; k < ListNames.Count; k++)
+        {
+            var (id, name) = ListNames[k];
+            var on = id == CurrentListId;
+            var tab = new ToggleButton
+            {
+                Content = name, IsChecked = on, CornerRadius = new CornerRadius(12), Padding = new Thickness(10, 2, 10, 3), MinHeight = 0, MinWidth = 0,
+                FontSize = 12, FontWeight = on ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+            };
+            ToolTipService.SetToolTip(tab, "Click to open · right-click for more");
+            tab.Click += (_, _) => { if (id != CurrentListId) Edit(Op("select", ("id", id))); else tab.IsChecked = true; };
+            var index = k;
+            tab.ContextFlyout = TabMenu(id, name, index);
+            ListStrip.Children.Add(tab);
+            if (on) tab.Loaded += (_, _) => tab.StartBringIntoView(new BringIntoViewOptions { HorizontalAlignmentRatio = 0.5, AnimationDesired = false });
+        }
+    }
+
+    private MenuFlyout TabMenu(string id, string name, int index)
+    {
+        var m = new MenuFlyout();
+        void Add(string text, bool enabled, Action a)
+        {
+            var i = new MenuFlyoutItem { Text = text, IsEnabled = enabled };
+            i.Click += (_, _) => a();
+            m.Items.Add(i);
+        }
+        Add("Move left", index > 0, () => Edit(Op("moveList", ("id", id), ("by", -1))));
+        Add("Move right", index < ListNames.Count - 1, () => Edit(Op("moveList", ("id", id), ("by", 1))));
+        m.Items.Add(new MenuFlyoutSeparator());
+        Add("Rename…", true, async () => { if (await AskName("Rename watchlist", name) is { } n) Edit(Op("renameList", ("id", id), ("name", n))); });
+        Add("Delete", ListNames.Count > 1, async () =>
+        {
+            var d = new ContentDialog
+            {
+                Title = $"Delete “{name}”?", Content = "Its symbols are removed with it.",
+                PrimaryButtonText = "Delete", CloseButtonText = "Cancel", XamlRoot = Root.XamlRoot,
+            };
+            if (await d.ShowAsync() == ContentDialogResult.Primary) Edit(Op("deleteList", ("id", id)));
+        });
+        return m;
+    }
+
     // MARK: Add flyout
 
     private void AddFlyout_Opening(object sender, object e)
@@ -148,6 +236,7 @@ public sealed partial class MainWindow
         }
         if (r.IsSection)
         {
+            Add(m.Items, CollapsedSections().Contains($"{CurrentListId}|{r.Name}") ? "Expand" : "Collapse", () => ToggleCollapsed(r.Name));
             Add(m.Items, "Rename section…", async () => { if (await AskName("Rename section", Title(r.Name)) is { } n) Edit(Op("renameSection", ("old", r.Name), ("name", n))); });
             Add(m.Items, "Remove header (keep tickers)", () => Edit(Op("removeSection", ("name", r.Name))));
             Add(m.Items, "Delete section and its tickers", () => Edit(Op("deleteSection", ("name", r.Name))));
@@ -178,8 +267,11 @@ public sealed partial class MainWindow
         if (!reorderPending || args.Items.FirstOrDefault() is not Row moved) return;
         reorderPending = false;
         var to = rows.IndexOf(moved);
-        if (to < 0 || to == moved.Index) return;
-        Edit(Op("move", ("from", moved.Index), ("to", to > moved.Index ? to + 1 : to)));
+        if (to < 0) return;
+        // Rows of collapsed sections aren't shown: insert before the row now after it, as positions in the full list.
+        var dst = to + 1 < rows.Count ? rows[to + 1].Index : listCount;
+        if (dst == moved.Index || dst == moved.Index + 1) { ShowWatchlist(); return; }
+        Edit(Op("move", ("from", moved.Index), ("to", dst)));
     }
 
     // MARK: Live quotes and the tick flash

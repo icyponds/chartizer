@@ -72,6 +72,7 @@
         <Grid Grid.Row="1">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <Grid Margin="10,0,8,4" ColumnSpacing="6">
@@ -95,7 +96,12 @@
                     </Button.Flyout>
                 </Button>
             </Grid>
-        <ListView x:Name="Watchlist" Grid.Row="1" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="Watchlist_ItemClick" Padding="4,0,4,8"
+        <!-- The lists side by side as tabs (click to open, right-click for more); hidden with one list. -->
+        <ScrollViewer x:Name="ListStripScroll" Grid.Row="1" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden"
+                      VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" Margin="10,0,8,6">
+            <StackPanel x:Name="ListStrip" Orientation="Horizontal" Spacing="6" />
+        </ScrollViewer>
+        <ListView x:Name="Watchlist" Grid.Row="2" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="Watchlist_ItemClick" Padding="4,0,4,8"
                   CanDragItems="True" CanReorderItems="True" AllowDrop="True"
                   DragItemsStarting="Watchlist_DragItemsStarting" DragItemsCompleted="Watchlist_DragItemsCompleted">
             <ListView.ItemTemplate>

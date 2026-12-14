@@ -250,6 +250,8 @@ public sealed partial class MainWindow
             prefs.Remove("dark");
             prefs.Remove("timeZoneTitle");
             SetPref(prefs);
+            // prefs.json keys the shell reads itself (collapsed watchlist sections).
+            ShowWatchlist();
         }
         if (ch["strategies"] is JsonValue sv && sv.TryGetValue<string>(out var strategies))
         {
