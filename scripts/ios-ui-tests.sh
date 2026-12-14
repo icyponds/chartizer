@@ -4,6 +4,9 @@
 # Usage: scripts/ios-ui-tests.sh [device type, default "iPhone 17 Pro"] [-only-testing:ChartizerUITests/GestureTests/testX]
 cd "$(dirname "$0")/.." || exit 1
 set -e
+# simctl can touch the terminal from the background while shutting the device down; on a CI runner that stopped the
+# script with SIGTTIN (exit 149) after the tests had passed. Ignore the terminal-access stop signals.
+trap '' TTIN TTOU
 (cd ios && xcodegen generate --quiet)
 RT=$(xcrun simctl list runtimes | grep -o 'com.apple.CoreSimulator.SimRuntime.iOS-[0-9-]*' | tail -1)
 DEV=$(xcrun simctl create chartizer-uitests "${1:-iPhone 17 Pro}" "$RT")
