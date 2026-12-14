@@ -157,6 +157,139 @@ struct Parts {
 
 type Shared2 = (Rc<RefCell<St>>, Rc<Parts>);
 
+thread_local! {
+    /// The open Options window, for AI control's strategies to show in.
+    static OPEN: RefCell<Option<(std::rc::Weak<RefCell<St>>, std::rc::Weak<Parts>)>> = const { RefCell::new(None) };
+}
+
+/// The strategy AI control's builder holds, as the view's request takes it (None before any, or without legs).
+fn builder_strategy() -> Option<(String, Value)> {
+    let b = chartizer_ffi::call(&json!({"fn": "optionsBuilder"}));
+    let s = &b["strategy"];
+    let legs: Vec<Value> = s["legs"].as_array()?.iter().map(|l| json!({"kind": l["kind"], "quantity": l["quantity"], "strike": l["strike"], "expiry": l["expiry"], "price": l["price"], "iv": l["iv"]})).collect();
+    if legs.is_empty() {
+        return None;
+    }
+    Some((s["symbol"].as_str().unwrap_or("").to_string(), json!({"name": s["name"], "legs": legs, "view": s["view"]})))
+}
+
+/// AI control built or loaded a strategy: shown in the open Options window, else the window opens with it.
+pub fn show_builder(ui: &Rc<Ui>) {
+    let open = OPEN.with(|o| o.borrow().as_ref().and_then(|(a, b)| Some((a.upgrade()?, b.upgrade()?))));
+    match open {
+        Some(sh) => {
+            if let Some((sym, strategy)) = builder_strategy() {
+                let mut st = sh.0.borrow_mut();
+                if !sym.is_empty() && sym != st.symbol {
+                    st.symbol = sym;
+                    st.expiry = None;
+                }
+                st.strategy = strategy;
+            }
+            refresh(&sh);
+        }
+        None => {
+            let _ = WidgetExt::activate_action(&ui.window, "win.options", None);
+        }
+    }
+}
+
+/// Saves the window's strategy under a name (strategies.json, through AI control's save_strategy so the file is the
+/// Mac's), or loads / deletes a saved one.
+fn strategies(command: &str, name: &str) -> Value {
+    let path = crate::config_dir().join("strategies.json");
+    let r = chartizer_ffi::control::run(None, &json!({"command": command, "args": {"name": name, "open": false}, "state": {"localDir": crate::config_dir(), "strategies": std::fs::read_to_string(&path).unwrap_or_default()}}));
+    if let Some(text) = r["changes"]["strategies"].as_str() {
+        let _ = std::fs::create_dir_all(crate::config_dir());
+        let _ = std::fs::write(&path, text);
+    }
+    r
+}
+
+/// The "Saved" button: each saved strategy (name · symbol · first expiry) with Load and Delete.
+fn saved_button(sh: &Shared2) -> gtk::MenuButton {
+    let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).margin_top(8).margin_bottom(8).margin_start(8).margin_end(8).build();
+    let pop = gtk::Popover::builder().child(&body).build();
+    let fill: Rc<dyn Fn()> = {
+        let (body, sh, pop) = (body.clone(), sh.clone(), pop.downgrade());
+        Rc::new(move || {
+            while let Some(c) = body.first_child() {
+                body.remove(&c);
+            }
+            let text = std::fs::read_to_string(crate::config_dir().join("strategies.json")).unwrap_or_default();
+            let list = chartizer_core::strategies::parse(&text).unwrap_or_default();
+            if list.is_empty() {
+                body.append(&gtk::Label::builder().label("No saved strategies").css_classes(["dim-label"]).build());
+            }
+            for s in list {
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                let first = s.legs.iter().filter(|l| l.kind != "U").map(|l| l.expiry).min();
+                let label = format!(
+                    "{} · {}{}",
+                    s.name,
+                    chartizer_core::symbols::display(&s.symbol),
+                    first.map(|t| format!(" · {}", chartizer_core::option_chain::label(t as f64))).unwrap_or_default()
+                );
+                row.append(&gtk::Label::builder().label(&label).hexpand(true).xalign(0.0).build());
+                let load = gtk::Button::builder().label("Load").css_classes(["flat"]).build();
+                let delete = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text("Delete").css_classes(["flat"]).build();
+                {
+                    let (sh, name, pop) = (sh.clone(), s.name.clone(), pop.clone());
+                    load.connect_clicked(move |_| {
+                        let r = strategies("load_strategy", &name);
+                        if r["ok"] == true {
+                            if let Some((sym, strategy)) = builder_strategy() {
+                                let mut st = sh.0.borrow_mut();
+                                if !sym.is_empty() && sym != st.symbol {
+                                    st.symbol = sym;
+                                    st.expiry = None;
+                                }
+                                st.strategy = strategy;
+                                st.days = 0.0;
+                            }
+                            refresh(&sh);
+                        }
+                        if let Some(p) = pop.upgrade() {
+                            p.popdown();
+                        }
+                    });
+                }
+                {
+                    let (name, pop) = (s.name.clone(), pop.clone());
+                    delete.connect_clicked(move |_| {
+                        strategies("delete_strategy", &name);
+                        if let Some(p) = pop.upgrade() {
+                            p.popdown();
+                        }
+                    });
+                }
+                row.append(&load);
+                row.append(&delete);
+                body.append(&row);
+            }
+        })
+    };
+    pop.connect_show(move |_| fill());
+    gtk::MenuButton::builder().label("Saved").tooltip_text("Strategies you saved: load or delete").popover(&pop).build()
+}
+
+/// "Save…": names the strategy (its own name to start with) and saves it.
+fn save_dialog(sh: &Shared2, parent: &impl IsA<gtk::Widget>) {
+    let entry = gtk::Entry::builder().text(sh.0.borrow().last["strategy"]["name"].as_str().unwrap_or("")).activates_default(true).build();
+    let d = adw::AlertDialog::builder().heading("Save strategy").body("Saved on this computer, in strategies.json.").extra_child(&entry).build();
+    d.add_responses(&[("cancel", "Cancel"), ("save", "Save")]);
+    d.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+    d.set_default_response(Some("save"));
+    d.connect_response(None, move |_, r| {
+        let name = entry.text().trim().to_string();
+        if r == "save" && !name.is_empty() {
+            strategies("save_strategy", &name);
+        }
+    });
+    let _ = sh;
+    d.present(Some(parent));
+}
+
 pub fn open(state: &Shared, ui: &Rc<Ui>) {
     let symbol = state.borrow().s.symbol.clone();
     let st = Rc::new(RefCell::new(St {
@@ -227,6 +360,34 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
 
     let parts = Rc::new(Parts { title, expiry: expiry.clone(), chain, legs, payoff: payoff.clone(), stats, days: days.clone(), days_label, iv: iv.clone(), iv_label, note, strategy_box, empty, stack, syncing: Default::default() });
     let sh: Shared2 = (st.clone(), parts.clone());
+    OPEN.with(|o| *o.borrow_mut() = Some((Rc::downgrade(&st), Rc::downgrade(&parts))));
+    // The strategy AI control built (or the last one here), unless a preset was asked for.
+    if st.borrow().strategy.is_null() {
+        if let Some((sym, strategy)) = builder_strategy() {
+            let mut s = st.borrow_mut();
+            if !sym.is_empty() {
+                s.symbol = sym;
+            }
+            s.strategy = strategy;
+        }
+    }
+    let saved = saved_button(&sh);
+    header.pack_end(&saved);
+    // Debug hook CHARTIZER_OPTIONS_SAVE=<name>: once loaded, the strategy saved under that name and the Saved menu
+    // opened (CI screenshots).
+    if let Some(name) = env("CHARTIZER_OPTIONS_SAVE") {
+        let saved = saved.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(4000), move || {
+            strategies("save_strategy", &name);
+            saved.popup();
+        });
+    }
+    {
+        let save = gtk::Button::builder().label("Save…").css_classes(["flat"]).halign(gtk::Align::End).build();
+        let (sh2, w) = (sh.clone(), win.clone());
+        save.connect_clicked(move |_| save_dialog(&sh2, &w));
+        legs_head.insert_child_after(&save, legs_head.first_child().as_ref());
+    }
     let cols = columns_button(&sh);
     header.pack_end(&cols);
     if env("CHARTIZER_OPTIONS_COLUMNS").is_some() {
@@ -397,7 +558,20 @@ fn apply(sh: &Shared2) {
     // A preset becomes its legs, so later edits keep them.
     if v["strategy"]["legs"].is_array() {
         let legs: Vec<Value> = v["strategy"]["legs"].as_array().unwrap().iter().map(|l| json!({"kind": l["kind"], "quantity": l["quantity"], "strike": l["strike"], "expiry": l["expiry"], "price": l["price"], "iv": l["iv"]})).collect();
-        st.borrow_mut().strategy = json!({"name": v["strategy"]["name"], "legs": legs});
+        let view = st.borrow().strategy["view"].clone();
+        st.borrow_mut().strategy = json!({"name": v["strategy"]["name"], "legs": legs, "view": view});
+    }
+    // The window's strategy is the one AI control's builder commands see (the Mac's Options window shares it).
+    {
+        let s = st.borrow();
+        let set = if v["strategy"]["legs"].as_array().is_some_and(|a| !a.is_empty()) {
+            let mut strategy = v["strategy"].clone();
+            strategy["view"] = s.strategy["view"].clone();
+            json!({"strategy": strategy, "spot": c["underlying"], "daysForward": s.days, "ivShift": s.iv_shift})
+        } else {
+            Value::Null
+        };
+        chartizer_ffi::call(&json!({"fn": "optionsBuilder", "set": set}));
     }
     p.chain.set_child(Some(&chain_grid(sh, c)));
     // Strategy side.

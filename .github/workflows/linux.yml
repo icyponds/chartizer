@@ -65,7 +65,9 @@ jobs:
             call 43 set_zoom '{"width":12}'; sleep 1; call 44 set_timeframe '{"timeframe":"1h"}'; sleep 3; call 45 get_zoom '{}'
             call 46 set_preferences '{"drawing_tools_folded":true}'; sleep 1; call 47 screenshot '{}'
             call 48 set_preferences '{"drawing_tools_folded":false}'
-            call 49 set_option_columns '{"columns":["bid","ask","iv","delta"]}'; } | ../../core/target/release/chartizer-mcp > mcp.out
+            call 49 set_option_columns '{"columns":["bid","ask","iv","delta"]}'
+            call 50 build_strategy '{"symbol":"SPY","preset":"Bull call spread"}'; sleep 4; call 51 save_strategy '{"name":"Agent spread"}'
+            call 52 list_strategies '{}'; } | ../../core/target/release/chartizer-mcp > mcp.out
           python3 - <<'PY'
           import json
           r = {m["id"]: m for m in map(json.loads, open("mcp.out"))}
@@ -156,6 +158,11 @@ jobs:
           ok(49)
           p = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/prefs.json"))
           assert p["options.columns"] == ["bid", "ask", "iv", "delta"], p
+          # Saved strategies (item 13): the agent's strategy saved in strategies.json, listed back.
+          ok(50); ok(51)
+          assert any(x["name"] == "Agent spread" for x in text(52)), text(52)
+          sv = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/strategies.json"))
+          assert any(x["name"] == "Agent spread" for x in sv), sv
           print("MCP OK")
           PY
           pkill -f target/release/chartizer || true
@@ -250,6 +257,7 @@ jobs:
           screen curve-crude CHARTIZER_DEMO=1 CHARTIZER_SYMBOL=CL1! CHARTIZER_POPUP=curve CHARTIZER_CURVE_OVERLAYS=1M,1Y
           screen options-chain CHARTIZER_DEMO=1 CHARTIZER_POPUP=options
           screen options-columns CHARTIZER_DEMO=1 CHARTIZER_POPUP=options CHARTIZER_OPTIONS_COLUMNS=1
+          screen options-saved CHARTIZER_DEMO=1 CHARTIZER_POPUP=options CHARTIZER_OPTIONS_PRESET="Iron condor" CHARTIZER_OPTIONS_SAVE="Condor test"
           screen options-condor-dark CHARTIZER_DEMO=1 CHARTIZER_POPUP=options CHARTIZER_OPTIONS_PRESET="Iron condor" CHARTIZER_DARK=1
           screen portfolios CHARTIZER_DEMO=1 CHARTIZER_POPUP=portfolios
           run style-area CHARTIZER_DEMO=1 CHARTIZER_SETTINGS='{"chartStyle":{"type":"Area","areaOpacity":0.5,"lineColor":"#E91E63","lineWidth":3}}'

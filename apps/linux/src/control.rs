@@ -340,7 +340,7 @@ fn apply(state: &Shared, ui: &Rc<Ui>, ch: &Value) {
     }
     // The options builder's commands show the Options window, as on the Mac.
     if ch["panel"] == "options" {
-        let _ = WidgetExt::activate_action(&ui.window, "win.options", None);
+        crate::options::show_builder(ui);
     }
     if ch["chart"] == true {
         crate::settings::save(state);
