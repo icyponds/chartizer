@@ -2,8 +2,8 @@
 //! price axis: "%", "log", "inv" (inverted), "ETH" (extended hours, only for symbols that have them) and "auto"
 //! (auto-fit). A drag on the price axis stretches or squeezes the scale (auto-fit goes off); a double-click on the
 //! axis puts auto-fit back. The switches are saved with the chart settings (chart.json), ETH in prefs.json.
-//! Debug hook: CHARTIZER_SCALE=invert,log,percent,noauto,stretch (applied once after the first load; `stretch` drags
-//! the axis by 120 points).
+//! Debug hook: CHARTIZER_SCALE=invert,log,percent,noauto,stretch,pane (applied once after the first load; `stretch` drags
+//! the axis by 120 points, `pane` the first indicator pane's axis).
 
 use crate::{env, Shared, Ui};
 use adw::prelude::*;
@@ -171,6 +171,16 @@ pub fn debug_hook(state: &Shared, ui: &Rc<Ui>) {
                         st.s.command(&json!({"cmd":"scaleDragTo","dy":120}));
                     }
                     st.s.command(&json!({"cmd":"scaleDragEnd"}));
+                }
+                // The first indicator pane under the chart squeezed on its axis (a drag 120 points down).
+                "pane" => {
+                    let (w, h) = st.s.size;
+                    let p = st.s.chart.plot_rect(w, h);
+                    let (x, y) = (p.max_x() + AXIS_WIDTH / 2.0, p.max_y() + 20.0);
+                    if st.s.command(&json!({"cmd":"paneAxisBegin","x":x,"y":y}))["pane"].is_u64() {
+                        st.s.command(&json!({"cmd":"paneAxisTo","dy":120}));
+                        st.s.command(&json!({"cmd":"paneAxisEnd"}));
+                    }
                 }
                 _ => {}
             }

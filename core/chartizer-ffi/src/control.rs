@@ -324,6 +324,11 @@ fn files_of(state: &Value) -> Value {
 }
 
 /// Forgets the agent's undo history (tests; a shell may call it when the person turns AI control off).
+/// The options builder for a shell's Options window (more::options_builder).
+pub fn options_builder(v: &Value) -> Value {
+    more::options_builder(v)
+}
+
 pub fn clear_undo() {
     if let Ok(mut u) = UNDO.lock() {
         u.clear();
@@ -537,7 +542,11 @@ pub fn run(s: Option<&mut Session>, req: &Value) -> Value {
     }
     if name == "note_edit" {
         let mut ctx = Ctx { s, state, changes: Map::new(), demo: false };
-        return more::note_edit(&mut ctx);
+        return more::note_edit(&mut ctx, args.get("before"));
+    }
+    if name == "edit_snapshot" {
+        let ctx = Ctx { s, state, changes: Map::new(), demo: false };
+        return json!({"ok": true, "result": more::edit_snapshot(&ctx)});
     }
     let Some(c) = registry().into_iter().find(|c| c.name == name) else {
         return json!({"ok": false, "error": format!("Unknown command {name}")});

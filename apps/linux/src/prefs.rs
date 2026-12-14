@@ -41,6 +41,7 @@ pub fn save(state: &Shared) {
     let _ = std::fs::create_dir_all(&d);
     let old = std::fs::read_to_string(path()).unwrap_or_default();
     let _ = std::fs::write(path(), state.borrow().s.prefs.merge_into(&old));
+    crate::undo::changed();
 }
 
 /// Always light / dark, or the system's mode.

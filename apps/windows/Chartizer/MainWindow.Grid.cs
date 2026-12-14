@@ -213,6 +213,7 @@ public sealed partial class MainWindow
         active = i;
         chart = cells[i];
         SyncHeader();
+        ResetUndoBase();
     }
 
     private void SyncHeader()
@@ -244,6 +245,7 @@ public sealed partial class MainWindow
         if (i == active) { Load(null, null); return; }
         var h = cells[i];
         await Task.Run(() => { lock (chartLock) Native.Load(h, "", "", demo || cellDemo); });
+        RestoreZoom(i);
         Canvas.Invalidate();
         await LoadEventsAfter(h);
     }
@@ -323,13 +325,15 @@ public sealed partial class MainWindow
             ["sharedInterval"] = gridShared,
             ["ownInterval"] = gridOwn.DeepClone(),
             ["showWatchlist"] = watchlistShown,
+            ["frame"] = FrameJson(),
+            ["tabGroup"] = tabGroup,
+            ["tabShown"] = !hiddenAsTab,
         };
     }
 
     private void SaveGrid()
     {
-        Directory.CreateDirectory(ConfigDir);
-        File.WriteAllText(GridPath, Snapshot().ToJsonString());
+        WriteWindow(Snapshot());
     }
 
     /// <summary>Restores a GridSnapshot: its charts, with their symbols unless <paramref name="keepSymbols"/>.</summary>
@@ -375,7 +379,7 @@ public sealed partial class MainWindow
             PlaceLegend();
             return;
         }
-        if (File.Exists(GridPath) && JsonNode.Parse(File.ReadAllText(GridPath)) is { } saved)
+        if (SavedWindow() is { } saved)
         {
             if ((saved["cells"]?.AsArray().Count ?? 0) > 1) ApplySnapshot(saved, false);
             if ((bool?)saved["showWatchlist"] == false) SetWatchlistShown(false);
@@ -397,7 +401,10 @@ public sealed partial class MainWindow
             foreach (var p in group["presets"]!.AsArray())
             {
                 var preset = p!["preset"]!;
-                var b = new Button { Content = PresetIcon(preset), Padding = new Thickness(6, 4, 6, 4), Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0) };
+                // The grid in use is marked (checked), as the Mac's menu ticks it.
+                var on = JsonNode.DeepEquals(preset, gridPreset);
+                var b = new ToggleButton { Content = PresetIcon(preset), IsChecked = on, Padding = new Thickness(6, 4, 6, 4), BorderThickness = new Thickness(0) };
+                if (!on) b.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
                 ToolTipService.SetToolTip(b, (string?)p["name"]);
                 b.Click += (_, _) => { fly.Hide(); SetPreset(preset); };
                 row.Children.Add(b);
@@ -491,6 +498,14 @@ public sealed partial class MainWindow
         var inc = new ToggleMenuFlyoutItem { Text = "Include symbol", IsChecked = include };
         inc.Click += (_, _) => EditLayouts(new JsonObject { ["op"] = "includeSymbol", ["on"] = inc.IsChecked });
         m.Items.Add(inc);
+        // Another window, its own charts (File > New Window on the Mac).
+        m.Items.Add(new MenuFlyoutSeparator());
+        var nw = new MenuFlyoutItem { Text = "New window", KeyboardAcceleratorTextOverride = "Ctrl+N" };
+        nw.Click += (_, _) => OpenNewWindow();
+        m.Items.Add(nw);
+        var nt = new MenuFlyoutItem { Text = "New tab", KeyboardAcceleratorTextOverride = "Ctrl+T" };
+        nt.Click += (_, _) => OpenNewTab();
+        m.Items.Add(nt);
         return m;
     }
 

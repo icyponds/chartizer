@@ -94,6 +94,10 @@ pub fn install(state: &Shared, ui: &Rc<Ui>, entry: &gtk::SearchEntry) {
                 (false, true) => "Enter opens the selected one · ↑↓ to move",
             });
             *hits.borrow_mut() = list;
+            // Answers that come after the tab closed (or while it is hidden) show nothing.
+            if !pop.parent().is_some_and(|w| w.is_mapped()) {
+                return;
+            }
             if pop.is_visible() {
                 pop.present(); // re-size to the new rows
             } else {

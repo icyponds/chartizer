@@ -523,6 +523,8 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
         "controlTools" => control::tools(),
         "controlInfo" => control::info(v["command"].as_str().unwrap_or("")),
         // Shell commands' shared logic: a grid's shared / own timeframes, the bubble show_event_card means.
+        // How many agent steps the core can undo (a shell keeping its own window steps orders them by it).
+        "controlUndoDepth" => serde_json::json!({"depth": control::undo_depth()}),
         "controlShellSupports" => serde_json::json!({"supported": control::shell_supports(v["command"].as_str().unwrap_or(""), v["platform"].as_str().unwrap_or(""))}),
         // A grid's name ("2x1", "1+2"…) and its charts' indicators by short name, for a shell's list_windows.
         "gridName" => serde_json::json!({"name": GridPreset::from_json(&v["preset"]).map(|p| p.name()).unwrap_or_default()}),
@@ -561,6 +563,17 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
         // `{"fn":"indexFeedSet","prefs","symbol","feed"}` (feed "automatic" for none) → `{"prefs"}` (the new prefs.json
         // text, picks loaded) or `{"error"}`. `{"fn":"perpStats","symbol","demo"?}` (blocks) → get_perp_stats' answer,
         // with "line" ("funding 0.0013%/1h · OI $1.24B"), or `{"error"}`.
+        // The date fields' quick dates (DateField.presetList) in the device's zone: {"zone"?: IANA id, "offset"?:
+        // seconds east of UTC, "now"?: Unix seconds} → [{"short", "date" (Unix seconds), "title"}].
+        "datePresets" => {
+            use chrono::TimeZone;
+            let now = v["now"].as_f64().map(|t| t as i64).unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0));
+            let list = match v["zone"].as_str().and_then(|z| z.parse::<chrono_tz::Tz>().ok()) {
+                Some(tz) => tz.timestamp_opt(now, 0).single().map(|d| chartizer_core::date_presets::presets(&d)),
+                None => chrono::FixedOffset::east_opt(v["offset"].as_i64().unwrap_or(0) as i32).and_then(|o| o.timestamp_opt(now, 0).single()).map(|d| chartizer_core::date_presets::presets(&d)),
+            };
+            Value::Array(list.unwrap_or_default().into_iter().map(|(s, d, t)| json!({"short": s, "date": d, "title": t})).collect())
+        }
         "indexFeeds" => chartizer_data::index::info(v["symbol"].as_str().unwrap_or("")).unwrap_or(Value::Null),
         "indexFeedSet" => match chartizer_data::index::set_choice(v["prefs"].as_str().unwrap_or("{}"), v["symbol"].as_str().unwrap_or(""), v["feed"].as_str()) {
             Ok(t) => json!({"prefs": t}),
@@ -570,6 +583,10 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
             let r = control::run(None, &json!({"command": "get_perp_stats", "args": {"symbol": v["symbol"]}, "state": {"demo": v["demo"]}}));
             if r["ok"] == true { r["result"].clone() } else { json!({"error": r["error"]}) }
         }
+        // The options builder AI control edits (Options window): `{"fn":"optionsBuilder","set"?}` → `{"strategy":
+        // {name, symbol, multiplier, model, rate, yield, view, legs: [{kind, quantity, strike, expiry, price, iv}]}, "spot",
+        // "daysForward", "ivShift"}` or null; `set` (that shape, or null) puts the window's strategy there first.
+        "optionsBuilder" => control::options_builder(v),
         // Ticker logos: which one (logoKind), the disk copy, fetch / re-check, keep (swift_data.rs; chartizer_data::logos).
         f if f.starts_with("logo") => swift_call::call(v),
         // The Mac and iOS apps (swift_call.rs; they call it through cz_swift_call).

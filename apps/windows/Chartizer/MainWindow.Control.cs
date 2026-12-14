@@ -158,6 +158,21 @@ public sealed partial class MainWindow
         var args = req["args"] as JsonObject ?? new JsonObject();
         if (name == "list") return JsonNode.Parse(Native.Control(IntPtr.Zero, """{"command":"list"}"""))!;
         var kind = (string?)Call(new { fn = "controlInfo", command = name })?["kind"] ?? "";
+        // The agent's undo: its latest window or grid change first, else the core's chart step.
+        if (name == "undo") return await OnUi(() => AgentUndo(args));
+        // Window and grid commands: what they changed in the windows is a step of the agent's undo.
+        if (kind is "session" or "shell")
+        {
+            var (before, depth0) = await OnUi(() => (GridsNow(), CoreUndoDepth()));
+            var r = await RunWindowCommand(req, name, kind, args);
+            await OnUi(() => { NoteWindowSteps(before, depth0); return true; });
+            return r;
+        }
+        return await RunWindowCommand(req, name, kind, args);
+    }
+
+    private async Task<JsonNode> RunWindowCommand(JsonObject req, string name, string kind, JsonObject args)
+    {
         switch (kind)
         {
             case "data":
@@ -187,10 +202,11 @@ public sealed partial class MainWindow
                 var check = JsonNode.Parse(Native.Control(IntPtr.Zero, new JsonObject { ["command"] = name, ["args"] = args.DeepClone() }.ToJsonString()));
                 if ((bool?)check?["shell"] != true) return check ?? ControlError("No answer");
                 var checkedArgs = check["args"] as JsonObject ?? new JsonObject();
-                return await OnUiAsync(() => RunShellCommand(name, checkedArgs));
+                return await OnUiAsync(() => TargetWindow(checkedArgs).RunShellCommand(name, checkedArgs));
             }
             case "session":
-                return await OnUi(() => RunSession(name, args, true));
+                // Window N's active chart (the core checked N against window_count), else the window in front.
+                return await OnUi(() => TargetWindow(args).RunSession(name, args, true));
             default:
                 return JsonNode.Parse(Native.Control(IntPtr.Zero, req.ToJsonString()))!;
         }
@@ -210,6 +226,8 @@ public sealed partial class MainWindow
         ["strategies"] = File.Exists(StrategiesPath) ? File.ReadAllText(StrategiesPath) : "",
         // The active chart (0-based) and how many: the core answers `chart` for the active one only.
         ["grid"] = new JsonObject { ["preset"] = gridPreset.DeepClone(), ["sync"] = gridSync.DeepClone(), ["active"] = active, ["cells"] = cells.Count },
+        // Several windows: a command's `window` N up to this.
+        ["window_count"] = OpenWindows.Count,
     };
 
     /// <summary>A chart command on the UI thread, then what it changed applied.</summary>
@@ -219,7 +237,15 @@ public sealed partial class MainWindow
         string raw;
         lock (chartLock) raw = Native.Control(chart, q.ToJsonString());
         var r = JsonNode.Parse(raw) as JsonObject ?? new JsonObject { ["ok"] = false, ["error"] = "No answer" };
-        if (r["changes"] is JsonObject ch) ApplyControlChanges(ch);
+        if (r["changes"] is JsonObject ch)
+        {
+            // An agent's change has its own undo (the notice, the undo tool): not a step of yours.
+            var was = restoring;
+            restoring = true;
+            try { ApplyControlChanges(ch); }
+            finally { restoring = was; }
+            if (!was) ResetUndoBase();
+        }
         if (toast && (bool?)r["mutates"] == true) ShowAgentNotice(name);
         return r;
     }
@@ -250,15 +276,24 @@ public sealed partial class MainWindow
             prefs.Remove("dark");
             prefs.Remove("timeZoneTitle");
             SetPref(prefs);
+            // prefs.json keys the shell reads itself (collapsed watchlist sections).
+            ShowWatchlist();
         }
+        // set_preferences drawing_tools_folded: the strip is the shell's.
+        if (ch["toolRailCollapsed"] is JsonValue tr && tr.TryGetValue<bool>(out var folded)) SetToolRailFolded(folded);
         if (ch["strategies"] is JsonValue sv && sv.TryGetValue<string>(out var strategies))
         {
             Directory.CreateDirectory(ConfigDir);
             File.WriteAllText(StrategiesPath, strategies);
         }
         // The options builder's commands show the Options dialog, as on the Mac.
-        if ((string?)ch["panel"] == "options" && OpenDialogs().Count == 0)
-            _ = OpenOptions().ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+        // An open Options dialog shows the strategy the agent built or loaded.
+        if ((string?)ch["panel"] == "options")
+        {
+            if (optionsFromBuilder != null) optionsFromBuilder();
+            else if (OpenDialogs().Count == 0)
+                _ = OpenOptions(fromBuilder: true).ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+        }
         var layout = ch["applyLayout"] as JsonObject;
         if (layout != null) ApplyLayout((JsonObject)layout.DeepClone());
         if ((bool?)ch["chart"] == true)
@@ -323,10 +358,10 @@ public sealed partial class MainWindow
             undo.Click += (_, _) =>
             {
                 b.IsOpen = false;
-                RunSession("undo", new JsonObject(), false);
+                AgentUndo(new JsonObject());
             };
             bar.ActionButton = undo;
-            Grid.SetRowSpan(bar, 2);
+            Grid.SetRowSpan(bar, Root.RowDefinitions.Count);
             Grid.SetColumnSpan(bar, 2);
             Root.Children.Add(bar);
             agentBar = bar;

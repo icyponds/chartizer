@@ -11,7 +11,7 @@ APP=${CHARTIZER_DIST:-dist}/Chartizer-iOS-sim.app; BID=io.github.icypools.charti
 RT=$(xcrun simctl list runtimes | grep -o 'com.apple.CoreSimulator.SimRuntime.iOS-[0-9-]*' | tail -1)
 DEV=$(xcrun simctl create chartizer-smoke "${1:-iPhone 18 Pro}" "$RT")
 OUT=$(mktemp -d)
-cleanup() { xcrun simctl shutdown "$DEV" >/dev/null 2>&1; xcrun simctl delete "$DEV" >/dev/null 2>&1; rm -rf "$OUT"; }
+cleanup() { xcrun simctl shutdown "$DEV" >/dev/null 2>&1 || true; xcrun simctl delete "$DEV" >/dev/null 2>&1 || true; rm -rf "$OUT"; }
 trap cleanup EXIT
 xcrun simctl boot "$DEV"; xcrun simctl bootstatus "$DEV" -b >/dev/null
 xcrun simctl install "$DEV" "$APP"

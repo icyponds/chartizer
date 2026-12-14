@@ -185,6 +185,7 @@ fn edit(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, op: Value) -> Option<
         let f = r["file"].as_str().unwrap_or("").to_string();
         let _ = std::fs::create_dir_all(config_dir());
         let _ = std::fs::write(path(), &f);
+        crate::undo::changed();
         ed.borrow_mut().file = f;
     }
     if let Some(id) = r["id"].as_str() {
@@ -193,6 +194,7 @@ fn edit(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, op: Value) -> Option<
     if let Some(w) = r["watchlists"].as_str().and_then(chartizer_core::watchlist::WatchlistFile::parse) {
         crate::save_lists(&w);
         state.borrow_mut().lists = w;
+        crate::windows::lists_changed(state);
         fill_list(state, ui);
     }
     None
@@ -290,6 +292,14 @@ fn editor(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, body: &gtk::Box, v:
     {
         let (op, id) = (op.clone(), id.clone());
         start.connect_apply(move |e| op(json!({"op": "set", "id": id, "start": e.text().to_string()}), true));
+    }
+    {
+        let (op, id, start2) = (op.clone(), id.clone(), start.clone());
+        start.add_suffix(&crate::dates::presets_button(move |t| {
+            let d = crate::dates::format(t, false);
+            start2.set_text(&d);
+            op(json!({"op": "set", "id": id, "start": d}), true);
+        }));
     }
     sg.add(&start);
     let sv = adw::SpinRow::with_range(1.0, 1e12, 1000.0);

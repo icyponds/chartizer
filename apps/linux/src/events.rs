@@ -126,7 +126,9 @@ pub fn card(ui: &Rc<Ui>, spot: &Value, x: f64, y: f64) -> gtk::Popover {
         let p = p.clone();
         glib::idle_add_local_once(move || p.unparent());
     });
-    pop.popup();
+    if pop.parent().is_some_and(|w| w.is_mapped()) {
+        pop.popup();
+    }
     pop
 }
 

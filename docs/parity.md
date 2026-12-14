@@ -22,107 +22,93 @@ against the code of each shell on 2026-12-14.
 | Data: Yahoo (stocks, ETFs, indices, futures, FX, rates), Coinbase, Kraken, Binance, OKX, Hyperliquid, CNBC yields, Deribit DVOL, crypto market caps and dominance | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | chartizer-data |
 | FRED series, optional FRED API key | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-14 tests | Mac / iPhone try FRED's free download first and use the key when it fails; Linux / Windows / Android need the key (FRED blocks the free download for them). The key stays in the OS secure store (Keychain, libsecret, Credential Manager, Android Keystore), never reachable through AI control |
 | Crypto feed picker (venue, spot, perp) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
-| Hyperliquid perp funding and open interest under the quote | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 1 |
-| Index sources for NAS100 / US500 / US30 / US2000 (Hyperliquid perp, CME futures, cash index) | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 2 |
+| Hyperliquid perp funding and open interest under the quote | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
+| Index sources for NAS100 / US500 / US30 / US2000 (Hyperliquid perp, CME futures, cash index) | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
 | Brokerage data sources (Schwab, E*TRADE, tastytrade, Tradier, Alpaca): order, on / off, sign in, test, status, setup help (ⓘ), Yahoo fallback | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI; iOS 2026-12-13 UI test | Core `chartizer_data::broker`; keys in the OS secure store; sign-ins per device. Not tested against live accounts |
 | Interactive Brokers (Client Portal Gateway) | ✓ | n/a | ✓ | ✓ | n/a | 2026-12-13 CI | n/a: IBKR's gateway runs on a computer and is reached at localhost; a phone can't reach it (Android lists it as unavailable, with that reason) |
 | Cache: last copy at once while refreshing, compact entries, 200 MB cap (least recently used out), Settings → Data Sources → Cache with Clear cache | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-14 sim, Linux build, Windows / Android CI | core cache.rs |
 | Watchlists: several lists, sections, add / remove / reorder / move to a section, rename list or section | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI; iOS 2026-12-13 UI test | Core `WatchlistFile::apply` |
-| Watchlist: collapse a section | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 3 |
-| Watchlist tab strip (several lists side by side) | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 3 |
+| Watchlist: collapse a section | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
+| Watchlist tab strip (several lists side by side) | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
 | Watchlist rows: live price and change, tick flash, names under symbols (futures, econ, bonds, crypto, "Spread") | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core `chartizer_data::stream`, `names` |
-| Watchlist rows: ticker logos | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 4. Core logos.rs fetches and re-checks them; only the Apple shells draw them |
-| Watchlist rows: flag, extended-hours price, D (delayed) / EOD badges | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 5 |
+| Watchlist rows: ticker logos | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | Core logo.rs picks the logo and logos.rs fetches and re-checks them; Apple, Linux and Android draw them |
+| Watchlist rows: flag, extended-hours price, D (delayed) / EOD badges | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
 | Chart: 13 chart types, volume, last-price tag | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | The core's draw list, painted with Core Graphics / Cairo / Win2D / Android canvas |
-| Chart style: bar thickness, area fill, baseline level and the other style settings | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 6 (themes and their colors are there) |
+| Chart style: bar thickness, area fill, baseline level and the other style settings | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
 | Pan, zoom, crosshair and OHLC legend | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Drag / wheel; touch: drag, pinch, long-press crosshair |
-| Zoom remembered per chart as candle width (holds across timeframes) | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 7 |
+| Zoom remembered per chart as candle width (holds across timeframes) | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
 | Timeframes: all 24, starred ones as chips | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | prefs.json `tf.favorites` |
-| Scale: log, %, invert, auto, ETH (floating capsule) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
-| Price-axis stretch and double-click / double-tap to fit: main chart | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI; iOS 2026-12-13 UI test | |
-| Price-axis stretch: indicator panes | ✓ | ✓ | open | open | ✓ | iOS 2026-12-13 UI test; Android 2026-12-14 CI | Open: 8 |
+| Scale: log, %, invert, auto, ETH (floating capsule) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI |  |
+| Price-axis stretch and double-click / double-tap to fit: main chart | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI; iOS 2026-12-13 UI test |  |
+| Price-axis stretch: indicator panes | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-13 UI test; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
 | Indicators: add, remove, panes, every input, source, MA type, line styles, levels, decimals, my default / reset | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Saved as Swift's Study shape |
-| Moving averages editor (8 types, source, offset, width, dash) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
-| VWAP anchors (period, bars in view, date) and ±σ bands | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 9 |
+| Moving averages editor (8 types, source, offset, width, dash) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI |  |
+| VWAP anchors (period, bars in view, date) and ±σ bands | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
 | Volume profiles (visible range, fixed period, style, outline width, opacity) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Opacity is a number field on Linux / Windows / Android, a slider on Apple |
 | Net Dollar Volume | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
-| Net Dollar Volume: one rule for leaving out a venue and for two markets of one venue | open | open | open | open | open | 2026-12-14 tests | Open: 25 |
+| Net Dollar Volume: one rule for leaving out a venue and for two markets of one venue | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-14 tests | A venue is left out when an excluded entry matches its code or title in any case; two markets of one venue (USD and USDT) add up. Core `net_volume::is_excluded` / `venue_plan` / `venue_sum`, which every shell calls (the Mac and iPhone through nvPlan / nvVenues, the others through chartizer-data) |
 | Compare symbols, formulas | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
 | Drawing tools (11), magnet, select / drag / delete / color, date & price range label | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI; iOS 2026-12-13 UI test | |
-| Drawing tools strip folds to one button (AI: `set_preferences` `drawing_tools_folded`) | ✓ | n/a | open | open | ✓ | Mac; Android 2026-12-14 CI | n/a: the iPhone's drawing bar shows only while drawing (from the pencil), so there is nothing to fold. Open: 10 |
-| Select a line, volume, profile or pane on the chart and remove it | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 11 (drawings can be selected everywhere) |
-| Visual order of what's under the pointer, Arrange all | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 11 |
+| Drawing tools strip folds to one button (AI: `set_preferences` `drawing_tools_folded`) | ✓ | n/a | ✓ | ✓ | ✓ | Mac; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | n/a: the iPhone's drawing bar shows only while drawing (from the pencil), so there is nothing to fold. |
+| Select a line, volume, profile or pane on the chart and remove it | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
+| Visual order of what's under the pointer, Arrange all | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
 | Events: E / D bubbles and cards | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
 | Financials: all five tabs, estimates, dividends | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core fin_view |
 | Futures curve and structure | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core curve_view |
 | Options: chain, expiries, greeks, all strikes | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
-| Options: Columns choice | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 12 (Linux / Windows show five fixed columns) |
+| Options: Columns choice | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
 | Options: strategy builder (presets, legs, payoff at expiry and on a date, IV shift, stats) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core options_view |
-| Options: saved strategies; the window shows the strategy an AI agent builds | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 13 |
-| Options: one rule for "same expiry" (which calendar day a leg's contract is matched on) | open | open | open | open | open | 2026-12-14 tests | Open: 24 |
-| Options: payoff zoom (pinch / drag / double-tap, wheel on desktop) | ✓ | ✓ | open | open | ✓ | iOS 2026-12-13 UI test; Android 2026-12-14 CI | Open: 14 |
-| Panel title switches the symbol in place (Financials, Options, futures curve) | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 15 |
-| Portfolios (PF: / PFGEO:), editor, list, duplicate, delete, Portfolios watchlist | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
-| Typed dates with a calendar and presets (portfolio start, VWAP anchor) | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 16 (dates can be typed or picked, without presets) |
+| Options: saved strategies; the window shows the strategy an AI agent builds | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
+| Options: one rule for "same expiry" (which calendar day a leg's contract is matched on) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-14 tests | The same New York calendar day (the exchange's), whatever the device's zone. Core `option_chain::same_day` in `options_view` (adding a leg, presets, moving a strike), which every shell calls; the Mac and iPhone no longer pass their zone, and their chain table's leg marks and expiry strip use the core's New York day too |
+| Options: payoff zoom (pinch / drag / double-tap, wheel on desktop) | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-13 UI test; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
+| Panel title switches the symbol in place (Financials, Options, futures curve) | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
+| Portfolios (PF: / PFGEO:), editor, list, duplicate, delete, Portfolios watchlist | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI |  |
+| Typed dates with a calendar and presets (portfolio start, VWAP anchor) | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
 | Multi-chart grid (23 presets), per-chart timeframes, saved layouts | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | layouts.json in the Swift shape |
-| Appearance, 8 theme families (light and dark), custom themes with editor, export / import | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
-| Extended-hours shading color and opacity | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 17 |
-| Time zone of the time axis, plus your own zone; right margin | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
+| Appearance, 8 theme families (light and dark), custom themes with editor, export / import | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI |  |
+| Extended-hours shading color and opacity | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
+| Time zone of the time axis, plus your own zone; right margin | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI |  |
 | Settings: every setting, Reset to defaults | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Grouped as each platform does it (Mac tabs, iPhone pages, libadwaita pages, one Windows dialog, the Android Settings tab) |
 | Sync (iCloud Drive on Apple, a picked folder elsewhere; same files) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core `chartizer_core::sync` |
-| Settings export / import to a file | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 18 |
-| Undo / redo of your own changes | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 19 (Linux / Windows undo only AI changes) |
-| Menus mark the current choice with a checkmark | ✓ | ✓ | open | open | ✓ | iOS 2026-12-13 UI test; Android 2026-12-14 CI | Open: 20 (some menus do) |
+| Settings export / import to a file | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
+| Undo / redo of your own changes | ✓ | ✓ | ✓ | ✓ | open | iOS 2026-12-12 sim; Linux 2026-12-14 CI; Windows 2026-12-14 CI | Open: 19 (Windows undoes only AI changes) |
+| Menus mark the current choice with a checkmark | ✓ | ✓ | ✓ | ✓ | ✓ | iOS 2026-12-13 UI test; Linux 2026-12-14 CI; Windows 2026-12-14 CI; Android 2026-12-14 CI | |
 | Menus in the platform's own place | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Mac menu bar, iPhone touch menus, GNOME main menu, WinUI command bar, Android menus |
-| Keyboard shortcuts (undo, timeframes, panels) | ✓ | n/a | open | open | n/a | Mac | n/a: touch apps, no keyboard expected. Open: 21 (Linux / Windows have Ctrl+, and the panel keys only) |
-| Several windows, window tabs | ✓ | n/a | open | open | n/a | Mac | n/a: a phone app has one window. Open: 22 |
+| Keyboard shortcuts (undo, timeframes, panels) | ✓ | n/a | ✓ | ✓ | n/a | Mac; Linux 2026-12-14 CI; Windows 2026-12-14 CI | n/a: touch apps, no keyboard expected |
+| Several windows, window tabs | ✓ | n/a | ✓ | ✓ | n/a | Mac; Linux 2026-12-14 CI; Windows 2026-12-14 CI | n/a: a phone app has one window |
 | AI control (MCP server, `chartizer-mcp`), off by default, Undo notice | ✓ | n/a | ✓ | ✓ | n/a | 2026-12-14 tests | n/a: the owner decided the iPhone and Android have no AI control: "no new way into the phone" (a phone app can't host a server other apps reach without opening it to every app on the device). Keys, sign-ins and the AI-control switch stay unreachable |
-| AI control: window and grid commands, and undoing them | ✓ | n/a | open | open | n/a | 2026-12-14 tests | n/a: no AI control on phones. Open: 23 (the commands work on Linux / Windows; `new_window` / `new_tab` and undo of window / grid commands don't) |
+| AI control: window and grid commands, and undoing them | ✓ | n/a | ✓ | ✓ | n/a | 2026-12-14 tests; Linux 2026-12-14 CI; Windows 2026-12-14 CI | n/a: no AI control on phones |
 
 ## Open items
 
 Gaps found in the 2026-12-14 audit (24 and 25 carried over from the port). Each lands on every platform that lacks
 it, in one change. Technical follow-ups that aren't platform gaps are in `docs/follow-ups.md`.
 
-1. Hyperliquid perps on Linux and Windows don't show funding and open interest under the quote (and the AI
-   tool `get_perp_stats` answers that it isn't available on Linux and Windows).
-2. Linux and Windows have no way to pick the source of NAS100 / US500 / US30 / US2000 (Hyperliquid perp,
-   CME futures or the cash index); they always use the default and don't show which one (`list_index_feeds` and
-   `set_index_feed` aren't available there either).
-3. Watchlists on Linux and Windows: sections can't be collapsed, and there is no tab strip of lists (one
-   list at a time from a menu).
-4. Linux and Windows show no ticker logos (watchlist rows, Financials, Options).
-5. Watchlist rows on Linux and Windows have no flag, no extended-hours price and no D / EOD badge for
-   delayed data.
-6. The chart style settings (bar thickness, area fill, baseline level …) are missing on Linux and Windows;
-   only themes and their colors can be set.
-7. Linux and Windows don't remember each chart's zoom: switching timeframes or restarting resets it.
-8. The price axis of an indicator pane can't be stretched on Linux and Windows (the main chart's can).
-9. VWAP on Linux and Windows has no anchor choice (period, bars in view, date) and no ±σ bands.
-10. The drawing tools strip can't be folded on Linux or Windows, and the AI command that folds it does
-    nothing there.
-11. On Linux and Windows only drawings can be clicked and removed; lines, volume, profiles and panes can't,
-    and there is no Visual order / Arrange all.
-12. Options on Linux and Windows have no Columns choice.
-13. The Options builder on Linux and Windows keeps its own strategy: no saved strategies (save, list, load),
-    and a strategy an AI agent builds opens the Options window without showing it there.
-14. The options payoff chart can't be zoomed or panned on Linux and Windows.
-15. On Linux and Windows the Financials, Options and futures curve titles don't switch the symbol in place.
-16. Date fields on Linux and Windows have no presets menu.
-17. The extended-hours shading color and opacity can't be set on Linux and Windows (only through AI control).
-18. Linux and Windows can't export or import settings to a file (sync works).
-19. Linux, Windows and Android have no undo / redo of your own changes (Linux / Windows undo only what an AI agent
-    did).
-20. Menus on Linux and Windows don't all mark the current choice with a checkmark.
-21. Linux and Windows have only a few keyboard shortcuts (Settings, Financials, Options, Esc / Delete for drawings).
-22. Linux and Windows have one window: no second window or window tabs.
-23. On Linux and Windows the AI agent's window and grid commands can't be undone, and `new_window` / `new_tab`
-    answer that they aren't available.
-24. Options: when a leg takes a chain's contract or a moved strike is filled, "same expiry" is the device's calendar
-    day on the Mac and iPhone but the New York day on Linux, Windows and Android. Pick one rule for all five.
-25. Net Dollar Volume: on Linux, Windows and Android a venue is left out by its code or title in any case, and two
-    markets of one venue (USD and USDT) add up; on the Mac and iPhone a venue is left out by its exact code only, and
-    the last market read under a name counts. Pick one rule for all five.
+1. (Closed: Android shows Hyperliquid perp funding and open interest under the quote.)
+2. (Closed: Android picks the NAS100 / US500 / US30 / US2000 source and shows which one.)
+3. (Closed: Android collapses watchlist sections and has the tab strip of lists.)
+4. (Closed: Android shows ticker logos.)
+5. (Closed: Android's watchlist rows have the flag, the extended-hours price and the D / EOD badges.)
+6. (Closed: Android has the chart style settings.)
+7. (Closed: Android remembers each chart's zoom as candle width.)
+8. (Closed: an indicator pane's price axis stretches on Android.)
+9. (Closed: VWAP on Android has the anchors and ±σ bands.)
+10. (Closed: Android folds the drawing tools strip, kept in the same preference the AI command sets on the desktops.)
+11. (Closed: Android selects and removes lines, volume, profiles and panes, with Visual order and Arrange all.)
+12. (Closed: Android has the Options Columns choice.)
+13. (Closed: Android has saved strategies and shows a strategy set in the builder.)
+14. (Closed: Android zooms and pans the payoff chart.)
+15. (Closed: Android's Financials, Options and futures curve titles switch the symbol in place.)
+16. (Closed: Android's date fields have the presets menu.)
+17. (Closed: Android sets the extended-hours shading color and opacity.)
+18. (Closed: Android exports and imports settings to a file.)
+19. Android has no undo / redo of your own changes.
+20. (Closed: Android's menus mark the current choice with a checkmark.)
+21. (Closed: every desktop has the Mac's keyboard shortcuts.)
+22. (Closed: Linux and Windows have several windows and window tabs.)
+23. (Closed: on Linux and Windows the agent's window and grid commands work and undo.)
+24. (Closed: "same expiry" is the New York day on all five; the Mac and iPhone used the device's day.)
+25. (Closed: on all five a venue is left out by code or title in any case, and a venue's USD and USDT markets add up.)
 
 ## Platform notes
 

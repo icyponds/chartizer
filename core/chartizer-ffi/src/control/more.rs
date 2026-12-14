@@ -88,19 +88,19 @@ fn option_column_ids() -> Vec<String> {
 
 // MARK: - Shell commands
 
-/// What each shell implements of the `Kind::Shell` commands (the Mac runs them all in Control.swift). The Linux and
-/// Windows apps have one window and no window tabs: `list_tabs` shows that one tab, `select_tab` / `close_tab` /
-/// `close_window` answer for it, and opening a second window or tab is "not available" there (`unavailable`). Android
+/// What each shell implements of the `Kind::Shell` commands (the Mac runs them all in Control.swift), per shell: Linux
+/// opens several windows (no window tabs yet: `new_tab` is "not available" there, `unavailable`), Windows several
+/// windows and window tabs. Android
 /// has no AI-control transport (no `chartizer-mcp` connection; docs/parity.md), so it is in no list.
 pub const SHELL_SUPPORT: &[(&str, &[&str])] = &[
     ("screenshot", &["mac", "linux", "windows"]),
     ("open_panel", &["mac", "linux", "windows"]),
     ("open_settings", &["mac", "linux", "windows"]),
     ("list_windows", &["mac", "linux", "windows"]),
-    ("new_window", &["mac"]),
+    ("new_window", &["mac", "linux", "windows"]),
     ("close_window", &["mac", "linux", "windows"]),
     ("list_tabs", &["mac", "linux", "windows"]),
-    ("new_tab", &["mac"]),
+    ("new_tab", &["mac", "linux", "windows"]),
     ("select_tab", &["mac", "linux", "windows"]),
     ("close_tab", &["mac", "linux", "windows"]),
     ("show_watchlist", &["mac", "linux", "windows"]),
@@ -322,9 +322,11 @@ pub(super) fn check_args(c: &Command, args: &Value, state: &Value) -> Result<(),
         return Ok(());
     }
     let a = Args(args);
+    // A shell with several windows says how many (`state.window_count`) and runs the command on that window's chart.
     if let Some(w) = a.f64("window").map(|w| w as i64) {
-        if w != 1 {
-            return Err(format!("No window {w}; there are 1"));
+        let count = state["window_count"].as_i64().unwrap_or(1).max(1);
+        if w < 1 || w > count {
+            return Err(format!("No window {w}; there are {count}"));
         }
     }
     if let Some(n) = a.f64("chart").map(|n| n as i64) {
@@ -549,12 +551,23 @@ fn edit_state() -> Value {
     json!({"can_undo": u, "can_redo": r})
 }
 
-/// `note_edit`: the shell is about to apply a change the person made.
-pub(super) fn note_edit(ctx: &mut Ctx) -> Value {
+/// The state an edit puts back, as `edit_snapshot` gives it ({chart, files, builder}): for a shell that notes the
+/// person's changes after they happen (`note_edit` with `before`).
+pub(super) fn edit_snapshot(ctx: &Ctx) -> Value {
+    let s = snap_now(ctx);
+    json!({"chart": s.chart, "files": s.files, "builder": s.builder})
+}
+
+/// `note_edit`: the shell is about to apply a change the person made, or (`before`: an `edit_snapshot` taken
+/// earlier) has just applied one and hands the state from before it.
+pub(super) fn note_edit(ctx: &mut Ctx, before: Option<&Value>) -> Value {
     let t = now();
     let fresh = HISTORY.lock().map(|h| t - h.last_note > 1.0).unwrap_or(false);
     if fresh {
-        let snap = snap_now(ctx);
+        let snap = match before.filter(|b| b.is_object()) {
+            Some(b) => Snap { chart: b["chart"].clone(), files: b["files"].clone(), builder: b["builder"].clone() },
+            None => snap_now(ctx),
+        };
         push_edit(snap);
     }
     if let Ok(mut h) = HISTORY.lock() {
@@ -1436,6 +1449,22 @@ pub(super) fn builder_snapshot() -> Value {
         .ok()
         .and_then(|b| b.as_ref().map(|b| json!({"strategy": strategy_value(&b.strategy), "spot": b.spot, "daysForward": b.days_forward, "ivShift": b.iv_shift})))
         .unwrap_or(Value::Null)
+}
+
+/// The options builder for a shell's Options window (`{"fn":"optionsBuilder"}`): `set` (a snapshot as
+/// builder_snapshot gives, or null to clear) makes the window's strategy the one AI control's builder commands see;
+/// the answer is the builder as it stands (null before any), so a window shows the strategy an agent built.
+pub(crate) fn options_builder(v: &Value) -> Value {
+    if let Some(set) = v.get("set") {
+        let same = BUILDER.lock().ok().and_then(|b| b.as_ref().map(|b| b.strategy.symbol.eq_ignore_ascii_case(set["strategy"]["symbol"].as_str().unwrap_or("")))).unwrap_or(false);
+        if !same {
+            if let Ok(mut b) = BUILDER.lock() {
+                *b = None;
+            }
+        }
+        restore_builder(set);
+    }
+    builder_snapshot()
 }
 
 fn restore_builder(v: &Value) {

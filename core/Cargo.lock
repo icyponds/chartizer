@@ -141,6 +141,7 @@ dependencies = [
  "base64",
  "chartizer-core",
  "chartizer-data",
+ "chrono",
  "chrono-tz",
  "serde_json",
 ]

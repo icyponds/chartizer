@@ -173,7 +173,7 @@ struct OptionChainView: View {
                             }
                             .padding(.horizontal, 3)
                         }
-                        let sel = o.chain.map { Calendar.current.isDate($0.expiry, inSameDayAs: e) } ?? false
+                        let sel = o.chain.map { OptionDays.sameDay($0.expiry, e) } ?? false
                         Button {
                             Task { await store.loadOptionChain(symbol: o.chain?.symbol, expiry: e) }
                         } label: {
@@ -194,7 +194,7 @@ struct OptionChainView: View {
             }
             // The chosen expiry is always in view (the panel opens on the one about a month out).
             .onChange(of: o.chain?.expiry, initial: true) { _, e in
-                guard let e, let hit = o.chain?.expiries.first(where: { Calendar.current.isDate($0, inSameDayAs: e) }) else { return }
+                guard let e, let hit = o.chain?.expiries.first(where: { OptionDays.sameDay($0, e) }) else { return }
                 DispatchQueue.main.async { withAnimation { strip.scrollTo(hit, anchor: .center) } }
             }
             }
@@ -306,8 +306,8 @@ struct OptionChainView: View {
             return texts[i]
         }
         let legs = store.options.strategy.legs
-        let inCall = legs.contains { $0.kind == .call && $0.strike == k && Calendar.current.isDate($0.expiry, inSameDayAs: c.expiry) }
-        let inPut = legs.contains { $0.kind == .put && $0.strike == k && Calendar.current.isDate($0.expiry, inSameDayAs: c.expiry) }
+        let inCall = legs.contains { $0.kind == .call && $0.strike == k && OptionDays.sameDay($0.expiry, c.expiry) }
+        let inPut = legs.contains { $0.kind == .put && $0.strike == k && OptionDays.sameDay($0.expiry, c.expiry) }
         let itmTint = Color(red: 1, green: 0.96, blue: 0.82)
         return HStack(spacing: 0) {
             HStack(spacing: 0) { ForEach(cols) { cell($0, call, text(callTexts, $0)) } }
