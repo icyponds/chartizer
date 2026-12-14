@@ -113,7 +113,7 @@ class ChartModel(dark: Boolean, val filesDir: File) {
         for (i in 0 until all.length()) all.getJSONObject(i).getJSONArray("symbols").let { a -> for (j in 0 until a.length()) if (seen.add(a.getString(j))) out.put(a.getString(j)) }
         return out.toString()
     }
-    private val watchlistFile = File(filesDir, "watchlists.json")
+    val watchlistFile = File(filesDir, "watchlists.json")
 
     init {
         val cat = JSONObject(Core.take(Core.lib.cz_catalog()) ?: "{}")
@@ -126,7 +126,7 @@ class ChartModel(dark: Boolean, val filesDir: File) {
         showWatchlist()
     }
 
-    private fun showWatchlist() {
+    fun showWatchlist() {
         val doc = JSONObject(watchlistJson)
         val all = doc.getJSONArray("watchlists")
         val sel = doc.optString("selectedListID")
@@ -153,6 +153,11 @@ class ChartModel(dark: Boolean, val filesDir: File) {
     var cryptoFeedVersion by mutableStateOf(0)
     /** The line, volume, profile or pane selected by a tap ("ma:<id>", "st:<id>", "cmp:<symbol>", "volume"; Layers.kt). */
     var selectedSeries by mutableStateOf<String?>(null)
+    /** Undo / redo of your own changes (Undo.kt). */
+    var canUndo by mutableStateOf(false)
+    var canRedo by mutableStateOf(false)
+    var lastSnap: JSONObject? = null
+    var restoring = false
 
     /** One watchlist edit, applied by the core (WatchlistFile::apply) and saved. Returns whether it changed. */
     fun editList(op: JSONObject): Boolean {
@@ -160,6 +165,7 @@ class ChartModel(dark: Boolean, val filesDir: File) {
         watchlistJson = next
         watchlistFile.writeText(next)
         showWatchlist()
+        noteEdit()
         return true
     }
 
@@ -281,6 +287,7 @@ class ChartModel(dark: Boolean, val filesDir: File) {
         cmd("drawState")?.let { drawState = JSONObject(it) }
         cmd("compares")?.let { compares = JSONObject(it) }
         refresh()
+        noteEdit()
     }
 
     fun loadSettings(extra: String?) {
@@ -413,6 +420,19 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     var styleSheet by remember { mutableStateOf(popup == "style") }
     // Debug hooks: popup=arrange opens Arrange all; select_series=<key | pane> selects it (pane: the first pane's indicator).
     var arrange by remember { mutableStateOf(popup == "arrange") }
+    // Debug hook: popup=undo removes the first indicator (a change of yours), then opens the menu with Undo / Redo;
+    // popup=undone also undoes it.
+    var undoHook by remember { mutableStateOf(false) }
+    LaunchedEffect(popup, model.loading) {
+        if ((popup != "undo" && popup != "undone") || model.loading || undoHook) return@LaunchedEffect
+        delay(800)
+        val first = model.studyInfo.optJSONObject(0)?.optString("id") ?: return@LaunchedEffect
+        model.cmd("removeStudy", "id" to first)
+        model.afterSettingsChange()
+        delay(1200)
+        if (popup == "undone") model.undoRedo("undo", demo)
+        undoHook = true
+    }
     LaunchedEffect(selectHook, model.version) {
         if (selectHook == null || model.selectedSeries != null || model.loading) return@LaunchedEffect
         delay(600)
@@ -477,7 +497,9 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                 // The rest in the overflow menu, so the search field keeps its room on a phone.
                 Box {
                     IconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, "More") }
-                    DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                    DropdownMenu(expanded = moreMenu || undoHook, onDismissRequest = { moreMenu = false; undoHook = false }) {
+                        // Undo / Redo of your own changes, while there is something to undo or redo (Undo.kt).
+                        UndoRedoItems(model, onDone = { moreMenu = false; undoHook = false }) { op -> scope.launch { model.undoRedo(op, demo) } }
                         DropdownMenuItem(text = { Text("Compare…") }, leadingIcon = { Icon(Icons.Filled.CompareArrows, null) }, onClick = { moreMenu = false; compareDialog = true })
                         DropdownMenuItem(text = { Text("Charts…") }, leadingIcon = { Icon(Icons.Filled.GridView, null) }, onClick = { moreMenu = false; gridSheet = true })
                         DropdownMenuItem(text = { Text("Layouts") }, leadingIcon = { Icon(Icons.Filled.Dashboard, null) }, onClick = { moreMenu = false; layoutMenu = true })

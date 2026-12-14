@@ -116,3 +116,6 @@ shot financials-switcher --es popup financials --es panel_search 1
 shot select-volume --es select_series volume
 shot select-pane --es studies RSI --es select_series pane
 shot arrange-all --es studies "$(q 'BB,VWAP')" --es popup arrange
+# Undo / redo of your own changes: an indicator removed, the menu with Undo; and undone (the indicator back, Redo on).
+shot undo-menu --es studies "$(q 'RSI,MACD')" --es popup undo
+WAIT=10 shot undone --es studies "$(q 'RSI,MACD')" --es popup undone

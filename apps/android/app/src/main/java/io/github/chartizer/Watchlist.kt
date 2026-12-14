@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 private fun op(name: String, vararg kv: Pair<String, Any?>) = JSONObject().apply {
@@ -53,6 +54,7 @@ fun NameDialog(title: String, initial: String = "", onDismiss: () -> Unit, onSav
 @Composable
 fun WatchlistScreen(model: ChartModel, popup: String?, open: (String) -> Unit) {
     var listMenu by remember { mutableStateOf(popup == "lists") }
+    val undoScope = rememberCoroutineScope()
     var adding by remember { mutableStateOf(popup == "add") }
     var naming by remember { mutableStateOf<Triple<String, String, (String) -> Unit>?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -69,6 +71,7 @@ fun WatchlistScreen(model: ChartModel, popup: String?, open: (String) -> Unit) {
                         Icon(Icons.Filled.ArrowDropDown, null, tint = MaterialTheme.colorScheme.onSurface)
                     }
                     DropdownMenu(expanded = listMenu, onDismissRequest = { listMenu = false }) {
+                        UndoRedoItems(model, onDone = { listMenu = false }) { op -> undoScope.launch { model.undoRedo(op, model.demoMode) } }
                         model.lists.forEach { (id, name) ->
                             DropdownMenuItem(
                                 text = { Text(name) },
