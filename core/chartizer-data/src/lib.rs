@@ -1073,6 +1073,7 @@ pub fn options(symbol: &str, expiry: Option<f64>) -> Result<chartizer_core::opti
             // A connected broker's chain (real-time, Settings > Data sources) first; Yahoo's otherwise.
             if let Some(b) = broker::route_option_chain(symbol, expiry, rate) {
                 if let Ok(mut g) = cache.lock() {
+                    keep_fresh(&mut g, n, 60.0);
                     g.insert(key, (n, b.clone()));
                 }
                 return Ok(b);
@@ -1103,9 +1104,16 @@ pub fn options(symbol: &str, expiry: Option<f64>) -> Result<chartizer_core::opti
     };
     c.price(n);
     if let Ok(mut g) = cache.lock() {
+        keep_fresh(&mut g, n, 60.0);
         g.insert(key, (n, c.clone()));
     }
     Ok(c)
+}
+
+/// Drops the entries older than `ttl` seconds (they would be fetched again anyway), so a cache keyed by symbol and
+/// expiry doesn't keep every chain looked at in the session.
+fn keep_fresh<V>(m: &mut std::collections::HashMap<String, (f64, V)>, now: f64, ttl: f64) {
+    m.retain(|_, (t, _)| now - *t < ttl);
 }
 
 // MARK: - Futures curves
@@ -1168,4 +1176,15 @@ pub fn curve(spec: &chartizer_core::futures::CurveSpec) -> Vec<chartizer_core::c
         m.insert(spec.root, (std::time::Instant::now(), out.clone()));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn keep_fresh_drops_only_stale_entries() {
+        let mut m: std::collections::HashMap<String, (f64, u8)> = [("old".to_string(), (0.0, 1)), ("new".to_string(), (50.0, 2))].into();
+        super::keep_fresh(&mut m, 70.0, 60.0);
+        assert_eq!(m.len(), 1);
+        assert!(m.contains_key("new"));
+    }
 }
