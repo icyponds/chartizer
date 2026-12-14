@@ -245,6 +245,17 @@ fn ported_commands() {
     s.prefs.right_margin = 30;
     go(&mut s, &state, "undo_edit", json!({}));
     assert_eq!(s.prefs.right_margin, 12);
+    // Noted after the change, with the state from before it (edit_snapshot), as the Linux shell does.
+    let before = run(Some(&mut s), &json!({"command": "edit_snapshot", "state": state}))["result"].clone();
+    assert!(before["chart"].is_object() && before["files"].is_object(), "{before}");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    s.prefs.right_margin = 40;
+    run(Some(&mut s), &json!({"command": "note_edit", "args": {"before": before}, "state": state}));
+    go(&mut s, &state, "undo_edit", json!({}));
+    assert_eq!(s.prefs.right_margin, 12);
+    go(&mut s, &state, "redo_edit", json!({}));
+    assert_eq!(s.prefs.right_margin, 40);
+    s.prefs.right_margin = 12;
     // Undoing a visual-order change puts the live chart's order back too (it lives in prefs.json).
     let v = go(&mut s, &state, "set_visual_order", json!({"item": "volume", "move": "front"}));
     keep(&mut state, &v);
