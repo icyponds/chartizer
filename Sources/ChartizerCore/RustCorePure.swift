@@ -75,6 +75,39 @@ extension RustCore {
         studies([s], b, intraday: true, utc: utc, visibleStart: from)?.first
     }
 
+    // MARK: Visual order (Layers.swift)
+
+    static func layerArgs(_ op: String, _ studies: [Study]) -> [String: Any] {
+        ["op": op, "studies": studies.map { [$0.id.uuidString, $0.kind.rawValue] }]
+    }
+
+    static func layersPresent(studies: [Study], hasAverages: Bool, compares: [String]) -> [String]? {
+        var a = layerArgs("present", studies)
+        a["averages"] = hasAverages; a["compares"] = compares
+        return r("layers", a) as? [String]
+    }
+
+    static func layersResolve(_ order: [String], present: [String], studies: [Study]) -> [String]? {
+        var a = layerArgs("resolve", studies)
+        a["order"] = order; a["present"] = present
+        return r("layers", a) as? [String]
+    }
+
+    /// `.some(nil)`: it can't move that way.
+    static func layersMoved(_ order: [String], key: String, _ move: String, present: [String], studies: [Study]) -> [String]?? {
+        var a = layerArgs("moved", studies)
+        a["order"] = order; a["present"] = present; a["key"] = key; a["move"] = move
+        guard let reply = call("layers", a) else { return nil }
+        if reply["r"] == nil || reply["r"] is NSNull { return .some(nil) }
+        return (reply["r"] as? [String]).map { .some($0) }
+    }
+
+    static func layerTitle(_ key: String, studies: [Study]) -> String? {
+        var a = layerArgs("title", studies)
+        a["key"] = key
+        return string("layers", a)
+    }
+
     // MARK: JSON helpers
 
     static func r(_ fn: String, _ args: [String: Any] = [:]) -> Any? {

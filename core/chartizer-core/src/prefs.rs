@@ -360,6 +360,10 @@ pub struct Prefs {
     pub favorite_intervals: Vec<String>,
     /// "chart.hidden": series hidden from the chart ("volume", "ma", "ma:<id>", "st:<id>", "cmp:<symbol>").
     pub hidden: Vec<String>,
+    /// "chart.layers": the visual order on the price chart, back to front (crate::layers); empty: the shipped order.
+    /// Read here but not in `to_json`: the visual-order commands write the key themselves (removed when empty, as
+    /// the Mac does).
+    pub layers: Vec<String>,
 }
 
 impl Default for Prefs {
@@ -381,6 +385,7 @@ impl Default for Prefs {
             show_futures_names: SHOW_FUTURES_NAMES,
             favorite_intervals: FAVORITE_INTERVALS.iter().map(|s| s.to_string()).collect(),
             hidden: vec![],
+            layers: vec![],
         }
     }
 }
@@ -433,6 +438,9 @@ impl Prefs {
         }
         if let Some(a) = v.get("chart.hidden").and_then(Value::as_array) {
             self.hidden = a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
+        }
+        if let Some(a) = v.get("chart.layers").and_then(Value::as_array) {
+            self.layers = a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
         }
         if let Some(a) = v.get("tf.favorites").and_then(Value::as_array) {
             // As the Mac reads it: every timeframe the list names, in the picker's order (unknown names dropped).

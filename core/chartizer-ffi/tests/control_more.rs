@@ -155,12 +155,15 @@ fn ported_commands() {
     assert_eq!(v["result"]["back_to_front"].as_array().unwrap().last().unwrap()["item"], "volume", "{v}");
     assert_eq!(v["result"]["custom"], true);
     assert!(v["changes"]["prefsFile"].as_str().unwrap().contains("chart.layers"));
+    // The chart draws in that order (Chart::layers).
+    assert_eq!(s.chart.layers.last().map(String::as_str), Some("volume"));
     keep(&mut state, &v);
     let v = go(&mut s, &state, "set_visual_order", json!({"item": "volume", "move": "forward"}));
     assert_eq!(v["error"], "Volume is already at the front", "{v}");
     let v = go(&mut s, &state, "set_visual_order", json!({"reset": true}));
     assert_eq!(v["result"]["custom"], false);
     assert!(!v["changes"]["prefsFile"].as_str().unwrap().contains("chart.layers"));
+    assert_eq!(s.chart.layers.first().map(String::as_str), Some("volume"));
     keep(&mut state, &v);
 
     // Watchlist sections.

@@ -98,6 +98,8 @@ impl VpOptions {
 /// One profile study as the chart draws it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProfileLayer {
+    /// Its visual-order key ("st:<study id>").
+    pub key: String,
     /// Visible range (else fixed period).
     pub visible: bool,
     pub rows: i64,
@@ -170,8 +172,9 @@ impl Chart {
         out
     }
 
-    pub(super) fn render_profiles(&self, ops: &mut Vec<Op>, f: &Frame, plot: Rect) {
-        for l in &self.profiles {
+    /// One volume profile study (its place in the visual order is the caller's).
+    pub(super) fn render_profile(&self, ops: &mut Vec<Op>, l: &ProfileLayer, f: &Frame, plot: Rect) {
+        {
             let alpha = min2(min2(max2(l.opacity_pct, 5.0), 100.0) / 100.0, 1.0);
             let o = &l.opts;
             let style = o.draw_style().to_string();

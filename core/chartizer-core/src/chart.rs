@@ -150,6 +150,8 @@ pub struct Chart {
     pub averages: Vec<SeriesLine>,
     pub compares: Vec<SeriesLine>,
     pub overlays: Vec<StudyOutput>,
+    /// Each overlay's visual-order key ("st:<study id>"), parallel to `overlays` (may be shorter: unkeyed overlays).
+    pub overlay_keys: Vec<String>,
     pub panes: Vec<Pane>,
     /// How many of `panes` sit above the price chart.
     pub panes_above: usize,
@@ -169,6 +171,8 @@ pub struct Chart {
     pub next_earnings: Option<f64>,
     /// Volume profile studies (drawn behind the price, over the volume).
     pub profiles: Vec<ProfileLayer>,
+    /// The price chart's layers back to front (crate::layers keys, resolved); empty: the shipped order.
+    pub layers: Vec<String>,
 }
 
 /// Visible bars and the mappings between bars, prices and points.
@@ -257,6 +261,18 @@ pub use chart_profiles::{ProfileLayer, VpOptions};
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
+/// One item of the price chart's visual order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Layer {
+    Volume,
+    Profile(usize),
+    Price,
+    Averages,
+    Overlay(usize),
+    Compare(usize),
+    Drawings,
+}
+
 struct Path(Vec<Seg>);
 
 impl Path {
@@ -299,6 +315,7 @@ impl Chart {
             averages: vec![],
             compares: vec![],
             overlays: vec![],
+            overlay_keys: vec![],
             panes: vec![],
             panes_above: 0,
             hover: None,
@@ -311,6 +328,7 @@ impl Chart {
             event_index: vec![],
             next_earnings: None,
             profiles: vec![],
+            layers: vec![],
         }
     }
 
@@ -529,27 +547,9 @@ impl Chart {
         self.draw_panes(&mut ops, &f, plot, &hs);
 
         ops.push(Op::Clip(plot));
-        if self.show_volume {
-            self.volume(&mut ops, &f, plot);
+        for l in self.layer_items() {
+            self.draw_layer(&mut ops, l, &f, plot);
         }
-        self.render_profiles(&mut ops, &f, plot);
-        self.price(&mut ops, &f, plot);
-        for a in &self.averages {
-            self.stroke_line(&mut ops, &a.values, &f, self.tc(&a.color), a.width, None, a.dashed);
-        }
-        for c in &self.compares {
-            if c.values.len() != self.bars.len() {
-                continue;
-            }
-            let cb = (f.start..f.end).find(|i| !c.values[*i].is_nan()).map(|i| c.values[i]);
-            self.stroke_line(&mut ops, &c.values, &f, self.tc(&c.color), c.width, if o.percent { cb } else { None }, false);
-        }
-        for out in &self.overlays {
-            if out.lines.first().map(|l| l.values.len()) == Some(self.bars.len()) {
-                self.study(&mut ops, out, &f, &|v| f.y(v, None), None);
-            }
-        }
-        self.render_drawings(&mut ops, &f, plot);
         self.render_events(&mut ops, &f, plot);
         // Last price.
         let ink = self.tc(&t.line);
@@ -607,6 +607,64 @@ impl Chart {
             }
         }
         ops
+    }
+
+    /// What's drawn on the price chart, back to front: `layers` (keys missing from the chart skipped), or the shipped
+    /// order (crate::layers::rank) when it is empty.
+    fn layer_items(&self) -> Vec<Layer> {
+        let mut shipped = vec![Layer::Volume];
+        shipped.extend((0..self.profiles.len()).map(Layer::Profile));
+        shipped.extend([Layer::Price, Layer::Averages]);
+        shipped.extend((0..self.overlays.len()).map(Layer::Overlay));
+        shipped.extend((0..self.compares.len()).map(Layer::Compare));
+        shipped.push(Layer::Drawings);
+        if self.layers.is_empty() {
+            return shipped;
+        }
+        let key = |l: &Layer| -> Option<String> {
+            Some(match *l {
+                Layer::Volume => "volume".into(),
+                Layer::Price => "price".into(),
+                Layer::Averages => "ma".into(),
+                Layer::Drawings => "drawings".into(),
+                Layer::Compare(i) => format!("cmp:{}", self.compares[i].name),
+                Layer::Overlay(i) => self.overlay_keys.get(i)?.clone(),
+                Layer::Profile(i) => self.profiles[i].key.clone(),
+            })
+        };
+        let mut out = vec![];
+        for k in &self.layers {
+            out.extend(shipped.iter().filter(|l| key(l).as_deref() == Some(k.as_str())).copied());
+        }
+        out
+    }
+
+    fn draw_layer(&self, ops: &mut Vec<Op>, l: Layer, f: &Frame, plot: Rect) {
+        match l {
+            Layer::Volume if self.show_volume => self.volume(ops, f, plot),
+            Layer::Volume => {}
+            Layer::Profile(i) => self.render_profile(ops, &self.profiles[i], f, plot),
+            Layer::Price => self.price(ops, f, plot),
+            Layer::Averages => {
+                for a in &self.averages {
+                    self.stroke_line(ops, &a.values, f, self.tc(&a.color), a.width, None, a.dashed);
+                }
+            }
+            Layer::Compare(i) => {
+                let c = &self.compares[i];
+                if c.values.len() == self.bars.len() {
+                    let cb = (f.start..f.end).find(|i| !c.values[*i].is_nan()).map(|i| c.values[i]);
+                    self.stroke_line(ops, &c.values, f, self.tc(&c.color), c.width, if self.options.percent { cb } else { None }, false);
+                }
+            }
+            Layer::Overlay(i) => {
+                let out = &self.overlays[i];
+                if out.lines.first().map(|l| l.values.len()) == Some(self.bars.len()) {
+                    self.study(ops, out, f, &|v| f.y(v, None), None);
+                }
+            }
+            Layer::Drawings => self.render_drawings(ops, f, plot),
+        }
     }
 
     fn tag(&self, ops: &mut Vec<Op>, text: String, y: f64, x: f64, color: Rgba, h: f64, size: f64) {

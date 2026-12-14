@@ -23,4 +23,19 @@ final class LayersTests: XCTestCase {
         let r = Layers.resolve(["price", "volume", "drawings"], present: ["volume", "price", "ma", "drawings"], studies: [vp])
         XCTAssertEqual(r, ["price", "volume", "ma", "drawings"])
     }
+
+    /// The wrappers remember their last answer: a changed input (a study's kind, a compare) gives a new one.
+    func testMemoFollowsInputs() {
+        var vp = Study(.vpVisible)
+        let a = Layers.present(studies: [vp], hasAverages: false, compares: [])
+        XCTAssertEqual(a, ["volume", "st:\(vp.id)", "price", "drawings"])
+        vp.kind = .bb
+        XCTAssertEqual(Layers.present(studies: [vp], hasAverages: false, compares: []), ["volume", "price", "st:\(vp.id)", "drawings"])
+        XCTAssertEqual(Layers.present(studies: [vp], hasAverages: false, compares: ["X"]).last, "drawings")
+        XCTAssertEqual(Layers.present(studies: [vp], hasAverages: false, compares: ["X"]).dropLast().last, "cmp:X")
+        let p = ["volume", "price", "drawings"]
+        XCTAssertEqual(Layers.resolve(["price", "volume"], present: p, studies: []), ["price", "volume", "drawings"])
+        XCTAssertEqual(Layers.resolve([], present: p, studies: []), p)
+        XCTAssertEqual(Layers.title("st:\(vp.id)", studies: [vp]), "Bollinger Bands")
+    }
 }

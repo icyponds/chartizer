@@ -46,6 +46,7 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
             Ok(json!({ "r": ind::ma_set_title(&kinds, flag(&v["narrow"])) }))
         }
         "styled" => styled(v),
+        "layers" => layers(v),
         _ => return None,
     })
 }
@@ -364,4 +365,25 @@ fn styled(v: &Value) -> R {
     r["precision"] = json!(s["precision"].as_i64());
     r["levelFill"] = json!(fill);
     Ok(r)
+}
+
+/// The visual order (Layers.swift): `op` present / resolve / moved / title, with the chart's studies as
+/// `[[id, kind], …]`.
+fn layers(v: &Value) -> R {
+    use chartizer_core::layers as lay;
+    let strs = |x: &Value| -> Vec<String> { x.as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default() };
+    let raw: Vec<(String, StudyKind)> = v["studies"]
+        .as_array()
+        .map(|a| a.iter().map(|p| (st(&p[0]).to_string(), StudyKind::from_name(st(&p[1])).ok_or_else(|| format!("study kind {}", p[1])))).map(|(i, k)| k.map(|k| (i, k))).collect::<Result<Vec<_>, _>>())
+        .transpose()?
+        .unwrap_or_default();
+    let studies: Vec<lay::LayerStudy> = raw.iter().map(|(i, k)| (i.as_str(), *k)).collect();
+    let (order, present) = (strs(&v["order"]), strs(&v["present"]));
+    Ok(match st(&v["op"]) {
+        "present" => json!({ "r": lay::present(&studies, flag(&v["averages"]), &strs(&v["compares"])) }),
+        "resolve" => json!({ "r": lay::resolve(&order, &present, &studies) }),
+        "moved" => json!({ "r": lay::moved(&order, st(&v["key"]), st(&v["move"]), &present, &studies) }),
+        "title" => json!({ "r": lay::title(st(&v["key"]), &studies) }),
+        o => return Err(format!("layers op {o}")),
+    })
 }

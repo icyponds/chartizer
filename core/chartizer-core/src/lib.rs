@@ -16,6 +16,7 @@ pub mod futures;
 pub mod indicators;
 pub mod curve_view;
 pub mod events;
+pub mod layers;
 pub mod layouts;
 pub mod instrument;
 pub mod model;
