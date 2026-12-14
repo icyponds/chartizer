@@ -1,11 +1,14 @@
 package io.github.chartizer
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -58,12 +61,20 @@ fun FeedChip(model: ChartModel, demo: Boolean) {
     fun choose(feed: String?) {
         open = false
         model.setCryptoFeed(sym, feed)
+        model.cryptoFeedVersion++
         menu = null
         scope.launch { model.load(null, null, demo) }
     }
+    // A perpetual's funding and open interest under the source (CryptoFeedLabel), refreshed every 30 s.
+    val perpLine = perpLine(model, sym, demo, model.cryptoFeedVersion)
     Box(Modifier.padding(horizontal = 12.dp)) {
         val source = menu?.let { if (it.isNull("source")) null else it.getString("source") }
-        AssistChip(onClick = { open = true }, label = { Text(source ?: "Feed") })
+        AssistChip(onClick = { open = true }, label = {
+            Column {
+                Text(source ?: "Feed")
+                if (perpLine != null) Text(perpLine, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        })
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             val m = menu
             if (m == null) {
@@ -82,6 +93,84 @@ fun FeedChip(model: ChartModel, demo: Boolean) {
                         val feed = item.getString("symbol")
                         DropdownMenuItem(text = { Text(item.getString("label")) }, leadingIcon = { RadioButton(selected = current == feed, onClick = null) }, onClick = { choose(feed) })
                     }
+                }
+            }
+        }
+    }
+}
+
+/** "funding 0.0013%/1h · OI $1.24B" for a perpetual, or an index name showing its perpetual, or a crypto symbol whose
+ *  picked feed is one (the core's perpStats; demo: canned stats); null otherwise. Every 30 s, as on the Mac. */
+@Composable
+private fun perpLine(model: ChartModel, sym: String, demo: Boolean, version: Int): String? {
+    var line by remember(sym, version) { mutableStateOf<String?>(null) }
+    LaunchedEffect(sym, version) {
+        val target = withContext(Dispatchers.IO) {
+            if (!isCryptoSymbol(sym)) sym
+            else call(JSONObject().put("fn", "cryptoFeeds").put("symbol", sym))?.let { runCatching { JSONObject(it) }.getOrNull() }
+                ?.let { if (it.isNull("current")) null else it.optString("current") } ?: sym
+        }
+        while (true) {
+            val r = withContext(Dispatchers.IO) { call(JSONObject().put("fn", "perpStats").put("symbol", target).put("demo", demo))?.let { runCatching { JSONObject(it) }.getOrNull() } }
+            if (r == null || r.has("error")) { line = null; return@LaunchedEffect }
+            line = r.optString("line").ifEmpty { null }
+            delay(30_000)
+        }
+    }
+    return line
+}
+
+private val ChartModel.prefsText get() = if (feedPrefsFile.exists()) feedPrefsFile.readText() else ""
+
+/** The index Feed chip (IndexFeedLabel): NAS100 / US500 / US30 / US2000 shown from the Hyperliquid perpetual, CME
+ *  futures or the cash index; "source · freshness" (with the perpetual's funding line), and a menu to pick one or
+ *  Automatic, or to add one source as its own watchlist row. Saved in prefs.json ("index.feeds"), as on the Mac. */
+@Composable
+fun IndexFeedChip(model: ChartModel, demo: Boolean, openAtStart: Boolean = false, pickAtStart: String? = null) {
+    val scope = rememberCoroutineScope()
+    val sym = remember(model.version, model.active) { Core.take(Core.lib.cz_chart_symbol(model.handle)) ?: "" }
+    val info = remember(sym, model.cryptoFeedVersion) { call(JSONObject().put("fn", "indexFeeds").put("symbol", sym))?.let { runCatching { JSONObject(it) }.getOrNull() } } ?: return
+    val perpLine = perpLine(model, sym, demo, model.cryptoFeedVersion)
+    var open by remember { mutableStateOf(openAtStart) }
+    var adding by remember { mutableStateOf(false) }
+    fun choose(feed: String) {
+        open = false
+        val r = call(JSONObject().put("fn", "indexFeedSet").put("prefs", model.prefsText).put("symbol", sym).put("feed", feed))?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
+        if (r.has("prefs")) model.feedPrefsFile.writeText(r.getString("prefs"))
+        model.cryptoFeedVersion++
+        scope.launch { model.load(null, null, demo) }
+    }
+    // Debug hook: index_feed=<perp|futures|cash|automatic> picks that source once at start.
+    LaunchedEffect(Unit) { if (pickAtStart != null) choose(pickAtStart) }
+    val feeds = info.optJSONArray("feeds") ?: JSONArray()
+    Box(Modifier.padding(horizontal = 12.dp)) {
+        AssistChip(onClick = { open = true }, label = {
+            Column {
+                Text("${info.optString("in_use_source")} · ${info.optString("in_use_freshness")}", maxLines = 1)
+                if (perpLine != null) Text(perpLine, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        })
+        DropdownMenu(expanded = open, onDismissRequest = { open = false; adding = false }) {
+            val choice = info.optString("choice")
+            if (!adding) {
+                DropdownMenuItem(text = { Text("Automatic: ${info.optString("automatic_source")}") },
+                    leadingIcon = { RadioButton(selected = choice == "automatic", onClick = null) }, onClick = { choose("automatic") })
+                HorizontalDivider()
+                for (i in 0 until feeds.length()) {
+                    val f = feeds.getJSONObject(i)
+                    DropdownMenuItem(text = { Text("${f.optString("source")} · ${f.optString("freshness")}") },
+                        leadingIcon = { RadioButton(selected = choice == f.optString("feed"), onClick = null) }, onClick = { choose(f.optString("feed")) })
+                }
+                HorizontalDivider()
+                DropdownMenuItem(text = { Text("Add one source as its own watchlist row…") }, onClick = { adding = true })
+            } else {
+                for (i in 0 until feeds.length()) {
+                    val f = feeds.getJSONObject(i)
+                    val s = f.optString("symbol")
+                    if (s.isEmpty()) continue
+                    val shown = Core.take(Core.lib.cz_display(s)) ?: s
+                    DropdownMenuItem(text = { Text("$shown · ${f.optString("source")}") },
+                        onClick = { model.editList(JSONObject().put("op", "add").put("symbol", s)); open = false; adding = false })
                 }
             }
         }

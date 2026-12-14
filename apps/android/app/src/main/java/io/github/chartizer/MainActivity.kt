@@ -148,6 +148,8 @@ class ChartModel(dark: Boolean, val filesDir: File) {
     fun isCollapsed(section: String) = "$listId|$section" in collapsed
     /** The drawing tools strip folded to one button (prefs.json "draw.railCollapsed"). */
     var railFolded by mutableStateOf(false)
+    /** Bumped when a crypto or index feed is picked: the Feed chips and the funding line follow. */
+    var cryptoFeedVersion by mutableStateOf(0)
 
     /** One watchlist edit, applied by the core (WatchlistFile::apply) and saved. Returns whether it changed. */
     fun editList(op: JSONObject): Boolean {
@@ -381,14 +383,14 @@ fun App(model: ChartModel, extra: (String) -> String?) {
         Box(Modifier.padding(pad).fillMaxSize()) {
             if (tab == 0) WatchlistScreen(model, extra("popup")) { sym -> tab = 1; scope.launch { model.load(sym, null, demo) } }
             else if (tab == 2) SettingsScreen(model, demo, extra("popup") == "zones", extra("popup") == "theme-edit", extra("popup") == "sync")
-            else ChartScreen(model, demo, extra("popup"), extra("draw_demo") != null, extra("search"), extra("events"), extra("overlays"))
+            else ChartScreen(model, demo, extra("popup"), extra("draw_demo") != null, extra("search"), extra("events"), extra("overlays"), extra("index_feed"))
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDemo: Boolean = false, searchDemo: String? = null, eventsHook: String? = null, extraOverlays: String? = null) {
+fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDemo: Boolean = false, searchDemo: String? = null, eventsHook: String? = null, extraOverlays: String? = null, indexFeedHook: String? = null) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf(searchDemo ?: "") }
     // The first search hit, which the keyboard's search key opens (else the text as typed).
@@ -479,6 +481,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
         CompareChips(model)
         FeedChip(model, demo)
+        IndexFeedChip(model, demo, popup == "index-feed", indexFeedHook)
         if (compareDialog) CompareDialog(model, demo) { compareDialog = false }
         eventCard?.let { EventCard(it) { eventCard = null } }
         Box(Modifier.fillMaxSize().padding(horizontal = 8.dp).padding(bottom = 8.dp)) {
