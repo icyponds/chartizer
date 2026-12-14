@@ -68,6 +68,12 @@ jobs:
           # A watchlist row's tick flash, held lit; the scale capsule with the chart inverted and the price axis stretched.
           Shot "tick-flash" @{ CHARTIZER_DEMO = "1"; CHARTIZER_FLASH = "QQQ" }
           Shot "scale-inverted" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SCALE = "invert,stretch" }
+          Shot "vwap-bands" @{ CHARTIZER_DEMO = "1"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_SETTINGS = '{"studies":[{"id":"V","kind":"VWAP","params":[1,2,3],"colorHex":"#2962FF","vw":{"anchor":"M","bands":[true,true,false],"fill":true}}]}' }
+          # An indicator pane's axis dragged: the RSI pane stretched (saved as the study's paneScale).
+          Shot "pane-stretched" @{ CHARTIZER_DEMO = "1"; CHARTIZER_STUDIES = "RSI,MACD"; CHARTIZER_SCALE = "pane" }
+          Write-Host "chart.json studies: $((Get-Content "$env:APPDATA\Chartizer\chart.json" -Raw | ConvertFrom-Json).studies | ConvertTo-Json -Compress -Depth 5)"
+          if (-not ((Get-Content "$env:APPDATA\Chartizer\chart.json" -Raw | ConvertFrom-Json).studies | Where-Object { $_.paneScale })) { Write-Host "::error::pane stretch not saved"; $script:failed = $true }
+          Remove-Item "$env:APPDATA\Chartizer\chart.json" -ErrorAction SilentlyContinue
           # Volume profiles (visible range and fixed period) and net dollar volume (venue sums), live data.
           Shot "volume-profile" @{ CHARTIZER_SYMBOL = "SPY"; CHARTIZER_INTERVAL = "D"; CHARTIZER_STUDIES = "VPVR,VP" }
           Shot "net-volume" @{ CHARTIZER_SYMBOL = "COINBASE:BTCUSD"; CHARTIZER_INTERVAL = "D"; CHARTIZER_STUDIES = 'Net $ Vol' }
