@@ -4,6 +4,7 @@
 
 use crate::{env, paint, Shared, Ui};
 use adw::prelude::*;
+use chartizer_core::options::PayoffView;
 use chartizer_core::session::ops_from_str;
 use gtk::{gio, glib};
 use serde_json::{json, Value};
@@ -493,6 +494,7 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
         });
     }
     payoff.add_controller(motion);
+    install_payoff_gestures(&sh, &payoff);
     let first = Rc::new(std::cell::Cell::new(true));
     let tb2 = tb.clone();
     let paned2 = paned.clone();
@@ -540,6 +542,122 @@ fn load(sh: &Shared2, done: impl Fn(&Shared2, bool) + 'static) {
             refresh(&sh);
         }
     });
+}
+
+/// The payoff chart's zoom (PayoffChart): the strategy's view, else the range the chart shows now.
+fn payoff_view(st: &St) -> Option<PayoffView> {
+    let v = &st.strategy["view"];
+    if let (Some(lo), Some(hi)) = (v["lo"].as_f64(), v["hi"].as_f64()) {
+        return Some(PayoffView { lo, hi, pnl_lo: v["pnlLo"].as_f64(), pnl_hi: v["pnlHi"].as_f64() });
+    }
+    let r = &st.last["payoff"]["priceRange"];
+    Some(PayoffView { lo: r[0].as_f64()?, hi: r[1].as_f64()?, pnl_lo: None, pnl_hi: None })
+}
+
+fn set_payoff_view(sh: &Shared2, v: Option<PayoffView>) {
+    sh.0.borrow_mut().strategy["view"] = v.map(|v| json!({"lo": v.lo, "hi": v.hi, "pnlLo": v.pnl_lo, "pnlHi": v.pnl_hi})).unwrap_or(Value::Null);
+    refresh(sh);
+}
+
+/// Zoom and pan like the main chart (the core's payoff_* math): the wheel zooms around the pointer, sideways scroll
+/// or a drag pans, a drag on the price axis zooms it, one on the P&L axis scales P&L, a double-click resets.
+fn install_payoff_gestures(sh: &Shared2, payoff: &gtk::DrawingArea) {
+    use chartizer_core::options_view as ov;
+    let pointer = Rc::new(std::cell::Cell::new(0.0f64));
+    let rect = |st: &St| {
+        let r = &st.last["payoff"]["rect"];
+        (r[0].as_f64().unwrap_or(0.0), r[1].as_f64().unwrap_or(0.0), r[2].as_f64().unwrap_or(1.0).max(1.0), r[3].as_f64().unwrap_or(1.0).max(1.0))
+    };
+    let spot = |st: &St| st.last["payoff"]["spot"].as_f64().unwrap_or(0.0);
+    let motion = gtk::EventControllerMotion::new();
+    {
+        let pointer = pointer.clone();
+        motion.connect_motion(move |_, x, _| pointer.set(x));
+    }
+    payoff.add_controller(motion);
+    let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
+    {
+        let (sh, pointer) = (sh.clone(), pointer.clone());
+        scroll.connect_scroll(move |c, dx, dy| {
+            let next = {
+                let st = sh.0.borrow();
+                let Some(v) = payoff_view(&st) else { return glib::Propagation::Proceed };
+                let (x, _, w, _) = rect(&st);
+                let precise = c.unit() == gtk::gdk::ScrollUnit::Surface;
+                let frac = ((pointer.get() - x) / w).clamp(0.0, 1.0);
+                match ov::payoff_scrolled(dx, dy, precise, frac, w, v.lo, v.hi) {
+                    (Some(dp), _) => ov::payoff_panned(&v, dp, spot(&st)),
+                    (None, Some((f, px))) => ov::payoff_zoomed(&v, f, px, spot(&st)),
+                    _ => return glib::Propagation::Proceed,
+                }
+            };
+            set_payoff_view(&sh, Some(next));
+            glib::Propagation::Stop
+        });
+    }
+    payoff.add_controller(scroll);
+    // 0: pan, 1: price axis, 2: P&L axis; with the view and the P&L range the drag began with.
+    let drag_start: Rc<RefCell<Option<(u8, PayoffView, f64, f64)>>> = Rc::new(RefCell::new(None));
+    let drag = gtk::GestureDrag::new();
+    {
+        let (sh, ds) = (sh.clone(), drag_start.clone());
+        drag.connect_drag_begin(move |_, x, y| {
+            let st = sh.0.borrow();
+            let Some(v) = payoff_view(&st) else { return };
+            let (rx, ry, _, rh) = rect(&st);
+            let mode = if x < rx { 2 } else if y > ry + rh { 1 } else { 0 };
+            let pr = &st.last["payoff"]["pnlRange"];
+            *ds.borrow_mut() = Some((mode, v, pr[0].as_f64().unwrap_or(0.0), pr[1].as_f64().unwrap_or(1.0)));
+        });
+    }
+    {
+        let (sh, ds) = (sh.clone(), drag_start.clone());
+        drag.connect_drag_update(move |_, dx, dy| {
+            let Some((mode, v, lo, hi)) = ds.borrow().clone() else { return };
+            if dx.abs() + dy.abs() < 2.0 {
+                return;
+            }
+            let next = {
+                let st = sh.0.borrow();
+                let (_, _, w, h) = rect(&st);
+                let sp = spot(&st);
+                match mode {
+                    0 => ov::payoff_dragged(&v, dx / w, dy / h, sp),
+                    1 => ov::payoff_price_axis_dragged(&v, dx, sp),
+                    _ => ov::payoff_pnl_axis_dragged(&v, dy, lo, hi, sp),
+                }
+            };
+            set_payoff_view(&sh, Some(next));
+        });
+    }
+    {
+        let ds = drag_start.clone();
+        drag.connect_drag_end(move |_, _, _| *ds.borrow_mut() = None);
+    }
+    payoff.add_controller(drag);
+    let click = gtk::GestureClick::new();
+    {
+        let sh = sh.clone();
+        click.connect_pressed(move |_, n, _, _| {
+            if n == 2 {
+                set_payoff_view(&sh, None);
+            }
+        });
+    }
+    payoff.add_controller(click);
+    // Debug hook CHARTIZER_PAYOFF_ZOOM=<factor>: once loaded, the payoff zoomed by it around the middle (CI).
+    if let Some(f) = env("CHARTIZER_PAYOFF_ZOOM").and_then(|f| f.parse::<f64>().ok()) {
+        let sh = sh.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(4000), move || {
+            let next = {
+                let st = sh.0.borrow();
+                payoff_view(&st).map(|v| ov::payoff_zoomed(&v, f, (v.lo + v.hi) / 2.0, spot(&st)))
+            };
+            if next.is_some() {
+                set_payoff_view(&sh, next);
+            }
+        });
+    }
 }
 
 fn apply(sh: &Shared2) {
