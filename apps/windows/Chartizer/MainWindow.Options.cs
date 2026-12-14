@@ -24,12 +24,18 @@ public sealed partial class MainWindow
         JsonNode? strategy = preset != null ? new JsonObject { ["preset"] = preset } : null;
         JsonObject? last = null;
         bool syncing = false;
+        // Columns each side and two-sided strikes (prefs.json "options.columns" / "options.twoSided", as the Mac's).
+        var catalog = JsonNode.Parse(Native.Call(new JsonObject { ["fn"] = "optionsView", ["symbol"] = "", ["demo"] = false }.ToJsonString()))?["columnsCatalog"];
+        var allCols = catalog?["all"]?.AsArray().Select(x => ((string)x!["key"]!, (string)x["title"]!)).ToList() ?? new();
+        var defaultCols = catalog?["defaults"]?.AsArray().Select(x => (string)x!).ToList() ?? new();
+        List<string> columns = (FilePref("options.columns") as JsonArray)?.Select(x => (string?)x ?? "").Where(k => allCols.Any(c => c.Item1 == k)).ToList() ?? defaultCols;
+        bool twoSided = (bool?)FilePref("options.twoSided") ?? (bool?)catalog?["twoSidedOnly"] ?? false;
 
         JsonObject Request() => new()
         {
             ["fn"] = "optionsView", ["symbol"] = symbol, ["demo"] = demo, ["dark"] = IsDark, ["expiry"] = expiry,
             ["strategy"] = strategy?.DeepClone(), ["daysForward"] = days, ["ivShift"] = ivShift, ["hover"] = hover, ["w"] = payW, ["h"] = 260.0,
-            ["columns"] = new JsonArray("oi", "iv", "delta", "bid", "ask"),
+            ["columns"] = new JsonArray(columns.Select(k => (JsonNode?)k).ToArray()), ["twoSidedOnly"] = twoSided,
         };
 
         var host = new Grid { Width = Math.Min(1180, Root.ActualWidth - 100), Height = Math.Min(700, Root.ActualHeight - 200) };
@@ -194,12 +200,56 @@ public sealed partial class MainWindow
         }
         presetsButton.Flyout = flyout;
 
+        // Columns (each side), greeks included; empty volume / open interest columns are hidden by the core.
+        var columnsButton = new DropDownButton { Content = "Columns" };
+        ToolTipService.SetToolTip(columnsButton, "Choose the columns, greeks included");
+        var colPanel = new StackPanel { Spacing = 2, MinWidth = 240 };
+        void BuildColumns()
+        {
+            colPanel.Children.Clear();
+            colPanel.Children.Add(new TextBlock { Text = "Columns (each side)", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 0, 0, 4) });
+            foreach (var (key, title) in allCols)
+            {
+                var cb = new CheckBox { Content = title, IsChecked = columns.Contains(key), MinWidth = 0 };
+                cb.Click += (_, _) =>
+                {
+                    var on = cb.IsChecked == true;
+                    var next = allCols.Select(c => c.Item1).Where(k => k == key ? on : columns.Contains(k)).ToList();
+                    columns = next;
+                    SetFilePref("options.columns", new JsonArray(next.Select(k => (JsonNode?)k).ToArray()));
+                    _ = Refresh();
+                };
+                colPanel.Children.Add(cb);
+            }
+            colPanel.Children.Add(new MenuFlyoutSeparator());
+            var two = new CheckBox { Content = "Only strikes with both a call and a put", IsChecked = twoSided, MinWidth = 0 };
+            ToolTipService.SetToolTip(two, "Index weeklies list many strikes on one side only; hiding them keeps each row a call and a put");
+            two.Click += (_, _) => { twoSided = two.IsChecked == true; SetFilePref("options.twoSided", twoSided); _ = Refresh(); };
+            colPanel.Children.Add(two);
+            colPanel.Children.Add(new TextBlock { Text = "Empty columns (no volume or open interest from the source) are hidden.", FontSize = 11, Foreground = Secondary, TextWrapping = TextWrapping.Wrap, MaxWidth = 260 });
+            colPanel.Children.Add(new MenuFlyoutSeparator());
+            var reset = new Button { Content = "Reset to defaults" };
+            reset.Click += (_, _) =>
+            {
+                columns = defaultCols;
+                twoSided = (bool?)catalog?["twoSidedOnly"] ?? false;
+                SetFilePref("options.columns", null);
+                SetFilePref("options.twoSided", null);
+                BuildColumns();
+                _ = Refresh();
+            };
+            colPanel.Children.Add(reset);
+        }
+        BuildColumns();
+        columnsButton.Flyout = new Flyout { Content = colPanel };
+
         await Refresh();
         if (last == null) { await shown; return; }
         host.Children.Clear();
         var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         top.Children.Add(expiryBox);
         top.Children.Add(presetsButton);
+        top.Children.Add(columnsButton);
         top.Children.Add(subtitle);
         var body = new Grid { ColumnSpacing = 16, RowSpacing = 10 };
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -214,6 +264,9 @@ public sealed partial class MainWindow
         Grid.SetRow(sideScroll, 1); Grid.SetColumn(sideScroll, 1);
         body.Children.Add(sideScroll);
         host.Children.Add(body);
+        // Debug hook: CHARTIZER_OPTIONS_COLUMNS=1 opens the Columns picker (CI).
+        if (Environment.GetEnvironmentVariable("CHARTIZER_OPTIONS_COLUMNS") is { Length: > 0 })
+            columnsButton.Loaded += (_, _) => columnsButton.Flyout.ShowAt(columnsButton);
         await shown;
     }
 

@@ -55,6 +55,24 @@ public sealed partial class MainWindow
         File.WriteAllText(PrefsPath, file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 
+    /// <summary>A prefs.json key the shell keeps itself (not in the session's prefs), or null.</summary>
+    private static JsonNode? FilePref(string key)
+    {
+        try { return File.Exists(PrefsPath) ? JsonNode.Parse(File.ReadAllText(PrefsPath))?[key]?.DeepClone() : null; }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>Writes (or with null removes) a prefs.json key the shell keeps itself; the other keys stay.</summary>
+    private static void SetFilePref(string key, JsonNode? value)
+    {
+        JsonObject file;
+        try { file = File.Exists(PrefsPath) ? JsonNode.Parse(File.ReadAllText(PrefsPath)) as JsonObject ?? new() : new(); }
+        catch (JsonException) { file = new(); }
+        if (value == null) file.Remove(key); else file[key] = value;
+        Directory.CreateDirectory(ConfigDir);
+        File.WriteAllText(PrefsPath, file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    }
+
     private void ApplyAppearance()
     {
         if (Environment.GetEnvironmentVariable("CHARTIZER_DARK") is { Length: > 0 }) return;

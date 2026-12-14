@@ -159,6 +159,10 @@ jobs:
           Desktop "financials-statements" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "financials"; CHARTIZER_FIN_TAB = "statements" }
           Desktop "curve-crude" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SYMBOL = "CL1!"; CHARTIZER_POPUP = "curve"; CHARTIZER_CURVE_OVERLAYS = "1M,1Y" }
           Desktop "options-chain" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "options" }
+          # Columns: greeks picked (prefs.json options.columns), the picker open.
+          '{"options.columns":["iv","delta","gamma","theta","vega","bid","ask"]}' | Set-Content "$env:APPDATA\Chartizer\prefs.json"
+          Desktop "options-columns" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "options"; CHARTIZER_OPTIONS_COLUMNS = "1" }
+          Remove-Item "$env:APPDATA\Chartizer\prefs.json" -ErrorAction SilentlyContinue
           Desktop "options-condor-dark" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "options"; CHARTIZER_OPTIONS_PRESET = "Iron condor"; CHARTIZER_DARK = "1" }
           Desktop "portfolios" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "portfolios" }
           Desktop "compare-flyout" @{ CHARTIZER_DEMO = "1"; CHARTIZER_COMPARE = "QQQ,AAPL/MSFT"; CHARTIZER_POPUP = "compare" }
