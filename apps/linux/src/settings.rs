@@ -358,6 +358,13 @@ fn vwap_rows(state: &Shared, ui: &Rc<Ui>, id: &str, st: &Value, g: &adw::Prefere
         });
     }
     {
+        let (send, from2) = (send.clone(), from.clone());
+        from.add_suffix(&crate::dates::presets_button(move |t| {
+            from2.set_text(&crate::dates::format(t, true));
+            send(json!({"anchor": format!("t:{t}")}));
+        }));
+    }
+    {
         let (send, from) = (send.clone(), from.clone());
         g.add(&combo("Anchor", titles, cur_title.as_deref(), move |t| {
             let Some(a) = anchors.iter().find(|a| a.1 == t) else { return };

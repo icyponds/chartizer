@@ -291,6 +291,14 @@ fn editor(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, body: &gtk::Box, v:
         let (op, id) = (op.clone(), id.clone());
         start.connect_apply(move |e| op(json!({"op": "set", "id": id, "start": e.text().to_string()}), true));
     }
+    {
+        let (op, id, start2) = (op.clone(), id.clone(), start.clone());
+        start.add_suffix(&crate::dates::presets_button(move |t| {
+            let d = crate::dates::format(t, false);
+            start2.set_text(&d);
+            op(json!({"op": "set", "id": id, "start": d}), true);
+        }));
+    }
     sg.add(&start);
     let sv = adw::SpinRow::with_range(1.0, 1e12, 1000.0);
     sv.set_title("Starting value");

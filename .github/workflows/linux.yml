@@ -231,6 +231,9 @@ jobs:
           # VWAP anchored to the week with ±1σ and ±2σ bands: its settings rows, and the chart.
           VW='{"studies":[{"id":"V","kind":"VWAP","params":[1,2,3],"colorHex":"#2962FF","vw":{"anchor":"W","bands":[true,true,false],"fill":true}}]}'
           screen settings-vwap CHARTIZER_DEMO=1 CHARTIZER_INTERVAL=15m CHARTIZER_SETTINGS="$VW" CHARTIZER_POPUP=studies
+          # VWAP from a date: the From field and its Quick dates menu.
+          VWD='{"studies":[{"id":"V","kind":"VWAP","params":[1,2,3],"colorHex":"#2962FF","vw":{"anchor":"t:1767225600","bands":[true,false,false],"fill":true}}]}'
+          screen settings-vwap-date CHARTIZER_DEMO=1 CHARTIZER_INTERVAL=15m CHARTIZER_SETTINGS="$VWD" CHARTIZER_POPUP=studies CHARTIZER_DATE_PRESETS=1
           run vwap-week-bands CHARTIZER_DEMO=1 CHARTIZER_INTERVAL=15m CHARTIZER_SETTINGS="$VW"
           # The chart's right-click menu over the volume (selected, drawn stronger): Visual order, Arrange all, Hide volume.
           screen chart-menu-volume CHARTIZER_DEMO=1 CHARTIZER_STUDIES=BB CHARTIZER_CHART_MENU=volume

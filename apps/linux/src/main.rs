@@ -17,6 +17,7 @@ mod portfolios;
 mod financials;
 mod grid;
 mod search;
+mod dates;
 mod draw_tools;
 mod extras;
 mod lists;
