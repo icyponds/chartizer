@@ -944,34 +944,26 @@ pub extern "C" fn cz_compare_align(bars: *const f64, n: usize, other: *const f64
     })
 }
 
-/// The compare lines' scaling in a frame: `view` (11) and `flags` as cz_chart_axes, `cmp` the lines one after another,
-/// `lens` (ncmp) their lengths. `out` (3 × ncmp): each line's base (its first value in view, NaN: none), its
-/// last-value tag's y and value (the value, or the percent from its base in percent mode; NaN: no tag).
+/// A compare line's scaling in a frame (chart::compare_base, compare_tag): `view` (11) and `flags` as cz_chart_axes,
+/// the line (n). `out` (3): its base (its first value in view, NaN: none), its last-value tag's y and value (the value,
+/// or the percent from its base in percent mode; NaN: no tag). 1 an answer, -1 failed.
 #[no_mangle]
-pub extern "C" fn cz_compare_scaling(view: *const f64, flags: i32, cmp: *const f64, lens: *const usize, ncmp: usize, out: *mut f64) -> i32 {
+pub extern "C" fn cz_compare_line(view: *const f64, flags: i32, line: *const f64, n: usize, out: *mut f64) -> i32 {
     use chartizer_core::chart::{compare_base, compare_tag, ChartOptions, Frame, Rect};
     guarded(|| {
         let v = slice(view, 11);
-        let lens = slice(lens, ncmp);
-        if v.len() != 11 || lens.len() != ncmp || (ncmp > 0 && out.is_null()) {
+        if v.len() != 11 || out.is_null() {
             return -1;
         }
-        let total: usize = lens.iter().sum();
-        let all = slice(cmp, total);
-        if all.len() != total {
-            return -1;
-        }
+        let line = slice(line, n);
         let opts = ChartOptions { log: flags & 1 != 0, percent: flags & 2 != 0, inverted: flags & 4 != 0, auto_scale: false };
         let plot = Rect { x: v[6], y: v[7], w: v[8], h: v[9] };
         let f = Frame { start: v[0] as usize, end: v[1] as usize, last_index: v[2], per_bar: v[3], lo: v[4], hi: v[5], plot, opts, base: v[10] };
-        let o = unsafe { std::slice::from_raw_parts_mut(out, 3 * ncmp) };
-        let mut at = 0;
-        for (k, len) in lens.iter().enumerate() {
-            let line = &all[at..at + len];
-            at += len;
-            let (y, val) = compare_tag(&f, line).unwrap_or((f64::NAN, f64::NAN));
-            o[k * 3..k * 3 + 3].copy_from_slice(&[compare_base(line, f.start, f.end).unwrap_or(f64::NAN), y, val]);
-        }
+        let (y, val) = compare_tag(&f, line).unwrap_or((f64::NAN, f64::NAN));
+        let o = unsafe { std::slice::from_raw_parts_mut(out, 3) };
+        o[0] = compare_base(line, f.start, f.end).unwrap_or(f64::NAN);
+        o[1] = y;
+        o[2] = val;
         1
     })
 }
@@ -1089,13 +1081,16 @@ pub extern "C" fn cz_pane_scale(lines: *const *const f64, lens: *const usize, fl
         let fixed = (!range[0].is_nan() && !range[1].is_nan()).then_some((range[0], range[1]));
         let Some((lo, hi)) = panes::scale(shown, histogram, fixed, levels, stretch) else { return 0 };
         let r = Rect { x: rect[0], y: rect[1], w: rect[2], h: rect[3] };
-        let marks = panes::marks(r, lo, hi, levels);
         let o = unsafe { std::slice::from_raw_parts_mut(out, 4 + nlevels.max(2)) };
         o[0] = lo;
         o[1] = hi;
         o[2] = if last.is_nan() { f64::NAN } else { panes::tag_y(r, lo, hi, last) };
-        o[3] = marks.len() as f64;
-        o[4..4 + marks.len()].copy_from_slice(&marks);
+        let mut n = 0;
+        for m in panes::marks(r, lo, hi, levels) {
+            o[4 + n] = m;
+            n += 1;
+        }
+        o[3] = n as f64;
         1
     })
 }

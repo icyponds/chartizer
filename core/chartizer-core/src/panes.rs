@@ -76,12 +76,11 @@ pub fn scale<'a>(lines: impl Iterator<Item = &'a [f64]>, histogram: bool, range:
         lo = r.0;
         hi = r.1;
     } else {
+        // min2 / max2 never pick a NaN (its comparisons are false), so no test for one.
         for l in lines {
             for &v in l {
-                if !v.is_nan() {
-                    lo = min2(lo, v);
-                    hi = max2(hi, v);
-                }
+                lo = min2(lo, v);
+                hi = max2(hi, v);
             }
         }
         if histogram {
@@ -119,9 +118,10 @@ pub fn y(r: Rect, lo: f64, hi: f64, v: f64) -> f64 {
 }
 
 /// The values a pane's axis labels: its guide levels, or 15 % in from its scale's ends; only those clear of the edges.
-pub fn marks(r: Rect, lo: f64, hi: f64, levels: &[f64]) -> Vec<f64> {
-    let all = if levels.is_empty() { vec![lo + (hi - lo) * 0.15, hi - (hi - lo) * 0.15] } else { levels.to_vec() };
-    all.into_iter().filter(|m| y(r, lo, hi, *m) > r.y + 8.0 && y(r, lo, hi, *m) < r.max_y() - 6.0).collect()
+pub fn marks(r: Rect, lo: f64, hi: f64, levels: &[f64]) -> impl Iterator<Item = f64> + '_ {
+    let ends = [lo + (hi - lo) * 0.15, hi - (hi - lo) * 0.15];
+    let (a, b): (&[f64], usize) = if levels.is_empty() { (&[], 2) } else { (levels, 0) };
+    a.iter().copied().chain(ends.into_iter().take(b)).filter(move |m| y(r, lo, hi, *m) > r.y + 8.0 && y(r, lo, hi, *m) < r.max_y() - 6.0)
 }
 
 /// The last-value tag's y: the value's, kept 8 pt inside the pane.

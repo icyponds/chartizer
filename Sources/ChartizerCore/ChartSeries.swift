@@ -5,7 +5,7 @@ import ChartizerFFI
 /// Compare lines and event markers on the chart's bars (ChartView): a compare series lined up with the main bars, a
 /// compare line's scaling in a frame (its percent-mode base, its last-value tag), and which bar each event marks. The
 /// rules are the Rust core's (core/chartizer-core/src/chart.rs, events.rs, which the other platforms use too), called
-/// directly (`cz_compare_align`, `cz_compare_scaling`, `cz_event_index`).
+/// directly (`cz_compare_align`, `cz_compare_line`, `cz_event_index`).
 enum ChartSeries {
     /// The last close of `other` at or before each of `bars` (12 hours of slack on daily bars), NaN before its first.
     static func align(_ other: [Bar], to bars: [Bar], intraday: Bool) -> [Double] {
@@ -28,26 +28,24 @@ enum ChartSeries {
     }
 
     static func scaling(_ lines: [[Double]], view v: ChartAxes.View) -> [Scaling] {
-        guard !lines.isEmpty else { return [] }
+        lines.map { (l: [Double]) -> Scaling in scaling(l, view: v) }
+    }
+
+    /// One compare line in a frame. Its storage crosses as is; the frame and the answer go through a stack buffer.
+    static func scaling(_ line: [Double], view v: ChartAxes.View) -> Scaling {
         var flags: Int32 = 0
         if v.log { flags |= 1 }
         if v.percent { flags |= 2 }
         if v.inverted { flags |= 4 }
-        let view: [Double] = [Double(v.start), Double(v.end), v.lastIndexF, Double(v.perBar), v.lo, v.hi,
-                              Double(v.plot.minX), Double(v.plot.minY), Double(v.plot.width), Double(v.plot.height), v.base]
-        // One call per line: its storage crosses as is (no copy into one buffer).
-        return lines.map { (l: [Double]) -> Scaling in
-            var out: [Double] = [.nan, .nan, .nan]
-            var len = l.count
-            let rc: Int32 = view.withUnsafeBufferPointer { (vp: UnsafeBufferPointer<Double>) -> Int32 in
-                l.withUnsafeBufferPointer { (c: UnsafeBufferPointer<Double>) -> Int32 in
-                    out.withUnsafeMutableBufferPointer { (o: inout UnsafeMutableBufferPointer<Double>) -> Int32 in
-                        cz_compare_scaling(vp.baseAddress, flags, c.baseAddress, &len, 1, o.baseAddress)
-                    }
-                }
+        return withUnsafeTemporaryAllocation(of: Double.self, capacity: 14) { (buf: UnsafeMutableBufferPointer<Double>) -> Scaling in
+            let p = buf.baseAddress!
+            p[0] = Double(v.start); p[1] = Double(v.end); p[2] = v.lastIndexF; p[3] = Double(v.perBar); p[4] = v.lo; p[5] = v.hi
+            p[6] = Double(v.plot.minX); p[7] = Double(v.plot.minY); p[8] = Double(v.plot.width); p[9] = Double(v.plot.height); p[10] = v.base
+            let rc: Int32 = line.withUnsafeBufferPointer { (c: UnsafeBufferPointer<Double>) -> Int32 in
+                cz_compare_line(p, flags, c.baseAddress, c.count, p + 11)
             }
             guard rc == 1 else { return Scaling(base: nil, tag: nil) }
-            return Scaling(base: out[0].isNaN ? nil : out[0], tag: out[1].isNaN ? nil : (CGFloat(out[1]), out[2]))
+            return Scaling(base: p[11].isNaN ? nil : p[11], tag: p[12].isNaN ? nil : (CGFloat(p[12]), p[13]))
         }
     }
 

@@ -640,7 +640,7 @@ struct ChartView: View {
             } else if key.hasPrefix("cmp:"), let k = compares.firstIndex(where: { "cmp:\($0.symbol)" == key }), k < compareLines.count,
                       compareVisible(compares[k].symbol) {
                 let line = compareLines[k]
-                let cb = ChartSeries.scaling([line], view: f.axesView).first?.base
+                let cb = ChartSeries.scaling(line, view: f.axesView).base
                 if near(line, base: options.percent ? cb : nil) { return key }
             } else if let st = studies.first(where: { "st:\($0.id)" == key }), studyVisible(st), st.kind == .vpFixed || st.kind == .vpVisible {
                 if onProfile(st, loc, f, ref.plot) { return key }
@@ -835,9 +835,9 @@ struct ChartView: View {
                 ref.lastTag = (CGRect(x: plot.maxX, y: y - 10, width: axisWidth, height: 20), text)
             } else { ref.lastTag = nil }
         }
-        let scaling = ChartSeries.scaling(Array(compareLines.prefix(compares.count)), view: f.axesView)
-        for (k, s) in scaling.enumerated() {
-            guard let t = s.tag else { continue }
+        let view = f.axesView
+        for k in compares.indices where k < compareLines.count {
+            guard let t = ChartSeries.scaling(compareLines[k], view: view).tag else { continue }
             tag(ctx, options.percent ? pct(t.value) : fmt(t.value), y: t.y, x: plot.maxX, color: tc(compares[k].colorHex))
         }
 
@@ -952,7 +952,7 @@ struct ChartView: View {
                 let c = compares[k]
                 guard k < compareLines.count, compareLines[k].count == bars.count, compareVisible(c.symbol) else { return }
                 let line = compareLines[k]
-                let cb = ChartSeries.scaling([line], view: f.axesView).first?.base
+                let cb = ChartSeries.scaling(line, view: f.axesView).base
                 strokeLine(clip, line, f, color: tc(c.colorHex), width: selectedSeries == key ? 3.5 : 2, base: options.percent ? cb : nil)
             } else if let st = studies.first(where: { "st:\($0.id)" == key }), studyVisible(st) {
                 if st.kind == .vpVisible || st.kind == .vpFixed {

@@ -89,7 +89,7 @@ int32_t cz_legend_values(const double *bars, size_t n, const double *view, int32
                          const size_t *lens, size_t ncmp, double *out); /* legend.rs: the legend's bar, change, compare values (swift_fast.rs) */
 int32_t cz_drawing(int32_t op, const double *bars, size_t n, const double *a, size_t na, double *out); /* drawings.rs: time <-> index, outlines, hit tests, handle and body drags, by op (swift_fast.rs) */
 int32_t cz_compare_align(const double *bars, size_t n, const double *other, size_t m, int32_t intraday, double *out); /* chart.rs align_compare (swift_fast.rs) */
-int32_t cz_compare_scaling(const double *view, int32_t flags, const double *cmp, const size_t *lens, size_t ncmp, double *out); /* chart.rs compare_base / compare_tag (swift_fast.rs) */
+int32_t cz_compare_line(const double *view, int32_t flags, const double *line, size_t n, double *out); /* chart.rs compare_base / compare_tag, one line (swift_fast.rs) */
 int32_t cz_event_index(const double *bars, size_t n, const double *events, size_t k, double now, double *out, size_t *count); /* events.rs index_events (swift_fast.rs) */
 int32_t cz_panes(int32_t op, const double *a, size_t na, double *out, size_t nout); /* panes.rs layout and hit tests (swift_fast.rs) */
 int32_t cz_pane_scale(const double *const *lines, const size_t *lens, const int32_t *flags, size_t nlines, size_t start, size_t end, const double *range, const double *levels, size_t nlevels, double stretch, const double *rect, double last, double *out); /* panes.rs scale (swift_fast.rs) */

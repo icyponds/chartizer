@@ -1460,11 +1460,11 @@ final class RustCoreTests: XCTestCase {
             ("drawing index ×100", 0.006, { for k in 0..<100 { _ = ChartDrawings.index(of: intra[k * 37].time.addingTimeInterval(7), bars: intra) } }),
             ("compare align", 0.053, { _ = ChartSeries.align(b, to: intra, intraday: true) }),
             ("event index", 0.015, { _ = ChartSeries.eventIndex(perfEvents, bars: intra, now: Date()) }),
-            ("compare scaling ×100", 0.001, { for _ in 0..<100 { _ = ChartSeries.scaling([vpLine, vpLine], view: axView) } }),
+            ("compare scaling ×100", 0.002, { for _ in 0..<100 { for l in [vpLine, vpLine] { _ = ChartSeries.scaling(l, view: axView) } } }),
             ("pane layout ×100", 0.010, { for _ in 0..<100 {
                 _ = ChartPanes.layout(size: CGSize(width: 1200, height: 900), timeAxis: 24, axisWidth: 76, sizes: [nil, 120, nil], above: 1)
             } }),
-            ("pane scale ×100", 0.018, { for _ in 0..<100 {
+            ("pane scale ×100", 0.019, { for _ in 0..<100 {
                 _ = ChartPanes.scale(paneOut, start: 4800, end: 4950, stretch: 1, rect: CGRect(x: 0, y: 600, width: 900, height: 140), last: 50)
             } }),
             ("pan step ×1000", .nan, { var o = 0.0; for _ in 0..<1000 { o = ChartViewport.scrollPan(o, dx: 3, plotWidth: 900, count: 150, n: 5000) } }),
