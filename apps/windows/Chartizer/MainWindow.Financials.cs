@@ -82,7 +82,7 @@ public sealed partial class MainWindow
                 var stack = new StackPanel { Spacing = 16, Padding = new Thickness(0, 4, 16, 8) };
                 switch (tab)
                 {
-                    case "overview": BuildOverview(stack, data); break;
+                    case "overview": BuildOverview(stack, data, symbol); break;
                     case "estimates": stack.Children.Add(EstimatesCard(startAnnual, Base, View)); break;
                     case "dividends": stack.Children.Add(DividendsPage(startAnnual, Base, View)); break;
                     case "statements": stack.Children.Add(StatementsCard(startAnnual, Base, View)); break;
@@ -147,7 +147,7 @@ public sealed partial class MainWindow
         return c;
     }
 
-    private void BuildOverview(StackPanel stack, JsonObject ov)
+    private void BuildOverview(StackPanel stack, JsonObject ov, string symbol)
     {
         var stats = new Grid { ColumnSpacing = 12, RowSpacing = 12 };
         for (int c = 0; c < 4; c++) stats.ColumnDefinitions.Add(new ColumnDefinition());
