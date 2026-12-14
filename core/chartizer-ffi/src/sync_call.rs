@@ -13,6 +13,9 @@
 //!   followed by `syncCommit`.
 //! - `{"fn":"syncCommit","localDir","error"?}` → status: after the `writeRemote` writes (or their error).
 //! - `{"fn":"syncStamp","localDir"}` → `{"stamp"}`: changes whenever a local synced file is saved.
+//! - `{"fn":"syncExport","localDir"}` → `{"text"}`: "Export settings…", the Mac's export document of the files here.
+//! - `{"fn":"syncImport","localDir","text"}` → `{"changed","reload"}` (synced and local names of the files merged in;
+//!   re-read them) or `{"error"}`: "Import…", the document merged into the files here as the Mac does.
 //! - Debug hook: CHARTIZER_SYNC=1 counts as on (not saved), for CI screenshots with CHARTIZER_SYNC_DIR.
 //! - `{"fn":"syncOverlay","file","value"}` → `{"text"}`: `value`'s keys written over the JSON object `file`, keeping
 //!   the keys another device wrote (used when saving chart.json, which holds part of the Mac's settings.json).
@@ -77,6 +80,11 @@ pub fn call(v: &Value) -> Value {
     let keep = |st: &SyncState| SyncState { enabled: if forced { saved_enabled } else { st.enabled }, ..st.clone() };
     match f {
         "syncStatus" => status(&dir, &st),
+        "syncExport" => json!({"text": sync::export_dir(&dir)}),
+        "syncImport" => match sync::import_dir(&dir, v["text"].as_str().unwrap_or("")) {
+            Ok(changed) => json!({"changed": changed, "reload": changed.iter().map(|n| sync::local_name(n)).collect::<Vec<_>>()}),
+            Err(e) => json!({"error": e}),
+        },
         "syncStamp" => json!({"stamp": sync::local_stamp(&dir)}),
         "syncSet" => {
             if v["reset"].as_bool() == Some(true) {
