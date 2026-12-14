@@ -353,7 +353,10 @@ fn handle(state: &Shared, ui: &Rc<Ui>, req: &Value) -> Step {
         return Step::Done(agent_undo(state, ui, req.clone()));
     }
     let info = control::info(name);
-    if info["mutates"] == true && info["kind"] != "data" {
+    // Window and grid commands (the shell's own, and the chart commands that change a grid or load a layout) are
+    // undone here; the chart's own changes are the core's steps.
+    let window_cmd = info["kind"] == "shell" || matches!(name, "set_grid" | "set_chart_sync" | "load_layout");
+    if info["mutates"] == true && window_cmd {
         let (before, depth0) = (grids(), core_steps());
         let step = handle_one(state, ui, req, name, &info);
         note_window_step(&before, depth0);
