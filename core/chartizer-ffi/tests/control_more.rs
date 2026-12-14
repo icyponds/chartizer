@@ -384,3 +384,17 @@ fn data_commands_keep_prefs_private() {
     let r = run(None, &json!({"command": "set_setting", "args": {"section": "ai", "key": "ai_control", "value": "true"}, "check": true, "state": st}));
     assert!(!r.to_string().contains("fakeprivatevalue123"), "{r}");
 }
+
+/// The date fields' quick dates in a given zone.
+#[test]
+fn date_presets_call() {
+    // 2026-06-15 12:00 UTC.
+    let r = chartizer_ffi::call(&serde_json::json!({"fn": "datePresets", "zone": "America/New_York", "now": 1_781_524_800}));
+    let a = r.as_array().unwrap();
+    assert_eq!(a.len(), 5, "{r}");
+    assert_eq!(a[0]["title"], "Start of this year");
+    // 2026-01-01 00:00 in New York.
+    assert_eq!(a[0]["date"], 1_767_243_600);
+    let f = chartizer_ffi::call(&serde_json::json!({"fn": "datePresets", "offset": 0, "now": 1_781_524_800}));
+    assert_eq!(f[1]["short"], "1Y");
+}
