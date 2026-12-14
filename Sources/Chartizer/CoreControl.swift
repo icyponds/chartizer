@@ -31,6 +31,37 @@ enum CoreControl {
         "get_perp_stats", "list_crypto_feeds", "list_strategy_presets", "search",
     ]
 
+    /// Commands the live chart's session runs (`CoreChart.live`, cz_control), with the app's state.
+    static let runOnChart: Set<String> = [
+        "get_time_zone", "get_timeframes", "get_visual_order", "list_chart_types", "list_drawings", "list_indicator_types", "list_panes",
+    ]
+
+    /// When an agent's command last changed something (uptime seconds).
+    @MainActor static var changedAt: TimeInterval = 0
+
+    /// Runs one of `runOnChart` on the live chart's session, once it has taken the last change (its next draw).
+    @MainActor static func runOnChart(_ name: String, _ args: [String: Any], store: Store) async throws -> Any {
+        let until: TimeInterval = ProcessInfo.processInfo.systemUptime + 0.3
+        while let c = CoreChart.live, c.mirroredAt < changedAt, ProcessInfo.processInfo.systemUptime < until {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        guard let chart = CoreChart.live else { throw ControlError("No chart window") }
+        var st: [String: Any] = state(store)
+        // The Store's settings as they are now (the session takes them at the chart's next draw).
+        let sym: String = store.selectedSymbol ?? ""
+        let setting: String = store.chartTimeZone
+        let exchange: TimeZone = ChartTimeZone.exchangeZone(sym)
+        let zone: TimeZone = ChartTimeZone.zone(setting, symbol: sym)
+        st["exchangeZone"] = exchange.identifier
+        st["zone"] = zone.identifier
+        let req: [String: Any] = ["command": name, "args": args, "state": st]
+        guard let d = try? JSONSerialization.data(withJSONObject: req), let text = String(data: d, encoding: .utf8),
+              let reply = chart.control(text),
+              let r = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] else { throw ControlError("Bad answer") }
+        guard r["ok"] as? Bool == true else { throw ControlError(r["error"] as? String ?? "Failed") }
+        return r["result"] ?? NSNull()
+    }
+
     /// The arguments of a command the app runs, checked by the core (parameters it doesn't take; for the window and
     /// tab commands also required ones, types, choices and their own rules, normalized).
     static func check(_ name: String, _ args: [String: Any]) throws -> [String: Any] {

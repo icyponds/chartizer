@@ -29,6 +29,18 @@ final class CoreChart {
 
     private var handle: OpaquePointer? { h }
 
+    /// The live chart's session (the one an agent's chart commands act on): the editable chart that drew last.
+    nonisolated(unsafe) static weak var live: CoreChart?
+    /// When this chart last mirrored its state (uptime seconds).
+    var mirroredAt: TimeInterval = 0
+
+    /// One AI-control request run on this chart's session (cz_control): the reply's text.
+    func control(_ request: String) -> String? {
+        guard let p = request.withCString({ (r: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? in cz_control(handle, r) }) else { return nil }
+        defer { cz_free(p) }
+        return String(cString: p)
+    }
+
     /// The chart's input, mirrored when it changed: bars, compare bars, and the rest as the Mac's JSON shapes.
     struct Input {
         var symbol: String

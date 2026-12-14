@@ -483,6 +483,28 @@ fn iso(t: f64) -> String {
     format!("{y:04}-{m:02}-{day:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
+/// The chart's time zone: the setting, the zone it means now (and its offset, title and abbreviation), the symbol's
+/// exchange zone, the zones picked lately, whether the device's times show in a second row, and the device's zone.
+/// `p`: the settings; `zone`, `exchange`: the zone the setting means and the symbol's exchange zone as the shell resolves
+/// them (the Mac's index feed picks), when it says.
+fn time_zone_info(s: &Session, p: &chartizer_core::prefs::Prefs, zone: Option<chrono_tz::Tz>, exchange: Option<chrono_tz::Tz>) -> Value {
+    use chartizer_core::timezones as tz;
+    let t = now();
+    let (z, local) = (zone.unwrap_or(s.chart.tz), tz::local_zone());
+    let ex = exchange.unwrap_or_else(|| tz::exchange_zone(&s.symbol));
+    json!({
+        "setting": p.time_zone, "zone": z.name(), "offset": tz::offset(z, t),
+        "title": tz::title_with(&p.time_zone, z.name(), tz::seconds_from_gmt(z, t) as i64),
+        "exchange_zone": ex.name(), "recents": p.time_zone_recents, "show_local": p.show_local_time,
+        "local_zone": local.name(), "local_abbreviation": tz::abbr(local, t), "zone_abbreviation": tz::abbr(z, t),
+    })
+}
+
+/// A zone a shell puts in a request's state (`exchangeZone`, `zone`).
+fn state_zone(state: &Value, key: &str) -> Option<chrono_tz::Tz> {
+    state[key].as_str().and_then(|z| z.parse().ok())
+}
+
 fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
@@ -1020,17 +1042,27 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             Ok(json!({"magnet": on}))
         }
         "get_time_zone" => {
+            // A shell that keeps its own settings (the Mac's Store) says them in the request: its prefs.json and the
+            // zones it resolves; the session it mirrors into can be a frame behind.
+            let (ex, zone) = (state_zone(ctx.state, "exchangeZone"), state_zone(ctx.state, "zone"));
+            let prefs = ctx.state["prefsFile"].is_string().then(|| {
+                let mut p = chartizer_core::prefs::Prefs::default();
+                p.apply(&Value::Object(more::prefs_map(ctx)));
+                p
+            });
             let s = ctx.s()?;
-            Ok(json!({"zone": s.prefs.time_zone, "title": chartizer_core::timezones::title(&s.prefs.time_zone, &s.symbol), "recent": s.prefs.time_zone_recents}))
+            let p = prefs.unwrap_or_else(|| s.prefs.clone());
+            Ok(time_zone_info(s, &p, zone, ex))
         }
         "set_time_zone" => {
             if let Some(v) = a.bool("show_local") {
                 ctx.s()?.apply_prefs(&json!({"chart.showLocalTime": v}));
                 ctx.prefs_changed();
             }
+            let ex = state_zone(ctx.state, "exchangeZone");
             let Some(z) = a.str("zone") else {
                 let s = ctx.s()?;
-                return Ok(json!({"zone": s.prefs.time_zone, "title": chartizer_core::timezones::title(&s.prefs.time_zone, &s.symbol)}));
+                return Ok(time_zone_info(s, &s.prefs.clone(), None, ex));
             };
             let z = match z.trim().to_lowercase().as_str() {
                 "exchange" | "utc" | "local" => z.trim().to_lowercase(),
@@ -1041,7 +1073,7 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             }
             let s = ctx.s()?;
             s.command(&json!({"cmd": "applyPrefs", "prefs": {"chart.timeZone": z}}));
-            let r = json!({"zone": s.prefs.time_zone, "title": chartizer_core::timezones::title(&s.prefs.time_zone, &s.symbol)});
+            let r = time_zone_info(s, &s.prefs.clone(), None, ex);
             ctx.prefs_changed();
             ctx.chart_changed();
             Ok(r)

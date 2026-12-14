@@ -725,7 +725,7 @@ fn pane_list(s: &Session) -> Value {
         stack(s)
             .iter()
             .map(|id| match id.as_ref().and_then(|id| s.studies.iter().find(|r| &r.id == id)) {
-                Some(r) => json!({"id": r.id, "name": r.study.kind.name(), "height": r.pane_height}),
+                Some(r) => json!({"id": r.id, "name": r.title(), "height": r.pane_height}),
                 None => json!({"id": "price", "name": "Price chart"}),
             })
             .collect(),

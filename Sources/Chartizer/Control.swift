@@ -515,25 +515,10 @@ enum AppCommands {
             guard let png = windowPNG() else { throw ControlError("No window to capture") }
             return ["image_png_base64": png.base64EncodedString()]
         })
-        c.append(AppCommand(name: "list_indicator_types") { (_: Store, _: CommandArgs) async throws -> Any in
-            StudyKind.allCases.map { ["name": $0.rawValue, "short": $0.short, "pane": $0.overlay ? "price" : "below",
-                                      "params": $0.params.map { ["name": $0.0, "default": $0.1] }] }
-        })
-        c.append(AppCommand(name: "list_chart_types") { (_: Store, _: CommandArgs) async throws -> Any in
-            ["chart_types": ChartType.allCases.map(\.rawValue), "drawing_tools": DrawingTool.allCases.map(\.rawValue),
-             "timeframes": Interval.allCases.map(\.rawValue)]
-        })
 
         // Chart
         c.append(AppCommand(name: "set_symbol") { (s: Store, a: CommandArgs) async throws -> Any in
             s.selectedSymbol = try a.string("symbol").trimmingCharacters(in: .whitespaces); return "ok"
-        })
-        c.append(AppCommand(name: "get_timeframes") { (s: Store, _: CommandArgs) async throws -> Any in
-            let fav = s.favoriteIntervals.map(\.rawValue)
-            let groups = Interval.groups.map { g -> [String: Any] in
-                ["title": g.0, "intervals": g.1.map { ["name": $0.rawValue, "long": $0.longName, "starred": fav.contains($0.rawValue)] as [String: Any] }]
-            }
-            return ["groups": groups, "favorites": fav, "current": s.interval.rawValue]
         })
         c.append(AppCommand(name: "set_timeframe") { (s: Store, a: CommandArgs) async throws -> Any in
             let t = try a.string("timeframe")
@@ -742,9 +727,6 @@ enum AppCommands {
             s.pickFamily(t.id)
             return themeInfo(t)
         })
-        c.append(AppCommand(name: "get_time_zone") { (s: Store, _: CommandArgs) async throws -> Any in
-            timeZoneInfo(s)
-        })
         c.append(AppCommand(name: "set_time_zone") { (s: Store, a: CommandArgs) async throws -> Any in
             if let v = a.bool("show_local") { s.showLocalTime = v }
             guard let raw = a.optString("zone") else { return timeZoneInfo(s) }
@@ -754,9 +736,6 @@ enum AppCommands {
             s.chartTimeZone = z
             ChartTimeZone.noteRecent(z)
             return timeZoneInfo(s)
-        })
-        c.append(AppCommand(name: "get_visual_order") { (s: Store, _: CommandArgs) async throws -> Any in
-            layerList(s)
         })
         c.append(AppCommand(name: "set_visual_order") { (s: Store, a: CommandArgs) async throws -> Any in
             if a.bool("reset") == true { s.layerOrder = [] }
@@ -802,9 +781,6 @@ enum AppCommands {
             }
             if a.bool("reset_colors") == true { s.resetColorsToTheme() }
             return appearanceInfo(s)
-        })
-        c.append(AppCommand(name: "list_panes") { (s: Store, _: CommandArgs) async throws -> Any in
-            paneList(s)
         })
         c.append(AppCommand(name: "move_pane") { (s: Store, a: CommandArgs) async throws -> Any in
             let key = try a.string("id")
@@ -855,24 +831,6 @@ enum AppCommands {
         })
 
         // Drawings
-        c.append(AppCommand(name: "list_drawings") { (s: Store, a: CommandArgs) async throws -> Any in
-            (s.drawings[a.optString("symbol") ?? s.selectedSymbol ?? ""] ?? []).map { (d: Drawing) -> [String: Any] in
-                let lo = min(d.a.time, d.b.time), hi = max(d.a.time, d.b.time)
-                let pts: [ChartPoint] = [d.a, d.b] + (d.c.map { [$0] } ?? [])
-                var out: [String: Any] = ["id": d.id.uuidString, "tool": d.tool.rawValue, "color": d.colorHex]
-                out["points"] = pts.map { ["time": iso($0.time), "price": $0.price] as [String: Any] }
-                if d.tool == .priceRange {
-                    // Date & price range: what its label shows.
-                    let secs = d.b.time.timeIntervalSince(d.a.time)
-                    var m: [String: Any] = ["change": d.b.price - d.a.price, "change_pct": (d.b.price / d.a.price - 1) * 100]
-                    m["bars"] = s.bars.filter { $0.time > lo && $0.time <= hi }.count
-                    m["elapsed"] = Elapsed.format(secs, intraday: s.interval.isIntraday)
-                    m["elapsed_seconds"] = abs(secs)
-                    out["measure"] = m
-                }
-                return out
-            }
-        })
         c.append(AppCommand(name: "add_drawing") { (s: Store, a: CommandArgs) async throws -> Any in
             let t = try a.string("tool")
             guard let tool = DrawingTool.allCases.first(where: { $0.rawValue.lowercased() == t.lowercased() }) else { throw ControlError("Unknown tool \(t)") }
@@ -1116,12 +1074,14 @@ enum AppCommands {
     /// Runs a command for an agent: the core checks the arguments (or runs it), then toast and undo snapshot for changes.
     static func run(_ name: String, _ args: [String: Any], store: Store) async throws -> Any {
         if CoreControl.runByCore.contains(name) { return try await CoreControl.run(name, args, store: store) }
+        if CoreControl.runOnChart.contains(name) { return try await CoreControl.runOnChart(name, try CoreControl.check(name, args), store: store) }
         let checked = try CoreControl.check(name, args)
         guard let c = find(name) else { throw ControlError("Unknown command \(name)") }
         let mutates = CoreControl.mutates(name)
         if mutates && name != "undo" { store.snapshotForAgent() }
         let r = try await c.run(store, CommandArgs(raw: checked))
         if mutates && name != "undo" { store.agentToast = AgentToast(text: "Changed by AI agent: " + name.replacingOccurrences(of: "_", with: " ")) }
+        if mutates { CoreControl.changedAt = ProcessInfo.processInfo.systemUptime }
         return r
     }
 }

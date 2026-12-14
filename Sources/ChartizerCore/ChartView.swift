@@ -823,6 +823,7 @@ struct ChartView: View {
     private func drawCore(_ ctx: GraphicsContext, plot: CGRect, panes: [CGFloat]) {
         let core: CoreChart = core
         core.mirror(coreInput)
+        if paneEditable { CoreChart.live = core; core.mirroredAt = ProcessInfo.processInfo.systemUptime }
         let size = CGSize(width: plot.maxX + axisWidth, height: plot.height + panes.reduce(0, +) + timeAxisHeight)
         // What drawing labels keep clear of: the legend, and the floating drawing tools (Mac) in this chart's coordinates.
         let inset: CGFloat = legendInset(top: plot.minY + 8, height: mainLegendHeight)

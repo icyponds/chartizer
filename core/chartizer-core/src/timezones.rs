@@ -99,7 +99,8 @@ pub fn is_valid(setting: &str) -> bool {
     [EXCHANGE, UTC, LOCAL].contains(&setting) || setting.parse::<Tz>().is_ok()
 }
 
-fn seconds_from_gmt(tz: Tz, t: f64) -> i32 {
+/// The zone's offset from GMT at `t`, in seconds.
+pub fn seconds_from_gmt(tz: Tz, t: f64) -> i32 {
     Utc.timestamp_opt(t as i64, 0).single().map(|d| d.with_timezone(&tz).offset().fix().local_minus_utc()).unwrap_or(0)
 }
 

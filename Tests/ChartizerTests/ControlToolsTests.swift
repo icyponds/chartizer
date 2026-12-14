@@ -28,10 +28,13 @@ import XCTest
     func testEveryToolRuns() {
         let names = Set(CoreControl.tools.compactMap { $0["name"] as? String })
         let here = Set(AppCommands.all.map(\.name))
-        XCTAssertEqual(names.subtracting(here).subtracting(CoreControl.runByCore), [], "tools nothing runs")
+        XCTAssertEqual(names.subtracting(here).subtracting(CoreControl.runByCore).subtracting(CoreControl.runOnChart), [], "tools nothing runs")
         XCTAssertEqual(here.subtracting(names), [], "commands the core doesn't list")
         XCTAssertEqual(here.intersection(CoreControl.runByCore), [], "run twice")
+        XCTAssertEqual(here.intersection(CoreControl.runOnChart), [], "run twice")
+        XCTAssertEqual(CoreControl.runByCore.intersection(CoreControl.runOnChart), [], "run twice")
         XCTAssertTrue(CoreControl.runByCore.allSatisfy { !CoreControl.mutates($0) })
+        XCTAssertTrue(CoreControl.runOnChart.allSatisfy { !CoreControl.mutates($0) })
     }
 
     func testArgumentChecks() throws {

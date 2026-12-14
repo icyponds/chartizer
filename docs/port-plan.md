@@ -447,6 +447,16 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
       draw 0.52 vs 0.51 ms (means of 6 rounds; new lower on screen in 3, draw within the second slot's bias). Mac
       stripped binary 10,257,936 bytes.
   - [ ] (e) The session commands to cz_control.
+    - [x] (e1) The live chart's read-only commands run on its session (`CoreControl.runOnChart`, cz_control on
+      `CoreChart.live`, the editable chart that drew last): get_time_zone, get_timeframes, get_visual_order,
+      list_chart_types, list_drawings, list_indicator_types, list_panes; their Swift runners are gone. The core answers
+      as the Mac did: get_time_zone / set_time_zone give the Mac's fields (setting, zone, offset, title, exchange_zone,
+      recents, show_local, local_zone and the abbreviations; `time_zone_info`), list_panes the studies' titles
+      ("RSI 10": `StudyRecord::title`, Study.title's rules). Until the writes move, the Store's settings are the truth:
+      the request carries its prefs.json and the zones it resolves (index feed picks), and a read after an agent's
+      change waits for the chart's next draw (up to 0.3 s). get_zoom / get_price_scale read the Store's saved zoom
+      and price scale per grid cell: they move with set_zoom / set_price_scale in (e2). control-compare against (d4):
+      0 of 272 differ; chart-compare 0 on the chart canvas (but the old build's own noise).
 
 ### 8. AI control
 - [x] The 46 Swift-only commands in the core (control/more.rs: same names, parameters, descriptions; window / tab
@@ -473,7 +483,7 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
   take its parameters where the core has the state. `scripts/control-compare.py both` old vs new app: 271 of 272
   answers identical, the tool list being the one difference (get_timeframes). Keys, sign-ins, broker credentials, the
   FRED key and the AI-control switch stay unchangeable and unreadable via MCP.
-- [ ] Open item for step 7 (the Mac on session.rs): the ~85 session commands (chart, studies, drawings, layouts,
+- [ ] Open item for step 7 (the Mac on session.rs; step 7 (e) is moving them: (e1) the live chart's reads): the ~85 session commands (chart, studies, drawings, layouts,
   watchlists, portfolios, themes, settings, grid) stay in Control.swift until the Mac's chart runs on the core's
   Session; then switch them to cz_control, and the window / tab commands to the core's `validate` (its messages and
   required parameters still differ from the Mac's: the Mac checks the window first, e.g. "No window 0; there are 1").

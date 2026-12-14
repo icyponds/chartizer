@@ -14,9 +14,49 @@ pub struct StudyRecord {
     pub extra: Map<String, Value>,
 }
 
+/// A VWAP anchor for the legend (VWAPAnchor.label): "D", "W", "M", "Q", "H", "Y", "visible", "⚓ Mar 3 '26" (in the
+/// device's zone); unknown ones are the year's.
+fn anchor_label(raw: &str) -> String {
+    use chrono::TimeZone;
+    if raw == "visible" {
+        return raw.into();
+    }
+    if let Some(t) = raw.strip_prefix("t:").and_then(|t| t.parse::<f64>().ok()) {
+        let tz = crate::timezones::local_zone();
+        return tz.timestamp_opt(t as i64, 0).single().map(|d| format!("⚓ {} '{}", d.format("%b %-d"), chrono::Datelike::year(&d) % 100)).unwrap_or_default();
+    }
+    match crate::model::Interval::from_name(raw).map(|i| i.name()) {
+        Some("D") => "D".into(),
+        Some("W") => "W".into(),
+        Some("M") => "M".into(),
+        Some("3M") => "Q".into(),
+        Some("6M") => "H".into(),
+        Some("12M") | None => "Y".into(),
+        Some(other) => other.into(),
+    }
+}
+
 const STUDY_KEYS: [&str; 6] = ["id", "kind", "params", "colorHex", "paneHeight", "style"];
 
 impl StudyRecord {
+    /// The study's name in the legend and lists (Study.title): "RSI 14", "VPVR 24", "VWAP Q", "VP auto 24".
+    pub fn title(&self) -> String {
+        let s = &self.study;
+        let defaults = s.kind.params();
+        let p = |i: usize| s.params.get(i).copied().or_else(|| defaults.get(i).map(|d| d.1)).unwrap_or(0.0);
+        let n0 = (p(0).round() as i64).max(1);
+        match s.kind {
+            StudyKind::VpVisible => format!("VPVR {n0}"),
+            StudyKind::Vwap => s.vwap.as_ref().and_then(|v| v.anchor.as_deref()).map(|a| format!("VWAP {}", anchor_label(a))).unwrap_or_else(|| "VWAP".into()),
+            StudyKind::VpFixed => format!("VP {} {n0}", self.extra.get("period").and_then(Value::as_str).unwrap_or("auto")),
+            k if s.params.is_empty() => k.short().to_string(),
+            k => {
+                let ps: Vec<String> = s.params.iter().map(|&x| if x == x.round() { format!("{}", x as i64) } else { crate::vwap::fmt_g(x) }).collect();
+                format!("{} {}", k.short(), ps.join(" "))
+            }
+        }
+    }
+
     pub fn new(kind: StudyKind, id: String) -> StudyRecord {
         StudyRecord { id, study: Study::new(kind), pane_height: None, extra: Map::new() }
     }
@@ -389,5 +429,27 @@ impl MovingAverage {
 
     pub fn label(&self) -> String {
         format!("{} {}", self.kind.name(), self.length)
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+
+    fn rec(v: Value) -> StudyRecord {
+        StudyRecord::from_json(&v).unwrap()
+    }
+
+    #[test]
+    fn titles_as_the_legend() {
+        assert_eq!(rec(json!({"id": "a", "kind": "RSI", "params": [10.0]})).title(), "RSI 10");
+        assert_eq!(rec(json!({"id": "a", "kind": "Bollinger Bands", "params": [20.0, 2.5]})).title(), "BB 20 2.5");
+        assert_eq!(rec(json!({"id": "a", "kind": "Volume Profile (Visible Range)", "params": [24.0]})).title(), "VPVR 24");
+        assert_eq!(rec(json!({"id": "a", "kind": "VWAP", "params": []})).title(), "VWAP");
+        let mut v = rec(json!({"id": "a", "kind": "VWAP", "params": []}));
+        v.study.vwap = Some(crate::vwap::VwapOptions { anchor: Some("3M".into()), bands: vec![], fill: true });
+        assert_eq!(v.title(), "VWAP Q");
+        v.study.vwap = Some(crate::vwap::VwapOptions { anchor: Some("nope".into()), bands: vec![], fill: true });
+        assert_eq!(v.title(), "VWAP Y");
     }
 }
