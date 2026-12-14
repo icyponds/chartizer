@@ -258,6 +258,9 @@ jobs:
           elseif (-not ((Get-Content "$env:APPDATA\Chartizer\prefs.json" -Raw) -match '"draw.railCollapsed": true')) { $fail += "drawing_tools_folded not saved in prefs.json" }
           foreach ($id in 27, 28, 29) { if ($r[$id].result.isError) { $fail += "call $id`: $($r[$id].result.content[0].text)" } }
           if ((Text 29).line -notlike "funding*") { $fail += "get_perp_stats: no line" }
+          # grid.json: the list of windows, the main window's grid (two charts) in it.
+          $gj = Get-Content "$env:APPDATA\Chartizer\grid.json" -Raw | ConvertFrom-Json
+          if (@($gj.windows).Count -lt 1 -or $gj.windows[0].id -ne "main" -or @($gj.windows[0].cells).Count -ne 2) { $fail += "grid.json windows: $(Get-Content "$env:APPDATA\Chartizer\grid.json" -Raw)" }
           if ($fail) { $fail | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
           Write-Host "MCP OK: $($r[2].result.tools.Count) tools"
       - name: Zip
