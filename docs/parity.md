@@ -40,7 +40,7 @@ against the code of each shell on 2026-12-14.
 | Timeframes: all 24, starred ones as chips | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | prefs.json `tf.favorites` |
 | Scale: log, %, invert, auto, ETH (floating capsule) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
 | Price-axis stretch and double-click / double-tap to fit: main chart | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI; iOS 2026-12-13 UI test | |
-| Price-axis stretch: indicator panes | ✓ | ✓ | open | open | open | iOS 2026-12-13 UI test | Open: 8 |
+| Price-axis stretch: indicator panes | ✓ | ✓ | open | open | ✓ | iOS 2026-12-13 UI test; Android 2026-12-14 CI | Open: 8 |
 | Indicators: add, remove, panes, every input, source, MA type, line styles, levels, decimals, my default / reset | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Saved as Swift's Study shape |
 | Moving averages editor (8 types, source, offset, width, dash) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
 | VWAP anchors (period, bars in view, date) and ±σ bands | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 9 |
@@ -97,7 +97,7 @@ it, in one change. Technical follow-ups that aren't platform gaps are in `docs/f
 6. The chart style settings (bar thickness, area fill, baseline level …) are missing on Linux and Windows;
    only themes and their colors can be set.
 7. Linux and Windows don't remember each chart's zoom: switching timeframes or restarting resets it.
-8. The price axis of an indicator pane can't be stretched on Linux, Windows and Android (the main chart's can).
+8. The price axis of an indicator pane can't be stretched on Linux and Windows (the main chart's can).
 9. VWAP on Linux and Windows has no anchor choice (period, bars in view, date) and no ±σ bands.
 10. The drawing tools strip can't be folded on Linux or Windows, and the AI command that folds it does
     nothing there.
