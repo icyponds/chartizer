@@ -252,6 +252,7 @@ jobs:
           rm -f ~/.config/chartizer/grid.json
           screen events-card CHARTIZER_DEMO=1 CHARTIZER_EVENTS=card
           screen prefs CHARTIZER_DEMO=1 CHARTIZER_POPUP=prefs
+          screen keyboard-shortcuts CHARTIZER_DEMO=1 CHARTIZER_POPUP=shortcuts
           screen theme-editor CHARTIZER_DEMO=1 CHARTIZER_THEME_DEMO=1 CHARTIZER_POPUP=theme-edit
           screen financials-eps CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials
           screen financials-overview CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_FIN_TAB=overview

@@ -27,6 +27,7 @@ mod panel_symbol;
 mod prefs;
 mod scale;
 mod series;
+mod shortcuts;
 mod settings;
 mod sources;
 mod style;
@@ -389,7 +390,7 @@ fn build(app: &adw::Application) {
     ind_box.set_margin_bottom(6);
     let ind_scroll = gtk::ScrolledWindow::builder().child(&ind_box).min_content_height(420).min_content_width(260).build();
     let ind_pop = gtk::Popover::builder().child(&ind_scroll).build();
-    let ind_btn = gtk::MenuButton::builder().label("Indicators").popover(&ind_pop).tooltip_text("Indicators").build();
+    let ind_btn = gtk::MenuButton::builder().label("Indicators").popover(&ind_pop).tooltip_text("Indicators (Ctrl+/)").build();
     let scale_capsule = scale::capsule();
     overlay.add_overlay(&scale_capsule.widget);
 
@@ -442,6 +443,7 @@ fn build(app: &adw::Application) {
         undo::install(app, &state, &ui);
         let general = gio::Menu::new();
         general.append(Some("Settings"), Some("win.settings"));
+        general.append(Some("Keyboard Shortcuts"), Some("win.show-shortcuts"));
         menu.append_section(None, &general);
         let primary = gtk::MenuButton::builder().icon_name("open-menu-symbolic").tooltip_text("Main menu").menu_model(&menu).primary(true).build();
         header.pack_end(&primary);
@@ -454,7 +456,7 @@ fn build(app: &adw::Application) {
         let (st3, ui3) = (state.clone(), ui.clone());
         act.connect_activate(move |_, _| financials::open(&st3, &ui3));
         window.add_action(&act);
-        app.set_accels_for_action("win.financials", &["<Control><Shift>f"]);
+        app.set_accels_for_action("win.financials", &["<Control>e", "<Control><Shift>f"]);
         let act = gio::SimpleAction::new("curve", None);
         let (st5, ui5) = (state.clone(), ui.clone());
         act.connect_activate(move |_, _| curve::open(&st5, &ui5));
@@ -463,7 +465,7 @@ fn build(app: &adw::Application) {
         let (st4, ui4) = (state.clone(), ui.clone());
         act.connect_activate(move |_, _| options::open(&st4, &ui4));
         window.add_action(&act);
-        app.set_accels_for_action("win.options", &["<Control><Shift>o"]);
+        app.set_accels_for_action("win.options", &["<Control>o", "<Control><Shift>o"]);
         let act = gio::SimpleAction::new("portfolios", None);
         let (st6, ui6) = (state.clone(), ui.clone());
         act.connect_activate(move |_, _| portfolios::open(&st6, &ui6));
@@ -471,6 +473,26 @@ fn build(app: &adw::Application) {
     }
     header.pack_end(&layout_btn);
     header.pack_end(&grid_btn);
+    // The Mac's shortcuts (Ctrl for ⌘): symbol search, compare, indicators, save the layout.
+    {
+        let add = |name: &str, keys: &[&str], f: Box<dyn Fn()>| {
+            let a = gio::SimpleAction::new(name, None);
+            a.connect_activate(move |_, _| f());
+            window.add_action(&a);
+            app.set_accels_for_action(&format!("win.{name}"), keys);
+        };
+        let s2 = search.clone();
+        add("symbol-search", &["<Control>k"], Box::new(move || {
+            s2.grab_focus();
+        }));
+        let c2 = compare_btn.clone();
+        add("compare", &["<Control><Shift>k"], Box::new(move || c2.popup()));
+        let i2 = ind_btn.clone();
+        add("indicators", &["<Control>slash"], Box::new(move || i2.popup()));
+        app.set_accels_for_action("win.layout-save", &["<Control>s"]);
+        let w2 = window.clone();
+        add("show-shortcuts", &["<Control>question"], Box::new(move || shortcuts::window(&w2).present()));
+    }
     {
         // The legend follows the active chart's frame when the window resizes.
         let (state, ui) = (state.clone(), ui.clone());
@@ -765,7 +787,7 @@ fn build(app: &adw::Application) {
     let keys = gtk::EventControllerKey::new();
     {
         let (state, ui, refresh_tools) = (state.clone(), ui.clone(), refresh_tools.clone());
-        keys.connect_key_pressed(move |_, key, _, _| {
+        keys.connect_key_pressed(move |_, key, _, mods| {
             let cmd = match key {
                 gdk::Key::Escape => json!({"cmd":"setTool","tool":null}),
                 gdk::Key::Delete | gdk::Key::BackSpace => {
@@ -774,7 +796,16 @@ fn build(app: &adw::Application) {
                     }
                     json!({"cmd":"deleteSelected"})
                 }
-                _ => return glib::Propagation::Proceed,
+                // Typing a letter or digit on the chart starts a symbol search with it (as on the Mac).
+                k => match k.to_unicode().filter(|c| c.is_ascii_alphanumeric()) {
+                    Some(c) if (mods & (gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK)).is_empty() => {
+                        ui.search.grab_focus();
+                        ui.search.set_text(&c.to_ascii_uppercase().to_string());
+                        ui.search.set_position(-1);
+                        return glib::Propagation::Stop;
+                    }
+                    _ => return glib::Propagation::Proceed,
+                },
             };
             state.borrow_mut().s.command(&cmd);
             settings::save(&state);
@@ -861,6 +892,7 @@ fn build(app: &adw::Application) {
             "timeframes" => ui.tf.picker.popup(),
             "layouts" => layout_btn.popup(),
             "prefs" => prefs::open(&state, &ui),
+            "shortcuts" => shortcuts::window(&ui.window).present(),
             "sync" => prefs::open_dialog(&state, &ui).set_visible_page_name("sync"),
             "data-sources" => prefs::open_dialog(&state, &ui).set_visible_page_name("data-sources"),
             "theme-edit" => themes::open_editor_hook(&state, &ui),
