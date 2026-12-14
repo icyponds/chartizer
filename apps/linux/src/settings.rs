@@ -127,6 +127,7 @@ fn fill_studies_into(state: &Shared, ui: &Rc<Ui>, page: &adw::PreferencesPage, g
             style_rows(state, ui, &id, &st, &g);
             profile_rows(state, ui, &id, &st, &g);
             net_volume_rows(state, ui, &id, &st, &g);
+            vwap_rows(state, ui, &id, &st, &g);
             {
                 let (state, ui, id, page2, groups2) = (state.clone(), ui.clone(), id.clone(), page.clone(), groups.clone());
                 reset.connect_clicked(move |_| {
@@ -313,6 +314,75 @@ fn profile_rows(state: &Shared, ui: &Rc<Ui>, id: &str, st: &Value, g: &adw::Pref
         row.connect_active_notify(move |r| send(json!({"vp": {key: r.is_active()}})));
         g.add(&row);
     }
+}
+
+/// VWAP (VWAPSettings): the anchor (automatic, a period, the bars in view or from a date), the ±σ bands and the inner
+/// band's fill.
+fn vwap_rows(state: &Shared, ui: &Rc<Ui>, id: &str, st: &Value, g: &adw::PreferencesGroup) {
+    let vw = &st["vwap"];
+    if !vw.is_object() {
+        return;
+    }
+    let send = {
+        let (state, ui, id) = (state.clone(), ui.clone(), id.to_string());
+        Rc::new(move |v: Value| { cmd(&state, &ui, json!({"cmd":"updateStudy","id":id,"vwap":v})); })
+    };
+    let anchors: Vec<(String, String)> = vw["anchors"].as_array().map(|a| a.iter().map(|x| (x[0].as_str().unwrap_or("").to_string(), x[1].as_str().unwrap_or("").to_string())).collect()).unwrap_or_default();
+    let raw = vw["anchor"].as_str().unwrap_or("");
+    let cur = if raw.starts_with("t:") { "date" } else { raw };
+    let titles: Vec<String> = anchors.iter().map(|a| a.1.clone()).collect();
+    let cur_title = anchors.iter().find(|a| a.0 == cur).map(|a| a.1.clone());
+    // "From": the anchor's date (and time on intraday charts), local time.
+    let from = adw::EntryRow::builder().title("From (YYYY-MM-DD HH:MM)").show_apply_button(true).visible(cur == "date").build();
+    if let Some(t) = vw["date"].as_f64() {
+        if let Ok(d) = glib::DateTime::from_unix_local(t as i64) {
+            from.set_text(&d.format("%Y-%m-%d %H:%M").map(|s| s.to_string()).unwrap_or_default());
+        }
+    }
+    {
+        let send = send.clone();
+        from.connect_apply(move |r| {
+            let text = r.text();
+            let mut parts = text.trim().split([' ', 'T']);
+            let date: Vec<i32> = parts.next().unwrap_or("").split('-').filter_map(|x| x.parse().ok()).collect();
+            let time: Vec<i32> = parts.next().unwrap_or("0:0").split(':').filter_map(|x| x.parse().ok()).collect();
+            if date.len() != 3 {
+                r.add_css_class("error");
+                return;
+            }
+            r.remove_css_class("error");
+            let (h, m) = (time.first().copied().unwrap_or(0), time.get(1).copied().unwrap_or(0));
+            if let Ok(d) = glib::DateTime::from_local(date[0], date[1], date[2], h, m, 0.0) {
+                send(json!({"anchor": format!("t:{}", d.to_unix())}));
+            }
+        });
+    }
+    {
+        let (send, from) = (send.clone(), from.clone());
+        g.add(&combo("Anchor", titles, cur_title.as_deref(), move |t| {
+            let Some(a) = anchors.iter().find(|a| a.1 == t) else { return };
+            from.set_visible(a.0 == "date");
+            send(json!({"anchor": if a.0.is_empty() { Value::Null } else { json!(a.0) }}));
+        }));
+    }
+    g.add(&from);
+    let bands: Rc<std::cell::RefCell<Vec<bool>>> = Rc::new(std::cell::RefCell::new((0..3).map(|k| vw["bands"][k] == true).collect()));
+    for k in 0..3 {
+        let m = vw["multiples"][k].as_f64().unwrap_or((k + 1) as f64);
+        let row = adw::SwitchRow::builder().title(format!("Band ±{m}σ")).active(bands.borrow()[k]).build();
+        let (send, bands) = (send.clone(), bands.clone());
+        row.connect_active_notify(move |r| {
+            bands.borrow_mut()[k] = r.is_active();
+            send(json!({"bands": *bands.borrow()}));
+        });
+        g.add(&row);
+    }
+    let fill = adw::SwitchRow::builder().title("Band fill").subtitle("Inner band").active(vw["fill"] == true).build();
+    {
+        let send = send.clone();
+        fill.connect_active_notify(move |r| send(json!({"fill": r.is_active()})));
+    }
+    g.add(&fill);
 }
 
 /// Net dollar volume: the mode, which venues count, the outlier filter, and the venues' note as the group's caption.
