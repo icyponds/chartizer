@@ -19,7 +19,7 @@ The SwiftUI apps stay as they are. They switch to the Rust core only once it rep
 | `Sources/ChartizerCore` | ~20,400 | Shared by Mac and iOS. 34 files import SwiftUI/AppKit/UIKit; the other ~6,750 lines are Foundation-only logic |
 | `Sources/Chartizer` | ~3,700 | Mac shell, MCP server (129 tools) |
 | `Sources/ChartizerMobile` | ~780 | iOS shell |
-| `Sources/ChartizerMCP` | ~120 | stdio bridge |
+| `Sources/ChartizerMCP` | gone | stdio bridge: core/chartizer-mcp on every platform |
 | Tests | 64 unit tests, 8 iOS UI tests | |
 
 Foundation-only logic that ports directly: data providers (Yahoo, Coinbase, Hyperliquid, Deribit, brokers), symbol
@@ -359,7 +359,28 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
   commands defined and checked by the core, answered by the shell through `ShellHost`); undo_edit / redo_edit with a
   redo stack; tool list compared with the Swift list (tests/fixtures/swift-tools.json). Pending: index feeds and perp
   stats (chartizer-data, step 5); window / tab commands on Linux beyond list_windows / open_settings, Windows, Android.
-- [ ] Make Control.swift a thin adapter over cz_control (Mac answers the shell commands), replace Sources/ChartizerMCP with chartizer-mcp, move AgentSnapshot undo onto the core's history; align the 62 older tools whose wording or parameters still differ from the Mac's (control_more.rs `known`). Keys, sign-ins and the AI-control switch stay unchangeable via MCP.
+- [x] Control.swift a thin adapter over cz_control: the Mac serves the core's tool list (CoreControl.swift; the 129
+  recorded Swift tools unchanged, ControlToolsTests, plus get_timeframes, new on the Mac), the core checks every call's
+  parameters (the Mac's "doesn't take" message, parameters in the Mac's order) and runs the commands that need nothing
+  of the app's state (describe_symbol, get_estimates, get_events, get_financials, get_futures_curve, get_greeks,
+  get_perp_stats, list_crypto_feeds, list_strategy_presets, search; their Swift copies are gone); Sources/ChartizerMCP
+  replaced by core/chartizer-mcp in the bundle (same socket discovery and answers); the Mac's undo and redo (agent's
+  and the person's) on the core's edit history (`history`: the core keeps tokens, bursts, redo and depths, the Store
+  keeps the snapshots); the 62 older tools read as the Mac's (control/shared.rs, `swift_parity`: no differences) and
+  take its parameters where the core has the state. `scripts/control-compare.py both` old vs new app: 271 of 272
+  answers identical, the tool list being the one difference (get_timeframes). Keys, sign-ins, broker credentials, the
+  FRED key and the AI-control switch stay unchangeable and unreadable via MCP.
+- [ ] Open item for step 7 (the Mac on session.rs): the ~85 session commands (chart, studies, drawings, layouts,
+  watchlists, portfolios, themes, settings, grid) stay in Control.swift until the Mac's chart runs on the core's
+  Session; then switch them to cz_control, and the window / tab commands to the core's `validate` (its messages and
+  required parameters still differ from the Mac's: the Mac checks the window first, e.g. "No window 0; there are 1").
+  Also still Swift: get_bars, get_quotes, get_net_volume, get_portfolio_series (the Mac's broker routing),
+  get_option_expiries / get_option_chain and the options builder (the Options panel's state), list_index_feeds (not
+  in the core yet), the brokers' and feeds' settings, sync and settings export / import (Keychain, iCloud). With them,
+  the Mac-side parameters that need session state the core doesn't keep yet:
+  set_toggles `locked`, set_price_scale `indicator` (a pane's own scale), set_theme `reset_colors`, `chart` / `window`
+  on any chart of any window (the core answers for the active one only), open_panel `search` / `none` on Linux and
+  Windows.
 
 ### 9. Finish
 - [ ] Remove CHARTIZER_RUST_CORE_OFF and every remaining Swift fallback

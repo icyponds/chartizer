@@ -86,27 +86,11 @@ enum PortfolioCommands {
         return o
     }
 
-    static let netVolumeParams: [CommandParam] = [
-        .opt("mode", .string, "Net Dollar Volume: net (long − short), gross, or one line per holding", choices: NetVolumeOptions.Mode.allCases.map(\.rawValue)),
-        .opt("all_venues", .boolean, "Net Dollar Volume, crypto: add up every venue (Coinbase, Kraken, Binance, OKX, Hyperliquid)"),
-        .opt("perps", .boolean, "Net Dollar Volume, crypto: include perpetuals"),
-        .opt("filter_outliers", .boolean, "Net Dollar Volume, crypto: drop a venue's bar whose volume per unit of range is an outlier vs the other venues (wash trading)"),
-        .opt("exclude_venues", .array, "Net Dollar Volume, crypto: venues to leave out", items: .string),
-    ]
-
     static func add(_ c: inout [AppCommand]) {
-        c.append(AppCommand(name: "list_portfolios", summary: "Portfolios: each one's holdings, start date and value, rebalancing, and the symbol it's charted as (PF:NAME; PFGEO:NAME is its geometric-mean index).", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "list_portfolios") { (s: Store, _: CommandArgs) async throws -> Any in
             s.portfolios.map(info)
         })
-        let fields: [CommandParam] = [
-            .opt("holdings", .array, "Holdings: [{symbol, weight (percent of the starting value), side: long|short, currency (only to override what its quotes say)}]; a negative weight is a short", items: .object),
-            .opt("start", .string, "Bought on (YYYY-MM-DD)"), .opt("start_value", .number, "Starting value (default 10000)"),
-            .opt("base_currency", .string, "Base currency (default USD)"),
-            .opt("rebalance", .string, "Back to the target weights", choices: Rebalance.allCases.map(\.rawValue)),
-            .opt("dividends", .boolean, "Pay dividends into cash (total return)"),
-        ]
-        c.append(AppCommand(name: "create_portfolio", summary: "Create a portfolio from a starting composition: holdings bought at the start date's first open and held (weights drift), shorts' proceeds held as cash. Chart it as PF:NAME anywhere a symbol goes.",
-                            params: [.req("name", .string, "Name (letters and digits)")] + fields + [.opt("chart", .boolean, "Chart it now")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "create_portfolio") { (s: Store, a: CommandArgs) async throws -> Any in
             let n = try a.string("name")
             guard s.portfolio(n) == nil else { throw ControlError("There's already a portfolio \(n): use update_portfolio") }
             var p = Portfolio(name: n)
@@ -115,23 +99,19 @@ enum PortfolioCommands {
             if a.bool("chart") == true { s.selectedSymbol = p.symbol }
             return info(p)
         })
-        c.append(AppCommand(name: "update_portfolio", summary: "Change a portfolio: rename, replace its holdings, start, starting value, currency, rebalancing or dividends.",
-                            params: [.req("name", .string, "Portfolio name or symbol"), .opt("new_name", .string, "New name")] + fields) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "update_portfolio") { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try find(s, a)
             var p = s.portfolios[i]
             try apply(a, to: &p)
             s.portfolios[i] = p
             return info(p)
         })
-        c.append(AppCommand(name: "delete_portfolio", summary: "Delete a portfolio.", params: [.req("name", .string, "Portfolio name or symbol")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "delete_portfolio") { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try find(s, a)
             let p = s.portfolios.remove(at: i)
             return ["deleted": p.name]
         })
-        c.append(AppCommand(name: "get_portfolio_series", summary: "A portfolio's value over time (open, high and low bounds, close), each holding's drifted weight and P&L, cash, rebalance dates, the geometric-mean index alongside, and optionally its net dollar volume.",
-                            params: [.req("name", .string, "Portfolio name or symbol"), .opt("timeframe", .string, "Timeframe (default D)"),
-                                     .opt("count", .integer, "Latest bars (default 30)"), .opt("net_volume", .boolean, "Add net / gross dollar volume per bar")] + netVolumeParams,
-                            mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "get_portfolio_series") { (s: Store, a: CommandArgs) async throws -> Any in
             let p = s.portfolios[try find(s, a)]
             if let why = p.problems.first { throw ControlError(why) }
             let iv = a.optString("timeframe").flatMap(Interval.init(rawValue:)) ?? .d1
@@ -165,9 +145,7 @@ enum PortfolioCommands {
             if let nv { out["venues"] = nv.venues.map { ["coin": $0.coin, "counted": $0.counted, "left_out": $0.leftOut, "filtered_bars": $0.filtered] as [String: Any] } }
             return out
         })
-        c.append(AppCommand(name: "get_net_volume", summary: "Net Dollar Volume of a symbol or portfolio per bar: dollar volume (volume × typical price), for a portfolio signed by side (long − short) and gross; crypto summed across venues with the wash-trade outlier filter, reporting which venues were counted or filtered.",
-                            params: [.opt("symbol", .string, "Symbol or PF:NAME (default: the chart's)"), .opt("timeframe", .string, "Timeframe (default: the chart's)"),
-                                     .opt("count", .integer, "Latest bars (default 30)")] + netVolumeParams, mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "get_net_volume") { (s: Store, a: CommandArgs) async throws -> Any in
             let sym = a.optString("symbol").map { s.portfolio($0)?.symbol ?? $0 } ?? s.selectedSymbol ?? ""
             guard !sym.isEmpty else { throw ControlError("No symbol") }
             let iv = a.optString("timeframe").flatMap(Interval.init(rawValue:)) ?? s.interval

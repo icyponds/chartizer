@@ -196,7 +196,7 @@ fn state_json(state: &Shared) -> Value {
         "interval": st.s.interval.name(),
         // Where prefs.json and the other files live (sync tools), and the window's grid (grid tools).
         "localDir": config_dir().display().to_string(),
-        "grid": {"preset": st.grid.preset.to_json(), "sync": st.grid.sync.to_json()},
+        "grid": {"preset": st.grid.preset.to_json(), "sync": st.grid.sync.to_json(), "active": st.grid.active},
     })
 }
 
@@ -356,10 +356,11 @@ fn shell(state: &Shared, ui: &Rc<Ui>, name: &str, args: &Value) -> Value {
         "open_panel" => {
             let action = match args["panel"].as_str().unwrap_or("") {
                 "financials" => "financials",
-                "futures_curve" => "curve",
+                "curve" => "curve",
                 "options" => "options",
-                "portfolios" => "portfolios",
+                "portfolio" => "portfolios",
                 "settings" => "settings",
+                p @ ("search" | "none") => return json!({"ok": false, "error": format!("open_panel {p} isn't available on Linux yet")}),
                 p => return json!({"ok": false, "error": format!("No panel {p}")}),
             };
             let _ = WidgetExt::activate_action(&ui.window, &format!("win.{action}"), None);

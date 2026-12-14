@@ -1,10 +1,11 @@
 import XCTest
 @testable import Chartizer
 
-/// The Mac's MCP tool list (AppCommands.all: names, descriptions, input schemas, mutates) is the reference every
-/// platform serves: core/chartizer-ffi/tests/fixtures/swift-tools.json holds it, and the Rust core's control tests
-/// compare its registry with it. `RECORD_SWIFT_TOOLS=1 swift test --filter ControlToolsTests` rewrites the file;
-/// otherwise this test fails when the Swift list moved away from the recorded one (re-record, then port the change).
+/// The MCP tool list the Mac serves (names, descriptions, input schemas, mutates) comes from the Rust core's registry
+/// (CoreControl.tools). core/chartizer-ffi/tests/fixtures/swift-tools.json holds the list as the Mac served it when
+/// Control.swift still defined it; this test fails when the served list moves away from it (a deliberate change:
+/// `RECORD_SWIFT_TOOLS=1 swift test --filter ControlToolsTests` rewrites the file). Every tool has a runner: the core,
+/// or an AppCommand here.
 @MainActor final class ControlToolsTests: XCTestCase {
     static var fixture: URL {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -12,8 +13,7 @@ import XCTest
     }
 
     func testToolListMatchesFixture() throws {
-        let tools = AppCommands.all.sorted { $0.name < $1.name }
-            .map { ["name": $0.name, "description": $0.summary, "inputSchema": $0.schema, "mutates": $0.mutates] as [String: Any] }
+        let tools = CoreControl.tools.sorted { ($0["name"] as? String ?? "") < ($1["name"] as? String ?? "") }
         let data = try JSONSerialization.data(withJSONObject: tools, options: [.prettyPrinted, .sortedKeys])
         if ProcessInfo.processInfo.environment["RECORD_SWIFT_TOOLS"] != nil {
             try (data + Data("\n".utf8)).write(to: Self.fixture)
@@ -23,5 +23,34 @@ import XCTest
         let now = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
         XCTAssertEqual(recorded.count, now.count)
         for (a, b) in zip(recorded, now) { XCTAssertEqual(a as NSDictionary, b as NSDictionary, "\(b["name"] ?? "")") }
+    }
+
+    func testEveryToolRuns() {
+        let names = Set(CoreControl.tools.compactMap { $0["name"] as? String })
+        let here = Set(AppCommands.all.map(\.name))
+        XCTAssertEqual(names.subtracting(here).subtracting(CoreControl.runByCore), [], "tools nothing runs")
+        XCTAssertEqual(here.subtracting(names), [], "commands the core doesn't list")
+        XCTAssertEqual(here.intersection(CoreControl.runByCore), [], "run twice")
+        XCTAssertTrue(CoreControl.runByCore.allSatisfy { !CoreControl.mutates($0) })
+    }
+
+    func testArgumentChecks() throws {
+        XCTAssertThrowsError(try CoreControl.check("get_zoom", ["bogus": 1])) {
+            XCTAssertEqual(String(describing: $0), "get_zoom doesn't take bogus; it takes: chart")
+        }
+        XCTAssertThrowsError(try CoreControl.check("nope", [:])) { XCTAssertEqual(String(describing: $0), "Unknown command nope") }
+        // The app's own rules check the rest: the arguments come back as given.
+        XCTAssertEqual(try CoreControl.check("set_pane_interval", ["timeframe": "1d", "chart": 2.0])["timeframe"] as? String, "1d")
+    }
+}
+
+/// What an agent can reach never includes secrets or the AI-control switch.
+@MainActor final class ControlSecretsTests: XCTestCase {
+    func testNoToolSetsSecrets() {
+        let text = String(describing: CoreControl.tools).lowercased()
+        for word in ["aicontrol", "ai_control\"", "password", "fred_key\"", "api_key", "secret"] {
+            XCTAssertFalse(text.contains(word), word)
+        }
+        XCTAssertFalse(CoreControl.runByCore.contains("set_setting"))
     }
 }

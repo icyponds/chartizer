@@ -32,6 +32,7 @@ use serde_json::{json, Map, Value};
 use std::sync::Mutex;
 
 mod more;
+mod shared;
 pub use more::{clear_history, run_with_shell, validate, ShellHost, SECTIONS, SHELL_SUPPORT};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,41 +114,9 @@ fn cmd(name: &'static str, kind: Kind, mutates: bool, summary: &str, params: Vec
     Command { name, summary: summary.into(), params, mutates, kind }
 }
 
-const PANELS: [&str; 5] = ["financials", "futures_curve", "options", "portfolios", "settings"];
-
-/// Volume profile options an agent can set (Control.swift profileParams).
-fn profile_params() -> Vec<Param> {
-    vec![
-        opt("period", "string", "Volume Profile (Fixed Period): one profile per this timeframe (15m, 30m, 1h, 4h, D, W, M, 3M, 6M, 12M) or 'auto' (next timeframe up from the chart's)"),
-        opt("placement", "string", "Volume profiles: rows grow from the left or right edge").choices(["left", "right"]),
-        opt("split_up_down", "boolean", "Volume profiles: up and down volume in two colors"),
-        opt("poc", "boolean", "Volume profiles: point of control line"),
-        opt("value_area_lines", "boolean", "Volume profiles: VAH / VAL lines"),
-        opt("extend_poc", "boolean", "Fixed period profiles: extend each POC until price returns to it"),
-        opt("style", "string", "Volume profiles: filled rows, outline only (no fill), or outline and fill").choices(["filled", "outline", "both"]),
-        opt("outline_width", "number", "Volume profiles: outline width in points (0.5–4)"),
-        opt("labels", "boolean", "Volume profiles: price labels"),
-        opt("extend_value_area", "boolean", "Fixed period profiles: extend VAH / VAL until price returns to them"),
-        opt("prior_levels", "boolean", "Fixed period profiles: previous period's high and low across each period, labelled on the price axis (pDH / pDL, pWH…)"),
-        opt("open_lines", "boolean", "Fixed period profiles: a dotted line where each period opens"),
-        opt("stats", "boolean", "Fixed period profiles: volume and high–low range under each profile"),
-    ]
-}
-
-/// Net dollar volume options (PortfolioCommands.netVolumeParams).
-fn nv_params() -> Vec<Param> {
-    vec![
-        opt("mode", "string", "Net Dollar Volume: net (long − short), gross, or one line per holding").choices(["net", "gross", "holdings"]),
-        opt("all_venues", "boolean", "Net Dollar Volume, crypto: add up every venue (Coinbase, Kraken, Binance, OKX)"),
-        opt("perps", "boolean", "Net Dollar Volume, crypto: include perpetuals"),
-        opt("filter_outliers", "boolean", "Net Dollar Volume, crypto: drop a venue's bar whose volume per unit of range is an outlier vs the other venues (wash trading)"),
-        opt("exclude_venues", "array", "Net Dollar Volume, crypto: venues to leave out").items("string"),
-    ]
-}
-
-fn color_keys_doc() -> String {
+pub(super) fn color_keys_doc() -> String {
     let keys: Vec<&str> = theme::COLOR_KEYS.iter().map(|k| k.0).collect();
-    format!("Color keys: {}, ma1…ma8, series1…series15; values are hex (#RRGGBB or #RRGGBBAA).", keys.join(", "))
+    format!("Color keys: {}, ma1…ma8, series1…series15. Values are hex (#RRGGBB).", keys.join(", "))
 }
 
 /// The `vp` / `period` / `nv` part of an indicator update from an agent's parameters (None when it set none).
@@ -162,6 +131,10 @@ fn profile_nv_update(kind: StudyKind, a: &Args) -> Value {
             if let Some(b) = a.bool(k) {
                 vp.insert(key.into(), json!(b));
             }
+        }
+        if let Some(b) = a.bool("outline") {
+            vp.insert("outline".into(), json!(b));
+            vp.insert("style".into(), Value::Null);
         }
         if let Some(st) = a.str("style").filter(|s| ["filled", "outline", "both"].contains(&s.as_str())) {
             vp.insert("outline".into(), json!(st != "filled"));
@@ -209,172 +182,39 @@ pub fn registry() -> Vec<Command> {
     use Kind::*;
     let tf_names: Vec<&str> = Interval::ALL.iter().map(|i| i.name()).collect();
     let types: Vec<&str> = ChartType::ALL.iter().map(|t| t.name()).collect();
-    let ma_kinds: Vec<&str> = chartizer_core::indicators::MaKind::ALL.iter().map(|k| k.name()).collect();
     let sym = || opt("symbol", "string", "Defaults to the chart's symbol");
-    let list = || opt("list", "string", "Watchlist name (default: the one shown)");
-    let fields = || {
-        vec![
-            opt("holdings", "array", "Holdings: [{symbol, weight (percent of the starting value), side: long|short, currency (only to override what its quotes say)}]; a negative weight is a short").items("object"),
-            opt("start", "string", "Bought on (YYYY-MM-DD)"),
-            opt("start_value", "number", "Starting value (default 10000)"),
-            opt("base_currency", "string", "Base currency (default USD)"),
-            opt("rebalance", "string", "Rebalancing: none, monthly, quarterly, yearly"),
-            opt("dividends", "boolean", "Reinvest dividends"),
-        ]
-    };
     let mut c = vec![
         // State and data
-        cmd("get_state", Session, false, "Everything on screen: symbol, timeframe, chart type and style, indicators, moving averages, compares, toggles, time zone, appearance, layout, watchlists.", vec![]),
         cmd("search", Data, false, "Search symbols (stocks, ETFs, futures, crypto on each exchange, indices, FX, crypto market caps).", vec![req("query", "string", "Ticker or name, e.g. 'nvda', '2330', 'crude'")]),
         cmd("get_quotes", Data, false, "Latest price and change for symbols.", vec![req("symbols", "array", "Symbols").items("string")]),
         cmd("get_bars", Data, false, "OHLCV bars, newest last, as parallel arrays (t = unix seconds).", vec![sym(), opt("timeframe", "string", "e.g. 1m 5m 15m 1h 4h D W M; defaults to the chart's"), opt("count", "integer", "How many recent bars (default 200, max 5000)")]),
         cmd("get_events", Data, false, "Earnings and dividend events for a stock (dates, EPS actual vs estimate, dividend amounts).", vec![sym()]),
         cmd("get_financials", Data, false, "Company financials: valuation, earnings (EPS/revenue actual and estimates by quarter and year), dividends, income statement.", vec![sym()]),
-        cmd("get_estimates", Data, false, "Analyst consensus for the coming quarters and fiscal years: EPS (avg/high/low, analysts) and revenue.", vec![sym()]),
         cmd("get_futures_curve", Data, false, "Futures curve: every listed contract's price, with the curve 1 week, 1/3 months and 1 year ago.", vec![opt("symbol", "string", "e.g. CL1!, USOIL, GC1!, ES1!; defaults to the chart's symbol")]),
-        cmd("screenshot", Shell, false, "PNG of the app window (chart, indicators, watchlist).", vec![]),
-        cmd("open_panel", Shell, false, "Open a panel of the app.", vec![req("panel", "string", "Panel").choices(PANELS)]),
         cmd("list_indicator_types", Session, false, "Every indicator in the library with its parameters and defaults.", vec![]),
-        cmd("list_chart_types", Session, false, "Chart types, drawing tools and timeframes available.", vec![]),
         // Chart
         cmd("set_symbol", Session, true, "Open a symbol or formula on the chart (e.g. AAPL, COINBASE:BTCUSD, CRYPTOCAP:BTC.D, 'NVDA/AMD').", vec![req("symbol", "string", "Symbol or formula")]),
         cmd("set_timeframe", Session, true, "Chart timeframe.", vec![req("timeframe", "string", "One of the timeframes").choices(tf_names.clone())]),
-        cmd("pan_chart", Session, false, "Scroll the chart sideways: by a number of bars (positive shows older bars), or back to the latest bar.", vec![opt("bars", "number", "Bars to scroll; positive = back in time"), opt("latest", "boolean", "Back to the latest bar")]),
-        cmd("get_zoom", Session, false, "Chart zoom as candle width (points per bar) and the bars across, with the right margin.", vec![]),
-        cmd("set_zoom", Session, true, "Set the chart zoom as candle width in points per bar (0.2 to 80). reset: back to the default.", vec![opt("width", "number", "Points per bar"), opt("reset", "boolean", "Back to the default zoom"), opt("right_margin", "integer", "Empty bars between the last candle and the price axis (0-50, default 6), on every chart")]),
         cmd("set_chart_type", Session, true, "Chart type (candles, Heikin-Ashi, line, area…).", vec![req("type", "string", "Chart type").choices(types)]),
         cmd("set_chart_style", Session, true, "Candle/line colors and sizes. Pass only the fields to change; 'reset': true restores defaults.", vec![opt("style", "object", "Fields of chart_style from get_state, e.g. {\"upBody\":\"#26A69A\",\"thickness\":0.6}"), opt("reset", "boolean", "Back to the default style (keeps the chart type)")]),
-        cmd("set_toggles", Session, true, "Scale and session switches; pass only those to change.", vec![opt("log", "boolean", "Log scale"), opt("percent", "boolean", "Percent scale"), opt("invert", "boolean", "Inverted scale"), opt("auto", "boolean", "Auto-fit the price scale"), opt("eth", "boolean", "Show extended hours (US stocks)")]),
         // Indicators
-        cmd("add_indicator", Session, true, "Add an indicator from the library (see list_indicator_types). Returns it with its id.", {
-            let mut p = vec![req("name", "string", "e.g. 'RSI', 'Bollinger Bands', 'VWAP', 'MACD', 'Volume Profile (Visible Range)', 'Net Dollar Volume'"), opt("params", "object", "Parameter values by name, e.g. {\"Length\": 7}"), opt("color", "string", "Hex color")];
-            p.extend(profile_params());
-            p.extend(nv_params());
-            p
-        }),
-        cmd("update_indicator", Session, true, "Change an indicator's parameters, color, style or visibility.", vec![
-            req("id", "string", "Indicator id (or its name)"),
-            opt("params", "object", "Parameter values by name"),
-            opt("color", "string", "Hex color"),
-            opt("visible", "boolean", "Show or hide"),
-            opt("reset", "boolean", "Back to the shipped settings"),
-            opt("source", "string", "Price source, for indicators that take one").choices(chartizer_core::indicators::PriceSource::ALL.iter().map(|s| s.name())),
-            opt("ma_type", "string", "Moving average it's built on (Bollinger, envelope, Keltner, MACD)").choices(ma_kinds.clone()),
-            opt("offset", "integer", "Bars to shift the lines"),
-            opt("precision", "string", "Decimals in the legend and axis: 0-8 or 'auto'"),
-            opt("lines", "object", "Per output line, by name: {color, width, dashed, visible}"),
-            opt("levels", "array", "Guide levels, e.g. [20, 50, 80]").items("number"),
-            opt("show_levels", "boolean", "Show the guide levels"),
-            opt("level_fill", "boolean", "Shade between the outer levels"),
-        ]
-        .into_iter()
-        .chain(profile_params())
-        .chain(nv_params())
-        .collect()),
         cmd("remove_indicator", Session, true, "Remove an indicator (by id or name). 'all': true removes every indicator.", vec![opt("id", "string", "Indicator id or name"), opt("all", "boolean", "Remove all")]),
-        cmd("set_moving_averages", Session, true, &format!("Replace the moving averages: list of {{kind: {}, length, color, source (close, open, high, low, hl2, hlc3, ohlc4), offset, width, dashed}}. Empty list removes all. 'reset': true restores the shipped set.", ma_kinds.join("|")), vec![opt("averages", "array", "The moving averages").items("object"), opt("reset", "boolean", "Back to the shipped set")]),
-        cmd("add_compare", Session, true, "Overlay another symbol for comparison (switches to % scale).", vec![req("symbol", "string", "Symbol or formula")]),
-        cmd("remove_compare", Session, true, "Remove a compared symbol ('all': true removes every one).", vec![opt("symbol", "string", "Symbol"), opt("all", "boolean", "Remove all")]),
-        // Drawings
-        cmd("list_drawings", Session, false, "Drawings on the current symbol: tool, points {time, price}, color.", vec![]),
-        cmd("add_drawing", Session, true, "Draw on the chart. Points are {time (ISO 8601 or unix seconds), price}: 1 point for horizontal/vertical lines and horizontal rays, 3 for a parallel channel (third sets the width) or position (third is the stop), 2 otherwise.", vec![req("tool", "string", "Drawing tool").choices(DrawingTool::ALL.iter().map(|t| t.name())), req("points", "array", "Points {time, price}").items("object"), opt("color", "string", "Hex color")]),
-        cmd("remove_drawing", Session, true, "Remove a drawing by id ('all': true clears the symbol's drawings).", vec![opt("id", "string", "Drawing id"), opt("all", "boolean", "Remove all")]),
-        cmd("set_magnet_mode", Session, true, "Snap drawing points to the bars' open, high, low and close.", vec![req("on", "boolean", "Magnet on or off")]),
-        // Settings
-        cmd("get_time_zone", Session, false, "The chart's time zone setting and what it resolves to.", vec![]),
-        cmd("set_time_zone", Session, true, "Set the chart's time zone: exchange (the symbol's exchange; crypto in UTC), utc, local, or an IANA zone id such as Europe/London.", vec![req("zone", "string", "exchange, utc, local or an IANA id")]),
-        cmd("list_themes", Session, false, "Chart themes and theme families (a light and a dark variant each).", vec![]),
-        cmd("get_appearance", Session, false, "Light / dark mode and the themes used in each.", vec![]),
-        cmd("set_appearance", Session, true, "Set light / dark: mode system, light or dark; and the theme used in light mode and in dark mode.", vec![opt("mode", "string", "Appearance").choices(["system", "light", "dark"]), opt("light_theme", "string", "Theme id for light mode"), opt("dark_theme", "string", "Theme id for dark mode")]),
-        cmd("set_theme", Session, true, "Use a theme: a family id sets both variants, a theme id the variant of its kind (light or dark).", vec![req("theme", "string", "Theme or family id (see list_themes)")]),
-        cmd("set_preferences", Session, true, "Change settings: right_margin (bars, 0-50), extended_hours, show_local_time, ext_hours_color (hex or empty), ext_hours_opacity (0-100), flash_ticks, favorite_timeframes (starred, shown as chips), show_futures_names.", vec![opt("right_margin", "integer", "Empty bars after the last one"), opt("extended_hours", "boolean", "Pre- and post-market bars"), opt("show_local_time", "boolean", "Also show this computer's time"), opt("ext_hours_color", "string", "Extended hours shading color"), opt("ext_hours_opacity", "number", "Extended hours shading opacity"), opt("flash_ticks", "boolean", "Flash watchlist prices green or red on each tick"), opt("favorite_timeframes", "array", "Starred timeframes, shown beside the picker").items("string"), opt("show_futures_names", "boolean", "Name line under futures symbols in the watchlist (\"Corn · Dec 2026\")")]),
-        cmd("reset_to_defaults", Session, true, "Settings back to the shipped defaults (appearance, themes, time zone, margins, extended hours).", vec![]),
-        // Layouts
-        cmd("list_layouts", Session, false, "Saved layouts and the current one.", vec![]),
-        cmd("load_layout", Session, true, "Apply a saved layout (or Default).", vec![req("name", "string", "Layout name or id")]),
-        cmd("save_layout", Session, true, "Save the chart's setup as a layout (replaces one of the same name).", vec![req("name", "string", "Name"), opt("include_symbol", "boolean", "Also save the symbol and compares")]),
-        cmd("rename_layout", Session, true, "Rename a layout.", vec![req("name", "string", "Current name"), req("new_name", "string", "New name")]),
-        cmd("delete_layout", Session, true, "Delete a layout.", vec![req("name", "string", "Name")]),
         // Watchlists
-        cmd("list_watchlists", Session, false, "Every watchlist with its symbols (section headers start with ###).", vec![]),
         cmd("select_watchlist", Session, true, "Show a watchlist.", vec![req("list", "string", "Watchlist name")]),
-        cmd("create_watchlist", Session, true, "Create a watchlist (and show it).", vec![req("name", "string", "Name"), opt("symbols", "array", "Symbols to add").items("string")]),
         cmd("rename_watchlist", Session, true, "Rename a watchlist.", vec![req("list", "string", "Current name"), req("new_name", "string", "New name")]),
         cmd("delete_watchlist", Session, true, "Delete a watchlist (not the last one).", vec![req("list", "string", "Name")]),
-        cmd("move_watchlist", Session, true, "Move a watchlist left or right among the lists.", vec![req("list", "string", "Name"), req("direction", "string", "left or right").choices(["left", "right"])]),
-        cmd("watchlist_add", Session, true, "Add a symbol to a watchlist, optionally into a section.", vec![req("symbol", "string", "Symbol"), opt("section", "string", "Section name"), list()]),
-        cmd("watchlist_remove", Session, true, "Remove a symbol from a watchlist.", vec![req("symbol", "string", "Symbol"), list()]),
-        cmd("watchlist_move_symbol", Session, true, "Move a symbol into a section (or to the top without one).", vec![req("symbol", "string", "Symbol"), opt("section", "string", "Section name"), list()]),
-        cmd("add_section", Session, true, "Add a section header to a watchlist.", vec![req("name", "string", "Section name"), opt("before", "string", "Put it above this symbol"), list()]),
-        cmd("rename_section", Session, true, "Rename a watchlist section.", vec![req("name", "string", "Section"), req("new_name", "string", "New name"), list()]),
-        cmd("remove_section", Session, true, "Remove a section header (its symbols join the section above), or with with_symbols the symbols too.", vec![req("name", "string", "Section"), opt("with_symbols", "boolean", "Also remove its symbols"), list()]),
         // Portfolios
-        cmd("list_portfolios", Session, false, "Portfolios: each one's holdings, start date and value, rebalancing, and the symbol it's charted as (PF:NAME).", vec![]),
-        cmd("create_portfolio", Session, true, "Create a portfolio from a starting composition; chart it as PF:NAME.", {
-            let mut p = vec![req("name", "string", "Name (letters and digits)")];
-            p.extend(fields());
-            p
-        }),
-        cmd("update_portfolio", Session, true, "Change a portfolio: rename, replace its holdings, start, starting value, currency, rebalancing or dividends.", {
-            let mut p = vec![req("name", "string", "Portfolio name or symbol"), opt("new_name", "string", "New name")];
-            p.extend(fields());
-            p
-        }),
         cmd("delete_portfolio", Session, true, "Delete a portfolio.", vec![req("name", "string", "Portfolio name or symbol")]),
-        // Options
-        cmd("get_option_expiries", Data, false, "Listed option expiries for a symbol (default: the chart's).", vec![sym()]),
-        cmd("get_option_chain", Data, false, "Option chain for one expiry: per strike, call and put bid/ask/last/volume/open interest, implied volatility and greeks.", vec![sym(), opt("expiry", "string", "YYYY-MM-DD (default: about a month out)"), opt("strikes", "integer", "Strikes around the money (default 10)"), opt("all_strikes", "boolean", "Every listed strike")]),
-        cmd("get_greeks", Data, false, "Price, implied volatility and greeks of one option from inputs (Black-Scholes; Black-76 with model 'black76'). Give iv, or price to solve for it.", vec![
-            req("type", "string", "call or put"),
-            req("strike", "number", "Strike"),
-            req("spot", "number", "Underlying price"),
-            opt("days", "number", "Days to expiry"),
-            opt("iv", "number", "Volatility, e.g. 0.25 or 25"),
-            opt("price", "number", "Option price (solves for iv)"),
-            opt("rate", "number", "Risk-free rate (default 0.04)"),
-            opt("dividend_yield", "number", "Dividend yield"),
-            opt("model", "string", "bsm or black76").choices(["bsm", "black76"]),
-        ]),
-        cmd("list_strategy_presets", Data, false, "Ready-made option strategies by group, with their legs.", vec![]),
-        cmd("get_payoff", Data, false, "Analysis of an option strategy (a preset around the money, or explicit legs): net debit/credit, max profit and loss, breakevens, probability of profit, position greeks.", vec![
-            sym(),
-            opt("preset", "string", "Preset name (see list_strategy_presets)"),
-            opt("width", "integer", "Strike steps between preset legs (default 1)"),
-            opt("legs", "array", "Legs: {kind: C|P|U, quantity (+ buy, - sell), strike, expiry?, price?, iv?}").items("object"),
-            opt("expiry", "string", "YYYY-MM-DD (default: about a month out)"),
-            opt("days_forward", "number", "Value the 'now' curve this many days ahead"),
-            opt("iv_change", "number", "Relative IV change, e.g. -0.2"),
-        ]),
         // Scale, visibility, timeframes, names
-        cmd("get_price_scale", Session, false, "The price axis: auto-fit on or off, and with it off the stretch (range height relative to the auto-fitted range: 2 = twice the span, flatter candles; 0.5 = taller) and shift (middle moved by that fraction of the fitted span).", vec![]),
-        cmd("set_price_scale", Session, true, "Stretch or squeeze the price axis, as dragging it does. auto: true fits prices again (like double-clicking the axis). stretch (0.05-20; >1 squeezes candles, <1 stretches them) and shift turn auto off.", vec![opt("auto", "boolean", "Fit prices automatically"), opt("stretch", "number", "Range height / fitted height"), opt("shift", "number", "Middle shift, fraction of the fitted height (up is positive)")]),
         cmd("set_visibility", Session, true, "Show or hide a series: 'volume', 'ma' (all moving averages), 'ma:<id>', 'st:<indicator id>', 'cmp:<symbol>'.", vec![req("key", "string", "Series key"), req("visible", "boolean", "Show (true) or hide (false)")]),
         cmd("get_timeframes", Session, false, "Timeframes in the picker by group, with the starred ones (shown as chips beside it) and the current one.", vec![]),
         cmd("describe_symbol", Data, false, "What a symbol is: name, exchange, kind and, for futures, the contract month (ZC1! front month, ZC2! 2nd month, ZCZ6 Dec 2026).", vec![req("symbol", "string", "Symbol")]),
-        // Volume profiles, net dollar volume
-        cmd("get_volume_profile", Session, false, "Rows, POC, value area high / low of a volume profile indicator on the chart. Fixed period: the latest profiles; visible range: the bars in view.", vec![req("id", "string", "Volume profile indicator id or name"), opt("count", "integer", "Fixed period: how many of the latest profiles (default 1)"), opt("rows", "boolean", "Include every row's up / down volume (default true)")]),
-        cmd("get_net_volume", Data, false, "Net Dollar Volume of a symbol or portfolio per bar: dollar volume (volume × typical price), for a portfolio signed by side (long − short) and gross; crypto summed across venues with the wash-trade outlier filter, reporting which venues were counted or filtered.", {
-            let mut p = vec![sym(), opt("timeframe", "string", "Defaults to the chart's"), opt("count", "integer", "Latest bars (default 30)")];
-            p.extend(nv_params());
-            p
-        }),
         // Custom themes
-        cmd("get_theme", Session, false, &format!("A custom theme's colors (light and dark). {}", color_keys_doc()), vec![req("theme", "string", "Custom theme id or name")]),
-        cmd("create_theme", Session, true, &format!("Make a custom theme (light and dark variants) from a built-in or custom family, optionally with colors set, and pick it. {}", color_keys_doc()), vec![opt("name", "string", "Name (default: My theme)"), opt("from", "string", "Family to start from (default: the current one)"), opt("light", "object", "Colors for the light variant, {key: hex}"), opt("dark", "object", "Colors for the dark variant, {key: hex}")]),
-        cmd("update_theme", Session, true, &format!("Change a custom theme: rename it, set colors in either variant, monospaced labels. Charts using it update at once. {}", color_keys_doc()), vec![req("theme", "string", "Custom theme id or name"), opt("name", "string", "New name"), opt("light", "object", "Colors for the light variant, {key: hex}"), opt("dark", "object", "Colors for the dark variant, {key: hex}"), opt("monospaced", "boolean", "Monospaced numbers and labels")]),
         cmd("delete_theme", Session, true, "Delete a custom theme; charts using it go back to Paper.", vec![req("theme", "string", "Custom theme id or name")]),
         cmd("export_theme", Session, false, "A custom theme as JSON text, the same as the editor's Export… file (import_theme reads it back).", vec![req("theme", "string", "Custom theme id or name")]),
         cmd("import_theme", Session, true, "Add a theme from exported JSON ({name, light: {key: hex}, dark: {key: hex}}); missing colors come from Paper. Picks it.", vec![req("json", "string", "The theme's JSON text")]),
-        // Sync through a folder
-        cmd("sync_status", Session, false, "Folder sync: on or off, the folder, last sync, what changed last, errors, and the files that sync.", vec![]),
-        cmd("sync_now", Session, true, "Sync with the folder now (when sync is on). Returns what moved.", vec![]),
-        cmd("set_sync_enabled", Session, true, "Turn sync of watchlists, layouts, strategies and settings through the picked folder on or off (default off). The first sync merges this device's files with the folder's; nothing is dropped.", vec![req("enabled", "boolean", "On or off")]),
-        // Chart grid
-        cmd("set_grid", Session, true, "How many charts the window shows. Either rows and columns (up to 32 charts), or 'groups': charts per row, e.g. [1,2] = one on top, two below; with 'columns': true the groups are columns, e.g. [1,2] = one big left, two stacked right.", vec![opt("rows", "integer", "Rows"), opt("cols", "integer", "Columns"), opt("groups", "array", "Charts per row (or column)").items("integer"), opt("columns", "boolean", "Groups are columns")]),
-        cmd("select_chart", Session, true, "Make a chart of the grid the active one (the one other tools change). Charts are numbered left to right, top to bottom, from 1.", vec![req("chart", "integer", "Chart number")]),
-        cmd("set_chart_sync", Session, true, "What the charts of the window share: symbol, timeframe, crosshair, time range.", vec![opt("symbol", "boolean", "Same symbol"), opt("timeframe", "boolean", "Same timeframe"), opt("crosshair", "boolean", "Crosshair"), opt("time", "boolean", "Scroll and zoom together")]),
-        cmd("undo", Session, false, "Undo the last change made by an AI agent.", vec![]),
     ];
+    c.extend(shared::registry_shared());
     c.extend(more::registry_more());
     c.sort_by_key(|x| x.name);
     c
@@ -656,6 +496,9 @@ pub fn run(s: Option<&mut Session>, req: &Value) -> Value {
     if name == "list" {
         return json!({"ok": true, "result": tools()});
     }
+    if name == "history" {
+        return more::history(&Args(args));
+    }
     if name == "note_edit" {
         let mut ctx = Ctx { s, state, changes: Map::new(), demo: false };
         return more::note_edit(&mut ctx);
@@ -663,6 +506,14 @@ pub fn run(s: Option<&mut Session>, req: &Value) -> Value {
     let Some(c) = registry().into_iter().find(|c| c.name == name) else {
         return json!({"ok": false, "error": format!("Unknown command {name}")});
     };
+    if req["check"].as_bool() == Some(true) {
+        // Only the parameter check, for a command the shell runs itself with its own rules (the Mac's session and
+        // window commands until step 7).
+        return match more::unknown_args(&c, args).map(|_| args.clone()) {
+            Ok(a) => json!({"ok": true, "args": a, "kind": c.kind.name(), "mutates": c.mutates}),
+            Err(e) => json!({"ok": false, "error": e, "mutates": false, "changes": {}}),
+        };
+    }
     if c.kind == Kind::Shell {
         // The shell runs it (`run_with_shell`, or itself over the C ABI) with the arguments checked here.
         return match validate(&name, args) {
@@ -670,8 +521,14 @@ pub fn run(s: Option<&mut Session>, req: &Value) -> Value {
             Err(e) => json!({"ok": false, "error": e, "mutates": false, "changes": {}}),
         };
     }
+    if let Err(e) = more::check_args(&c, args, &req["state"]) {
+        return json!({"ok": false, "error": e, "mutates": false, "changes": {}});
+    }
     if c.kind == Kind::Session && s.is_none() {
         return json!({"ok": false, "error": format!("{name} needs the chart")});
+    }
+    if let (Kind::Data, Some(p)) = (c.kind, state["prefsFile"].as_str()) {
+        chartizer_data::crypto::load_feeds(p); // the feed picks as the shell holds them
     }
     let mut ctx = Ctx { s, state, changes: Map::new(), demo: state["demo"].as_bool().unwrap_or(false) };
     if name == "undo" {
@@ -715,11 +572,62 @@ fn undo(ctx: &mut Ctx) -> Value {
     json!({"ok": true, "result": {"undone": true, "remaining": undo_depth()}, "mutates": false, "changes": ch})
 }
 
+/// VWAP's anchor, bands and band fill from an agent's parameters (Control.swift applyVWAPArgs).
+fn apply_vwap_args(s: &mut Session, id: &str, a: &Args) -> Result<(), String> {
+    let Some(rec) = s.studies.iter_mut().find(|x| x.id == id) else { return Ok(()) };
+    if rec.study.kind != StudyKind::Vwap || (a.str("anchor").is_none() && a.0["bands"].is_null() && a.bool("band_fill").is_none()) {
+        return Ok(());
+    }
+    let mut o = rec.study.vwap.clone().unwrap_or_default();
+    if let Some(v) = a.str("anchor") {
+        let names = [("session", "D"), ("day", "D"), ("week", "W"), ("month", "M"), ("quarter", "3M"), ("half", "6M"), ("year", "12M")];
+        let raw = names.iter().find(|(n, _)| *n == v.to_lowercase()).map(|(_, r)| r.to_string()).unwrap_or(v.clone());
+        if v == "auto" {
+            o.anchor = None;
+        } else if v == "visible" {
+            o.anchor = Some("visible".into());
+        } else if let Some(iv) = Interval::from_name(&raw).filter(|i| ["D", "W", "M", "3M", "6M", "12M"].contains(&i.name())) {
+            o.anchor = Some(iv.name().into());
+        } else if let Some(t) = parse_time(&json!(v)) {
+            o.anchor = Some(format!("t:{}", t as i64));
+        } else {
+            return Err(format!("Unknown anchor {v}: use session, week, month, quarter, half, year, visible, auto or a date (2026-03-02 or 2026-03-02T14:30)"));
+        }
+    }
+    if let Some(b) = a.0["bands"].as_array() {
+        let on: Vec<i64> = b.iter().filter_map(Value::as_f64).map(|x| x as i64).collect();
+        o.bands = [1, 2, 3].iter().map(|k| on.contains(k)).collect();
+    }
+    if let Some(v) = a.bool("band_fill") {
+        o.fill = v;
+    }
+    rec.extra.insert("vw".into(), json!({"anchor": o.anchor, "bands": o.bands, "fill": o.fill}));
+    rec.study.vwap = Some(o);
+    s.recompute();
+    Ok(())
+}
+
+/// The person's saved default for an indicator kind (prefs.json "indicator.defaults"), as a study record.
+fn indicator_default(ctx: &Ctx, kind: StudyKind) -> Option<chartizer_core::records::StudyRecord> {
+    let m = more::prefs_map(ctx);
+    let t = m.get("indicator.defaults")?.get(kind.name())?.as_str()?.to_string();
+    chartizer_core::records::StudyRecord::from_json(&serde_json::from_str(&t).ok()?)
+}
+
+/// Puts a saved default on a study, keeping its id and pane.
+fn apply_default(s: &mut Session, id: &str, d: &chartizer_core::records::StudyRecord) {
+    if let Some(rec) = s.studies.iter_mut().find(|x| x.id == id) {
+        rec.study = d.study.clone();
+        rec.extra = d.extra.clone();
+    }
+    s.recompute();
+}
+
 fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
     match name {
         "get_state" => get_state(ctx),
         "search" | "get_quotes" | "get_bars" | "get_events" | "get_financials" | "get_estimates" | "get_futures_curve" => data(ctx, name, a),
-        "get_option_expiries" | "get_option_chain" | "get_greeks" | "list_strategy_presets" | "get_payoff" => options(ctx, name, a),
+        "get_option_expiries" | "get_option_chain" | "get_greeks" | "list_strategy_presets" => options(ctx, name, a),
         "list_indicator_types" => Ok(Value::Array(
             StudyKind::ALL
                 .iter()
@@ -850,8 +758,12 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
         "add_indicator" => {
             let n = a.need("name")?;
             let k = study_kind(&n).ok_or_else(|| format!("No indicator called {n}"))?;
+            let def = indicator_default(ctx, k);
             let s = ctx.s()?;
             let id = s.add_study(k);
+            if let Some(d) = &def {
+                apply_default(s, &id, d);
+            }
             let mut upd = json!({});
             if let Some(p) = a.0["params"].as_object() {
                 upd["params"] = params_by_name(k, &p_values(s, &id), p);
@@ -867,6 +779,7 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             if upd.as_object().is_some_and(|o| !o.is_empty()) {
                 s.update_study(&id, &upd);
             }
+            apply_vwap_args(s, &id, a)?;
             let info = study_info(s, &id);
             ctx.chart_changed();
             if matches!(k, StudyKind::VpFixed | StudyKind::VpVisible | StudyKind::NetVolume) {
@@ -875,11 +788,29 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             Ok(info)
         }
         "update_indicator" => {
+            let key = a.need("id")?;
+            let (id, kind) = {
+                let s = ctx.s()?;
+                let id = find_study(s, &key)?;
+                let kind = s.studies.iter().find(|x| x.id == id).map(|x| x.study.kind).unwrap_or(StudyKind::ALL[0]);
+                (id, kind)
+            };
+            // reset: 'mine' (the saved default, else shipped) or 'shipped' (also forgets the saved default).
+            let reset = a.str("reset").filter(|r| r == "mine" || r == "shipped").or_else(|| (a.bool("reset") == Some(true)).then(|| "mine".to_string()));
+            if reset.as_deref() == Some("shipped") {
+                more::edit_prefs(ctx, |m| {
+                    if let Some(o) = m.get_mut("indicator.defaults").and_then(Value::as_object_mut) {
+                        o.remove(kind.name());
+                    }
+                });
+            }
+            let def = if reset.as_deref() == Some("mine") { indicator_default(ctx, kind) } else { None };
             let s = ctx.s()?;
-            let id = find_study(s, &a.need("id")?)?;
-            let kind = s.studies.iter().find(|x| x.id == id).map(|x| x.study.kind).unwrap_or(StudyKind::ALL[0]);
-            if a.bool("reset") == Some(true) || a.str("reset").is_some_and(|r| r == "shipped" || r == "mine") {
+            if reset.is_some() {
                 s.update_study(&id, &json!({"reset": true}));
+                if let Some(d) = &def {
+                    apply_default(s, &id, d);
+                }
             }
             let mut upd = json!({});
             if let Some(p) = a.0["params"].as_object() {
@@ -928,7 +859,19 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             if upd.as_object().is_some_and(|o| !o.is_empty()) {
                 s.update_study(&id, &upd);
             }
+            apply_vwap_args(s, &id, a)?;
+            let rec = s.studies.iter().find(|x| x.id == id).map(|r| r.to_json());
             let info = study_info(s, &id);
+            if let (Some(true), Some(rec)) = (a.bool("save_as_default"), rec) {
+                let t = chartizer_core::ui_state::indicator_template(&rec, &watchlist::new_id());
+                more::edit_prefs(ctx, |m| {
+                    let e = m.entry("indicator.defaults").or_insert(json!({}));
+                    if !e.is_object() {
+                        *e = json!({});
+                    }
+                    e[kind.name()] = json!(t);
+                });
+            }
             ctx.chart_changed();
             if matches!(kind, StudyKind::VpFixed | StudyKind::VpVisible | StudyKind::NetVolume) {
                 ctx.extras();
@@ -949,9 +892,20 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             Ok(json!({"indicators": left}))
         }
         "set_moving_averages" => {
+            // reset: 'mine' (the saved set, else shipped) or 'shipped' (also forgets the saved set).
+            let reset = a.str("reset").filter(|r| r == "mine" || r == "shipped").or_else(|| (a.bool("reset") == Some(true)).then(|| "shipped".to_string()));
+            if reset.as_deref() == Some("shipped") {
+                more::edit_prefs(ctx, |m| {
+                    m.remove("indicator.movingAverages");
+                });
+            }
+            let mine = more::prefs_map(ctx).get("indicator.movingAverages").and_then(Value::as_str).and_then(|t| serde_json::from_str::<Value>(t).ok());
             let s = ctx.s()?;
-            if a.bool("reset") == Some(true) || a.str("reset").is_some() {
-                s.reset_averages();
+            if let Some(r) = reset {
+                match (r.as_str(), mine) {
+                    ("mine", Some(m)) => s.set_averages(&m),
+                    _ => s.reset_averages(),
+                }
             } else {
                 let list = a.0["averages"].as_array().ok_or("Give averages (a list) or reset")?;
                 let mut out = vec![];
@@ -971,6 +925,12 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
                 s.set_averages(&Value::Array(out));
             }
             let v = s.averages_json();
+            if a.bool("save_as_default") == Some(true) {
+                let t = chartizer_core::swift_json::encoder_compact(&v);
+                more::edit_prefs(ctx, |m| {
+                    m.insert("indicator.movingAverages".into(), json!(t));
+                });
+            }
             ctx.chart_changed();
             Ok(v)
         }
@@ -1005,6 +965,10 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
         "list_drawings" => {
             let s = ctx.s()?;
             s.sync_drawings();
+            // Another symbol's drawings (kept per symbol) when asked.
+            if let Some(sym) = a.str("symbol").map(|x| x.trim().to_uppercase()).filter(|x| *x != s.symbol.to_uppercase()) {
+                return Ok(Value::Array(s.drawings.iter().find(|(k, _)| k.to_uppercase() == sym).map(|(_, d)| d.iter().map(drawing_info).collect()).unwrap_or_default()));
+            }
             Ok(Value::Array(s.chart.drawings.iter().map(drawing_info).collect()))
         }
         "add_drawing" => {
@@ -1060,7 +1024,14 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             Ok(json!({"zone": s.prefs.time_zone, "title": chartizer_core::timezones::title(&s.prefs.time_zone, &s.symbol), "recent": s.prefs.time_zone_recents}))
         }
         "set_time_zone" => {
-            let z = a.need("zone")?;
+            if let Some(v) = a.bool("show_local") {
+                ctx.s()?.apply_prefs(&json!({"chart.showLocalTime": v}));
+                ctx.prefs_changed();
+            }
+            let Some(z) = a.str("zone") else {
+                let s = ctx.s()?;
+                return Ok(json!({"zone": s.prefs.time_zone, "title": chartizer_core::timezones::title(&s.prefs.time_zone, &s.symbol)}));
+            };
             let z = match z.trim().to_lowercase().as_str() {
                 "exchange" | "utc" | "local" => z.trim().to_lowercase(),
                 _ => z.trim().to_string(),
@@ -1102,8 +1073,15 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             Ok(r)
         }
         "set_theme" => {
-            let t = a.need("theme")?;
-            let p = if let Some(f) = theme::families().iter().find(|f| f.id == t || f.name.eq_ignore_ascii_case(&t)) {
+            if a.bool("reset_colors") == Some(true) {
+                return Err("reset_colors isn't available here yet".into());
+            }
+            let Some(t) = a.str("theme") else { return Ok(appearance(ctx.s()?)) };
+            let fam = theme::families().iter().find(|f| f.id == t || f.light == t || f.dark == t);
+            let p = if let Some(v) = a.str("variant") {
+                let f = fam.ok_or_else(|| format!("Unknown theme {t}"))?;
+                if v == "dark" { json!({"darkTheme": f.dark}) } else { json!({"lightTheme": f.light}) }
+            } else if let Some(f) = theme::families().iter().find(|f| f.id == t || f.name.eq_ignore_ascii_case(&t)) {
                 json!({"lightTheme": f.light, "darkTheme": f.dark})
             } else if let Some(th) = theme::builtin().iter().find(|x| x.id == t || x.name.eq_ignore_ascii_case(&t)) {
                 if th.dark { json!({"darkTheme": th.id}) } else { json!({"lightTheme": th.id}) }
@@ -1119,42 +1097,57 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
         }
         "set_preferences" => {
             let mut p = json!({});
-            for (k, key) in [("right_margin", "chart.rightMargin"), ("ext_hours_opacity", "chart.extHoursOpacity")] {
-                if let Some(v) = a.f64(k) {
-                    p[key] = json!(v);
-                }
+            if let Some(c) = a.str("extended_hours_color") {
+                p["chart.extHoursColor"] = json!(if c == "theme" { String::new() } else { c });
+            }
+            if let Some(v) = a.f64("extended_hours_opacity") {
+                p["chart.extHoursOpacity"] = json!(v.clamp(0.0, 40.0));
+            }
+            if let Some(v) = a.bool("show_futures_names") {
+                p["watchlist.futuresNames"] = json!(v);
+            }
+            if let Some(v) = a.bool("flash_ticks") {
+                p["flashTicks"] = json!(v);
             }
             if let Some(f) = a.0["favorite_timeframes"].as_array() {
                 p["tf.favorites"] = json!(f.iter().filter_map(|x| x.as_str().and_then(parse_interval)).map(|i| i.name()).collect::<Vec<_>>());
             }
-            for (k, key) in [("extended_hours", "chart.eth"), ("show_local_time", "chart.showLocalTime"), ("flash_ticks", "flashTicks"), ("show_futures_names", "watchlist.futuresNames")] {
-                if let Some(v) = a.bool(k) {
-                    p[key] = json!(v);
-                }
-            }
-            if let Some(c) = a.str("ext_hours_color") {
-                p["chart.extHoursColor"] = json!(c);
-            }
-            if p.as_object().is_some_and(|o| o.is_empty()) {
-                return Err("Nothing to change".into());
+            // The drawing-tools strip is the shell's (settings.json's toolRailCollapsed).
+            if let Some(v) = a.bool("drawing_tools_folded") {
+                ctx.changes.insert("toolRailCollapsed".into(), json!(v));
             }
             let s = ctx.s()?;
-            let eth = s.prefs.extended_hours;
-            s.apply_prefs(&p);
-            let reload = eth != s.prefs.extended_hours;
-            let mut v = s.prefs.to_json();
-            if let Some(o) = v.as_object_mut() {
-                o.remove("secContact");
+            if p.as_object().is_some_and(|o| !o.is_empty()) {
+                s.apply_prefs(&p);
             }
+            let v = s.prefs.to_json();
+            let color = v["chart.extHoursColor"].as_str().unwrap_or("").to_string();
+            let out = json!({"flash_ticks": v["flashTicks"], "favorite_timeframes": v["tf.favorites"],
+                "extended_hours_color": if color.is_empty() { "theme".to_string() } else { color }, "extended_hours_opacity": v["chart.extHoursOpacity"]});
             ctx.prefs_changed();
             ctx.chart_changed();
-            if reload {
-                ctx.reload();
-            }
-            Ok(v)
+            Ok(out)
         }
         "reset_to_defaults" => {
+            // Chart options, indicators, moving averages, timeframe and preferences (watchlists, drawings and layouts
+            // stay), and the saved indicator defaults.
+            more::edit_prefs(ctx, |m| {
+                m.remove("indicator.defaults");
+                m.remove("indicator.movingAverages");
+            });
             let s = ctx.s()?;
+            s.studies.clear();
+            for c in s.compare_symbols.clone() {
+                s.remove_compare(&c);
+            }
+            s.chart.style = ChartStyle::default();
+            s.set_scale(false, false);
+            s.chart.options.inverted = false;
+            s.chart.options.auto_scale = true;
+            s.chart.manual_range = None;
+            s.interval = session::defaults::INTERVAL;
+            s.reset_averages();
+            s.reset_view();
             s.command(&json!({"cmd": "resetPrefs"}));
             let mut v = s.prefs.to_json();
             if let Some(o) = v.as_object_mut() {
@@ -1167,7 +1160,7 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
         }
         "get_price_scale" | "set_price_scale" | "set_visibility" | "get_timeframes" | "get_volume_profile" => chart_extra(ctx, name, a),
         "describe_symbol" => {
-            let sym = a.need("symbol")?.trim().to_uppercase();
+            let sym = a.need("symbol")?; // as given, as the Mac answers
             if !ctx.demo && chartizer_core::names::describe(&sym, chartizer_core::names::now()).is_none() {
                 let _ = chartizer_data::quote(&sym); // fetches the name with the quote
             }
@@ -1245,8 +1238,18 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             Ok(json!({"loaded": name}))
         }
         "save_layout" => {
-            let n = a.need("name")?.trim().to_string();
             let mut f = ctx.layouts();
+            // Without a name: the current layout (never the built-in Default).
+            let n = match a.str("name").filter(|n| !n.trim().is_empty()) {
+                Some(n) => n.trim().to_string(),
+                None => {
+                    let cur = f.current_id();
+                    if cur == DEFAULT_LAYOUT_ID {
+                        return Err("The built-in Default can't be overwritten; pass a name".into());
+                    }
+                    f.layouts.iter().find(|l| l["id"] == cur.as_str()).and_then(|l| l["name"].as_str()).unwrap_or("").to_string()
+                }
+            };
             let include = a.bool("include_symbol").unwrap_or(f.include_symbol);
             let l = ctx.s()?.capture_layout(&n, include);
             let existing = f.layouts.iter().find(|x| x["name"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(&n))).and_then(|x| x["id"].as_str()).map(str::to_string);
@@ -1425,7 +1428,23 @@ fn watchlist_cmd(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             ctx.changes.insert("watchlists".into(), json!(f.to_json()));
             return Ok(json!({"created": f.current().name, "symbols": f.current().symbols}));
         }
-        "watchlist_add" => json!({"op": "add", "symbol": sym()?, "section": a.str("section").map(|s| s.to_uppercase()), "list": id}),
+        "watchlist_add" => {
+            let s = sym()?;
+            // after: right below that symbol (when it's in the list), else into the section or at the end.
+            let after = a.str("after").map(|x| watchlist::normalize(&x));
+            if let (Some(after), Some(w)) = (after, f.watchlists.iter_mut().find(|w| w.id == id && id != watchlist::PORTFOLIOS_ID)) {
+                if let Some(k) = w.symbols.iter().position(|x| *x == after) {
+                    if w.symbols.contains(&s) {
+                        return Err(format!("{s} is already in {}", w.name));
+                    }
+                    w.symbols.insert(k + 1, s);
+                    let w = w.clone();
+                    ctx.changes.insert("watchlists".into(), json!(f.to_json()));
+                    return Ok(json!({"list": w.name, "symbols": w.symbols}));
+                }
+            }
+            json!({"op": "add", "symbol": s, "section": a.str("section").map(|s| s.to_uppercase()), "list": id})
+        }
         "watchlist_remove" => {
             let s = sym()?;
             if !f.watchlists.iter().any(|w| w.id == id && w.symbols.contains(&s)) {
@@ -1561,6 +1580,13 @@ fn portfolio_cmd(ctx: &mut Ctx, name: &str, a: &Args) -> R {
     }
     ctx.changes.insert("portfolios".into(), json!(cur));
     let after = PortfoliosFile::parse(&cur);
+    if name == "create_portfolio" && a.bool("chart") == Some(true) {
+        if let (Some(p), Some(s)) = (after.by_id(&id), ctx.s.as_deref_mut()) {
+            s.symbol = p.symbol();
+            ctx.chart_changed();
+            ctx.reload();
+        }
+    }
     Ok(if name == "delete_portfolio" { json!({"deleted": a.need("name")?}) } else { info(&after, &id) })
 }
 
@@ -1648,57 +1674,73 @@ fn options(ctx: &mut Ctx, name: &str, a: &Args) -> R {
     use chartizer_core::options::{self as om, OptionRight};
     if name == "get_greeks" {
         let right = if a.need("type")?.to_lowercase().starts_with('p') { OptionRight::Put } else { OptionRight::Call };
-        let (k, spot) = (a.f64("strike").ok_or("strike is required")?, a.f64("spot").ok_or("spot is required")?);
-        let t = a.f64("days").ok_or("Give days")? / 365.0;
-        let rate = a.f64("rate").unwrap_or(0.04);
+        let (k, spot) = (a.f64("strike").ok_or("strike and spot are required")?, a.f64("spot").ok_or("strike and spot are required")?);
+        let t = match (a.f64("days"), a.str("expiry")) {
+            (Some(d), _) => d / 365.0,
+            (None, Some(e)) => om::years(chartizer_core::option_chain::parse_day(&e).ok_or("Expiry as YYYY-MM-DD")?, now()),
+            _ => return Err("Give days or expiry".into()),
+        };
+        // The 13-week T-bill unless given (4 % offline or in a demo).
+        let rate = a.f64("rate").unwrap_or_else(|| if ctx.demo { om::DEFAULT_RATE } else { chartizer_data::risk_free_rate() });
         let q = if a.str("model").as_deref() == Some("black76") { rate } else { a.f64("dividend_yield").unwrap_or(0.0) };
         let vol = a.f64("iv").map(|v| if v > 3.0 { v / 100.0 } else { v }).or_else(|| a.f64("price").and_then(|p| om::implied_vol(right, p, spot, k, t, rate, q)));
         let v = vol.ok_or("Give iv, or a price within what any volatility gives")?;
         let g = om::greeks(right, spot, k, t, rate, q, v);
-        return Ok(json!({"price": om::price(right, spot, k, t, rate, q, v), "iv": v, "delta": g.delta, "gamma": g.gamma, "theta_per_day": g.theta,
-            "vega_per_vol_point": g.vega, "rho_per_point": g.rho, "rate": rate}));
+        let r = |x: f64, places: i32| more::round(x, places);
+        return Ok(json!({"price": r(om::price(right, spot, k, t, rate, q, v), 4), "iv": r(v, 4), "delta": r(g.delta, 4), "gamma": r(g.gamma, 5),
+            "theta_per_day": r(g.theta, 4), "vega_per_vol_point": r(g.vega, 4), "rho_per_point": r(g.rho, 4), "rate": r(rate, 4)}));
     }
     if name == "list_strategy_presets" {
-        return Ok(chartizer_core::options_view::presets_json());
+        // Each preset with what it is for and its legs (offsets in strike steps; target delta when picked by delta).
+        use chartizer_core::{options::LegKind, presets};
+        return Ok(Value::Array(
+            presets::GROUPS
+                .iter()
+                .map(|g| {
+                    let ps: Vec<Value> = presets::PRESETS
+                        .iter()
+                        .filter(|p| p.group == *g)
+                        .map(|p| {
+                            let legs: Vec<Value> = p
+                                .legs
+                                .iter()
+                                .map(|l| {
+                                    let t = match l.0 {
+                                        LegKind::Underlying => "shares",
+                                        LegKind::Call => "call",
+                                        LegKind::Put => "put",
+                                    };
+                                    let mut d = json!({"type": t, "quantity": l.1, "strike_offset": l.2});
+                                    if l.3 {
+                                        d["later_expiry"] = json!(true);
+                                    }
+                                    if let Some(t) = l.4 {
+                                        d["target_delta"] = json!(t);
+                                    }
+                                    d
+                                })
+                                .collect();
+                            json!({"name": p.name, "description": p.blurb, "legs": legs})
+                        })
+                        .collect();
+                    json!({"group": g, "presets": ps})
+                })
+                .collect(),
+        ));
     }
     let mut q = json!({"fn": "optionsView", "symbol": ctx.symbol(a), "demo": ctx.demo, "w": 600, "h": 300});
     if let Some(e) = a.str("expiry") {
         q["expiry"] = json!(e);
     }
     if name == "get_option_chain" {
+        // Default: the nearest expiry (the Mac's), not the view's month out.
+        if a.str("expiry").is_none() {
+            if let Some(e) = more::nearest_expiry(&ctx.symbol(a), ctx.demo) {
+                q["expiry"] = json!(chartizer_core::option_chain::day(e));
+            }
+        }
         q["strikes"] = json!(a.f64("strikes").unwrap_or(10.0) as u64);
         q["allStrikes"] = json!(a.bool("all_strikes").unwrap_or(false));
-    }
-    if name == "get_payoff" {
-        if let Some(p) = a.str("preset") {
-            q["strategy"] = json!({"preset": p, "width": a.f64("width").unwrap_or(1.0) as i64});
-        } else if a.0["legs"].is_array() {
-            let legs: Vec<Value> = a.0["legs"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|l| {
-                    let mut l = l.clone();
-                    if let Some(t) = l["type"].as_str().or(l["kind"].as_str()) {
-                        l["kind"] = json!(match t.to_lowercase().chars().next() {
-                            Some('p') => "P",
-                            Some('s') | Some('u') => "U",
-                            _ => "C",
-                        });
-                    }
-                    l
-                })
-                .collect();
-            q["strategy"] = json!({"legs": legs});
-        } else {
-            return Err("Give a preset or legs".into());
-        }
-        if let Some(d) = a.f64("days_forward") {
-            q["daysForward"] = json!(d.max(0.0));
-        }
-        if let Some(v) = a.f64("iv_change") {
-            q["ivShift"] = json!(v);
-        }
     }
     let mut r = crate::options_view_call(&q);
     if let Some(e) = r["error"].as_str() {
@@ -1706,14 +1748,7 @@ fn options(ctx: &mut Ctx, name: &str, a: &Args) -> R {
     }
     Ok(match name {
         "get_option_expiries" => json!({"symbol": r["chain"]["symbol"], "expiries": r["chain"]["expiries"]}),
-        "get_option_chain" => r["chain"].take(),
-        _ => {
-            let mut p = r["payoff"].take();
-            if let Some(o) = p.as_object_mut() {
-                o.remove("ops");
-            }
-            json!({"strategy": r["strategy"], "analysis": p})
-        }
+        _ => r["chain"].take(),
     })
 }
 
@@ -1868,12 +1903,20 @@ mod tests {
         // Data commands run without a chart.
         let r = run(None, &json!({"command": "get_bars", "args": {"symbol": "SPY", "timeframe": "D", "count": 5}, "state": {"demo": true}}));
         assert_eq!(r["result"]["c"].as_array().unwrap().len(), 5, "{r}");
-        let r = run(None, &json!({"command": "get_greeks", "args": {"type": "call", "strike": 100, "spot": 100, "days": 30, "iv": 20}}));
+        let r = run(None, &json!({"command": "get_greeks", "args": {"type": "call", "strike": 100, "spot": 100, "days": 30, "iv": 20}, "state": {"demo": true}}));
+        assert_eq!(r["result"]["rate"], 0.04, "{r}");
         assert!((r["result"]["delta"].as_f64().unwrap() - 0.53).abs() < 0.03, "{r}");
         let r = run(None, &json!({"command": "get_option_chain", "args": {"symbol": "SPY", "strikes": 3}, "state": {"demo": true}}));
         assert_eq!(r["ok"], true, "{r}");
-        let r = run(None, &json!({"command": "get_payoff", "args": {"symbol": "SPY", "preset": "Iron condor"}, "state": {"demo": true}}));
-        assert!(r["result"]["analysis"].is_object(), "{r}");
+        // get_payoff reads the builder's strategy (build_strategy sets it).
+        let r = run(None, &json!({"command": "build_strategy", "args": {"symbol": "SPY", "preset": "Iron condor", "open": false}, "state": {"demo": true}}));
+        assert_eq!(r["ok"], true, "{r}");
+        let r = run(None, &json!({"command": "get_payoff", "args": {"points": 5, "days_forward": 3}, "state": {"demo": true}}));
+        assert_eq!(r["result"]["legs"].as_array().unwrap().len(), 4, "{r}");
+        assert_eq!(r["result"]["days_forward"], 3.0, "{r}");
+        assert!(r["result"]["max_profit"].is_number(), "{r}");
+        let r = run(None, &json!({"command": "get_payoff", "args": {"preset": "Straddle"}}));
+        assert_eq!(r["error"], "get_payoff doesn't take preset; it takes: days_forward, iv_change, points");
         assert_eq!(run(None, &json!({"command": "set_symbol", "args": {"symbol": "X"}}))["ok"], false);
         assert_eq!(run(None, &json!({"command": "screenshot"}))["shell"], true);
         assert_eq!(run(None, &json!({"command": "list"}))["result"].as_array().unwrap().len(), registry().len());
@@ -1953,6 +1996,18 @@ fn chart_extra(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             }
             let mut v = s.volume_profile_json(Some(&id));
             let mut one = v.as_array_mut().and_then(|x| x.pop()).unwrap_or(Value::Null);
+            // Visible range between from and to (default: the last 150 bars), as the Mac reads it.
+            if kind == Some(StudyKind::VpVisible) && (a.str("from").is_some() || a.str("to").is_some()) {
+                let rec = s.studies.iter().find(|x| x.id == id).unwrap();
+                let (rows, va) = (rec.study.p(0) as i64, rec.study.p(1));
+                let bars = &s.chart.bars;
+                let from = a.str("from").and_then(|f| parse_time(&json!(f))).unwrap_or(bars[bars.len().saturating_sub(150)].time);
+                let to = a.str("to").and_then(|t| parse_time(&json!(t)));
+                one["profiles"] = json!(chartizer_core::volume_profile::build(bars, rows, va, Some(from), to)
+                    .map(|p| vec![json!({"start": p.start, "end": p.end, "poc": p.poc_price(), "vah": p.vah(), "val": p.val(), "high": p.high(), "low": p.lo, "volume": p.total(),
+                        "rows": p.rows.iter().enumerate().map(|(k, r)| json!({"from": p.price(k as f64), "to": p.price(k as f64 + 1.0), "up": r.up, "down": r.down})).collect::<Vec<_>>()})])
+                    .unwrap_or_default());
+            }
             let count = a.f64("count").map(|c| c.max(1.0) as usize).unwrap_or(1);
             let rows = a.bool("rows").unwrap_or(true);
             if let Some(ps) = one["profiles"].as_array_mut() {
@@ -1987,10 +2042,26 @@ fn describe(sym: &str) -> Value {
         out["exchange"] = json!(e);
         out["contract_month"] = json!(m);
     }
+    // What the symbol is, and each source's symbol for it by its rules ("lookup" where the source needs its own id).
+    if let Some(i) = chartizer_core::instrument::Instrument::parse(sym, now) {
+        let mut ij = crate::swift_pure::inst_json(&i);
+        if let Some(k) = i.strike {
+            ij["strike"] = json!(k);
+        }
+        out["instrument"] = ij;
+        let ps: Map<String, Value> = chartizer_core::instrument::translators()
+            .iter()
+            .map(|t| (t.provider().to_string(), t.symbol(&i, now).map(Value::String).unwrap_or(if t.needs_lookup(&i) { json!("lookup") } else { Value::Null })))
+            .collect();
+        out["provider_symbols"] = Value::Object(ps);
+    }
+    if chartizer_core::symbols::crypto_product(sym).is_some() {
+        out["crypto_market"] = chartizer_data::crypto::pair(sym).map(|p| json!({"symbol": p.symbol(), "exchange": p.venue.title(), "perpetual": p.perp})).unwrap_or(Value::Null);
+        out["crypto_feed_choice"] = json!(chartizer_data::crypto::feed(sym).unwrap_or_else(|| "default".into()));
+    }
     if let Some(f) = names::futures(sym, now) {
         out["futures_root"] = json!(f.root);
         out["contract_month"] = json!(f.month.clone().unwrap_or_else(|| "front month".into()));
-        out["futures_name"] = json!(f.label());
         out["data_symbol"] = json!(chartizer_core::symbols::yahoo(sym, now));
     }
     out

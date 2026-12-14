@@ -1,11 +1,12 @@
 //! chartizer-mcp: MCP server (JSON-RPC 2.0 over stdio, one message per line) that forwards tool calls to a running
-//! Chartizer (Linux or Windows) through its local control channel. Turn on Settings > "Allow AI control (MCP)" in the
-//! app first. The tool list comes from the app, so every app command is available without changes here (the Mac's
-//! bridge is Sources/ChartizerMCP; this one speaks the same protocol to the app: one JSON line
-//! `{"command","args"}` out, one line `{"ok","result"|"error"}` back).
+//! Chartizer (Mac, Linux or Windows) through its local control channel. Turn on Settings > "Allow AI control (MCP)" in
+//! the app first. The tool list comes from the app, so every app command is available without changes here. To the
+//! app: one JSON line `{"command","args"}` out, one line `{"ok","result"|"error"}` back.
 //!
-//! Where the app listens: Unix, the socket `$XDG_RUNTIME_DIR/chartizer/control.sock` (else `<config dir>/chartizer/…`);
-//! Windows, the named pipe `\\.\pipe\chartizer-control-<user name>`. `CHARTIZER_SOCKET` overrides either.
+//! Where the app listens: Mac, `~/Library/Application Support/Chartizer/control.sock` (`$CHARTIZER_DATA_DIR/control.sock`
+//! for a test copy, scripts/test-copy.sh); Linux, the socket `$XDG_RUNTIME_DIR/chartizer/control.sock` (else
+//! `<config dir>/chartizer/…`); Windows, the named pipe `\\.\pipe\chartizer-control-<user name>`. `CHARTIZER_SOCKET`
+//! overrides any of them.
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -14,7 +15,20 @@ fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
+fn channel_path() -> String {
+    use std::path::PathBuf;
+    if let Some(p) = env("CHARTIZER_SOCKET") {
+        return p;
+    }
+    if let Some(d) = env("CHARTIZER_DATA_DIR") {
+        return PathBuf::from(d).join("control.sock").to_string_lossy().into_owned();
+    }
+    let home = env("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    home.join("Library/Application Support/Chartizer/control.sock").to_string_lossy().into_owned()
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 fn channel_path() -> String {
     use std::path::PathBuf;
     if let Some(p) = env("CHARTIZER_SOCKET") {
@@ -28,6 +42,11 @@ fn channel_path() -> String {
 fn channel_path() -> String {
     env("CHARTIZER_SOCKET").unwrap_or_else(|| format!(r"\\.\pipe\chartizer-control-{}", env("USERNAME").unwrap_or_default()))
 }
+
+#[cfg(target_os = "macos")]
+const INSTRUCTIONS: &str = "Controls the Chartizer charting app on this Mac. Start with get_state to see what's on screen; every change shows a toast in the app and can be reverted with undo.";
+#[cfg(not(target_os = "macos"))]
+const INSTRUCTIONS: &str = "Controls the Chartizer charting app on this computer. Start with get_state to see what's on screen; every change shows a notice in the app and can be reverted with undo.";
 
 const UNREACHABLE: &str = "Chartizer isn't reachable. Open Chartizer and turn on Settings > \"Allow AI control (MCP)\".";
 
@@ -68,7 +87,7 @@ fn handle(msg: &Value) -> Option<Value> {
             "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"),
             "capabilities": {"tools": {"listChanged": false}},
             "serverInfo": {"name": "chartizer", "version": env!("CARGO_PKG_VERSION")},
-            "instructions": "Controls the Chartizer charting app on this computer. Start with get_state to see what's on screen; every change shows a notice in the app and can be reverted with undo.",
+            "instructions": INSTRUCTIONS,
         })),
         "ping" => reply(json!({})),
         "tools/list" => match call_app(&json!({"command": "list"})) {

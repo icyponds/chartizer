@@ -26,7 +26,7 @@ let package = Package(
             name: "Chartizer",
             dependencies: ["ChartizerFFI"],
             path: "Sources",
-            exclude: ["ChartizerMCP", "ChartizerMobile"],
+            exclude: ["ChartizerMobile"],
             sources: ["Chartizer", "ChartizerCore"],
             swiftSettings: [.unsafeFlags(["-Osize"])],
             linkerSettings: [.linkedLibrary("iconv"), .linkedFramework("CoreFoundation")]
@@ -37,11 +37,6 @@ let package = Package(
             dependencies: ["Chartizer"],
             path: "Tests/ChartizerTests",
             exclude: ["fixtures"]
-        ),
-        // MCP bridge for AI agents (see README, "AI control").
-        .executableTarget(
-            name: "chartizer-mcp",
-            path: "Sources/ChartizerMCP"
         ),
         .binaryTarget(name: "ChartizerFFI", path: "build/rust/ChartizerFFI.xcframework"),
     ]

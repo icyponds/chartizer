@@ -45,8 +45,8 @@ fn new_tools() {
     assert_eq!(go(&mut s, "set_visibility", json!({"key": "bogus", "visible": false}), st.clone())["ok"], false);
     // Timeframes: starred through set_preferences, read with get_timeframes.
     let r = go(&mut s, "set_preferences", json!({"favorite_timeframes": ["1h", "D", "2W"], "show_futures_names": false}), st.clone());
-    assert_eq!(r["result"]["tf.favorites"], json!(["1h", "D", "2W"]));
-    assert_eq!(r["result"]["watchlist.futuresNames"], false);
+    assert_eq!(r["result"]["favorite_timeframes"], json!(["1h", "D", "2W"]), "{r}");
+    assert!(!s.prefs.show_futures_names);
     assert_eq!(go(&mut s, "get_timeframes", json!({}), st.clone())["result"]["favorites"], json!(["1h", "D", "2W"]));
     // Futures names.
     let d = run(None, &json!({"command": "describe_symbol", "args": {"symbol": "ZCZ26"}, "state": st}));
@@ -101,4 +101,82 @@ fn new_tools() {
     assert_eq!(go(&mut s, "select_chart", json!({"chart": 3}), gst.clone())["changes"]["grid"]["select"], 2);
     assert_eq!(go(&mut s, "select_chart", json!({"chart": 4}), gst.clone())["ok"], false);
     assert_eq!(go(&mut s, "set_chart_sync", json!({"symbol": true}), gst)["changes"]["grid"]["sync"]["symbol"], true);
+}
+
+#[test]
+fn mac_arguments() {
+    let st = json!({"demo": true});
+    let mut s = Session::new(true);
+    // Unknown parameters are refused with the list of known ones; a shell's own "_" keys pass.
+    let r = go(&mut s, "get_zoom", json!({"bogus": 1}), st.clone());
+    assert_eq!(r["ok"], false);
+    assert!(r["error"].as_str().unwrap().starts_with("get_zoom doesn't take bogus; it takes"), "{r}");
+    assert_eq!(go(&mut s, "get_zoom", json!({"_id": 1}), st.clone())["ok"], true);
+    // Charts and windows: the active one only.
+    let g = json!({"demo": true, "grid": {"cells": 2, "active": 0}});
+    let r = go(&mut s, "get_zoom", json!({"chart": 1}), g.clone());
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(go(&mut s, "get_zoom", json!({"chart": 3}), g.clone())["error"], "No chart 3; the window has 2");
+    assert!(go(&mut s, "get_zoom", json!({"chart": 2}), g.clone())["error"].as_str().unwrap().contains("select_chart 2"));
+    assert_eq!(go(&mut s, "select_chart", json!({"chart": 1, "window": 2}), g)["error"], "No window 2; there are 1");
+    // VWAP anchor and bands.
+    let r = go(&mut s, "add_indicator", json!({"name": "VWAP", "anchor": "week", "bands": [1], "band_fill": false}), st.clone());
+    assert_eq!(r["ok"], true, "{r}");
+    let o = s.studies[0].study.vwap.clone().unwrap();
+    assert_eq!((o.anchor.as_deref(), o.bands.clone(), o.fill), (Some("W"), vec![true, false, false], false));
+    let id = r["result"]["id"].as_str().unwrap().to_string();
+    assert_eq!(go(&mut s, "update_indicator", json!({"id": id, "anchor": "nowhere"}), st.clone())["ok"], false);
+    // Saved as the default for VWAP: the next one starts from it.
+    let ps = json!({"demo": true, "prefsFile": "{}"});
+    let r = go(&mut s, "update_indicator", json!({"id": id, "anchor": "month", "save_as_default": true}), ps);
+    let file = r["changes"]["prefsFile"].as_str().unwrap_or_default().to_string();
+    assert!(file.contains("indicator.defaults") && file.contains("VWAP"), "{r}");
+    let r = go(&mut s, "add_indicator", json!({"name": "VWAP"}), json!({"demo": true, "prefsFile": file}));
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(s.studies[1].study.vwap.clone().unwrap().anchor.as_deref(), Some("M"));
+    // Time zone: no zone reads it.
+    let z = go(&mut s, "set_time_zone", json!({}), st.clone());
+    assert!(z["result"]["zone"].is_string(), "{z}");
+    // save_layout without a name on the built-in Default is refused.
+    let l = go(&mut s, "save_layout", json!({}), st.clone());
+    assert!(l["error"].as_str().unwrap_or("").contains("Default"), "{l}");
+}
+
+/// The edit history for a shell that keeps its own snapshots (the Mac): tokens, bursts, redo, the agent's stack.
+#[test]
+fn token_history() {
+    let h = |args: Value| run(None, &json!({"command": "history", "args": args}))["result"].clone();
+    h(json!({"op": "clear"}));
+    assert_eq!(h(json!({"op": "note", "token": 1}))["pushed"], true);
+    // Within a second: the same step.
+    let r = h(json!({"op": "note", "token": 2}));
+    assert_eq!(r["pushed"], false);
+    assert_eq!(r["can_undo"], true);
+    // Undo puts token 1 back and keeps 3 (the state now) for redo.
+    let r = h(json!({"op": "undo", "token": 3}));
+    assert_eq!(r["restore"], 1);
+    assert_eq!(r["dropped"], json!([1]));
+    assert_eq!((r["can_undo"].clone(), r["can_redo"].clone()), (json!(false), json!(true)));
+    let r = h(json!({"op": "undo", "token": 4}));
+    assert_eq!(r["restore"], Value::Null);
+    assert_eq!(r["dropped"], json!([4]));
+    let r = h(json!({"op": "redo", "token": 5}));
+    assert_eq!(r["restore"], 3);
+    assert_eq!(r["can_undo"], true);
+    // A new change after an undo starts a step at once and forgets the redo side.
+    h(json!({"op": "undo", "token": 6}));
+    let r = h(json!({"op": "note", "token": 7}));
+    assert_eq!(r["pushed"], true);
+    assert_eq!(r["dropped"], json!([6]));
+    assert_eq!(r["can_redo"], false);
+    // The agent's stack: 30 deep.
+    for t in 100..135 {
+        h(json!({"op": "agent", "token": t}));
+    }
+    let r = h(json!({"op": "state"}));
+    assert_eq!(r["agent_depth"], 30);
+    assert_eq!(h(json!({"op": "agent_undo"}))["restore"], 134);
+    assert_eq!(h(json!({"op": "bogus"})), Value::Null);
+    h(json!({"op": "clear"}));
+    assert_eq!(h(json!({"op": "agent_undo"}))["restore"], Value::Null);
 }

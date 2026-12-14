@@ -121,23 +121,17 @@ enum SettingsCommands {
 
     static func add(_ c: inout [AppCommand]) {
         let names = SettingsSection.allCases.map(\.rawValue)
-        c.append(AppCommand(name: "open_settings", summary: "Open the Settings window on a section (general, appearance, chart, data, sync, ai), or close it.",
-                            params: [.opt("section", .string, "Section to show (default: the last one shown)", choices: names),
-                                     .opt("close", .boolean, "Close the Settings window")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "open_settings") { (s: Store, a: CommandArgs) async throws -> Any in
             let win = NSApp.windows.first { $0.identifier?.rawValue == "chartizer.settings" }
             if a.bool("close") == true { win?.performClose(nil); return "closed" }
             if let r = a.optString("section") { s.settingsSection = try section(r) }
             if let win, win.isVisible { win.makeKeyAndOrderFront(nil) } else { s.settingsOpenRequest += 1 }
             return ["section": s.settingsSection.rawValue, "sections": names]
         })
-        c.append(AppCommand(name: "get_settings", summary: "Every setting in the Settings window by section, with its value, what it means and whether set_setting can change it. Keys and sign-ins are never included.",
-                            params: [.opt("section", .string, "Only this section", choices: names)], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "get_settings") { (s: Store, a: CommandArgs) async throws -> Any in
             values(s, try a.optString("section").map(section))
         })
-        c.append(AppCommand(name: "set_setting", summary: "Change one setting by section and key (see get_settings). Undoable with undo.",
-                            params: [.req("section", .string, "Section", choices: names),
-                                     .req("key", .string, "Setting key from get_settings"),
-                                     .req("value", .string, "true/false, a number, a name, or a comma-separated list")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_setting") { (s: Store, a: CommandArgs) async throws -> Any in
             let sec = try section(try a.string("section"))
             let key = try a.string("key").lowercased()
             guard let e = entries.first(where: { $0.section == sec && $0.key == key }) else {

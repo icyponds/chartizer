@@ -113,10 +113,10 @@ final class Store {
     var lastUpdate: Date?
 
     @ObservationIgnored private var loaded = false
-    // Undo / redo of the person's changes (AgentState.swift).
-    @ObservationIgnored var userUndo: [AgentSnapshot] = []
-    @ObservationIgnored var userRedo: [AgentSnapshot] = []
-    @ObservationIgnored var lastUserChange = Date.distantPast
+    // Undo / redo of the person's and agents' changes (AgentState.swift): the steps are the core's edit history, the
+    // snapshots its tokens stand for are kept here.
+    @ObservationIgnored var undoSnapshots: [UInt64: AgentSnapshot] = [:]
+    @ObservationIgnored var undoState = (canUndo: false, canRedo: false)
     @ObservationIgnored var restoringUndo = false
     var undoVersion = 0
     var loadedForUndo: Bool { loaded && uiLoadedForUndo }
@@ -254,8 +254,7 @@ final class Store {
     // MARK: Chart UI state used by App/ChartView (missing from the v2 Store.swift)
     var searchText = ""
     var showSearch = false
-    /// AI control (Control.swift): undo snapshots, the "Changed by AI agent" toast, and panel open requests.
-    @ObservationIgnored var agentUndo: [AgentSnapshot] = []
+    /// AI control (Control.swift): the "Changed by AI agent" toast and panel open requests (undo: AgentState.swift).
     var agentToast: AgentToast?
     var panelRequest: PanelRequest?
     var searchForCompare = false

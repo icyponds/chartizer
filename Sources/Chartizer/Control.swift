@@ -1,28 +1,14 @@
 import SwiftUI
 import Darwin
 
-// AI control: every app feature as a named command with typed parameters. The same registry is served to the
-// `chartizer-mcp` bridge (MCP over stdio) through a Unix socket that only this user can open, and only while
-// Settings > "Allow AI control (MCP)" is on (off by default). Each change an agent makes shows a toast with Undo.
+// AI control: every app feature as a named command. The registry (names, descriptions, parameters, which ones change
+// something) and the argument checks are the Rust core's (core/chartizer-ffi/src/control.rs, CoreControl.swift), served
+// to the `chartizer-mcp` bridge (MCP over stdio) through a Unix socket that only this user can open, and only while
+// Settings > "Allow AI control (MCP)" is on (off by default). The core also runs the commands that need nothing of the
+// app's own state (CoreControl.runByCore); the ones here act on the live windows, chart and panels. Each change an
+// agent makes shows a toast with Undo.
 
 // MARK: - Command registry
-
-struct CommandParam {
-    enum Kind: String { case string, number, integer, boolean, array, object }
-    let name: String
-    let kind: Kind
-    let summary: String
-    var required = true
-    var choices: [String]? = nil
-    var items: Kind? = nil
-
-    static func req(_ n: String, _ k: Kind, _ s: String, choices: [String]? = nil, items: Kind? = nil) -> CommandParam {
-        CommandParam(name: n, kind: k, summary: s, required: true, choices: choices, items: items)
-    }
-    static func opt(_ n: String, _ k: Kind, _ s: String, choices: [String]? = nil, items: Kind? = nil) -> CommandParam {
-        CommandParam(name: n, kind: k, summary: s, required: false, choices: choices, items: items)
-    }
-}
 
 struct CommandArgs {
     let raw: [String: Any]
@@ -41,25 +27,10 @@ struct CommandArgs {
 
 struct ControlError: Error, CustomStringConvertible { let description: String; init(_ s: String) { description = s } }
 
+/// A command the app runs itself; its parameters and description are the core's (CoreControl.tools).
 struct AppCommand {
     let name: String
-    let summary: String
-    var params: [CommandParam] = []
-    /// Changes app state (shows the agent toast and can be undone).
-    var mutates = true
     let run: @MainActor (Store, CommandArgs) async throws -> Any
-
-    /// JSON Schema for the parameters (MCP inputSchema).
-    var schema: [String: Any] {
-        var props: [String: Any] = [:]
-        for p in params {
-            var s: [String: Any] = ["type": p.kind.rawValue, "description": p.summary]
-            if let c = p.choices { s["enum"] = c }
-            if let i = p.items { s["items"] = ["type": i.rawValue] }
-            props[p.name] = s
-        }
-        return ["type": "object", "properties": props, "required": params.filter(\.required).map(\.name)]
-    }
 }
 
 /// Encodable value -> JSON object, for results.
@@ -257,24 +228,6 @@ extension Study {
     }
 }
 
-/// MCP parameters of the volume profile indicators.
-let profileParams: [CommandParam] = [
-    .opt("period", .string, "Volume Profile (Fixed Period): one profile per this timeframe (15m, 1h, 4h, D, W, M, 3M, 6M, 12M) or 'auto' (next timeframe up from the chart's)"),
-    .opt("placement", .string, "Volume profiles: rows grow from the left or right edge", choices: ["left", "right"]),
-    .opt("split_up_down", .boolean, "Volume profiles: up and down volume in two colors"),
-    .opt("poc", .boolean, "Volume profiles: point of control line"), .opt("value_area_lines", .boolean, "Volume profiles: VAH / VAL lines"),
-    .opt("extend_poc", .boolean, "Fixed period profiles: extend each POC until price returns to it"),
-    .opt("outline", .boolean, "Volume profiles: outline"),
-    .opt("style", .string, "Volume profiles: filled rows, outline only (no fill), or outline and fill", choices: VPStyle.allCases.map(\.rawValue)),
-    .opt("outline_width", .number, "Volume profiles: outline width in points (0.5–4)"), .opt("labels", .boolean, "Volume profiles: price labels"),
-    .opt("extend_value_area", .boolean, "Fixed period profiles: extend VAH / VAL until price returns to them"),
-    .opt("prior_levels", .boolean, "Fixed period profiles: previous period's high and low across each period, labelled on the price axis (pDH / pDL, pWH…)"),
-    .opt("open_lines", .boolean, "Fixed period profiles: a dotted line where each period opens"),
-    .opt("stats", .boolean, "Fixed period profiles: volume and high–low range under each profile"),
-    .opt("anchor", .string, "VWAP: where it starts again: session, week, month, quarter, half, year (each period), visible (the bars in view), a date or time (UTC, 2026-03-02 or 2026-03-02T14:30), or auto"),
-    .opt("bands", .array, "VWAP: standard deviation bands shown, e.g. [1, 2, 3] (their multiples are the 'Band n ×' params)", items: .integer),
-    .opt("band_fill", .boolean, "VWAP: shade inside the innermost band")]
-
 @MainActor
 enum AppCommands {
     static func find(_ name: String) -> AppCommand? { all.first { $0.name == name } }
@@ -290,33 +243,6 @@ enum AppCommands {
                                uniquingKeysWith: { a, _ in a })
         return ["id": w.id.uuidString, "name": w.name, "names": names,
                 "sections": sections.filter { ($0["name"] is String) || !($0["symbols"] as! [String]).isEmpty }]
-    }
-
-    /// Name, exchange, kind and (futures) contract month of a symbol.
-    static func describe(_ sym: String) -> [String: Any] {
-        var out: [String: Any] = ["symbol": sym, "display": SymbolMap.display(sym), "kind": instrumentKind(sym)]
-        if let i = Instrument.parse(sym), let data = try? JSONEncoder().encode(i),
-           let obj = try? JSONSerialization.jsonObject(with: data) {
-            out["instrument"] = obj
-            // Each source's symbol for it, by its rules; "lookup" where the source needs its own id (IBKR conids).
-            var ps: [String: Any] = [:]
-            for t in SymbolTranslators.all { ps[t.provider] = t.symbol(for: i) ?? (t.needsLookup(i) ? "lookup" : NSNull()) }
-            out["provider_symbols"] = ps
-        }
-        if let d = SymbolNames.shared.describe(sym) {
-            out["name"] = d.name; out["exchange"] = d.exchange ?? NSNull(); out["contract_month"] = d.month ?? NSNull()
-        }
-        if SymbolMap.cryptoProduct(sym) != nil {
-            let p = CryptoDirectory.shared.resolve(sym)
-            out["crypto_market"] = p.map { ["symbol": $0.symbol, "exchange": $0.venue.title, "perpetual": $0.perp] as [String: Any] } ?? NSNull()
-            out["crypto_feed_choice"] = CryptoDirectory.shared.feed(for: sym) ?? "default"
-            if let i = CryptoSources.shared.info(sym) { out["bar_sources"] = i }
-        }
-        if let f = FuturesInfo.of(sym) {
-            out["futures_root"] = f.root; out["contract_month"] = f.month ?? "front month"
-            out["data_symbol"] = SymbolMap.yahoo(sym)      // the Yahoo contract its prices come from
-        }
-        return out
     }
 
     private static func list(_ store: Store, _ a: CommandArgs) throws -> Int {
@@ -435,9 +361,7 @@ enum AppCommands {
     static let all: [AppCommand] = {
         var c: [AppCommand] = []
         // Grid and windows
-        c.append(AppCommand(name: "set_grid", summary: "How many charts a window shows. Either rows and columns (up to 32 charts), or 'groups': charts per row, e.g. [1,2] = one on top, two below; with 'columns': true the groups are columns, e.g. [1,2] = one big left, two stacked right.",
-                            params: [.opt("rows", .integer, "Rows"), .opt("cols", .integer, "Columns"), .opt("groups", .array, "Charts per row (or column)", items: .integer),
-                                     .opt("columns", .boolean, "Groups are columns"), .opt("window", .integer, "Window number (default: the active one)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_grid") { (s: Store, a: CommandArgs) async throws -> Any in
             let id = try window(s, a)
             let p: GridPreset
             if let g = a.array("groups") as? [NSNumber], !g.isEmpty { p = GridPreset(groups: g.map { max(1, $0.intValue) }, columns: a.bool("columns") ?? false) }
@@ -446,16 +370,13 @@ enum AppCommands {
             s.setPreset(p, window: id)
             return gridInfo(s, id)
         })
-        c.append(AppCommand(name: "select_chart", summary: "Make a chart of the grid the active one (the one other tools change). Charts are numbered left to right, top to bottom, from 1.",
-                            params: [.req("chart", .integer, "Chart number"), .opt("window", .integer, "Window number")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "select_chart") { (s: Store, a: CommandArgs) async throws -> Any in
             let id = try window(s, a)
             guard let n = a.int("chart"), let w = s.windowIndex(id), s.chartWindows[w].cells.indices.contains(n - 1) else { throw ControlError("No such chart") }
             s.activate(window: id, cell: n - 1)
             return gridInfo(s, id)
         })
-        c.append(AppCommand(name: "set_chart_sync", summary: "What the charts of a window share: symbol, timeframe, crosshair, time range.",
-                            params: [.opt("symbol", .boolean, "Same symbol"), .opt("timeframe", .boolean, "Same timeframe"), .opt("crosshair", .boolean, "Crosshair"),
-                                     .opt("time", .boolean, "Scroll and zoom together"), .opt("window", .integer, "Window number")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_chart_sync") { (s: Store, a: CommandArgs) async throws -> Any in
             let id = try window(s, a)
             var y = s.chartWindows.first { $0.id == id }?.sync ?? GridSync()
             if let v = a.bool("symbol") { y.symbol = v }; if let v = a.bool("timeframe") { y.interval = v }
@@ -463,26 +384,21 @@ enum AppCommands {
             s.setSync(y, window: id)
             return gridInfo(s, id)
         })
-        c.append(AppCommand(name: "set_pane_symbol", summary: "Put a symbol on one chart of the grid without making it the active chart.",
-                            params: [.req("chart", .integer, "Chart number"), .req("symbol", .string, "Symbol, e.g. AAPL, BTCUSD, ES1!"),
-                                     .opt("window", .integer, "Window number")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_pane_symbol") { (s: Store, a: CommandArgs) async throws -> Any in
             let id = try window(s, a)
             guard let sym = a.optString("symbol"), !sym.isEmpty else { throw ControlError("symbol is required") }
             guard let n = a.int("chart"), let w = s.windowIndex(id), s.chartWindows[w].cells.indices.contains(n - 1) else { throw ControlError("No such chart") }
             s.setPaneSymbol(sym.trimmingCharacters(in: .whitespaces), window: id, cell: n - 1)
             return gridInfo(s, id)
         })
-        c.append(AppCommand(name: "set_pane_interval", summary: "Give one chart of the grid its own timeframe; the others keep the shared one.",
-                            params: [.req("chart", .integer, "Chart number"), .req("timeframe", .string, "Timeframe, e.g. 5m, 1h, D, W, 3M"),
-                                     .opt("window", .integer, "Window number")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_pane_interval") { (s: Store, a: CommandArgs) async throws -> Any in
             let id = try window(s, a)
             guard let t = a.optString("timeframe"), let iv = parseInterval(t) else { throw ControlError("Unknown timeframe") }
             guard let n = a.int("chart"), let w = s.windowIndex(id), s.chartWindows[w].cells.indices.contains(n - 1) else { throw ControlError("No such chart") }
             s.setPaneInterval(iv, window: id, cell: n - 1)
             return gridInfo(s, id)
         })
-        c.append(AppCommand(name: "clear_pane_interval", summary: "Put a chart back on the window's shared timeframe (without 'chart': every chart).",
-                            params: [.opt("chart", .integer, "Chart number"), .opt("window", .integer, "Window number")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "clear_pane_interval") { (s: Store, a: CommandArgs) async throws -> Any in
             let id = try window(s, a)
             if let n = a.int("chart") {
                 guard let w = s.windowIndex(id), s.chartWindows[w].cells.indices.contains(n - 1) else { throw ControlError("No such chart") }
@@ -490,47 +406,43 @@ enum AppCommands {
             } else { s.clearPaneIntervals(window: id) }
             return gridInfo(s, id)
         })
-        c.append(AppCommand(name: "set_shared_timeframe", summary: "The timeframe every chart of a window follows (charts with their own timeframe keep it).",
-                            params: [.req("timeframe", .string, "Timeframe"), .opt("window", .integer, "Window number")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_shared_timeframe") { (s: Store, a: CommandArgs) async throws -> Any in
             let id = try window(s, a)
             guard let t = a.optString("timeframe"), let iv = parseInterval(t) else { throw ControlError("Unknown timeframe") }
             s.setSharedInterval(iv, window: id)
             return gridInfo(s, id)
         })
-        c.append(AppCommand(name: "list_windows", summary: "Open windows with their chart grids.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "list_windows") { (s: Store, _: CommandArgs) async throws -> Any in
             s.chartWindows.map { gridInfo(s, $0.id) }
         })
-        c.append(AppCommand(name: "new_window", summary: "Open another window (starts with a copy of the active chart).") { (s: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "new_window") { (s: Store, _: CommandArgs) async throws -> Any in
             guard let open = s.openWindowAction else { throw ControlError("No window to open from") }
             let id = s.newWindowState(); open(id)
             return ["window": s.chartWindows.count]
         })
-        c.append(AppCommand(name: "sync_status", summary: "iCloud Drive sync: on or off, the folder, last sync, what changed last, errors, and the files that sync.", mutates: false) { (_: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "sync_status") { (_: Store, _: CommandArgs) async throws -> Any in
             CloudSync.shared.status
         })
-        c.append(AppCommand(name: "sync_now", summary: "Sync with iCloud Drive now (when sync is on). Returns what moved.") { (_: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "sync_now") { (_: Store, _: CommandArgs) async throws -> Any in
             guard CloudSync.shared.enabled else { throw ControlError("Sync is off (set_sync_enabled)") }
             let c = CloudSync.shared.syncNow()
             var st = CloudSync.shared.status; st["changed"] = c
             return st
         })
-        c.append(AppCommand(name: "set_sync_enabled", summary: "Turn iCloud Drive sync of watchlists, layouts, strategies and settings on or off (default off). The first sync merges this Mac's files with the folder's; nothing is dropped.",
-                            params: [.req("enabled", .boolean, "On or off")]) { (_: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_sync_enabled") { (_: Store, a: CommandArgs) async throws -> Any in
             CloudSync.shared.setEnabled(a.bool("enabled") ?? false)
             return CloudSync.shared.status
         })
-        c.append(AppCommand(name: "export_settings", summary: "Write watchlists, layouts, strategies and settings to one JSON file (the sync fallback).",
-                            params: [.req("path", .string, "File to write")], mutates: false) { (_: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "export_settings") { (_: Store, a: CommandArgs) async throws -> Any in
             let u = URL(fileURLWithPath: (try a.string("path") as NSString).expandingTildeInPath)
             try CloudSync.shared.exportBundle().write(to: u, options: .atomic)
             return ["path": u.path]
         })
-        c.append(AppCommand(name: "import_settings", summary: "Merge a file from export_settings into this Mac's settings (item by item; nothing here is dropped).",
-                            params: [.req("path", .string, "File to read")]) { (_: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "import_settings") { (_: Store, a: CommandArgs) async throws -> Any in
             let u = URL(fileURLWithPath: (try a.string("path") as NSString).expandingTildeInPath)
             return ["changed": try CloudSync.shared.importBundle(Data(contentsOf: u))]
         })
-        c.append(AppCommand(name: "list_tabs", summary: "Windows grouped by tab bar: each group lists its tabs (window numbers, title, active chart) and which tab is showing.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "list_tabs") { (s: Store, _: CommandArgs) async throws -> Any in
             WindowTracker.syncTabGroups(s)
             var groups: [[String: Any]] = [], seen = Set<UUID>()
             for (n, w) in s.chartWindows.enumerated() where !seen.contains(w.id) {
@@ -544,9 +456,7 @@ enum AppCommands {
             }
             return groups
         })
-        c.append(AppCommand(name: "new_tab", summary: "Open a new tab (its own charts, starting with a copy of the active chart) next to a window's tabs.",
-                            params: [.opt("window", .integer, "Window whose tab bar gets the tab (default: the active one)"),
-                                     .opt("symbol", .string, "Symbol for the new tab")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "new_tab") { (s: Store, a: CommandArgs) async throws -> Any in
             guard let open = s.openWindowAction else { throw ControlError("No window to open from") }
             let parent = try window(s, a)
             let id = s.newTabState(parent: parent)
@@ -558,8 +468,7 @@ enum AppCommands {
             if let i = s.windowIndex(id) { s.activate(window: id, cell: s.chartWindows[i].active) }
             return ["window": (s.windowIndex(id) ?? 0) + 1]
         })
-        c.append(AppCommand(name: "select_tab", summary: "Show a tab (by window number) and make it the active window.",
-                            params: [.req("window", .integer, "Window number (see list_tabs)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "select_tab") { (s: Store, a: CommandArgs) async throws -> Any in
             let id = try window(s, a)
             guard let ns = WindowTracker.nsWindow(id) else { throw ControlError("That window isn't open") }
             ns.tabGroup?.selectedWindow = ns
@@ -567,45 +476,34 @@ enum AppCommands {
             if let i = s.windowIndex(id) { s.activate(window: id, cell: s.chartWindows[i].active) }
             return ["window": a.int("window") ?? 0]
         })
-        c.append(AppCommand(name: "close_tab", summary: "Close a tab (by window number); the main window's first tab stays.",
-                            params: [.req("window", .integer, "Window number (see list_tabs)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "close_tab") { (s: Store, a: CommandArgs) async throws -> Any in
             let id = try window(s, a)
             guard id != Store.mainWindowID else { throw ControlError("The main window stays open") }
             WindowTracker.nsWindow(id)?.close()
             s.windowClosed(id)
             return ["windows": s.chartWindows.count]
         })
-        c.append(AppCommand(name: "close_window", summary: "Close a window (not the main one, window 1).",
-                            params: [.req("window", .integer, "Window number")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "close_window") { (s: Store, a: CommandArgs) async throws -> Any in
             let id = try window(s, a)
             guard id != Store.mainWindowID else { throw ControlError("The main window stays open") }
             (WindowTracker.nsWindow(id) ?? NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue.contains(id.uuidString) == true })?.close()
             s.windowClosed(id)
             return ["windows": s.chartWindows.count]
         })
-        c.append(AppCommand(name: "show_watchlist", summary: "Show or hide the watchlist panel in a window.",
-                            params: [.req("shown", .boolean, "Shown"), .opt("window", .integer, "Window number")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "show_watchlist") { (s: Store, a: CommandArgs) async throws -> Any in
             let id = try window(s, a)
             if let w = s.windowIndex(id) { s.chartWindows[w].showWatchlist = a.bool("shown") ?? true; s.scheduleGridSave() }
             return gridInfo(s, id)
         })
         // State and data
-        c.append(AppCommand(name: "get_state", summary: "Everything on screen: symbol, timeframe, chart type and style, indicators, moving averages, compares, toggles, layout, watchlists.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in state(s) })
-        c.append(AppCommand(name: "search", summary: "Search symbols (stocks, ETFs, futures, crypto on each exchange, indices, FX, crypto market caps).",
-                   params: [.req("query", .string, "Ticker or name, e.g. 'nvda', '2330', 'crude'")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
-            let hits = await searchSymbols(try a.string("query"), watchlistSymbols: s.watchlists.flatMap(\.symbols))
-            return hits.prefix(25).map { ["symbol": $0.symbol, "name": $0.name, "exchange": $0.exchange, "type": $0.kind] }
-        })
-        c.append(AppCommand(name: "get_quotes", summary: "Latest price and change for symbols.",
-                   params: [.req("symbols", .array, "Symbols", items: .string)], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "get_state") { (s: Store, _: CommandArgs) async throws -> Any in state(s) })
+        c.append(AppCommand(name: "get_quotes") { (s: Store, a: CommandArgs) async throws -> Any in
             let syms = (a.array("symbols") as? [String]) ?? []
             let q = try await s.dataProvider.quotes(symbols: syms)
             return Dictionary(uniqueKeysWithValues: q.map { ($0.key, ["price": $0.value.price, "previous_close": $0.value.previousClose,
                                                                    "change": $0.value.change, "change_percent": $0.value.changePercent] as [String: Any]) })
         })
-        c.append(AppCommand(name: "get_bars", summary: "OHLCV bars, newest last, as parallel arrays (t = unix seconds).",
-                   params: [.opt("symbol", .string, "Defaults to the chart's symbol"), .opt("timeframe", .string, "e.g. 1m 5m 15m 1h 4h D W M; defaults to the chart's"),
-                            .opt("count", .integer, "How many recent bars (default 200, max 5000)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "get_bars") { (s: Store, a: CommandArgs) async throws -> Any in
             let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
             var iv = s.interval
             if let t = a.optString("timeframe") { guard let p = parseInterval(t) else { throw ControlError("Unknown timeframe \(t)") }; iv = p }
@@ -613,111 +511,47 @@ enum AppCommands {
             return ["symbol": sym, "timeframe": iv.rawValue, "t": b.map { Int($0.time.timeIntervalSince1970) }, "o": b.map(\.open), "h": b.map(\.high),
                     "l": b.map(\.low), "c": b.map(\.close), "v": b.map(\.volume)]
         })
-        c.append(AppCommand(name: "get_events", summary: "Earnings and dividend events for a stock (dates, EPS actual vs estimate, dividend amounts).",
-                   params: [.opt("symbol", .string, "Defaults to the chart's symbol")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
-            let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
-            let ev = try await s.dataProvider.events(symbol: sym)
-            return ev.map { ["time": iso($0.time), "kind": $0.kind == .earnings ? "earnings" : "dividend", "value": num($0.value), "estimate": num($0.estimate)] }
-        })
-        c.append(AppCommand(name: "get_financials", summary: "Company financials: valuation, earnings (EPS/revenue actual and estimates by quarter and year), dividends, income statement.",
-                   params: [.opt("symbol", .string, "Defaults to the chart's symbol")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
-            let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
-            let f = try await FinancialsProvider.shared.load(sym)
-            let divs = ((try? await s.dataProvider.events(symbol: sym)) ?? []).filter { $0.kind == .dividend && ($0.value ?? 0) > 0 }.sorted { $0.time < $1.time }
-            let splits = (try? await YahooProvider().splits(symbol: sym)) ?? []
-            func period(_ p: FinPeriod) -> [String: Any] {
-                ["period_end": iso(p.end), "estimate": p.isEstimate, "eps_adjusted": num(p.epsActual), "eps_gaap": num(p.epsGAAP),
-                 "eps_estimate": num(p.epsEst?.avg), "eps_high": num(p.epsEst?.high), "eps_low": num(p.epsEst?.low), "analysts": p.epsEst?.count ?? NSNull(),
-                 "revenue": num(p.revenue), "revenue_estimate": num(p.revEst?.avg), "revenue_from_release": p.revenueFromRelease]
-            }
-            // Built in parts so older compilers (Xcode 26) type-check it in time.
-            func perShare(_ g: [BarGroup]) -> [[String: Any]] { g.map { ["period": $0.label, "per_share": num($0.reported)] } }
-            var out: [String: Any] = ["symbol": sym, "name": f.name ?? NSNull(), "currency": f.currency ?? NSNull(), "market_cap": num(f.marketCap)]
-            out["pe_trailing"] = num(f.trailingPE); out["pe_forward"] = num(f.forwardPE)
-            out["eps_trailing"] = num(f.trailingEPS); out["eps_forward"] = num(f.forwardEPS)
-            out["next_earnings"] = iso(f.nextEarnings); out["next_earnings_estimated"] = f.nextEarningsIsEstimate
-            out["dividend_yield"] = num(f.dividendYield); out["dividend_annual"] = num(f.dividendRate); out["ex_dividend"] = iso(f.exDividendDate)
-            out["dividend_pay_date"] = iso(f.dividendPayDate); out["payout_ratio"] = num(f.payoutRatio)
-            out["quarterly"] = f.quarterly.map(period); out["annual"] = f.annual.map(period)
-            out["dividends_by_quarter"] = perShare(FinancialsView.dividendGroups(divs, annual: false))
-            out["dividends_by_year"] = perShare(FinancialsView.dividendGroups(divs, annual: true))
-            out["special_dividends"] = FinancialsView.specials(divs).map { e -> [String: Any] in ["ex_date": iso(e.time), "per_share": num(e.value)] }
-            out["dividends_by_year_as_paid"] = perShare(FinancialsView.dividendGroups(FinancialsView.asPaid(divs, splits: splits), annual: true))
-            out["splits"] = splits.map { sp -> [String: Any] in ["date": iso(sp.date), "ratio": sp.ratio] }
-            out["statements"] = f.statements.mapValues { rows in rows.map { r -> [String: Any] in ["date": iso(r.date), "value": r.value] } }
-            return out
-        })
-        c.append(AppCommand(name: "get_estimates", summary: "Analyst consensus for the coming quarters and fiscal years: EPS (avg/high/low, analysts) and revenue, with the sources used (Yahoo for the next 2 quarters and years with revenue, Nasdaq for EPS further out).",
-                   params: [.opt("symbol", .string, "Defaults to the chart's symbol")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
-            let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
-            let f = try await FinancialsProvider.shared.load(sym)
-            func period(_ p: FinPeriod, annual: Bool) -> [String: Any] {
-                ["period": periodLabel(p.end, annual: annual), "period_end": iso(p.end),
-                 "eps": num(p.epsEst?.avg), "eps_high": num(p.epsEst?.high), "eps_low": num(p.epsEst?.low), "analysts": p.epsEst?.count ?? NSNull(),
-                 "revenue": num(p.revEst?.avg), "revenue_high": num(p.revEst?.high), "revenue_low": num(p.revEst?.low)]
-            }
-            return ["symbol": sym, "sources": f.estimateSources,
-                    "quarters": f.quarterly.filter(\.isEstimate).map { period($0, annual: false) },
-                    "years": f.annual.filter(\.isEstimate).map { period($0, annual: true) }]
-        })
-        c.append(AppCommand(name: "get_futures_curve", summary: "Futures curve: every listed contract's price, with the curve 1 week, 1/3 months and 1 year ago.",
-                   params: [.opt("symbol", .string, "e.g. CL1!, USOIL, GC1!, ES1!; defaults to the chart's symbol")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
-            let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
-            guard let spec = CurveSpec.of(sym) else { throw ControlError("No futures curve for \(sym)") }
-            let cs = await CurveProvider.shared.load(spec)
-            let model = CurveModel.make(cs, shown: [], now: Date())
-            let shape = CurveStructure(cs.map(\.last))
-            return ["name": spec.name, "root": spec.root,
-                    "structure": ["label": shape.label, "steps_up": shape.up, "steps_down": shape.down, "steps_flat": shape.flat,
-                                  "method": "Adjacent spreads over the first 12 contracts; flat within ±0.1% of price; contango/backwardation when ≥75% of non-flat steps agree, flat when ≥75% of steps are flat, else mixed"],
-                    "contracts": cs.indices.map { (i: Int) -> [String: Any] in
-                var r: [String: Any] = ["symbol": cs[i].symbol, "month": model.labels[i], "last": cs[i].last]
-                for (k, o) in FuturesCurveView.Overlay.allCases.enumerated() { r["close_" + o.rawValue] = num(model.past[k][i]) }
-                return r
-            }]
-        })
-        c.append(AppCommand(name: "screenshot", summary: "PNG of the app window (chart, indicators, watchlist), or of the open panel (options, financials, curve).", mutates: false) { (_: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "screenshot") { (_: Store, _: CommandArgs) async throws -> Any in
             guard let png = windowPNG() else { throw ControlError("No window to capture") }
             return ["image_png_base64": png.base64EncodedString()]
         })
-        c.append(AppCommand(name: "list_indicator_types", summary: "Every indicator in the library with its parameters and defaults.", mutates: false) { (_: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "list_indicator_types") { (_: Store, _: CommandArgs) async throws -> Any in
             StudyKind.allCases.map { ["name": $0.rawValue, "short": $0.short, "pane": $0.overlay ? "price" : "below",
                                       "params": $0.params.map { ["name": $0.0, "default": $0.1] }] }
         })
-        c.append(AppCommand(name: "list_chart_types", summary: "Chart types and drawing tools available.", mutates: false) { (_: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "list_chart_types") { (_: Store, _: CommandArgs) async throws -> Any in
             ["chart_types": ChartType.allCases.map(\.rawValue), "drawing_tools": DrawingTool.allCases.map(\.rawValue),
              "timeframes": Interval.allCases.map(\.rawValue)]
         })
 
         // Chart
-        c.append(AppCommand(name: "set_symbol", summary: "Open a symbol or formula on the chart (e.g. AAPL, COINBASE:BTCUSD, CRYPTOCAP:BTC.D, 'NVDA/AMD').",
-                   params: [.req("symbol", .string, "Symbol or formula")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_symbol") { (s: Store, a: CommandArgs) async throws -> Any in
             s.selectedSymbol = try a.string("symbol").trimmingCharacters(in: .whitespaces); return "ok"
         })
-        c.append(AppCommand(name: "set_timeframe", summary: "Chart timeframe.",
-                   params: [.req("timeframe", .string, "One of the timeframes", choices: Interval.allCases.map(\.rawValue))]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "get_timeframes") { (s: Store, _: CommandArgs) async throws -> Any in
+            let fav = s.favoriteIntervals.map(\.rawValue)
+            let groups = Interval.groups.map { g -> [String: Any] in
+                ["title": g.0, "intervals": g.1.map { ["name": $0.rawValue, "long": $0.longName, "starred": fav.contains($0.rawValue)] as [String: Any] }]
+            }
+            return ["groups": groups, "favorites": fav, "current": s.interval.rawValue]
+        })
+        c.append(AppCommand(name: "set_timeframe") { (s: Store, a: CommandArgs) async throws -> Any in
             let t = try a.string("timeframe")
             guard let i = parseInterval(t) else { throw ControlError("Unknown timeframe \(t)") }
             s.interval = i; return i.rawValue
         })
-        c.append(AppCommand(name: "pan_chart", summary: "Scroll the live chart sideways: by a number of bars (positive shows older bars, and past the first bar leaves empty space on the left; negative leaves empty space after the latest bar), or back to the latest bar.",
-                   params: [.opt("bars", .number, "Bars to scroll; positive = back in time"), .opt("latest", .boolean, "Back to the latest bar")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "pan_chart") { (s: Store, a: CommandArgs) async throws -> Any in
             s.panRequest = PanRequest(bars: a.double("bars") ?? 0, latest: a.bool("latest") == true)
             try? await Task.sleep(for: .milliseconds(150))
             return ["bars_hidden_right": s.panOffset, "bars": s.bars.count]
         })
-        c.append(AppCommand(name: "get_price_scale", summary: "The price axis: auto-fit on or off, and with it off the saved stretch (range height relative to the auto-fitted range: 2 = twice the span, flatter candles; 0.5 = taller) and shift (middle moved by that fraction of the fitted span). Also each indicator pane's stretch.",
-                   params: [.opt("chart", .integer, "Chart number in the window's grid (default: the active one)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "get_price_scale") { (s: Store, a: CommandArgs) async throws -> Any in
             let (cell, _) = try zoomTarget(s, a)
             let ps = s.priceScale(cell)
             return ["auto": s.autoScale, "stretch": ps?.stretch as Any? ?? NSNull(), "shift": ps?.shift as Any? ?? NSNull(),
                     "panes": s.studies.filter { !$0.kind.overlay }.map { ["id": $0.id.uuidString, "name": $0.title, "stretch": $0.paneScale ?? 1] }]
         })
-        c.append(AppCommand(name: "set_price_scale", summary: "Stretch or squeeze the price axis, as dragging it does. auto: true fits prices again (like double-clicking the axis). stretch (0.05-20; >1 squeezes candles, <1 stretches them) and shift turn auto off. With indicator (an id from list_panes) it sets that pane's stretch instead (1 = fitted).",
-                   params: [.opt("auto", .boolean, "Fit prices automatically"), .opt("stretch", .number, "Range height / fitted height"),
-                            .opt("shift", .number, "Middle shift, fraction of the fitted height (up is positive)"),
-                            .opt("indicator", .string, "Indicator pane id"),
-                            .opt("chart", .integer, "Chart number (default: the active one)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_price_scale") { (s: Store, a: CommandArgs) async throws -> Any in
             if let idS = a.optString("indicator") {
                 guard let id = UUID(uuidString: idS), let i = s.studies.firstIndex(where: { $0.id == id && !$0.kind.overlay }) else { throw ControlError("No indicator pane \(idS)") }
                 let k = a.bool("auto") == true ? nil : a.double("stretch").map { min(max($0, 0.05), 20) }
@@ -734,15 +568,11 @@ enum AppCommands {
             let ps = s.priceScale(cell)
             return ["auto": s.autoScale, "stretch": ps?.stretch as Any? ?? NSNull(), "shift": ps?.shift as Any? ?? NSNull()]
         })
-        c.append(AppCommand(name: "get_zoom", summary: "Chart zoom as candle width (points per bar, anchored to the latest bar), saved per chart and the same on every timeframe. Null means the default (150 bars across on a Mac).",
-                   params: [.opt("chart", .integer, "Chart number in the window's grid (default: the active one)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "get_zoom") { (s: Store, a: CommandArgs) async throws -> Any in
             let (cell, _) = try zoomTarget(s, a)
             return ["candle_width": s.zoomWidth(cell) as Any? ?? NSNull(), "right_margin": s.rightMargin]
         })
-        c.append(AppCommand(name: "set_zoom", summary: "Set the chart zoom as candle width in points per bar (0.2 to 80; 6 is about 150 bars on a wide chart). It holds when the timeframe changes. reset: back to the default.",
-                   params: [.opt("width", .number, "Points per bar"), .opt("reset", .boolean, "Forget the saved zoom"),
-                            .opt("right_margin", .integer, "Empty bars between the last candle and the price axis (0–50, default 6), on every chart"),
-                            .opt("chart", .integer, "Chart number (default: the active one)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_zoom") { (s: Store, a: CommandArgs) async throws -> Any in
             let (cell, _) = try zoomTarget(s, a)
             if let m = a.int("right_margin") {
                 s.rightMargin = m
@@ -757,15 +587,12 @@ enum AppCommands {
             s.setZoomWidth(w, cell: cell)
             return ["candle_width": s.zoomWidth(cell) ?? w]
         })
-        c.append(AppCommand(name: "set_chart_type", summary: "Chart type (candles, Heikin-Ashi, line, area…).",
-                   params: [.req("type", .string, "Chart type", choices: ChartType.allCases.map(\.rawValue))]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_chart_type") { (s: Store, a: CommandArgs) async throws -> Any in
             let t = try a.string("type")
             guard let c = ChartType.allCases.first(where: { $0.rawValue.lowercased() == t.lowercased() }) else { throw ControlError("Unknown chart type \(t)") }
             s.chartStyle.type = c; return c.rawValue
         })
-        c.append(AppCommand(name: "set_chart_style", summary: "Candle/line colors and sizes. Pass only the fields to change; 'reset': true restores defaults.",
-                   params: [.opt("style", .object, "Fields of chart_style from get_state, e.g. {\"upBody\":\"#26A69A\",\"thickness\":0.6}"),
-                            .opt("reset", .boolean, "Back to the default style (keeps the chart type)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_chart_style") { (s: Store, a: CommandArgs) async throws -> Any in
             if a.bool("reset") == true { let t = s.chartStyle.type; s.chartStyle = Defaults.chartStyle; s.chartStyle.type = t }
             if let o = a.object("style") {
                 var cur = (json(s.chartStyle) as? [String: Any]) ?? [:]
@@ -775,26 +602,20 @@ enum AppCommands {
             }
             return json(s.chartStyle)
         })
-        c.append(AppCommand(name: "set_toggles", summary: "Scale and session switches; pass only those to change.",
-                   params: [.opt("log", .boolean, "Log scale"), .opt("percent", .boolean, "Percent scale"), .opt("invert", .boolean, "Inverted scale"),
-                            .opt("auto", .boolean, "Auto-fit the price scale"), .opt("eth", .boolean, "Show extended hours (US stocks)"),
-                            .opt("locked", .boolean, "Lock drawings")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_toggles") { (s: Store, a: CommandArgs) async throws -> Any in
             if let v = a.bool("log") { s.logScale = v }; if let v = a.bool("percent") { s.percentScale = v }
             if let v = a.bool("invert") { s.inverted = v }; if let v = a.bool("auto") { s.autoScale = v }
             if let v = a.bool("eth") { s.extendedHours = v }; if let v = a.bool("locked") { s.locked = v }
             return state(s)["toggles"]!
         })
-        c.append(AppCommand(name: "set_visibility", summary: "Show or hide a series: 'volume', 'ma' (all moving averages), 'ma:<id>', 'st:<indicator id>', 'cmp:<symbol>'.",
-                   params: [.req("key", .string, "Series key"), .req("visible", .boolean, "Show (true) or hide (false)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_visibility") { (s: Store, a: CommandArgs) async throws -> Any in
             let k = try a.string("key"), v = a.bool("visible") ?? true
             if s.hiddenSeries.contains(k) == v { s.toggleHidden(k) }
             return ["key": k, "visible": v]
         })
 
         // Indicators
-        c.append(AppCommand(name: "add_indicator", summary: "Add an indicator from the library (see list_indicator_types). Returns its id.",
-                   params: [.req("name", .string, "e.g. 'RSI', 'Bollinger Bands', 'VWAP', 'MACD'"),
-                            .opt("params", .object, "Parameter values by name, e.g. {\"Length\": 7}"), .opt("color", .string, "Hex color")] + profileParams + PortfolioCommands.netVolumeParams) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "add_indicator") { (s: Store, a: CommandArgs) async throws -> Any in
             let n = try a.string("name")
             guard let k = studyKind(n) else { throw ControlError("No indicator called \(n)") }
             var st = s.newStudy(k)
@@ -808,18 +629,7 @@ enum AppCommands {
             s.studies.append(st)
             return st.info
         })
-        c.append(AppCommand(name: "update_indicator", summary: "Change an indicator's parameters, color or visibility.",
-                   params: [.req("id", .string, "Indicator id (or its name)"), .opt("params", .object, "Parameter values by name"),
-                            .opt("color", .string, "Hex color"), .opt("visible", .boolean, "Show or hide"),
-                            .opt("reset", .string, "Back to 'mine' (your saved default for this indicator, else shipped) or 'shipped' (also forgets your saved default)", choices: ["mine", "shipped"]),
-                            .opt("source", .string, "Price source, for indicators that take one", choices: PriceSource.allCases.map(\.rawValue)),
-                            .opt("ma_type", .string, "Moving average it's built on (Bollinger, envelope, Keltner, MACD)", choices: MovingAverage.Kind.allCases.map(\.rawValue)),
-                            .opt("offset", .integer, "Bars to shift the lines (overlays such as Bollinger, Keltner, Donchian, the averages)"),
-                            .opt("precision", .string, "Decimals in the legend and axis: 0–8 or 'auto'"),
-                            .opt("lines", .object, "Per output line, by name: {color, width, dashed, visible}"),
-                            .opt("levels", .array, "Guide levels, e.g. [20, 50, 80]", items: .number),
-                            .opt("show_levels", .boolean, "Show the guide levels"), .opt("level_fill", .boolean, "Shade between the outer levels"),
-                            .opt("save_as_default", .boolean, "Save this indicator's settings as your default for new ones")] + profileParams + PortfolioCommands.netVolumeParams) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "update_indicator") { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try study(s, a)
             var st = s.studies[i]
             if let r = a.optString("reset") ?? (a.bool("reset") == true ? "mine" : nil) {
@@ -839,10 +649,7 @@ enum AppCommands {
             if let v = a.bool("visible"), s.hiddenSeries.contains("st:\(st.id)") == v { s.toggleHidden("st:\(st.id)") }
             return st.info
         })
-        c.append(AppCommand(name: "get_volume_profile", summary: "Rows, POC, value area high / low of a volume profile indicator on the chart. Fixed period: the latest profiles; visible range: the bars between from and to (default: the last 150 bars).",
-                   params: [.req("id", .string, "Volume profile indicator id or name"), .opt("count", .integer, "Fixed period: how many of the latest profiles (default 1)"),
-                            .opt("from", .string, "Visible range: ISO date"), .opt("to", .string, "Visible range: ISO date"),
-                            .opt("rows", .boolean, "Include every row's up / down volume (default true)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "get_volume_profile") { (s: Store, a: CommandArgs) async throws -> Any in
             let st = s.studies[try study(s, a)]
             guard st.kind == .vpFixed || st.kind == .vpVisible else { throw ControlError("\(st.kind.rawValue) is not a volume profile") }
             let bars = s.bars, iv = s.interval, sym = s.barsSymbol ?? ""
@@ -872,20 +679,17 @@ enum AppCommands {
                         return d
                     }]
         })
-        c.append(AppCommand(name: "remove_indicator", summary: "Remove an indicator (by id or name). 'all': true removes every indicator.",
-                   params: [.opt("id", .string, "Indicator id or name"), .opt("all", .boolean, "Remove all")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "remove_indicator") { (s: Store, a: CommandArgs) async throws -> Any in
             if a.bool("all") == true { s.studies = []; return "removed all" }
             let i = try study(s, a); s.removeStudy(s.studies[i].id); return "removed"
         })
-        c.append(AppCommand(name: "move_indicator_pane", summary: "Move an indicator's pane up or down, or set its height in points.",
-                   params: [.req("id", .string, "Indicator id or name"), .opt("direction", .string, "up or down", choices: ["up", "down"]),
-                            .opt("height", .number, "Pane height in points (40–600)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "move_indicator_pane") { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try study(s, a), id = s.studies[i].id
             if let d = a.optString("direction") { s.movePane(id, by: d == "up" ? -1 : 1) }
             if let h = a.double("height") { s.setPaneHeight(id, min(max(h, 40), 600)) }
             return paneList(s)
         })
-        c.append(AppCommand(name: "list_themes", summary: "Chart themes: one palette for the chart, volume, moving averages, every indicator, drawings and volume profiles.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "list_themes") { (s: Store, _: CommandArgs) async throws -> Any in
             ChartTheme.families.map { f in
                 ["family": f.id, "name": f.name, "light": f.light.id, "dark": f.dark.id,
                  "picked_light": s.lightTheme == f.light.id, "picked_dark": s.darkTheme == f.dark.id,
@@ -902,11 +706,7 @@ enum AppCommands {
             guard let t = CustomThemes.shared.theme(k) else { throw ControlError("No custom theme \(k); list_themes shows them (custom: true)") }
             return t
         }
-        c.append(AppCommand(name: "create_theme", summary: "Make a custom theme (light and dark variants) from a built-in or custom family, optionally with colors set, and pick it. " + colorKeysDoc,
-                   params: [.opt("name", .string, "Name (default: My theme)"),
-                            .opt("from", .string, "Family to start from (default: the current one)"),
-                            .opt("light", .object, "Colors for the light variant, {key: hex}"),
-                            .opt("dark", .object, "Colors for the dark variant, {key: hex}")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "create_theme") { (s: Store, a: CommandArgs) async throws -> Any in
             var t = s.createCustomTheme(name: a.optString("name") ?? "My theme", from: a.optString("from"))
             var unknown = CustomTheme.apply((a.object("light") as? [String: String]) ?? [:], to: &t.light)
             unknown += CustomTheme.apply((a.object("dark") as? [String: String]) ?? [:], to: &t.dark)
@@ -915,15 +715,10 @@ enum AppCommands {
             if !unknown.isEmpty { out["ignored"] = unknown }
             return out
         })
-        c.append(AppCommand(name: "get_theme", summary: "A custom theme's colors (light and dark). " + colorKeysDoc,
-                   params: [.req("theme", .string, "Custom theme id or name")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "get_theme") { (s: Store, a: CommandArgs) async throws -> Any in
             themeInfo(try customTheme(a))
         })
-        c.append(AppCommand(name: "update_theme", summary: "Change a custom theme: rename it, set colors in either variant, monospaced labels. Charts using it update at once. " + colorKeysDoc,
-                   params: [.req("theme", .string, "Custom theme id or name"), .opt("name", .string, "New name"),
-                            .opt("light", .object, "Colors for the light variant, {key: hex}"),
-                            .opt("dark", .object, "Colors for the dark variant, {key: hex}"),
-                            .opt("monospaced", .boolean, "Monospaced numbers and labels")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "update_theme") { (s: Store, a: CommandArgs) async throws -> Any in
             var t = try customTheme(a)
             if let n = a.optString("name"), !n.isEmpty { t.name = n }
             var unknown = CustomTheme.apply((a.object("light") as? [String: String]) ?? [:], to: &t.light)
@@ -934,28 +729,23 @@ enum AppCommands {
             if !unknown.isEmpty { out["ignored"] = unknown }
             return out
         })
-        c.append(AppCommand(name: "delete_theme", summary: "Delete a custom theme; charts using it go back to Paper.",
-                   params: [.req("theme", .string, "Custom theme id or name")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "delete_theme") { (s: Store, a: CommandArgs) async throws -> Any in
             let t = try customTheme(a)
             s.deleteCustomTheme(t.id)
             return CustomThemes.shared.families.map(\.name)
         })
-        c.append(AppCommand(name: "export_theme", summary: "A custom theme as JSON text, the same as the editor's Export… file (import_theme reads it back).",
-                   params: [.req("theme", .string, "Custom theme id or name")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "export_theme") { (s: Store, a: CommandArgs) async throws -> Any in
             String(decoding: CustomThemes.shared.export(try customTheme(a)), as: UTF8.self)
         })
-        c.append(AppCommand(name: "import_theme", summary: "Add a theme from exported JSON ({name, light: {key: hex}, dark: {key: hex}}); missing colors come from Paper. Picks it.",
-                   params: [.req("json", .string, "The theme's JSON text")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "import_theme") { (s: Store, a: CommandArgs) async throws -> Any in
             let t = try CustomThemes.shared.importTheme(Data(try a.string("json").utf8))
             s.pickFamily(t.id)
             return themeInfo(t)
         })
-        c.append(AppCommand(name: "get_time_zone", summary: "Time zone of the chart's times (axis and crosshair, intraday): the setting (exchange, utc, local or a zone id), the zone it means for the current symbol, and recent picks.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "get_time_zone") { (s: Store, _: CommandArgs) async throws -> Any in
             timeZoneInfo(s)
         })
-        c.append(AppCommand(name: "set_time_zone", summary: "Set the chart's time zone: exchange (the symbol's exchange; crypto in UTC), utc, local (this Mac's) or any IANA zone id such as Europe/London. Daily and longer bars keep their session's date.",
-                   params: [.opt("zone", .string, "exchange, utc, local or an IANA zone id (America/Chicago, Asia/Tokyo…)"),
-                            .opt("show_local", .boolean, "Also show this device's zone in a second row on the time axis and crosshair (intraday; default on)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_time_zone") { (s: Store, a: CommandArgs) async throws -> Any in
             if let v = a.bool("show_local") { s.showLocalTime = v }
             guard let raw = a.optString("zone") else { return timeZoneInfo(s) }
             let z = [ChartTimeZone.exchange, ChartTimeZone.utc, ChartTimeZone.local].first { $0 == raw.lowercased() }
@@ -965,14 +755,10 @@ enum AppCommands {
             ChartTimeZone.noteRecent(z)
             return timeZoneInfo(s)
         })
-        c.append(AppCommand(name: "get_visual_order", summary: "What's drawn on the price chart, back to front: price, volume, moving averages, overlay indicators, compares, drawings.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "get_visual_order") { (s: Store, _: CommandArgs) async throws -> Any in
             layerList(s)
         })
-        c.append(AppCommand(name: "set_visual_order", summary: "Bring something on the price chart forward or send it back (front / forward / backward / back), set the whole order back to front, or reset to the shipped order.",
-                   params: [.opt("item", .string, "price, volume, moving_averages, drawings, an indicator id or name, or a compare symbol"),
-                            .opt("move", .string, "Where to move the item", choices: LayerMove.allCases.map(\.rawValue)),
-                            .opt("order", .array, "Items back to front (those left out keep their place after them)", items: .string),
-                            .opt("reset", .boolean, "Back to the shipped order")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_visual_order") { (s: Store, a: CommandArgs) async throws -> Any in
             if a.bool("reset") == true { s.layerOrder = [] }
             if let o = a.array("order")?.compactMap({ $0 as? String }) {
                 let keys = try o.map { try layerKey(s, $0) }
@@ -985,13 +771,10 @@ enum AppCommands {
             }
             return layerList(s)
         })
-        c.append(AppCommand(name: "get_appearance", summary: "Light / dark: the mode (system = Match system, light, dark), the light and dark chart themes, whether the system is dark, and the theme showing.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "get_appearance") { (s: Store, _: CommandArgs) async throws -> Any in
             appearanceInfo(s)
         })
-        c.append(AppCommand(name: "set_appearance", summary: "Set light / dark: mode system (follow the system's light and dark mode), light or dark; and the theme used in light mode and in dark mode.",
-                   params: [.opt("mode", .string, "Match system, always light or always dark", choices: AppearanceMode.allCases.map(\.rawValue)),
-                            .opt("light_theme", .string, "Theme for light mode (a light theme)", choices: ChartTheme.all.filter { !$0.dark }.map(\.id)),
-                            .opt("dark_theme", .string, "Theme for dark mode (a dark theme)", choices: ChartTheme.all.filter(\.dark).map(\.id))]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_appearance") { (s: Store, a: CommandArgs) async throws -> Any in
             if let t = a.optString("light_theme") {
                 guard let th = ChartTheme.named(t), !th.dark else { throw ControlError("\(t) isn't a light theme") }
                 s.lightTheme = th.id
@@ -1006,10 +789,7 @@ enum AppCommands {
             }
             return appearanceInfo(s)
         })
-        c.append(AppCommand(name: "set_theme", summary: "Pick a chart theme family (8: each has a light and a dark variant, used by light / dark mode), or with variant only its light or dark one (a variant id such as paper-dark also works) to mix families (see set_appearance). Under always light / dark, a theme of the other kind switches the mode. Colors picked by hand stay; reset_colors puts every color back to the theme's.",
-                   params: [.opt("theme", .string, "A family (both its light and dark variants), or one variant's id", choices: ChartTheme.families.map(\.id) + ChartTheme.all.map(\.id).filter { id in !ChartTheme.families.contains { $0.id == id } }),
-                            .opt("variant", .string, "Only this variant of the family (light or dark)", choices: ["light", "dark"]),
-                            .opt("reset_colors", .boolean, "Drop hand-picked candle, moving average and indicator colors")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_theme") { (s: Store, a: CommandArgs) async throws -> Any in
             if let t = a.optString("theme") {
                 if let v = a.optString("variant") {
                     guard let f = ChartTheme.family(t) else { throw ControlError("Unknown theme \(t)") }
@@ -1023,12 +803,10 @@ enum AppCommands {
             if a.bool("reset_colors") == true { s.resetColorsToTheme() }
             return appearanceInfo(s)
         })
-        c.append(AppCommand(name: "list_panes", summary: "The chart's panes top to bottom, the price chart included (id \"price\").", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "list_panes") { (s: Store, _: CommandArgs) async throws -> Any in
             paneList(s)
         })
-        c.append(AppCommand(name: "move_pane", summary: "Move a pane (an indicator id or name, or \"price\" for the price chart) to a position in the stack, 0 = top, or one step up/down.",
-                   params: [.req("id", .string, "Indicator id or name, or price"), .opt("index", .integer, "New position, 0 = top"),
-                            .opt("direction", .string, "up or down", choices: ["up", "down"])]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "move_pane") { (s: Store, a: CommandArgs) async throws -> Any in
             let key = try a.string("id")
             let id: UUID? = key.lowercased() == "price" ? nil : s.studies[try study(s, a)].id
             if let d = a.optString("direction") { s.movePane(id, by: d == "up" ? -1 : 1) }
@@ -1040,10 +818,7 @@ enum AppCommands {
             }
             return paneList(s)
         })
-        c.append(AppCommand(name: "set_moving_averages", summary: "Replace the moving averages: list of {kind: \(MovingAverage.Kind.allCases.map(\.rawValue).joined(separator: "|")), length, color, source (close, open, high, low, hl2, hlc3, ohlc4), offset (bars, + right), width (pt), dashed, visible}. Empty list removes all. 'reset': 'mine' (your saved set, else shipped) or 'shipped'. 'save_as_default' saves the resulting set as yours for new charts.",
-                   params: [.opt("averages", .array, "Moving averages", items: .object),
-                            .opt("reset", .string, "Back to your saved set ('mine') or the shipped one ('shipped', also forgets yours)", choices: ["mine", "shipped"]),
-                            .opt("save_as_default", .boolean, "Save the set as your default")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_moving_averages") { (s: Store, a: CommandArgs) async throws -> Any in
             if let r = a.optString("reset") ?? (a.bool("reset") == true ? "shipped" : nil) {
                 if r == "shipped" { IndicatorDefaults.clearAverages(); s.movingAverages = Defaults.movingAverages }
                 else { s.movingAverages = IndicatorDefaults.startingAverages }
@@ -1072,17 +847,15 @@ enum AppCommands {
         })
 
         // Compares
-        c.append(AppCommand(name: "add_compare", summary: "Overlay another symbol for comparison (switches to % scale).",
-                   params: [.req("symbol", .string, "Symbol")]) { (s: Store, a: CommandArgs) async throws -> Any in s.addCompare(try a.string("symbol")); return s.compareSymbols })
-        c.append(AppCommand(name: "remove_compare", summary: "Remove a compare symbol, or all with 'all': true.",
-                   params: [.opt("symbol", .string, "Symbol"), .opt("all", .boolean, "Remove all")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "add_compare") { (s: Store, a: CommandArgs) async throws -> Any in s.addCompare(try a.string("symbol")); return s.compareSymbols })
+        c.append(AppCommand(name: "remove_compare") { (s: Store, a: CommandArgs) async throws -> Any in
             if a.bool("all") == true { s.compareSymbols = []; s.compareBars = [:] }
             else { let x = try a.string("symbol").uppercased(); s.compareSymbols.removeAll { $0 == x }; s.compareBars[x] = nil }
             return s.compareSymbols
         })
 
         // Drawings
-        c.append(AppCommand(name: "list_drawings", summary: "Drawings on a symbol's chart.", params: [.opt("symbol", .string, "Defaults to the chart's symbol")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "list_drawings") { (s: Store, a: CommandArgs) async throws -> Any in
             (s.drawings[a.optString("symbol") ?? s.selectedSymbol ?? ""] ?? []).map { (d: Drawing) -> [String: Any] in
                 let lo = min(d.a.time, d.b.time), hi = max(d.a.time, d.b.time)
                 let pts: [ChartPoint] = [d.a, d.b] + (d.c.map { [$0] } ?? [])
@@ -1100,9 +873,7 @@ enum AppCommands {
                 return out
             }
         })
-        c.append(AppCommand(name: "add_drawing", summary: "Draw on the chart. Points are {time (ISO 8601 or unix seconds), price}: 1 point for horizontal/vertical lines and horizontal rays, 3 for a parallel channel (third sets the width) or position (third is the stop), 2 otherwise.",
-                   params: [.req("tool", .string, "Drawing tool", choices: DrawingTool.allCases.map(\.rawValue)),
-                            .req("points", .array, "Points", items: .object), .opt("color", .string, "Hex color")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "add_drawing") { (s: Store, a: CommandArgs) async throws -> Any in
             let t = try a.string("tool")
             guard let tool = DrawingTool.allCases.first(where: { $0.rawValue.lowercased() == t.lowercased() }) else { throw ControlError("Unknown tool \(t)") }
             let pts: [ChartPoint] = ((a.array("points") as? [[String: Any]]) ?? []).compactMap { p in
@@ -1115,23 +886,21 @@ enum AppCommands {
             s.addDrawing(d)
             return ["id": d.id.uuidString]
         })
-        c.append(AppCommand(name: "remove_drawing", summary: "Remove a drawing by id, or all drawings on the chart with 'all': true.",
-                   params: [.opt("id", .string, "Drawing id"), .opt("all", .boolean, "Clear the chart's drawings")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "remove_drawing") { (s: Store, a: CommandArgs) async throws -> Any in
             if a.bool("all") == true { if let sym = s.selectedSymbol { s.drawings[sym] = [] }; return "cleared" }
             guard let id = UUID(uuidString: try a.string("id")) else { throw ControlError("Bad id") }
             s.removeDrawing(id); return "removed"
         })
 
         // Layouts
-        c.append(AppCommand(name: "list_layouts", summary: "Saved layouts.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "list_layouts") { (s: Store, _: CommandArgs) async throws -> Any in
             s.allLayouts.map { ["name": $0.name, "current": $0.id == s.currentLayoutID, "timeframe": $0.interval.rawValue,
                                 "chart_type": $0.chartStyle.type.rawValue, "indicators": $0.studies.map(\.kind.short), "symbol": $0.symbol ?? NSNull()] }
         })
-        c.append(AppCommand(name: "load_layout", summary: "Switch to a saved layout.", params: [.req("name", .string, "Layout name")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "load_layout") { (s: Store, a: CommandArgs) async throws -> Any in
             s.applyLayout(try layout(s, try a.string("name"))); return s.currentLayout.name
         })
-        c.append(AppCommand(name: "save_layout", summary: "Save the current chart setup: with 'name', as a new layout (or overwrite that name); without, update the current layout.",
-                   params: [.opt("name", .string, "Layout name"), .opt("include_symbol", .boolean, "Also save the symbol and compares")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "save_layout") { (s: Store, a: CommandArgs) async throws -> Any in
             if let b = a.bool("include_symbol") { s.layoutIncludesSymbol = b }
             if let n = a.optString("name") {
                 if let l = s.layouts.first(where: { $0.name.lowercased() == n.lowercased() }) { s.currentLayoutID = l.id; s.saveCurrentLayout() }
@@ -1142,26 +911,25 @@ enum AppCommands {
             }
             return s.currentLayout.name
         })
-        c.append(AppCommand(name: "rename_layout", summary: "Rename a saved layout.", params: [.req("name", .string, "Current name"), .req("new_name", .string, "New name")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "rename_layout") { (s: Store, a: CommandArgs) async throws -> Any in
             let l = try layout(s, try a.string("name"))
             guard l.id != ChartLayout.defaultID else { throw ControlError("The built-in Default can't be renamed") }
             s.renameLayout(l.id, to: try a.string("new_name")); return "renamed"
         })
-        c.append(AppCommand(name: "delete_layout", summary: "Delete a saved layout.", params: [.req("name", .string, "Layout name")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "delete_layout") { (s: Store, a: CommandArgs) async throws -> Any in
             let l = try layout(s, try a.string("name"))
             guard l.id != ChartLayout.defaultID else { throw ControlError("The built-in Default can't be deleted") }
             s.deleteLayout(l.id); return "deleted"
         })
 
         // Watchlists
-        c.append(AppCommand(name: "list_watchlists", summary: "All watchlists with their sections and symbols.", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "list_watchlists") { (s: Store, _: CommandArgs) async throws -> Any in
             s.watchlists.map(listInfo)
         })
-        c.append(AppCommand(name: "select_watchlist", summary: "Show a watchlist.", params: [.req("list", .string, "Watchlist name")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "select_watchlist") { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try list(s, a); s.selectedListID = s.watchlists[i].id; return s.watchlists[i].name
         })
-        c.append(AppCommand(name: "create_watchlist", summary: "New watchlist, empty or with symbols (\"###NAME\" starts a section).",
-                            params: [.req("name", .string, "Name"), .opt("symbols", .array, "Symbols to start with", items: .string)]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "create_watchlist") { (s: Store, a: CommandArgs) async throws -> Any in
             s.addList(try a.string("name"))
             let syms = (a.raw["symbols"] as? [Any] ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             if !syms.isEmpty, let i = s.watchlists.indices.last {
@@ -1169,21 +937,18 @@ enum AppCommands {
             }
             return s.watchlists.map(\.name)
         })
-        c.append(AppCommand(name: "rename_watchlist", summary: "Rename a watchlist.", params: [.req("list", .string, "Current name"), .req("new_name", .string, "New name")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "rename_watchlist") { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try list(s, a); s.renameList(s.watchlists[i].id, to: try a.string("new_name")); return s.watchlists.map(\.name)
         })
-        c.append(AppCommand(name: "delete_watchlist", summary: "Delete a watchlist (not the last one).", params: [.req("list", .string, "Name")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "delete_watchlist") { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try list(s, a)
             guard s.watchlists.count > 1 else { throw ControlError("Can't delete the only watchlist") }
             s.deleteList(s.watchlists[i].id); return s.watchlists.map(\.name)
         })
-        c.append(AppCommand(name: "move_watchlist", summary: "Move a watchlist's tab left or right.",
-                   params: [.req("list", .string, "Name"), .req("direction", .string, "left or right", choices: ["left", "right"])]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "move_watchlist") { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try list(s, a); s.moveList(s.watchlists[i].id, by: try a.string("direction") == "left" ? -1 : 1); return s.watchlists.map(\.name)
         })
-        c.append(AppCommand(name: "watchlist_add", summary: "Add a symbol to a watchlist, optionally into a section.",
-                   params: [.req("symbol", .string, "Symbol or formula"), .opt("section", .string, "Section name"), .opt("after", .string, "Put it right below this symbol instead"),
-                            .opt("list", .string, "Watchlist (default: the one shown)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "watchlist_add") { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try list(s, a), sym = try a.string("symbol").uppercased().replacingOccurrences(of: " ", with: "")
             guard !s.watchlists[i].symbols.contains(sym) else { return "already there" }
             if let after = a.optString("after")?.uppercased(), let k = s.watchlists[i].symbols.firstIndex(of: after) {
@@ -1194,42 +959,32 @@ enum AppCommands {
             Task { await s.refreshQuotes() }
             return listInfo(s.watchlists[i])
         })
-        c.append(AppCommand(name: "watchlist_remove", summary: "Remove a symbol from a watchlist.",
-                   params: [.req("symbol", .string, "Symbol"), .opt("list", .string, "Watchlist")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "watchlist_remove") { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try list(s, a), sym = try a.string("symbol").uppercased()
             s.watchlists[i].symbols.removeAll { $0.uppercased() == sym }; return listInfo(s.watchlists[i])
         })
-        c.append(AppCommand(name: "watchlist_move_symbol", summary: "Move a symbol to another section (or the end of the list without a section).",
-                   params: [.req("symbol", .string, "Symbol"), .opt("section", .string, "Section name"), .opt("list", .string, "Watchlist")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "watchlist_move_symbol") { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try list(s, a); s.watchlists[i].move(try a.string("symbol").uppercased(), toSection: a.optString("section")); return listInfo(s.watchlists[i])
         })
-        c.append(AppCommand(name: "add_section", summary: "Add a section header to a watchlist, at the end or above a symbol.",
-                   params: [.req("name", .string, "Section name"), .opt("before", .string, "Put it above this symbol"), .opt("list", .string, "Watchlist")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "add_section") { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try list(s, a); s.watchlists[i].addSection(try a.string("name"), before: a.optString("before")?.uppercased()); return listInfo(s.watchlists[i])
         })
-        c.append(AppCommand(name: "rename_section", summary: "Rename a section.",
-                   params: [.req("name", .string, "Section"), .req("new_name", .string, "New name"), .opt("list", .string, "Watchlist")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "rename_section") { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try list(s, a); s.watchlists[i].renameSection(try a.string("name").uppercased(), to: try a.string("new_name")); return listInfo(s.watchlists[i])
         })
-        c.append(AppCommand(name: "remove_section", summary: "Remove a section header (its symbols stay), or with 'with_symbols': true remove its symbols too.",
-                   params: [.req("name", .string, "Section"), .opt("with_symbols", .boolean, "Also remove its symbols"), .opt("list", .string, "Watchlist")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "remove_section") { (s: Store, a: CommandArgs) async throws -> Any in
             let i = try list(s, a), n = try a.string("name").uppercased()
             if a.bool("with_symbols") == true { s.watchlists[i].deleteSectionAndTickers(n) } else { s.watchlists[i].removeSection(n) }
             return listInfo(s.watchlists[i])
         })
-        c.append(AppCommand(name: "collapse_section", summary: "Collapse or expand a section in the shown watchlist.",
-                   params: [.req("name", .string, "Section"), .req("collapsed", .boolean, "Collapsed")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "collapse_section") { (s: Store, a: CommandArgs) async throws -> Any in
             let n = try a.string("name").uppercased()
             if s.isCollapsed(n) != (a.bool("collapsed") ?? true) { s.toggleCollapsed(n) }
             return "ok"
         })
 
         // Panels and settings
-        c.append(AppCommand(name: "open_panel", summary: "Open a panel for the chart's symbol: financials, curve (futures curve), search, settings; or 'none' to close.",
-                   params: [.req("panel", .string, "Panel", choices: ["financials", "curve", "options", "portfolio", "search", "settings", "none"]),
-                            .opt("tab", .string, "Financials tab", choices: ["Overview", "Earnings", "Estimates", "Dividends", "Statements"]),
-                            .opt("query", .string, "Search: text to put in the search field"),
-                            .opt("symbol", .string, "Open it for this symbol (an open panel switches to it in place; the chart follows)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "open_panel") { (s: Store, a: CommandArgs) async throws -> Any in
             let p = try a.string("panel")
             if let sym = a.optString("symbol")?.uppercased(), !sym.isEmpty, s.selectedSymbol != sym { s.selectedSymbol = sym }
             if p == "search", let q = a.optString("query") { s.searchText = q.uppercased() }
@@ -1238,16 +993,7 @@ enum AppCommands {
             s.panelRequest = PanelRequest(name: p)
             return p
         })
-        c.append(AppCommand(name: "describe_symbol", summary: "What a symbol is: name, exchange, kind and, for futures, the contract month (ZC1! front month, ZC2! 2nd month, ZCZ6 Dec 2026).",
-                   params: [.req("symbol", .string, "Symbol")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
-            let sym = try a.string("symbol")
-            if SymbolNames.shared.describe(sym) == nil { _ = try? await s.dataProvider.quotes(symbols: [sym]) }   // fetches the name
-            return describe(sym)
-        })
-        c.append(AppCommand(name: "show_event_card", summary: "Open the card of an earnings or dividend bubble on the active chart (it must be in view), or close it with hide.",
-                   params: [.opt("date", .string, "Event date, YYYY-MM-DD (nearest bubble within a few days)"),
-                            .opt("type", .string, "Event type", choices: ["earnings", "dividend", "next_earnings"]),
-                            .opt("hide", .boolean, "Close the card")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "show_event_card") { (s: Store, a: CommandArgs) async throws -> Any in
             if a.bool("hide") == true { s.eventCardRequest = EventCardRequest(date: Date(), kind: nil, hide: true); return "closed" }
             let kind: EventDetailView.Kind? = switch a.optString("type") { case "earnings": .earnings; case "dividend": .dividend; case "next_earnings": .upcoming; default: nil }
             var date = Date()
@@ -1261,13 +1007,7 @@ enum AppCommands {
             try await Task.sleep(for: .milliseconds(300))
             return s.eventCardShown ?? "not found on screen"
         })
-        c.append(AppCommand(name: "set_preferences", summary: "App preferences: flash prices on ticks, starred timeframes, futures names in the watchlist.",
-                   params: [.opt("flash_ticks", .boolean, "Flash watchlist/top-bar prices green or red on each tick"),
-                            .opt("favorite_timeframes", .array, "Timeframes shown in the top bar", items: .string),
-                            .opt("show_futures_names", .boolean, "Name line under futures symbols in the watchlist"),
-                            .opt("drawing_tools_folded", .boolean, "Fold the drawing-tools strip to one button"),
-                            .opt("extended_hours_color", .string, "Pre/post-market and overnight shading color as hex, or 'theme' for the theme's warm gray"),
-                            .opt("extended_hours_opacity", .number, "Extended-hours shading opacity in percent (0–40; overnight is 1.5× this)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_preferences") { (s: Store, a: CommandArgs) async throws -> Any in
             if let v = a.optString("extended_hours_color") { s.extHoursColor = v == "theme" ? "" : v }
             if let v = a.double("extended_hours_opacity") { s.extHoursOpacity = min(max(v, 0), 40) }
             if let v = a.bool("show_futures_names") { s.showFuturesNames = v }
@@ -1280,34 +1020,31 @@ enum AppCommands {
             return ["flash_ticks": LocalPrefs.shared.bool("flashTicks"), "favorite_timeframes": s.favoriteIntervals.map(\.rawValue),
                     "extended_hours_color": s.extHoursColor.isEmpty ? "theme" : s.extHoursColor, "extended_hours_opacity": s.extHoursOpacity]
         })
-        c.append(AppCommand(name: "reset_to_defaults", summary: "Reset chart options, indicators, moving averages, timeframe and preferences to the shipped defaults (watchlists, drawings and layouts are kept).") { (s: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "reset_to_defaults") { (s: Store, _: CommandArgs) async throws -> Any in
             s.resetToDefaults(); return "reset"
         })
-        c.append(AppCommand(name: "undo", summary: "Undo the last change made by an AI agent.") { (s: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "undo") { (s: Store, _: CommandArgs) async throws -> Any in
             guard s.undoAgentChange() else { throw ControlError("Nothing to undo") }
             return "undone"
         })
         OptionsCommands.add(&c)
         PortfolioCommands.add(&c)
         SettingsCommands.add(&c)
-        c.append(AppCommand(name: "set_magnet_mode", summary: "Magnet mode for drawing: points snap to the nearest high, low, open or close of the bar (on the Mac, holding ⌘ flips it while held).",
-                            params: [.req("on", .boolean, "On or off")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_magnet_mode") { (s: Store, a: CommandArgs) async throws -> Any in
             MagnetState.shared.mode = a.bool("on") ?? false
             return ["magnet_mode": MagnetState.shared.mode]
         })
-        c.append(AppCommand(name: "undo_edit", summary: "Undo the last change made in the app (by the person or an agent): watchlists, indicators, drawings, compares, moving averages, chart style. Same as ⌘Z.",
-                            mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "undo_edit") { (s: Store, _: CommandArgs) async throws -> Any in
             guard s.canUndo else { throw ControlError("Nothing to undo") }
             s.undoUserChange()
             return ["can_undo": s.canUndo, "can_redo": s.canRedo]
         })
-        c.append(AppCommand(name: "redo_edit", summary: "Redo the last undone change (⇧⌘Z).", mutates: false) { (s: Store, _: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "redo_edit") { (s: Store, _: CommandArgs) async throws -> Any in
             guard s.canRedo else { throw ControlError("Nothing to redo") }
             s.redoUserChange()
             return ["can_undo": s.canUndo, "can_redo": s.canRedo]
         })
-        c.append(AppCommand(name: "list_data_sources", summary: "Brokerage accounts used for stock, ETF and index data (Interactive Brokers, Schwab, E*TRADE, tastytrade, Tradier, Alpaca): their order, whether each is on and connected, what each offers, and for a symbol which source served its quotes, chart history and options (Yahoo when no broker did). Connecting a broker needs the person's own keys and sign-in, in Settings → Data Sources; it can't be done here.",
-                            params: [.opt("symbol", .string, "Symbol (default: the chart's)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "list_data_sources") { (s: Store, a: CommandArgs) async throws -> Any in
             let hub = BrokerHub.shared, sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
             let list: [[String: Any]] = hub.order.enumerated().map { i, b in
                 ["broker": b.rawValue, "name": b.title, "position": i + 1, "on": !hub.disabled.contains(b), "status": hub.status(b).label,
@@ -1319,9 +1056,7 @@ enum AppCommands {
                     "served": Dictionary(uniqueKeysWithValues: BrokerCapability.allCases.map { ($0.title, used[$0] ?? "Yahoo") }),
                     "fallback": "Yahoo"]
         })
-        c.append(AppCommand(name: "set_data_sources", summary: "Change the order brokers are tried in, or switch one on or off. Not connected brokers are skipped.",
-                            params: [.opt("order", .array, "Brokers first to last (ibkr, schwab, etrade, tastytrade, tradier, alpaca); missing ones go last", items: .string),
-                                     .opt("on", .array, "Brokers to switch on", items: .string), .opt("off", .array, "Brokers to switch off", items: .string)]) { (_: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_data_sources") { (_: Store, a: CommandArgs) async throws -> Any in
             let hub = BrokerHub.shared
             func ids(_ k: String) throws -> [BrokerID] {
                 try ((a.array(k) as? [String]) ?? []).map { n in
@@ -1337,25 +1072,12 @@ enum AppCommands {
             if d != hub.disabled { hub.disabled = d }
             return ["order": hub.order.map(\.rawValue), "off": hub.disabled.map(\.rawValue).sorted()]
         })
-        c.append(AppCommand(name: "disconnect_broker", summary: "Forget a broker's keys and sign-in on this device (deleted from the Keychain; reconnecting needs the person's keys again). Not undoable.",
-                            params: [.req("broker", .string, "etrade, tastytrade, schwab, tradier or alpaca")], mutates: false) { (_: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "disconnect_broker") { (_: Store, a: CommandArgs) async throws -> Any in
             guard let b = BrokerID(rawValue: try a.string("broker").lowercased().replacingOccurrences(of: "*", with: "")) else { throw ControlError("Unknown broker") }
             BrokerHub.shared.disconnect(b)
             return ["broker": b.rawValue, "status": BrokerHub.shared.status(b).label]
         })
-        c.append(AppCommand(name: "list_crypto_feeds", summary: "Every market a crypto symbol trades on (spot USD/USDC/USDT and perpetuals on Coinbase, Kraken, Binance, OKX, Hyperliquid), and which one the chart uses.",
-                            params: [.opt("symbol", .string, "Symbol (default: the chart's)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
-            let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
-            guard SymbolMap.cryptoProduct(sym) != nil else { throw ControlError("\(sym) isn't a crypto symbol") }
-            await CryptoDirectory.shared.ensureLoaded()
-            let cur = CryptoDirectory.shared.resolve(sym)
-            return ["symbol": sym, "choice": CryptoDirectory.shared.feed(for: sym) ?? "default",
-                    "in_use": cur?.symbol ?? NSNull(),
-                    "default": CryptoDirectory.shared.resolve(sym, override: false)?.symbol ?? NSNull(),
-                    "feeds": CryptoDirectory.shared.feeds(for: sym).map { ["feed": $0.symbol, "exchange": $0.venue.title, "pair": "\($0.base)/\($0.quote)", "perpetual": $0.perp] }]
-        })
-        c.append(AppCommand(name: "set_crypto_feed", summary: "Choose where a crypto symbol's prices come from: a feed from list_crypto_feeds (e.g. HYPERLIQUID:HYPEUSD.P, KRAKEN:BTCUSD), or 'default' (its own exchange, with older daily history joined from the exchange that goes back furthest).",
-                            params: [.req("feed", .string, "Feed symbol or 'default'"), .opt("symbol", .string, "Symbol (default: the chart's)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_crypto_feed") { (s: Store, a: CommandArgs) async throws -> Any in
             let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
             guard SymbolMap.cryptoProduct(sym) != nil else { throw ControlError("\(sym) isn't a crypto symbol") }
             let f = try a.string("feed")
@@ -1367,8 +1089,7 @@ enum AppCommands {
             s.setCryptoFeed(f.uppercased(), for: sym)
             return ["symbol": sym, "feed": f.uppercased()]
         })
-        c.append(AppCommand(name: "list_index_feeds", summary: "For a CFD-style index name (NAS100, US100, US500, SPX500, US30, US2000; any broker prefix such as CAPITALCOM:), the markets it can show (Hyperliquid perpetual, CME futures, cash index) with their symbols and freshness, and which one the chart uses.",
-                            params: [.opt("symbol", .string, "Symbol (default: the chart's)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "list_index_feeds") { (s: Store, a: CommandArgs) async throws -> Any in
             let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
             guard let f = IndexCFD.family(sym), let k = IndexCFD.kind(sym) else {
                 throw ControlError("\(sym) isn't an index name with sources (\(IndexCFD.families.flatMap(\.aliases).joined(separator: ", ")))")
@@ -1378,8 +1099,7 @@ enum AppCommands {
                     "feeds": f.kinds.map { ["feed": $0.rawValue, "symbol": f.symbol($0) ?? "", "source": IndexCFD.sourceTitle(f, $0),
                                             "freshness": IndexCFD.freshness(f, $0)] }]
         })
-        c.append(AppCommand(name: "set_index_feed", summary: "Choose which market an index name (NAS100, US500 …) shows: 'perp' (Hyperliquid, live, history from late 2025), 'futures' (CME front month: live from a connected broker, else Yahoo 10 min late), 'cash' (the index itself, Yahoo) or 'automatic'.",
-                            params: [.req("feed", .string, "perp, futures, cash or automatic"), .opt("symbol", .string, "Symbol (default: the chart's)")]) { (s: Store, a: CommandArgs) async throws -> Any in
+        c.append(AppCommand(name: "set_index_feed") { (s: Store, a: CommandArgs) async throws -> Any in
             let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
             guard let f = IndexCFD.family(sym) else { throw ControlError("\(sym) isn't an index name with sources; see list_index_feeds") }
             let v = try a.string("feed").lowercased()
@@ -1390,31 +1110,18 @@ enum AppCommands {
             s.setIndexFeed(k, for: sym)
             return ["symbol": sym, "feed": k.rawValue, "shows": f.symbol(k) ?? ""]
         })
-        c.append(AppCommand(name: "get_perp_stats", summary: "Funding rate (and its period), open interest in USD and mark price of a perpetual (Hyperliquid, OKX), e.g. HYPERLIQUID:BTCUSD.P.",
-                            params: [.opt("symbol", .string, "Perpetual symbol (default: the chart's)")], mutates: false) { (s: Store, a: CommandArgs) async throws -> Any in
-            let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
-            await CryptoDirectory.shared.ensureLoaded()
-            guard let p = CryptoDirectory.shared.resolveLive(sym), p.perp else { throw ControlError("\(sym) isn't a perpetual (add .P, e.g. HYPERLIQUID:BTCUSD.P)") }
-            guard let st = await MultiCryptoProvider().perpStats(p) else { throw ControlError("No data from \(p.venue.title)") }
-            var out = st; out["symbol"] = p.symbol; return out
-        })
         return c
     }()
 
-    /// Runs a command for an agent: toast and undo snapshot for changes.
+    /// Runs a command for an agent: the core checks the arguments (or runs it), then toast and undo snapshot for changes.
     static func run(_ name: String, _ args: [String: Any], store: Store) async throws -> Any {
+        if CoreControl.runByCore.contains(name) { return try await CoreControl.run(name, args, store: store) }
+        let checked = try CoreControl.check(name, args)
         guard let c = find(name) else { throw ControlError("Unknown command \(name)") }
-        // A parameter the command doesn't take was silently ignored (create_watchlist with symbols made an empty
-        // list): say so instead, with what it does take.
-        let unknown = args.keys.filter { k in !k.hasPrefix("_") && !c.params.contains { $0.name == k } }.sorted()
-        if !unknown.isEmpty {
-            let takes = c.params.map(\.name)
-            throw ControlError("\(name) doesn't take \(unknown.joined(separator: ", ")); "
-                + (takes.isEmpty ? "it takes no parameters" : "it takes: \(takes.joined(separator: ", "))"))
-        }
-        if c.mutates && name != "undo" { store.snapshotForAgent() }
-        let r = try await c.run(store, CommandArgs(raw: args))
-        if c.mutates && name != "undo" { store.agentToast = AgentToast(text: "Changed by AI agent: " + name.replacingOccurrences(of: "_", with: " ")) }
+        let mutates = CoreControl.mutates(name)
+        if mutates && name != "undo" { store.snapshotForAgent() }
+        let r = try await c.run(store, CommandArgs(raw: checked))
+        if mutates && name != "undo" { store.agentToast = AgentToast(text: "Changed by AI agent: " + name.replacingOccurrences(of: "_", with: " ")) }
         return r
     }
 }
@@ -1529,7 +1236,7 @@ final class ControlServer: @unchecked Sendable {
         nonisolated(unsafe) var result: [String: Any] = [:]
         Task { @MainActor in
             if cmd == "list" {
-                result = ["ok": true, "result": AppCommands.all.map { ["name": $0.name, "description": $0.summary, "inputSchema": $0.schema, "mutates": $0.mutates] }]
+                result = ["ok": true, "result": CoreControl.tools]
             } else if let store = ControlServer.shared.store {
                 do {
                     let r = try await AppCommands.run(cmd, args, store: store)

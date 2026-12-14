@@ -30,7 +30,8 @@ fn sorted_required(t: &Value) -> Vec<String> {
 #[test]
 fn swift_parity() {
     let swift = swift_tools();
-    assert_eq!(swift.len(), 129);
+    assert_eq!(swift.len(), 130);
+    assert_eq!(tools().as_array().unwrap().len(), 130);
     let ours: Map<String, Value> = tools().as_array().unwrap().iter().map(|t| (t["name"].as_str().unwrap().to_string(), t.clone())).collect();
     let ported: Vec<&str> = PORTED.split_whitespace().collect();
     assert_eq!(ported.len(), 46);
@@ -38,10 +39,8 @@ fn swift_parity() {
     for t in &swift {
         let n = t["name"].as_str().unwrap();
         let o = ours.get(n).unwrap_or_else(|| panic!("{n}: in the Mac app's tools, not in the core's"));
-        let same = o["description"] == t["description"]
-            && o["inputSchema"]["properties"] == t["inputSchema"]["properties"]
-            && sorted_required(o) == sorted_required(t)
-            && o["mutates"] == t["mutates"];
+        // Required ones in the Mac's order too: the "it takes" message lists the parameters in that order.
+        let same = o == t;
         if ported.contains(&n) {
             assert_eq!(o["description"], t["description"], "{n}");
             assert_eq!(o["inputSchema"]["properties"], t["inputSchema"]["properties"], "{n}");
@@ -51,10 +50,16 @@ fn swift_parity() {
             differ.push(n.to_string());
         }
     }
-    // Older tools whose wording or parameters differ between the Mac and the core (kept: the core's describe what the
-    // desktop ports do). Shrink this list as they converge; never grow it for a new tool.
-    let known = 62;
-    assert!(differ.len() <= known, "new differences from the Swift tools: {differ:?}");
+    // Every Swift tool is the same in the core (the Mac serves the core's list). Off the Mac, a few descriptions name
+    // that platform's own things instead (folder sync instead of iCloud Drive, no ⌘): only their wording may differ.
+    let platform_wording = ["sync_status", "sync_now", "set_sync_enabled", "set_time_zone", "get_zoom", "set_magnet_mode"];
+    if !cfg!(target_os = "macos") {
+        differ.retain(|n| {
+            let (o, t) = (&ours[n.as_str()], swift.iter().find(|t| t["name"] == n.as_str()).unwrap());
+            !(platform_wording.contains(&n.as_str()) && o["inputSchema"] == t["inputSchema"] && o["mutates"] == t["mutates"])
+        });
+    }
+    assert!(differ.is_empty(), "differences from the Swift tools: {differ:?}");
     // Kinds: window / tab commands are the shell's, and each has a support row.
     for (n, _) in SHELL_SUPPORT {
         assert_eq!(control::info(n)["kind"], "shell", "{n}");
@@ -291,7 +296,7 @@ fn ported_commands() {
     assert_eq!(k["result"], json!({"count": 15, "all": false}), "{k}");
 
     // Agent undo walks back the builder too.
-    let before = run(None, &json!({"command": "get_payoff", "args": {"symbol": "SPY", "preset": "Long call"}, "state": state}));
+    let before = run(None, &json!({"command": "get_payoff", "args": {}, "state": state}));
     assert_eq!(before["ok"], true);
 
     // Portfolio series (demo bars).
@@ -337,4 +342,30 @@ fn ported_commands() {
     assert_eq!(u["changes"]["prefsFile"], "{}", "{u}");
     control::clear_history();
     control::clear_undo();
+}
+
+/// The Mac hands its prefs.json to the commands the core runs for it (the feed picks): none of them answers with
+/// what's in it beyond what it asked (no AI-control switch, contact email or other values), and none changes it.
+#[test]
+fn data_commands_keep_prefs_private() {
+    let prefs = r#"{"aiControl":true,"secContact":"someone@example.com","zzPrivate":"fakeprivatevalue123"}"#;
+    let st = json!({"demo": true, "symbol": "SPY", "interval": "D", "prefsFile": prefs});
+    for (cmd, args) in [
+        ("describe_symbol", json!({"symbol": "COINBASE:BTCUSD"})),
+        ("get_events", json!({})),
+        ("get_greeks", json!({"type": "call", "strike": 100, "spot": 100, "days": 30, "iv": 20})),
+        ("list_crypto_feeds", json!({"symbol": "BTCUSD"})),
+        ("list_strategy_presets", json!({})),
+        ("search", json!({"query": "spy"})),
+    ] {
+        let r = run(None, &json!({"command": cmd, "args": args, "state": st}));
+        let text = r.to_string();
+        for secret in ["fakeprivatevalue123", "someone@example.com", "aiControl"] {
+            assert!(!text.contains(secret), "{cmd} answered with {secret}: {text}");
+        }
+        assert!(r["changes"].as_object().map_or(true, |c| c.is_empty()), "{cmd} changed something: {r}");
+    }
+    // The checks the Mac asks for answer only with the arguments given.
+    let r = run(None, &json!({"command": "set_setting", "args": {"section": "ai", "key": "ai_control", "value": "true"}, "check": true, "state": st}));
+    assert!(!r.to_string().contains("fakeprivatevalue123"), "{r}");
 }

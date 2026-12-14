@@ -26,18 +26,18 @@ use std::path::PathBuf;
 pub(super) fn registry_more() -> Vec<Command> {
     use Kind::*;
     vec![
-        cmd("add_option_leg", Data, true, "Add a leg to the current strategy (buys at the ask, sells at the bid when the chain has it; otherwise priced from iv).", vec![req("type", "string", "call, put or shares"), opt("expiry", "string", "YYYY-MM-DD"), opt("iv", "number", "Volatility override"), opt("price", "number", "Fill price override"), opt("quantity", "integer", "+ buy, − sell (default 1)"), opt("strike", "number", "Strike (shares: entry price)")]),
-        cmd("apply_preset", Data, true, "Build a ready-made strategy (see list_strategy_presets) around the money of the chart's symbol, or symbol. Same as build_strategy with preset.", vec![req("preset", "string", "Preset name, e.g. 'Iron condor', 'Jade lizard'"), opt("expiry", "string", "YYYY-MM-DD (default: nearest)"), opt("open", "boolean", "Show the Options panel (default true)"), opt("symbol", "string", "Symbol"), opt("width", "integer", "Strike steps between legs; above 1 skips delta picking")]),
-        cmd("build_strategy", Data, true, "Set the strategy in the options builder: a preset around the money (long call, bull call spread, iron condor, straddle, calendar…) or explicit legs. Returns the payoff analysis. Opens the Options panel unless open is false.", vec![opt("expiry", "string", "YYYY-MM-DD for the preset (default: nearest)"), opt("legs", "array", "Legs: {type: call|put|shares, quantity (+ buy, − sell), strike, expiry YYYY-MM-DD, price?, iv?}").items("object"), opt("open", "boolean", "Show the Options panel (default true)"), opt("preset", "string", "Preset").choices(preset_names()), opt("symbol", "string", "Symbol (default: the chart's)"), opt("width", "integer", "Strike steps between preset legs (default 1)")]),
+        cmd("add_option_leg", Data, true, "Add a leg to the current strategy (buys at the ask, sells at the bid when the chain has it; otherwise priced from iv).", vec![req("type", "string", "call, put or shares"), opt("quantity", "integer", "+ buy, − sell (default 1)"), opt("strike", "number", "Strike (shares: entry price)"), opt("expiry", "string", "YYYY-MM-DD"), opt("price", "number", "Fill price override"), opt("iv", "number", "Volatility override")]),
+        cmd("apply_preset", Data, true, "Build a ready-made strategy (see list_strategy_presets) around the money of the chart's symbol, or symbol. Same as build_strategy with preset.", vec![req("preset", "string", "Preset name, e.g. 'Iron condor', 'Jade lizard'"), opt("symbol", "string", "Symbol"), opt("expiry", "string", "YYYY-MM-DD (default: nearest)"), opt("width", "integer", "Strike steps between legs; above 1 skips delta picking"), opt("open", "boolean", "Show the Options panel (default true)")]),
+        cmd("build_strategy", Data, true, "Set the strategy in the options builder: a preset around the money (long call, bull call spread, iron condor, straddle, calendar…) or explicit legs. Returns the payoff analysis. Opens the Options panel unless open is false.", vec![opt("symbol", "string", "Symbol (default: the chart's)"), opt("preset", "string", "Preset").choices(preset_names()), opt("expiry", "string", "YYYY-MM-DD for the preset (default: nearest)"), opt("width", "integer", "Strike steps between preset legs (default 1)"), opt("legs", "array", "Legs: {type: call|put|shares, quantity (+ buy, − sell), strike, expiry YYYY-MM-DD, price?, iv?}").items("object"), opt("open", "boolean", "Show the Options panel (default true)")]),
         cmd("clear_pane_interval", Shell, true, "Put a chart back on the window's shared timeframe (without 'chart': every chart).", vec![opt("chart", "integer", "Chart number"), opt("window", "integer", "Window number")]),
         cmd("close_tab", Shell, true, "Close a tab (by window number); the main window's first tab stays.", vec![req("window", "integer", "Window number (see list_tabs)")]),
         cmd("close_window", Shell, true, "Close a window (not the main one, window 1).", vec![req("window", "integer", "Window number")]),
-        cmd("collapse_section", Session, true, "Collapse or expand a section in the shown watchlist.", vec![req("collapsed", "boolean", "Collapsed"), req("name", "string", "Section")]),
+        cmd("collapse_section", Session, true, "Collapse or expand a section in the shown watchlist.", vec![req("name", "string", "Section"), req("collapsed", "boolean", "Collapsed")]),
         cmd("delete_strategy", Data, true, "Delete a saved strategy.", vec![req("name", "string", "Name")]),
         cmd("disconnect_broker", Data, false, "Forget a broker's keys and sign-in on this device (deleted from the Keychain; reconnecting needs the person's keys again). Not undoable.", vec![req("broker", "string", "etrade, tastytrade, schwab, tradier or alpaca")]),
         cmd("export_settings", Data, false, "Write watchlists, layouts, strategies and settings to one JSON file (the sync fallback).", vec![req("path", "string", "File to write")]),
         cmd("get_perp_stats", Data, false, "Funding rate (and its period), open interest in USD and mark price of a perpetual (Hyperliquid, OKX), e.g. HYPERLIQUID:BTCUSD.P.", vec![opt("symbol", "string", "Perpetual symbol (default: the chart's)")]),
-        cmd("get_portfolio_series", Data, false, "A portfolio's value over time (open, high and low bounds, close), each holding's drifted weight and P&L, cash, rebalance dates, the geometric-mean index alongside, and optionally its net dollar volume.", vec![req("name", "string", "Portfolio name or symbol"), opt("all_venues", "boolean", "Net Dollar Volume, crypto: add up every venue (Coinbase, Kraken, Binance, OKX, Hyperliquid)"), opt("count", "integer", "Latest bars (default 30)"), opt("exclude_venues", "array", "Net Dollar Volume, crypto: venues to leave out").items("string"), opt("filter_outliers", "boolean", "Net Dollar Volume, crypto: drop a venue's bar whose volume per unit of range is an outlier vs the other venues (wash trading)"), opt("mode", "string", "Net Dollar Volume: net (long − short), gross, or one line per holding").choices(["net", "gross", "holdings"]), opt("net_volume", "boolean", "Add net / gross dollar volume per bar"), opt("perps", "boolean", "Net Dollar Volume, crypto: include perpetuals"), opt("timeframe", "string", "Timeframe (default D)")]),
+        cmd("get_portfolio_series", Data, false, "A portfolio's value over time (open, high and low bounds, close), each holding's drifted weight and P&L, cash, rebalance dates, the geometric-mean index alongside, and optionally its net dollar volume.", vec![req("name", "string", "Portfolio name or symbol"), opt("timeframe", "string", "Timeframe (default D)"), opt("count", "integer", "Latest bars (default 30)"), opt("net_volume", "boolean", "Add net / gross dollar volume per bar"), opt("mode", "string", "Net Dollar Volume: net (long − short), gross, or one line per holding").choices(["net", "gross", "holdings"]), opt("all_venues", "boolean", "Net Dollar Volume, crypto: add up every venue (Coinbase, Kraken, Binance, OKX, Hyperliquid)"), opt("perps", "boolean", "Net Dollar Volume, crypto: include perpetuals"), opt("filter_outliers", "boolean", "Net Dollar Volume, crypto: drop a venue's bar whose volume per unit of range is an outlier vs the other venues (wash trading)"), opt("exclude_venues", "array", "Net Dollar Volume, crypto: venues to leave out").items("string")]),
         cmd("get_settings", Session, false, "Every setting in the Settings window by section, with its value, what it means and whether set_setting can change it. Keys and sign-ins are never included.", vec![opt("section", "string", "Only this section").choices(SECTIONS)]),
         cmd("get_visual_order", Session, false, "What's drawn on the price chart, back to front: price, volume, moving averages, overlay indicators, compares, drawings.", vec![]),
         cmd("import_settings", Data, true, "Merge a file from export_settings into this Mac's settings (item by item; nothing here is dropped).", vec![req("path", "string", "File to read")]),
@@ -50,26 +50,26 @@ pub(super) fn registry_more() -> Vec<Command> {
         cmd("list_windows", Shell, false, "Open windows with their chart grids.", vec![]),
         cmd("load_strategy", Data, true, "Load a saved strategy into the builder (and its symbol on the chart).", vec![req("name", "string", "Name")]),
         cmd("move_indicator_pane", Session, true, "Move an indicator's pane up or down, or set its height in points.", vec![req("id", "string", "Indicator id or name"), opt("direction", "string", "up or down").choices(["up", "down"]), opt("height", "number", "Pane height in points (40–600)")]),
-        cmd("move_pane", Session, true, "Move a pane (an indicator id or name, or \"price\" for the price chart) to a position in the stack, 0 = top, or one step up/down.", vec![req("id", "string", "Indicator id or name, or price"), opt("direction", "string", "up or down").choices(["up", "down"]), opt("index", "integer", "New position, 0 = top")]),
-        cmd("new_tab", Shell, true, "Open a new tab (its own charts, starting with a copy of the active chart) next to a window's tabs.", vec![opt("symbol", "string", "Symbol for the new tab"), opt("window", "integer", "Window whose tab bar gets the tab (default: the active one)")]),
+        cmd("move_pane", Session, true, "Move a pane (an indicator id or name, or \"price\" for the price chart) to a position in the stack, 0 = top, or one step up/down.", vec![req("id", "string", "Indicator id or name, or price"), opt("index", "integer", "New position, 0 = top"), opt("direction", "string", "up or down").choices(["up", "down"])]),
+        cmd("new_tab", Shell, true, "Open a new tab (its own charts, starting with a copy of the active chart) next to a window's tabs.", vec![opt("window", "integer", "Window whose tab bar gets the tab (default: the active one)"), opt("symbol", "string", "Symbol for the new tab")]),
         cmd("new_window", Shell, true, "Open another window (starts with a copy of the active chart).", vec![]),
-        cmd("open_settings", Shell, false, "Open the Settings window on a section (general, appearance, chart, data, sync, ai), or close it.", vec![opt("close", "boolean", "Close the Settings window"), opt("section", "string", "Section to show (default: the last one shown)").choices(SECTIONS)]),
+        cmd("open_settings", Shell, false, "Open the Settings window on a section (general, appearance, chart, data, sync, ai), or close it.", vec![opt("section", "string", "Section to show (default: the last one shown)").choices(SECTIONS), opt("close", "boolean", "Close the Settings window")]),
         cmd("redo_edit", Session, false, "Redo the last undone change (⇧⌘Z).", vec![]),
-        cmd("remove_option_leg", Data, true, "Remove a leg (1-based) from the current strategy, or every leg with all.", vec![opt("all", "boolean", "Clear the strategy"), opt("leg", "integer", "Leg number")]),
+        cmd("remove_option_leg", Data, true, "Remove a leg (1-based) from the current strategy, or every leg with all.", vec![opt("leg", "integer", "Leg number"), opt("all", "boolean", "Clear the strategy")]),
         cmd("save_strategy", Data, true, "Save the current strategy under a name (strategies.json, on this Mac).", vec![req("name", "string", "Name")]),
         cmd("select_tab", Shell, true, "Show a tab (by window number) and make it the active window.", vec![req("window", "integer", "Window number (see list_tabs)")]),
         cmd("set_crypto_feed", Data, true, "Choose where a crypto symbol's prices come from: a feed from list_crypto_feeds (e.g. HYPERLIQUID:HYPEUSD.P, KRAKEN:BTCUSD), or 'default' (its own exchange, with older daily history joined from the exchange that goes back furthest).", vec![req("feed", "string", "Feed symbol or 'default'"), opt("symbol", "string", "Symbol (default: the chart's)")]),
-        cmd("set_data_sources", Data, true, "Change the order brokers are tried in, or switch one on or off. Not connected brokers are skipped.", vec![opt("off", "array", "Brokers to switch off").items("string"), opt("on", "array", "Brokers to switch on").items("string"), opt("order", "array", "Brokers first to last (ibkr, schwab, etrade, tastytrade, tradier, alpaca); missing ones go last").items("string")]),
+        cmd("set_data_sources", Data, true, "Change the order brokers are tried in, or switch one on or off. Not connected brokers are skipped.", vec![opt("order", "array", "Brokers first to last (ibkr, schwab, etrade, tastytrade, tradier, alpaca); missing ones go last").items("string"), opt("on", "array", "Brokers to switch on").items("string"), opt("off", "array", "Brokers to switch off").items("string")]),
         cmd("set_index_feed", Data, true, "Choose which market an index name (NAS100, US500 …) shows: 'perp' (Hyperliquid, live, history from late 2025), 'futures' (CME front month: live from a connected broker, else Yahoo 10 min late), 'cash' (the index itself, Yahoo) or 'automatic'.", vec![req("feed", "string", "perp, futures, cash or automatic"), opt("symbol", "string", "Symbol (default: the chart's)")]),
         cmd("set_option_columns", Data, true, &format!("Columns of the options chain, each side (puts mirror calls), saved on this Mac. reset: back to the default (volume, open interest, IV, delta, gamma, theta, vega, bid, ask)."), vec![opt("columns", "array", &format!("Column ids in order: {}", option_column_ids().join(", "))).items("string"), opt("reset", "boolean", "Back to the default columns")]),
-        cmd("set_option_strikes", Data, true, "How many strikes the options chain shows: count on each side of the money, or all (every listed strike). Saved on this Mac. reset: ±15.", vec![opt("all", "boolean", "Show every listed strike"), opt("count", "integer", "Strikes each side, 3–60"), opt("reset", "boolean", "Back to the default (±15, not all)")]),
+        cmd("set_option_strikes", Data, true, "How many strikes the options chain shows: count on each side of the money, or all (every listed strike). Saved on this Mac. reset: ±15.", vec![opt("count", "integer", "Strikes each side, 3–60"), opt("all", "boolean", "Show every listed strike"), opt("reset", "boolean", "Back to the default (±15, not all)")]),
         cmd("set_pane_interval", Shell, true, "Give one chart of the grid its own timeframe; the others keep the shared one.", vec![req("chart", "integer", "Chart number"), req("timeframe", "string", "Timeframe, e.g. 5m, 1h, D, W, 3M"), opt("window", "integer", "Window number")]),
         cmd("set_pane_symbol", Shell, true, "Put a symbol on one chart of the grid without making it the active chart.", vec![req("chart", "integer", "Chart number"), req("symbol", "string", "Symbol, e.g. AAPL, BTCUSD, ES1!"), opt("window", "integer", "Window number")]),
-        cmd("set_payoff_range", Data, true, "Zoom the payoff chart: the price range shown (min/max) and optionally the P&L range (pnl_min/pnl_max; left out, it fits the curves). Saved with the strategy. reset: back to the default fit.", vec![opt("max", "number", "Highest price shown"), opt("min", "number", "Lowest price shown"), opt("pnl_max", "number", "Highest P&L shown (dollars)"), opt("pnl_min", "number", "Lowest P&L shown (dollars)"), opt("reset", "boolean", "Back to the default range")]),
-        cmd("set_setting", Session, true, "Change one setting by section and key (see get_settings). Undoable with undo.", vec![req("key", "string", "Setting key from get_settings"), req("section", "string", "Section").choices(SECTIONS), req("value", "string", "true/false, a number, a name, or a comma-separated list")]),
+        cmd("set_payoff_range", Data, true, "Zoom the payoff chart: the price range shown (min/max) and optionally the P&L range (pnl_min/pnl_max; left out, it fits the curves). Saved with the strategy. reset: back to the default fit.", vec![opt("min", "number", "Lowest price shown"), opt("max", "number", "Highest price shown"), opt("pnl_min", "number", "Lowest P&L shown (dollars)"), opt("pnl_max", "number", "Highest P&L shown (dollars)"), opt("reset", "boolean", "Back to the default range")]),
+        cmd("set_setting", Session, true, "Change one setting by section and key (see get_settings). Undoable with undo.", vec![req("section", "string", "Section").choices(SECTIONS), req("key", "string", "Setting key from get_settings"), req("value", "string", "true/false, a number, a name, or a comma-separated list")]),
         cmd("set_shared_timeframe", Shell, true, "The timeframe every chart of a window follows (charts with their own timeframe keep it).", vec![req("timeframe", "string", "Timeframe"), opt("window", "integer", "Window number")]),
         cmd("set_visual_order", Session, true, "Bring something on the price chart forward or send it back (front / forward / backward / back), set the whole order back to front, or reset to the shipped order.", vec![opt("item", "string", "price, volume, moving_averages, drawings, an indicator id or name, or a compare symbol"), opt("move", "string", "Where to move the item").choices(["front", "forward", "backward", "back"]), opt("order", "array", "Items back to front (those left out keep their place after them)").items("string"), opt("reset", "boolean", "Back to the shipped order")]),
-        cmd("show_event_card", Shell, true, "Open the card of an earnings or dividend bubble on the active chart (it must be in view), or close it with hide.", vec![opt("date", "string", "Event date, YYYY-MM-DD (nearest bubble within a few days)"), opt("hide", "boolean", "Close the card"), opt("type", "string", "Event type").choices(["earnings", "dividend", "next_earnings"])]),
+        cmd("show_event_card", Shell, true, "Open the card of an earnings or dividend bubble on the active chart (it must be in view), or close it with hide.", vec![opt("date", "string", "Event date, YYYY-MM-DD (nearest bubble within a few days)"), opt("type", "string", "Event type").choices(["earnings", "dividend", "next_earnings"]), opt("hide", "boolean", "Close the card")]),
         cmd("show_watchlist", Shell, true, "Show or hide the watchlist panel in a window.", vec![req("shown", "boolean", "Shown"), opt("window", "integer", "Window number")]),
         cmd("undo_edit", Session, false, "Undo the last change made in the app (by the person or an agent): watchlists, indicators, drawings, compares, moving averages, chart style. Same as ⌘Z.", vec![]),
     ]
@@ -119,14 +119,7 @@ pub trait ShellHost {
 /// symbol trimmed and upper-cased).
 pub fn validate(name: &str, args: &Value) -> Result<Value, String> {
     let c = registry().into_iter().find(|c| c.name == name).ok_or_else(|| format!("Unknown command {name}"))?;
-    let empty = Map::new();
-    let given = args.as_object().unwrap_or(&empty);
-    let mut unknown: Vec<&str> = given.keys().map(String::as_str).filter(|k| !k.starts_with('_') && !c.params.iter().any(|p| p.name == *k)).collect();
-    if !unknown.is_empty() {
-        unknown.sort();
-        let takes: Vec<&str> = c.params.iter().map(|p| p.name).collect();
-        return Err(format!("{name} doesn't take {}; {}", unknown.join(", "), if takes.is_empty() { "it takes no parameters".to_string() } else { format!("it takes: {}", takes.join(", ")) }));
-    }
+    unknown_args(&c, args)?;
     let a = Args(args);
     let mut out = Map::new();
     for p in &c.params {
@@ -192,6 +185,56 @@ pub fn validate(name: &str, args: &Value) -> Result<Value, String> {
     Ok(Value::Object(out))
 }
 
+/// What every command checks first, as the Mac does: a parameter it doesn't take is an error that lists those it does
+/// (unknown keys starting with "_" are a shell's own). Then what this core can't do yet for a command the Mac runs
+/// itself: another window or grid chart than the active one (shells pass `state.grid.preset` or `.cells`, and
+/// `.active`, 0-based), locked drawings, an indicator pane's stretch.
+pub(super) fn check_args(c: &Command, args: &Value, state: &Value) -> Result<(), String> {
+    unknown_args(c, args)?;
+    if c.kind == Kind::Shell {
+        return Ok(());
+    }
+    let a = Args(args);
+    if let Some(w) = a.f64("window").map(|w| w as i64) {
+        if w != 1 {
+            return Err(format!("No window {w}; there are 1"));
+        }
+    }
+    if let Some(n) = a.f64("chart").map(|n| n as i64) {
+        if c.name != "select_chart" {
+            let g = &state["grid"];
+            let cells = g["cells"].as_i64().or_else(|| chartizer_core::layouts::GridPreset::from_json(&g["preset"]).map(|p| p.count() as i64)).unwrap_or(1);
+            if n < 1 || n > cells {
+                return Err(format!("No chart {n}; the window has {cells}"));
+            }
+            // Only when the shell says which chart is active (the session is that chart).
+            if g["active"].as_i64().is_some_and(|a| a + 1 != n) {
+                return Err(format!("Chart {n} isn't the active chart here: select_chart {n} first"));
+            }
+        }
+    }
+    for (cmd, p) in [("set_toggles", "locked"), ("set_price_scale", "indicator")] {
+        if c.name == cmd && !args[p].is_null() {
+            return Err(format!("{cmd}: {p} isn't available here yet"));
+        }
+    }
+    Ok(())
+}
+
+/// A parameter the command doesn't take is an error that lists those it does (keys starting with "_" are a shell's
+/// own), as the Mac says it.
+pub(super) fn unknown_args(c: &Command, args: &Value) -> Result<(), String> {
+    let empty = Map::new();
+    let given = args.as_object().unwrap_or(&empty);
+    let mut unknown: Vec<&str> = given.keys().map(String::as_str).filter(|k| !k.starts_with('_') && !c.params.iter().any(|p| p.name == *k)).collect();
+    if !unknown.is_empty() {
+        unknown.sort();
+        let takes: Vec<&str> = c.params.iter().map(|p| p.name).collect();
+        return Err(format!("{} doesn't take {}; {}", c.name, unknown.join(", "), if takes.is_empty() { "it takes no parameters".to_string() } else { format!("it takes: {}", takes.join(", ")) }));
+    }
+    Ok(())
+}
+
 /// `run` with a shell that answers the window / tab commands (the Linux app passes itself; shells over the C ABI get
 /// `{"ok":false,"shell":true,"args"}` from `run` and answer themselves).
 pub fn run_with_shell(s: Option<&mut Session>, req: &Value, host: &mut dyn ShellHost) -> Value {
@@ -225,7 +268,7 @@ pub(super) fn prefs_text(ctx: &Ctx) -> String {
     PREFS_MEM.lock().map(|m| m.clone()).unwrap_or_default()
 }
 
-fn prefs_map(ctx: &Ctx) -> Map<String, Value> {
+pub(super) fn prefs_map(ctx: &Ctx) -> Map<String, Value> {
     chartizer_core::prefs::parse_file(&prefs_text(ctx)).unwrap_or_default()
 }
 
@@ -242,7 +285,7 @@ pub(super) fn set_prefs_text(ctx: &mut Ctx, text: String) {
     ctx.changes.insert("prefsFile".into(), json!(text));
 }
 
-fn edit_prefs(ctx: &mut Ctx, f: impl FnOnce(&mut Map<String, Value>)) {
+pub(super) fn edit_prefs(ctx: &mut Ctx, f: impl FnOnce(&mut Map<String, Value>)) {
     let mut m = prefs_map(ctx);
     f(&mut m);
     set_prefs_text(ctx, chartizer_core::prefs::file_text(&m));
@@ -397,6 +440,95 @@ pub(super) fn note_edit(ctx: &mut Ctx) -> Value {
     json!({"ok": true, "result": edit_state(), "mutates": false, "changes": {}})
 }
 
+/// The edit history for a shell that keeps its own state (the Mac until its chart runs on the core's session): the
+/// stacks hold the shell's tokens, one per snapshot it took and keeps; the core decides what is a step (a burst within a
+/// second is one), what an undo or redo puts back, and when a snapshot is forgotten. The hidden command `history`:
+/// `{"op":"note","token"}` before the person's change (`pushed`: keep the snapshot under that token), `{"op":"undo" |
+/// "redo","token"}` with a token for the state now (`restore`: the token to put back, null when there is nothing),
+/// `{"op":"agent","token"}` before an agent's change and `{"op":"agent_undo"}` (the toast's Undo and the undo tool),
+/// `{"op":"state"}`, `{"op":"clear"}`. Every answer has `dropped` (tokens no stack holds any more), `can_undo`,
+/// `can_redo` and `agent_depth`.
+struct Tokens {
+    undo: Vec<u64>,
+    redo: Vec<u64>,
+    agent: Vec<u64>,
+    last_note: f64,
+}
+
+static TOKENS: Mutex<Tokens> = Mutex::new(Tokens { undo: vec![], redo: vec![], agent: vec![], last_note: 0.0 });
+/// The Mac's depths: 50 steps of the person's changes, 30 of an agent's.
+const TOKEN_DEPTH: usize = 50;
+const AGENT_TOKEN_DEPTH: usize = 30;
+
+pub(super) fn history(a: &Args) -> Value {
+    let Ok(mut t) = TOKENS.lock() else { return json!({"ok": false, "error": "Busy"}) };
+    let token = a.f64("token").map(|x| x as u64);
+    let mut dropped: Vec<u64> = vec![];
+    let mut out = Map::new();
+    let trim = |v: &mut Vec<u64>, depth: usize, dropped: &mut Vec<u64>| {
+        let n = v.len();
+        if n > depth {
+            dropped.extend(v.drain(..n - depth));
+        }
+    };
+    match a.str("op").as_deref().unwrap_or("") {
+        "note" => {
+            let Some(tok) = token else { return json!({"ok": false, "error": "token is required"}) };
+            let n = now();
+            let fresh = n - t.last_note > 1.0;
+            if fresh {
+                t.undo.push(tok);
+                trim(&mut t.undo, TOKEN_DEPTH, &mut dropped);
+                dropped.append(&mut t.redo);
+            }
+            t.last_note = n;
+            out.insert("pushed".into(), json!(fresh));
+        }
+        op @ ("undo" | "redo") => {
+            let Some(tok) = token else { return json!({"ok": false, "error": "token is required"}) };
+            let redo = op == "redo";
+            let popped = if redo { t.redo.pop() } else { t.undo.pop() };
+            match popped {
+                Some(p) => {
+                    if redo { t.undo.push(tok) } else { t.redo.push(tok) }
+                    dropped.push(p); // the shell restores it and forgets it
+                    out.insert("restore".into(), json!(p));
+                }
+                None => {
+                    dropped.push(tok);
+                    out.insert("restore".into(), Value::Null);
+                }
+            }
+            t.last_note = 0.0; // the next change is a new step
+        }
+        "agent" => {
+            let Some(tok) = token else { return json!({"ok": false, "error": "token is required"}) };
+            t.agent.push(tok);
+            trim(&mut t.agent, AGENT_TOKEN_DEPTH, &mut dropped);
+        }
+        "agent_undo" => {
+            let p = t.agent.pop();
+            dropped.extend(p);
+            out.insert("restore".into(), json!(p));
+        }
+        "state" => {}
+        "clear" => {
+            dropped.append(&mut t.undo);
+            dropped.append(&mut t.redo);
+            dropped.append(&mut t.agent);
+            t.last_note = 0.0;
+        }
+        other => return json!({"ok": false, "error": format!("Unknown history op {other}")}),
+    }
+    // A token another stack still holds stays (the shell keeps its snapshot).
+    dropped.retain(|d| !t.undo.contains(d) && !t.redo.contains(d) && !t.agent.contains(d));
+    out.insert("dropped".into(), json!(dropped));
+    out.insert("can_undo".into(), json!(!t.undo.is_empty()));
+    out.insert("can_redo".into(), json!(!t.redo.is_empty()));
+    out.insert("agent_depth".into(), json!(t.agent.len()));
+    json!({"ok": true, "result": out})
+}
+
 /// Forgets the edit history and the builder (tests).
 pub fn clear_history() {
     if let Ok(mut h) = HISTORY.lock() {
@@ -429,7 +561,7 @@ pub(super) fn exec_more(ctx: &mut Ctx, name: &str, a: &Args) -> Option<R> {
         "get_portfolio_series" => portfolio_series(ctx, a),
         "export_settings" | "import_settings" => bundle(ctx, name, a),
         "build_strategy" | "apply_preset" | "add_option_leg" | "remove_option_leg" | "set_payoff_range" | "save_strategy" | "list_strategies"
-        | "load_strategy" | "delete_strategy" | "set_option_columns" | "set_option_strikes" => builder(ctx, name, a),
+        | "load_strategy" | "delete_strategy" | "set_option_columns" | "set_option_strikes" | "get_payoff" => builder(ctx, name, a),
         _ => return None,
     })
 }
@@ -1138,7 +1270,7 @@ fn day(t: f64) -> String {
     iso(t)[..10].to_string()
 }
 
-fn round(v: f64, places: i32) -> Value {
+pub(super) fn round(v: f64, places: i32) -> Value {
     if !v.is_finite() {
         return Value::Null;
     }
@@ -1198,6 +1330,11 @@ fn load_chain(sym: &str, expiry: Option<f64>, demo: bool) -> Result<OptionChain,
     } else {
         chartizer_data::options(sym, expiry).map_err(|e| e.to_string())
     }
+}
+
+/// The first listed expiry of a symbol.
+pub(super) fn nearest_expiry(sym: &str, demo: bool) -> Option<f64> {
+    load_chain(&sym.to_uppercase(), None, demo).ok()?.expiries.first().copied()
 }
 
 /// The listed expiry nearest a YYYY-MM-DD day.
@@ -1341,6 +1478,17 @@ fn builder(ctx: &mut Ctx, name: &str, a: &Args) -> R {
     }
     let mut guard = BUILDER.lock().map_err(|_| "Busy")?;
     match name {
+        // The builder's strategy as it stands (an empty one before any), valued days_forward ahead with an IV change.
+        "get_payoff" => {
+            let b = guard.get_or_insert_with(|| Builder { strategy: OptionStrategy::new(""), spot: 0.0, days_forward: 0.0, iv_shift: 0.0, chain: None });
+            if let Some(d) = a.f64("days_forward") {
+                b.days_forward = d.max(0.0);
+            }
+            if let Some(v) = a.f64("iv_change") {
+                b.iv_shift = v.clamp(-0.9, 2.0);
+            }
+            return Ok(analysis_info(b, a.f64("points").map(|p| p as usize).unwrap_or(25)));
+        }
         "build_strategy" | "apply_preset" => {
             let sym = ctx.symbol(a).to_uppercase();
             let chain = chain_for(&sym, a.str("expiry").as_deref(), demo)?;

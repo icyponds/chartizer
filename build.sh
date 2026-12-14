@@ -22,7 +22,11 @@ strip -x "$APP/Contents/MacOS/Chartizer" || true
 # look (no Liquid Glass). Record the SDK it was really built with.
 SDKV=$(xcrun --show-sdk-version)
 vtool -set-build-version macos 14.0 "$SDKV" -replace -output "$APP/Contents/MacOS/Chartizer" "$APP/Contents/MacOS/Chartizer"
-cp "$BUILD/release/chartizer-mcp" "$APP/Contents/MacOS/chartizer-mcp"
+# The MCP bridge for AI agents is the Rust one (core/chartizer-mcp), the same as on Linux and Windows.
+MCP_TARGET=${CARGO_TARGET_DIR:-$PWD/core/target}
+env -u SDKROOT MACOSX_DEPLOYMENT_TARGET=14.0 PATH="$HOME/.cargo/bin:$PATH" \
+  cargo build -q --release --manifest-path core/Cargo.toml -p chartizer-mcp --target aarch64-apple-darwin
+cp "$MCP_TARGET/aarch64-apple-darwin/release/chartizer-mcp" "$APP/Contents/MacOS/chartizer-mcp"
 strip -x "$APP/Contents/MacOS/chartizer-mcp" || true
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
