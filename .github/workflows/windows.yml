@@ -121,6 +121,11 @@ jobs:
           # Keyboard: typing over the chart starts a symbol search; Ctrl+/ opens the indicators.
           Shot "keys-type-search" @{ CHARTIZER_DEMO = "1"; CHARTIZER_KEYS = "search" }
           Desktop "keys-indicators" @{ CHARTIZER_DEMO = "1"; CHARTIZER_KEYS = "indicators" }
+          # A second window (Ctrl+N): a copy of the active chart, beside the main window; saved in grid.json.
+          Desktop "new-window" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SYMBOL = "NVDA"; CHARTIZER_KEYS = "newwindow" }
+          $gj = Get-Content "$env:APPDATA\Chartizer\grid.json" -Raw | ConvertFrom-Json
+          if (@($gj.windows).Count -ne 2) { Write-Host "::error::new window not saved: $(Get-Content "$env:APPDATA\Chartizer\grid.json" -Raw)"; $script:failed = $true }
+          Remove-Item "$env:APPDATA\Chartizer\grid.json" -ErrorAction SilentlyContinue
           # The drawing-tools strip folded to one button.
           '{"draw.railCollapsed":true}' | Set-Content "$env:APPDATA\Chartizer\prefs.json"
           Shot "draw-tools-folded" @{ CHARTIZER_DEMO = "1" }
@@ -228,7 +233,8 @@ jobs:
             (Call 25 'collapse_section' '{"name":"Stocks","collapsed":true}'),
             (Call 26 'set_preferences' '{"drawing_tools_folded":true}'),
             (Call 27 'list_index_feeds' '{"symbol":"NAS100"}'), (Call 28 'set_index_feed' '{"symbol":"NAS100","feed":"cash"}'),
-            (Call 29 'get_perp_stats' '{"symbol":"HYPERLIQUID:BTCUSD.P"}'))
+            (Call 29 'get_perp_stats' '{"symbol":"HYPERLIQUID:BTCUSD.P"}'),
+            (Call 30 'select_chart' '{"chart":1,"window":2}'), (Call 31 'close_window' '{"window":2}'), (Call 32 'list_windows' '{}'))
           $out = $lines | & ..\..\..\core\target\release\chartizer-mcp.exe
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           $r = @{}; foreach ($l in $out) { $m = $l | ConvertFrom-Json; $r[[int]$m.id] = $m }
@@ -249,9 +255,13 @@ jobs:
           $g = Text 14; if ($g.charts[1].timeframe -ne "W" -or $g.charts[1].own_timeframe) { $fail += "clear_pane_interval: $($r[14].result.content[0].text)" }
           if ((Text 15).charts[1].symbol -ne "MSFT") { $fail += "set_pane_symbol: $($r[15].result.content[0].text)" }
           if ((Text 16).watchlist_shown -ne $false) { $fail += "show_watchlist: $($r[16].result.content[0].text)" }
-          if (-not $r[18].result.isError -or $r[18].result.content[0].text -notlike "*isn't available on Windows*") { $fail += "new_window: $($r[18].result.content[0].text)" }
-          if (@(Text 19).Count -ne 1) { $fail += "list_windows: $($r[19].result.content[0].text)" }
-          if (-not $r[22].result.isError -or $r[22].result.content[0].text -notlike "*there are 1*") { $fail += "close_tab: $($r[22].result.content[0].text)" }
+          # Several windows: new_window opens window 2 (a copy of the active chart), close_window closes it.
+          if ($r[18].result.isError -or (Text 18).window -ne 2) { $fail += "new_window: $($r[18].result.content[0].text)" }
+          if (@(Text 19).Count -ne 2 -or (Text 19)[1].window -ne 2) { $fail += "list_windows: $($r[19].result.content[0].text)" }
+          if (-not $r[22].result.isError -or $r[22].result.content[0].text -notlike "*there are 2*") { $fail += "close_tab: $($r[22].result.content[0].text)" }
+          if ($r[30].result.isError) { $fail += "select_chart window 2: $($r[30].result.content[0].text)" }
+          if ($r[31].result.isError -or (Text 31).windows -ne 1) { $fail += "close_window: $($r[31].result.content[0].text)" }
+          if (@(Text 32).Count -ne 1) { $fail += "list_windows after close: $($r[32].result.content[0].text)" }
           $st = (Text 24).chart_style; if ($r[23].result.isError -or $st.thickness -ne 0.3 -or $st.areaOpacity -ne 0.4) { $fail += "set_chart_style: $($r[24].result.content[0].text)" }
           if ($r[25].result.isError) { $fail += "collapse_section: $($r[25].result.content[0].text)" }
           if ($r[26].result.isError) { $fail += "set_preferences: $($r[26].result.content[0].text)" }

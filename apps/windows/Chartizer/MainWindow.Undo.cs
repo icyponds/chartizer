@@ -26,6 +26,8 @@ public sealed partial class MainWindow
     {
         ["settings"] = Cmd(new { cmd = "settings" })?.DeepClone() ?? new JsonObject(),
         ["watchlists"] = watchlistJson,
+        // Whose chart settings these are (several windows share one history).
+        ["window"] = windowId,
     };
 
     /// <summary>Starts from the state as it is (at start, after switching the active chart): no step.</summary>
@@ -51,6 +53,18 @@ public sealed partial class MainWindow
         canUndo = (bool?)r["can_undo"] == true;
         canRedo = (bool?)r["can_redo"] == true;
         if (r["restore"] is not JsonObject back) return;
+        // A step of another open window: that window puts it back.
+        if ((string?)back["window"] is { } wid && wid != windowId && OpenWindows.FirstOrDefault(x => x.windowId == wid) is { } other)
+        {
+            other.canUndo = canUndo; other.canRedo = canRedo;
+            other.Restore(back);
+            return;
+        }
+        Restore(back);
+    }
+
+    private async void Restore(JsonObject back)
+    {
         restoring = true;
         try
         {
@@ -60,7 +74,7 @@ public sealed partial class MainWindow
                 watchlistJson = w;
                 SaveWatchlist();
                 ShowWatchlist();
-                RefreshQuotes();
+                if (IsMainWindow) RefreshQuotes();
             }
             SelectSeries(null);
             SaveChartSettings();

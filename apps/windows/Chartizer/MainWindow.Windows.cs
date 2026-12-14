@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Microsoft.UI.Xaml;
 
 namespace Chartizer;
 
@@ -55,5 +56,93 @@ public sealed partial class MainWindow
         var keep = new JsonArray(list.Where(w => (string?)w?["id"] != id).Select(w => w!.DeepClone()).ToArray());
         if (keep.Count == list.Count) return;
         File.WriteAllText(GridPath, new JsonObject { ["windows"] = keep }.ToJsonString());
+    }
+
+    /// <summary>The window that was last in front (AI control's default window).</summary>
+    private static MainWindow? LastActive;
+    /// <summary>The main window closed: the app quits and the other windows stay saved for the next start.</summary>
+    private static bool closingApp;
+    /// <summary>Another window's grid to start from (saved, or a copy of the active chart).</summary>
+    private JsonObject? startGrid;
+
+    private void TrackActive() => Activated += (_, e) => { if (e.WindowActivationState != WindowActivationState.Deactivated) LastActive = this; };
+
+    /// <summary>The window a command is for: `window` N, else the one last in front.</summary>
+    private MainWindow TargetWindow(JsonObject args)
+    {
+        if (args["window"] is JsonNode n && (int?)n is int k && k >= 1 && k <= OpenWindows.Count) return OpenWindows[k - 1];
+        return LastActive is { } l && OpenWindows.Contains(l) ? l : this;
+    }
+
+    /// <summary>Another window, before its first load: its active chart's setup on the session.</summary>
+    private void ApplyStartChart()
+    {
+        if (startGrid?["cells"] is not JsonArray c || c.Count == 0) return;
+        var a = Math.Clamp((int?)startGrid["active"] ?? 0, 0, c.Count - 1);
+        if (c[a] is JsonObject l) Native.Command(chart, new JsonObject { ["cmd"] = "applyLayout", ["layout"] = l.DeepClone() }.ToJsonString());
+    }
+
+    /// <summary>Another window, after its first load: the rest of its grid, then saved.</summary>
+    private void RestoreStartGrid()
+    {
+        if (startGrid is { } g)
+        {
+            if ((g["cells"] as JsonArray)?.Count > 1) ApplySnapshot(g, false);
+            if ((bool?)g["showWatchlist"] == false) SetWatchlistShown(false);
+        }
+        SaveGrid();
+    }
+
+    /// <summary>Another window's own setup: placed where it was (or beside the window it came from), tracked.</summary>
+    private void InitOtherWindow()
+    {
+        if (startGrid?["frame"] is JsonArray f && f.Count == 4)
+        {
+            AppWindow.Move(new Windows.Graphics.PointInt32((int?)f[0] ?? 0, (int?)f[1] ?? 0));
+            AppWindow.Resize(new Windows.Graphics.SizeInt32(Math.Max(600, (int?)f[2] ?? 1440), Math.Max(400, (int?)f[3] ?? 900)));
+        }
+    }
+
+    /// <summary>The window's place and size, saved with its grid.</summary>
+    private JsonArray FrameJson() => new(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
+
+    private void WindowClosed()
+    {
+        OpenWindows.Remove(this);
+        if (LastActive == this) LastActive = null;
+        if (IsMainWindow)
+        {
+            closingApp = true;
+            foreach (var w in OpenWindows.ToList()) { w.SaveGrid(); w.Close(); }
+            Application.Current.Exit();
+        }
+        else if (!closingApp) ForgetWindow(windowId);
+    }
+
+    /// <summary>A new window (File > New Window on the Mac): its own grid, starting with a copy of the active chart.</summary>
+    private MainWindow OpenNewWindow()
+    {
+        var start = new JsonObject
+        {
+            ["preset"] = JsonNode.Parse("""{"groups":[1],"columns":false}"""),
+            ["cells"] = new JsonArray(CommandOn(chart, new { cmd = "layout", includeSymbol = true })?.DeepClone()),
+            ["active"] = 0,
+            ["showWatchlist"] = watchlistShown,
+            ["frame"] = new JsonArray(AppWindow.Position.X + 32, AppWindow.Position.Y + 32, AppWindow.Size.Width, AppWindow.Size.Height),
+        };
+        var w = new MainWindow(Guid.NewGuid().ToString(), start);
+        w.Activate();
+        return w;
+    }
+
+    /// <summary>At start: the other windows open last time open again (not for CI captures).</summary>
+    internal static void RestoreSavedWindows()
+    {
+        if (Environment.GetEnvironmentVariable("CHARTIZER_SCREENSHOT") is { Length: > 0 } || Environment.GetEnvironmentVariable("CHARTIZER_POPUP") is { Length: > 0 }) return;
+        foreach (var saved in SavedWindows().OfType<JsonObject>())
+        {
+            if ((string?)saved["id"] is not { Length: > 0 } id || id == MainWindowId) continue;
+            new MainWindow(id, (JsonObject)saved.DeepClone()).Activate();
+        }
     }
 }

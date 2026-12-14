@@ -73,13 +73,21 @@ public sealed partial class MainWindow : Window
     private bool dragging;
     private double dragX;
     private readonly bool demo = Environment.GetEnvironmentVariable("CHARTIZER_DEMO") is { Length: > 0 };
-    private readonly string? screenshot = Environment.GetEnvironmentVariable("CHARTIZER_SCREENSHOT");
+    /// <summary>CHARTIZER_SCREENSHOT (the main window only): capture there, then quit.</summary>
+    private readonly string? screenshot;
 
     private static string Env(string k, string fallback) => Environment.GetEnvironmentVariable(k) is { Length: > 0 } v ? v : fallback;
     private static string ConfigDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Chartizer");
 
-    public MainWindow()
+    public MainWindow() : this(null, null) { }
+
+    /// <summary>A window: the main one (no id), or another with its saved id and grid (<paramref name="start"/>, a
+    /// grid snapshot; a new window's is a copy of the active chart). Debug hooks act on the main window only.</summary>
+    private MainWindow(string? id, JsonObject? start)
     {
+        if (id != null) windowId = id;
+        startGrid = start;
+        screenshot = IsMainWindow ? Environment.GetEnvironmentVariable("CHARTIZER_SCREENSHOT") : null;
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
@@ -91,6 +99,7 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "chartizer.ico"));
 
         OpenWindows.Add(this);
+        TrackActive();
         chart = Native.cz_chart_new(IsDark ? 1 : 0);
         InitGrid();
         Root.ActualThemeChanged += (_, _) => { foreach (var h in cells) Native.cz_chart_set_dark(h, IsDark ? 1 : 0); Canvas.Invalidate(); FillQuotes(null); };
@@ -101,11 +110,12 @@ public sealed partial class MainWindow : Window
             foreach (var t in cat.RootElement.GetProperty("types").EnumerateArray()) TypeBox.Items.Add(t.GetString());
             foreach (var s in cat.RootElement.GetProperty("studies").EnumerateArray()) studies.Add((s[0].GetString()!, s[1].GetString()!));
         }
-        LoadChartSettings();
+        if (IsMainWindow) LoadChartSettings();
+        else ApplyStartChart();
         LoadPrefs();
-        var initialStudies = Env("CHARTIZER_STUDIES", "");
+        var initialStudies = IsMainWindow ? Env("CHARTIZER_STUDIES", "") : "";
         if (initialStudies.Length > 0) Native.cz_chart_set_studies(chart, initialStudies);
-        if (Env("CHARTIZER_SETTINGS", "") is { Length: > 0 } set)
+        if (IsMainWindow && Env("CHARTIZER_SETTINGS", "") is { Length: > 0 } set)
             Native.Command(chart, new JsonObject { ["cmd"] = "applySettings", ["settings"] = JsonNode.Parse(set) }.ToJsonString());
         var settingsItem = new MenuFlyoutItem { Text = "Settings…", Icon = new FontIcon { Glyph = "\uE713" } };
         settingsItem.Click += (_, _) => OpenChartSettings(0);
@@ -142,26 +152,35 @@ public sealed partial class MainWindow : Window
         InitFeeds();
         Watchlist.ItemsSource = rows;
         LoadWatchlist();
-        ApplyDebugWatchlistOps();
-        if (Environment.GetEnvironmentVariable("CHARTIZER_POPUP") is { Length: > 0 })
+        if (IsMainWindow) ApplyDebugWatchlistOps();
+        if (IsMainWindow && Environment.GetEnvironmentVariable("CHARTIZER_POPUP") is { Length: > 0 })
         {
             // Desktop captures in CI: fill the (small) screen and stay above the runner's console.
             if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op) { op.IsAlwaysOnTop = true; op.Maximize(); }
         }
-        if (Environment.GetEnvironmentVariable("CHARTIZER_POPUP") is { Length: > 0 })
+        if (IsMainWindow && Environment.GetEnvironmentVariable("CHARTIZER_POPUP") is { Length: > 0 })
             Root.Loaded += async (_, _) => { await Task.Delay(1500); OpenDebugPopup(); };
 
-        var hover = Env("CHARTIZER_HOVER", "").Split(',');
+        var hover = (IsMainWindow ? Env("CHARTIZER_HOVER", "") : "").Split(',');
         if (hover.Length == 2 && double.TryParse(hover[0], out var hx) && double.TryParse(hover[1], out var hy))
             Native.cz_chart_hover(chart, hx, hy);
 
-        var interval = Env("CHARTIZER_INTERVAL", "W");
-        Load(Env("CHARTIZER_SYMBOL", "SPY"), interval);
-        InitStream();
-        InitControl();
-        InitSync();
-        InitDataSources();
-        Closed += (_, _) => { OpenWindows.Remove(this); foreach (var h in cells) Native.cz_chart_free(h); };
+        if (IsMainWindow)
+        {
+            var interval = Env("CHARTIZER_INTERVAL", "W");
+            Load(Env("CHARTIZER_SYMBOL", "SPY"), interval);
+            // The quote stream, AI control, sync and the data sources are the app's: the main window runs them.
+            InitStream();
+            InitControl();
+            InitSync();
+            InitDataSources();
+        }
+        else
+        {
+            Load(null, null);
+            InitOtherWindow();
+        }
+        Closed += (_, _) => { WindowClosed(); foreach (var h in cells) Native.cz_chart_free(h); };
     }
 
     private bool IsDark => Root.ActualTheme == ElementTheme.Dark
@@ -185,6 +204,13 @@ public sealed partial class MainWindow : Window
         Directory.CreateDirectory(ConfigDir);
         File.WriteAllText(WatchlistPath, watchlistJson);
         NoteEdit();
+        // The other windows show the same lists.
+        foreach (var w in OpenWindows.Where(w => w != this))
+        {
+            w.watchlistJson = watchlistJson;
+            w.ShowWatchlist();
+            if (w.IsMainWindow) w.RefreshQuotes();
+        }
     }
 
     /// <summary>Rebuilds the rows and the list picker from watchlistJson.</summary>
@@ -274,6 +300,8 @@ public sealed partial class MainWindow : Window
         }
         else Error.IsOpen = false;
         Legend.Text = Native.Legend(chart);
+        // The window's title ("NVDA · D"), as the taskbar and list_tabs show it.
+        Title = $"{Native.Display(Native.Symbol(chart))} · {Native.Interval(chart)}";
         Canvas.Invalidate();
         _ = LoadEventsAfter(chart);
         RefreshDrawTools();
@@ -281,6 +309,7 @@ public sealed partial class MainWindow : Window
         SyncFeedButton();
         BuildIntervalChips();
         if (symbol != null || interval != null) FollowActive();
+        if (!drawDemoDone && !IsMainWindow) { drawDemoDone = true; RestoreStartGrid(); ResetUndoBase(); }
         if (!drawDemoDone) { drawDemoDone = true; RestoreGrid(); await Task.Delay(300); DrawDemoIfAsked(); EventsDebug(); ScaleDebug(); FlashDebug(); SettingsBundleDebug(); ZoomDebug(); SeriesDebug(); ResetUndoBase(); UndoDebug(); KeysDebug(); }
         if (screenshot != null)
         {

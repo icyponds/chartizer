@@ -7,7 +7,8 @@ using Windows.System;
 namespace Chartizer;
 
 /// <summary>Keyboard shortcuts (the Mac's menu keys, Ctrl for ⌘): Ctrl+Z / Ctrl+Y undo and redo, Ctrl+K symbol search,
-/// Ctrl+Shift+K compare, Ctrl+E financials, Ctrl+O options, Ctrl+/ indicators, Ctrl+S save the layout, Ctrl+, settings;
+/// Ctrl+Shift+K compare, Ctrl+E financials, Ctrl+O options, Ctrl+/ indicators, Ctrl+S save the layout, Ctrl+N a new
+/// window, Ctrl+, settings;
 /// typing a letter or digit over the chart starts a symbol search with it. Text fields keep their own keys.</summary>
 public sealed partial class MainWindow
 {
@@ -26,6 +27,7 @@ public sealed partial class MainWindow
                 case VirtualKey.O: _ = OpenOptions(); return true;
                 case (VirtualKey)191: StudiesButton.Flyout?.ShowAt(StudiesButton); return true; // the / key
                 case VirtualKey.S: SaveLayoutShortcut(); return true;
+                case VirtualKey.N: OpenNewWindow(); return true;
             }
             return false;
         }
@@ -65,7 +67,7 @@ public sealed partial class MainWindow
     }
 
     /// <summary>Debug hook: CHARTIZER_KEYS=search types "N" over the chart (the search starts with it); =indicators
-    /// presses Ctrl+/ (CI).</summary>
+    /// presses Ctrl+/; =newwindow opens a second window (Ctrl+N) (CI).</summary>
     private void KeysDebug()
     {
         switch (Environment.GetEnvironmentVariable("CHARTIZER_KEYS"))
@@ -75,6 +77,7 @@ public sealed partial class MainWindow
                 SymbolBox.Focus(Microsoft.UI.Xaml.FocusState.Keyboard);
                 break;
             case "indicators": StudiesButton.Flyout?.ShowAt(StudiesButton); break;
+            case "newwindow": OpenNewWindow(); break;
         }
     }
 }

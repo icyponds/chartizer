@@ -101,6 +101,16 @@ public sealed partial class MainWindow
         BuildIntervalChips();
         SyncScaleButtons();
         Canvas.Invalidate();
+        // The other windows take the same prefs (one prefs.json).
+        foreach (var w in OpenWindows.Where(w => w != this))
+        {
+            w.ApplyPrefsAll(change);
+            w.ApplyAppearance();
+            lock (w.chartLock) foreach (var h in w.cells) Native.cz_chart_set_dark(h, w.IsDark ? 1 : 0);
+            w.BuildIntervalChips();
+            w.SyncScaleButtons();
+            w.Canvas.Invalidate();
+        }
     }
 
     private void MoreSettings_Click(object sender, RoutedEventArgs e) => _ = OpenPrefs();

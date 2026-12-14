@@ -187,10 +187,11 @@ public sealed partial class MainWindow
                 var check = JsonNode.Parse(Native.Control(IntPtr.Zero, new JsonObject { ["command"] = name, ["args"] = args.DeepClone() }.ToJsonString()));
                 if ((bool?)check?["shell"] != true) return check ?? ControlError("No answer");
                 var checkedArgs = check["args"] as JsonObject ?? new JsonObject();
-                return await OnUiAsync(() => RunShellCommand(name, checkedArgs));
+                return await OnUiAsync(() => TargetWindow(checkedArgs).RunShellCommand(name, checkedArgs));
             }
             case "session":
-                return await OnUi(() => RunSession(name, args, true));
+                // Window N's active chart (the core checked N against window_count), else the window in front.
+                return await OnUi(() => TargetWindow(args).RunSession(name, args, true));
             default:
                 return JsonNode.Parse(Native.Control(IntPtr.Zero, req.ToJsonString()))!;
         }
@@ -210,6 +211,8 @@ public sealed partial class MainWindow
         ["strategies"] = File.Exists(StrategiesPath) ? File.ReadAllText(StrategiesPath) : "",
         // The active chart (0-based) and how many: the core answers `chart` for the active one only.
         ["grid"] = new JsonObject { ["preset"] = gridPreset.DeepClone(), ["sync"] = gridSync.DeepClone(), ["active"] = active, ["cells"] = cells.Count },
+        // Several windows: a command's `window` N up to this.
+        ["window_count"] = OpenWindows.Count,
     };
 
     /// <summary>A chart command on the UI thread, then what it changed applied.</summary>

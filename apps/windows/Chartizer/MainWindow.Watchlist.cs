@@ -317,6 +317,8 @@ public sealed partial class MainWindow
     /// gains or loses focus (5 s or 30 s polls) and when "Flash price changes" changes.</summary>
     private void RefreshQuotes()
     {
+        // One stream for the app: the main window's (the others show its quotes).
+        if (!IsMainWindow) { OpenWindows.FirstOrDefault(w => w.IsMainWindow)?.RefreshQuotes(); return; }
         var syms = new JsonArray(rows.Where(r => !r.IsSection).Select(r => (JsonNode?)JsonValue.Create(r.Symbol)).ToArray());
         var flash = flashPref;
         var req = new JsonObject { ["fn"] = "streamSet", ["symbols"] = syms, ["active"] = windowActive, ["demo"] = demo, ["flash"] = flash };
@@ -334,7 +336,12 @@ public sealed partial class MainWindow
         if (r["quotes"] is JsonObject q && q.Count > 0)
         {
             var json = q.ToJsonString();
-            if (json != lastQuotes) FillQuotes(json);
+            if (json != lastQuotes)
+            {
+                FillQuotes(json);
+                // The other windows' watchlists show the same quotes (one stream, the main window's).
+                foreach (var w in OpenWindows.Where(w => w != this)) w.FillQuotes(json);
+            }
             // Stock names come with their first quote (the core caches them): refresh the subtitles then.
             if (q.Count != namedQuotes) { namedQuotes = q.Count; RefreshNames(); }
         }

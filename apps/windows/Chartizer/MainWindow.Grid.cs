@@ -325,6 +325,7 @@ public sealed partial class MainWindow
             ["sharedInterval"] = gridShared,
             ["ownInterval"] = gridOwn.DeepClone(),
             ["showWatchlist"] = watchlistShown,
+            ["frame"] = FrameJson(),
         };
     }
 
@@ -495,6 +496,11 @@ public sealed partial class MainWindow
         var inc = new ToggleMenuFlyoutItem { Text = "Include symbol", IsChecked = include };
         inc.Click += (_, _) => EditLayouts(new JsonObject { ["op"] = "includeSymbol", ["on"] = inc.IsChecked });
         m.Items.Add(inc);
+        // Another window, its own charts (File > New Window on the Mac).
+        m.Items.Add(new MenuFlyoutSeparator());
+        var nw = new MenuFlyoutItem { Text = "New window", KeyboardAcceleratorTextOverride = "Ctrl+N" };
+        nw.Click += (_, _) => OpenNewWindow();
+        m.Items.Add(nw);
         return m;
     }
 

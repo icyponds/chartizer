@@ -34,6 +34,8 @@ public sealed partial class MainWindow
 
     private void SaveChartSettings()
     {
+        // Another window's charts are kept with its grid (chart.json is the main window's chart).
+        if (!IsMainWindow) { SaveGrid(); NoteEdit(); return; }
         Directory.CreateDirectory(ConfigDir);
         // Written over the old file: keys another device synced (the Mac's settings.json) are kept.
         var file = File.Exists(ChartSettingsPath) ? File.ReadAllText(ChartSettingsPath) : "";
