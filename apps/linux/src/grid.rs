@@ -631,13 +631,16 @@ pub fn layout_button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
     let menu = gio::Menu::new();
     let b = gtk::MenuButton::builder().label("Layout").tooltip_text("Saved layouts").menu_model(&menu).build();
     let rebuild: Rc<dyn Fn()> = {
-        let state = state.clone();
+        let (state, ui2) = (state.clone(), ui.clone());
         Rc::new(move || {
             let st = state.borrow();
             menu.remove_all();
             let names = gio::Menu::new();
             let m = st.grid.layouts.menu();
             let current = m["current"].as_str().unwrap_or("").to_string();
+            if let Some(a) = ui2.window.lookup_action("layout-select").and_downcast::<gio::SimpleAction>() {
+                a.set_state(&current.to_variant());
+            }
             let modified = !same_setup(&st.s.capture_layout("", false), &current_layout(&st));
             for l in m["layouts"].as_array().into_iter().flatten() {
                 let id = l["id"].as_str().unwrap_or("");
@@ -691,12 +694,15 @@ pub fn layout_button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
     };
     {
         let (state, ui, edit) = (state.clone(), ui.clone(), edit.clone());
-        action("layout-select", Box::new(move |v| {
+        // Stateful: the menu marks the current layout (its rebuild keeps the state).
+        let a = gio::SimpleAction::new_stateful("layout-select", Some(glib::VariantTy::STRING), &"".to_variant());
+        a.connect_activate(move |_, v| {
             let Some(id) = v.and_then(|v| v.get::<String>()) else { return };
             let l = if id == DEFAULT_LAYOUT_ID { default_layout() } else { state.borrow().grid.layouts.get(&id).cloned().unwrap_or(Value::Null) };
             edit(json!({"op":"select","id":id}));
             apply_layout(&state, &ui, &l);
-        }), Some(glib::VariantTy::STRING));
+        });
+        win.add_action(&a);
     }
     {
         let (state, edit) = (state.clone(), edit.clone());

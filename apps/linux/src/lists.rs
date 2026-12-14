@@ -37,6 +37,9 @@ pub fn rebuild_menu(state: &Shared, ui: &Rc<Ui>) {
     let st = state.borrow();
     let cur = st.lists.current();
     ui.list_button.set_label(&cur.name);
+    if let Some(a) = ui.window.lookup_action("select-list").and_downcast::<gio::SimpleAction>() {
+        a.set_state(&cur.id.to_variant());
+    }
     let menu = gio::Menu::new();
     let lists = gio::Menu::new();
     for w in &st.lists.watchlists {
@@ -266,7 +269,13 @@ pub fn install_actions(state: &Shared, ui: &Rc<Ui>) {
         }};
     }
     let str_ty = Some(glib::VariantTy::STRING);
-    add("select-list", str_ty, with!(|st: &Shared, ui: &Rc<Ui>, v| edit(st, ui, json!({"op":"select","id":s(v)}))));
+    {
+        // Stateful: the menu marks the shown list (rebuild_menu keeps the state).
+        let a = gio::SimpleAction::new_stateful("select-list", str_ty, &state.borrow().lists.current().id.to_variant());
+        let f = with!(|st: &Shared, ui: &Rc<Ui>, v| edit(st, ui, json!({"op":"select","id":s(v)})));
+        a.connect_activate(move |_, v| f(v));
+        win.add_action(&a);
+    }
     add("new-list", None, with!(|st: &Shared, ui: &Rc<Ui>, _v| {
         let (st, ui2) = (st.clone(), ui.clone());
         ask_name(ui, "New watchlist", "", move |n| edit(&st, &ui2, json!({"op":"newList","name":n,"id":new_id()})));

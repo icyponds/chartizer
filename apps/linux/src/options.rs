@@ -434,11 +434,13 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
     }
     presets.set_menu_model(Some(&menu));
     let actions = gio::SimpleActionGroup::new();
-    let act = gio::SimpleAction::new("preset", Some(glib::VariantTy::STRING));
+    // Stateful: the menu marks the strategy shown (apply keeps the state).
+    let act = gio::SimpleAction::new_stateful("preset", Some(glib::VariantTy::STRING), &"".to_variant());
     {
         let sh = sh.clone();
-        act.connect_activate(move |_, p| {
+        act.connect_activate(move |a, p| {
             if let Some(name) = p.and_then(|p| p.get::<String>()) {
+                a.set_state(&name.to_variant());
                 sh.0.borrow_mut().strategy = json!({"preset": name});
                 sh.0.borrow_mut().days = 0.0;
                 refresh(&sh);

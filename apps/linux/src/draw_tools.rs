@@ -145,7 +145,8 @@ pub fn build(state: &Shared, ui: &Rc<Ui>) -> Tools {
     let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("More drawing tools").menu_model(&more_menu).css_classes(["flat"]).direction(gtk::ArrowType::Right).build();
     bar.append(&more);
     {
-        let a = gtk::gio::SimpleAction::new("draw-tool", Some(glib::VariantTy::STRING));
+        // Stateful: the menu marks the tool being placed (refresh keeps the state).
+        let a = gtk::gio::SimpleAction::new_stateful("draw-tool", Some(glib::VariantTy::STRING), &"".to_variant());
         let set_tool = set_tool.clone();
         a.connect_activate(move |_, v| set_tool(v.and_then(|v| v.get::<String>())));
         ui.window.add_action(&a);
@@ -186,7 +187,7 @@ pub fn build(state: &Shared, ui: &Rc<Ui>) -> Tools {
     let delete = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text("Delete drawing (Delete)").css_classes(["flat"]).visible(false).build();
     bar.append(&delete);
     let refresh: Rc<dyn Fn()> = {
-        let (state, buttons, magnet, color, delete, syncing) = (state.clone(), buttons.clone(), magnet.clone(), color.clone(), delete.clone(), syncing.clone());
+        let (state, buttons, magnet, color, delete, syncing, win) = (state.clone(), buttons.clone(), magnet.clone(), color.clone(), delete.clone(), syncing.clone(), ui.window.clone());
         Rc::new(move || {
             let ds: Value = state.borrow_mut().s.command(&json!({"cmd":"drawState"}));
             syncing.set(true);
@@ -194,6 +195,9 @@ pub fn build(state: &Shared, ui: &Rc<Ui>) -> Tools {
                 b.set_active(ds["tool"].as_str() == Some(name.as_str()));
             }
             magnet.set_active(ds["magnet"].as_bool().unwrap_or(false));
+            if let Some(a) = win.lookup_action("draw-tool").and_downcast::<gtk::gio::SimpleAction>() {
+                a.set_state(&ds["tool"].as_str().unwrap_or("").to_variant());
+            }
             let sel = ds["selected"].is_string();
             color.set_visible(sel);
             delete.set_visible(sel);
