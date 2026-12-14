@@ -34,6 +34,9 @@
                 <StackPanel x:Name="IntervalChips" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" />
                 <DropDownButton x:Name="IntervalMore" ToolTipService.ToolTip="All timeframes" MinWidth="0" Padding="8,4" />
                 <ComboBox x:Name="TypeBox" Width="140" SelectionChanged="TypeBox_SelectionChanged" ToolTipService.ToolTip="Chart type" />
+                <Button x:Name="StyleButton" Click="StyleButton_Click" ToolTipService.ToolTip="Chart style settings">
+                    <FontIcon Glyph="&#xE790;" FontSize="14" />
+                </Button>
                 <DropDownButton x:Name="StudiesButton" Content="Indicators" ToolTipService.ToolTip="Indicators">
                     <DropDownButton.Flyout>
                         <MenuFlyout x:Name="StudiesMenu" Placement="Bottom" />
@@ -102,17 +105,30 @@
                         <Border Background="{x:Bind FlashBrush, Mode=OneWay}" CornerRadius="4" />
                         <Grid Padding="4,6" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="66" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="{x:Bind Name}" Style="{x:Bind NameStyle}" Opacity="{x:Bind NameOpacity}" TextTrimming="CharacterEllipsis" />
+                            <!-- The ticker's logo (MainWindow.Logos.cs); a section header has the collapse chevron here. -->
+                            <ContentPresenter Content="{x:Bind Logo, Mode=OneWay}" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="3">
+                                    <TextBlock Text="{x:Bind Name}" Style="{x:Bind NameStyle}" Opacity="{x:Bind NameOpacity}" TextTrimming="CharacterEllipsis" />
+                                    <!-- "D" (delayed, orange) / "EOD" (gray) as a small superscript (FeedDelay.swift's DelayBadge). -->
+                                    <TextBlock Text="{x:Bind Delay, Mode=OneWay}" Foreground="{x:Bind DelayBrush, Mode=OneWay}" FontSize="8" FontWeight="Bold"
+                                               VerticalAlignment="Top" ToolTipService.ToolTip="{x:Bind DelayTip, Mode=OneWay}" />
+                                </StackPanel>
                                 <TextBlock Text="{x:Bind Subtitle, Mode=OneWay}" Visibility="{x:Bind SubtitleVisibility, Mode=OneWay}" FontSize="11"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
-                            <TextBlock Grid.Column="1" Text="{x:Bind Price, Mode=OneWay}" HorizontalAlignment="Right" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="2" Text="{x:Bind Change, Mode=OneWay}" Foreground="{x:Bind ChangeBrush, Mode=OneWay}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind Price, Mode=OneWay}" HorizontalAlignment="Right" />
+                                <!-- Pre- / post-market price under the last one. -->
+                                <TextBlock Text="{x:Bind Ext, Mode=OneWay}" Visibility="{x:Bind ExtVisibility, Mode=OneWay}" FontSize="10" HorizontalAlignment="Right"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="3" Text="{x:Bind Change, Mode=OneWay}" Foreground="{x:Bind ChangeBrush, Mode=OneWay}" HorizontalAlignment="Right" VerticalAlignment="Center" />
                         </Grid>
                     </Grid>
                 </DataTemplate>

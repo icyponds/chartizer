@@ -304,8 +304,16 @@ public sealed partial class MainWindow
             ["futuresNames"] = show,
         };
         if (JsonNode.Parse(Native.Call(req.ToJsonString())) is not JsonObject names) return;
+        var orange = new SolidColorBrush(ParseColor("#FF9800"));
         foreach (var row in rows)
-            if (!row.IsSection) row.Subtitle = (string?)names[row.Symbol]?["subtitle"] ?? "";
+        {
+            if (row.IsSection) continue;
+            row.Subtitle = (string?)names[row.Symbol]?["subtitle"] ?? "";
+            var d = names[row.Symbol]?["delay"];
+            row.Delay = (string?)d?["badge"] ?? "";
+            row.DelayTip = (string?)d?["tooltip"] ?? "";
+            row.DelayBrush = (string?)d?["kind"] == "delayed" ? orange : Secondary;
+        }
     }
 
     // MARK: Debug hooks (CI screenshots)

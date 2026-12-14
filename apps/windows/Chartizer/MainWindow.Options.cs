@@ -34,7 +34,8 @@ public sealed partial class MainWindow
 
         var host = new Grid { Width = Math.Min(1180, Root.ActualWidth - 100), Height = Math.Min(700, Root.ActualHeight - 200) };
         host.Children.Add(new ProgressRing { IsActive = true, Width = 40, Height = 40 });
-        var dlg = new ContentDialog { Title = "Options", Content = host, CloseButtonText = "Close", XamlRoot = Root.XamlRoot };
+        var titleBar = LogoTitle(symbol, "Options", out var titleText);
+        var dlg = new ContentDialog { Title = titleBar, Content = host, CloseButtonText = "Close", XamlRoot = Root.XamlRoot };
         dlg.Resources["ContentDialogMaxWidth"] = 1260.0;
         dlg.Resources["ContentDialogMaxHeight"] = 900.0;
         var shown = dlg.ShowAsync();
@@ -102,7 +103,7 @@ public sealed partial class MainWindow
             var v = last!;
             var c = v["chain"]!;
             syncing = true;
-            dlg.Title = (string?)c["title"] ?? "Options";
+            titleText.Text = (string?)c["title"] ?? "Options";
             subtitle.Text = $"{(string?)c["underlyingText"]}  ·  {(string?)c["atmIvText"]}  ·  {(string?)c["sourceLine"]}";
             expiryBox.Items.Clear();
             var exps = c["expiries"]!.AsArray();

@@ -30,7 +30,8 @@ public sealed partial class MainWindow
 
         var host = new Grid { Width = Math.Min(860, Root.ActualWidth - 120), Height = Math.Min(640, Root.ActualHeight - 200) };
         host.Children.Add(new ProgressRing { IsActive = true, Width = 40, Height = 40 });
-        var dlg = new ContentDialog { Title = $"{symbol} · Financials", Content = host, CloseButtonText = "Close", XamlRoot = Root.XamlRoot };
+        var titleBar = LogoTitle(symbol, $"{symbol} · Financials", out var titleText);
+        var dlg = new ContentDialog { Title = titleBar, Content = host, CloseButtonText = "Close", XamlRoot = Root.XamlRoot };
         dlg.Resources["ContentDialogMaxWidth"] = 940.0;
         dlg.Resources["ContentDialogMaxHeight"] = 820.0;
         var shown = dlg.ShowAsync();
@@ -70,7 +71,7 @@ public sealed partial class MainWindow
         // The tabs for these financials (again after a refresh, on the tab in view); answers that tab's index.
         int Show(JsonObject data, bool refreshing)
         {
-            if ((string?)data["name"] is { Length: > 0 } name) dlg.Title = $"{name} · Financials";
+            if ((string?)data["name"] is { Length: > 0 } name) titleText.Text = $"{name} · Financials";
             var content = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
             var tabs = new SelectorBar();
             foreach (var (_, text) in tabNames) tabs.Items.Add(new SelectorBarItem { Text = text });

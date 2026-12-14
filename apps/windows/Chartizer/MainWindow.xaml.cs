@@ -38,6 +38,22 @@ public sealed class Row : INotifyPropertyChanged
         set { if (subtitle == value) return; subtitle = value; Changed(nameof(Subtitle)); Changed(nameof(SubtitleVisibility)); }
     }
     public Visibility SubtitleVisibility => subtitle.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    private UIElement? logo;
+    /// <summary>The ticker's logo; on a section header, its collapse chevron.</summary>
+    public UIElement? Logo { get => logo; set { logo = value; Changed(nameof(Logo)); } }
+    private string delay = "", delayTip = "", ext = "";
+    private Brush? delayBrush;
+    /// <summary>"D" or "EOD" (empty when real-time), its color and tooltip.</summary>
+    public string Delay { get => delay; set { if (delay == value) return; delay = value; Changed(nameof(Delay)); } }
+    public Brush? DelayBrush { get => delayBrush; set { delayBrush = value; Changed(nameof(DelayBrush)); } }
+    public string DelayTip { get => delayTip; set { if (delayTip == value) return; delayTip = value; Changed(nameof(DelayTip)); } }
+    /// <summary>"post 187.20": the pre- or post-market price, when the quote has one.</summary>
+    public string Ext
+    {
+        get => ext;
+        set { if (ext == value) return; ext = value; Changed(nameof(Ext)); Changed(nameof(ExtVisibility)); }
+    }
+    public Visibility ExtVisibility => ext.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     /// <summary>The tick flash's tint behind the row (null: none).</summary>
     public Brush? FlashBrush { get => flashBrush; set { flashBrush = value; Changed(nameof(FlashBrush)); } }
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -182,7 +198,7 @@ public sealed partial class MainWindow : Window
         foreach (var sym in list.GetProperty("symbols").EnumerateArray().Select(x => x.GetString() ?? ""))
         {
             if (sym.StartsWith("###")) rows.Add(new Row { Symbol = sym, Name = sym[3..], IsSection = true, Index = index });
-            else rows.Add(new Row { Symbol = sym, Name = Native.Display(sym), Index = index });
+            else rows.Add(new Row { Symbol = sym, Name = Native.Display(sym), Index = index, Logo = Logo(sym) });
             index++;
         }
         ListButton.Content = CurrentListName;
@@ -209,6 +225,10 @@ public sealed partial class MainWindow : Window
             r.Price = Native.FormatPrice(price);
             r.Change = (pc >= 0 ? "+" : "") + pc.ToString("0.00") + "%";
             r.ChangeBrush = pc >= 0 ? up : down;
+            // [price, previousClose, ext, extLabel]: the pre- / post-market trade when the feed has one.
+            var a = q.GetArrayLength();
+            r.Ext = a > 3 && q[2].ValueKind == JsonValueKind.Number && q[3].ValueKind == JsonValueKind.String
+                ? $"{q[3].GetString()} {Native.FormatPrice(q[2].GetDouble())}" : "";
         }
     }
 

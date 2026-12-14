@@ -75,6 +75,14 @@ jobs:
           $fut = '[{"op":"newList","name":"Futures","id":"B0000000-0000-4000-8000-000000000002"},{"op":"add","symbol":"ZC1!"},{"op":"add","symbol":"ZCZ26"},{"op":"add","symbol":"CL2!"},{"op":"add","symbol":"ES1!"},{"op":"add","symbol":"GC1!"},{"op":"add","symbol":"SPY"}]'
           Shot "futures-names" @{ CHARTIZER_DEMO = "1"; CHARTIZER_WATCHLIST_OPS = $fut }
           Remove-Item "$env:APPDATA\Chartizer\watchlists.json" -ErrorAction SilentlyContinue
+          # Ticker logos (live, through the core's logo cache), D / EOD badges and flags in the watchlist; panel titles.
+          $logos = '[{"op":"newList","name":"Logos","id":"B0000000-0000-4000-8000-000000000003"},{"op":"add","symbol":"AAPL"},{"op":"add","symbol":"MSFT"},{"op":"add","symbol":"COINBASE:BTCUSD"},{"op":"add","symbol":"US10Y"},{"op":"add","symbol":"DAX"},{"op":"add","symbol":"CL1!"},{"op":"add","symbol":"GC1!"},{"op":"add","symbol":"VIX"},{"op":"add","symbol":"NVDA/AMD"},{"op":"add","symbol":"7203.T"},{"op":"add","symbol":"UNRATE"}]'
+          Shot "watchlist-logos" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "D"; CHARTIZER_WATCHLIST_OPS = $logos }
+          Remove-Item "$env:APPDATA\Chartizer\watchlists.json" -ErrorAction SilentlyContinue
+          # Chart style (area, thick fill, baseline) and the extended-hours shading in blue at 30 %.
+          Shot "style-area" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SETTINGS = '{"chartStyle":{"type":"Area","areaOpacity":0.5,"lineColor":"#E91E63","lineWidth":3}}' }
+          Shot "style-thin-bars" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SETTINGS = '{"chartStyle":{"type":"Candles","thickness":0.2,"upBody":"#26A69A","downBody":"#EF5350"}}' }
+          Shot "ext-hours-shading" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "15m"; CHARTIZER_PREFS = '{"chart.extHoursColor":"#2962FF","chart.extHoursOpacity":30}' }
           # Menus and flyouts are popups outside a XAML capture: take those from the desktop.
           function Desktop($name, $vars) {
             Remove-Item env:CHARTIZER_SCREENSHOT -ErrorAction SilentlyContinue

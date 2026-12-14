@@ -32,7 +32,8 @@ public sealed partial class MainWindow
 
         var host = new Grid { Width = Math.Min(860, Root.ActualWidth - 120), Height = Math.Min(640, Root.ActualHeight - 200) };
         host.Children.Add(new ProgressRing { IsActive = true, Width = 40, Height = 40 });
-        var dlg = new ContentDialog { Title = "Futures curve", Content = host, CloseButtonText = "Close", XamlRoot = Root.XamlRoot };
+        var titleBar = LogoTitle(symbol, "Futures curve", out var titleText);
+        var dlg = new ContentDialog { Title = titleBar, Content = host, CloseButtonText = "Close", XamlRoot = Root.XamlRoot };
         dlg.Resources["ContentDialogMaxWidth"] = 940.0;
         dlg.Resources["ContentDialogMaxHeight"] = 820.0;
         var shown = dlg.ShowAsync();
@@ -45,7 +46,7 @@ public sealed partial class MainWindow
             await shown;
             return;
         }
-        dlg.Title = $"{(string?)v["title"]}  ·  {(string?)v["subtitle"]}";
+        titleText.Text = $"{(string?)v["title"]}  ·  {(string?)v["subtitle"]}";
 
         var stack = new StackPanel { Spacing = 14, Padding = new Thickness(0, 0, 16, 8) };
         var tiles = new Grid { ColumnSpacing = 28 };
