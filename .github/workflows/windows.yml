@@ -104,6 +104,9 @@ jobs:
           Desktop "undo-menu" @{ CHARTIZER_DEMO = "1"; CHARTIZER_STUDIES = "RSI"; CHARTIZER_UNDO = "undo" }
           Shot "undo-undone" @{ CHARTIZER_DEMO = "1"; CHARTIZER_STUDIES = "RSI"; CHARTIZER_UNDO = "undone" }
           Remove-Item "$env:APPDATA\Chartizer\chart.json" -ErrorAction SilentlyContinue
+          # Keyboard: typing over the chart starts a symbol search; Ctrl+/ opens the indicators.
+          Shot "keys-type-search" @{ CHARTIZER_DEMO = "1"; CHARTIZER_KEYS = "search" }
+          Desktop "keys-indicators" @{ CHARTIZER_DEMO = "1"; CHARTIZER_KEYS = "indicators" }
           # The drawing-tools strip folded to one button.
           '{"draw.railCollapsed":true}' | Set-Content "$env:APPDATA\Chartizer\prefs.json"
           Shot "draw-tools-folded" @{ CHARTIZER_DEMO = "1" }

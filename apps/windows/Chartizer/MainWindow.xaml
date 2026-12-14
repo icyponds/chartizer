@@ -29,7 +29,7 @@
                 <TextBlock Text="Chartizer" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
             </StackPanel>
             <StackPanel x:Name="Controls" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="8,0,0,0">
-                <AutoSuggestBox x:Name="SymbolBox" PlaceholderText="Symbol" Width="150" QueryIcon="Find" QuerySubmitted="SymbolBox_QuerySubmitted" />
+                <AutoSuggestBox x:Name="SymbolBox" PlaceholderText="Symbol" Width="150" ToolTipService.ToolTip="Symbol search (Ctrl+K, or start typing)" QueryIcon="Find" QuerySubmitted="SymbolBox_QuerySubmitted" />
                 <!-- Starred timeframes as chips, then every timeframe in groups (stars there pick the chips). -->
                 <StackPanel x:Name="IntervalChips" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" />
                 <DropDownButton x:Name="IntervalMore" ToolTipService.ToolTip="All timeframes" MinWidth="0" Padding="8,4" />
@@ -37,7 +37,7 @@
                 <Button x:Name="StyleButton" Click="StyleButton_Click" ToolTipService.ToolTip="Chart style settings">
                     <FontIcon Glyph="&#xE790;" FontSize="14" />
                 </Button>
-                <DropDownButton x:Name="StudiesButton" Content="Indicators" ToolTipService.ToolTip="Indicators">
+                <DropDownButton x:Name="StudiesButton" Content="Indicators" ToolTipService.ToolTip="Indicators (Ctrl+/)">
                     <DropDownButton.Flyout>
                         <MenuFlyout x:Name="StudiesMenu" Placement="Bottom" />
                     </DropDownButton.Flyout>
@@ -50,13 +50,13 @@
                 <Button Click="ChartSettings_Click" ToolTipService.ToolTip="Indicator and moving average settings">
                     <FontIcon Glyph="&#xE9E9;" FontSize="14" />
                 </Button>
-                <Button x:Name="FinancialsButton" Click="Financials_Click" ToolTipService.ToolTip="Financials (Ctrl+Shift+F)">
+                <Button x:Name="FinancialsButton" Click="Financials_Click" ToolTipService.ToolTip="Financials (Ctrl+E)">
                     <FontIcon Glyph="&#xE9D2;" FontSize="14" />
                 </Button>
                 <Button x:Name="CurveButton" Click="Curve_Click" ToolTipService.ToolTip="Futures curve">
                     <FontIcon Glyph="&#xE9D9;" FontSize="14" />
                 </Button>
-                <Button x:Name="OptionsButton" Click="Options_Click" ToolTipService.ToolTip="Options (Ctrl+Shift+O)">
+                <Button x:Name="OptionsButton" Click="Options_Click" ToolTipService.ToolTip="Options (Ctrl+O)">
                     <FontIcon Glyph="&#xE8FD;" FontSize="14" />
                 </Button>
                 <Button x:Name="PortfoliosButton" Click="Portfolios_Click" ToolTipService.ToolTip="Portfolios">

@@ -46,7 +46,8 @@ public sealed partial class MainWindow
             var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift)
                 .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
             if (ctrl && shift && e.Key == Windows.System.VirtualKey.F) { e.Handled = true; _ = OpenFinancials(); }
-            if (ctrl && shift && e.Key == Windows.System.VirtualKey.O) { e.Handled = true; _ = OpenOptions(); }
+            else if (ctrl && shift && e.Key == Windows.System.VirtualKey.O) { e.Handled = true; _ = OpenOptions(); }
+            else if (!e.Handled && HandleShortcut(e, ctrl, shift)) e.Handled = true;
         };
     }
 
