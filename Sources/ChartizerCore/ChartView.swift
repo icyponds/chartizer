@@ -1175,11 +1175,8 @@ struct ChartView: View {
     }
 
     @ViewBuilder private func paneLegends(plot: CGRect, panes: [CGFloat]) -> some View {
-        if !panes.isEmpty, let f = frame(plot), !bars.isEmpty {
-            let i: Int = {
-                if let h = hover, h.x < plot.maxX { return min(max(f.index(atX: h.x), 0), bars.count - 1) }
-                return bars.count - 1
-            }()
+        if !panes.isEmpty, let f = frame(plot), let lg = ChartAxes.legend(bars: bars, view: f.axesView, hover: hover, needY: false, compares: []) {
+            let i = lg.index
             // Positions in the whole stack, the price chart included: any pane can move past it.
             let n = paneStudies.count + 1
             ForEach(Array(paneStudies.enumerated()), id: \.element.id) { k, st in
@@ -1743,15 +1740,12 @@ struct ChartView: View {
     // MARK: Legend
 
     @ViewBuilder private func legend(plot: CGRect) -> some View {
-        if let f = frame(plot), !bars.isEmpty {
-            let i: Int = {
-                if let h = hover, h.x < plot.maxX, h.y >= 0 { return min(max(f.index(atX: h.x), 0), bars.count - 1) }
-                return bars.count - 1
-            }()
+        if let f = frame(plot), let lg = ChartAxes.legend(bars: bars, view: f.axesView, hover: hover, needY: true,
+                                                          compares: compares.indices.map { (k: Int) -> [Double] in k < compareLines.count ? compareLines[k] : [] }) {
+            let i = lg.index
             let b = bars[i]
             let vc = b.close >= b.open ? upColor : downColor
-            let chg = i > 0 ? b.close - bars[i - 1].close : 0
-            let chgPct = i > 0 && bars[i - 1].close != 0 ? chg / bars[i - 1].close * 100 : 0
+            let chg = lg.change, chgPct = lg.changePct
             let narrow = plot.width < 520
             VStack(alignment: .leading, spacing: 3) {
                 if narrow {
@@ -1807,13 +1801,11 @@ struct ChartView: View {
                     }
                 }
                 ForEach(Array(compares.enumerated()), id: \.element.symbol) { k, c in
-                    let line = k < compareLines.count ? compareLines[k] : []
-                    let v = i < line.count ? line[i] : .nan
-                    let cb = (f.start..<f.end).first { $0 < line.count && !line[$0].isNaN }.map { line[$0] }
+                    let v = k < lg.compares.count ? lg.compares[k] : .nan
                     legendRow("cmp:\(c.symbol)", hidden: !compareVisible(c.symbol), onRemove: { onRemoveCompare(c.symbol) }) {
                         Circle().fill(tc(c.colorHex)).frame(width: 8, height: 8)
                         Text(SymbolMap.display(c.symbol)).fontWeight(.medium)
-                        Text(v.isNaN ? "–" : (options.percent ? pct(f.label(fromV: f.v(v, base: cb))) : fmt(v)))
+                        Text(v.isNaN ? "–" : (options.percent ? pct(v) : fmt(v)))
                             .foregroundColor(tc(c.colorHex))
                     }
                 }

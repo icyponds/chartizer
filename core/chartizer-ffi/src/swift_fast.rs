@@ -813,3 +813,46 @@ pub extern "C" fn cz_chart_axes(
         1
     })
 }
+
+// MARK: Legend values (chartizer_core::legend; ChartView.swift's ChartLegend)
+
+/// The legend's numbers: `bars` (n, Swift's storage), `view` (11) as cz_chart_axes, `flags` bits 1 log, 2 percent,
+/// 4 inverted, 8 the pointer must not be above the chart; `hover` (2) the pointer (NaN: none); `cmp` the compare lines
+/// one after another, `lens` (ncmp) their lengths. `out` (3 + ncmp): the bar read, its change, its change in percent,
+/// each compare line's value there (NaN: none; a percent in percent mode). 1 an answer, 0 no bars, -1 failed.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn cz_legend_values(
+    bars: *const f64, n: usize, view: *const f64, flags: i32, hover: *const f64, cmp: *const f64, lens: *const usize, ncmp: usize, out: *mut f64,
+) -> i32 {
+    use chartizer_core::chart::{ChartOptions, Frame, Rect};
+    use chartizer_core::legend;
+    guarded(|| {
+        let v = slice(view, 11);
+        let h = slice(hover, 2);
+        let lens = slice(lens, ncmp);
+        if v.len() != 11 || h.len() != 2 || lens.len() != ncmp || out.is_null() {
+            return -1;
+        }
+        let total: usize = lens.iter().sum();
+        let all = slice(cmp, total);
+        if all.len() != total {
+            return -1;
+        }
+        let b: &[Bar] = slice(bars as *const Bar, n);
+        let opts = ChartOptions { log: flags & 1 != 0, percent: flags & 2 != 0, inverted: flags & 4 != 0, auto_scale: false };
+        let plot = Rect { x: v[6], y: v[7], w: v[8], h: v[9] };
+        let f = Frame { start: v[0] as usize, end: v[1] as usize, last_index: v[2], per_bar: v[3], lo: v[4], hi: v[5], plot, opts, base: v[10] };
+        let pointer = (!h[0].is_nan() && !h[1].is_nan()).then_some((h[0], h[1]));
+        let Some(i) = legend::index(&f, pointer, n, flags & 8 != 0) else { return 0 };
+        let o = unsafe { std::slice::from_raw_parts_mut(out, 3 + ncmp) };
+        let (c, pc) = legend::change(b, i);
+        o[..3].copy_from_slice(&[i as f64, c, pc]);
+        let mut at = 0;
+        for (k, len) in lens.iter().enumerate() {
+            o[3 + k] = legend::compare_value(&f, &all[at..at + len], i);
+            at += len;
+        }
+        1
+    })
+}

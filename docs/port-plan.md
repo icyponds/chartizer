@@ -338,7 +338,12 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
   `chart-compare.sh` old (a8b8bfb + the `CHARTIZER_HOVER` hook) vs new: 0 pixels differ on all 11 steps, with and
   without the crosshair (`CHART_COMPARE_ENV="CHARTIZER_HOVER=420,180"`); offscreen draw 0.60–1.18 ms vs 0.60–1.46 ms,
   live ticks on screen 2.61 vs 2.88 ms; "axes ×100" 49.2 ms (Swift, Calendar per bar) → 1.07 ms.
-- [ ] Hover readouts (legend values), drawings hit tests and edit math, compares' scaling, panes and
+- [x] Hover readouts: `chartizer-core/src/legend.rs` (the bar the legend reads, its change and change in percent, each
+  compare line's value there, percent-aware), used by `Session::legend` (whose first bar now shows no change, as on the
+  Mac) and by ChartAxes.legend (`cz_legend_values`) for the price legend and the pane legends; Swift formats (locale)
+  and lays out. RustCoreTests.testLegend: 4,000 answers recorded from the Swift copy, 0 differences. `chart-compare.sh`
+  now also diffs the whole window captures (toolbar, side panels; the legends over the chart are in neither capture).
+- [ ] Drawings hit tests and edit math, compares' scaling, panes and
   indicator pane layout, event placement onto session.rs; Swift paints the draw list with Core Graphics
   and forwards gestures
 

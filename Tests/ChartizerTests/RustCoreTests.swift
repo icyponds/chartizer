@@ -1120,6 +1120,44 @@ final class RustCoreTests: XCTestCase {
         report()
     }
 
+    /// The legend's numbers (ChartAxes.legend, legend.rs) against ChartView's Swift answers (recorded before its copy went).
+    func testLegend() {
+        var seed: UInt64 = 44
+        func rnd() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 11) / Double(1 << 53) }
+        func pick<T>(_ a: [T]) -> T { a[min(Int(rnd() * Double(a.count)), a.count - 1)] }
+        let long = Self.bars(600, seed: 12)
+        var zero = Self.bars(50, seed: 13)
+        zero[20] = Bar(time: zero[20].time, open: 0, high: 0, low: 0, close: 0, volume: 0)
+        let sets: [(String, [Bar])] = [("long", long), ("zero", zero), ("one", [long[0]]), ("empty", [])]
+        for (name, b) in sets {
+            func line(_ k: Double, nanEvery: Int, count: Int) -> [Double] {
+                (0..<count).map { (i: Int) -> Double in nanEvery > 0 && i % nanEvery < 3 ? .nan : (i < b.count ? b[i].close : 100) * k + Double(i % 5) }
+            }
+            for k in 0..<500 {
+                let plot = pick([CGRect(x: 0, y: 0, width: 800, height: 500), CGRect(x: 0, y: 120, width: 1100.5, height: 380), CGRect(x: 0, y: 0, width: 10, height: 10)])
+                let o = ChartOptions(log: rnd() < 0.4, inverted: rnd() < 0.3, percent: rnd() < 0.5, locked: false, autoScale: true)
+                let fit = b.isEmpty ? nil : RustCore.viewportFit(bars: b, compares: [], offset: pick([-20.0, 0, 7.5, rnd() * 300]),
+                                                                  count: pick([5.0, 150, 900, rnd() * 400 + 1]), plot: plot, options: o,
+                                                                  showVolume: true, manual: nil, scale: nil) ?? nil
+                let v = fit.map { ChartAxes.View(start: $0.start, end: $0.end, lastIndexF: $0.lastIndexF, perBar: $0.perBar, lo: $0.lo, hi: $0.hi,
+                                                 plot: plot, base: $0.base, log: o.log, percent: o.percent, inverted: o.inverted) }
+                    ?? ChartAxes.View(start: 0, end: 0, lastIndexF: 0, perBar: 1, lo: 0, hi: 1, plot: plot, base: 1, log: o.log, percent: o.percent, inverted: o.inverted)
+                let hover: CGPoint? = rnd() < 0.2 ? nil : CGPoint(x: pick([plot.maxX, plot.maxX - 0.01, -5, rnd() * Double(plot.width)]),
+                                                                 y: pick([-1, 0, rnd() * 600]))
+                let cmps: [[Double]] = pick([[], [line(0.5, nanEvery: 0, count: b.count)],
+                                             [line(1.3, nanEvery: 7, count: b.count), line(0.01, nanEvery: 0, count: max(0, b.count - 10)), []],
+                                             [b.map { _ in Double.nan }]])
+                for needY in [true, false] {
+                    check("legend", "\(name) #\(k) \(needY)",
+                          rust: { () -> [Double]?? in .some(ChartAxes.legend(bars: b, view: v, hover: hover, needY: needY, compares: cmps).map(Self.flat) ?? []) })
+                }
+            }
+        }
+        report()
+    }
+
+    static func flat(_ l: ChartAxes.Legend) -> [Double] { [Double(l.index), l.change, l.changePct] + l.compares }
+
     static func flat(_ a: ChartAxes.Axes) -> [Double] {
         var out: [Double] = []
         for t in a.ticks { out += [t.value, Double(t.y)] }
@@ -1188,6 +1226,9 @@ final class RustCoreTests: XCTestCase {
             } }),
             ("axes ×100", 49.159, { for k in 0..<100 {
                 _ = ChartAxes.compute(bars: intra, view: axView, fullHeight: 640, hover: CGPoint(x: 400, y: Double(k)), sync: nil, bottomZone: 90, zone: axZone)
+            } }),
+            ("legend ×100", 0.007, { for k in 0..<100 {
+                _ = ChartAxes.legend(bars: intra, view: axView, hover: CGPoint(x: Double(k * 7), y: 50), needY: true, compares: [vpLine])
             } }),
             ("pan step ×1000", .nan, { var o = 0.0; for _ in 0..<1000 { o = ChartViewport.scrollPan(o, dx: 3, plotWidth: 900, count: 150, n: 5000) } }),
             ("layer order ×100", 0.783, { for _ in 0..<100 {

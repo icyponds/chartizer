@@ -1283,11 +1283,9 @@ impl Session {
         if b.is_empty() {
             return head;
         }
-        let i = self.chart.bar_at(self.chart.hover.map(|h| h.0), self.size.0, self.size.1).unwrap_or(b.len() - 1);
+        let i = self.chart.legend_index(self.size.0, self.size.1).unwrap_or(b.len() - 1);
         let x = b[i];
-        let prev = if i > 0 { b[i - 1].close } else { x.open };
-        let ch = x.close - prev;
-        let pc = if prev != 0.0 { ch / prev * 100.0 } else { 0.0 };
+        let (ch, pc) = crate::legend::change(b, i);
         format!(
             "{head}    O {}  H {}  L {}  C {}   {} ({:+.2}%)",
             fmt(x.open),

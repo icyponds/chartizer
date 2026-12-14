@@ -19,6 +19,7 @@ pub mod curve_view;
 pub mod events;
 pub mod layers;
 pub mod layouts;
+pub mod legend;
 pub mod instrument;
 pub mod model;
 pub mod names;

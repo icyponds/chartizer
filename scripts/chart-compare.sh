@@ -5,7 +5,7 @@
 #       Pixels: both copies open AAPL daily and go through the same steps over MCP (indicators, a volume profile, a
 #       compare, log, percent, inverted, zoom and pan, a manual price scale, the visual order, chart types). After each
 #       step the chart canvas of each is drawn offscreen (ChartCaptures, debug hook CHARTIZER_CHART_PNG) and the PNGs are
-#       compared pixel by pixel. Frame times: the median `draw` of 30 offscreen draws per step (CHARTIZER_FRAME_BENCH),
+#       compared pixel by pixel, and so are the window captures (toolbar, side panels). Frame times: the median `draw` of 30 offscreen draws per step (CHARTIZER_FRAME_BENCH),
 #       then, on BTC-USD 1m with live ticks for 20 s, the median of the frames drawn on screen.
 #       Exits 1 when any step's pixels differ. Daily stock bars are only stable while the market is closed (or compare
 #       two copies of one build first to see what moves between runs).
@@ -53,14 +53,24 @@ fi
 mcp() { # copy tool json
   printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"chart-compare","version":"1"}}}' \
     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\"arguments\":$3}}" \
-    | CHARTIZER_SOCKET="$ROOT/.test-copies/$1/data/control.sock" "$ROOT/.test-copies/$1/Chartizer.app/Contents/MacOS/chartizer-mcp" >/dev/null 2>&1
+    | CHARTIZER_SOCKET="$ROOT/.test-copies/$1/data/control.sock" "$ROOT/.test-copies/$1/Chartizer.app/Contents/MacOS/chartizer-mcp" >"$OUT/$1.answer" 2>/dev/null
 }
 start() { # copy app symbol interval
   "$TC" stop "$1" >/dev/null 2>&1; rm -rf "${OUT:?}/$1"
   "$TC" start "$1" "$2" -- CHARTIZER_SYMBOL="$3" CHARTIZER_INTERVAL="$4" CHARTIZER_CHART_PNG="$OUT/$1" CHARTIZER_FRAME_BENCH=30 ${CHART_COMPARE_ENV:-} >/dev/null
   sleep 2; osascript -e "tell application id \"local.chartizer.tc-$1\" to reopen"
 }
-capture() { for c in "$@"; do rm -f "$OUT/$c"/chart-*; mcp "$c" screenshot '{}'; done; }
+# The whole window capture too (toolbar, side panels; the canvas painted in as above). What SwiftUI draws over a chart
+# (the legends) isn't in the window's layer tree, so neither capture shows it: RustCoreTests checks the legend's numbers.
+window_png() { # answer-file out.png
+  python3 -I - "$1" "$2" <<'PY'
+import base64, re, sys
+text = open(sys.argv[1]).read()
+m = re.search(r'iVBORw0KGgo[A-Za-z0-9+/=\\]+', text)
+if m: open(sys.argv[2], "wb").write(base64.b64decode(m.group(0).replace("\\", "")))
+PY
+}
+capture() { for c in "$@"; do rm -f "$OUT/$c"/chart-* "$OUT/$c/window.png"; mcp "$c" screenshot '{}'; window_png "$OUT/$c.answer" "$OUT/$c/window.png"; done; }
 A=cmp-old; B=cmp-new; fail=0
 trap '"$TC" stop $A >/dev/null 2>&1; "$TC" stop $B >/dev/null 2>&1' EXIT
 
@@ -75,6 +85,11 @@ step() { # name wait [tool json]...
     printf '%-8s %s: %s\n         old %s         new %s\n' "$name" "$k" "$r" "$(cat "$OUT/$A/$k.txt" 2>/dev/null)" "$(cat "$OUT/$B/$k.txt" 2>/dev/null)"
     cp "$f" "$OUT/$name-$k-old.png"; cp "$OUT/$B/$k.png" "$OUT/$name-$k-new.png"
   done
+  if [ -f "$OUT/$A/window.png" ] && [ -f "$OUT/$B/window.png" ]; then
+    r=$("$DIFF" "$OUT/$A/window.png" "$OUT/$B/window.png") || fail=1
+    printf '%-8s window: %s\n' "$name" "$r"
+    cp "$OUT/$A/window.png" "$OUT/$name-window-old.png"; cp "$OUT/$B/window.png" "$OUT/$name-window-new.png"
+  fi
 }
 
 start $A "$OLD" AAPL 1d; start $B "$NEW" AAPL 1d; sleep 12
