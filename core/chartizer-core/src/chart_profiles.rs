@@ -167,6 +167,30 @@ impl Chart {
         out
     }
 
+    /// Whether (x, y) is on one of the profile's rows (ChartView.swift's `onProfile`).
+    pub(super) fn on_profile(&self, l: &ProfileLayer, f: &Frame, plot: Rect, x: f64, y: f64) -> bool {
+        for (p, x0, x1, w) in self.profile_items(l, f, plot) {
+            let mx = max_row(&p);
+            if mx <= 0.0 {
+                continue;
+            }
+            for (k, r) in p.rows.iter().enumerate() {
+                if r.total() <= 0.0 {
+                    continue;
+                }
+                let (top, bot) = (f.y(p.price(k as f64 + 1.0), None), f.y(p.price(k as f64), None));
+                if y < min2(top, bot) - 1.0 || y > max2(top, bot) + 1.0 {
+                    continue;
+                }
+                let len = r.total() / mx * w;
+                if if l.opts.left { x >= x0 && x <= x0 + len + 3.0 } else { x <= x1 && x >= x1 - len - 3.0 } {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// One volume profile study (its place in the visual order is the caller's).
     pub(super) fn render_profile(&self, ops: &mut Vec<Op>, l: &ProfileLayer, f: &Frame, plot: Rect) {
         {
