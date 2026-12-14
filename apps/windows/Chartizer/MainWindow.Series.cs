@@ -76,7 +76,11 @@ public sealed partial class MainWindow
     private string SeriesTitle(string key, JsonArray items)
     {
         var k = key.StartsWith("ma:") ? "ma" : key;
-        return (string?)items.FirstOrDefault(i => (string?)i!["key"] == k)?["title"] ?? key;
+        if ((string?)items.FirstOrDefault(i => (string?)i!["key"] == k)?["title"] is { } t) return t;
+        // An indicator in its own pane ("st:<id>", not in the price chart's visual order): its short name.
+        if (key.StartsWith("st:") && (Cmd(new { cmd = "studies" }) as JsonArray)?.FirstOrDefault(x => (string?)x?["id"] == key[3..]) is { } st)
+            return (string?)st["short"] ?? (string?)st["name"] ?? key;
+        return key;
     }
 
     private MenuFlyout ChartMenu(Windows.Foundation.Point p)
