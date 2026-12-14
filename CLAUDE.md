@@ -13,7 +13,8 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
   *Commands.swift files run the commands that act on the app's own state; CoreControl.swift serves the core's tool
   list, has the core check every call's parameters and run the data commands, and runs the live chart's commands
   that have moved on its session, `runOnChart`: the Store's settings go in with the request (`chartState`), what
-  the command changed comes back through the Store's setters (`take`), so undo and saving stay the Store's). SwiftPM builds it as one module together with ChartizerCore, so nothing needs `public`.
+  the command changed comes back through the Store's setters (`take`), so undo and saving stay the Store's; the
+  watchlist, layout and theme commands go the same way, without a chart too: `runOnFiles`, `takeFiles`). SwiftPM builds it as one module together with ChartizerCore, so nothing needs `public`.
 - `core/chartizer-mcp`: the stdio bridge for MCP clients (Rust; `./build.sh` puts it in the app bundle as
   `Contents/MacOS/chartizer-mcp`; the Linux and Windows builds ship the same binary).
 - `Sources/ChartizerMobile`: the iOS app's shell (tab bar: watchlists, chart, search, settings). Project in

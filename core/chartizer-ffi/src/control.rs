@@ -32,6 +32,9 @@ use serde_json::{json, Map, Value};
 use std::sync::Mutex;
 
 mod cells;
+mod lists;
+mod mac_layouts;
+mod mac_themes;
 mod more;
 mod shared;
 pub use more::{clear_history, event_card, pane_intervals, run_with_shell, shell_supports, single_window, unavailable, validate, ShellHost, SECTIONS, SHELL_SUPPORT};
@@ -549,7 +552,7 @@ pub fn run(s: Option<&mut Session>, req: &Value) -> Value {
     if let Err(e) = more::check_args(&c, args, &req["state"]) {
         return json!({"ok": false, "error": e, "mutates": false, "changes": {}});
     }
-    if c.kind == Kind::Session && s.is_none() {
+    if c.kind == Kind::Session && s.is_none() && !lists::handles(&name) && !mac_layouts::handles(&name, state) && !mac_themes::handles(&name, state) {
         return json!({"ok": false, "error": format!("{name} needs the chart")});
     }
     if let (Kind::Data, Some(p)) = (c.kind, state["prefsFile"].as_str()) {
@@ -661,6 +664,15 @@ fn apply_default(s: &mut Session, id: &str, d: &chartizer_core::records::StudyRe
 
 fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
     if let Some(r) = cells::run(ctx, name, a) {
+        return r;
+    }
+    if let Some(r) = lists::run(ctx, name, a) {
+        return r;
+    }
+    if let Some(r) = mac_layouts::run(ctx, name, a) {
+        return r;
+    }
+    if let Some(r) = mac_themes::run(ctx, name, a) {
         return r;
     }
     match name {
@@ -1356,15 +1368,6 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             ctx.changes.insert("layouts".into(), json!(f.to_json().to_string()));
             Ok(json!({"deleted": n}))
         }
-        "list_watchlists" => {
-            let f = ctx.lists();
-            let cur = f.current().id.clone();
-            Ok(Value::Array(
-                f.watchlists.iter().map(|w| json!({"name": w.name, "symbols": w.symbols, "shown": w.id == cur, "read_only": w.id == watchlist::PORTFOLIOS_ID})).collect(),
-            ))
-        }
-        "select_watchlist" | "rename_watchlist" | "delete_watchlist" | "move_watchlist" | "create_watchlist" | "watchlist_add" | "watchlist_remove" | "watchlist_move_symbol" | "add_section" | "rename_section"
-        | "remove_section" => watchlist_cmd(ctx, name, a),
         "list_portfolios" | "create_portfolio" | "update_portfolio" | "delete_portfolio" => portfolio_cmd(ctx, name, a),
         other => more::exec_more(ctx, other, a).unwrap_or_else(|| Err(format!("{other} isn't available here"))),
     }
@@ -1484,89 +1487,6 @@ fn get_state(ctx: &mut Ctx) -> R {
         "watchlist": {"shown": lists.current().name, "lists": lists.watchlists.iter().map(|w| w.name.clone()).collect::<Vec<_>>(), "symbols": lists.current().symbols},
         "portfolios": pf.portfolios.iter().map(|p| p.symbol()).collect::<Vec<_>>(),
     }))
-}
-
-fn list_id(f: &WatchlistFile, a: &Args, key: &str) -> Result<String, String> {
-    match a.str(key) {
-        None => Ok(f.current().id.clone()),
-        Some(n) => f.watchlists.iter().find(|w| w.name.eq_ignore_ascii_case(n.trim()) || w.id == n).map(|w| w.id.clone()).ok_or_else(|| format!("No watchlist {n}")),
-    }
-}
-
-fn watchlist_cmd(ctx: &mut Ctx, name: &str, a: &Args) -> R {
-    let mut f = ctx.lists();
-    let id = list_id(&f, a, "list")?;
-    let sym = || a.need("symbol").map(|s| watchlist::normalize(&s));
-    let op = match name {
-        "select_watchlist" => json!({"op": "select", "id": id}),
-        "rename_watchlist" => json!({"op": "renameList", "id": id, "name": a.need("new_name")?}),
-        "delete_watchlist" => {
-            if f.watchlists.len() < 2 {
-                return Err("The last watchlist stays".into());
-            }
-            json!({"op": "deleteList", "id": id})
-        }
-        "move_watchlist" => json!({"op": "moveList", "id": id, "by": if a.str("direction").as_deref() == Some("left") { -1 } else { 1 }}),
-        "create_watchlist" => {
-            let nid = watchlist::new_id();
-            f.apply(&json!({"op": "newList", "id": nid, "name": a.need("name")?}));
-            for s in a.0["symbols"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-                f.apply(&json!({"op": "add", "symbol": s, "list": nid}));
-            }
-            ctx.changes.insert("watchlists".into(), json!(f.to_json()));
-            return Ok(json!({"created": f.current().name, "symbols": f.current().symbols}));
-        }
-        "watchlist_add" => {
-            let s = sym()?;
-            // after: right below that symbol (when it's in the list), else into the section or at the end.
-            let after = a.str("after").map(|x| watchlist::normalize(&x));
-            if let (Some(after), Some(w)) = (after, f.watchlists.iter_mut().find(|w| w.id == id && id != watchlist::PORTFOLIOS_ID)) {
-                if let Some(k) = w.symbols.iter().position(|x| *x == after) {
-                    if w.symbols.contains(&s) {
-                        return Err(format!("{s} is already in {}", w.name));
-                    }
-                    w.symbols.insert(k + 1, s);
-                    let w = w.clone();
-                    ctx.changes.insert("watchlists".into(), json!(f.to_json()));
-                    return Ok(json!({"list": w.name, "symbols": w.symbols}));
-                }
-            }
-            json!({"op": "add", "symbol": s, "section": a.str("section").map(|s| s.to_uppercase()), "list": id})
-        }
-        "watchlist_remove" => {
-            let s = sym()?;
-            if !f.watchlists.iter().any(|w| w.id == id && w.symbols.contains(&s)) {
-                return Err(format!("{s} isn't in that watchlist"));
-            }
-            json!({"op": "remove", "symbol": s, "list": id})
-        }
-        "watchlist_move_symbol" => json!({"op": "moveToSection", "symbol": sym()?, "section": a.str("section").map(|s| s.to_uppercase()), "list": id}),
-        "add_section" => json!({"op": "addSection", "name": a.need("name")?, "before": a.str("before").map(|s| watchlist::normalize(&s)), "list": id}),
-        "rename_section" => json!({"op": "renameSection", "old": section_name(&f, &id, &a.need("name")?), "name": a.need("new_name")?, "list": id}),
-        "remove_section" => {
-            let n = section_name(&f, &id, &a.need("name")?);
-            json!({"op": if a.bool("with_symbols") == Some(true) { "deleteSection" } else { "removeSection" }, "name": n, "list": id})
-        }
-        _ => return Err(format!("{name} isn't available here")),
-    };
-    if id == watchlist::PORTFOLIOS_ID && !matches!(name, "select_watchlist" | "move_watchlist") {
-        return Err("The Portfolios list follows your portfolios and can't be edited".into());
-    }
-    if !f.apply(&op) {
-        return Err("Nothing changed".into());
-    }
-    ctx.changes.insert("watchlists".into(), json!(f.to_json()));
-    let w = f.watchlists.iter().find(|w| w.id == id).or(Some(f.current())).cloned().unwrap();
-    Ok(json!({"list": w.name, "symbols": w.symbols}))
-}
-
-/// A section's name as stored ("###NAME" without the marks), matched without case.
-fn section_name(f: &WatchlistFile, id: &str, n: &str) -> String {
-    f.watchlists
-        .iter()
-        .find(|w| w.id == id)
-        .and_then(|w| w.symbols.iter().filter_map(|s| watchlist::section(s)).find(|s| s.eq_ignore_ascii_case(n.trim())).map(str::to_string))
-        .unwrap_or_else(|| n.trim().to_string())
 }
 
 fn portfolio_cmd(ctx: &mut Ctx, name: &str, a: &Args) -> R {

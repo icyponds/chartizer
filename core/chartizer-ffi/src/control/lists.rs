@@ -1,0 +1,179 @@
+//! The watchlist commands, as the Mac runs them (Control.swift's watchlist runners): the lists and the shown one are
+//! the shell's watchlists.json (`state.watchlists`), edited with the Store's own edits (`watchlist::Lists`, the
+//! section edits of `Watchlist::swift_edit`) and handed back as `changes.watchlists`. They need no chart.
+
+use super::*;
+use chartizer_core::watchlist::{self as wl, Lists};
+
+const NAMES: [&str; 13] = [
+    "list_watchlists",
+    "select_watchlist",
+    "create_watchlist",
+    "rename_watchlist",
+    "delete_watchlist",
+    "move_watchlist",
+    "watchlist_add",
+    "watchlist_remove",
+    "watchlist_move_symbol",
+    "add_section",
+    "rename_section",
+    "remove_section",
+    "collapse_section",
+];
+
+/// One of these commands (they run without a chart).
+pub(super) fn handles(name: &str) -> bool {
+    NAMES.contains(&name)
+}
+
+pub(super) fn run(ctx: &mut Ctx, name: &str, a: &Args) -> Option<R> {
+    handles(name).then(|| exec(ctx, name, a))
+}
+
+/// The lists as the request (or an earlier edit in it) has them; the shipped ones when there are none.
+fn load(ctx: &Ctx) -> Lists {
+    let text = ctx.changes.get("watchlists").and_then(Value::as_str).or_else(|| ctx.state["watchlists"].as_str()).unwrap_or("");
+    match wl::parse_swift(text) {
+        Some((lists, selected)) => Lists { lists, selected },
+        None => Lists { lists: wl::defaults(wl::new_id()), selected: None },
+    }
+}
+
+fn save(ctx: &mut Ctx, l: &Lists) {
+    ctx.changes.insert("watchlists".into(), json!(wl::file_text(&l.lists, l.selected.as_deref())));
+}
+
+/// The list a command is about: `list` by name (any case), else the shown one.
+fn index(l: &Lists, a: &Args) -> Result<usize, String> {
+    match a.str("list") {
+        Some(n) => l.lists.iter().position(|w| w.name.to_lowercase() == n.to_lowercase()).ok_or_else(|| format!("No watchlist named {n}")),
+        None => l.current().ok_or_else(|| "No watchlist".to_string()),
+    }
+}
+
+/// A list by section (Control.swift listInfo): `{id, name, names, sections: [{name, symbols}]}`, the rows above the
+/// first header as a section without a name (left out when empty), `names` the symbols' legend labels when known.
+pub(super) fn info(w: &wl::Watchlist) -> Value {
+    let mut sections: Vec<Value> = vec![];
+    let mut cur = json!({"name": null, "symbols": []});
+    for s in &w.symbols {
+        if let Some(h) = s.strip_prefix("###") {
+            sections.push(cur);
+            cur = json!({"name": h, "symbols": []});
+        } else if let Some(v) = cur["symbols"].as_array_mut() {
+            v.push(json!(s));
+        }
+    }
+    sections.push(cur);
+    sections.retain(|x| x["name"].is_string() || x["symbols"].as_array().is_some_and(|v| !v.is_empty()));
+    let t = chartizer_core::names::now();
+    let mut names = Map::new();
+    for s in w.symbols.iter().filter(|s| !s.starts_with("###")) {
+        if !names.contains_key(s) {
+            if let Some(n) = chartizer_core::names::legend_label(s, t) {
+                names.insert(s.clone(), json!(n));
+            }
+        }
+    }
+    json!({"id": w.id, "name": w.name, "names": names, "sections": sections})
+}
+
+fn names(l: &Lists) -> Value {
+    json!(l.lists.iter().map(|w| w.name.clone()).collect::<Vec<_>>())
+}
+
+fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
+    let mut l = load(ctx);
+    if name == "list_watchlists" {
+        return Ok(Value::Array(l.lists.iter().map(info).collect()));
+    }
+    if name == "collapse_section" {
+        // "<shown list id>|<SECTION>", as the watchlist's own toggle keeps it.
+        let id = l.current().map(|i| l.lists[i].id.clone()).unwrap_or_default();
+        let k = format!("{id}|{}", a.need("name")?.to_uppercase());
+        let want = a.bool("collapsed").unwrap_or(true);
+        let mut cur = more::pref_strings(&more::prefs_map(ctx), "watchlist.collapsed");
+        if cur.contains(&k) != want {
+            if want {
+                cur.push(k);
+            } else {
+                cur.retain(|x| *x != k);
+            }
+            more::edit_prefs(ctx, |m| more::set_or_remove(m, "watchlist.collapsed", json!(cur)));
+        }
+        return Ok(json!("ok"));
+    }
+    if name == "create_watchlist" {
+        let n = a.need("name")?;
+        l.apply(&json!({"op": "addList", "name": n, "id": wl::new_id()}));
+        let syms: Vec<String> = a.0["symbols"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|s| wl::swift_trim(s).to_string())
+            .filter(|s| !s.is_empty())
+            .map(|s| if s.starts_with("###") { s } else { s.to_uppercase() })
+            .collect();
+        if let (false, Some(w)) = (syms.is_empty(), l.lists.last_mut()) {
+            w.symbols = syms;
+        }
+        save(ctx, &l);
+        return Ok(names(&l));
+    }
+    let i = index(&l, a)?;
+    let id = l.lists[i].id.clone();
+    let out = match name {
+        "select_watchlist" => {
+            l.selected = Some(id);
+            json!(l.lists[i].name)
+        }
+        "rename_watchlist" => {
+            l.apply(&json!({"op": "renameList", "id": id, "name": a.need("new_name")?}));
+            names(&l)
+        }
+        "delete_watchlist" => {
+            if l.lists.len() < 2 {
+                return Err("Can't delete the only watchlist".into());
+            }
+            l.apply(&json!({"op": "deleteList", "id": id}));
+            names(&l)
+        }
+        "move_watchlist" => {
+            let by = if a.need("direction")? == "left" { -1 } else { 1 };
+            l.apply(&json!({"op": "moveList", "id": id, "by": by}));
+            names(&l)
+        }
+        _ => {
+            let w = &mut l.lists[i];
+            match name {
+                "watchlist_add" => {
+                    let sym = a.need("symbol")?.to_uppercase().replace(' ', "");
+                    if w.symbols.contains(&sym) {
+                        return Ok(json!("already there"));
+                    }
+                    match a.str("after").and_then(|x| w.symbols.iter().position(|s| *s == x.to_uppercase())) {
+                        Some(k) => w.symbols.insert(k + 1, sym),
+                        None => w.swift_edit(&json!({"op": "add", "symbol": sym, "section": a.str("section")})),
+                    }
+                }
+                "watchlist_remove" => {
+                    let sym = a.need("symbol")?.to_uppercase();
+                    w.symbols.retain(|s| s.to_uppercase() != sym);
+                }
+                "watchlist_move_symbol" => w.swift_edit(&json!({"op": "move", "symbol": a.need("symbol")?.to_uppercase(), "section": a.str("section")})),
+                "add_section" => w.swift_edit(&json!({"op": "addSection", "name": a.need("name")?, "before": a.str("before").map(|b| b.to_uppercase())})),
+                "rename_section" => w.swift_edit(&json!({"op": "renameSection", "old": a.need("name")?.to_uppercase(), "name": a.need("new_name")?})),
+                "remove_section" => {
+                    let n = a.need("name")?.to_uppercase();
+                    let op = if a.bool("with_symbols") == Some(true) { "deleteSection" } else { "removeSection" };
+                    w.swift_edit(&json!({"op": op, "name": n}));
+                }
+                _ => return Err(format!("Unknown command {name}")),
+            }
+            info(w)
+        }
+    };
+    save(ctx, &l);
+    Ok(out)
+}

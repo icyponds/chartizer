@@ -32,12 +32,23 @@ enum CoreControl {
     ]
 
     /// Commands the live chart's session runs (`CoreChart.live`, cz_control), with the app's state.
-    static let runOnChart: Set<String> = [
+    static let runOnChart: Set<String> = Set<String>([
         "get_time_zone", "get_timeframes", "get_visual_order", "list_chart_types", "list_drawings", "list_indicator_types", "list_panes",
         "add_compare", "remove_compare", "set_chart_style", "set_chart_type", "set_magnet_mode", "set_toggles",
         "add_drawing", "add_indicator", "remove_drawing", "remove_indicator", "set_moving_averages", "set_symbol", "set_time_zone",
         "set_timeframe", "set_visibility", "set_visual_order", "update_indicator",
         "get_price_scale", "get_zoom", "move_indicator_pane", "move_pane", "pan_chart", "set_price_scale", "set_zoom",
+    ]).union(runOnFiles)
+
+    /// Commands on the shell's files (control/lists.rs): they run on the live chart's session when there is one,
+    /// else without a chart.
+    static let runOnFiles: Set<String> = [
+        "add_section", "collapse_section", "create_watchlist", "delete_watchlist", "list_watchlists", "move_watchlist",
+        "remove_section", "rename_section", "rename_watchlist", "select_watchlist", "watchlist_add", "watchlist_move_symbol",
+        "watchlist_remove",
+        "delete_layout", "list_layouts", "load_layout", "rename_layout", "save_layout",
+        "create_theme", "delete_theme", "export_theme", "get_appearance", "get_theme", "import_theme", "list_themes",
+        "set_appearance", "set_theme", "update_theme",
     ]
 
     /// The Store's chart settings in cz_mirror_state's keys: the session takes them before a command, so it acts on
@@ -123,8 +134,9 @@ enum CoreControl {
     /// Runs one of `runOnChart` on the live chart's session, after it took the Store's settings; a change comes back
     /// into the Store (the Store keeps the undo snapshots and edit history: `shellUndo`).
     @MainActor static func runOnChart(_ name: String, _ args: [String: Any], store: Store) async throws -> Any {
-        guard let chart = CoreChart.live else { throw ControlError("No chart window") }
-        chart.mirrorState(chartState(store))
+        let chart: CoreChart? = CoreChart.live
+        guard chart != nil || runOnFiles.contains(name) else { throw ControlError("No chart window") }
+        chart?.mirrorState(chartState(store))
         var st: [String: Any] = state(store)
         // The Store's settings as they are now (the session takes them at the chart's next draw).
         let sym: String = store.selectedSymbol ?? ""
@@ -134,15 +146,24 @@ enum CoreControl {
         st["exchangeZone"] = exchange.identifier
         st["zone"] = zone.identifier
         st["cells"] = cells(store)
+        st["macLayouts"] = layouts(store)
+        st["macThemes"] = themes(store)
         let changing: Bool = mutates(name)
         if changing { st["shellUndo"] = true; st["withSnapshot"] = true }
         let req: [String: Any] = ["command": name, "args": args, "state": st]
-        guard let d = try? JSONSerialization.data(withJSONObject: req), let text = String(data: d, encoding: .utf8),
-              let reply = chart.control(text),
-              let r = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] else { throw ControlError("Bad answer") }
+        let r: [String: Any]
+        if let chart {
+            guard let d = try? JSONSerialization.data(withJSONObject: req), let text = String(data: d, encoding: .utf8),
+                  let reply = chart.control(text),
+                  let x = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] else { throw ControlError("Bad answer") }
+            r = x
+        } else {
+            r = call(req)
+        }
         if changing, let b = r["before"] as? [String: Any], let a = r["snapshot"] as? [String: Any] {
             take(b, a, changes: r["changes"] as? [String: Any] ?? [:], into: store)
         }
+        if changing { takeFiles(r["changes"] as? [String: Any] ?? [:], into: store) }
         // A scroll (pan_chart, not an undo step): the live chart's view follows the session's.
         let ch: [String: Any] = r["changes"] as? [String: Any] ?? [:]
         if ch["viewLatest"] as? Bool == true {
@@ -152,6 +173,71 @@ enum CoreControl {
         }
         guard r["ok"] as? Bool == true else { throw ControlError(r["error"] as? String ?? "Failed") }
         return r["result"] ?? NSNull()
+    }
+
+    /// The shell's files a command changed (with a chart or without): the watchlists and the shown one, the collapsed
+    /// sections.
+    @MainActor static func takeFiles(_ changes: [String: Any], into s: Store) {
+        func decode<T: Decodable>(_ v: Any?, as _: T.Type) -> T? {
+            guard let v, let d = try? JSONSerialization.data(withJSONObject: v, options: .fragmentsAllowed) else { return nil }
+            return try? JSONDecoder().decode(T.self, from: d)
+        }
+        if let m = changes["macLayouts"] as? [String: Any], let l = decode(m["layouts"], as: [ChartLayout].self),
+           let cur = (m["current"] as? String).flatMap(UUID.init(uuidString:)) {
+            let inc: Bool = m["includeSymbol"] as? Bool ?? s.layoutIncludesSymbol
+            if l != s.layouts { s.layouts = l }
+            if cur != s.currentLayoutID { s.currentLayoutID = cur }
+            if inc != s.layoutIncludesSymbol { s.layoutIncludesSymbol = inc }
+            s.saveLayouts()
+        }
+        if let l = decode(changes["applyLayout"], as: ChartLayout.self) { s.applyLayout(l) }
+        if let t = changes["macThemes"] as? [String: Any] {
+            if let c = decode(t["custom"], as: [CustomTheme].self) {
+                CustomThemes.shared.set(c)
+                s.dropMissingCustomThemes()
+            }
+            if let m = (t["appearance"] as? String).flatMap(AppearanceMode.init(rawValue:)), m != s.appearance { s.appearance = m }
+            if let l = t["light"] as? String, l != s.lightTheme { s.lightTheme = l }
+            if let d = t["dark"] as? String, d != s.darkTheme { s.darkTheme = d }
+            if t["resetColors"] as? Bool == true { s.resetColorsToTheme() }
+        }
+        if let text = changes["watchlists"] as? String, let l = LocalWatchlists.decode(Data(text.utf8)) {
+            let before: [Watchlist] = s.watchlists
+            if l.lists != s.watchlists { s.watchlists = l.lists }
+            if l.selected != s.selectedListID { s.selectedListID = l.selected }
+            if s.watchlists != before { Task { await s.refreshQuotes() } }
+        }
+        if let text = changes["prefsFile"] as? String, let d = text.data(using: .utf8),
+           let m = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {
+            let collapsed = Set(m["watchlist.collapsed"] as? [String] ?? [])
+            if collapsed != s.collapsedSections {
+                s.collapsedSections = collapsed
+                LocalPrefs.shared.set(Array(collapsed), forKey: "watchlist.collapsed")
+            }
+        }
+    }
+
+    /// A Codable value as JSON objects (for a request).
+    static func object<T: Encodable>(_ v: T) -> Any {
+        guard let t = RustCore.encoded(v), let o = try? JSONSerialization.jsonObject(with: Data(t.utf8), options: .fragmentsAllowed) else { return NSNull() }
+        return o
+    }
+
+    /// The saved layouts as the Store keeps them, the built-in Default and the chart as a layout now
+    /// (control/mac_layouts.rs).
+    @MainActor static func layouts(_ s: Store) -> [String: Any] {
+        var capture: ChartLayout = s.captureLayout(name: "", includeSymbol: true)
+        capture.grid = s.multiGridSnapshot()
+        let saved: Any = object(s.layouts), builtIn: Any = object(ChartLayout.builtInDefault), now: Any = object(capture)
+        return ["layouts": saved, "current": s.currentLayoutID.uuidString, "includeSymbol": s.layoutIncludesSymbol,
+                "builtIn": builtIn, "capture": now]
+    }
+
+    /// The custom themes and the theme picks (control/mac_themes.rs).
+    @MainActor static func themes(_ s: Store) -> [String: Any] {
+        let custom: Any = object(CustomThemes.shared.families)
+        return ["custom": custom, "light": s.lightTheme, "dark": s.darkTheme, "appearance": s.appearance.rawValue,
+                "systemDark": ThemeState.shared.systemDark, "systemIsDark": SystemAppearance.isDark]
     }
 
     /// The grid's saved zoom and price scales with the live window's chart ids (control/cells.rs).
@@ -167,9 +253,8 @@ enum CoreControl {
 
     /// The arguments of a command the app runs, checked by the core (parameters it doesn't take; for the window and
     /// tab commands also required ones, types, choices and their own rules, normalized).
-    /// `state`: what the checks read of the app (the grid's charts, `cells`).
-    static func check(_ name: String, _ args: [String: Any], state: [String: Any] = [:]) throws -> [String: Any] {
-        let r = call(["command": name, "args": args, "check": true, "state": state])
+    static func check(_ name: String, _ args: [String: Any]) throws -> [String: Any] {
+        let r = call(["command": name, "args": args, "check": true])
         guard r["ok"] as? Bool == true else { throw ControlError(r["error"] as? String ?? "Bad arguments") }
         return r["args"] as? [String: Any] ?? args
     }

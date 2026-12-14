@@ -117,44 +117,13 @@ fn run(f: &str, v: &Value) -> R {
             Ok(json!({"r": match v["copyOf"].as_str() { Some(n) => f.copy_name(n), None => f.new_name(st(&v["base"])) }}))
         }
         "themesText" => Ok(json!({"text": chartizer_core::swift_json::encoder(&parsed(&v["list"])?, true)})),
-        "themeUniqueName" => {
-            let taken: Vec<String> = strings(&v["names"]).iter().chain(theme::families().iter().map(|f| &f.name)).map(|n| n.to_lowercase()).collect();
-            let base = st(&v["base"]);
-            let (mut n, mut k) = (base.to_string(), 2);
-            while taken.contains(&n.to_lowercase()) {
-                n = format!("{base} {k}");
-                k += 1;
-            }
-            Ok(json!({"r": n}))
-        }
+        "themeUniqueName" => Ok(json!({"r": theme_unique_name(&strings(&v["names"]), st(&v["base"]))})),
         "themeNormalize" => {
             let mut t = parsed(&v["theme"])?;
-            let (id, name) = (t["id"].as_str().unwrap_or("").to_string(), t["name"].as_str().unwrap_or("").to_string());
-            for (k, dark) in [("light", false), ("dark", true)] {
-                t[k]["id"] = json!(format!("{id}-{k}"));
-                t[k]["dark"] = json!(dark);
-                t[k]["name"] = json!(format!("{name} {}", if dark { "Dark" } else { "Light" }));
-            }
+            theme_normalize(&mut t);
             Ok(json!({"theme": t.to_string()}))
         }
-        "themeExport" => {
-            let t = parsed(&v["theme"])?;
-            let colors = |c: &Value| {
-                let mut m = serde_json::Map::new();
-                for (k, _, _) in theme::COLOR_KEYS {
-                    m.insert(k.to_string(), c[k].clone());
-                }
-                for (key, p) in [("movingAverages", "ma"), ("series", "series")] {
-                    for (i, x) in c[key].as_array().into_iter().flatten().enumerate() {
-                        m.insert(format!("{p}{}", i + 1), x.clone());
-                    }
-                }
-                Value::Object(m)
-            };
-            let o = json!({"chartizerTheme": 1, "name": t["name"], "light": colors(&t["light"]), "dark": colors(&t["dark"]),
-                           "monospaced": t["light"]["monospaced"]});
-            Ok(json!({"text": chartizer_core::swift_json::serialization(&o)}))
-        }
+        "themeExport" => Ok(json!({"text": theme_export(&parsed(&v["theme"])?)})),
         "themeBuiltins" => Ok(json!({"text": json!({
             "themes": theme::builtin(),
             "families": theme::families().iter().map(|f| json!({"id": f.id, "name": f.name, "light": f.light, "dark": f.dark})).collect::<Vec<_>>(),
@@ -166,19 +135,7 @@ fn run(f: &str, v: &Value) -> R {
             let unknown = apply_colors(&mut t, &pairs);
             Ok(json!({"theme": t.to_string(), "unknown": unknown}))
         }
-        "themeColors" => {
-            let t = parsed(&v["theme"])?;
-            let mut m = serde_json::Map::new();
-            for (k, _, _) in theme::COLOR_KEYS {
-                m.insert(k.to_string(), t[k].clone());
-            }
-            for (key, p) in [("movingAverages", "ma"), ("series", "series")] {
-                for (i, x) in t[key].as_array().into_iter().flatten().enumerate() {
-                    m.insert(format!("{p}{}", i + 1), x.clone());
-                }
-            }
-            Ok(json!({"colors": m}))
-        }
+        "themeColors" => Ok(json!({"colors": theme_colors(&parsed(&v["theme"])?)})),
         "pfEditor" => {
             let p = editor_portfolio(&v["portfolio"])?;
             let problems: Vec<String> = p.problems().into_iter().map(String::from).collect();
@@ -256,7 +213,49 @@ fn swift_int(s: &str) -> Option<i64> {
 
 /// CustomTheme.apply(_:to:) on a ChartTheme as Swift encodes it, in the order Swift's dictionary gave the colors:
 /// sets colors by key ("background", "ma1"…"ma8", "series1"…"series15"); returns the keys it didn't take.
-fn apply_colors(t: &mut Value, colors: &[(String, String)]) -> Vec<String> {
+/// CustomThemes.uniqueName: "My theme", "My theme 2"… among the custom themes' names and the built-in families'.
+pub(crate) fn theme_unique_name(names: &[String], base: &str) -> String {
+    let taken: Vec<String> = names.iter().chain(theme::families().iter().map(|f| &f.name)).map(|n| n.to_lowercase()).collect();
+    let (mut n, mut k) = (base.to_string(), 2);
+    while taken.contains(&n.to_lowercase()) {
+        n = format!("{base} {k}");
+        k += 1;
+    }
+    n
+}
+
+/// CustomTheme.normalize: the variants' ids, kinds and names follow the theme's (a Swift CustomTheme as JSON).
+pub(crate) fn theme_normalize(t: &mut Value) {
+    let (id, name) = (t["id"].as_str().unwrap_or("").to_string(), t["name"].as_str().unwrap_or("").to_string());
+    for (k, dark) in [("light", false), ("dark", true)] {
+        t[k]["id"] = json!(format!("{id}-{k}"));
+        t[k]["dark"] = json!(dark);
+        t[k]["name"] = json!(format!("{name} {}", if dark { "Dark" } else { "Light" }));
+    }
+}
+
+/// CustomTheme.colors(of:): a variant's editable colors by key (ma1…, series1… too).
+pub(crate) fn theme_colors(c: &Value) -> serde_json::Map<String, Value> {
+    let mut m = serde_json::Map::new();
+    for (k, _, _) in theme::COLOR_KEYS {
+        m.insert(k.to_string(), c[k].clone());
+    }
+    for (key, p) in [("movingAverages", "ma"), ("series", "series")] {
+        for (i, x) in c[key].as_array().into_iter().flatten().enumerate() {
+            m.insert(format!("{p}{}", i + 1), x.clone());
+        }
+    }
+    m
+}
+
+/// CustomThemes.export: one theme as the exported file's text.
+pub(crate) fn theme_export(t: &Value) -> String {
+    let o = json!({"chartizerTheme": 1, "name": t["name"], "light": theme_colors(&t["light"]), "dark": theme_colors(&t["dark"]),
+                   "monospaced": t["light"]["monospaced"]});
+    chartizer_core::swift_json::serialization(&o)
+}
+
+pub(crate) fn apply_colors(t: &mut Value, colors: &[(String, String)]) -> Vec<String> {
     let mut unknown = vec![];
     for (k, v) in colors {
         let Some(hex) = theme::normalized_hex(v) else {

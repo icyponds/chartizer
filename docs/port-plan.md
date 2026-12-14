@@ -490,6 +490,19 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
       follows (`changes.viewOffset`). get_volume_profile stays in Swift for now: the Mac's answer builds profiles from
       dates and finer bars it fetches, the core's from the view. control-compare against (e2b): 0 of 272 differ, and a
       two-chart grid script (zoom and scales per chart, reset, margin, undo, pane stretch and moves) answers the same.
+    - [x] (e3a) The file commands, in the Mac's answer shapes, with or without a chart window: the watchlists
+      (list / select / create / rename / delete / move_watchlist, watchlist_add / remove / move_symbol, add / rename /
+      remove_section, collapse_section; control/lists.rs on watchlists.json with the Store's own edits,
+      `watchlist::Lists` and `Watchlist::swift_edit`; collapsed sections keyed "<list id>|<SECTION>" in prefs.json as
+      the watchlist's toggle keeps them), the layouts (list / load / save / rename / delete_layout; control/mac_layouts.rs:
+      the Store's layouts, the built-in Default and the chart captured as a layout go in as `state.macLayouts`, the
+      edits are layouts.rs's `swift_layouts_apply`) and the themes and appearance (list / create / get / update /
+      delete / export / import_theme, get / set_appearance, set_theme with `reset_colors`; control/mac_themes.rs on the
+      Swift CustomTheme values and the theme picks, with swift_files.rs's normalize / colors / export). What changed
+      comes back as `changes.watchlists` / `macLayouts` / `applyLayout` / `macThemes` / `prefsFile` and goes through the
+      Store's setters (CoreControl.takeFiles), so undo and saving stay the Store's; the Swift runners are gone. The
+      other shells keep the core's own shapes (no `state.macLayouts` / `macThemes`). control-compare against (e2c):
+      0 of 290 differ (18 new theme and appearance calls).
 
 ### 8. AI control
 - [x] The 46 Swift-only commands in the core (control/more.rs: same names, parameters, descriptions; window / tab
@@ -516,7 +529,7 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
   take its parameters where the core has the state. `scripts/control-compare.py both` old vs new app: 271 of 272
   answers identical, the tool list being the one difference (get_timeframes). Keys, sign-ins, broker credentials, the
   FRED key and the AI-control switch stay unchangeable and unreadable via MCP.
-- [ ] Open item for step 7 (the Mac on session.rs; step 7 (e) is moving them: (e1) the live chart's reads, (e2a)/(e2b) its first changing commands): the ~85 session commands (chart, studies, drawings, layouts,
+- [ ] Open item for step 7 (the Mac on session.rs; step 7 (e) is moving them: (e1) the live chart's reads, (e2a)–(e2c) its changing commands, (e3a) watchlists, layouts and themes): the ~85 session commands (chart, studies, drawings, layouts,
   watchlists, portfolios, themes, settings, grid) stay in Control.swift until the Mac's chart runs on the core's
   Session; then switch them to cz_control, and the window / tab commands to the core's `validate` (its messages and
   required parameters still differ from the Mac's: the Mac checks the window first, e.g. "No window 0; there are 1").

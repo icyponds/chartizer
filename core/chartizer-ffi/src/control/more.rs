@@ -414,11 +414,11 @@ pub(super) fn edit_prefs(ctx: &mut Ctx, f: impl FnOnce(&mut Map<String, Value>))
     set_prefs_text(ctx, chartizer_core::prefs::file_text(&m));
 }
 
-fn pref_strings(m: &Map<String, Value>, k: &str) -> Vec<String> {
+pub(super) fn pref_strings(m: &Map<String, Value>, k: &str) -> Vec<String> {
     m.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
 }
 
-fn set_or_remove(m: &mut Map<String, Value>, k: &str, v: Value) {
+pub(super) fn set_or_remove(m: &mut Map<String, Value>, k: &str, v: Value) {
     let empty = v.is_null() || v.as_array().is_some_and(|a| a.is_empty()) || v.as_object().is_some_and(|o| o.is_empty());
     if empty {
         m.remove(k);
@@ -676,7 +676,6 @@ pub(super) fn exec_more(ctx: &mut Ctx, name: &str, a: &Args) -> Option<R> {
         "list_panes" => ctx.s().map(|s| pane_list(s)),
         "move_pane" | "move_indicator_pane" => panes(ctx, name, a),
         "get_visual_order" | "set_visual_order" => layers(ctx, name, a),
-        "collapse_section" => collapse(ctx, a),
         "get_settings" | "set_setting" => settings(ctx, name, a),
         "list_data_sources" | "set_data_sources" | "disconnect_broker" => brokers(ctx, name, a),
         "list_crypto_feeds" | "set_crypto_feed" => crypto(ctx, name, a),
@@ -860,21 +859,6 @@ fn layers(ctx: &mut Ctx, name: &str, a: &Args) -> R {
 }
 
 // MARK: - Watchlist sections
-
-fn collapse(ctx: &mut Ctx, a: &Args) -> R {
-    let n = a.need("name")?.to_uppercase();
-    let want = a.bool("collapsed").unwrap_or(true);
-    let mut cur = pref_strings(&prefs_map(ctx), "watchlist.collapsed");
-    if cur.contains(&n) != want {
-        if want {
-            cur.push(n);
-        } else {
-            cur.retain(|x| *x != n);
-        }
-        edit_prefs(ctx, |m| set_or_remove(m, "watchlist.collapsed", json!(cur)));
-    }
-    Ok(json!("ok"))
-}
 
 // MARK: - Settings (SettingsCommands.swift)
 

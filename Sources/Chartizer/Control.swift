@@ -112,34 +112,6 @@ extension Study {
 enum AppCommands {
     static func find(_ name: String) -> AppCommand? { all.first { $0.name == name } }
 
-    static func listInfo(_ w: Watchlist) -> [String: Any] {
-        var sections: [[String: Any]] = [], cur: [String: Any] = ["name": NSNull(), "symbols": [String]()]
-        for s in w.symbols {
-            if Watchlist.isHeader(s) { sections.append(cur); cur = ["name": String(s.dropFirst(3)), "symbols": [String]()] }
-            else { cur["symbols"] = (cur["symbols"] as! [String]) + [s] }
-        }
-        sections.append(cur)
-        let names = Dictionary(w.symbols.filter { !Watchlist.isHeader($0) }.compactMap { s in SymbolNames.shared.legendLabel(s).map { (s, $0) } },
-                               uniquingKeysWith: { a, _ in a })
-        return ["id": w.id.uuidString, "name": w.name, "names": names,
-                "sections": sections.filter { ($0["name"] is String) || !($0["symbols"] as! [String]).isEmpty }]
-    }
-
-    private static func list(_ store: Store, _ a: CommandArgs) throws -> Int {
-        if let n = a.optString("list") {
-            guard let i = store.watchlists.firstIndex(where: { $0.name.lowercased() == n.lowercased() }) else { throw ControlError("No watchlist named \(n)") }
-            return i
-        }
-        guard let i = store.watchlists.firstIndex(where: { $0.id == store.currentList?.id }) else { throw ControlError("No watchlist") }
-        return i
-    }
-
-    private static func layout(_ store: Store, _ name: String) throws -> ChartLayout {
-        guard let l = store.allLayouts.first(where: { $0.name.lowercased() == name.lowercased() }) else { throw ControlError("No layout named \(name)") }
-        return l
-    }
-
-
     static func layerList(_ s: Store) -> [String: Any] {
         ["back_to_front": s.resolvedLayers.map { k -> [String: Any] in
             var d: [String: Any] = ["item": k, "name": Layers.title(k, studies: s.studies)]
@@ -150,18 +122,12 @@ enum AppCommands {
          "custom": !s.layerOrder.isEmpty]
     }
 
-
     /// The study an `id` names: its id, else the first of that kind.
     private static func study(_ store: Store, _ a: CommandArgs) throws -> Int {
         let key = try a.string("id")
         if let i = store.studies.firstIndex(where: { $0.id.uuidString == key.uppercased() }) { return i }
         if let k = studyKind(key), let i = store.studies.firstIndex(where: { $0.kind == k }) { return i }
         throw ControlError("No indicator \(key) on the chart")
-    }
-
-    static func appearanceInfo(_ s: Store) -> [String: Any] {
-        ["mode": s.appearance.rawValue, "light_theme": s.lightTheme, "dark_theme": s.darkTheme,
-         "system_dark": ThemeState.shared.systemDark, "showing": s.chartTheme, "dark": s.showsDark]
     }
 
     static func state(_ s: Store) -> [String: Any] {
@@ -371,8 +337,6 @@ enum AppCommands {
             return ["image_png_base64": png.base64EncodedString()]
         })
 
-        // Chart
-
         // Indicators
         c.append(AppCommand(name: "get_volume_profile") { (s: Store, a: CommandArgs) async throws -> Any in
             let st = s.studies[try study(s, a)]
@@ -403,186 +367,6 @@ enum AppCommands {
                         }
                         return d
                     }]
-        })
-        c.append(AppCommand(name: "list_themes") { (s: Store, _: CommandArgs) async throws -> Any in
-            ChartTheme.families.map { f in
-                ["family": f.id, "name": f.name, "light": f.light.id, "dark": f.dark.id,
-                 "picked_light": s.lightTheme == f.light.id, "picked_dark": s.darkTheme == f.dark.id,
-                 "showing": s.chartTheme == f.light.id || s.chartTheme == f.dark.id, "custom": f.isCustom] as [String: Any]
-            }
-        })
-        let colorKeysDoc = "Color keys: " + CustomTheme.colorKeys.map(\.key).joined(separator: ", ") + ", ma1…ma8, series1…series15. Values are hex (#RRGGBB)."
-        func themeInfo(_ t: CustomTheme) -> [String: Any] {
-            ["id": t.id, "name": t.name, "light": CustomTheme.colors(of: t.light), "dark": CustomTheme.colors(of: t.dark),
-             "monospaced": t.light.monospaced]
-        }
-        func customTheme(_ a: CommandArgs) throws -> CustomTheme {
-            let k = try a.string("theme")
-            guard let t = CustomThemes.shared.theme(k) else { throw ControlError("No custom theme \(k); list_themes shows them (custom: true)") }
-            return t
-        }
-        c.append(AppCommand(name: "create_theme") { (s: Store, a: CommandArgs) async throws -> Any in
-            var t = s.createCustomTheme(name: a.optString("name") ?? "My theme", from: a.optString("from"))
-            var unknown = CustomTheme.apply((a.object("light") as? [String: String]) ?? [:], to: &t.light)
-            unknown += CustomTheme.apply((a.object("dark") as? [String: String]) ?? [:], to: &t.dark)
-            CustomThemes.shared.update(t)
-            var out = themeInfo(CustomThemes.shared.theme(t.id) ?? t)
-            if !unknown.isEmpty { out["ignored"] = unknown }
-            return out
-        })
-        c.append(AppCommand(name: "get_theme") { (s: Store, a: CommandArgs) async throws -> Any in
-            themeInfo(try customTheme(a))
-        })
-        c.append(AppCommand(name: "update_theme") { (s: Store, a: CommandArgs) async throws -> Any in
-            var t = try customTheme(a)
-            if let n = a.optString("name"), !n.isEmpty { t.name = n }
-            var unknown = CustomTheme.apply((a.object("light") as? [String: String]) ?? [:], to: &t.light)
-            unknown += CustomTheme.apply((a.object("dark") as? [String: String]) ?? [:], to: &t.dark)
-            if let m = a.bool("monospaced") { t.light.monospaced = m; t.dark.monospaced = m }
-            CustomThemes.shared.update(t)
-            var out = themeInfo(CustomThemes.shared.theme(t.id) ?? t)
-            if !unknown.isEmpty { out["ignored"] = unknown }
-            return out
-        })
-        c.append(AppCommand(name: "delete_theme") { (s: Store, a: CommandArgs) async throws -> Any in
-            let t = try customTheme(a)
-            s.deleteCustomTheme(t.id)
-            return CustomThemes.shared.families.map(\.name)
-        })
-        c.append(AppCommand(name: "export_theme") { (s: Store, a: CommandArgs) async throws -> Any in
-            String(decoding: CustomThemes.shared.export(try customTheme(a)), as: UTF8.self)
-        })
-        c.append(AppCommand(name: "import_theme") { (s: Store, a: CommandArgs) async throws -> Any in
-            let t = try CustomThemes.shared.importTheme(Data(try a.string("json").utf8))
-            s.pickFamily(t.id)
-            return themeInfo(t)
-        })
-        c.append(AppCommand(name: "get_appearance") { (s: Store, _: CommandArgs) async throws -> Any in
-            appearanceInfo(s)
-        })
-        c.append(AppCommand(name: "set_appearance") { (s: Store, a: CommandArgs) async throws -> Any in
-            if let t = a.optString("light_theme") {
-                guard let th = ChartTheme.named(t), !th.dark else { throw ControlError("\(t) isn't a light theme") }
-                s.lightTheme = th.id
-            }
-            if let t = a.optString("dark_theme") {
-                guard let th = ChartTheme.named(t), th.dark else { throw ControlError("\(t) isn't a dark theme") }
-                s.darkTheme = th.id
-            }
-            if let m = a.optString("mode") {
-                guard let v = AppearanceMode(rawValue: m) else { throw ControlError("Unknown mode \(m)") }
-                s.appearance = v
-            }
-            return appearanceInfo(s)
-        })
-        c.append(AppCommand(name: "set_theme") { (s: Store, a: CommandArgs) async throws -> Any in
-            if let t = a.optString("theme") {
-                if let v = a.optString("variant") {
-                    guard let f = ChartTheme.family(t) else { throw ControlError("Unknown theme \(t)") }
-                    s.pickTheme(v == "dark" ? f.dark.id : f.light.id)
-                } else if let f = ChartTheme.families.first(where: { $0.id == t.lowercased() || $0.name.lowercased() == t.lowercased() }) {
-                    s.pickFamily(f.id)
-                } else if let th = ChartTheme.named(t) {
-                    s.pickTheme(th.id)
-                } else { throw ControlError("Unknown theme \(t)") }
-            }
-            if a.bool("reset_colors") == true { s.resetColorsToTheme() }
-            return appearanceInfo(s)
-        })
-
-        // Compares
-
-        // Drawings
-
-        // Layouts
-        c.append(AppCommand(name: "list_layouts") { (s: Store, _: CommandArgs) async throws -> Any in
-            s.allLayouts.map { ["name": $0.name, "current": $0.id == s.currentLayoutID, "timeframe": $0.interval.rawValue,
-                                "chart_type": $0.chartStyle.type.rawValue, "indicators": $0.studies.map(\.kind.short), "symbol": $0.symbol ?? NSNull()] }
-        })
-        c.append(AppCommand(name: "load_layout") { (s: Store, a: CommandArgs) async throws -> Any in
-            s.applyLayout(try layout(s, try a.string("name"))); return s.currentLayout.name
-        })
-        c.append(AppCommand(name: "save_layout") { (s: Store, a: CommandArgs) async throws -> Any in
-            if let b = a.bool("include_symbol") { s.layoutIncludesSymbol = b }
-            if let n = a.optString("name") {
-                if let l = s.layouts.first(where: { $0.name.lowercased() == n.lowercased() }) { s.currentLayoutID = l.id; s.saveCurrentLayout() }
-                else { s.saveLayoutAs(n) }
-            } else {
-                guard s.currentLayoutID != ChartLayout.defaultID else { throw ControlError("The built-in Default can't be overwritten; pass a name") }
-                s.saveCurrentLayout()
-            }
-            return s.currentLayout.name
-        })
-        c.append(AppCommand(name: "rename_layout") { (s: Store, a: CommandArgs) async throws -> Any in
-            let l = try layout(s, try a.string("name"))
-            guard l.id != ChartLayout.defaultID else { throw ControlError("The built-in Default can't be renamed") }
-            s.renameLayout(l.id, to: try a.string("new_name")); return "renamed"
-        })
-        c.append(AppCommand(name: "delete_layout") { (s: Store, a: CommandArgs) async throws -> Any in
-            let l = try layout(s, try a.string("name"))
-            guard l.id != ChartLayout.defaultID else { throw ControlError("The built-in Default can't be deleted") }
-            s.deleteLayout(l.id); return "deleted"
-        })
-
-        // Watchlists
-        c.append(AppCommand(name: "list_watchlists") { (s: Store, _: CommandArgs) async throws -> Any in
-            s.watchlists.map(listInfo)
-        })
-        c.append(AppCommand(name: "select_watchlist") { (s: Store, a: CommandArgs) async throws -> Any in
-            let i = try list(s, a); s.selectedListID = s.watchlists[i].id; return s.watchlists[i].name
-        })
-        c.append(AppCommand(name: "create_watchlist") { (s: Store, a: CommandArgs) async throws -> Any in
-            s.addList(try a.string("name"))
-            let syms = (a.raw["symbols"] as? [Any] ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            if !syms.isEmpty, let i = s.watchlists.indices.last {
-                s.watchlists[i].symbols = syms.map { $0.hasPrefix("###") ? $0 : $0.uppercased() }
-            }
-            return s.watchlists.map(\.name)
-        })
-        c.append(AppCommand(name: "rename_watchlist") { (s: Store, a: CommandArgs) async throws -> Any in
-            let i = try list(s, a); s.renameList(s.watchlists[i].id, to: try a.string("new_name")); return s.watchlists.map(\.name)
-        })
-        c.append(AppCommand(name: "delete_watchlist") { (s: Store, a: CommandArgs) async throws -> Any in
-            let i = try list(s, a)
-            guard s.watchlists.count > 1 else { throw ControlError("Can't delete the only watchlist") }
-            s.deleteList(s.watchlists[i].id); return s.watchlists.map(\.name)
-        })
-        c.append(AppCommand(name: "move_watchlist") { (s: Store, a: CommandArgs) async throws -> Any in
-            let i = try list(s, a); s.moveList(s.watchlists[i].id, by: try a.string("direction") == "left" ? -1 : 1); return s.watchlists.map(\.name)
-        })
-        c.append(AppCommand(name: "watchlist_add") { (s: Store, a: CommandArgs) async throws -> Any in
-            let i = try list(s, a), sym = try a.string("symbol").uppercased().replacingOccurrences(of: " ", with: "")
-            guard !s.watchlists[i].symbols.contains(sym) else { return "already there" }
-            if let after = a.optString("after")?.uppercased(), let k = s.watchlists[i].symbols.firstIndex(of: after) {
-                s.watchlists[i].symbols.insert(sym, at: k + 1)
-            } else {
-                s.watchlists[i].add(sym, toSection: a.optString("section"))
-            }
-            Task { await s.refreshQuotes() }
-            return listInfo(s.watchlists[i])
-        })
-        c.append(AppCommand(name: "watchlist_remove") { (s: Store, a: CommandArgs) async throws -> Any in
-            let i = try list(s, a), sym = try a.string("symbol").uppercased()
-            s.watchlists[i].symbols.removeAll { $0.uppercased() == sym }; return listInfo(s.watchlists[i])
-        })
-        c.append(AppCommand(name: "watchlist_move_symbol") { (s: Store, a: CommandArgs) async throws -> Any in
-            let i = try list(s, a); s.watchlists[i].move(try a.string("symbol").uppercased(), toSection: a.optString("section")); return listInfo(s.watchlists[i])
-        })
-        c.append(AppCommand(name: "add_section") { (s: Store, a: CommandArgs) async throws -> Any in
-            let i = try list(s, a); s.watchlists[i].addSection(try a.string("name"), before: a.optString("before")?.uppercased()); return listInfo(s.watchlists[i])
-        })
-        c.append(AppCommand(name: "rename_section") { (s: Store, a: CommandArgs) async throws -> Any in
-            let i = try list(s, a); s.watchlists[i].renameSection(try a.string("name").uppercased(), to: try a.string("new_name")); return listInfo(s.watchlists[i])
-        })
-        c.append(AppCommand(name: "remove_section") { (s: Store, a: CommandArgs) async throws -> Any in
-            let i = try list(s, a), n = try a.string("name").uppercased()
-            if a.bool("with_symbols") == true { s.watchlists[i].deleteSectionAndTickers(n) } else { s.watchlists[i].removeSection(n) }
-            return listInfo(s.watchlists[i])
-        })
-        c.append(AppCommand(name: "collapse_section") { (s: Store, a: CommandArgs) async throws -> Any in
-            let n = try a.string("name").uppercased()
-            if s.isCollapsed(n) != (a.bool("collapsed") ?? true) { s.toggleCollapsed(n) }
-            return "ok"
         })
 
         // Panels and settings
@@ -714,7 +498,7 @@ enum AppCommands {
     /// Runs a command for an agent: the core checks the arguments (or runs it), then toast and undo snapshot for changes.
     static func run(_ name: String, _ args: [String: Any], store: Store) async throws -> Any {
         if CoreControl.runByCore.contains(name) { return try await CoreControl.run(name, args, store: store) }
-        let checked = try CoreControl.check(name, args, state: ["cells": CoreControl.cells(store)])
+        let checked = try CoreControl.check(name, args)
         let onChart: Bool = CoreControl.runOnChart.contains(name)
         let c: AppCommand? = find(name)
         guard onChart || c != nil else { throw ControlError("Unknown command \(name)") }
