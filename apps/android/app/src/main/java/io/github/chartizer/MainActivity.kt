@@ -442,6 +442,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
         android.util.Log.i("Chartizer", "undo hook: first study $first, snapshot ${model.lastSnap != null}")
         val id = first ?: return@LaunchedEffect
         if (model.lastSnap == null) model.lastSnap = model.snapNow()
+        delay(1500) // past the second in which edits are one step: adding the launch's indicators is a step of its own
         model.cmd("removeStudy", "id" to id)
         model.afterSettingsChange()
         delay(1200)
