@@ -557,6 +557,19 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
             }
             r
         }
+        // Index names' sources (the Feed menu): `{"fn":"indexFeeds","symbol"}` → list_index_feeds' answer or null;
+        // `{"fn":"indexFeedSet","prefs","symbol","feed"}` (feed "automatic" for none) → `{"prefs"}` (the new prefs.json
+        // text, picks loaded) or `{"error"}`. `{"fn":"perpStats","symbol","demo"?}` (blocks) → get_perp_stats' answer,
+        // with "line" ("funding 0.0013%/1h · OI $1.24B"), or `{"error"}`.
+        "indexFeeds" => chartizer_data::index::info(v["symbol"].as_str().unwrap_or("")).unwrap_or(Value::Null),
+        "indexFeedSet" => match chartizer_data::index::set_choice(v["prefs"].as_str().unwrap_or("{}"), v["symbol"].as_str().unwrap_or(""), v["feed"].as_str()) {
+            Ok(t) => json!({"prefs": t}),
+            Err(e) => json!({"error": e}),
+        },
+        "perpStats" => {
+            let r = control::run(None, &json!({"command": "get_perp_stats", "args": {"symbol": v["symbol"]}, "state": {"demo": v["demo"]}}));
+            if r["ok"] == true { r["result"].clone() } else { json!({"error": r["error"]}) }
+        }
         // Ticker logos: which one (logoKind), the disk copy, fetch / re-check, keep (swift_data.rs; chartizer_data::logos).
         f if f.starts_with("logo") => swift_call::call(v),
         // The Mac and iOS apps (swift_call.rs; they call it through cz_swift_call).

@@ -13,8 +13,8 @@ over from the port (`docs/port-plan.md`).
   commands: Keychain, iCloud Drive, the Mac's routing). The core defines and checks them all.
 - The core's argument messages for window commands differ from the Mac's (the Mac checks the window first, e.g.
   "No window 0; there are 1").
-- `list_index_feeds`, `set_index_feed` and `get_perp_stats` aren't in the core yet: the Mac answers them, Linux and
-  Windows answer that they aren't available (parity.md open items 1 and 2).
+- `list_index_feeds` and `set_index_feed` are the core's too now (chartizer_data::index `info` / `set_choice`), but the
+  Mac still answers them in Swift (Control.swift); `get_perp_stats` is the core's everywhere.
 - Done on the Mac only: `set_theme` `reset_colors`, `set_price_scale` for an indicator pane, `set_toggles`
   `locked`; and `chart` / `window` arguments for a chart other than the active one (the core answers for the active
   one).
