@@ -97,7 +97,7 @@ pub fn run(state: &Shared, ui: &Rc<Ui>) {
 }
 
 fn read(name: &str) -> Option<String> {
-    std::fs::read_to_string(config_dir().join(name)).ok()
+    crate::user_read(config_dir().join(name))
 }
 
 /// Reads synced files back in after a pass brought changes from another device (Store.reloadSynced).

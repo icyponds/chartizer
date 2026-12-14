@@ -40,6 +40,7 @@ pub mod session;
 pub mod symbols;
 pub mod timezones;
 pub mod ui_state;
+pub mod userfile;
 pub mod strategies;
 pub mod swift_json;
 pub mod sync;

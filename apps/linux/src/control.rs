@@ -43,14 +43,14 @@ fn prefs_path() -> PathBuf {
 
 /// The saved switch (off unless the person turned it on).
 pub fn saved() -> bool {
-    std::fs::read_to_string(prefs_path()).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|v| v[PREF_KEY].as_bool()).unwrap_or(false)
+    crate::user_read(prefs_path()).and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|v| v[PREF_KEY].as_bool()).unwrap_or(false)
 }
 
 fn save(on: bool) {
-    let mut v: Value = std::fs::read_to_string(prefs_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    let mut v: Value = crate::user_read(prefs_path()).and_then(|s| serde_json::from_str(&s).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
     v[PREF_KEY] = json!(on);
     let _ = std::fs::create_dir_all(config_dir());
-    let _ = std::fs::write(prefs_path(), serde_json::to_string_pretty(&v).unwrap_or_default());
+    crate::user_write(prefs_path(), serde_json::to_string_pretty(&v).unwrap_or_default());
 }
 
 pub fn running() -> bool {
@@ -217,7 +217,7 @@ pub(crate) fn state_json(state: &Shared) -> Value {
         "watchlists": st.lists.to_json(),
         "layouts": st.grid.layouts.to_json().to_string(),
         "portfolios": crate::portfolios::read(),
-        "strategies": std::fs::read_to_string(config_dir().join("strategies.json")).unwrap_or_default(),
+        "strategies": crate::user_read(config_dir().join("strategies.json")).unwrap_or_default(),
         "demo": env("CHARTIZER_DEMO").is_some(),
         "symbol": st.s.symbol,
         "interval": st.s.interval.name(),
@@ -439,22 +439,22 @@ fn apply(state: &Shared, ui: &Rc<Ui>, ch: &Value) {
     if let Some(text) = ch["layouts"].as_str() {
         let f = LayoutFile::parse(text);
         let _ = std::fs::create_dir_all(config_dir());
-        let _ = std::fs::write(config_dir().join("layouts.json"), serde_json::to_string_pretty(&f.to_json()).unwrap_or_default());
+        crate::user_write(config_dir().join("layouts.json"), serde_json::to_string_pretty(&f.to_json()).unwrap_or_default());
         state.borrow_mut().grid.layouts = f;
     }
     if let Some(text) = ch["portfolios"].as_str() {
         let _ = std::fs::create_dir_all(config_dir());
-        let _ = std::fs::write(config_dir().join("portfolios.json"), text);
+        crate::user_write(config_dir().join("portfolios.json"), text);
         chartizer_ffi::call(&json!({"fn": "setPortfolios", "file": text}));
     }
     if let Some(text) = ch["strategies"].as_str() {
         let _ = std::fs::create_dir_all(config_dir());
-        let _ = std::fs::write(config_dir().join("strategies.json"), text);
+        crate::user_write(config_dir().join("strategies.json"), text);
     }
     if let Some(text) = ch["themes"].as_str() {
         // The core holds the custom themes already; themes.json keeps them.
         let _ = std::fs::create_dir_all(config_dir());
-        let _ = std::fs::write(config_dir().join("themes.json"), text);
+        crate::user_write(config_dir().join("themes.json"), text);
     }
     // A prefs.json edit by a command (collapse_section and the others the core writes itself).
     if let Some(on) = ch["toolRailCollapsed"].as_bool() {

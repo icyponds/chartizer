@@ -12,7 +12,7 @@ namespace Chartizer;
 public sealed partial class MainWindow
 {
     private static string PortfoliosPath => Path.Combine(ConfigDir, "portfolios.json");
-    private static string ReadPortfolios() => File.Exists(PortfoliosPath) ? File.ReadAllText(PortfoliosPath) : "";
+    private static string ReadPortfolios() => ReadUser(PortfoliosPath) ?? "";
 
     /// <summary>At start: the data layer learns the saved portfolios, so "PF:NAME" charts and quotes.</summary>
     private static void InitPortfolios() => Native.Call(new JsonObject { ["fn"] = "setPortfolios", ["file"] = ReadPortfolios() }.ToJsonString());
@@ -36,7 +36,7 @@ public sealed partial class MainWindow
             {
                 file = (string)r["file"]!;
                 Directory.CreateDirectory(ConfigDir);
-                File.WriteAllText(PortfoliosPath, file);
+                WriteUser(PortfoliosPath, file);
             }
             if ((string?)r["id"] is string nid) id = nid;
             if ((string?)r["watchlists"] is string wl) { watchlistJson = wl; SaveWatchlist(); ShowWatchlist(); }

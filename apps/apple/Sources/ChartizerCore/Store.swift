@@ -702,7 +702,7 @@ final class Store {
 
     private func loadUIState() {
         // Missing or unreadable file: keep the defaults.
-        if let d = try? Data(contentsOf: Self.settingsURL), let u = Self.decodeUIState(d) {
+        if let d = UserFile.read(Self.settingsURL), let u = Self.decodeUIState(d) {
             locked = u.locked; logScale = u.logScale; inverted = u.inverted; autoScale = u.autoScale
             drawings = u.drawings
             compareSymbols = u.compareSymbols
@@ -724,7 +724,7 @@ final class Store {
     /// settings.json without what is per device (symbol, timeframe, compares, panel width), after a sync.
     func reloadSharedUIState() {
         MagnetState.shared.reload()
-        guard let d = try? Data(contentsOf: Self.settingsURL), let u = Self.decodeUIState(d) else { return }
+        guard let d = UserFile.read(Self.settingsURL), let u = Self.decodeUIState(d) else { return }
         if locked != u.locked { locked = u.locked }
         if logScale != u.logScale { logScale = u.logScale }
         if inverted != u.inverted { inverted = u.inverted }
@@ -811,7 +811,7 @@ final class Store {
                         appearance: appearance, lightTheme: lightTheme, darkTheme: darkTheme, zoom: zoomBars.isEmpty ? nil : zoomBars)
         guard let t = Self.settingsText(u) else { return }
         try? FileManager.default.createDirectory(at: Self.settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data(t.utf8).write(to: Self.settingsURL, options: .atomic)
+        UserFile.write(Data(t.utf8), to: Self.settingsURL)
         LocalWatchlists.save(watchlists, selected: selectedListID)
     }
 

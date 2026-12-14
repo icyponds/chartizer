@@ -194,7 +194,7 @@ struct CustomTheme: Codable, Identifiable, Equatable, Sendable {
     private init() { families = Self.load() }
 
     static func load() -> [CustomTheme] {
-        guard let d = try? Data(contentsOf: url) else { return [] }
+        guard let d = UserFile.read(url) else { return [] }
         return (try? JSONDecoder().decode([CustomTheme].self, from: d)) ?? []
     }
     func reload() { let f = Self.load(); if f != families { families = f; ThemeState.shared.revision += 1 } }
@@ -203,7 +203,7 @@ struct CustomTheme: Codable, Identifiable, Equatable, Sendable {
         ThemeState.shared.revision += 1
         guard let t = Self.text(f) else { return }
         try? FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data(t.utf8).write(to: Self.url, options: .atomic)
+        UserFile.write(Data(t.utf8), to: Self.url)
     }
 
     /// themes.json's text (the Rust core writes it as Swift's encoder did).

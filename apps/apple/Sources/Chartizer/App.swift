@@ -29,6 +29,7 @@ struct ChartizerApp: App {
                 .environment(store)
                 .frame(minWidth: 900, minHeight: 560)
                 .overlay(alignment: .bottom) { AgentToastView().environment(store) }
+                .modifier(UserFileNotices())
                 .onAppear {
                     // Test copies (another bundle id) open in the background and never take the keyboard from you.
                     // The data check (CHARTIZER_VALIDATE) only prints: no AI-control socket (it would take over the running

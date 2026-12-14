@@ -45,7 +45,7 @@ suspend fun ChartModel.undoRedo(op: String, demo: Boolean) {
         back.optJSONObject("settings")?.let { cmd("applySettings", "settings" to it) }
         back.optString("watchlists").takeIf { it.isNotEmpty() && it != watchlistJson }?.let { w ->
             watchlistJson = w
-            watchlistFile.writeText(w)
+            writeUser(watchlistFile, w)
             showWatchlist()
         }
         selectedSeries = null

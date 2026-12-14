@@ -30,9 +30,11 @@ public sealed partial class MainWindow
     private void InitSync()
     {
         syncStamp = (string?)SyncCall(new JsonObject { ["fn"] = "syncStamp" })?["stamp"] ?? "";
-        // A local save: synced once the files have been still for a tick (2–4 s).
+        // A local save: synced once the files have been still for a tick (2–4 s). The same tick shows the notices of
+        // the user's files (ShowFileNotices).
         syncStampTimer.Tick += (_, _) =>
         {
+            ShowFileNotices();
             if ((bool?)SyncCall(new JsonObject { ["fn"] = "syncStatus" })?["enabled"] != true) return;
             var now = (string?)SyncCall(new JsonObject { ["fn"] = "syncStamp" })?["stamp"] ?? "";
             if (now == syncStamp) { syncPendingStamp = null; return; }
@@ -69,16 +71,16 @@ public sealed partial class MainWindow
         if (names.Count == 0) return;
         if (names.Contains("watchlists.json") && File.Exists(WatchlistPath))
         {
-            watchlistJson = Native.Watchlists(File.ReadAllText(WatchlistPath), Convert.ToHexString(Guid.NewGuid().ToByteArray()));
+            watchlistJson = Native.Watchlists((ReadUser(WatchlistPath) ?? ""), Convert.ToHexString(Guid.NewGuid().ToByteArray()));
             ShowWatchlist();
             RefreshQuotes();
         }
-        if (names.Contains("layouts.json")) layoutsFile = File.Exists(LayoutsPath) ? File.ReadAllText(LayoutsPath) : "";
+        if (names.Contains("layouts.json")) layoutsFile = ReadUser(LayoutsPath) ?? "";
         if (names.Contains("portfolios.json")) InitPortfolios();
         if (names.Contains("themes.json")) LoadThemes();
         if (names.Contains("prefs.json") && File.Exists(PrefsPath))
         {
-            try { if (JsonNode.Parse(File.ReadAllText(PrefsPath)) is JsonObject p) ApplyPrefsAll(p); } catch (JsonException) { }
+            try { if (JsonNode.Parse(ReadUser(PrefsPath) ?? "null") is JsonObject p) ApplyPrefsAll(p); } catch (JsonException) { }
             ApplyAppearance();
             WatchlistPrefsChanged();
             BuildIntervalChips();

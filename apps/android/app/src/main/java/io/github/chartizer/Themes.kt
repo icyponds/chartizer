@@ -36,7 +36,7 @@ val customThemesRevision = mutableIntStateOf(0)
 
 /** themes.json at start (before prefs.json, so prefs naming a custom theme keep it). */
 fun ChartModel.loadCustomThemes() {
-    val file = if (customThemesFile.exists()) runCatching { customThemesFile.readText() }.getOrDefault("[]") else "[]"
+    val file = readUser(customThemesFile) ?: "[]"
     call(JSONObject().put("fn", "themesLoad").put("file", file))
 }
 
@@ -55,7 +55,7 @@ private fun themesList(): JSONObject = call(JSONObject().put("fn", "themesList")
 private fun ChartModel.themeEdit(req: JSONObject): JSONObject {
     val r = call(req)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject().put("error", "No answer from the core.")
     if (r.has("error")) return r
-    r.optString("file").takeIf { it.isNotEmpty() }?.let { customThemesFile.writeText(it) }
+    r.optString("file").takeIf { it.isNotEmpty() }?.let { writeUser(customThemesFile, it) }
     setPref(JSONObject())
     customThemesRevision.intValue++
     return r

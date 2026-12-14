@@ -22,7 +22,7 @@ public sealed partial class MainWindow
 
     private void InitFeeds()
     {
-        var prefs = File.Exists(PrefsPath) ? File.ReadAllText(PrefsPath) : "";
+        var prefs = ReadUser(PrefsPath) ?? "";
         Call(new JsonObject { ["fn"] = "cryptoFeedsLoad", ["prefs"] = prefs, ["cacheDir"] = CryptoCacheDir });
         ToolTipService.SetToolTip(feedButton, "Where the prices come from. Pick an exchange, spot or perpetual; Default joins older daily history from the exchange that goes back furthest.");
         feedButton.Click += async (_, _) => await ShowFeedMenu();
@@ -137,22 +137,22 @@ public sealed partial class MainWindow
 
     private void SetIndexFeed(string symbol, string feed)
     {
-        var prefs = File.Exists(PrefsPath) ? File.ReadAllText(PrefsPath) : "{}";
+        var prefs = ReadUser(PrefsPath) ?? "{}";
         if (Call(new JsonObject { ["fn"] = "indexFeedSet", ["prefs"] = prefs, ["symbol"] = symbol, ["feed"] = feed }) is JsonObject r && (string?)r["prefs"] is { } next)
         {
             Directory.CreateDirectory(ConfigDir);
-            File.WriteAllText(PrefsPath, next);
+            WriteUser(PrefsPath, next);
         }
         Load(null, null);
     }
 
     private void SetFeed(string symbol, string? feed)
     {
-        var prefs = File.Exists(PrefsPath) ? File.ReadAllText(PrefsPath) : "";
+        var prefs = ReadUser(PrefsPath) ?? "";
         if (Call(new JsonObject { ["fn"] = "cryptoFeedSet", ["prefs"] = prefs, ["symbol"] = symbol, ["feed"] = feed }) is JsonValue v && v.GetValue<string>() is { } next)
         {
             Directory.CreateDirectory(ConfigDir);
-            File.WriteAllText(PrefsPath, next);
+            WriteUser(PrefsPath, next);
         }
         feedButton.Content = "Feed";
         Load(null, null);

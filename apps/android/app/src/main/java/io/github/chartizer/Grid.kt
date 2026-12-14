@@ -181,7 +181,7 @@ fun ChartModel.snapshot(): JSONObject {
         .put("sync", gridSync)
 }
 
-fun ChartModel.saveGrid() = File(filesDir, "grid.json").writeText(snapshot().toString())
+fun ChartModel.saveGrid() = writeUser(File(filesDir, "grid.json"), snapshot().toString())
 
 fun ChartModel.applySnapshot(g: JSONObject, keepSymbols: Boolean, demo: Boolean, scope: CoroutineScope) {
     val p = g.optJSONObject("preset") ?: return
@@ -216,18 +216,18 @@ fun ChartModel.restoreGrid(debug: String?, demo: Boolean, scope: CoroutineScope,
         return
     }
     val f = File(filesDir, "grid.json")
-    val g = if (f.exists()) runCatching { JSONObject(f.readText()) }.getOrNull() else null
+    val g = readUser(f)?.let { runCatching { JSONObject(it) }.getOrNull() }
     if (g != null && (g.optJSONArray("cells")?.length() ?: 0) > 1) applySnapshot(g, false, demo, scope)
 }
 
 // MARK: Layouts
 
 private val ChartModel.layoutsFile get() = File(filesDir, "layouts.json")
-private fun ChartModel.layoutsText() = if (layoutsFile.exists()) layoutsFile.readText() else ""
+private fun ChartModel.layoutsText() = readUser(layoutsFile) ?: ""
 
 fun ChartModel.editLayouts(op: JSONObject) {
     val r = call(JSONObject().put("fn", "layoutsApply").put("file", layoutsText()).put("op", op)) ?: return
-    if (r != "null") layoutsFile.writeText(JSONObject(JSONArray("[$r]").getString(0)).toString(2))
+    if (r != "null") writeUser(layoutsFile, JSONObject(JSONArray("[$r]").getString(0)).toString(2))
 }
 
 fun ChartModel.defaultLayout(): JSONObject {
@@ -262,10 +262,10 @@ fun ChartModel.applyLayout(l: JSONObject, demo: Boolean, scope: CoroutineScope) 
 fun LayoutMenu(model: ChartModel, demo: Boolean, expanded: Boolean, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     var ask by remember { mutableStateOf<Pair<String, String>?>(null) }
-    val menu = remember(expanded) { call(JSONObject().put("fn", "layoutsMenu").put("file", if (File(model.filesDir, "layouts.json").exists()) File(model.filesDir, "layouts.json").readText() else ""))?.let { JSONObject(it) } ?: JSONObject() }
+    val menu = remember(expanded) { call(JSONObject().put("fn", "layoutsMenu").put("file", readUser(File(model.filesDir, "layouts.json")) ?: ""))?.let { JSONObject(it) } ?: JSONObject() }
     val current = menu.optString("current", DEFAULT_LAYOUT_ID)
     val include = menu.optBoolean("includeSymbol")
-    val file = if (File(model.filesDir, "layouts.json").exists()) File(model.filesDir, "layouts.json").readText() else ""
+    val file = readUser(File(model.filesDir, "layouts.json")) ?: ""
     fun get(id: String): JSONObject? = if (id == DEFAULT_LAYOUT_ID) model.defaultLayout() else call(JSONObject().put("fn", "layoutGet").put("file", file).put("id", id))?.let { runCatching { JSONObject(it) }.getOrNull() }
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         if (expanded) {

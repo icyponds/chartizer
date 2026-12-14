@@ -86,13 +86,13 @@ enum WindowsFile {
     struct Contents: Codable { var windows: [ChartWindowState] }
     static var url: URL { LocalWatchlists.url.deletingLastPathComponent().appendingPathComponent("windows.json") }
     static func load() -> [ChartWindowState]? {
-        (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(Contents.self, from: $0) }?.windows
+        UserFile.read(url).flatMap { try? JSONDecoder().decode(Contents.self, from: $0) }?.windows
     }
     static func save(_ w: [ChartWindowState]) {
         let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let d = try? enc.encode(Contents(windows: w)) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? d.write(to: url, options: .atomic)
+        UserFile.write(d, to: url)
     }
 }
 

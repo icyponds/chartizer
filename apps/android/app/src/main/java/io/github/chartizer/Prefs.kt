@@ -37,7 +37,7 @@ fun ChartModel.applyPrefsAll(p: JSONObject) {
  *  Debug hook: popup=theme-demo or theme-edit adds a sample custom theme and picks it (Themes.kt). */
 fun ChartModel.loadPrefs(extra: String?, popup: String? = null) {
     loadCustomThemes()
-    if (prefsFile.exists()) runCatching { JSONObject(prefsFile.readText()) }.getOrNull()?.let { applyPrefsAll(it) }
+    readUser(prefsFile)?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { applyPrefsAll(it) }
     extra?.let { e -> runCatching { JSONObject(e) }.getOrNull()?.let { applyPrefsAll(it) } }
     if (popup == "theme-demo" || popup == "theme-edit") customThemeDemo()
     applyPrefsAll(JSONObject())
@@ -47,7 +47,7 @@ fun ChartModel.loadPrefs(extra: String?, popup: String? = null) {
 
 /** A prefs.json key the shell keeps itself (the core's session doesn't read it), e.g. "watchlist.collapsed". */
 fun ChartModel.rawPref(key: String): Any? =
-    if (prefsFile.exists()) runCatching { JSONObject(prefsFile.readText()) }.getOrNull()?.opt(key) else null
+    readUser(prefsFile)?.let { runCatching { JSONObject(it) }.getOrNull() }?.opt(key)
 
 fun ChartModel.setRailFolded(on: Boolean) {
     railFolded = on
@@ -71,16 +71,16 @@ fun ChartModel.toggleCollapsed(section: String) {
 
 /** Writes such a key (null removes it), keeping the rest of the file. */
 fun ChartModel.setRawPref(key: String, value: Any?) {
-    val file = if (prefsFile.exists()) runCatching { JSONObject(prefsFile.readText()) }.getOrDefault(JSONObject()) else JSONObject()
+    val file = readUser(prefsFile)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
     if (value == null) file.remove(key) else file.put(key, value)
-    prefsFile.writeText(file.toString(2))
+    writeUser(prefsFile, file.toString(2))
 }
 
 fun ChartModel.setPref(change: JSONObject) {
     applyPrefsAll(change)
-    val file = if (prefsFile.exists()) runCatching { JSONObject(prefsFile.readText()) }.getOrDefault(JSONObject()) else JSONObject()
+    val file = readUser(prefsFile)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
     prefs.keys().forEach { k -> if (k != "dark" && k != "timeZoneTitle") file.put(k, prefs.get(k)) }
-    prefsFile.writeText(file.toString(2))
+    writeUser(prefsFile, file.toString(2))
     call(JSONObject().put("fn", "setSecContact").put("contact", prefs.optString("secContact")))
     refresh()
 }

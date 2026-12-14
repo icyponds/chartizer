@@ -50,12 +50,12 @@ fn layouts_path() -> std::path::PathBuf {
 }
 
 fn load_layouts() -> LayoutFile {
-    LayoutFile::parse(&std::fs::read_to_string(layouts_path()).unwrap_or_default())
+    LayoutFile::parse(&crate::user_read(layouts_path()).unwrap_or_default())
 }
 
 fn save_layouts(f: &LayoutFile) {
     let _ = std::fs::create_dir_all(crate::config_dir());
-    let _ = std::fs::write(layouts_path(), serde_json::to_string_pretty(&f.to_json()).unwrap_or_default());
+    crate::user_write(layouts_path(), serde_json::to_string_pretty(&f.to_json()).unwrap_or_default());
     crate::undo::changed();
 }
 
@@ -478,7 +478,7 @@ pub fn save_window(state: &Shared) {
         v["tabs"] = json!(tabs);
     }
     let _ = std::fs::create_dir_all(crate::config_dir());
-    let _ = std::fs::write(crate::config_dir().join("grid.json"), v.to_string());
+    crate::user_write(crate::config_dir().join("grid.json"), v.to_string());
 }
 
 thread_local! {
@@ -487,7 +487,7 @@ thread_local! {
 
 /// The first window's other tabs, as saved last time.
 pub fn restore_tabs(state: &Shared, ui: &Rc<Ui>) {
-    let Some(g) = std::fs::read_to_string(crate::config_dir().join("grid.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return };
+    let Some(g) = crate::user_read(crate::config_dir().join("grid.json")).and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return };
     let tabs = g["tabs"].as_array().cloned().unwrap_or_default();
     if tabs.is_empty() {
         return;
@@ -574,7 +574,7 @@ pub fn restore(state: &Shared, ui: &Rc<Ui>) {
         }
         return;
     }
-    if let Some(g) = std::fs::read_to_string(crate::config_dir().join("grid.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+    if let Some(g) = crate::user_read(crate::config_dir().join("grid.json")).and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
         if g["cells"].as_array().map(|c| c.len()).unwrap_or(0) > 1 {
             apply_snapshot(state, ui, &g, false);
         }

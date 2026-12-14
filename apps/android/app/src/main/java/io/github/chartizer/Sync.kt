@@ -130,13 +130,13 @@ fun ChartModel.reloadSynced(names: Set<String>) {
     if (names.isEmpty()) return
     if ("watchlists.json" in names) {
         val f = File(filesDir, "watchlists.json")
-        if (f.exists()) Core.take(Core.lib.cz_watchlists(f.readText(), java.util.UUID.randomUUID().toString().replace("-", "")))?.let { replaceWatchlists(it) }
+        readUser(f)?.let { t -> Core.take(Core.lib.cz_watchlists(t, java.util.UUID.randomUUID().toString().replace("-", "")))?.let { replaceWatchlists(it) } }
     }
     if ("portfolios.json" in names) initPortfolios()
     if ("themes.json" in names) { loadCustomThemes(); customThemesRevision.intValue++ }
     if ("prefs.json" in names) {
         val f = File(filesDir, "prefs.json")
-        if (f.exists()) runCatching { JSONObject(f.readText()) }.getOrNull()?.let { applyPrefsAll(it) }
+        readUser(f)?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { applyPrefsAll(it) }
         loadCollapsed()
     }
     if ("chart.json" in names) loadSettings(null)

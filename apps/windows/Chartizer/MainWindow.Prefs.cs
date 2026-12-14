@@ -23,7 +23,7 @@ public sealed partial class MainWindow
         // Custom themes first, so prefs naming one of them keep it.
         LoadThemes();
         if (File.Exists(PrefsPath))
-            try { if (JsonNode.Parse(File.ReadAllText(PrefsPath)) is JsonObject p) ApplyPrefsAll(p); } catch (JsonException) { }
+            try { if (JsonNode.Parse(ReadUser(PrefsPath) ?? "null") is JsonObject p) ApplyPrefsAll(p); } catch (JsonException) { }
         // Debug hook: CHARTIZER_PREFS, a prefs object applied at start (CI screenshots; not saved).
         if (Environment.GetEnvironmentVariable("CHARTIZER_PREFS") is { Length: > 0 } j && JsonNode.Parse(j) is JsonObject d) ApplyPrefsAll(d);
         ThemeDemoHook();
@@ -55,17 +55,17 @@ public sealed partial class MainWindow
     {
         var prefs = Cmd(new { cmd = "prefs" })!.AsObject();
         Native.Call(new JsonObject { ["fn"] = "setSecContact", ["contact"] = (string?)prefs["secContact"] ?? "" }.ToJsonString());
-        var file = File.Exists(PrefsPath) ? JsonNode.Parse(File.ReadAllText(PrefsPath)) as JsonObject ?? new() : new JsonObject();
+        var file = File.Exists(PrefsPath) ? JsonNode.Parse(ReadUser(PrefsPath) ?? "null") as JsonObject ?? new() : new JsonObject();
         foreach (var (k, v) in prefs)
             if (k is not ("dark" or "timeZoneTitle")) file[k] = v?.DeepClone();
         Directory.CreateDirectory(ConfigDir);
-        File.WriteAllText(PrefsPath, file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        WriteUser(PrefsPath, file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 
     /// <summary>A prefs.json key the shell keeps itself (not in the session's prefs), or null.</summary>
     private static JsonNode? FilePref(string key)
     {
-        try { return File.Exists(PrefsPath) ? JsonNode.Parse(File.ReadAllText(PrefsPath))?[key]?.DeepClone() : null; }
+        try { return File.Exists(PrefsPath) ? JsonNode.Parse(ReadUser(PrefsPath) ?? "null")?[key]?.DeepClone() : null; }
         catch (JsonException) { return null; }
     }
 
@@ -73,11 +73,11 @@ public sealed partial class MainWindow
     private static void SetFilePref(string key, JsonNode? value)
     {
         JsonObject file;
-        try { file = File.Exists(PrefsPath) ? JsonNode.Parse(File.ReadAllText(PrefsPath)) as JsonObject ?? new() : new(); }
+        try { file = File.Exists(PrefsPath) ? JsonNode.Parse(ReadUser(PrefsPath) ?? "null") as JsonObject ?? new() : new(); }
         catch (JsonException) { file = new(); }
         if (value == null) file.Remove(key); else file[key] = value;
         Directory.CreateDirectory(ConfigDir);
-        File.WriteAllText(PrefsPath, file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        WriteUser(PrefsPath, file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 
     private void ApplyAppearance()

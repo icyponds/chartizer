@@ -185,7 +185,7 @@ thread_local! {
 const COLLAPSED_KEY: &str = "watchlist.collapsed";
 
 fn prefs_map() -> serde_json::Map<String, Value> {
-    std::fs::read_to_string(crate::config_dir().join("prefs.json")).ok().and_then(|t| chartizer_core::prefs::parse_file(&t)).unwrap_or_default()
+    crate::user_read(crate::config_dir().join("prefs.json")).and_then(|t| chartizer_core::prefs::parse_file(&t)).unwrap_or_default()
 }
 
 /// The collapsed sections, as "<list id>|<SECTION>" (prefs.json "watchlist.collapsed", the Mac's key; AI control's
@@ -220,7 +220,7 @@ pub fn toggle_collapsed(state: &Shared, ui: &Rc<Ui>, section: &str) {
         m.insert(COLLAPSED_KEY.into(), json!(cur));
     }
     let _ = std::fs::create_dir_all(crate::config_dir());
-    let _ = std::fs::write(crate::config_dir().join("prefs.json"), chartizer_core::prefs::file_text(&m));
+    crate::user_write(crate::config_dir().join("prefs.json"), chartizer_core::prefs::file_text(&m));
     crate::undo::changed();
     fill_list(state, ui);
 }

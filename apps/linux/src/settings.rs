@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::rc::Rc;
 
 pub fn load(state: &Shared) {
-    if let Some(v) = std::fs::read_to_string(config_dir().join("chart.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
+    if let Some(v) = crate::user_read(config_dir().join("chart.json")).and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
         state.borrow_mut().s.apply_settings(&v);
     }
 }
@@ -17,8 +17,8 @@ pub fn save(state: &Shared) {
     let d = config_dir();
     let _ = std::fs::create_dir_all(&d);
     // Written over the old file: keys another device synced (the Mac's settings.json) are kept.
-    let old = std::fs::read_to_string(d.join("chart.json")).unwrap_or_default();
-    let _ = std::fs::write(d.join("chart.json"), chartizer_core::sync::overlay(&old, &state.borrow().s.settings_json()));
+    let old = crate::user_read(d.join("chart.json")).unwrap_or_default();
+    crate::user_write(d.join("chart.json"), chartizer_core::sync::overlay(&old, &state.borrow().s.settings_json()));
     crate::undo::changed();
 }
 

@@ -14,6 +14,7 @@ struct ChartizerMobileApp: App {
                 .environment(store)
                 // Match system leaves the scheme to the system (SystemAppearanceReader reads it); otherwise the theme's.
                 .modifier(SystemAppearanceReader(store: store))
+                .modifier(UserFileNotices())
                 .preferredColorScheme(ThemeState.shared.followsSystem ? nil : ThemeState.shared.current.dark ? .dark : .light)
                 .onAppear { store.ensureWindow(Store.mainWindowID); CloudSync.shared.start(store: store); store.writeSelfTestIfAsked(); UITestProbe.start(store) }
                 .onChange(of: phase) { _, p in if p == .active, CloudSync.shared.enabled { CloudSync.shared.syncNow() } }

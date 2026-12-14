@@ -34,7 +34,7 @@ public sealed partial class MainWindow
 
     private bool AIControlSaved()
     {
-        try { return File.Exists(PrefsPath) && JsonNode.Parse(File.ReadAllText(PrefsPath)) is JsonObject p && (bool?)p["aiControl"] == true; }
+        try { return File.Exists(PrefsPath) && JsonNode.Parse(ReadUser(PrefsPath) ?? "null") is JsonObject p && (bool?)p["aiControl"] == true; }
         catch (Exception) { return false; }
     }
 
@@ -48,11 +48,11 @@ public sealed partial class MainWindow
     private void SetAIControl(bool on)
     {
         JsonObject file;
-        try { file = File.Exists(PrefsPath) ? JsonNode.Parse(File.ReadAllText(PrefsPath)) as JsonObject ?? new() : new JsonObject(); }
+        try { file = File.Exists(PrefsPath) ? JsonNode.Parse(ReadUser(PrefsPath) ?? "null") as JsonObject ?? new() : new JsonObject(); }
         catch (JsonException) { file = new JsonObject(); }
         file["aiControl"] = on;
         Directory.CreateDirectory(ConfigDir);
-        File.WriteAllText(PrefsPath, file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        WriteUser(PrefsPath, file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         if (on) StartControl(); else StopControl();
     }
 
@@ -223,7 +223,7 @@ public sealed partial class MainWindow
         ["symbol"] = Native.Symbol(chart),
         ["interval"] = Native.Interval(chart),
         ["localDir"] = ConfigDir,
-        ["strategies"] = File.Exists(StrategiesPath) ? File.ReadAllText(StrategiesPath) : "",
+        ["strategies"] = ReadUser(StrategiesPath) ?? "",
         // The active chart (0-based) and how many: the core answers `chart` for the active one only.
         ["grid"] = new JsonObject { ["preset"] = gridPreset.DeepClone(), ["sync"] = gridSync.DeepClone(), ["active"] = active, ["cells"] = cells.Count },
         // Several windows: a command's `window` N up to this.
@@ -263,12 +263,12 @@ public sealed partial class MainWindow
         {
             layoutsFile = lf;
             Directory.CreateDirectory(ConfigDir);
-            File.WriteAllText(LayoutsPath, JsonNode.Parse(lf)!.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            WriteUser(LayoutsPath, JsonNode.Parse(lf)!.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         }
         if (ch["portfolios"] is JsonValue p && p.TryGetValue<string>(out var pf))
         {
             Directory.CreateDirectory(ConfigDir);
-            File.WriteAllText(PortfoliosPath, pf);
+            WriteUser(PortfoliosPath, pf);
             Native.Call(new JsonObject { ["fn"] = "setPortfolios", ["file"] = pf }.ToJsonString());
         }
         if ((bool?)ch["prefs"] == true && Cmd(new { cmd = "prefs" }) is JsonObject prefs)
@@ -284,7 +284,7 @@ public sealed partial class MainWindow
         if (ch["strategies"] is JsonValue sv && sv.TryGetValue<string>(out var strategies))
         {
             Directory.CreateDirectory(ConfigDir);
-            File.WriteAllText(StrategiesPath, strategies);
+            WriteUser(StrategiesPath, strategies);
         }
         // The options builder's commands show the Options dialog, as on the Mac.
         // An open Options dialog shows the strategy the agent built or loaded.
@@ -306,7 +306,7 @@ public sealed partial class MainWindow
         if ((bool?)ch["extras"] == true && (bool?)ch["reload"] != true) LoadExtras();
         if (ch["themes"] is JsonValue th && th.TryGetValue<string>(out var themes))
         {
-            try { Directory.CreateDirectory(ConfigDir); File.WriteAllText(ThemesPath, themes); } catch (IOException) { }
+            try { Directory.CreateDirectory(ConfigDir); WriteUser(ThemesPath, themes); } catch (IOException) { }
             ApplyPrefsAll(new JsonObject());
             Canvas.Invalidate();
         }

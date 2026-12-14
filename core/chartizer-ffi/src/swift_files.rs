@@ -23,6 +23,7 @@ const FNS: &[&str] = &[
     "strategiesLoad", "strategiesText", "strategySave", "strategyDelete", "portfoliosLoad", "portfoliosText", "portfolioName",
     "themesText", "themeUniqueName", "themeNormalize", "themeExport", "themeBuiltins", "themeApply", "themeColors",
     "pfEditor", "pfNormalize", "pfLookup", "pfRows", "pfValue", "pfBook", "pfSymbolName",
+    "userFileRead", "userFileSave", "userFileNotices",
 ];
 
 fn known(f: &str) -> bool {
@@ -30,7 +31,19 @@ fn known(f: &str) -> bool {
 }
 
 fn run(f: &str, v: &Value) -> R {
+    use chartizer_core::userfile;
     match f {
+        // Every app's own files go through these (userfile.rs): a file that doesn't read is moved aside, never
+        // written over, and a notice is kept for `userFileNotices`; saves are whole (temp file + rename).
+        "userFileRead" => Ok(match userfile::read(std::path::Path::new(st(&v["path"]))) {
+            Some(t) => json!({ "text": t }),
+            None => json!({}),
+        }),
+        "userFileSave" => Ok(match userfile::save(std::path::Path::new(st(&v["path"])), st(&v["text"])) {
+            Ok(()) => json!({}),
+            Err(e) => json!({ "error": e.to_string() }),
+        }),
+        "userFileNotices" => Ok(json!({ "notices": userfile::take_notices() })),
         "wlLoad" => Ok(match wl::parse_swift(st(&v["text"])) {
             Some((lists, selected)) => Lists { lists, selected }.to_json(),
             None => json!({"lists": null}),

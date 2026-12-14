@@ -15,7 +15,7 @@ fn path() -> std::path::PathBuf {
 }
 
 pub fn read() -> String {
-    std::fs::read_to_string(path()).unwrap_or_default()
+    crate::user_read(path()).unwrap_or_default()
 }
 
 /// At start: the data layer learns the saved portfolios, so "PF:NAME" charts and quotes.
@@ -184,7 +184,7 @@ fn edit(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, op: Value) -> Option<
     if r["changed"].as_bool() == Some(true) {
         let f = r["file"].as_str().unwrap_or("").to_string();
         let _ = std::fs::create_dir_all(config_dir());
-        let _ = std::fs::write(path(), &f);
+        crate::user_write(path(), &f);
         crate::undo::changed();
         ed.borrow_mut().file = f;
     }

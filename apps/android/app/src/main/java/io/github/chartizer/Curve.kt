@@ -40,7 +40,7 @@ fun CurveSheet(model: ChartModel, demo: Boolean, startOverlays: String?, onDismi
     val symbol = remember(model.loading, model.version) { commandOn(model.handle, JSONObject().put("cmd", "layout").put("includeSymbol", true))?.optString("symbol") ?: "" }
     val scope = rememberCoroutineScope()
     val file = remember { File(model.filesDir, "curve-overlays.txt") }
-    var overlays by remember { mutableStateOf(startOverlays ?: runCatching { file.readText().trim() }.getOrNull() ?: "1M") }
+    var overlays by remember { mutableStateOf(startOverlays ?: readUser(file)?.trim() ?: "1M") }
     var width by remember { mutableIntStateOf(0) }
     var hoverX by remember { mutableStateOf<Float?>(null) }
     var v by remember { mutableStateOf<JSONObject?>(null) }
@@ -103,7 +103,7 @@ fun CurveSheet(model: ChartModel, demo: Boolean, startOverlays: String?, onDismi
                                         val id = o.getString("id")
                                         if (on) set.remove(id) else set.add(id)
                                         overlays = set.joinToString(",")
-                                        runCatching { file.writeText(overlays) }
+                                        writeUser(file, overlays)
                                     }
                                     .padding(horizontal = 10.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,

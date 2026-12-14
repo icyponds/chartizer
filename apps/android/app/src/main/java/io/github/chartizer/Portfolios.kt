@@ -34,14 +34,14 @@ private fun ChartModel.portfoliosFile() = File(filesDir, "portfolios.json")
 /** At start: the data layer learns the saved portfolios, so "PF:NAME" charts and quotes. */
 fun ChartModel.initPortfolios() {
     val f = portfoliosFile()
-    call(JSONObject().put("fn", "setPortfolios").put("file", if (f.exists()) f.readText() else ""))
+    call(JSONObject().put("fn", "setPortfolios").put("file", readUser(f) ?: ""))
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PortfoliosSheet(model: ChartModel, onChart: (String) -> Unit, startEditing: Boolean = false, onDismiss: () -> Unit) {
     val file = remember { model.portfoliosFile() }
-    var text by remember { mutableStateOf(if (file.exists()) file.readText() else "") }
+    var text by remember { mutableStateOf(readUser(file) ?: "") }
     var id by remember { mutableStateOf<String?>(null) }
     // Debug hook popup=portfolio-edit: the first portfolio's editor.
     var editing by remember { mutableStateOf(startEditing) }
@@ -50,7 +50,7 @@ fun PortfoliosSheet(model: ChartModel, onChart: (String) -> Unit, startEditing: 
     fun edit(op: JSONObject) {
         val r = call(JSONObject().put("fn", "portfolioEdit").put("file", text).put("op", op).put("watchlists", model.watchlistJson))?.let { JSONObject(it) } ?: return
         error = r.optString("error").takeIf { r.has("error") && it.isNotEmpty() }
-        if (r.optBoolean("changed")) { text = r.getString("file"); file.writeText(text) }
+        if (r.optBoolean("changed")) { text = r.getString("file"); writeUser(file, text) }
         if (!r.isNull("id")) id = r.optString("id")
         if (r.has("watchlists") && !r.isNull("watchlists")) model.replaceWatchlists(r.getString("watchlists"))
     }

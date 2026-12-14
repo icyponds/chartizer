@@ -23,7 +23,7 @@ public sealed partial class MainWindow
     {
         if (!File.Exists(GridPath)) return new JsonArray();
         JsonNode? saved;
-        try { saved = JsonNode.Parse(File.ReadAllText(GridPath)); } catch { return new JsonArray(); }
+        try { saved = JsonNode.Parse(ReadUser(GridPath) ?? "null"); } catch { return new JsonArray(); }
         if (saved?["windows"] is JsonArray list) return (JsonArray)list.DeepClone();
         if (saved is JsonObject one && one["preset"] != null)
         {
@@ -46,7 +46,7 @@ public sealed partial class MainWindow
         var at = list.Select((w, i) => (w, i)).FirstOrDefault(p => (string?)p.w?["id"] == windowId);
         if (at.w != null) list[at.i] = snap; else list.Add(snap);
         Directory.CreateDirectory(ConfigDir);
-        File.WriteAllText(GridPath, new JsonObject { ["windows"] = list }.ToJsonString());
+        WriteUser(GridPath, new JsonObject { ["windows"] = list }.ToJsonString());
     }
 
     /// <summary>Forgets a closed window's snapshot.</summary>
@@ -55,7 +55,7 @@ public sealed partial class MainWindow
         var list = SavedWindows();
         var keep = new JsonArray(list.Where(w => (string?)w?["id"] != id).Select(w => w!.DeepClone()).ToArray());
         if (keep.Count == list.Count) return;
-        File.WriteAllText(GridPath, new JsonObject { ["windows"] = keep }.ToJsonString());
+        WriteUser(GridPath, new JsonObject { ["windows"] = keep }.ToJsonString());
     }
 
     /// <summary>The window that was last in front (AI control's default window).</summary>

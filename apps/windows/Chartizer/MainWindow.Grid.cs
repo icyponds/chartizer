@@ -43,7 +43,7 @@ public sealed partial class MainWindow
     private void InitGrid()
     {
         cells.Add(chart);
-        layoutsFile = File.Exists(LayoutsPath) ? File.ReadAllText(LayoutsPath) : "";
+        layoutsFile = ReadUser(LayoutsPath) ?? "";
     }
 
     private List<Windows.Foundation.Rect> Frames(double w, double h)
@@ -446,7 +446,7 @@ public sealed partial class MainWindow
         {
             layoutsFile = next;
             Directory.CreateDirectory(ConfigDir);
-            File.WriteAllText(LayoutsPath, JsonNode.Parse(next)!.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            WriteUser(LayoutsPath, JsonNode.Parse(next)!.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         }
     }
 

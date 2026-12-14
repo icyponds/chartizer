@@ -129,11 +129,11 @@ pub fn perp_label(state: &Shared) -> gtk::Label {
 
 /// An index name's source picked (None: automatic), saved in prefs.json.
 fn choose_index(state: &Shared, ui: &Rc<Ui>, symbol: &str, feed: Option<&str>) {
-    let old = std::fs::read_to_string(prefs_path()).unwrap_or_default();
+    let old = crate::user_read(prefs_path()).unwrap_or_default();
     let r = chartizer_ffi::call(&serde_json::json!({"fn": "indexFeedSet", "prefs": old, "symbol": symbol, "feed": feed.unwrap_or("automatic")}));
     let Some(next) = r["prefs"].as_str() else { return };
     let _ = std::fs::create_dir_all(config_dir());
-    let _ = std::fs::write(prefs_path(), next);
+    crate::user_write(prefs_path(), next);
     crate::undo::changed();
     chartizer_data::crypto::load_feeds(next);
     sync(state);
@@ -189,10 +189,10 @@ fn index_menu(body: &gtk::Box, pop: &gtk::Popover, state: &Shared, ui: &Rc<Ui>, 
 }
 
 fn choose(state: &Shared, ui: &Rc<Ui>, symbol: &str, feed: Option<&str>) {
-    let old = std::fs::read_to_string(prefs_path()).unwrap_or_default();
+    let old = crate::user_read(prefs_path()).unwrap_or_default();
     let next = chartizer_core::crypto::set_feed_in_prefs(&old, symbol, feed);
     let _ = std::fs::create_dir_all(config_dir());
-    let _ = std::fs::write(prefs_path(), &next);
+    crate::user_write(prefs_path(), &next);
     crate::undo::changed();
     chartizer_data::crypto::load_feeds(&next);
     sync(state);
@@ -201,7 +201,7 @@ fn choose(state: &Shared, ui: &Rc<Ui>, symbol: &str, feed: Option<&str>) {
 
 /// The header button; reads the saved choices.
 pub fn button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
-    chartizer_data::crypto::load_feeds(&std::fs::read_to_string(prefs_path()).unwrap_or_default());
+    chartizer_data::crypto::load_feeds(&crate::user_read(prefs_path()).unwrap_or_default());
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).margin_top(8).margin_bottom(8).margin_start(8).margin_end(8).build();
     let scroll = gtk::ScrolledWindow::builder().child(&body).propagate_natural_height(true).max_content_height(520).hscrollbar_policy(gtk::PolicyType::Never).build();
     let pop = gtk::Popover::builder().child(&scroll).build();

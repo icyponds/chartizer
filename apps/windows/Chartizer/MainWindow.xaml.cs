@@ -196,7 +196,7 @@ public sealed partial class MainWindow : Window
 
     private void LoadWatchlist()
     {
-        var stored = File.Exists(WatchlistPath) ? File.ReadAllText(WatchlistPath) : "";
+        var stored = ReadUser(WatchlistPath) ?? "";
         watchlistJson = Native.Watchlists(stored, Convert.ToHexString(Guid.NewGuid().ToByteArray()));
         if (stored.Length == 0) SaveWatchlist();
         ShowWatchlist();
@@ -205,7 +205,7 @@ public sealed partial class MainWindow : Window
     private void SaveWatchlist()
     {
         Directory.CreateDirectory(ConfigDir);
-        File.WriteAllText(WatchlistPath, watchlistJson);
+        WriteUser(WatchlistPath, watchlistJson);
         NoteEdit();
         // The other windows show the same lists.
         foreach (var w in OpenWindows.Where(w => w != this))

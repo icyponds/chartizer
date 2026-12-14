@@ -20,7 +20,7 @@ public sealed partial class MainWindow
     private static void LoadThemes()
     {
         var file = "[]";
-        try { if (File.Exists(ThemesPath)) file = File.ReadAllText(ThemesPath); } catch (IOException) { }
+        try { file = ReadUser(ThemesPath) ?? file; } catch (IOException) { }
         ThemeCall(new JsonObject { ["fn"] = "themesLoad", ["file"] = file });
     }
 
@@ -45,7 +45,7 @@ public sealed partial class MainWindow
         }
         if (error != null) error.Visibility = Visibility.Collapsed;
         if ((string?)r?["file"] is { } file)
-            try { Directory.CreateDirectory(ConfigDir); File.WriteAllText(ThemesPath, file); } catch (IOException) { }
+            try { Directory.CreateDirectory(ConfigDir); WriteUser(ThemesPath, file); } catch (IOException) { }
         ApplyPrefsAll(new JsonObject());
         SavePrefs();
         Canvas.Invalidate();

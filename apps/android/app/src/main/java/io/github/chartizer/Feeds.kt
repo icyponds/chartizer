@@ -24,14 +24,14 @@ private val ChartModel.feedPrefsFile get() = File(filesDir, "prefs.json")
 
 /** The saved feed choices, and where to cache the exchanges' market lists. Call at start, before the first load. */
 fun ChartModel.loadCryptoFeeds(cacheDir: File) {
-    val prefs = if (feedPrefsFile.exists()) feedPrefsFile.readText() else ""
+    val prefs = readUser(feedPrefsFile) ?: ""
     call(JSONObject().put("fn", "cryptoFeedsLoad").put("prefs", prefs).put("cacheDir", cacheDir.absolutePath))
 }
 
 private fun ChartModel.setCryptoFeed(symbol: String, feed: String?) {
-    val prefs = if (feedPrefsFile.exists()) feedPrefsFile.readText() else ""
+    val prefs = readUser(feedPrefsFile) ?: ""
     val r = call(JSONObject().put("fn", "cryptoFeedSet").put("prefs", prefs).put("symbol", symbol).put("feed", feed ?: JSONObject.NULL)) ?: return
-    runCatching { JSONArray("[$r]").getString(0) }.getOrNull()?.let { feedPrefsFile.writeText(it) }
+    runCatching { JSONArray("[$r]").getString(0) }.getOrNull()?.let { writeUser(feedPrefsFile, it) }
 }
 
 /** A crypto symbol as the core reads one (COINBASE:BTCUSD, KRAKEN:KASUSD, BTC-USD, OKX:BTCUSDT.P; symbols::crypto_product),
@@ -114,7 +114,7 @@ private fun perpLine(model: ChartModel, sym: String, demo: Boolean, version: Int
     return line
 }
 
-private val ChartModel.prefsText get() = if (feedPrefsFile.exists()) feedPrefsFile.readText() else ""
+private val ChartModel.prefsText get() = readUser(feedPrefsFile) ?: ""
 
 /** The index Feed chip (IndexFeedLabel): NAS100 / US500 / US30 / US2000 shown from the Hyperliquid perpetual, CME
  *  futures or the cash index; "source · freshness" (with the perpetual's funding line), and a menu to pick one or
@@ -130,7 +130,7 @@ fun IndexFeedChip(model: ChartModel, demo: Boolean, openAtStart: Boolean = false
     fun choose(feed: String) {
         open = false
         val r = call(JSONObject().put("fn", "indexFeedSet").put("prefs", model.prefsText).put("symbol", sym).put("feed", feed))?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
-        if (r.has("prefs")) model.feedPrefsFile.writeText(r.getString("prefs"))
+        if (r.has("prefs")) writeUser(model.feedPrefsFile, r.getString("prefs"))
         model.cryptoFeedVersion++
         scope.launch { model.load(null, null, demo) }
     }
