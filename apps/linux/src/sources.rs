@@ -115,7 +115,28 @@ pub fn page(_dialog: &adw::PreferencesDialog, _state: &Shared, ui: &Rc<Ui>) -> a
     f(&list);
     reset_btn.connect_clicked(move |_| f(&call(json!({"fn": "brokerResetOrder"}))));
     page.add(&fred_group(ui));
+    page.add(&cache_group());
     page
+}
+
+/// The cache folder (financials, events, SEC series, logos, market lists): its size and "Clear cache". Settings,
+/// layouts and watchlists aren't in it.
+fn cache_group() -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder().title("Cache").description("Downloaded financials, chart events, SEC filings and market lists, kept to load faster. Capped in size; the least recently used go first.").build();
+    let row = adw::ActionRow::builder().title("Cached data").build();
+    let clear = gtk::Button::builder().label("Clear cache").valign(gtk::Align::Center).css_classes(["flat", "destructive-action"]).build();
+    row.add_suffix(&clear);
+    let show = {
+        let row = row.clone();
+        move || row.set_subtitle(chartizer_ffi::call(&json!({"fn": "cacheStatus"}))["text"].as_str().unwrap_or(""))
+    };
+    show();
+    clear.connect_clicked(move |_| {
+        chartizer_ffi::call(&json!({"fn": "cacheClear"}));
+        show();
+    });
+    group.add(&row);
+    group
 }
 
 /// FRED: the API key (masked, never shown again once saved), Remove, and FRED's page for a free key.

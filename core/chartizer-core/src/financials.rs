@@ -167,6 +167,71 @@ impl Financials {
     }
 }
 
+impl Estimate {
+    /// `to_json` read back.
+    pub fn from_json(v: &Value) -> Option<Estimate> {
+        v.is_object().then(|| Estimate { avg: v["avg"].as_f64(), high: v["high"].as_f64(), low: v["low"].as_f64(), count: v["count"].as_i64() })
+    }
+}
+
+impl FinPeriod {
+    /// `to_json` read back (the label and the derived EPS are recomputed).
+    pub fn from_json(v: &Value) -> Option<FinPeriod> {
+        Some(FinPeriod {
+            key: v["key"].as_str()?.to_string(),
+            end: v["end"].as_f64()?,
+            is_estimate: v["isEstimate"].as_bool().unwrap_or(false),
+            eps_actual: v["epsActual"].as_f64(),
+            eps_gaap: v["epsGAAP"].as_f64(),
+            eps_est: Estimate::from_json(&v["epsEst"]),
+            revenue: v["revenue"].as_f64(),
+            rev_est: Estimate::from_json(&v["revEst"]),
+            revenue_from_release: v["revenueFromRelease"].as_bool().unwrap_or(false),
+        })
+    }
+}
+
+impl Financials {
+    /// `to_json` read back: the compact copy the apps keep on disk to show at once while a fresh one loads.
+    pub fn from_json(v: &Value) -> Option<Financials> {
+        if !v.is_object() {
+            return None;
+        }
+        let s = |k: &str| v[k].as_str().map(String::from);
+        let periods = |k: &str| v[k].as_array().map(|a| a.iter().filter_map(FinPeriod::from_json).collect()).unwrap_or_default();
+        let statements = v["statements"]
+            .as_object()
+            .map(|m| {
+                m.iter()
+                    .map(|(k, pts)| (k.clone(), pts.as_array().map(|a| a.iter().filter_map(|p| Some((p["date"].as_f64()?, p["value"].as_f64()?))).collect()).unwrap_or_default()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(Financials {
+            name: s("name"),
+            currency: s("currency"),
+            market_cap: v["marketCap"].as_f64(),
+            trailing_pe: v["trailingPE"].as_f64(),
+            forward_pe: v["forwardPE"].as_f64(),
+            trailing_eps: v["trailingEPS"].as_f64(),
+            forward_eps: v["forwardEPS"].as_f64(),
+            next_earnings: v["nextEarnings"].as_f64(),
+            next_earnings_is_estimate: v["nextEarningsIsEstimate"].as_bool().unwrap_or(false),
+            dividend_yield: v["dividendYield"].as_f64(),
+            dividend_rate: v["dividendRate"].as_f64(),
+            ex_dividend_date: v["exDividendDate"].as_f64(),
+            dividend_pay_date: v["dividendPayDate"].as_f64(),
+            payout_ratio: v["payoutRatio"].as_f64(),
+            quarterly: periods("quarterly"),
+            annual: periods("annual"),
+            statements,
+            from_sec: v["fromSEC"].as_bool().unwrap_or(false),
+            release_revenue: v["releaseRevenue"].as_array().map(|a| a.iter().filter_map(Value::as_f64).collect()).unwrap_or_default(),
+            estimate_sources: v["estimateSources"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
+        })
+    }
+}
+
 /// The first of the periods with the greatest end (as Swift's `max(by:)`).
 /// `Financials::quarter_reported_on` over a list of quarters.
 pub fn quarter_reported_on(quarterly: &[FinPeriod], date: f64) -> Option<&FinPeriod> {

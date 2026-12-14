@@ -113,9 +113,15 @@ pub extern "C" fn cz_chart_load(h: *mut Session, symbol: *const c_char, interval
         } else {
             chartizer_data::bars(&c.symbol, c.interval, c.prefs.extended_hours)
         };
+        // Events never hold the chart back: ready with the bars, they're shown with them; else the shell picks them
+        // up with cz_chart_events_wait (off its lock) and cz_chart_events_apply (under it) and redraws.
         if let Some(ev) = events {
             let sym = c.symbol.clone();
-            c.set_events(&sym, ev.join().unwrap_or_default(), None);
+            if ev.is_finished() {
+                c.set_events(&sym, ev.join().unwrap_or_default(), None);
+            } else if let Ok(mut g) = PENDING_EVENTS.lock() {
+                g.put(h as usize, (sym, ev));
+            }
         }
         match bars {
             Ok(b) if !b.is_empty() => {
@@ -134,6 +140,60 @@ pub extern "C" fn cz_chart_load(h: *mut Session, symbol: *const c_char, interval
         None => std::ptr::null_mut(),
         Some(e) => out(e),
     }
+}
+
+type EventsJob = (String, std::thread::JoinHandle<Vec<chartizer_core::events::ChartEvent>>);
+static PENDING_EVENTS: std::sync::Mutex<Vec<(usize, EventsJob)>> = std::sync::Mutex::new(Vec::new());
+static READY_EVENTS: std::sync::Mutex<Vec<(usize, String, Vec<chartizer_core::events::ChartEvent>)>> = std::sync::Mutex::new(Vec::new());
+
+trait Keyed<V> {
+    fn put(&mut self, k: usize, v: V);
+    fn take_key(&mut self, k: usize) -> Option<V>;
+}
+
+impl Keyed<EventsJob> for Vec<(usize, EventsJob)> {
+    fn put(&mut self, k: usize, v: EventsJob) {
+        self.retain(|(x, _)| *x != k);
+        self.push((k, v));
+    }
+    fn take_key(&mut self, k: usize) -> Option<EventsJob> {
+        let i = self.iter().position(|(x, _)| *x == k)?;
+        Some(self.remove(i).1)
+    }
+}
+
+/// Waits for the events a load left loading (a new symbol's earnings and dividends), without touching the chart:
+/// call it off the chart's lock after cz_chart_load. 1 when there are events to apply, else 0.
+#[no_mangle]
+pub extern "C" fn cz_chart_events_wait(h: *mut Session) -> i32 {
+    let job = PENDING_EVENTS.lock().ok().and_then(|mut g| g.take_key(h as usize));
+    let Some((sym, t)) = job else { return 0 };
+    let ev = t.join().unwrap_or_default();
+    if let Ok(mut g) = READY_EVENTS.lock() {
+        g.retain(|(k, _, _)| *k != h as usize);
+        g.push((h as usize, sym, ev));
+    }
+    1
+}
+
+/// Shows the events cz_chart_events_wait waited for (under the chart's lock), if the chart still shows that symbol.
+/// 1 when they changed the chart (redraw), else 0.
+#[no_mangle]
+pub extern "C" fn cz_chart_events_apply(h: *mut Session) -> i32 {
+    let ready = READY_EVENTS.lock().ok().and_then(|mut g| {
+        let i = g.iter().position(|(k, _, _)| *k == h as usize)?;
+        Some(g.remove(i))
+    });
+    let Some((_, sym, ev)) = ready else { return 0 };
+    with(h, |c| {
+        if c.symbol == sym {
+            c.set_events(&sym, ev, None);
+            1
+        } else {
+            0
+        }
+    })
+    .unwrap_or(0)
 }
 
 #[no_mangle]
@@ -336,6 +396,22 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
             }
             Err(e) => json!({"error": e.to_string()}),
         },
+        // The financials last loaded, from the disk copy (instant): the window shows them while "financials"
+        // refreshes. `Financials::to_json` with "age" (seconds since fetched), or null.
+        "financialsCached" => match chartizer_data::financials_cached(v["symbol"].as_str().unwrap_or("").trim()) {
+            Some((f, age)) => {
+                let mut j = f.to_json();
+                j["age"] = json!(age);
+                j
+            }
+            None => Value::Null,
+        },
+        // The cache folder (Settings): {"bytes","files","limit","text"}; "Clear cache" → {"files","bytes"} removed.
+        "cacheStatus" => chartizer_data::cache::status().to_json(),
+        "cacheClear" => {
+            let (n, b) = chartizer_data::cache::clear();
+            json!({"files": n, "bytes": b})
+        }
         // The futures curve window: {"fn":"curveView","symbol","overlays":"1M,1Y","w","h","dark","hover"(x),"demo"}.
         "curveView" => {
             use chartizer_core::curve_view;
@@ -358,7 +434,7 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
             r
         }
         // The Financials window's content: {"fn":"finView","symbol","tab":"overview"|"eps"|"revenue"|"estimates"|
-        // "dividends"|"statements","annual","basis","shift","window","w","dark","hover","phone","demo"}; "estimates"
+        // "dividends"|"statements","annual","basis","shift","window","w","dark","hover","phone","demo","cached"}; "estimates"
         // also takes "metric":"eps"|"revenue". Shapes: fin_view::overview / metric / estimates / dividends /
         // statements, plus "name" and "source".
         "finView" => {
@@ -366,13 +442,29 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
             let demo = v["demo"].as_bool() == Some(true);
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
             let sym = v["symbol"].as_str().unwrap_or("").trim().to_string();
+            // "cached": the copy kept from the last time, at once (no network; {"error","uncached":true} without one):
+            // the window shows it while the same call without "cached" refreshes.
+            let cached = !demo && v["cached"].as_bool() == Some(true);
             // Dividends come from their own request, in parallel with the financials.
             let divs = (v["tab"].as_str() == Some("dividends")).then(|| {
                 let sym = sym.clone();
-                std::thread::spawn(move || if demo { fin_view::demo_dividends(now) } else { chartizer_data::dividends(&sym) })
+                std::thread::spawn(move || {
+                    if demo {
+                        fin_view::demo_dividends(now)
+                    } else if cached {
+                        chartizer_data::dividends_cached(&sym).unwrap_or_default()
+                    } else {
+                        chartizer_data::dividends(&sym)
+                    }
+                })
             });
             let fin = if demo {
                 Ok(fin_view::demo(now))
+            } else if cached {
+                match chartizer_data::financials_cached(&sym) {
+                    Some((f, _)) => Ok(f),
+                    None => return json!({"error": "Not cached", "uncached": true}),
+                }
             } else {
                 chartizer_data::financials(v["symbol"].as_str().unwrap_or("").trim(), &sec_contact())
             };

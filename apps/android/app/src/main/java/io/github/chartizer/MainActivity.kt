@@ -183,6 +183,16 @@ class ChartModel(dark: Boolean, val filesDir: File) {
         cmd("compares")?.let { compares = JSONObject(it) }
         refresh()
         if (symbol != null || iv != null) followActive(demo, kotlinx.coroutines.MainScope())
+        loadEventsAfter(handle)
+    }
+
+    /** A new symbol's earnings and dividends arrive after its bars (they never hold the chart back): waited for off
+     *  the lock, shown under it, then redrawn. */
+    suspend fun loadEventsAfter(h: com.sun.jna.Pointer) {
+        val changed = withContext(Dispatchers.IO) {
+            Core.lib.cz_chart_events_wait(h) != 0 && lock.withLock { Core.lib.cz_chart_events_apply(h) != 0 }
+        }
+        if (changed) refresh()
     }
 
     /** Fallback for rows the live stream (Stream.kt) has no quote for yet: fetched once, merged in. */

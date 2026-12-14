@@ -1,0 +1,77 @@
+//! The cache folder's rules with a fake transport: logos are re-checked after a week (304 or the same bytes keep the
+//! cached one, changed bytes come back to be stored, a failure keeps it), SEC's raw answer becomes the compact file,
+//! and "Clear cache" empties only the cache's own entries. One test: the cache folder and transport are global.
+
+use chartizer_data::logos::{self, Fetch};
+use chartizer_data::{cache, net};
+use std::sync::{Arc, Mutex};
+
+#[test]
+fn cache_rules() {
+    let dir = std::env::temp_dir().join(format!("cz-cache-rules-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    net::set_cache_dir(dir.to_str().unwrap());
+    // What the fake server answers next, and the headers it was asked with.
+    let reply: Arc<Mutex<(u16, Vec<u8>)>> = Arc::new(Mutex::new((200, vec![1u8; 500])));
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    {
+        let (reply, asked) = (reply.clone(), asked.clone());
+        net::set_transport(Some(Box::new(move |r: &net::Request| {
+            asked.lock().unwrap().push(format!("{} {}", r.url, r.headers.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(";")));
+            Ok(reply.lock().unwrap().clone())
+        })));
+    }
+    let urls = vec!["https://logos.example/a.png".to_string(), "https://other.example/a.png".to_string()];
+    let now = 2_000_000_000.0;
+
+    // First fetch: nothing cached.
+    assert_eq!(logos::lookup("AAA", now), logos::Lookup::default());
+    let Fetch::New { bytes, hash, index } = logos::fetch("AAA", &urls, 0, false, now) else { panic!("new") };
+    assert_eq!((bytes.len(), index), (500, 0));
+    assert!(logos::store("AAA", b"small png", &hash, &urls[0], now));
+    let l = logos::lookup("AAA", now + 3600.0);
+    assert!(l.png.is_some() && !l.due);
+
+    // A week later: due; a 304 keeps it and was asked conditionally, of the source it came from.
+    assert!(logos::lookup("AAA", now + logos::RECHECK + 1.0).due);
+    *reply.lock().unwrap() = (304, vec![]);
+    assert_eq!(logos::fetch("AAA", &urls, 0, true, now + logos::RECHECK + 1.0), Fetch::Unchanged);
+    assert!(asked.lock().unwrap().last().unwrap().contains("If-Modified-Since="), "{:?}", asked.lock().unwrap());
+    // Checked in this run: not due again until the app starts again.
+    assert!(!logos::lookup("AAA", now + 3.0 * logos::RECHECK).due);
+    logos::forget();
+    // A week after that check: the same bytes are unchanged too.
+    *reply.lock().unwrap() = (200, vec![1u8; 500]);
+    assert_eq!(logos::fetch("AAA", &urls, 0, true, now + 3.0 * logos::RECHECK), Fetch::Unchanged);
+    // Changed bytes come back to be stored.
+    *reply.lock().unwrap() = (200, vec![2u8; 600]);
+    assert!(matches!(logos::fetch("AAA", &urls, 0, true, now + 5.0 * logos::RECHECK), Fetch::New { .. }));
+    // A failure keeps the old logo (and asks again a day later, not a week).
+    *reply.lock().unwrap() = (500, vec![]);
+    assert_eq!(logos::fetch("AAA", &urls, 0, true, now + 6.0 * logos::RECHECK), Fetch::Failed);
+    logos::forget();
+    let l = logos::lookup("AAA", now + 6.0 * logos::RECHECK + 2.0 * 86_400.0);
+    assert!(l.png.is_some() && l.due);
+    // No source: a miss, remembered.
+    assert_eq!(logos::fetch("BBB", &urls, 0, false, now), Fetch::Failed);
+    assert!(logos::lookup("BBB", net::now()).miss);
+
+    // The compact SEC file and the events' disk copy read back.
+    let mut s = chartizer_core::financials::Series::new();
+    s.insert("quarterlyTotalRevenue".into(), vec![(1.7e9, 1.25e10), (1.71e9, 1.3e10)]);
+    assert_eq!(chartizer_data::sec_compact_read(&chartizer_data::sec_compact_json(&s, now)), Some((s, now)));
+    let ev = vec![chartizer_core::events::ChartEvent { time: 1.7e9, kind: chartizer_core::events::EventKind::Dividend, value: Some(0.24), estimate: None }];
+    assert_eq!(chartizer_data::events_read(&chartizer_data::events_json(&ev, now)), Some((ev, now)));
+
+    // Status counts the cache's own entries only; Clear removes them and leaves the rest.
+    std::fs::write(dir.join("keep.txt"), b"not the cache's").unwrap();
+    let st = cache::status();
+    assert!(st.files >= 3 && st.bytes > 0, "{st:?}");
+    let (n, _) = cache::clear();
+    assert_eq!(n, st.files);
+    assert_eq!(cache::status().files, 0);
+    assert!(dir.join("keep.txt").exists());
+    net::set_transport(None);
+    let _ = std::fs::remove_dir_all(&dir);
+}

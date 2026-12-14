@@ -156,6 +156,7 @@ public sealed partial class MainWindow
         AddAIControlSection(panel);
         AddSyncSection(panel);
         AddDataSourcesEntry(panel);
+        AddCachePanel(panel);
 
         var dlg = new ContentDialog
         {

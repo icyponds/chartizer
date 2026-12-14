@@ -145,6 +145,22 @@ public sealed partial class MainWindow
         panel.Children.Add(b);
     }
 
+    /// <summary>The cache (financials, chart events, SEC filings, market lists): its size and Clear cache. Settings,
+    /// layouts and watchlists aren't in it.</summary>
+    private static void AddCachePanel(StackPanel panel)
+    {
+        var size = new TextBlock { Foreground = Res("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
+        void Show() => size.Text = (string?)JsonNode.Parse(Native.Call(new JsonObject { ["fn"] = "cacheStatus" }.ToJsonString()))?["text"] ?? "";
+        Show();
+        var clear = new Button { Content = "Clear cache" };
+        clear.Click += (_, _) => { Native.Call(new JsonObject { ["fn"] = "cacheClear" }.ToJsonString()); Show(); };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Margin = new Thickness(0, 12, 0, 0) };
+        row.Children.Add(new TextBlock { Text = "Cache", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(size);
+        row.Children.Add(clear);
+        panel.Children.Add(row);
+    }
+
     private async Task<bool> RunPendingDataSources()
     {
         if (!pendingDataSources) return false;
