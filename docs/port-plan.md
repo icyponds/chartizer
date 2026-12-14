@@ -358,7 +358,20 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
   (Magnet.swift) and the markers' layout and hit test (EventMarkers.swift) were the core's already.
   RustCoreTests.testSeries (2,081 answers) and testPanes (27,942) recorded from the Swift copies, 0 differences.
 - [ ] The Mac's chart onto session.rs: Swift paints the draw list with Core Graphics and forwards gestures; then the
-  session commands of §8's open item switch to cz_control.
+  session commands of §8's open item switch to cz_control. Steps:
+  - [x] (a) Painter and shadow mode: ChartView mirrors its chart into a core `Session` (session_mirror.rs: bars and
+    compare bars as their storage, the rest in the Mac's JSON shapes: settings.json's studies / averages / drawings /
+    compares / scale switches, prefs.json, the theme and style drawn with, hidden series, visual order, events) and,
+    with `CHARTIZER_DRAWLIST=1`, paints the session's draw list (ChartDrawList.swift; `cz_mirror_*`, the list as one
+    buffer of numbers and one of text, swift_chart.rs). `CHART_COMPARE_ENV_NEW=CHARTIZER_DRAWLIST=1 chart-compare.sh
+    <app> <app>` compares the two drawings. First run: the base step differs only in the earnings markers' tone (the
+    financials aren't mirrored); the other steps in text widths (the core doesn't measure text, so labels placed by
+    width move: fib and range labels, trailing anchors), font weights, panes above the price chart, pane stretch, and
+    the series selection.
+  - [ ] (b) Close those gaps in the core until that comparison shows 0 differences on every step.
+  - [ ] (c) The core's list by default; ChartView's draw code and the per-frame wrappers go.
+  - [ ] (d) Gestures and view state to the Session.
+  - [ ] (e) The session commands to cz_control.
 
 ### 8. AI control
 - [x] The 46 Swift-only commands in the core (control/more.rs: same names, parameters, descriptions; window / tab

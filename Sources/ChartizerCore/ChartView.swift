@@ -70,6 +70,8 @@ private final class ChartRef {
     /// pointer (live ticks and pointer moves used to change its items and close the submenu).
     var menuOpen = false
     var menuObservers: [NSObjectProtocol] = []
+    /// The chart mirrored into a core session (ChartDrawList.swift), with `CHARTIZER_DRAWLIST=1`.
+    var core: CoreChart?
 }
 
 private struct CaptureSize: Equatable { var size: CGSize; var plot: CGRect; var panes: [CGFloat] }
@@ -220,7 +222,8 @@ struct ChartView: View {
     private var timeAxisHeight: CGFloat { secondZone == nil ? 24 : 36 }
     /// This device's zone, when it's shown under the chart's own (see ChartTimeZone.second).
     private var secondZone: TimeZone? {
-        ChartTimeZone.second(store.chartTimeZone, symbol: symbol, showLocal: store.showLocalTime, intraday: interval.isIntraday)
+        let zone: String = store.chartTimeZone, local: Bool = store.showLocalTime, intraday: Bool = interval.isIntraday
+        return ChartTimeZone.second(zone, symbol: symbol, showLocal: local, intraday: intraday)
     }
 
     var body: some View {
@@ -775,6 +778,7 @@ struct ChartView: View {
     }
 
     private func draw(_ ctx: GraphicsContext, plot: CGRect, panes: [CGFloat] = []) {
+        if CoreChart.enabled { drawCore(ctx, plot: plot, panes: panes); return }
         let full = CGRect(x: plot.minX, y: 0, width: plot.width, height: plot.height + panes.reduce(0, +))
         guard let f = frame(plot) else { return }
         let textColor = T.textColor
@@ -872,6 +876,19 @@ struct ChartView: View {
                 ctx.draw(Text(dl).font(font).foregroundColor(.white), at: CGPoint(x: x, y: full.maxY + 12))
             }
         }
+    }
+
+    /// The core session's draw list for this chart (ChartDrawList.swift).
+    private func drawCore(_ ctx: GraphicsContext, plot: CGRect, panes: [CGFloat]) {
+        let core: CoreChart
+        if let c = ref.core { core = c } else { core = CoreChart(dark: T.dark); ref.core = core }
+        core.mirror(CoreChart.Input(symbol: symbol, interval: interval, bars: bars, compares: compares, averages: averages, studies: studies,
+                                    drawings: drawings, options: options, style: style, theme: T, layers: layers, hidden: hidden,
+                                    events: events, nextEarnings: fin?.nextEarnings))
+        let size = CGSize(width: plot.maxX + axisWidth, height: plot.height + panes.reduce(0, +) + timeAxisHeight)
+        core.view(size: size, rightOffset: rightOffset, visibleCount: viewCount, manual: manualRange, hover: hover,
+                  sync: hover == nil ? syncTime : nil)
+        core.paint(ctx)
     }
 
     /// Lines, histograms, dots and band fills of one indicator, with `y` mapping values to the drawing area.

@@ -91,6 +91,15 @@ int32_t cz_drawing(int32_t op, const double *bars, size_t n, const double *a, si
 int32_t cz_compare_align(const double *bars, size_t n, const double *other, size_t m, int32_t intraday, double *out); /* chart.rs align_compare (swift_fast.rs) */
 int32_t cz_compare_line(const double *view, int32_t flags, const double *line, size_t n, double *out); /* chart.rs compare_base / compare_tag, one line (swift_fast.rs) */
 int32_t cz_event_index(const double *bars, size_t n, const double *events, size_t k, double now, double *out, size_t *count); /* events.rs index_events (swift_fast.rs) */
+/* The Mac's chart mirrored into a session and its draw list (swift_chart.rs). */
+typedef struct CzDrawList CzDrawList; /* opaque: swift_chart.rs DrawList */
+int32_t cz_mirror_bars(CzChart *h, const double *bars, size_t n, const char *compare);
+int32_t cz_mirror_state(CzChart *h, const char *json);
+int32_t cz_mirror_view(CzChart *h, const double *v);
+CzDrawList *cz_mirror_render(CzChart *h);
+const double *cz_drawlist_nums(const CzDrawList *d, size_t *n);
+const uint8_t *cz_drawlist_text(const CzDrawList *d, size_t *n);
+void cz_drawlist_free(CzDrawList *d);
 int32_t cz_panes(int32_t op, const double *a, size_t na, double *out, size_t nout); /* panes.rs layout and hit tests (swift_fast.rs) */
 int32_t cz_pane_scale(const double *const *lines, const size_t *lens, const int32_t *flags, size_t nlines, size_t start, size_t end, const double *range, const double *levels, size_t nlevels, double stretch, const double *rect, double last, double *out); /* panes.rs scale (swift_fast.rs) */
 int32_t cz_click_location(const double *xy, int32_t has_hover, double *out); /* xy: click (+ hover); out: 2 */

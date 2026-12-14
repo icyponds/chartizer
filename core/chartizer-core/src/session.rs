@@ -14,6 +14,10 @@ use crate::symbols::{crypto_product, display};
 use crate::theme::{self, is_close_only, ChartType};
 use crate::{Bar, Interval};
 
+#[path = "session_mirror.rs"]
+mod mirror;
+pub use mirror::MirrorView;
+
 /// Defaults.swift: symbol, timeframe, themes and the moving averages.
 pub mod defaults {
     use super::*;

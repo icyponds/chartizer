@@ -1,0 +1,121 @@
+//! The Mac's chart mirrored into a session (step 7 of docs/port-plan.md): the Swift ChartView hands over what it
+//! shows (its bars, the Store's settings and prefs, the theme and style it draws with) and the view it is at, and
+//! paints the session's draw list. Nothing here fetches or resets the view: the Swift side owns both for now.
+
+use super::Session;
+use crate::Bar;
+use crate::Interval;
+use serde_json::Value;
+
+/// The view the Swift chart is at, each frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MirrorView {
+    pub width: f64,
+    pub height: f64,
+    pub right_offset: f64,
+    pub visible_count: f64,
+    pub manual_range: Option<(f64, f64)>,
+    pub hover: Option<(f64, f64)>,
+    pub sync_time: Option<f64>,
+}
+
+impl Session {
+    /// New bars for the chart (`compare`: a compare symbol's instead). The view stays where the Swift chart has it.
+    pub fn mirror_bars(&mut self, bars: Vec<Bar>, compare: Option<&str>) {
+        match compare {
+            Some(sym) => {
+                self.compare_bars.insert(sym.to_string(), bars);
+            }
+            None => {
+                self.chart.close_only = crate::theme::is_close_only(&bars, crate::symbols::crypto_product(&self.symbol).is_some());
+                self.chart.bars = bars;
+                self.chart.interval = self.interval;
+            }
+        }
+    }
+
+    /// What the Swift chart shows, in the Mac's shapes (the keys present): `symbol`, `interval`, `prefs` (prefs.json),
+    /// `settings` (settings.json's studies, movingAverages, drawings, compareSymbols, scale switches), `theme` (the
+    /// ChartTheme drawn with), `style` (ChartStyle), `hidden` and `layers` (the Store's), `events` ([[kind, unix time, value, estimate]]), `nextEarnings`.
+    /// Then recomputes once.
+    pub fn mirror(&mut self, v: &Value) {
+        if let Some(s) = v["symbol"].as_str() {
+            self.symbol = s.to_string();
+        }
+        if let Some(i) = v["interval"].as_str().and_then(Interval::from_name) {
+            self.interval = i;
+            self.chart.interval = i;
+            self.compare_interval = Some(i);
+        }
+        if v["prefs"].is_object() {
+            self.prefs.apply(&v["prefs"]);
+            self.chart.tz = crate::timezones::zone(&self.prefs.time_zone, &self.symbol);
+        }
+        // The Mac keeps these beside prefs.json (UserDefaults "chart.hidden", Store.layerOrder).
+        if let Some(a) = v["hidden"].as_array() {
+            self.prefs.hidden = a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
+        }
+        if let Some(a) = v["layers"].as_array() {
+            self.prefs.layers = a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
+        }
+        if let Ok(t) = serde_json::from_value::<crate::theme::ChartTheme>(v["theme"].clone()) {
+            self.chart.theme = t;
+        }
+        if v["style"].is_object() {
+            self.chart.style = crate::theme::ChartStyle::from_value(&v["style"]);
+        }
+        if let Some(a) = v["events"].as_array() {
+            use crate::events::{ChartEvent, EventKind};
+            self.events_symbol = self.symbol.clone();
+            self.events = a
+                .iter()
+                .filter_map(|e| {
+                    let kind = if e[0].as_str()? == "dividend" { EventKind::Dividend } else { EventKind::Earnings };
+                    Some(ChartEvent { time: e[1].as_f64()?, kind, value: e[2].as_f64(), estimate: e[3].as_f64() })
+                })
+                .collect();
+        }
+        if v.get("nextEarnings").is_some() {
+            self.chart.next_earnings = v["nextEarnings"].as_f64();
+        }
+        if v["settings"].is_object() {
+            let s = &v["settings"];
+            // apply_settings recomputes: the rest of it, without that.
+            if let Some(a) = s["studies"].as_array() {
+                self.studies = a.iter().filter_map(crate::records::StudyRecord::from_json).collect();
+            }
+            if s["movingAverages"].is_array() {
+                self.set_averages(&s["movingAverages"]);
+            }
+            if let Some(d) = s["drawings"].as_array() {
+                self.chart.drawings = d.iter().filter_map(crate::drawings::Drawing::from_json).collect();
+                self.drawings.insert(self.symbol.clone(), self.chart.drawings.clone());
+                self.drawings_symbol = self.symbol.clone();
+            }
+            if let Some(m) = s["magnet"].as_bool() {
+                self.chart.magnet = m;
+            }
+            if let Some(a) = s["compareSymbols"].as_array() {
+                self.compare_symbols = a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
+                self.compare_bars.retain(|k, _| self.compare_symbols.contains(k));
+            }
+            let o = &mut self.chart.options;
+            for (k, x) in [("logScale", &mut o.log), ("percentScale", &mut o.percent), ("inverted", &mut o.inverted), ("autoScale", &mut o.auto_scale)] {
+                if let Some(b) = s[k].as_bool() {
+                    *x = b;
+                }
+            }
+        }
+        self.recompute();
+    }
+
+    /// The view the Swift chart is at (viewport, crosshair, another chart's crosshair time) for the next render.
+    pub fn mirror_view(&mut self, m: &MirrorView) {
+        self.size = (m.width, m.height);
+        self.chart.right_offset = m.right_offset;
+        self.chart.visible_count = m.visible_count;
+        self.chart.manual_range = m.manual_range;
+        self.chart.hover = m.hover;
+        self.chart.sync_time = m.sync_time;
+    }
+}

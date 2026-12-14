@@ -19,6 +19,7 @@ pub mod fred_call;
 mod grid_call;
 mod swift_broker;
 mod swift_call;
+mod swift_chart;
 mod swift_fast;
 mod swift_files;
 mod swift_prefs;
