@@ -240,9 +240,9 @@ pub fn currency(symbol: &str) -> Option<String> {
 }
 
 /// A spread or ratio ("AAPL/COST", "(NVDA+AMD)/2"): the router's (each ticker's bars fetched side by side, matched by
-/// time, by date in New York on daily and longer charts).
+/// time, by date in the device's time zone on daily and longer charts, as on the Mac and iPhone).
 fn formula_bars(e: &chartizer_core::expr::Expr, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
-    router::formula_bars(e, interval, router::Route { extended, brokers: true }, chrono_tz::America::New_York, &mut router::Notes::default())
+    router::formula_bars(e, interval, router::Route { extended, brokers: true }, chartizer_core::timezones::local_zone(), &mut router::Notes::default())
 }
 
 /// A symbol's Yahoo bars for a timeframe as Yahoo sent them (daily FX closes repaired), with the currency; not yet

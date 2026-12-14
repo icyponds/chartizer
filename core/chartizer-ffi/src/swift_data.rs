@@ -57,7 +57,7 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
         // "prefs": {"crypto.feeds", "index.feeds"}}` → `{"bars"} | {"failed"}`, with the notes and the broker hub's state.
         "routeBars" => {
             let (r, mut notes) = route_setup(&v);
-            let tz = v["tz"].as_str().and_then(|z| z.parse::<chrono_tz::Tz>().ok()).unwrap_or(chrono_tz::America::New_York);
+            let tz = v["tz"].as_str().and_then(|z| z.parse::<chrono_tz::Tz>().ok()).unwrap_or_else(chartizer_core::timezones::local_zone);
             let out = match chartizer_data::router::bars(st(&v["symbol"]), interval(&v["interval"]).ok()?, r, tz, &mut notes) {
                 Ok(b) => json!({ "bars": enc_bars(&b) }),
                 Err(e) => json!({ "failed": e.to_string() }),
