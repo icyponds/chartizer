@@ -491,21 +491,21 @@ final class RustCoreTests: XCTestCase {
     }
 
     func testSymbolsCurvesFinancials() {
-        let now = Date()
+        // The symbol functions are thin wrappers of the core now: check the core alone, at the recorded time.
+        let now = refNow
         for raw in GoldenSymbolsTests.symbols {
-            check("symbol", "yahoo \(raw)", swift: { SymbolMap.yahoo(raw) }, rust: { RustCore.string("yahoo", raw) }, ==)
-            check("symbol", "display \(raw)", swift: { SymbolMap.display(raw) }, rust: { RustCore.string("display", raw) }, ==)
-            check("symbol", "fred \(raw)", swift: { SymbolMap.fredSeries(raw) }, rust: { RustCore.optString("fred", raw) }, ==)
-            check("symbol", "cnbc \(raw)", swift: { SymbolMap.cnbcSymbol(raw) }, rust: { RustCore.optString("cnbc", raw) }, ==)
-            check("symbol", "dvol \(raw)", swift: { SymbolMap.dvolCurrency(raw) }, rust: { RustCore.optString("dvol", raw) }, ==)
-            check("symbol", "crypto \(raw)", swift: { SymbolMap.cryptoProduct(raw) }, rust: { RustCore.optString("cryptoProduct", raw) }, ==)
-            check("symbol", "unsupported \(raw)", swift: { SymbolMap.unsupported(raw) }, rust: { RustCore.flag("unsupported", raw) }, ==)
-            check("symbol", "hasFinancials \(raw)", swift: { SymbolMap.hasFinancials(raw) }, rust: { RustCore.flag("hasFinancials", raw) }, ==)
-            check("symbol", "hasExtended \(raw)", swift: { SymbolMap.hasExtendedSession(raw) }, rust: { RustCore.flag("hasExtended", raw) }, ==)
-            check("symbol", "multiplier \(raw)", swift: { SymbolMap.futuresMultiplier(raw) }, rust: { RustCore.num(RustCore.symbol("multiplier", raw)) }, same)
-            check("symbol", "cap \(raw)", swift: { CapSeries.of(raw)?.rawValue }, rust: { RustCore.optString("cap", raw) }, ==)
-            check("symbol", "yahooContract \(raw)", swift: { FuturesInfo.yahooContract(raw, now: now) },
-                  rust: { RustCore.optString("yahooContract", raw, now: now) }, ==)
+            check("symbol", "yahoo \(raw)", rust: { RustCore.string("yahoo", raw, now: now) })
+            check("symbol", "display \(raw)", rust: { RustCore.string("display", raw, now: now) })
+            check("symbol", "fred \(raw)", rust: { RustCore.optString("fred", raw, now: now) })
+            check("symbol", "cnbc \(raw)", rust: { RustCore.optString("cnbc", raw, now: now) })
+            check("symbol", "dvol \(raw)", rust: { RustCore.optString("dvol", raw, now: now) })
+            check("symbol", "crypto \(raw)", rust: { RustCore.optString("cryptoProduct", raw, now: now) })
+            check("symbol", "unsupported \(raw)", rust: { (RustCore.symbol("unsupported", raw, now: now) as? Bool) })
+            check("symbol", "hasFinancials \(raw)", rust: { (RustCore.symbol("hasFinancials", raw, now: now) as? Bool) })
+            check("symbol", "hasExtended \(raw)", rust: { (RustCore.symbol("hasExtended", raw, now: now) as? Bool) })
+            check("symbol", "multiplier \(raw)", rust: { RustCore.num(RustCore.symbol("multiplier", raw, now: now)) })
+            check("symbol", "cap \(raw)", rust: { RustCore.optString("cap", raw, now: now) })
+            check("symbol", "yahooContract \(raw)", rust: { RustCore.optString("yahooContract", raw, now: now) })
         }
         for t in [1_767_225_600.0, 1_768_435_199, 1_768_867_200, 1_781_222_400, 1_798_761_599, 1_700_000_000] {
             let d = Date(timeIntervalSince1970: t)
