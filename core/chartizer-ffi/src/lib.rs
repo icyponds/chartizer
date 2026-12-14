@@ -571,7 +571,7 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
 /// `{"fn":"streamPoll"}` → `{"quotes":{"SYM":[price, previousClose, ext or null, extLabel ("pre" / "post") or null]},"flash":{"SYM":"up"|"down"},"streaming":[…],
 /// "style":{"up","down","strength","half","stepMs"}}` (call a few times a second; flash a row's background in `up` /
 /// `down` at `strength` opacity for `stepMs`, then at `strength × half` for `stepMs`, then clear);
-/// `{"fn":"streamInject","symbol","price","previousClose"?}` (demo ticks) and `{"fn":"streamFlash","symbol","up"}` (a
+/// `{"fn":"streamInject","symbol","price","previousClose"?,"ext"?,"extLabel"?}` (demo ticks, with a pre / post-market price) and `{"fn":"streamFlash","symbol","up"}` (a
 /// flash now, for screenshots).
 fn stream_call(v: &serde_json::Value) -> serde_json::Value {
     use chartizer_data::stream;
@@ -590,6 +590,9 @@ fn stream_call(v: &serde_json::Value) -> serde_json::Value {
         "streamInject" => {
             if let Some(p) = v["price"].as_f64() {
                 stream::inject(&sym, p, v["previousClose"].as_f64());
+            }
+            if let Some(e) = v["ext"].as_f64() {
+                stream::inject_ext(&sym, e, v["extLabel"].as_str().unwrap_or("pre"));
             }
             json!({"ok": true})
         }
