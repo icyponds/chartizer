@@ -1,14 +1,21 @@
 # Chartizer
 
-Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chartizer.app`).
+A charting app on one Rust core (`core/`) with five native apps: Mac and iPhone (SwiftUI, `apps/apple`), Linux
+(GTK 4 / libadwaita, `apps/linux`), Windows (WinUI 3, `apps/windows`) and Android (Compose, `apps/android`). The core
+has the logic; each app is a native shell over it. What each platform has: `docs/parity.md`. Build the Mac app with
+`./build.sh` (produces `dist/Chartizer.app`, the owner's installed copy: for a test build set
+`CHARTIZER_DIST=<scratch dir>`, which `./build-ios.sh` takes too); the Swift package is `apps/apple`
+(`swift test --package-path apps/apple`).
 
 ## Layout
 
+- `core/`: the Rust core (Cargo workspace, below). `apps/linux`, `apps/windows`, `apps/android`: the other shells,
+  each painting the core's chart draw list with its own 2D API.
 - `apps/apple/Sources/ChartizerCore`: code shared by the Mac and iOS apps (data feeds, models, Store, charts, financials,
   options, curves, agent undo state). Must compile for both: platform differences go through `Platform.swift`
   or `#if os(macOS)`.
-  Keep its non-UI logic (data sources, symbol translation, indicators, portfolio math, rendering math) platform-neutral
-  where practical: Foundation only, no AppKit/UIKit/SwiftUI in that logic, so a later port stays cheap.
+  Logic that isn't UI belongs in the Rust core, not here: Swift keeps the views, the platform services and thin
+  wrappers over the core.
 - `apps/apple/Sources/Chartizer`: the Mac app's shell (windows, menus, settings) and the MCP server (Control.swift and the
   *Commands.swift files run the commands that act on the app's own state; CoreControl.swift serves the core's tool
   list, has the core check every call's parameters and run the data commands (bars, quotes, net volume, portfolio
@@ -42,8 +49,8 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
   `draw` time of n offscreen draws, and of the frames drawn on screen since the last capture, each with all the
   work its new data cost: the core session's recompute in the draw, ChartView's `recompute` before it).
   `scripts/chart-compare.sh <old app> <new app>` runs the same chart steps in two test copies and compares the pixels
-  after each (exit 1 on a difference), then the frame times on live BTC-USD ticks: run it for every chart change of the
-  port (old app built from the commit before); `CHART_COMPARE_ENV="CHARTIZER_HOVER=420,180"` runs every step with the crosshair. The chart is the core session's draw list (ChartDrawList.swift: ChartView mirrors its state into a `Session`, `DrawListPainter` paints the list, measuring text with the platform's fonts through `cz_set_text_measure`); ChartView keeps the gestures, the legend and the menus, and reads the session's study outputs (`cz_mirror_studies`), averages, compare lines and event markers (`cz_mirror_series`) for them; the bars in view, the hand-set price range and the pane stretch / resize under way are the session's (`cz_view`, `cz_price`, `cz_pane`: scroll, pinch, drag, price-axis and pane gestures run there, ChartView's copies follow its answers).
+  after each (exit 1 on a difference), then the frame times on live BTC-USD ticks: run it for every chart change (old app
+  built from the commit before; build both into scratch folders with `CHARTIZER_DIST`); `CHART_COMPARE_ENV="CHARTIZER_HOVER=420,180"` runs every step with the crosshair. The chart is the core session's draw list (ChartDrawList.swift: ChartView mirrors its state into a `Session`, `DrawListPainter` paints the list, measuring text with the platform's fonts through `cz_set_text_measure`); ChartView keeps the gestures, the legend and the menus, and reads the session's study outputs (`cz_mirror_studies`), averages, compare lines and event markers (`cz_mirror_series`) for them; the bars in view, the hand-set price range and the pane stretch / resize under way are the session's (`cz_view`, `cz_price`, `cz_pane`: scroll, pinch, drag, price-axis and pane gestures run there, ChartView's copies follow its answers).
 - AI-control answers: `scripts/control-compare.py both <socket a> <socket b> <dir>` drives two test copies (old and new
   build, started at the same time) through the same ~270 calls (every command, bad and missing arguments, errors) and
   compares the answers (numbers within 2 % for live data; run-to-run ids masked); `record` / `compare` keep one run.
@@ -83,9 +90,11 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
   `finView` with `"cached": true` give the last copy at once for the window to show while it refreshes. Logos: the
   core fetches and re-checks (a week, If-Modified-Since or hash), the shell downsamples. Settings → Data Sources → Cache
   ("cacheStatus", "cacheClear") on every platform; not in AI control (clearing is destructive, the size isn't app state).
-- Options (Options.swift, OptionsView.swift, OptionsCommands.swift): `OptionsProvider` fetches chains (Yahoo v7 with
-  crumb, Deribit book summary); `OptionMath` is Black-Scholes-Merton (Black-76 for futures and Deribit) with a bisection
-  IV solver; `OptionStrategy.analyze` gives the payoff curves and stats. Debug hook `CHARTIZER_OPTIONS=SYMBOL`.
+- Options (Options.swift, OptionsView.swift, OptionsCommands.swift): `OptionsProvider` gets chains (a connected
+  broker's first, else Yahoo v7 with crumb or Deribit's book summary, parsed by the core's option_chain.rs);
+  `OptionMath` (Black-Scholes-Merton, Black-76 for futures and Deribit, bisection IV solver), the strategy builder and
+  the payoff analysis are thin wrappers over the core (options.rs, options_view.rs). Debug hook
+  `CHARTIZER_OPTIONS=SYMBOL`.
 
 ## Every feature is exposed via MCP
 
@@ -113,7 +122,7 @@ entry under "Open items" in the owner's words, not an exception.
 
 A feature or fix counts as done only when all four hold:
 
-1. **MCP:** matching `chartizer-mcp` tools exist (the core's registry, run on the Mac), state changes go through undo, and the README's
+1. **MCP:** matching `chartizer-mcp` tools exist (the core's registry, served by the Mac, Linux and Windows), state changes go through undo, and the README's
    "AI control (MCP)" section lists them.
 2. **Five-platform parity:** it works on the Mac, the iPhone, Linux, Windows and Android (or the platform is `n/a`
    with its reason in docs/parity.md), checked in the running apps: the iPhone in the Simulator (screenshot or
@@ -137,15 +146,16 @@ throwaway simulator, checks its first-run state against the shipped defaults (de
 opens each tab.
 
 
-## Multi-platform port (branch port/rust-core)
+## The Rust core and the shells
 
-- `core/`: the Rust core (Cargo workspace). `chartizer-core` is the platform-neutral logic, checked against the
-  Swift app with golden files in `core/golden` (exported by `GOLDEN_OUT=$PWD/core/golden swift test --package-path apps/apple --filter Golden`;
+- `core/`: the Rust core (Cargo workspace). `chartizer-core` is the platform-neutral logic, checked with golden
+  files in `core/golden` (written by the Swift app before its logic moved, now by the core; exported by `GOLDEN_OUT=$PWD/core/golden swift test --package-path apps/apple --filter Golden`;
   exact on Apple, within 1e-9 elsewhere). `chartizer-data` the market data feeds, `chartizer-ffi` the C ABI
   (`chartizer_ffi`, flags as ints, strings freed with `cz_free`), `chartizer-raster` a PNG painter for the draw list.
 - `apps/linux` (GTK 4 / libadwaita, Rust), `apps/windows` (WinUI 3 / Mica, C# over the C ABI), `apps/android`
   (Compose / Material 3, Kotlin over JNA). Each paints the core's chart draw list with its own 2D API.
-- CI (`.github/workflows/{core,linux,windows,android}.yml`) builds each app, takes screenshots (debug hooks
+- CI: `.github/workflows/apple.yml` runs the Swift tests, builds both Apple apps and runs the iOS smoke and gesture
+  tests; `.github/workflows/{core,linux,windows,android}.yml` builds each app, takes screenshots (debug hooks
   `CHARTIZER_SCREENSHOT`, `CHARTIZER_DEMO`, `CHARTIZER_SYMBOL`, `CHARTIZER_INTERVAL`, `CHARTIZER_STUDIES`,
   `CHARTIZER_HOVER`, `CHARTIZER_DARK`, `CHARTIZER_GRID=RxC` with `CHARTIZER_GRID_SIZES=0.7,0.3;0.4,0.6` (row shares, then
   each row's cell shares); Android takes them as intent extras) and uploads downloadable builds.

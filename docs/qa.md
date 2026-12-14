@@ -1,7 +1,9 @@
 # QA checklist
 
 A full pass over the app before a release or after large changes, on the Mac and in the iOS Simulator (iPhone and
-iPad). Use a test copy with its own bundle id (see CLAUDE.md), never the real settings. Record each pass in the log at
+iPad), and on Linux, Windows and Android from their CI builds and screenshots (or a local build), for every row of
+`docs/parity.md` that is ✓ there. On the Mac use a test copy with its own bundle id (see CLAUDE.md), never the real
+settings. Record each pass in the log at
 the bottom with what failed and the commit that fixed it.
 
 Priority when something fails: crashes > wrong data > broken interactions > layout > polish.
@@ -71,11 +73,12 @@ For each: quote, change, extended hours, chart on 1m / 1h / D / W / M, name and 
 
 - [ ] Every settings page; each setting saved, and covered by Reset to defaults
 - [ ] Data sources: broker order, enable / disable, setup help; SEC email
-- [ ] Sync (scratch folder): Mac ↔ iPhone both ways; export / import
+- [ ] Sync (scratch folder): Mac ↔ iPhone both ways, and a Linux / Windows / Android device on the same folder; export / import
 
-## 7. MCP (Mac)
+## 7. AI control (Mac, Linux, Windows)
 
-- [ ] Every tool in `AppCommands.all` runs with valid input and returns a clear error on bad input
+- [ ] Every tool runs with valid input and returns a clear error on bad input (`scripts/control-compare.py` on the
+  Mac; the CI step "AI control (MCP)" on Linux and Windows)
 - [ ] State-changing tools are undoable
 - [ ] README lists every tool
 

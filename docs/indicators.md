@@ -9,7 +9,9 @@ charts and new copies of that indicator start your way.
   Indicators → Moving averages….
 - **iPhone / iPad:** tap a legend line. Or open Indicators (the slider menu), then pick one under "On the chart" or
   "Moving averages…".
-- **AI agents (MCP):** `set_moving_averages` and `update_indicator` take the same settings (below).
+- **Linux, Windows, Android:** the chart's indicator settings (on Linux "Settings…" in the Indicators popover), with
+  a page for the indicators on the chart and one for the moving averages; the same settings, saved the same way.
+- **AI agents (MCP, Mac / Linux / Windows):** `set_moving_averages` and `update_indicator` take the same settings (below).
 
 ## Moving averages
 

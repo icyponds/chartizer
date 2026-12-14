@@ -1,10 +1,32 @@
 # Chartizer
 
-A native macOS charting app (SwiftUI): candlestick charts with
-drawing tools, moving averages, compares and formulas, watchlists with sections, live crypto,
-extended-hours stock data, financials and futures curves, all from free data sources.
+A charting app with native apps for the Mac, iPhone (and iPad), Linux, Windows and Android: candlestick charts with
+drawing tools, indicators, moving averages, compares and formulas, watchlists with sections, live crypto,
+extended-hours stock data, financials, options and futures curves, all from free data sources.
+
+## One core, five native apps
+
+The logic (data feeds, symbols, bar cleaning, indicators, the chart's layout and drawing, options math, portfolios,
+saved files and sync) is one Rust core (`core/`). Each platform has its own app over it, built with that platform's
+toolkit, so it looks and behaves like a native app there:
+
+| Platform | App | Toolkit | Look |
+|---|---|---|---|
+| Mac (macOS 14+) | `apps/apple` (Swift package) | SwiftUI | Liquid Glass on macOS 26, materials before |
+| iPhone and iPad (iOS 17+) | `apps/apple/ios` (XcodeGen project) | SwiftUI | Liquid Glass on iOS 26 |
+| Linux | `apps/linux` (Rust) | GTK 4 + libadwaita | GNOME / Adwaita |
+| Windows 10 / 11 | `apps/windows` (C#) | WinUI 3, Win2D | Fluent, Mica |
+| Android 9+ | `apps/android` (Kotlin) | Jetpack Compose | Material 3 |
+
+Every feature lands on all five in the same change, unless a platform is left out for a recorded reason.
+[docs/parity.md](docs/parity.md) lists every feature and where it stands on each platform, including the gaps still
+open on Linux, Windows and Android (for example ticker logos, saved option strategies and undo of your own changes).
+By design, AI control is on the Mac, Linux and Windows only, and Interactive Brokers needs a computer.
 
 ## Features
+
+Everything below is on the Mac, and on the iPhone touch-adapted (apart from several windows, tabs and keyboard
+shortcuts); most of it is on Linux, Windows and Android too, as [docs/parity.md](docs/parity.md) details. Names in `code` are the matching AI-control tools.
 
 - Liquid Glass design (macOS 26 / iOS 26): a native glass toolbar in groups, the watchlist as a floating glass panel
   over the chart, drawing tools in a floating glass capsule, glass scale switches, and symbol search as a floating
@@ -130,8 +152,8 @@ The iOS app (iOS 17+) shares the Mac app's data feeds, charts, financials, optio
 (`apps/apple/Sources/ChartizerCore`), with a tab bar: **Watchlists**, **Chart**, **Search**, **Settings**. From a chart, the
 buttons at the top open options, financials and the futures curve; the sliders button has indicators, chart type and
 style, and scale options. Pinch to zoom, drag to pan, long-press a watchlist row for more, swipe to remove.
-Settings and watchlists are saved on the device. AI control (MCP) is in the Mac app only: iOS apps can't
-host a local server for other apps.
+Settings and watchlists are saved on the device. There is no AI control on the iPhone (nor on Android): the
+owner's decision, so the app adds no new way into the phone.
 
 Build (needs Xcode with the iOS platform, `brew install xcodegen`, and rustup with the iOS targets: see
 [Build](#build); the Xcode project builds the Rust core in a build phase):
@@ -152,20 +174,27 @@ Install on your phone, either way:
 With a free Apple ID the app's signature lasts 7 days; run it from Xcode again (or refresh in AltStore/SideStore) to
 renew it. Your watchlists and settings stay on the phone.
 
-## Sync between Mac and iPhone
+## Sync between devices
 
 Settings → **Sync via iCloud Drive** (off by default) keeps watchlists, layouts, option strategies, chart settings and
 preferences the same on every device, through the folder iCloud Drive/Chartizer. On iPhone, pick that folder once in
-the Files picker. It needs no paid developer account. Each device keeps its own copy, so it works offline; changes are
+the Files picker. On Linux, Windows and Android, Settings → Sync syncs through a folder you pick (Dropbox, OneDrive,
+Syncthing, a mounted iCloud Drive …), with the same files and format, so all five can share one folder. It needs no paid developer account. Each device keeps its own copy, so it works offline; changes are
 merged item by item (a symbol added on one device and another removed on the other both count) and a copy of the
 previous version is kept as `<file>.bak` in the folder. What a screen shows (symbol, timeframe, window sizes, tabs)
-stays per device. **Export settings…** / **Import…** do the same through a single file.
+stays per device. **Export settings…** / **Import…** (Mac and iPhone) do the same through a single file.
 
 ## Build
 
-Requires macOS 14+, the Swift toolchain (Xcode or Command Line Tools) and Rust: the charting logic (indicators, bar
-cleaning, symbols, options math, portfolios, the Yahoo parser) is the same Rust core (`core/`) on every platform,
-linked into the Mac and iPhone apps as a static library. Install [rustup](https://rustup.rs), then the Apple targets:
+Every app needs Rust ([rustup](https://rustup.rs)): the core is compiled into each of them. CI builds all five
+(`.github/workflows/`: `apple.yml`, `linux.yml`, `windows.yml`, `android.yml`, plus `core.yml` for the core's
+tests) and uploads downloadable builds and screenshots.
+
+### Mac and iPhone
+
+The Swift package is `apps/apple`; the scripts run from the repository root. Requires macOS 14+, the Swift toolchain
+(Xcode or Command Line Tools; Xcode and `brew install xcodegen` for the iPhone app, see
+[iPhone and iPad](#iphone-and-ipad)) and rustup with the Apple targets (the core is linked in as a static library):
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
@@ -174,34 +203,71 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aar
 ```sh
 ./build.sh          # builds dist/Chartizer.app (builds the Rust core first: scripts/build-rust-core.sh)
 CHARTIZER_DIST=/tmp/out ./build.sh   # the same, into /tmp/out/Chartizer.app (./build-ios.sh takes it too)
-./clean.sh          # removes apps/apple/.build, apps/apple/build, dist and the generated iOS project
+./clean.sh          # removes apps/apple/.build, apps/apple/build, dist (built apps included) and the generated iOS project
 open dist/Chartizer.app
 ```
 
-The Rust core is required: there is no Swift-only build any more. Plain `swift build --package-path apps/apple` / `swift test --package-path apps/apple` need
-`apps/apple/build/rust/ChartizerFFI.xcframework` (made by `scripts/build-rust-core.sh macos` or `./build.sh`) and stop with a
-message saying so when it is missing. No logic has a Swift copy left to switch to: the Swift code is the shell (views,
-windows, menus, platform services) over the core.
+`swift build --package-path apps/apple` / `swift test --package-path apps/apple` need
+`apps/apple/build/rust/ChartizerFFI.xcframework` (made by `scripts/build-rust-core.sh macos` or `./build.sh`) and stop
+with a message saying so when it is missing. The Swift code is the shell (views, windows, menus, platform services)
+over the core.
 
+### Linux
+
+```sh
+sudo apt install libgtk-4-dev libadwaita-1-dev     # or your distribution's GTK 4 and libadwaita packages
+cd apps/linux && cargo build --release              # target/release/chartizer
+cd ../../core && cargo build --release -p chartizer-mcp   # the AI-control bridge, shipped beside the app
+```
+
+CI also packages an AppImage and a tarball (`linux.yml`).
+
+### Windows
+
+Needs Visual Studio's MSBuild with the Windows App SDK (or the .NET 8 SDK) and Rust:
+
+```sh
+cd core && cargo build --release -p chartizer-ffi -p chartizer-mcp   # chartizer_ffi.dll, chartizer-mcp.exe
+cd ../apps/windows/Chartizer
+msbuild Chartizer.csproj /restore /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64
+```
+
+The app is unpackaged and self-contained; CI uploads it as a zip (`windows.yml`).
+
+### Android
+
+Needs the Android SDK and NDK, Gradle and `cargo install cargo-ndk`:
+
+```sh
+cd core && cargo ndk -t arm64-v8a -t x86_64 -P 28 -o ../apps/android/app/src/main/jniLibs build --release -p chartizer-ffi
+cd ../apps/android && gradle assembleDebug       # app/build/outputs/apk/debug/
+```
 
 ### Checks
 
 Run `scripts/install-hooks.sh` once after cloning. The hooks enforce the definition of done (CLAUDE.md):
 a commit that changes the UI of some platforms but not all five needs a `Parity: …` line saying where else it lands
-(or the docs/parity.md exception), and `scripts/check-dod.sh` must pass before a commit or push. `scripts/ios-smoke.sh` checks a fresh iOS install on a throwaway simulator (first-run
-defaults the same as the Mac, every tab opens).
+(or the docs/parity.md exception), and `scripts/check-dod.sh` must pass before a commit or push. Tests: `cargo test --workspace` in `core/`,
+`swift test --package-path apps/apple`; `scripts/ios-smoke.sh` checks a fresh iOS install on a throwaway simulator
+(first-run defaults the same as the Mac, every tab opens) and `scripts/ios-ui-tests.sh` runs the iOS gesture tests.
 
 ## Data sources
 
-All free and keyless; quotes may be delayed depending on the exchange.
+All free; quotes may be delayed depending on the exchange. The same feeds on every platform (the core's
+chartizer-data).
 
 - Yahoo Finance: stock, ETF, index, futures and FX bars and quotes; estimates; dividends
 - SEC EDGAR: reported financials (10-Q / 10-K) and earnings dates
 - Nasdaq: consensus EPS forecasts for later quarters and years
 - CNBC: government bond yields
-- FRED: economic series
-- Coinbase, Kraken, OKX, Binance (public market data): crypto bars and live ticks
+- FRED (St. Louis Fed): economic series. Optional free API key (Settings → Data Sources; request one at
+  fredaccount.stlouisfed.org/apikeys). The Mac and iPhone use FRED's free download first and the key's API only when
+  that fails; on Linux, Windows and Android FRED blocks the free download, so FRED series need the key there. The key
+  stays in the device's secure store.
+- Coinbase, Kraken, OKX, Binance, Hyperliquid (public market data): crypto bars and live ticks, perpetuals with
+  funding and open interest
 - Deribit: DVOL, BTC and ETH options
+- Optionally your own brokerage accounts (below)
 
 Chartizer is a personal tool, not financial advice. Respect each source's terms of use.
 
@@ -219,12 +285,13 @@ Data Sources → Cache** shows its size and **Clear cache** empties it (settings
 
 ### Brokerage accounts (optional)
 
-Connect the brokerage accounts you have in **Settings → Data Sources** (Mac and iPhone). Interactive Brokers is first
-by default (Mac only), then Schwab, E*TRADE, tastytrade, Tradier and Alpaca; move them in any order. For stocks, ETFs and indices,
+Connect the brokerage accounts you have in **Settings → Data Sources**, on every platform. Interactive Brokers is
+first by default (Mac, Linux and Windows: its gateway runs on a computer), then Schwab, E*TRADE, tastytrade, Tradier and Alpaca; move them in any order. For stocks, ETFs and indices,
 each kind of data (quotes, chart history, option chains, symbol search) comes from the first connected broker, in the
 order you set, that offers it and carries the symbol; Yahoo fills in the rest, and the chart says which source served
 what ("E*TRADE quotes · Yahoo history"). Market data only: Chartizer never calls an order or account endpoint. Keys and
-sign-ins are kept in this device's Keychain, never in settings files, iCloud sync or the repository. None of them has
+sign-ins are kept in this device's secure store (Keychain, libsecret, Windows Credential Manager, Android Keystore),
+never in settings files, sync or the repository. None of them has
 been tried with a live account yet; each is built from its API reference and tested against recorded responses.
 
 | Broker | Quotes | Chart history | Options | Sign-in |
@@ -234,7 +301,7 @@ been tried with a live account yet; each is built from its API reference and tes
 | Schwab | real-time | yes, 20 years daily | chains | your app key and secret, then a browser sign-in; again every 7 days |
 | Tradier | real-time | yes | chains with greeks | API access token |
 | Alpaca | IEX on the free plan (SIP if you pay) | yes | — | API key ID and secret |
-| Interactive Brokers (Mac) | your IBKR subscriptions | yes | — (Yahoo) | IBKR's Client Portal Gateway running on the Mac, signed in at https://localhost:5000 in the browser |
+| Interactive Brokers (Mac, Linux, Windows) | your IBKR subscriptions | yes | — (Yahoo) | IBKR's Client Portal Gateway running on the Mac, signed in at https://localhost:5000 in the browser |
 
 **Connecting E*TRADE**
 
@@ -258,22 +325,36 @@ callback `https://127.0.0.1`; when it's "Ready For Use", enter its key and secre
 browser ends on (`https://127.0.0.1/?code=…`, which doesn't load: that's expected). Tradier: Settings → API Access →
 token. Alpaca: dashboard → API keys. Interactive Brokers (IBKR Pro): download IBKR's Client Portal Gateway (needs
 Java), start it with `bin/run.sh root/conf.yaml`, sign in at https://localhost:5000 in your browser (accept the
-certificate warning), then press Connect in Chartizer; its self-signed certificate is trusted for localhost only. Mac
-only, since the gateway runs on the Mac. Each broker's ⓘ in Settings shows these steps.
+certificate warning), then press Connect in Chartizer; its self-signed certificate is trusted for localhost only.
+Desktop only, since the gateway runs on the computer. Each broker's ⓘ in Settings shows these steps.
 
 ## AI control (MCP)
 
-Chartizer can be driven by an AI agent such as Claude Code or Claude Desktop through the Model Context Protocol. This is off by default.
+On the Mac, Linux and Windows, Chartizer can be driven by an AI agent such as Claude Code or Claude Desktop through
+the Model Context Protocol. It is off by default. The iPhone and Android have no AI control (the owner's decision:
+no new way into the phone).
 
-1. In Chartizer, open Settings and turn on **Allow AI control (MCP)**. The app then listens on a local socket,
-   `~/Library/Application Support/Chartizer/control.sock`, which only your user can open. Nothing listens on the network.
-2. Register the bridge that `./build.sh` puts inside the app:
+1. In Chartizer, open Settings and turn on **Allow AI control (MCP)** (Settings → AI Control on the Mac; saved as
+   `aiControl` in prefs.json elsewhere; Reset to defaults turns it off). The app then listens on a local channel only
+   your user account can open. Nothing listens on the network:
+   - Mac: the socket `~/Library/Application Support/Chartizer/control.sock`
+   - Linux: `$XDG_RUNTIME_DIR/chartizer/control.sock` (else `~/.config/chartizer/control.sock`; mode 0600 in a 0700
+     folder)
+   - Windows: the named pipe `\\.\pipe\chartizer-control-<user name>`, opened to your account only
+   - `CHARTIZER_SOCKET` overrides the socket or pipe for both the app and the bridge.
+2. Register the bridge, `chartizer-mcp` (the same Rust program, `core/chartizer-mcp`, on every platform). It ships
+   with the app: inside the Mac app (`Chartizer.app/Contents/MacOS/chartizer-mcp`), in the Linux tarball (and inside
+   the AppImage: `--appimage-extract usr/bin/chartizer-mcp`) and in the Windows zip (`chartizer-mcp.exe`):
 
    ```bash
    claude mcp add chartizer -- /Applications/Chartizer.app/Contents/MacOS/chartizer-mcp
    ```
 
-   Use the path where your copy of `Chartizer.app` lives. For Claude Desktop, add the same command under `mcpServers`.
+   Use the path where your copy lives. For Claude Desktop, add it under `mcpServers`:
+   `{ "mcpServers": { "chartizer": { "command": "/path/to/chartizer-mcp" } } }`.
+
+What an agent can't do: read or change API keys, broker sign-ins, the FRED key or the AI-control switch itself; those
+stay with you in Settings (connecting a broker needs your keys and sign-in). It can't clear the cache either.
 
 The agent gets one tool for each feature:
 
@@ -312,85 +393,53 @@ The agent gets one tool for each feature:
 
 Every change shows a "Changed by AI agent" note in the window with an Undo button. The agent also has an `undo` tool. `undo_edit` and `redo_edit` step through the app's whole history (the person's changes and the agent's), like ⌘Z and ⇧⌘Z.
 The tool list (names, descriptions, parameters) comes from the Rust core's registry (`core/chartizer-ffi/src/control.rs`),
-the same on every platform; the Mac app runs the commands that act on its windows and live chart itself
-(`apps/apple/Sources/Chartizer/Control.swift`) and lets the core run the rest. A new feature needs its tool in the registry and,
-while the Mac's chart isn't on the core yet, the command in Control.swift.
+the same on every platform; the Mac app runs the commands that act on its windows and panels itself
+(`apps/apple/Sources/Chartizer/Control.swift`, CoreControl.swift) and lets the core run the rest. A new feature needs
+its tool in the registry and, where it acts on a shell's own state, the command in each desktop shell.
 
 Every tool (130); a parameter a tool doesn't take is an error that lists the ones it does: `add_compare`, `add_drawing`, `add_indicator`, `add_option_leg`, `add_section`, `apply_preset`, `build_strategy`, `clear_pane_interval`, `close_tab`, `close_window`, `collapse_section`, `create_portfolio`, `create_theme`, `create_watchlist`, `delete_layout`, `delete_portfolio`, `delete_strategy`, `delete_theme`, `delete_watchlist`, `describe_symbol`, `disconnect_broker`, `export_settings`, `export_theme`, `get_appearance`, `get_bars`, `get_estimates`, `get_events`, `get_financials`, `get_futures_curve`, `get_greeks`, `get_net_volume`, `get_option_chain`, `get_option_expiries`, `get_payoff`, `get_perp_stats`, `get_portfolio_series`, `get_price_scale`, `get_quotes`, `get_settings`, `get_state`, `get_theme`, `get_time_zone`, `get_timeframes`, `get_visual_order`, `get_volume_profile`, `get_zoom`, `import_settings`, `import_theme`, `list_chart_types`, `list_crypto_feeds`, `list_data_sources`, `list_drawings`, `list_index_feeds`, `list_indicator_types`, `list_layouts`, `list_panes`, `list_portfolios`, `list_strategies`, `list_strategy_presets`, `list_tabs`, `list_themes`, `list_watchlists`, `list_windows`, `load_layout`, `load_strategy`, `move_indicator_pane`, `move_pane`, `move_watchlist`, `new_tab`, `new_window`, `open_panel`, `open_settings`, `pan_chart`, `redo_edit`, `remove_compare`, `remove_drawing`, `remove_indicator`, `remove_option_leg`, `remove_section`, `rename_layout`, `rename_section`, `rename_watchlist`, `reset_to_defaults`, `save_layout`, `save_strategy`, `screenshot`, `search`, `select_chart`, `select_tab`, `select_watchlist`, `set_appearance`, `set_chart_style`, `set_chart_sync`, `set_chart_type`, `set_crypto_feed`, `set_data_sources`, `set_grid`, `set_index_feed`, `set_magnet_mode`, `set_moving_averages`, `set_option_columns`, `set_option_strikes`, `set_pane_interval`, `set_pane_symbol`, `set_payoff_range`, `set_preferences`, `set_price_scale`, `set_setting`, `set_shared_timeframe`, `set_symbol`, `set_sync_enabled`, `set_theme`, `set_time_zone`, `set_timeframe`, `set_toggles`, `set_visibility`, `set_visual_order`, `set_zoom`, `show_event_card`, `show_watchlist`, `sync_now`, `sync_status`, `undo`, `undo_edit`, `update_indicator`, `update_portfolio`, `update_theme`, `watchlist_add`, `watchlist_move_symbol`, `watchlist_remove`.
 
-### Linux and Windows
+### On Linux and Windows
 
-The bridge is the same Rust program (`core/chartizer-mcp`) on every platform. The desktop ports ship it next to the
-app: in the Linux tarball (and inside the AppImage, `--appimage-extract usr/bin/chartizer-mcp`) and in
-the Windows zip. It's off by default here too: turn on Settings > **Allow AI control (MCP)** (saved as `aiControl` in
-prefs.json; Reset to defaults turns it off).
+The tool list, every argument check and most commands are the core's, shared by the three desktop apps
+(`core/chartizer-ffi/src/control.rs`, also reachable as `cz_control` over the C ABI); each shell answers the window
+commands itself (`control::SHELL_SUPPORT`). Each change shows a notice with Undo, and `undo` reverts the last one.
+What isn't available there yet (see [docs/parity.md](docs/parity.md), open items): `new_window` and `new_tab` (one
+window, no tabs), undo of window and grid commands, `get_perp_stats`, `list_index_feeds` and `set_index_feed`.
+The core lists every tool the Mac has, with the same names, parameters and descriptions
+(core/chartizer-ffi/tests/control_more.rs compares with `tests/fixtures/swift-tools.json`, recorded from the Mac's
+list by `RECORD_SWIFT_TOOLS=1 swift test --package-path apps/apple --filter ControlToolsTests`); the CI step "AI
+control (MCP)" drives the Linux and Windows apps through them.
 
-- **Linux:** the app listens on `$XDG_RUNTIME_DIR/chartizer/control.sock` (else `~/.config/chartizer/control.sock`), a
-  socket only your user can open (mode 0600 in a 0700 folder).
-- **Windows:** the app listens on the named pipe `\\.\pipe\chartizer-control-<user name>`, opened to your account only.
-- `CHARTIZER_SOCKET` overrides the socket or pipe for both the app and the bridge.
+## Privacy
 
-```json
-{ "mcpServers": { "chartizer": { "command": "/path/to/chartizer-mcp" } } }
-```
+- API keys, broker sign-ins and the FRED key are kept only in the operating system's secure store: the Keychain on
+  the Mac and iPhone, libsecret (Secret Service) on Linux, Credential Manager on Windows, an Android Keystore key on
+  Android. Never in settings files, sync, exports, AI control or the repository.
+- Market data only: Chartizer never calls an order or account endpoint of a broker.
+- AI control is off by default and local to your user account; nothing listens on the network.
+- Settings, watchlists and layouts stay on the device unless you turn on sync (your own iCloud Drive or folder).
 
-(`claude mcp add chartizer -- /path/to/chartizer-mcp` does the same for Claude Code; on Windows the path ends in
-`chartizer-mcp.exe`.) The commands are shared by both ports in the core (`core/chartizer-ffi/src/control.rs`, also
-reachable as `cz_control` over the C ABI); each change shows a notice with Undo, and `undo` reverts the last one.
-Tools (65): `add_compare`, `add_drawing`, `add_indicator`, `add_section`, `create_portfolio`, `create_watchlist`,
-`delete_layout`, `delete_portfolio`, `delete_watchlist`, `get_appearance`, `get_bars`, `get_estimates`, `get_events`,
-`get_financials`, `get_futures_curve`, `get_greeks`, `get_option_chain`, `get_option_expiries`, `get_payoff` (takes the
-strategy: a preset or legs), `get_quotes`, `get_state`, `get_time_zone`, `get_zoom`, `list_chart_types`, `list_drawings`,
-`list_indicator_types`, `list_layouts`, `list_portfolios`, `list_strategy_presets`, `list_themes`, `list_watchlists`,
-`load_layout`, `move_watchlist`, `open_panel`, `pan_chart`, `remove_compare`, `remove_drawing`, `remove_indicator`,
-`remove_section`, `rename_layout`, `rename_section`, `rename_watchlist`, `reset_to_defaults`, `save_layout`, `screenshot`,
-`search`, `select_watchlist`, `set_appearance`, `set_chart_style`, `set_chart_type`, `set_magnet_mode`,
-`set_moving_averages`, `set_preferences`, `set_symbol`, `set_theme`, `set_time_zone`, `set_timeframe`, `set_toggles`,
-`set_zoom`, `undo`, `update_indicator`, `update_portfolio`, `watchlist_add`, `watchlist_move_symbol`, `watchlist_remove`.
-Also on both ports: `get_price_scale`, `set_price_scale` (auto-fit, or a stretch and shift of the fitted range),
-`set_visibility` (show or hide volume, moving averages, an indicator or a compare), `get_timeframes` (the picker's
-groups, the starred ones and the current), `describe_symbol` (name, exchange, kind, futures contract month),
-`get_volume_profile`, `get_net_volume` (venues counted and filtered), `get_theme`, `create_theme`, `update_theme`,
-`delete_theme`, `export_theme`, `import_theme` (custom themes, saved to themes.json), `sync_status`, `sync_now`,
-`set_sync_enabled` (settings sync through a folder), `set_grid`, `select_chart`, `set_chart_sync` (the window's charts);
-`add_indicator` / `update_indicator` take the volume profile and net dollar volume options, `set_preferences` takes
-`favorite_timeframes` and `show_futures_names`.
-The core now lists every tool the Mac app has, with the same names, parameters and descriptions for the ones it took
-over from the Mac (core/chartizer-ffi/tests/control_more.rs compares with `tests/fixtures/swift-tools.json`, recorded
-from the Mac's list by `RECORD_SWIFT_TOOLS=1 swift test --package-path apps/apple --filter ControlToolsTests`). Run in the core on every port:
-`list_panes`, `move_pane`, `move_indicator_pane`, `get_visual_order`, `set_visual_order`, `collapse_section`,
-`get_settings`, `set_setting` (keys, sign-ins and AI control stay read-only), `list_data_sources`, `set_data_sources`,
-`disconnect_broker` (the shell deletes the secure-store item), `list_crypto_feeds`, `set_crypto_feed`,
-`get_portfolio_series`, `export_settings`, `import_settings`, the options builder (`build_strategy`, `apply_preset`,
-`add_option_leg`, `remove_option_leg`, `set_payoff_range`, `save_strategy`, `list_strategies`, `load_strategy`,
-`delete_strategy`, `set_option_columns`, `set_option_strikes`), and `undo_edit` / `redo_edit` (the person's changes
-count once the shell notes them with `note_edit`). Pending in the core (they answer with an error until chartizer-data
-has the feeds): `list_index_feeds`, `set_index_feed`, `get_perp_stats`.
-Window commands are the shell's: the core defines and checks them (`control::validate`, `run_with_shell`), each shell
-answers (`control::SHELL_SUPPORT`). Linux and Windows answer all of them: `list_windows`, `show_watchlist`,
-`set_pane_symbol`, `set_pane_interval`, `clear_pane_interval`, `set_shared_timeframe` (the grid's shared and own
-timeframes follow the core's rules, `control::pane_intervals`, saved with the grid), `show_event_card` (the bubble picked
-by the core, `control::event_card`), `open_settings` (a section, or close), `open_panel` (every panel, `search` and
-`none` included, with `symbol` and the financials `tab`), `screenshot`; `list_tabs`, `select_tab`, `close_tab` and
-`close_window` answer for their one window. They have one window and no window tabs, so `new_window` and `new_tab`
-answer "… isn't available on Linux" / "on Windows". What a data command changes (saved strategies, the Options panel
-for the options builder, a forgotten sign-in) is applied there too. Android has no AI control, like the iPhone (see
-docs/parity.md).
+## Settings and files
 
-## Settings and development notes
-
-Every setting has one shipped default, defined in `apps/apple/Sources/ChartizerCore/Defaults.swift`. Whatever you change is saved on
-your Mac in `~/Library/Application Support/Chartizer/`:
+Every setting has one shipped default, defined in the core (`core/chartizer-core/src/prefs.rs`; on Apple through
+`apps/apple/Sources/ChartizerCore/Defaults.swift`). Whatever you change is saved on the device: on the Mac in
+`~/Library/Application Support/Chartizer/` (the iPhone in the app's container), on Linux in `~/.config/chartizer/`,
+on Windows in `%APPDATA%\Chartizer`, on Android in the app's private storage. The files have the same format
+everywhere (Linux, Windows and Android keep `settings.json` as `chart.json`):
 
 - `settings.json`: chart state (timeframe, symbol, indicators, moving averages, chart options, divider position)
 - `prefs.json`: app preferences (price flash, starred timeframes, column widths, hidden series)
 - `layouts.json`: saved chart layouts
 - `watchlists.json`: your watchlists
 - `strategies.json`: saved option strategies
+- `portfolios.json`, `themes.json`: portfolios and custom themes
+
+The cache (downloads only) is separate: see [Cache](#cache).
 
 None of this is in the repository. **Settings → Reset to defaults** goes back to the shipped values (watchlists,
-drawings and layouts are kept). New features follow the same rule: add the default to `Defaults.swift`, save the user's
-choice to the local config, never to the repo.
+drawings and layouts are kept). New features follow the same rule: add the default to the core (`prefs.rs`), save the
+user's choice to the local config, never to the repo.
 
 ## License
 

@@ -1,0 +1,29 @@
+# Technical follow-ups
+
+Open work that isn't a missing feature on a platform (those are the "Open items" in `docs/parity.md`). Carried
+over from the port (`docs/port-plan.md`).
+
+## AI control
+
+- The Mac still runs some commands in Swift because they act on its own state: windows, tabs and grids
+  (`set_grid`, `select_chart`, `set_chart_sync`, the pane commands, `list_windows`, `new_window`, the tab commands,
+  `show_watchlist`, `open_panel`, `open_settings`, `show_event_card`, `screenshot`); the Options panel's commands
+  (they drive the panel's live chain and strategy); brokers, feeds and sync (`list_data_sources`,
+  `set_data_sources`, `disconnect_broker`, `set_crypto_feed`, `list_index_feeds`, `set_index_feed`, the sync
+  commands: Keychain, iCloud Drive, the Mac's routing). The core defines and checks them all.
+- The core's argument messages for window commands differ from the Mac's (the Mac checks the window first, e.g.
+  "No window 0; there are 1").
+- `list_index_feeds`, `set_index_feed` and `get_perp_stats` aren't in the core yet: the Mac answers them, Linux and
+  Windows answer that they aren't available (parity.md open items 1 and 2).
+- Done on the Mac only: `set_theme` `reset_colors`, `set_price_scale` for an indicator pane, `set_toggles`
+  `locked`; and `chart` / `window` arguments for a chart other than the active one (the core answers for the active
+  one).
+- No read-only `get_cache_status` tool yet (the tool lists are recorded in several fixtures; add it with the next
+  control change).
+
+## Cache
+
+- The transport doesn't hand response headers back, so logos send If-Modified-Since with the last check's time
+  instead of the server's ETag / Last-Modified (a changed image is still caught by the hash).
+- The 200 MB cap is fixed (no setting).
+- SEC's company_tickers.json (~1 MB, once per run) isn't kept on disk.

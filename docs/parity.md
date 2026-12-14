@@ -46,6 +46,7 @@ against the code of each shell on 2026-12-14.
 | VWAP anchors (period, bars in view, date) and ±σ bands | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 9 |
 | Volume profiles (visible range, fixed period, style, outline width, opacity) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Opacity is a number field on Linux / Windows / Android, a slider on Apple |
 | Net Dollar Volume | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
+| Net Dollar Volume: one rule for leaving out a venue and for two markets of one venue | open | open | open | open | open | 2026-12-14 tests | Open: 25 |
 | Compare symbols, formulas | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
 | Drawing tools (11), magnet, select / drag / delete / color, date & price range label | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI; iOS 2026-12-13 UI test | |
 | Drawing tools strip folds to one button (AI: `set_preferences` `drawing_tools_folded`) | ✓ | n/a | open | open | open | Mac | n/a: the iPhone's drawing bar shows only while drawing (from the pencil), so there is nothing to fold. Open: 10 |
@@ -58,6 +59,7 @@ against the code of each shell on 2026-12-14.
 | Options: Columns choice | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 12 (Linux / Windows show five fixed columns, Android three) |
 | Options: strategy builder (presets, legs, payoff at expiry and on a date, IV shift, stats) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core options_view |
 | Options: saved strategies; the window shows the strategy an AI agent builds | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 13 |
+| Options: one rule for "same expiry" (which calendar day a leg's contract is matched on) | open | open | open | open | open | 2026-12-14 tests | Open: 24 |
 | Options: payoff zoom (pinch / drag / double-tap, wheel on desktop) | ✓ | ✓ | open | open | open | iOS 2026-12-13 UI test | Open: 14 |
 | Panel title switches the symbol in place (Financials, Options, futures curve) | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 15 |
 | Portfolios (PF: / PFGEO:), editor, list, duplicate, delete, Portfolios watchlist | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
@@ -79,11 +81,14 @@ against the code of each shell on 2026-12-14.
 
 ## Open items
 
-Gaps found in the 2026-12-14 audit. Each lands on every platform that lacks it, in one change.
+Gaps found in the 2026-12-14 audit (24 and 25 carried over from the port). Each lands on every platform that lacks
+it, in one change. Technical follow-ups that aren't platform gaps are in `docs/follow-ups.md`.
 
-1. Hyperliquid perps on Linux, Windows and Android don't show funding and open interest under the quote.
+1. Hyperliquid perps on Linux, Windows and Android don't show funding and open interest under the quote (and the AI
+   tool `get_perp_stats` answers that it isn't available on Linux and Windows).
 2. Linux, Windows and Android have no way to pick the source of NAS100 / US500 / US30 / US2000 (Hyperliquid perp,
-   CME futures or the cash index); they always use the default and don't show which one.
+   CME futures or the cash index); they always use the default and don't show which one (`list_index_feeds` and
+   `set_index_feed` aren't available there either).
 3. Watchlists on Linux, Windows and Android: sections can't be collapsed, and there is no tab strip of lists (one
    list at a time from a menu).
 4. Linux, Windows and Android show no ticker logos (watchlist rows, Financials, Options).
@@ -114,6 +119,11 @@ Gaps found in the 2026-12-14 audit. Each lands on every platform that lacks it, 
 22. Linux and Windows have one window: no second window or window tabs.
 23. On Linux and Windows the AI agent's window and grid commands can't be undone, and `new_window` / `new_tab`
     answer that they aren't available.
+24. Options: when a leg takes a chain's contract or a moved strike is filled, "same expiry" is the device's calendar
+    day on the Mac and iPhone but the New York day on Linux, Windows and Android. Pick one rule for all five.
+25. Net Dollar Volume: on Linux, Windows and Android a venue is left out by its code or title in any case, and two
+    markets of one venue (USD and USDT) add up; on the Mac and iPhone a venue is left out by its exact code only, and
+    the last market read under a name counts. Pick one rule for all five.
 
 ## Platform notes
 
