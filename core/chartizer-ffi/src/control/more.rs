@@ -1208,15 +1208,45 @@ fn crypto(ctx: &mut Ctx, name: &str, a: &Args) -> R {
     Ok(json!({"symbol": sym, "feed": f}))
 }
 
-// MARK: - Pending: index feeds and perp stats (chartizer-data, step 5)
+// MARK: - Index feeds and perp stats
 
-/// Index CFD names (IndexCFD.swift) and perpetual stats (Hyperliquid / OKX contexts) are being ported to chartizer-data
-/// (port plan step 5). Until then these answer with what the core knows and say the rest is pending.
+/// Index CFD names' sources (IndexCFD.swift; chartizer_data::index) and a perpetual's funding and open interest.
 fn pending(ctx: &mut Ctx, name: &str, a: &Args) -> R {
     let sym = ctx.symbol(a);
     match name {
-        "get_perp_stats" => Err(format!("Perpetual stats for {sym} aren't in this app's core yet (Hyperliquid and OKX contexts are being ported)")),
-        _ => Err(format!("{sym}: index feed choice isn't in this app's core yet (it is being ported with the Hyperliquid feed)")),
+        "get_perp_stats" => {
+            // An index name showing its perpetual: that perpetual's stats.
+            let perp = chartizer_data::index::perp_of(&sym).map(String::from).unwrap_or_else(|| sym.clone());
+            if !(chartizer_core::symbols::crypto_product(&perp).is_some() && chartizer_core::symbols::is_perp(&perp)) {
+                return Err(format!("{sym} isn't a perpetual (Hyperliquid or OKX, e.g. HYPERLIQUID:BTCUSD.P)"));
+            }
+            let mut st = if ctx.demo {
+                json!({"funding_rate": 0.0000125, "funding_period": "1h", "open_interest_usd": 1.24e9, "mark": 0.0})
+            } else {
+                chartizer_data::crypto::perp_stats(&perp).ok_or_else(|| format!("No funding or open interest for {perp}"))?
+            };
+            st["symbol"] = json!(perp);
+            st["line"] = json!(chartizer_data::index::perp_line(&st));
+            Ok(st)
+        }
+        "list_index_feeds" => {
+            chartizer_data::crypto::load_feeds(&prefs_text(ctx));
+            chartizer_data::index::info(&sym).ok_or_else(|| {
+                let all: Vec<&str> = chartizer_core::symbols::INDEX_FAMILIES.iter().flat_map(|f| f.aliases.iter().copied()).collect();
+                format!("{sym} isn't an index name with sources ({})", all.join(", "))
+            })
+        }
+        _ => {
+            let feed = a.need("feed")?;
+            let next = chartizer_data::index::set_choice(&prefs_text(ctx), &sym, Some(&feed))?;
+            set_prefs_text(ctx, next);
+            ctx.reload();
+            let info = chartizer_data::index::info(&sym).unwrap_or_default();
+            if info["choice"] == "automatic" {
+                return Ok(json!({"symbol": sym, "feed": "automatic"}));
+            }
+            Ok(json!({"symbol": sym, "feed": info["in_use"], "shows": info["in_use_symbol"]}))
+        }
     }
 }
 

@@ -405,7 +405,7 @@ The tool list, every argument check and most commands are the core's, shared by 
 (`core/chartizer-ffi/src/control.rs`, also reachable as `cz_control` over the C ABI); each shell answers the window
 commands itself (`control::SHELL_SUPPORT`). Each change shows a notice with Undo, and `undo` reverts the last one.
 What isn't available there yet (see [docs/parity.md](docs/parity.md), open items): `new_window` and `new_tab` (one
-window, no tabs), undo of window and grid commands, `get_perp_stats`, `list_index_feeds` and `set_index_feed`.
+window, no tabs) and undo of window and grid commands.
 The core lists every tool the Mac has, with the same names, parameters and descriptions
 (core/chartizer-ffi/tests/control_more.rs compares with `tests/fixtures/swift-tools.json`, recorded from the Mac's
 list by `RECORD_SWIFT_TOOLS=1 swift test --package-path apps/apple --filter ControlToolsTests`); the CI step "AI
