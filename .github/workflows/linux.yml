@@ -217,7 +217,7 @@ jobs:
           run net-volume CHARTIZER_SYMBOL=COINBASE:BTCUSD CHARTIZER_INTERVAL=D CHARTIZER_STUDIES='Net $ Vol' CHARTIZER_SCREENSHOT_DELAY=12000
           # Menus and popovers are separate surfaces: capture the whole X screen for those.
           sudo apt-get install -y --no-install-recommends imagemagick >/dev/null
-          screen() { name=$1; shift; Xvfb :77 -screen 0 1440x900x24 & xv=$!; sleep 1
+          screen() { name=$1; shift; Xvfb :77 -screen 0 ${SCREEN_SIZE:-1440x900}x24 & xv=$!; sleep 1
             env DISPLAY=:77 "$@" dbus-run-session ./target/release/chartizer & app=$!
             sleep 10; DISPLAY=:77 import -window root shots/$name.png; kill $app $xv || true; sleep 1; }
           OPS='[{"op":"newList","name":"Swing trades","id":"B0000000-0000-4000-8000-000000000001"},{"op":"addSection","name":"Semis"},{"op":"add","symbol":"NVDA","section":"SEMIS"},{"op":"add","symbol":"AMD"},{"op":"add","symbol":"TSM"},{"op":"addSection","name":"Energy"},{"op":"add","symbol":"XOM"},{"op":"add","symbol":"USOIL"}]'
@@ -261,7 +261,8 @@ jobs:
           screen options-condor-dark CHARTIZER_DEMO=1 CHARTIZER_POPUP=options CHARTIZER_OPTIONS_PRESET="Iron condor" CHARTIZER_DARK=1
           screen portfolios CHARTIZER_DEMO=1 CHARTIZER_POPUP=portfolios
           run style-area CHARTIZER_DEMO=1 CHARTIZER_SETTINGS='{"chartStyle":{"type":"Area","areaOpacity":0.5,"lineColor":"#E91E63","lineWidth":3}}'
-          screen index-feed-menu CHARTIZER_DEMO=1 CHARTIZER_SYMBOL=NAS100 CHARTIZER_POPUP=feed
+          # Wider screen: the header (and the Feed button at its end) is wider than 1440 points.
+          SCREEN_SIZE=1920x1080 screen index-feed-menu CHARTIZER_DEMO=1 CHARTIZER_SYMBOL=NAS100 CHARTIZER_POPUP=feed
           screen style-popover CHARTIZER_DEMO=1 CHARTIZER_PREFS='{"chart.extHoursColor":"#2962FF","chart.extHoursOpacity":30}' CHARTIZER_POPUP=style
           screen compare-popover CHARTIZER_DEMO=1 CHARTIZER_COMPARE=QQQ,AAPL/MSFT CHARTIZER_POPUP=compare
           # Settings sync through a folder: on for this run (not saved), synced once with a temp folder.
