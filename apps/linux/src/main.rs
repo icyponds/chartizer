@@ -20,6 +20,7 @@ mod search;
 mod draw_tools;
 mod extras;
 mod lists;
+mod logos;
 mod paint;
 mod prefs;
 mod scale;
@@ -238,6 +239,7 @@ pub(crate) fn fill_list(state: &Shared, ui: &Rc<Ui>) {
             continue;
         }
         let hb = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).margin_start(12).margin_end(12).margin_top(6).margin_bottom(6).build();
+        hb.append(&logos::widget(s, 20));
         // The ticker over its name ("Corn · Dec 2026" for futures), then price and change.
         let names = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
         let name = gtk::Label::builder().label(display(s)).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();

@@ -31,6 +31,11 @@ pub fn open_on(state: &Shared, ui: &Rc<Ui>, tab: Option<String>) {
     let stack = adw::ViewStack::new();
     let switcher = adw::ViewSwitcher::builder().stack(&stack).policy(adw::ViewSwitcherPolicy::Wide).build();
     header.set_title_widget(Some(&switcher));
+    // The company's logo and ticker.
+    let who = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+    who.append(&crate::logos::widget(&symbol, 20));
+    who.append(&gtk::Label::builder().label(display(&symbol)).css_classes(["heading"]).build());
+    header.pack_start(&who);
     tb.add_top_bar(&header);
     let spinner = gtk::Spinner::builder().spinning(true).width_request(32).height_request(32).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
     tb.set_content(Some(&spinner));

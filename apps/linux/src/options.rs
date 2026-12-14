@@ -70,7 +70,11 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
     let tb = adw::ToolbarView::new();
     let header = adw::HeaderBar::new();
     let title = adw::WindowTitle::new("Options", "");
-    header.set_title_widget(Some(&title));
+    // The underlying's logo beside its title.
+    let titled = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
+    titled.append(&crate::logos::widget(&st.borrow().symbol, 20));
+    titled.append(&title);
+    header.set_title_widget(Some(&titled));
     let expiry = gtk::DropDown::from_strings(&[]);
     expiry.set_tooltip_text(Some("Expiry"));
     header.pack_start(&expiry);

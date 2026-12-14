@@ -17,7 +17,7 @@ jobs:
       - name: GTK 4 and libadwaita
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev xvfb fonts-inter fonts-dejavu-core dbus-x11 adwaita-icon-theme
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev xvfb fonts-inter fonts-dejavu-core fonts-noto-color-emoji dbus-x11 adwaita-icon-theme
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
