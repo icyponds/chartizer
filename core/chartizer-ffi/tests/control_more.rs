@@ -309,11 +309,15 @@ fn ported_commands() {
     assert!(r["result"]["bars"][0]["weights"]["SPY"].is_number(), "{r}");
     assert!(run(None, &json!({"command": "get_portfolio_series", "args": {"name": "nope"}, "state": state}))["error"].as_str().unwrap().contains("No portfolio"));
 
-    // Pending in the core: clear errors, no crash.
-    for c in ["get_perp_stats", "list_index_feeds"] {
-        let r = run(None, &json!({"command": c, "args": {"symbol": "NAS100"}, "state": state}));
-        assert_eq!(r["ok"], false, "{c}");
-    }
+    // Index names' sources and a perpetual's stats (demo: canned stats, no network).
+    let r = run(None, &json!({"command": "list_index_feeds", "args": {"symbol": "NAS100"}, "state": state}));
+    assert_eq!(r["result"]["index"], "Nasdaq 100", "{r}");
+    assert_eq!(r["result"]["feeds"].as_array().unwrap().len(), 3, "{r}");
+    let r = run(None, &json!({"command": "get_perp_stats", "args": {"symbol": "HYPERLIQUID:BTCUSD.P"}, "state": state}));
+    assert_eq!(r["result"]["funding_period"], "1h", "{r}");
+    assert!(r["result"]["line"].as_str().unwrap().starts_with("funding "), "{r}");
+    assert!(run(None, &json!({"command": "get_perp_stats", "args": {"symbol": "AAPL"}, "state": state}))["error"].as_str().unwrap().contains("isn't a perpetual"));
+    assert!(run(None, &json!({"command": "list_index_feeds", "args": {"symbol": "AAPL"}, "state": state}))["error"].as_str().unwrap().contains("isn't an index name"));
     assert!(run(None, &json!({"command": "list_crypto_feeds", "args": {"symbol": "AAPL"}, "state": state}))["error"].as_str().unwrap().contains("isn't a crypto symbol"));
 
     // Export / import through a scratch settings folder.
