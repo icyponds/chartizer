@@ -51,10 +51,16 @@ fn swift_parity() {
             differ.push(n.to_string());
         }
     }
-    // Older tools whose wording or parameters differ between the Mac and the core (kept: the core's describe what the
-    // desktop ports do). Shrink this list as they converge; never grow it for a new tool.
-    let known = 62;
-    assert!(differ.len() <= known, "new differences from the Swift tools: {differ:?}");
+    // Every Swift tool is the same in the core (the Mac serves the core's list). Off the Mac, a few descriptions name
+    // that platform's own things instead (folder sync instead of iCloud Drive, no ⌘): only their wording may differ.
+    let platform_wording = ["sync_status", "sync_now", "set_sync_enabled", "set_time_zone", "get_zoom", "set_magnet_mode"];
+    if !cfg!(target_os = "macos") {
+        differ.retain(|n| {
+            let (o, t) = (&ours[n.as_str()], swift.iter().find(|t| t["name"] == n.as_str()).unwrap());
+            !(platform_wording.contains(&n.as_str()) && o["inputSchema"] == t["inputSchema"] && o["mutates"] == t["mutates"])
+        });
+    }
+    assert!(differ.is_empty(), "differences from the Swift tools: {differ:?}");
     // Kinds: window / tab commands are the shell's, and each has a support row.
     for (n, _) in SHELL_SUPPORT {
         assert_eq!(control::info(n)["kind"], "shell", "{n}");
@@ -291,7 +297,7 @@ fn ported_commands() {
     assert_eq!(k["result"], json!({"count": 15, "all": false}), "{k}");
 
     // Agent undo walks back the builder too.
-    let before = run(None, &json!({"command": "get_payoff", "args": {"symbol": "SPY", "preset": "Long call"}, "state": state}));
+    let before = run(None, &json!({"command": "get_payoff", "args": {}, "state": state}));
     assert_eq!(before["ok"], true);
 
     // Portfolio series (demo bars).

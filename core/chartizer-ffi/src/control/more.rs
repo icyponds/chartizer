@@ -192,6 +192,49 @@ pub fn validate(name: &str, args: &Value) -> Result<Value, String> {
     Ok(Value::Object(out))
 }
 
+/// What every command checks first, as the Mac does: a parameter it doesn't take is an error that lists those it does
+/// (unknown keys starting with "_" are a shell's own). Then what this core can't do yet for a command the Mac runs
+/// itself: another window or grid chart than the active one (shells pass `state.grid.preset` or `.cells`, and
+/// `.active`, 0-based), locked drawings, an indicator pane's stretch.
+pub(super) fn check_args(c: &Command, args: &Value, state: &Value) -> Result<(), String> {
+    let empty = Map::new();
+    let given = args.as_object().unwrap_or(&empty);
+    let mut unknown: Vec<&str> = given.keys().map(String::as_str).filter(|k| !k.starts_with('_') && !c.params.iter().any(|p| p.name == *k)).collect();
+    if !unknown.is_empty() {
+        unknown.sort();
+        let takes: Vec<&str> = c.params.iter().map(|p| p.name).collect();
+        return Err(format!("{} doesn't take {}; {}", c.name, unknown.join(", "), if takes.is_empty() { "it takes no parameters".to_string() } else { format!("it takes: {}", takes.join(", ")) }));
+    }
+    if c.kind == Kind::Shell {
+        return Ok(());
+    }
+    let a = Args(args);
+    if let Some(w) = a.f64("window").map(|w| w as i64) {
+        if w != 1 {
+            return Err(format!("No window {w}; there are 1"));
+        }
+    }
+    if let Some(n) = a.f64("chart").map(|n| n as i64) {
+        if c.name != "select_chart" {
+            let g = &state["grid"];
+            let cells = g["cells"].as_i64().or_else(|| chartizer_core::layouts::GridPreset::from_json(&g["preset"]).map(|p| p.count() as i64)).unwrap_or(1);
+            if n < 1 || n > cells {
+                return Err(format!("No chart {n}; the window has {cells}"));
+            }
+            // Only when the shell says which chart is active (the session is that chart).
+            if g["active"].as_i64().is_some_and(|a| a + 1 != n) {
+                return Err(format!("Chart {n} isn't the active chart here: select_chart {n} first"));
+            }
+        }
+    }
+    for (cmd, p) in [("set_toggles", "locked"), ("set_price_scale", "indicator")] {
+        if c.name == cmd && !args[p].is_null() {
+            return Err(format!("{cmd}: {p} isn't available here yet"));
+        }
+    }
+    Ok(())
+}
+
 /// `run` with a shell that answers the window / tab commands (the Linux app passes itself; shells over the C ABI get
 /// `{"ok":false,"shell":true,"args"}` from `run` and answer themselves).
 pub fn run_with_shell(s: Option<&mut Session>, req: &Value, host: &mut dyn ShellHost) -> Value {
@@ -225,7 +268,7 @@ pub(super) fn prefs_text(ctx: &Ctx) -> String {
     PREFS_MEM.lock().map(|m| m.clone()).unwrap_or_default()
 }
 
-fn prefs_map(ctx: &Ctx) -> Map<String, Value> {
+pub(super) fn prefs_map(ctx: &Ctx) -> Map<String, Value> {
     chartizer_core::prefs::parse_file(&prefs_text(ctx)).unwrap_or_default()
 }
 
@@ -242,7 +285,7 @@ pub(super) fn set_prefs_text(ctx: &mut Ctx, text: String) {
     ctx.changes.insert("prefsFile".into(), json!(text));
 }
 
-fn edit_prefs(ctx: &mut Ctx, f: impl FnOnce(&mut Map<String, Value>)) {
+pub(super) fn edit_prefs(ctx: &mut Ctx, f: impl FnOnce(&mut Map<String, Value>)) {
     let mut m = prefs_map(ctx);
     f(&mut m);
     set_prefs_text(ctx, chartizer_core::prefs::file_text(&m));
@@ -429,7 +472,7 @@ pub(super) fn exec_more(ctx: &mut Ctx, name: &str, a: &Args) -> Option<R> {
         "get_portfolio_series" => portfolio_series(ctx, a),
         "export_settings" | "import_settings" => bundle(ctx, name, a),
         "build_strategy" | "apply_preset" | "add_option_leg" | "remove_option_leg" | "set_payoff_range" | "save_strategy" | "list_strategies"
-        | "load_strategy" | "delete_strategy" | "set_option_columns" | "set_option_strikes" => builder(ctx, name, a),
+        | "load_strategy" | "delete_strategy" | "set_option_columns" | "set_option_strikes" | "get_payoff" => builder(ctx, name, a),
         _ => return None,
     })
 }
@@ -1138,7 +1181,7 @@ fn day(t: f64) -> String {
     iso(t)[..10].to_string()
 }
 
-fn round(v: f64, places: i32) -> Value {
+pub(super) fn round(v: f64, places: i32) -> Value {
     if !v.is_finite() {
         return Value::Null;
     }
@@ -1198,6 +1241,11 @@ fn load_chain(sym: &str, expiry: Option<f64>, demo: bool) -> Result<OptionChain,
     } else {
         chartizer_data::options(sym, expiry).map_err(|e| e.to_string())
     }
+}
+
+/// The first listed expiry of a symbol.
+pub(super) fn nearest_expiry(sym: &str, demo: bool) -> Option<f64> {
+    load_chain(&sym.to_uppercase(), None, demo).ok()?.expiries.first().copied()
 }
 
 /// The listed expiry nearest a YYYY-MM-DD day.
@@ -1341,6 +1389,17 @@ fn builder(ctx: &mut Ctx, name: &str, a: &Args) -> R {
     }
     let mut guard = BUILDER.lock().map_err(|_| "Busy")?;
     match name {
+        // The builder's strategy as it stands (an empty one before any), valued days_forward ahead with an IV change.
+        "get_payoff" => {
+            let b = guard.get_or_insert_with(|| Builder { strategy: OptionStrategy::new(""), spot: 0.0, days_forward: 0.0, iv_shift: 0.0, chain: None });
+            if let Some(d) = a.f64("days_forward") {
+                b.days_forward = d.max(0.0);
+            }
+            if let Some(v) = a.f64("iv_change") {
+                b.iv_shift = v.clamp(-0.9, 2.0);
+            }
+            return Ok(analysis_info(b, a.f64("points").map(|p| p as usize).unwrap_or(25)));
+        }
         "build_strategy" | "apply_preset" => {
             let sym = ctx.symbol(a).to_uppercase();
             let chain = chain_for(&sym, a.str("expiry").as_deref(), demo)?;

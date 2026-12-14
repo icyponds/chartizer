@@ -348,6 +348,19 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
   redo stack; tool list compared with the Swift list (tests/fixtures/swift-tools.json). Pending: index feeds and perp
   stats (chartizer-data, step 5); window / tab commands on Linux beyond list_windows / open_settings, Windows, Android.
 - [ ] Make Control.swift a thin adapter over cz_control (Mac answers the shell commands), replace Sources/ChartizerMCP with chartizer-mcp, move AgentSnapshot undo onto the core's history; align the 62 older tools whose wording or parameters still differ from the Mac's (control_more.rs `known`). Keys, sign-ins and the AI-control switch stay unchangeable via MCP.
+  Done so far: Sources/ChartizerMCP is gone, the app bundles core/chartizer-mcp (same socket discovery and answers;
+  `scripts/control-compare.py` records and compares two apps' answers); the 62 older tools now read as the Mac's
+  (control/shared.rs; control_more.rs `swift_parity` has no differences left) and take the Mac's parameters where the
+  core has the state (VWAP anchor / bands, saved indicator and moving-average defaults, save_layout without a name,
+  set_time_zone show_local, watchlist_add after, create_portfolio chart, get_volume_profile from / to, list_drawings
+  symbol, get_payoff from the builder, the Mac's get_greeks and set_preferences); every command refuses parameters it
+  doesn't take with the Mac's message, and another window or grid chart than the active one.
+- [ ] Open item for step 7 (the Mac on session.rs): the ~85 session commands (chart, studies, drawings, layouts,
+  watchlist edits on the live chart, grid) stay in Control.swift until the Mac's chart runs on the core's Session; then
+  switch them to cz_control. With them, the Mac-side parameters that need session state the core doesn't keep yet:
+  set_toggles `locked`, set_price_scale `indicator` (a pane's own scale), set_theme `reset_colors`, `chart` / `window`
+  on any chart of any window (the core answers for the active one only), open_panel `search` / `none` on Linux and
+  Windows.
 
 ### 9. Finish
 - [ ] Remove CHARTIZER_RUST_CORE_OFF and every remaining Swift fallback

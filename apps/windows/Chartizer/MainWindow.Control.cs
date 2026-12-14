@@ -318,12 +318,13 @@ public sealed partial class MainWindow
                 Task? open = panel switch
                 {
                     "financials" => OpenFinancials(),
-                    "futures_curve" => OpenCurve(),
+                    "curve" => OpenCurve(),
                     "options" => OpenOptions(),
-                    "portfolios" => OpenPortfolios(),
+                    "portfolio" => OpenPortfolios(),
                     "settings" => OpenPrefs(),
                     _ => null,
                 };
+                if (open == null && panel is "search" or "none") return ControlError($"open_panel {panel} isn't available on Windows yet");
                 if (open == null) return ControlError($"No panel {panel}");
                 // The dialog stays open; its task ends when the person closes it.
                 _ = open.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
