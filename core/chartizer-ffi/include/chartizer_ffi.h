@@ -93,6 +93,9 @@ int64_t cz_marker_hit(const double *xy, size_t n, double x, double y, double rea
 void cz_payoff_range(const double *at_expiry, size_t n_exp, const double *at_date, size_t n_date, int32_t has_view, double pnl_lo, double pnl_hi, double *out);
 char *cz_payoff_ticks(double lo, double hi, double x0, double x1);
 char *cz_payoff_readout(const double *prices, const double *at_expiry, const double *at_date, size_t n, double fraction);
+/* One net volume line's values on n bars into out[n], neg[i] = 1 where below zero. source: 0 the series (keys as
+ * 1970 times, vals, m of them, any order), 1 the chart's own dollar volume, 2 that per bucketed time (first bar's). */
+int32_t cz_nv_line(const double *bars, size_t n, double off, const char *iv, const char *tz, int32_t source, const double *keys, const double *vals, size_t m, double *out, uint8_t *neg);
 /* A Yahoo chart response: 1 bars in *out and the currency (or NULL) in *msg, 0 Yahoo's error in *msg, -1 failed. */
 int32_t cz_yahoo_bars(const uint8_t *body, size_t len, const char *symbol, int32_t fx_fix, double off, CzF64s *out, char **msg);
 /* cz_call's "swift.*" functions alone (the apps link only these, not the rest of cz_call). */

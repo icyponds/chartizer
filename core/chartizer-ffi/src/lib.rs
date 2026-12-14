@@ -29,6 +29,7 @@ mod swift_crypto;
 mod swift_feeds;
 mod swift_options;
 mod swift_curve;
+mod swift_nv;
 mod sync_call;
 
 fn s(p: *const c_char) -> String {

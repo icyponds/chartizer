@@ -113,7 +113,7 @@ against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and opens each 
   indicators, MAs, VWAP, symbol rules, instruments, time zones, futures names, option math and strategies, option chain
   parsing and pricing, the strategy builder (presets, legs) and the options view's logic (chain table, payoff chart numbers), formula values, magnet, symbol search, financials parsing and merging (Swift only fetches), the
   financials sheet's logic, event marker layout, the futures curve's logic (which curve, contracts, the window's
-  numbers and texts; Swift fetches and draws), the brokers' requests and answers and their sign-in steps
+  numbers and texts; Swift fetches and draws), net dollar volume (legs, venue filter, FX, lines; Swift fetches), the brokers' requests and answers and their sign-in steps
   (swift_broker.rs: Swift sends them with URLSession through `cz_broker_set_http` and keeps the Keychain, the browser and
   the paste-back screen)): the Swift functions are thin wrappers. Only formula parsing / combining, volume profiles, the portfolio engine,
   financials keys / quarter labels and the Yahoo parse keep Swift code, used with

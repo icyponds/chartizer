@@ -54,7 +54,7 @@ pub fn combine(legs: &[Series], signs: &[f64]) -> (Series, Series) {
 pub fn convert(dv: &Series, fx: &[Bar], interval: Interval, tz: Tz) -> Series {
     let mut rates: Vec<(f64, f64)> = fx.iter().map(|b| (bucket(b.time, interval, tz), b.close)).collect();
     // Swift's sort isn't stable for equal times; feeds have no duplicate times after cleaning.
-    rates.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    rates.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     if rates.is_empty() {
         return dv.clone();
     }
@@ -67,9 +67,28 @@ pub fn convert(dv: &Series, fx: &[Bar], interval: Interval, tz: Tz) -> Series {
         .collect()
 }
 
-pub fn median(a: &[f64]) -> f64 {
+/// Swift's `sorted()` of doubles: below 64 elements an insertion sort with `<` (so a NaN stays where it was, as in
+/// Swift), otherwise a stable sort (the same order without NaNs).
+pub fn swift_sorted(a: &[f64]) -> Vec<f64> {
     let mut s = a.to_vec();
-    s.sort_by(|x, y| x.partial_cmp(y).unwrap());
+    if s.len() < 64 {
+        for i in 1..s.len() {
+            let x = s[i];
+            let mut j = i;
+            while j > 0 && x < s[j - 1] {
+                s[j] = s[j - 1];
+                j -= 1;
+            }
+            s[j] = x;
+        }
+    } else {
+        s.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
+    }
+    s
+}
+
+pub fn median(a: &[f64]) -> f64 {
+    let s = swift_sorted(a);
     if s.is_empty() {
         return 0.0;
     }
@@ -255,4 +274,183 @@ pub fn output(opts: &NetVolumeOptions, color: &str, data: Option<&NetVolumeData>
         },
     };
     StudyOutput { lines, levels: vec![0.0], ..Default::default() }
+}
+
+// MARK: - The Mac and iPhone's steps (NetVolumeService: Swift fetches, these do the rest)
+
+/// A leg: a portfolio holding with its side and the FX pair into the base currency, or the symbol itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Leg {
+    pub name: String,
+    pub symbol: String,
+    pub sign: f64,
+    pub fx: Option<String>,
+}
+
+/// A portfolio holding as the legs need it: symbol, short, currency.
+pub type HoldingRef<'a> = (&'a str, bool, Option<&'a str>);
+
+/// The legs of a portfolio (`Some((holdings, base))`) or of the symbol itself.
+pub fn legs(symbol: &str, portfolio: Option<(&[HoldingRef], &str)>) -> Vec<Leg> {
+    let Some((holdings, base)) = portfolio else {
+        return vec![Leg { name: crate::symbols::display(symbol), symbol: symbol.to_string(), sign: 1.0, fx: None }];
+    };
+    let base = base.to_uppercase();
+    holdings
+        .iter()
+        .map(|(sym, short, cur)| {
+            let fx = cur.map(str::to_uppercase).filter(|c| !c.is_empty() && *c != base).map(|c| format!("FX:{c}{base}"));
+            Leg { name: crate::symbols::display(sym), symbol: sym.to_string(), sign: if *short { -1.0 } else { 1.0 }, fx }
+        })
+        .collect()
+}
+
+/// A crypto market as the venue plan needs it.
+pub struct PairRef<'a> {
+    pub venue: &'a str,
+    pub title: &'a str,
+    pub base: &'a str,
+    pub quote: &'a str,
+    pub perp: bool,
+    pub symbol: &'a str,
+}
+
+/// Which markets to read for a coin (USD and dollar-stablecoin markets, perpetuals if asked), named "Kraken" /
+/// "OKX perp", and the venues left out by hand (by exact venue code).
+pub fn venue_plan(pairs: &[PairRef], base: &str, o: &NetVolumeOptions) -> (Vec<(String, String)>, Vec<String>) {
+    let (mut fetch, mut left_out) = (vec![], vec![]);
+    for p in pairs.iter().filter(|p| p.base == base && ["USD", "USDT", "USDC"].contains(&p.quote) && (o.perps || !p.perp)) {
+        let name = format!("{}{}", p.title, if p.perp { " perp" } else { "" });
+        if o.excluded.iter().any(|x| x == p.venue) {
+            left_out.push(name);
+        } else {
+            fetch.push((name, p.symbol.to_string()));
+        }
+    }
+    (fetch, left_out)
+}
+
+/// A leg's own dollar volume per bucketed time.
+pub fn own_dollars(bars: &[Bar], interval: Interval, tz: Tz) -> Series {
+    let mut dv = Series::new();
+    for b in bars {
+        *dv.entry(bucket(b.time, interval, tz).to_bits()).or_insert(0.0) += dollars(b);
+    }
+    dv
+}
+
+/// The venues' bars (None: the fetch failed) summed per time with the wash-trade filter: the sum, the venues
+/// counted (any bars at all), and the bars dropped per venue. A name seen twice keeps its last bars.
+pub fn venue_sum(fetched: &[(String, Option<Vec<Bar>>)], interval: Interval, tz: Tz, drop_outliers: bool) -> (Series, Vec<String>, BTreeMap<String, usize>) {
+    let mut data: BTreeMap<String, HashMap<u64, (f64, f64)>> = BTreeMap::new();
+    for (name, bars) in fetched {
+        let Some(bars) = bars.as_ref().filter(|b| !b.is_empty()) else { continue };
+        let mut m = HashMap::new();
+        for b in bars.iter().filter(|b| b.close > 0.0) {
+            m.insert(bucket(b.time, interval, tz).to_bits(), (dollars(b), (b.high - b.low) / b.close));
+        }
+        data.insert(name.clone(), m);
+    }
+    let (sum, dropped) = filtered(&data, drop_outliers);
+    (sum, data.keys().cloned().collect(), dropped)
+}
+
+/// Net, gross, and each leg signed by side.
+pub fn assemble(per_leg: &[Series], legs: &[Leg]) -> (Series, Series, Vec<(String, Series)>) {
+    let signs: Vec<f64> = legs.iter().map(|l| l.sign).collect();
+    let (net, gross) = combine(per_leg, &signs);
+    let holdings = legs.iter().zip(per_leg).map(|(l, s)| (l.name.clone(), s.iter().map(|(t, v)| (*t, v * l.sign)).collect())).collect();
+    (net, gross, holdings)
+}
+
+/// Where a line's values come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Net,
+    Gross,
+    Holding(usize),
+    /// The chart's own dollar volume, bar by bar.
+    Own,
+    /// The chart's own dollar volume per bucketed time (the first bar's), lined up on the bars.
+    OwnFirst,
+}
+
+/// A line of the indicator as the Mac and iPhone draw it: name, color, histogram (then every bar is colored:
+/// `palette::DOWN` below zero, the line's color otherwise), and where its values come from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LineSpec {
+    pub name: String,
+    pub color: String,
+    pub histogram: bool,
+    pub source: Source,
+}
+
+/// NetVolumeService.output's lines: net / gross as a histogram; by holding, a line per holding (none when the loaded
+/// data has none). Until the data is in (`holdings` None), the chart's own dollar volume.
+pub fn line_specs(opts: &NetVolumeOptions, color: &str, holdings: Option<&[String]>, loaded: bool, symbol: &str) -> Vec<LineSpec> {
+    use crate::theme::palette;
+    let spec = |name: String, color: &str, histogram: bool, source: Source| LineSpec { name, color: color.to_string(), histogram, source };
+    match opts.mode {
+        Mode::Net | Mode::Gross => {
+            let net = opts.mode == Mode::Net;
+            let source = if !loaded { Source::Own } else if net { Source::Net } else { Source::Gross };
+            vec![spec(if net { "Net $" } else { "Gross $" }.into(), color, true, source)]
+        }
+        Mode::Holdings => match holdings.filter(|_| loaded) {
+            Some(hs) => hs
+                .iter()
+                .enumerate()
+                .map(|(i, n)| spec(n.clone(), if i == 0 { color } else { palette::SERIES[i % palette::SERIES.len()] }, false, Source::Holding(i)))
+                .collect(),
+            None => vec![spec(crate::symbols::display(symbol), color, false, Source::OwnFirst)],
+        },
+    }
+}
+
+/// A line's values on the chart's bars: the series' value at each bar's bucketed time (NaN where it has none), or
+/// the chart's own dollar volume.
+pub fn line_values(bars: &[Bar], interval: Interval, tz: Tz, source: Source, series: Option<&Series>) -> Vec<f64> {
+    let own = || bars.iter().map(dollars);
+    let times = || bars.iter().map(|b| bucket(b.time, interval, tz).to_bits());
+    match (source, series) {
+        (Source::Own, _) => own().collect(),
+        (Source::OwnFirst, _) => {
+            let mut m = Series::new();
+            for (t, v) in times().zip(own()) {
+                m.entry(t).or_insert(v);
+            }
+            times().map(|t| m[&t]).collect()
+        }
+        (_, Some(s)) => times().map(|t| s.get(&t).copied().unwrap_or(f64::NAN)).collect(),
+        (_, None) => vec![f64::NAN; bars.len()],
+    }
+}
+
+/// A line of the indicator as the Mac and iPhone draw it: name, values, color, histogram, per-bar colors.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SwiftLine {
+    pub name: String,
+    pub values: Vec<f64>,
+    pub color: String,
+    pub histogram: bool,
+    pub colors: Option<Vec<String>>,
+}
+
+/// NetVolumeService.output's lines with their values and per-bar colors.
+pub fn swift_lines(opts: &NetVolumeOptions, color: &str, data: Option<&NetVolumeData>, bars: &[Bar], interval: Interval, tz: Tz, symbol: &str) -> Vec<SwiftLine> {
+    let names: Option<Vec<String>> = data.map(|d| d.holdings.iter().map(|h| h.0.clone()).collect());
+    line_specs(opts, color, names.as_deref(), data.is_some(), symbol)
+        .into_iter()
+        .map(|l| {
+            let series = data.and_then(|d| match l.source {
+                Source::Net => Some(&d.net),
+                Source::Gross => Some(&d.gross),
+                Source::Holding(i) => d.holdings.get(i).map(|h| &h.1),
+                _ => None,
+            });
+            let values = line_values(bars, interval, tz, l.source, series);
+            let colors = l.histogram.then(|| values.iter().map(|x| if *x < 0.0 { crate::theme::palette::DOWN.to_string() } else { l.color.clone() }).collect());
+            SwiftLine { name: l.name, values, color: l.color, histogram: l.histogram, colors }
+        })
+        .collect()
 }
