@@ -290,6 +290,10 @@ fn apply(state: &Shared, ui: &Rc<Ui>, ch: &Value) {
         let _ = std::fs::create_dir_all(config_dir());
         let _ = std::fs::write(config_dir().join("themes.json"), text);
     }
+    // A prefs.json edit by a command (collapse_section and the others the core writes itself).
+    if ch["prefsFile"].is_string() {
+        crate::fill_list(state, ui);
+    }
     if ch["prefs"] == true || ch["themes"].is_string() {
         let p = state.borrow().s.prefs.to_json();
         crate::prefs::apply_all(state, &p);

@@ -109,6 +109,8 @@ pub(crate) struct Ui {
     toast: adw::ToastOverlay,
     window: adw::ApplicationWindow,
     list_button: gtk::MenuButton,
+    /// The lists side by side (lists.rs `rebuild_tabs`).
+    list_tabs: gtk::Box,
     legend_box: gtk::Box,
     /// The starred timeframes' chips and the full picker.
     tf: timeframes::Widgets,
@@ -231,12 +233,30 @@ pub(crate) fn fill_list(state: &Shared, ui: &Rc<Ui>) {
     let dark = st.s.chart.theme.dark;
     let (show_futures, now) = (st.s.prefs.show_futures_names, chartizer_core::names::now());
     let mut rows = vec![];
+    let (folded, list_id) = (lists::collapsed(), st.lists.current().id.clone());
+    let mut hidden = false;
     for (index, s) in st.lists.current().symbols.iter().enumerate() {
         if let Some(sec) = watchlist::section(s) {
-            let l = gtk::Label::builder().label(sec).xalign(0.0).css_classes(["caption-heading", "dim-label"]).margin_top(10).margin_start(12).build();
-            let row = gtk::ListBoxRow::builder().child(&l).activatable(false).selectable(false).build();
+            // The header: a chevron and the name; a click collapses or expands the section.
+            hidden = folded.contains(&format!("{list_id}|{}", sec.to_uppercase()));
+            let hb = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(4).margin_top(10).margin_start(8).build();
+            hb.append(&gtk::Image::builder().icon_name(if hidden { "pan-end-symbolic" } else { "pan-down-symbolic" }).pixel_size(12).css_classes(["dim-label"]).build());
+            hb.append(&gtk::Label::builder().label(sec).xalign(0.0).css_classes(["caption-heading", "dim-label"]).build());
+            let row = gtk::ListBoxRow::builder().child(&hb).activatable(false).selectable(false).tooltip_text(if hidden { "Expand" } else { "Collapse" }).build();
+            let click = gtk::GestureClick::builder().button(1).build();
+            {
+                let (state, ui, sec) = (state.clone(), ui.clone(), sec.to_string());
+                click.connect_released(move |_, _, _, _| {
+                    let (state, ui, sec) = (state.clone(), ui.clone(), sec.clone());
+                    glib::idle_add_local_once(move || lists::toggle_collapsed(&state, &ui, &sec));
+                });
+            }
+            row.add_controller(click);
             ui.list.append(&row);
             rows.push((row, index));
+            continue;
+        }
+        if hidden {
             continue;
         }
         let hb = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).margin_start(12).margin_end(12).margin_top(6).margin_bottom(6).build();
@@ -322,6 +342,9 @@ fn build(app: &adw::Application) {
     side_header.pack_end(&add_button);
     let side = adw::ToolbarView::new();
     side.add_top_bar(&side_header);
+    let list_tabs = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).margin_start(10).margin_end(10).margin_bottom(6).css_classes(["list-tabs"]).build();
+    let tabs_scroll = gtk::ScrolledWindow::builder().child(&list_tabs).vscrollbar_policy(gtk::PolicyType::Never).hscrollbar_policy(gtk::PolicyType::External).build();
+    side.add_top_bar(&tabs_scroll);
     side.set_content(Some(&scroller));
 
     // Header bar: symbol, timeframe, chart type, indicators.
@@ -362,7 +385,7 @@ fn build(app: &adw::Application) {
     bp.add_setter(&split, "collapsed", Some(&true.to_value()));
     window.add_breakpoint(bp);
 
-    let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone(), legend_box: legend_box.clone(), tf, scale: scale_capsule, type_drop: type_drop.clone(), syncing: Default::default(), refresh_studies: RefCell::new(None), compare_chips: compare_chips.clone(), compare_list: gtk::Box::new(gtk::Orientation::Vertical, 2), refresh_tools: RefCell::new(None), split: split.clone(), search: search.clone() });
+    let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone(), list_tabs, legend_box: legend_box.clone(), tf, scale: scale_capsule, type_drop: type_drop.clone(), syncing: Default::default(), refresh_studies: RefCell::new(None), compare_chips: compare_chips.clone(), compare_list: gtk::Box::new(gtk::Orientation::Vertical, 2), refresh_tools: RefCell::new(None), split: split.clone(), search: search.clone() });
     timeframes::install(&state, &ui);
     scale::install(&state, &ui);
     let style_btn = style::button(&state, &ui);
@@ -718,6 +741,7 @@ fn build(app: &adw::Application) {
         lists::rebuild_menu(&state, &ui);
     }
     save_lists(&state.borrow().lists);
+    lists::collapse_hook(&state);
     lists::list_symbols_hook(&state);
     fill_list(&state, &ui);
     {

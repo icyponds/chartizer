@@ -56,6 +56,176 @@ pub fn rebuild_menu(state: &Shared, ui: &Rc<Ui>) {
     sec.append(Some("Add section…"), Some("win.add-section"));
     menu.append_section(None, &sec);
     ui.list_button.set_menu_model(Some(&menu));
+    drop(st);
+    rebuild_tabs(state, ui);
+}
+
+// MARK: - Tab strip
+
+const TAB_CSS: &str = "
+.list-tabs button.list-tab { border-radius: 999px; min-height: 22px; padding: 0 10px; font-size: 0.9em; background-color: alpha(currentColor, 0.10); }
+.list-tabs button.list-tab.current { background-color: @window_fg_color; color: @window_bg_color; font-weight: bold; }
+";
+
+/// The lists side by side above the rows (the Mac's tab strip): a click shows a list, a drag sideways reorders,
+/// right-click for Move left / Move right / Rename / Delete. Hidden while there is one list.
+pub fn rebuild_tabs(state: &Shared, ui: &Rc<Ui>) {
+    TAB_STYLE.with(|d| {
+        if !d.replace(true) {
+            let provider = gtk::CssProvider::new();
+            provider.load_from_string(TAB_CSS);
+            if let Some(d) = gtk::gdk::Display::default() {
+                gtk::style_context_add_provider_for_display(&d, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+            }
+        }
+    });
+    let strip = &ui.list_tabs;
+    while let Some(c) = strip.first_child() {
+        strip.remove(&c);
+    }
+    let (lists, current): (Vec<(String, String)>, String) = {
+        let st = state.borrow();
+        (st.lists.watchlists.iter().map(|w| (w.id.clone(), w.name.clone())).collect(), st.lists.current().id.clone())
+    };
+    if let Some(sc) = strip.parent().and_then(|v| v.parent()) {
+        sc.set_visible(lists.len() > 1);
+    }
+    let count = lists.len();
+    for (k, (id, name)) in lists.into_iter().enumerate() {
+        let on = id == current;
+        let b = gtk::Button::builder().label(&name).css_classes(["flat", "list-tab"]).tooltip_text("Click to open · drag to reorder · right-click for more").build();
+        if on {
+            b.add_css_class("current");
+        }
+        {
+            let (state, ui, id) = (state.clone(), ui.clone(), id.clone());
+            b.connect_clicked(move |_| edit(&state, &ui, json!({"op":"select","id":id})));
+        }
+        // Right-click: this list's menu.
+        let right = gtk::GestureClick::builder().button(3).build();
+        {
+            let (state, ui, id, b2) = (state.clone(), ui.clone(), id.clone(), b.clone());
+            right.connect_pressed(move |_, _, x, y| {
+                if state.borrow().lists.current().id != id {
+                    edit(&state, &ui, json!({"op":"select","id":id}));
+                }
+                tab_menu(&b2, k, count, x, y);
+            });
+        }
+        b.add_controller(right);
+        // Drag sideways onto another tab: the list moves to its place.
+        let drag = gtk::DragSource::builder().actions(gtk::gdk::DragAction::MOVE).build();
+        drag.connect_prepare(move |_, _, _| Some(gtk::gdk::ContentProvider::for_value(&(k as u32).to_value())));
+        b.add_controller(drag);
+        let drop = gtk::DropTarget::new(u32::static_type(), gtk::gdk::DragAction::MOVE);
+        {
+            let (state, ui) = (state.clone(), ui.clone());
+            drop.connect_drop(move |_, v, _, _| {
+                let Ok(from) = v.get::<u32>() else { return false };
+                let id = state.borrow().lists.watchlists.get(from as usize).map(|w| w.id.clone());
+                if let Some(id) = id.filter(|_| from as usize != k) {
+                    edit(&state, &ui, json!({"op":"moveList","id":id,"by": k as i64 - from as i64}));
+                }
+                true
+            });
+        }
+        b.add_controller(drop);
+        strip.append(&b);
+        if on {
+            // The shown list's tab scrolled into view.
+            let b = b.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(v) = b.parent().and_then(|p| p.parent()).and_downcast::<gtk::Viewport>() {
+                    v.scroll_to(&b, None);
+                }
+            });
+        }
+    }
+}
+
+fn tab_menu(tab: &gtk::Button, k: usize, count: usize, x: f64, y: f64) {
+    let menu = gio::Menu::new();
+    let moves = gio::Menu::new();
+    if k > 0 {
+        moves.append(Some("Move left"), Some("win.list-up"));
+    }
+    if k + 1 < count {
+        moves.append(Some("Move right"), Some("win.list-down"));
+    }
+    menu.append_section(None, &moves);
+    let rest = gio::Menu::new();
+    rest.append(Some("Rename…"), Some("win.rename-list"));
+    if count > 1 {
+        rest.append(Some("Delete"), Some("win.delete-list"));
+    }
+    menu.append_section(None, &rest);
+    let pop = gtk::PopoverMenu::from_model(Some(&menu));
+    pop.set_parent(tab);
+    pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+    pop.set_has_arrow(false);
+    pop.connect_closed(|p| {
+        let p = p.clone();
+        glib::idle_add_local_once(move || p.unparent());
+    });
+    pop.popup();
+}
+
+// MARK: - Collapsed sections
+
+thread_local! {
+    static TAB_STYLE: Cell<bool> = const { Cell::new(false) };
+    /// CHARTIZER_COLLAPSE=SECTION,…: collapsed for this run only (CI screenshots).
+    static HOOK_COLLAPSED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+const COLLAPSED_KEY: &str = "watchlist.collapsed";
+
+fn prefs_map() -> serde_json::Map<String, Value> {
+    std::fs::read_to_string(crate::config_dir().join("prefs.json")).ok().and_then(|t| chartizer_core::prefs::parse_file(&t)).unwrap_or_default()
+}
+
+/// The collapsed sections, as "<list id>|<SECTION>" (prefs.json "watchlist.collapsed", the Mac's key; AI control's
+/// collapse_section writes it too).
+pub fn collapsed() -> HashSet<String> {
+    let mut out: HashSet<String> = prefs_map().get(COLLAPSED_KEY).and_then(Value::as_array).into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
+    HOOK_COLLAPSED.with(|h| out.extend(h.borrow().iter().cloned()));
+    out
+}
+
+pub fn collapse_key(state: &Shared, section: &str) -> String {
+    format!("{}|{}", state.borrow().lists.current().id, section.to_uppercase())
+}
+
+/// Collapses or expands a section of the shown list (saved in prefs.json).
+pub fn toggle_collapsed(state: &Shared, ui: &Rc<Ui>, section: &str) {
+    let k = collapse_key(state, section);
+    if HOOK_COLLAPSED.with(|h| h.borrow_mut().remove(&k)) {
+        fill_list(state, ui);
+        return;
+    }
+    let mut m = prefs_map();
+    let mut cur: Vec<String> = m.get(COLLAPSED_KEY).and_then(Value::as_array).into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
+    if cur.contains(&k) {
+        cur.retain(|x| *x != k);
+    } else {
+        cur.push(k);
+    }
+    if cur.is_empty() {
+        m.remove(COLLAPSED_KEY);
+    } else {
+        m.insert(COLLAPSED_KEY.into(), json!(cur));
+    }
+    let _ = std::fs::create_dir_all(crate::config_dir());
+    let _ = std::fs::write(crate::config_dir().join("prefs.json"), chartizer_core::prefs::file_text(&m));
+    fill_list(state, ui);
+}
+
+/// Debug hook: CHARTIZER_COLLAPSE=SEMIS,… collapses those sections of the shown list for this run.
+pub fn collapse_hook(state: &Shared) {
+    if let Some(v) = env("CHARTIZER_COLLAPSE") {
+        let keys: Vec<String> = v.split(',').map(|s| collapse_key(state, s.trim())).collect();
+        HOOK_COLLAPSED.with(|h| h.borrow_mut().extend(keys));
+    }
 }
 
 /// Asks for a name (new list, renames, sections) with a libadwaita dialog.
@@ -151,6 +321,7 @@ pub fn install_actions(state: &Shared, ui: &Rc<Ui>) {
         let o2 = old.clone();
         ask_name(ui, "Rename section", &old, move |n| edit(&st, &ui2, json!({"op":"renameSection","old":o2,"name":n})));
     }));
+    add("toggle-section", str_ty, with!(|st: &Shared, ui: &Rc<Ui>, v| toggle_collapsed(st, ui, &s(v))));
     add("remove-section", str_ty, with!(|st: &Shared, ui: &Rc<Ui>, v| edit(st, ui, json!({"op":"removeSection","name":s(v)}))));
     add("delete-section", str_ty, with!(|st: &Shared, ui: &Rc<Ui>, v| edit(st, ui, json!({"op":"deleteSection","name":s(v)}))));
 }
@@ -168,6 +339,10 @@ fn row_menu(state: &Shared, index: usize) -> gio::Menu {
         i
     };
     if let Some(sec) = watchlist::section(sym) {
+        let folded = collapsed().contains(&format!("{}|{}", w.id, sec.to_uppercase()));
+        let top = gio::Menu::new();
+        top.append_item(&item(if folded { "Expand" } else { "Collapse" }, "win.toggle-section", sec.into()));
+        menu.append_section(None, &top);
         menu.append_item(&item("Rename section…", "win.rename-section", sec.into()));
         menu.append_item(&item("Remove header (keep tickers)", "win.remove-section", sec.into()));
         menu.append_item(&item("Delete section and its tickers", "win.delete-section", sec.into()));
