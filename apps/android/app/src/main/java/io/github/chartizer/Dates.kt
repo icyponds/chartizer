@@ -19,14 +19,15 @@ import java.util.Locale
 // A typed date with a calendar and quick dates (DateField.swift): type it in the locale's or a common written form,
 // pick it from the calendar, or take a preset (start of this year, 1, 3, 5 or 10 years ago). Days only.
 
-/** (short label, date, menu title), as DateField.presetList. */
-fun datePresets(now: LocalDate = LocalDate.now()): List<Triple<String, LocalDate, String>> = listOf(
-    Triple("YTD", now.withDayOfYear(1), "Start of this year"),
-    Triple("1Y", now.minusYears(1), "1 year ago"),
-    Triple("3Y", now.minusYears(3), "3 years ago"),
-    Triple("5Y", now.minusYears(5), "5 years ago"),
-    Triple("10Y", now.minusYears(10), "10 years ago"),
-)
+/** (short label, date, menu title), as DateField.presetList: the core's list (datePresets) in the device's zone. */
+fun datePresets(): List<Triple<String, LocalDate, String>> {
+    val zone = ZoneId.systemDefault()
+    val list = call(org.json.JSONObject().put("fn", "datePresets").put("zone", zone.id).put("offset", zone.rules.getOffset(Instant.now()).totalSeconds))
+        ?.let { runCatching { org.json.JSONArray(it) }.getOrNull() } ?: return emptyList()
+    return (0 until list.length()).mapNotNull { i -> list.optJSONObject(i) }.map {
+        Triple(it.optString("short"), Instant.ofEpochSecond(it.optLong("date")).atZone(zone).toLocalDate(), it.optString("title"))
+    }
+}
 
 private val locale get() = Locale.getDefault()
 
