@@ -114,6 +114,8 @@ jobs:
           Desktop "index-feed-menu" @{ CHARTIZER_SYMBOL = "NAS100"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_POPUP = "feed" }
           # The volume selected (drawn stronger); the chart's menu with Visual order and Arrange all.
           Shot "series-selected" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SELECT_SERIES = "volume" }
+          # A click in the RSI pane selects RSI; its menu offers Remove RSI.
+          Desktop "pane-menu" @{ CHARTIZER_DEMO = "1"; CHARTIZER_STUDIES = "RSI"; CHARTIZER_CHART_MENU = "scanpane" }
           Desktop "chart-menu-arrange" @{ CHARTIZER_DEMO = "1"; CHARTIZER_STUDIES = "VWAP"; CHARTIZER_CHART_MENU = "scan" }
           # Undo of your own change: an indicator removed, the menu with Undo / Redo; then undone (RSI back).
           Desktop "undo-menu" @{ CHARTIZER_DEMO = "1"; CHARTIZER_STUDIES = "RSI"; CHARTIZER_UNDO = "undo" }
@@ -122,6 +124,8 @@ jobs:
           # Keyboard: typing over the chart starts a symbol search; Ctrl+/ opens the indicators.
           Shot "keys-type-search" @{ CHARTIZER_DEMO = "1"; CHARTIZER_KEYS = "search" }
           Desktop "keys-indicators" @{ CHARTIZER_DEMO = "1"; CHARTIZER_KEYS = "indicators" }
+          # More drawing tools with the tool in use checked.
+          Desktop "draw-more-checked" @{ CHARTIZER_DEMO = "1"; CHARTIZER_KEYS = "drawmenu" }
           # A second window (Ctrl+N): a copy of the active chart, beside the main window; saved in grid.json.
           Desktop "new-window" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SYMBOL = "NVDA"; CHARTIZER_KEYS = "newwindow" }
           $gj = Get-Content "$env:APPDATA\Chartizer\grid.json" -Raw | ConvertFrom-Json

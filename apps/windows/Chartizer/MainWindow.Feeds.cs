@@ -26,7 +26,8 @@ public sealed partial class MainWindow
         Call(new JsonObject { ["fn"] = "cryptoFeedsLoad", ["prefs"] = prefs, ["cacheDir"] = CryptoCacheDir });
         ToolTipService.SetToolTip(feedButton, "Where the prices come from. Pick an exchange, spot or perpetual; Default joins older daily history from the exchange that goes back furthest.");
         feedButton.Click += async (_, _) => await ShowFeedMenu();
-        if (CompareButton.Parent is Panel p)
+        // The header's StackPanel by name (an element's Parent isn't set yet while the window is being built).
+        var p = Controls;
         {
             p.Children.Insert(p.Children.IndexOf(CompareButton) + 1, feedButton);
             p.Children.Insert(p.Children.IndexOf(feedButton) + 1, perpText);

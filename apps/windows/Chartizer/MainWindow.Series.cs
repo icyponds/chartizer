@@ -31,7 +31,8 @@ public sealed partial class MainWindow
     /// <summary>After a click that placed or picked no drawing: select the series under it (or none).</summary>
     private void SelectSeriesAt(double x, double y)
     {
-        var key = (string?)Cmd(new { cmd = "seriesAt", x, y })?["key"];
+        // Not on a line of the price chart: a click in an indicator pane selects that indicator (ChartView.tap).
+        var key = (string?)Cmd(new { cmd = "seriesAt", x, y })?["key"] ?? (string?)Cmd(new { cmd = "paneAt", x, y })?["key"];
         SelectSeries(key);
     }
 
@@ -75,7 +76,11 @@ public sealed partial class MainWindow
     private string SeriesTitle(string key, JsonArray items)
     {
         var k = key.StartsWith("ma:") ? "ma" : key;
-        return (string?)items.FirstOrDefault(i => (string?)i!["key"] == k)?["title"] ?? key;
+        if ((string?)items.FirstOrDefault(i => (string?)i!["key"] == k)?["title"] is { } t) return t;
+        // An indicator in its own pane ("st:<id>", not in the price chart's visual order): its short name.
+        if (key.StartsWith("st:") && (Cmd(new { cmd = "studies" }) as JsonArray)?.FirstOrDefault(x => (string?)x?["id"] == key[3..]) is { } st)
+            return (string?)st["short"] ?? (string?)st["name"] ?? key;
+        return key;
     }
 
     private MenuFlyout ChartMenu(Windows.Foundation.Point p)
@@ -92,7 +97,7 @@ public sealed partial class MainWindow
         }
         var layers = Cmd(new { cmd = "layers" });
         var items = layers?["items"] as JsonArray ?? new JsonArray();
-        var hit = (string?)Cmd(new { cmd = "seriesAt", x = p.X, y = p.Y })?["key"];
+        var hit = (string?)Cmd(new { cmd = "seriesAt", x = p.X, y = p.Y })?["key"] ?? (string?)Cmd(new { cmd = "paneAt", x = p.X, y = p.Y })?["key"];
         // What's under the pointer, else the price (the drawings when one is selected).
         var target = drawing ? "drawings" : hit is { } h ? (h.StartsWith("ma:") ? "ma" : h) : "price";
         MenuFlyoutSubItem Moves(string text, string key)
@@ -156,6 +161,22 @@ public sealed partial class MainWindow
             SelectSeriesAt(s.X, s.Y);
         }
         else if (Environment.GetEnvironmentVariable("CHARTIZER_SELECT_SERIES") is { Length: > 0 } key) SelectSeries(key);
+        // =scanpane: the menu over the first indicator pane found up from the bottom of the chart.
+        if (Environment.GetEnvironmentVariable("CHARTIZER_CHART_MENU") == "scanpane")
+        {
+            lock (chartLock) Native.Render(chart, Canvas.ActualWidth, Canvas.ActualHeight);
+            var x = Canvas.ActualWidth * 0.4;
+            for (var y = Canvas.ActualHeight - 40; y > 40; y -= 2)
+            {
+                if ((string?)Cmd(new { cmd = "paneAt", x, y })?["key"] is { Length: > 0 })
+                {
+                    var at = new Windows.Foundation.Point(x, y);
+                    SelectSeriesAt(x, y);
+                    ChartMenu(at).ShowAt(Canvas, at);
+                    break;
+                }
+            }
+        }
         // =scan: the menu over the first series (not volume) found down the middle of the chart.
         if (Environment.GetEnvironmentVariable("CHARTIZER_CHART_MENU") == "scan")
         {
