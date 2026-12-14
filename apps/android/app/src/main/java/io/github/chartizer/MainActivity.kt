@@ -314,7 +314,7 @@ class MainActivity : ComponentActivity() {
                     m.loadPrefs(extra("prefs"), extra("popup")); m.initPortfolios(); m.loadCryptoFeeds(ctx.cacheDir)
                 }
             }
-            val system = extra("dark") != null || isSystemInDarkTheme()
+            val system = isSystemInDarkTheme()
             val dark = when (model.appearance) { "light" -> false; "dark" -> true; else -> system }
             val scheme = when {
                 Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)

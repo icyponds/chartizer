@@ -3,7 +3,7 @@
 //! currency, the weights check and what it's worth now. portfolios.json is in the Swift shape; the core applies every
 //! edit (portfolioEdit) and keeps the Portfolios watchlist in step.
 
-use crate::{config_dir, env, fill_list, load, Shared, Ui};
+use crate::{config_dir, fill_list, load, Shared, Ui};
 use adw::prelude::*;
 use gtk::{gio, glib};
 use serde_json::{json, Value};
@@ -37,7 +37,7 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
         let v = chartizer_ffi::call(&json!({"fn": "portfolioView", "file": ed.borrow().file, "symbol": sym}));
         ed.borrow_mut().id = v["id"].as_str().map(String::from);
     }
-    if ed.borrow().file.trim().is_empty() || env("CHARTIZER_PORTFOLIO_DEMO").is_some() && read().is_empty() {
+    if ed.borrow().file.trim().is_empty() {
         // First use: one to start from (SPY 60 / TLT 40, a year back).
         edit(state, ui, &ed, json!({"op": "new", "name": "Sixty forty"}));
     }
