@@ -274,34 +274,33 @@ fn add_leg(v: &Value) -> R {
     Ok(json!({ "legs": legs_json(&s.legs), "edit": edit_json(e) }))
 }
 
-/// `{strategy, chain?, kind, q, k, e, iv?, spot, div, t, zone}` → `{legs, edit}`.
+/// `{strategy, chain?, kind, q, k, e, iv?, spot, div, t}` → `{legs, edit}`.
 fn theo_leg(v: &Value) -> R {
     let mut s = strategy_from(&v["strategy"])?;
     let c = swift_chain(&v["chain"])?;
-    let e = ov::add_theoretical_leg_in(
+    let e = ov::add_theoretical_leg(
         &mut s, c.as_ref(), kind_of(&v["kind"])?, int(&v["q"])?, num(&v["k"])?, num(&v["e"])?, opt_num(&v["iv"])?, num(&v["spot"])?,
-        num(&v["div"])?, num(&v["t"])?, zone(&v["zone"])?,
+        num(&v["div"])?, num(&v["t"])?,
     );
     Ok(json!({ "legs": legs_json(&s.legs), "edit": edit_json(e) }))
 }
 
-/// `{name, strategy, chain?, next?, spot, div, width, t, zone}` → `{legs}` (all new).
+/// `{name, strategy, chain?, next?, spot, div, width, t}` → `{legs}` (all new).
 fn preset_legs(v: &Value) -> R {
     let s = strategy_from(&v["strategy"])?;
     let (c, n) = (swift_chain(&v["chain"])?, swift_chain(&v["next"])?);
     let legs = ov::preset_legs(
         preset_of(&v["name"])?, &s, c.as_ref(), n.as_ref(), num(&v["spot"])?, num(&v["div"])?, int(&v["width"])?, num(&v["t"])?,
-        zone(&v["zone"])?,
     );
     Ok(json!({ "legs": legs_json(&legs) }))
 }
 
-/// `{strategy (with the one leg), k, chain?, spot, t, zone}` → `{leg}`.
+/// `{strategy (with the one leg), k, chain?, spot, t}` → `{leg}`.
 fn set_strike(v: &Value) -> R {
     let s = strategy_from(&v["strategy"])?;
     let l = s.legs.first().ok_or("leg")?;
     let c = swift_chain(&v["chain"])?;
-    let out = ov::set_strike(l, num(&v["k"])?, &s, c.as_ref(), num(&v["spot"])?, num(&v["t"])?, zone(&v["zone"])?);
+    let out = ov::set_strike(l, num(&v["k"])?, &s, c.as_ref(), num(&v["spot"])?, num(&v["t"])?);
     Ok(json!({ "leg": leg_json(&out) }))
 }
 

@@ -221,15 +221,9 @@ pub fn year(t: f64) -> i32 {
     ny(t).year()
 }
 
-/// Same New York calendar day.
+/// Same New York calendar day (the exchange's): what "same expiry" means on every platform.
 pub fn same_day(a: f64, b: f64) -> bool {
     ny(a).date_naive() == ny(b).date_naive()
-}
-
-/// The same calendar day in `zone` (Swift's `Calendar.current.isDate(_:inSameDayAs:)` with the device's zone).
-pub fn same_day_in(a: f64, b: f64, zone: chrono_tz::Tz) -> bool {
-    let day = |t: f64| zone.timestamp_opt(t.floor() as i64, 0).single().map(|x| x.date_naive());
-    day(a) == day(b)
 }
 
 /// Days to expiry: calendar days from today to the expiry date, both in New York time (Dec 12 → Jan 8 is 27).

@@ -332,21 +332,15 @@ pub fn add_option_leg_edit(s: &mut OptionStrategy, c: &OptionContract, quantity:
 }
 
 /// A leg priced by the model unless the chain lists that contract (Store.addTheoreticalLeg). "Same expiry" is the
-/// same New York day.
+/// same New York day (the exchange's), on every platform.
 #[allow(clippy::too_many_arguments)]
-pub fn add_theoretical_leg(s: &mut OptionStrategy, chain: Option<&OptionChain>, kind: LegKind, quantity: i64, strike: f64, expiry: f64, iv: Option<f64>, spot: f64, default_iv: f64, now: f64) {
-    add_theoretical_leg_in(s, chain, kind, quantity, strike, expiry, iv, spot, default_iv, now, chrono_tz::America::New_York);
-}
-
-/// `add_theoretical_leg` with "same expiry" meaning the same day in `zone` (the Mac and iPhone: the device's).
-#[allow(clippy::too_many_arguments)]
-pub fn add_theoretical_leg_in(s: &mut OptionStrategy, chain: Option<&OptionChain>, kind: LegKind, quantity: i64, strike: f64, expiry: f64, iv: Option<f64>, spot: f64, default_iv: f64, now: f64, zone: chrono_tz::Tz) -> LegEdit {
+pub fn add_theoretical_leg(s: &mut OptionStrategy, chain: Option<&OptionChain>, kind: LegKind, quantity: i64, strike: f64, expiry: f64, iv: Option<f64>, spot: f64, default_iv: f64, now: f64) -> LegEdit {
     let Some(r) = kind.right() else {
         s.legs.push(OptionLeg { kind, quantity, strike, expiry, price: strike, iv: 0.0 });
         return LegEdit::Appended;
     };
     if let (Some(c), None) = (chain, iv) {
-        if oc::same_day_in(c.expiry, expiry, zone) {
+        if oc::same_day(c.expiry, expiry) {
             if let Some(k) = c.contract(r, strike) {
                 return add_option_leg_edit(s, &k.clone(), quantity, default_iv);
             }
@@ -365,14 +359,14 @@ pub fn build_preset(p: &Preset, chain: &OptionChain, next: Option<&OptionChain>,
     let mut s = strategy_for(chain);
     s.name = p.name.to_string();
     let default_iv = chain.atm_iv().unwrap_or(DEFAULT_IV);
-    s.legs = preset_legs(p, &s, Some(chain), next, chain.underlying, default_iv, width, now, chrono_tz::America::New_York);
+    s.legs = preset_legs(p, &s, Some(chain), next, chain.underlying, default_iv, width, now);
     s
 }
 
 /// The legs of preset `p` for strategy `s`'s pricing settings, around `spot`: on `chain`'s strikes, or without one
-/// (futures) on round strikes every ~1% of the price, expiring in 30 days. "Same expiry" is the same day in `zone`.
+/// (futures) on round strikes every ~1% of the price, expiring in 30 days. "Same expiry" is the same New York day.
 #[allow(clippy::too_many_arguments)]
-pub fn preset_legs(p: &Preset, s0: &OptionStrategy, chain: Option<&OptionChain>, next: Option<&OptionChain>, spot: f64, default_iv: f64, width: i64, now: f64, zone: chrono_tz::Tz) -> Vec<OptionLeg> {
+pub fn preset_legs(p: &Preset, s0: &OptionStrategy, chain: Option<&OptionChain>, next: Option<&OptionChain>, spot: f64, default_iv: f64, width: i64, now: f64) -> Vec<OptionLeg> {
     let mut s = s0.clone();
     let strikes = match chain {
         Some(c) => c.strikes(),
@@ -407,7 +401,7 @@ pub fn preset_legs(p: &Preset, s0: &OptionStrategy, chain: Option<&OptionChain>,
         }
         if kind == LegKind::Underlying {
             let mult = q * (crate::ta::max2(s.multiplier, 1.0) as i64) / 100;
-            add_theoretical_leg_in(&mut s, chain, kind, mult, spot, first_expiry, None, spot, default_iv, now, zone);
+            add_theoretical_leg(&mut s, chain, kind, mult, spot, first_expiry, None, spot, default_iv, now);
             continue;
         }
         let r = kind.right().unwrap();
@@ -417,10 +411,10 @@ pub fn preset_legs(p: &Preset, s0: &OptionStrategy, chain: Option<&OptionChain>,
                 s.legs.push(OptionLeg { kind, quantity: q, strike: k, expiry: nc.expiry, price: px, iv: c.iv.unwrap_or(default_iv) });
             }
             (true, None) => {
-                add_theoretical_leg_in(&mut s, chain, kind, q, k, first_expiry + 28.0 * 86400.0, None, spot, default_iv, now, zone);
+                add_theoretical_leg(&mut s, chain, kind, q, k, first_expiry + 28.0 * 86400.0, None, spot, default_iv, now);
             }
             _ => {
-                add_theoretical_leg_in(&mut s, chain, kind, q, k, first_expiry, None, spot, default_iv, now, zone);
+                add_theoretical_leg(&mut s, chain, kind, q, k, first_expiry, None, spot, default_iv, now);
             }
         }
     }
@@ -447,13 +441,13 @@ pub fn round_strikes(k: f64, spot: f64) -> Vec<f64> {
     (-20..=20).map(|i| mid + i as f64 * step).filter(|v| *v > 0.0).collect()
 }
 
-/// Leg `l` moved to strike `k`: the chain's fill and IV when it lists that contract on the leg's day (in `zone`), else
+/// Leg `l` moved to strike `k`: the chain's fill and IV when it lists that contract on the leg's New York day, else
 /// the model's price at the leg's IV.
-pub fn set_strike(l: &OptionLeg, k: f64, s: &OptionStrategy, chain: Option<&OptionChain>, spot: f64, now: f64, zone: chrono_tz::Tz) -> OptionLeg {
+pub fn set_strike(l: &OptionLeg, k: f64, s: &OptionStrategy, chain: Option<&OptionChain>, spot: f64, now: f64) -> OptionLeg {
     let mut l = l.clone();
     l.strike = k;
     let listed = match (chain, l.kind.right()) {
-        (Some(c), Some(r)) if oc::same_day_in(c.expiry, l.expiry, zone) => c.contract(r, k),
+        (Some(c), Some(r)) if oc::same_day(c.expiry, l.expiry) => c.contract(r, k),
         _ => None,
     };
     if let Some(q) = listed {
@@ -510,7 +504,9 @@ pub fn strategy_from_legs(legs: &Value, chain: &OptionChain, name: Option<&str>,
                 let iv = iv.or_else(|| oc::same_day(chain.expiry, expiry).then(|| chain.contract(r, strike).and_then(|c| c.iv)).flatten()).unwrap_or(default_iv);
                 s.legs.push(OptionLeg { kind, quantity: q, strike, expiry, price: px, iv });
             }
-            (Some(_), None) => add_theoretical_leg(&mut s, Some(chain), kind, q, strike, expiry, iv, spot, default_iv, now),
+            (Some(_), None) => {
+                add_theoretical_leg(&mut s, Some(chain), kind, q, strike, expiry, iv, spot, default_iv, now);
+            }
         }
     }
     s

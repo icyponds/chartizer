@@ -654,10 +654,8 @@ extension Store {
 }
 
 /// The strategy builder's logic: legs from the chain or the model, presets, strike lists (options_view.rs). Without an
-/// answer from the core the legs stay as they were.
+/// answer from the core the legs stay as they were. "Same expiry" is the core's: the same New York day.
 enum StrategyBuild {
-    private static var zone: String { Calendar.current.timeZone.identifier }
-
     /// A contract as swift_options.rs reads it: right, strike, expiry, bid, ask, last, source IV, IV, greeks, theo,
     /// change, volume, open interest.
     static func contractRow(_ c: OptionContract) -> [Any] {
@@ -713,7 +711,7 @@ enum StrategyBuild {
         a["k"] = RustCore.hex(strike); a["e"] = RustCore.hex(expiry.timeIntervalSince1970)
         a["iv"] = iv.map(RustCore.hex) ?? NSNull()
         a["spot"] = RustCore.hex(spot); a["div"] = RustCore.hex(defaultIV)
-        a["t"] = RustCore.hex(now.timeIntervalSince1970); a["zone"] = zone
+        a["t"] = RustCore.hex(now.timeIntervalSince1970)
         return edited(RustCore.call("optTheoLeg", a), s.legs)
     }
 
@@ -729,7 +727,7 @@ enum StrategyBuild {
                            defaultIV: Double, width: Int, now: Date) -> [OptionLeg] {
         var a: [String: Any] = ["name": p.rawValue, "strategy": RustCore.strategyJSON(s), "chain": chainJSON(chain), "next": chainJSON(next)]
         a["spot"] = RustCore.hex(spot); a["div"] = RustCore.hex(defaultIV); a["width"] = width
-        a["t"] = RustCore.hex(now.timeIntervalSince1970); a["zone"] = zone
+        a["t"] = RustCore.hex(now.timeIntervalSince1970)
         return legs(RustCore.call("optPresetLegs", a)?["legs"]) ?? s.legs
     }
 
@@ -752,7 +750,7 @@ enum StrategyBuild {
         var s = s0
         s.legs = [l]
         var a: [String: Any] = ["strategy": RustCore.strategyJSON(s), "k": RustCore.hex(k), "chain": chainJSON(chain), "spot": RustCore.hex(spot)]
-        a["t"] = RustCore.hex(now.timeIntervalSince1970); a["zone"] = zone
+        a["t"] = RustCore.hex(now.timeIntervalSince1970)
         guard var out = leg(RustCore.call("optSetStrike", a)?["leg"]) else { return l }
         out.id = l.id
         return out
@@ -787,4 +785,6 @@ enum OptionDays {
     /// "Jan 8 '27": the expiry as shown in the app (always with the year, so contracts a year apart don't look alike).
     static func label(_ d: Date) -> String { RustCore.optionDays("label", d) as? String ?? day(d) }
     static func year(_ d: Date) -> Int { (RustCore.optionDays("year", d) as? NSNumber)?.intValue ?? 0 }
+    /// "Same expiry": the same New York calendar day (the core's rule on every platform, whatever the device's zone).
+    static func sameDay(_ a: Date, _ b: Date) -> Bool { day(a) == day(b) }
 }
