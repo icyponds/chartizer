@@ -330,8 +330,7 @@ public sealed partial class MainWindow
 
     private void SaveGrid()
     {
-        Directory.CreateDirectory(ConfigDir);
-        File.WriteAllText(GridPath, Snapshot().ToJsonString());
+        WriteWindow(Snapshot());
     }
 
     /// <summary>Restores a GridSnapshot: its charts, with their symbols unless <paramref name="keepSymbols"/>.</summary>
@@ -377,7 +376,7 @@ public sealed partial class MainWindow
             PlaceLegend();
             return;
         }
-        if (File.Exists(GridPath) && JsonNode.Parse(File.ReadAllText(GridPath)) is { } saved)
+        if (SavedWindow() is { } saved)
         {
             if ((saved["cells"]?.AsArray().Count ?? 0) > 1) ApplySnapshot(saved, false);
             if ((bool?)saved["showWatchlist"] == false) SetWatchlistShown(false);

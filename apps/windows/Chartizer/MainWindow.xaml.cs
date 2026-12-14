@@ -90,6 +90,7 @@ public sealed partial class MainWindow : Window
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1440, 900));
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "chartizer.ico"));
 
+        OpenWindows.Add(this);
         chart = Native.cz_chart_new(IsDark ? 1 : 0);
         InitGrid();
         Root.ActualThemeChanged += (_, _) => { foreach (var h in cells) Native.cz_chart_set_dark(h, IsDark ? 1 : 0); Canvas.Invalidate(); FillQuotes(null); };
@@ -160,7 +161,7 @@ public sealed partial class MainWindow : Window
         InitControl();
         InitSync();
         InitDataSources();
-        Closed += (_, _) => { foreach (var h in cells) Native.cz_chart_free(h); };
+        Closed += (_, _) => { OpenWindows.Remove(this); foreach (var h in cells) Native.cz_chart_free(h); };
     }
 
     private bool IsDark => Root.ActualTheme == ElementTheme.Dark
