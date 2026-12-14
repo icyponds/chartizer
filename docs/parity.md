@@ -50,8 +50,8 @@ against the code of each shell on 2026-12-14.
 | Compare symbols, formulas | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
 | Drawing tools (11), magnet, select / drag / delete / color, date & price range label | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI; iOS 2026-12-13 UI test | |
 | Drawing tools strip folds to one button (AI: `set_preferences` `drawing_tools_folded`) | ✓ | n/a | open | ✓ | open | Mac; Windows 2026-12-14 CI | n/a: the iPhone's drawing bar shows only while drawing (from the pencil), so there is nothing to fold. Open: 10 |
-| Select a line, volume, profile or pane on the chart and remove it | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 11 (drawings can be selected everywhere) |
-| Visual order of what's under the pointer, Arrange all | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 11 |
+| Select a line, volume, profile or pane on the chart and remove it | ✓ | ✓ | open | ✓ | open | iOS 2026-12-12 sim; Windows 2026-12-14 CI | Open: 11 (drawings can be selected everywhere) |
+| Visual order of what's under the pointer, Arrange all | ✓ | ✓ | open | ✓ | open | iOS 2026-12-12 sim; Windows 2026-12-14 CI | Open: 11 |
 | Events: E / D bubbles and cards | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
 | Financials: all five tabs, estimates, dividends | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core fin_view |
 | Futures curve and structure | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core curve_view |
@@ -99,7 +99,7 @@ it, in one change. Technical follow-ups that aren't platform gaps are in `docs/f
 8. The price axis of an indicator pane can't be stretched on Linux and Android (the main chart's can).
 9. VWAP on Linux and Android has no anchor choice (period, bars in view, date) and no ±σ bands.
 10. The drawing tools strip can't be folded on Linux or Android, and the AI command that folds it does nothing there.
-11. On Linux, Windows and Android only drawings can be clicked and removed; lines, volume, profiles and panes can't,
+11. On Linux and Android only drawings can be clicked and removed; lines, volume, profiles and panes can't,
     and there is no Visual order / Arrange all.
 12. Options on Linux and Android have no Columns choice (Android shows only delta, bid and ask).
 13. The Options builder on Linux and Android keeps its own strategy: no saved strategies (save, list, load), and a
