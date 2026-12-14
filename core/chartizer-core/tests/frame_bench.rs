@@ -51,8 +51,7 @@ fn frame_bench() {
             if let Some(l) = b.last_mut() {
                 l.close += 0.01;
             }
-            s.set_bars(b);
-            s.recompute();
+            s.set_bars(b); // recomputes
             drop(s.render(w, h));
         })
     });
