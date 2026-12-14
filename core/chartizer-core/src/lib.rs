@@ -27,6 +27,7 @@ pub mod net_volume;
 pub mod option_chain;
 pub mod options;
 pub mod options_view;
+pub mod panes;
 pub mod portfolio;
 pub mod portfolios;
 pub mod prefs;

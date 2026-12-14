@@ -149,19 +149,14 @@ struct ChartView: View {
     private var panesAbove: Int { studies.filter { !$0.kind.overlay && $0.abovePrice == true }.count }
     private func studyVisible(_ s: Study) -> Bool { !hidden.contains("st:\(s.id)") }
     @StateVar private var paneDrag: (id: UUID, start: CGFloat, height: CGFloat)?
-    /// Heights of the oscillator panes for a chart area of height `h` (resized ones keep their height;
-    /// all shrink together if they'd leave the price chart under 120 pt).
-    private func paneHeights(_ h: CGFloat) -> [CGFloat] {
-        let n = CGFloat(paneStudies.count)
-        guard n > 0 else { return [] }
-        let d = min(min(140, max(70, h * 0.2)), h * 0.6 / n)
-        var hs = paneStudies.map { st -> CGFloat in
-            if let p = paneDrag, p.id == st.id { return p.height }
-            return st.paneHeight.map { CGFloat($0) } ?? d
-        }.map { min(max($0, 40), 600) }
-        let room = max(h - 120, 40 * n), total = hs.reduce(0, +)
-        if total > room { hs = hs.map { $0 * room / total } }
-        return hs
+    /// The price chart and the oscillator panes in a chart this size (ChartPanes: resized panes keep their height, all
+    /// shrink together if they'd leave the price chart under 120 pt).
+    private func paneLayout(_ size: CGSize) -> ChartPanes.Layout {
+        let sizes = paneStudies.map { (st: Study) -> Double? in
+            if let p = paneDrag, p.id == st.id { return Double(p.height) }
+            return st.paneHeight
+        }
+        return ChartPanes.layout(size: size, timeAxis: timeAxisHeight, axisWidth: axisWidth, sizes: sizes, above: panesAbove)
     }
 
     @StateVar private var visibleCount: Double = 150
@@ -239,9 +234,8 @@ struct ChartView: View {
     // The body is split in pieces so older compilers (Xcode 26) type-check it in time.
     private var chartContent: some View {
         GeometryReader { geo in
-            let paneHs = paneHeights(geo.size.height - timeAxisHeight)
-            let plot = CGRect(x: 0, y: paneHs.prefix(panesAbove).reduce(0, +), width: max(geo.size.width - axisWidth, 10),
-                              height: max(geo.size.height - timeAxisHeight - paneHs.reduce(0, +), 10))
+            let layout = paneLayout(geo.size)
+            let paneHs = layout.heights, plot = layout.plot
             let _ = { ref.plotWidth = plot.width; ref.plot = plot; ref.locked = options.locked; ref.paneHs = paneHs }()
             let _ = registerCapture(CaptureSize(size: geo.size, plot: plot, panes: paneHs))
             ZStack(alignment: .topLeading) {
@@ -435,13 +429,9 @@ struct ChartView: View {
 
     /// The indicator pane at a y, if any.
     private func paneAt(_ y: CGFloat, _ plot: CGRect) -> UUID? {
-        guard y < plot.minY || y > plot.maxY else { return nil }
         let ps = paneStudies
-        for k in ps.indices where k < ref.paneHs.count {
-            let top = paneTop(plot, ref.paneHs, k)
-            if y >= top && y < top + ref.paneHs[k] { return ps[k].id }
-        }
-        return nil
+        guard let k = ChartPanes.pane(atY: y, plot: plot, heights: ref.paneHs, above: panesAbove), k < ps.count else { return nil }
+        return ps[k].id
     }
 
     private func endPaneStretch() {
@@ -589,9 +579,7 @@ struct ChartView: View {
 
     private func tap(at loc: CGPoint, plot: CGRect) {
         // A click in an indicator pane selects its indicator.
-        if !plot.contains(loc), activeTool == nil, let k = paneStudies.indices.first(where: { k in
-            k < ref.paneHs.count && CGRect(x: plot.minX, y: paneTop(plot, ref.paneHs, k), width: plot.width, height: ref.paneHs[k]).contains(loc)
-        }) {
+        if activeTool == nil, let k = ChartPanes.pane(at: loc, plot: plot, heights: ref.paneHs, above: panesAbove), k < paneStudies.count {
             selected = nil
             selectedSeries = paneEditable ? "st:\(paneStudies[k].id)" : nil
             return
@@ -652,7 +640,7 @@ struct ChartView: View {
             } else if key.hasPrefix("cmp:"), let k = compares.firstIndex(where: { "cmp:\($0.symbol)" == key }), k < compareLines.count,
                       compareVisible(compares[k].symbol) {
                 let line = compareLines[k]
-                let cb = (f.start..<f.end).first { !line[$0].isNaN }.map { line[$0] }
+                let cb = ChartSeries.scaling([line], view: f.axesView).first?.base
                 if near(line, base: options.percent ? cb : nil) { return key }
             } else if let st = studies.first(where: { "st:\($0.id)" == key }), studyVisible(st), st.kind == .vpFixed || st.kind == .vpVisible {
                 if onProfile(st, loc, f, ref.plot) { return key }
@@ -703,28 +691,10 @@ struct ChartView: View {
         }
         studyOut = so
         recomputeProfiles()
-        // Line each compare series up with the main bars (last value at or before each bar).
-        let slack: TimeInterval = interval.isIntraday ? 1 : 12 * 3600
-        compareLines = compares.map { c in
-            var out = [Double](repeating: .nan, count: bars.count)
-            var j = -1
-            for i in bars.indices {
-                while j + 1 < c.bars.count && c.bars[j + 1].time <= bars[i].time.addingTimeInterval(slack) { j += 1 }
-                if j >= 0 { out[i] = c.bars[j].close }
-            }
-            return out
-        }
-        var idx: [Int: [ChartEvent]] = [:]
-        if !bars.isEmpty {
-            var j = 0
-            for e in events where e.time >= bars[0].time && e.time <= Date() {
-                while j + 1 < bars.count && bars[j + 1].time <= e.time { j += 1 }
-                // One marker per kind per bar (the latest): on quarterly/yearly bars several fall in one bar.
-                idx[j, default: []].removeAll { $0.kind == e.kind }
-                idx[j, default: []].append(e)
-            }
-        }
-        eventIdx = idx
+        // Each compare series lined up with the main bars, and the bar each event marks (the core's rules).
+        let intraday = interval.isIntraday
+        compareLines = compares.map { (c: CompareSeries) -> [Double] in ChartSeries.align(c.bars, to: bars, intraday: intraday) }
+        eventIdx = ChartSeries.eventIndex(events, bars: bars, now: Date())
     }
 
     // MARK: Time <-> index
@@ -865,14 +835,10 @@ struct ChartView: View {
                 ref.lastTag = (CGRect(x: plot.maxX, y: y - 10, width: axisWidth, height: 20), text)
             } else { ref.lastTag = nil }
         }
-        for (k, c) in compares.enumerated() where k < compareLines.count {
-            let line = compareLines[k]
-            guard let lastV = line.last(where: { !$0.isNaN }) else { continue }
-            let cb = (f.start..<f.end).first { $0 < line.count && !line[$0].isNaN }.map { line[$0] }
-            let y = f.y(lastV, base: options.percent ? cb : nil)
-            guard y > plot.minY && y < plot.maxY else { continue }
-            tag(ctx, options.percent ? pct(f.label(fromV: f.v(lastV, base: cb))) : fmt(lastV), y: y, x: plot.maxX,
-                color: tc(c.colorHex))
+        let scaling = ChartSeries.scaling(Array(compareLines.prefix(compares.count)), view: f.axesView)
+        for (k, s) in scaling.enumerated() {
+            guard let t = s.tag else { continue }
+            tag(ctx, options.percent ? pct(t.value) : fmt(t.value), y: t.y, x: plot.maxX, color: tc(compares[k].colorHex))
         }
 
         // Another chart's crosshair (grid sync): the vertical line at the same time.
@@ -962,8 +928,7 @@ struct ChartView: View {
 
     /// Oscillator panes under the price chart, each with its own scale, guide levels and last-value tag.
     private func paneTop(_ plot: CGRect, _ panes: [CGFloat], _ k: Int) -> CGFloat {
-        let above = min(panesAbove, panes.count)
-        return k < above ? panes.prefix(k).reduce(0, +) : plot.maxY + panes[above..<min(k, panes.count)].reduce(0, +)
+        ChartPanes.top(k, plot: plot, heights: panes, above: panesAbove)
     }
 
     /// The price chart's layers back to front.
@@ -987,7 +952,7 @@ struct ChartView: View {
                 let c = compares[k]
                 guard k < compareLines.count, compareLines[k].count == bars.count, compareVisible(c.symbol) else { return }
                 let line = compareLines[k]
-                let cb = (f.start..<f.end).first { !line[$0].isNaN }.map { line[$0] }
+                let cb = ChartSeries.scaling([line], view: f.axesView).first?.base
                 strokeLine(clip, line, f, color: tc(c.colorHex), width: selectedSeries == key ? 3.5 : 2, base: options.percent ? cb : nil)
             } else if let st = studies.first(where: { "st:\($0.id)" == key }), studyVisible(st) {
                 if st.kind == .vpVisible || st.kind == .vpFixed {
@@ -1039,21 +1004,13 @@ struct ChartView: View {
             var axis = Path(); axis.move(to: CGPoint(x: r.maxX, y: r.minY)); axis.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
             ctx.stroke(axis, with: .color(Color(hex: T.axis)), lineWidth: 1)
             guard studyVisible(st), let out = studyOut[st.id], let first = out.lines.first, first.values.count == bars.count else { continue }
-            // Scale: fixed (RSI 0–100) or fitted to the visible values.
-            var lo = Double.infinity, hi = -Double.infinity
-            if let fr = out.range { lo = fr.0; hi = fr.1 } else {
-                for l in out.lines where !l.hidden { for i in f.start..<min(f.end, l.values.count) where !l.values[i].isNaN { lo = min(lo, l.values[i]); hi = max(hi, l.values[i]) } }
-                if out.lines.contains(where: { $0.style == .histogram }) { lo = min(lo, 0); hi = max(hi, 0) }
-                for lv in out.levels where lv > lo - (hi - lo) && lv < hi + (hi - lo) { lo = min(lo, lv); hi = max(hi, lv) }
-                if !lo.isFinite || !hi.isFinite { continue }
-                if hi <= lo { hi = lo + 1 }
-                let pad = (hi - lo) * 0.08; lo -= pad; hi += pad
-            }
-            // Stretched on its axis (drag or pinch there; double-click / double-tap resets).
-            let k = paneStretch?.id == st.id ? paneStretch!.k : (st.paneScale ?? 1)
-            if k != 1 { let mid = (lo + hi) / 2, half = (hi - lo) / 2 * k; lo = mid - half; hi = mid + half }
-            let top = r.minY + 6, bot = r.maxY - 4
-            let yv: (Double) -> CGFloat = { v in bot - CGFloat((v - lo) / (hi - lo)) * (bot - top) }
+            // Scale: fixed (RSI 0–100) or fitted to the visible values, stretched on its axis (drag or pinch there;
+            // double-click / double-tap resets).
+            let stretch = paneStretch?.id == st.id ? paneStretch!.k : (st.paneScale ?? 1)
+            let lastLine = out.lines.first(where: { $0.style != .histogram && !$0.hidden }) ?? out.lines.first(where: { !$0.hidden })
+            let lastV = lastLine.flatMap { (l: StudyLine) -> Double? in l.values.last(where: { !$0.isNaN }) }
+            guard let sc = ChartPanes.scale(out, start: f.start, end: f.end, stretch: stretch, rect: r, last: lastV) else { continue }
+            let yv: (Double) -> CGFloat = { (v: Double) -> CGFloat in sc.y(v) }
             for lv in out.levels {
                 var p = Path(); p.move(to: CGPoint(x: r.minX, y: yv(lv))); p.addLine(to: CGPoint(x: r.maxX, y: yv(lv)))
                 ctx.stroke(p, with: .color(Color(hex: T.guide)), style: StrokeStyle(lineWidth: 0.8, dash: [3, 3]))
@@ -1065,13 +1022,10 @@ struct ChartView: View {
             var clip = ctx; clip.clip(to: Path(r))
             drawStudy(clip, out, f, y: yv, zeroY: yv(0), emphasis: selectedSeries == "st:\(st.id)" ? 1.5 : 0)
             // Axis labels: guide levels, or the scale's ends.
-            let marks = out.levels.isEmpty ? [lo + (hi - lo) * 0.15, hi - (hi - lo) * 0.15] : out.levels
-            for m in marks where yv(m) > r.minY + 8 && yv(m) < r.maxY - 6 {
+            for m in sc.marks {
                 ctx.draw(Text(paneLabel(m, out.precision)).font(font).foregroundColor(T.textColor), at: CGPoint(x: r.maxX + 6, y: yv(m)), anchor: .leading)
             }
-            if let lastLine = out.lines.first(where: { $0.style != .histogram && !$0.hidden }) ?? out.lines.first(where: { !$0.hidden }),
-               let lv = lastLine.values.last(where: { !$0.isNaN }) {
-                let yy = min(max(yv(lv), r.minY + 8), r.maxY - 8)
+            if let lastLine, let lv = lastV, let yy = sc.tagY {
                 ctx.fill(Path(CGRect(x: r.maxX, y: yy - 8, width: axisWidth, height: 16)), with: .color(tc(lastLine.colorHex)))
                 ctx.draw(Text(paneLabel(lv, out.precision)).font(.system(size: 10, weight: .semibold).monospacedDigit()).foregroundColor(.white),
                          at: CGPoint(x: r.maxX + 6, y: yy), anchor: .leading)

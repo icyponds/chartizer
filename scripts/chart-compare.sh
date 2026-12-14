@@ -104,6 +104,7 @@ step drawings 2 add_drawing '{"tool":"Trend line","points":[{"time":"2026-03-02"
   add_drawing '{"tool":"Date & price range","points":[{"time":"2026-05-01","price":210},{"time":"2026-07-01","price":240}]}'
 step studies 3 add_indicator '{"name":"Bollinger Bands"}' add_indicator '{"name":"RSI"}' add_indicator '{"name":"Volume Profile (Visible Range)"}'
 step compare 6 add_compare '{"symbol":"MSFT"}'
+step panes 3 add_indicator '{"name":"MACD"}' move_pane '{"id":"MACD","index":0}'
 step log 2 set_toggles '{"log":true}'
 step percent 2 set_toggles '{"log":false,"percent":true}'
 step invert 2 set_toggles '{"percent":false,"invert":true}'

@@ -338,17 +338,8 @@ impl Chart {
 
     /// Pane heights fitted into `h` (the chart's height without the time axis).
     pub fn pane_heights(&self, h: f64) -> Vec<f64> {
-        let n = self.panes.len() as f64;
-        if n == 0.0 {
-            return vec![];
-        }
-        let mut hs: Vec<f64> = self.panes.iter().map(|p| p.height.clamp(40.0, 600.0)).collect();
-        let room = max2(h - 120.0, 40.0 * n);
-        let total: f64 = hs.iter().sum();
-        if total > room {
-            hs = hs.iter().map(|x| x * room / total).collect();
-        }
-        hs
+        let sizes: Vec<Option<f64>> = self.panes.iter().map(|p| Some(p.height)).collect();
+        crate::panes::heights(h, &sizes)
     }
 
     /// The default height for a new pane on a chart `h` tall.
@@ -359,9 +350,7 @@ impl Chart {
     /// The price chart's rectangle in a chart of this size.
     pub fn plot_rect(&self, width: f64, height: f64) -> Rect {
         let hs = self.pane_heights(height - TIME_AXIS_HEIGHT);
-        let above: f64 = hs.iter().take(self.panes_above).sum();
-        let all: f64 = hs.iter().sum();
-        Rect { x: 0.0, y: above, w: max2(width - AXIS_WIDTH, 10.0), h: max2(height - TIME_AXIS_HEIGHT - all, 10.0) }
+        crate::panes::plot_rect(width, height, TIME_AXIS_HEIGHT, AXIS_WIDTH, &hs, self.panes_above)
     }
 
     /// Candles between about 60 pt wide and 1 pt, whatever the length of the history (crate::viewport).
@@ -504,11 +493,8 @@ impl Chart {
             self.tag(&mut ops, label, y, plot.max_x(), ink, 20.0, 11.0);
         }
         for c in &self.compares {
-            let Some(lv) = c.values.iter().rev().find(|v| !v.is_nan()).copied() else { continue };
-            let cb = (f.start..f.end).find(|i| *i < c.values.len() && !c.values[*i].is_nan()).map(|i| c.values[i]);
-            let y = f.y(lv, if o.percent { cb } else { None });
-            if y > plot.y && y < plot.max_y() {
-                let label = if o.percent { pct(f.label_from_v(f.v(lv, cb))) } else { fmt(lv) };
+            if let Some((y, v)) = compare_tag(&f, &c.values) {
+                let label = if o.percent { pct(v) } else { fmt(v) };
                 self.tag(&mut ops, label, y, plot.max_x(), self.tc(&c.color), 20.0, 11.0);
             }
         }
@@ -592,7 +578,7 @@ impl Chart {
             Layer::Compare(i) => {
                 let c = &self.compares[i];
                 if c.values.len() == self.bars.len() {
-                    let cb = (f.start..f.end).find(|i| !c.values[*i].is_nan()).map(|i| c.values[i]);
+                    let cb = compare_base(&c.values, f.start, f.end);
                     self.stroke_line(ops, &c.values, f, self.tc(&c.color), c.width, if self.options.percent { cb } else { None }, false);
                 }
             }
@@ -956,18 +942,13 @@ impl Chart {
         }
     }
 
-    fn pane_top(&self, plot: Rect, hs: &[f64], k: usize) -> f64 {
-        let above = self.panes_above.min(hs.len());
-        if k < above { hs[..k].iter().sum() } else { plot.max_y() + hs[above..k.min(hs.len())].iter().sum::<f64>() }
-    }
-
     fn draw_panes(&self, ops: &mut Vec<Op>, f: &Frame, plot: Rect, hs: &[f64]) {
         let t = &self.theme;
         for (k, pane) in self.panes.iter().enumerate() {
             if k >= hs.len() {
                 break;
             }
-            let r = Rect { x: plot.x, y: self.pane_top(plot, hs, k), w: plot.w, h: hs[k] };
+            let r = crate::panes::rect(plot, hs, self.panes_above, k);
             let sep_y = if k < self.panes_above { r.max_y() } else { r.y };
             ops.push(Op::Stroke { path: line_path((0.0, sep_y), (r.max_x() + AXIS_WIDTH, sep_y)), color: Rgba::hex(&t.separator), width: 1.0, dash: vec![] });
             ops.push(Op::Stroke { path: line_path((r.max_x(), r.y), (r.max_x(), r.max_y())), color: Rgba::hex(&t.axis), width: 1.0, dash: vec![] });
@@ -976,46 +957,11 @@ impl Chart {
             if first.values.len() != self.bars.len() {
                 continue;
             }
-            let (mut lo, mut hi) = (f64::INFINITY, -f64::INFINITY);
-            if let Some(fr) = out.range {
-                lo = fr.0;
-                hi = fr.1;
-            } else {
-                for l in out.lines.iter().filter(|l| !l.hidden) {
-                    for i in f.start..f.end.min(l.values.len()) {
-                        if !l.values[i].is_nan() {
-                            lo = min2(lo, l.values[i]);
-                            hi = max2(hi, l.values[i]);
-                        }
-                    }
-                }
-                if out.lines.iter().any(|l| l.style == LineStyle::Histogram) {
-                    lo = min2(lo, 0.0);
-                    hi = max2(hi, 0.0);
-                }
-                for &lv in &out.levels {
-                    if lv > lo - (hi - lo) && lv < hi + (hi - lo) {
-                        lo = min2(lo, lv);
-                        hi = max2(hi, lv);
-                    }
-                }
-                if !lo.is_finite() || !hi.is_finite() {
-                    continue;
-                }
-                if hi <= lo {
-                    hi = lo + 1.0;
-                }
-                let pad = (hi - lo) * 0.08;
-                lo -= pad;
-                hi += pad;
-            }
-            if pane.scale != 1.0 {
-                let (mid, half) = ((lo + hi) / 2.0, (hi - lo) / 2.0 * pane.scale);
-                lo = mid - half;
-                hi = mid + half;
-            }
-            let (top, bot) = (r.y + 6.0, r.max_y() - 4.0);
-            let yv = |v: f64| bot - (v - lo) / (hi - lo) * (bot - top);
+            let (s, e) = (f.start, f.end);
+            let shown = out.lines.iter().filter(|l| !l.hidden).map(|l| &l.values[s.min(l.values.len())..e.min(l.values.len())]);
+            let histogram = out.lines.iter().any(|l| l.style == LineStyle::Histogram);
+            let Some((lo, hi)) = crate::panes::scale(shown, histogram, out.range, &out.levels, pane.scale) else { continue };
+            let yv = |v: f64| crate::panes::y(r, lo, hi, v);
             for &lv in &out.levels {
                 ops.push(Op::Stroke { path: line_path((r.x, yv(lv)), (r.max_x(), yv(lv))), color: Rgba::hex(&t.guide), width: 0.8, dash: vec![3.0, 3.0] });
             }
@@ -1026,25 +972,22 @@ impl Chart {
             ops.push(Op::Clip(r));
             self.study(ops, out, f, &yv, Some(yv(0.0)));
             ops.push(Op::Unclip);
-            let marks = if out.levels.is_empty() { vec![lo + (hi - lo) * 0.15, hi - (hi - lo) * 0.15] } else { out.levels.clone() };
-            for m in marks {
-                if yv(m) > r.y + 8.0 && yv(m) < r.max_y() - 6.0 {
-                    ops.push(Op::Text {
-                        text: pane_label(m, pane.precision),
-                        x: r.max_x() + 6.0,
-                        y: yv(m),
-                        anchor: Anchor::Leading,
-                        size: 10.0,
-                        bold: false,
-                        mono: t.monospaced,
-                        color: Rgba::hex(&t.text),
-                    });
-                }
+            for m in crate::panes::marks(r, lo, hi, &out.levels) {
+                ops.push(Op::Text {
+                    text: pane_label(m, pane.precision),
+                    x: r.max_x() + 6.0,
+                    y: yv(m),
+                    anchor: Anchor::Leading,
+                    size: 10.0,
+                    bold: false,
+                    mono: t.monospaced,
+                    color: Rgba::hex(&t.text),
+                });
             }
             let last_line = out.lines.iter().find(|l| l.style != LineStyle::Histogram && !l.hidden).or_else(|| out.lines.iter().find(|l| !l.hidden));
             if let Some(ll) = last_line {
                 if let Some(lv) = ll.values.iter().rev().find(|v| !v.is_nan()) {
-                    let yy = yv(*lv).clamp(r.y + 8.0, r.max_y() - 8.0);
+                    let yy = crate::panes::tag_y(r, lo, hi, *lv);
                     ops.push(Op::Fill { path: vec![Seg::Rect(Rect { x: r.max_x(), y: yy - 8.0, w: AXIS_WIDTH, h: 16.0 })], color: self.tc(&ll.color) });
                     ops.push(Op::Text {
                         text: pane_label(*lv, pane.precision),
@@ -1101,6 +1044,23 @@ pub fn shifted(v: &[f64], k: i64) -> Vec<f64> {
         return v.to_vec();
     }
     (0..v.len() as i64).map(|i| { let j = i - k; if j >= 0 && j < v.len() as i64 { v[j as usize] } else { f64::NAN } }).collect()
+}
+
+/// A compare line's first value in view (bars start..end): percent mode's base for it.
+pub fn compare_base(line: &[f64], start: usize, end: usize) -> Option<f64> {
+    (start..end).find(|i| *i < line.len() && !line[*i].is_nan()).map(|i| line[i])
+}
+
+/// A compare line's last-value tag on the price axis: its y and the value it shows (the last value, or in percent mode
+/// the percent from its base), when inside the plot.
+pub fn compare_tag(f: &Frame, line: &[f64]) -> Option<(f64, f64)> {
+    let lv = line.iter().rev().find(|v| !v.is_nan()).copied()?;
+    let cb = compare_base(line, f.start, f.end);
+    let y = f.y(lv, if f.opts.percent { cb } else { None });
+    if !(y > f.plot.y && y < f.plot.max_y()) {
+        return None;
+    }
+    Some((y, if f.opts.percent { f.label_from_v(f.v(lv, cb)) } else { lv }))
 }
 
 /// Compare series lined up with the main bars: the last close at or before each bar (12 h of slack on daily bars).

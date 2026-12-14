@@ -350,9 +350,15 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
   RustCoreTests.testDrawings: 63,300 answers recorded from the Swift copy (hits from Core Graphics), 0 differences. Not
   matched: a rectangle with both sides under about 0.1 pt, whose corner joins Core Graphics draws or drops by size.
   `chart-compare.sh` gained a drawings step (8 tools, kept through the later steps).
-- [ ] Compares' scaling, compares' scaling, panes and
-  indicator pane layout, event placement onto session.rs; Swift paints the draw list with Core Graphics
-  and forwards gestures
+- [x] Compares' scaling, indicator panes, magnet, event placement: `chart.rs` `align_compare` / `compare_base` /
+  `compare_tag` (a compare lined up with the bars, its percent base, its last-value tag), `chartizer-core/src/panes.rs`
+  (pane heights, the price chart between the panes, each pane's top, the pane under a point, a pane's value scale, axis
+  marks and tag), `events.rs` `index_events` (the bar each event marks), used by `Chart` and by ChartSeries.swift /
+  ChartPanes.swift (`cz_compare_align`, `cz_compare_scaling`, `cz_event_index`, `cz_panes`, `cz_pane_scale`). The magnet
+  (Magnet.swift) and the markers' layout and hit test (EventMarkers.swift) were the core's already.
+  RustCoreTests.testSeries (2,081 answers) and testPanes (27,942) recorded from the Swift copies, 0 differences.
+- [ ] The Mac's chart onto session.rs: Swift paints the draw list with Core Graphics and forwards gestures; then the
+  session commands of §8's open item switch to cz_control.
 
 ### 8. AI control
 - [x] The 46 Swift-only commands in the core (control/more.rs: same names, parameters, descriptions; window / tab

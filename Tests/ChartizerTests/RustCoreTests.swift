@@ -1156,6 +1156,136 @@ final class RustCoreTests: XCTestCase {
         report()
     }
 
+    /// Compare lines and event markers (ChartSeries; chart.rs align_compare / compare_base / compare_tag, events.rs
+    /// index_events) against ChartView's Swift answers (recorded before its copy went; events oldest first).
+    func testSeries() {
+        var seed: UInt64 = 66
+        func rnd() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 11) / Double(1 << 53) }
+        func pick<T>(_ a: [T]) -> T { a[min(Int(rnd() * Double(a.count)), a.count - 1)] }
+        var gappy = Self.bars(300, seed: 17, t0: 1_700_000_000, step: 3_600)
+        gappy = gappy.enumerated().map { (i: Int, x: Bar) -> Bar in
+            Bar(time: x.time.addingTimeInterval(Double(i / 7) * 172_800), open: x.open, high: x.high, low: x.low, close: x.close, volume: x.volume)
+        }
+        let daily = Self.bars(500, seed: 18)
+        let sets: [(String, [Bar], Bool)] = [("daily", daily, false), ("gappy", gappy, true), ("one", [daily[0]], false), ("empty", [], false)]
+        func shifted(_ b: [Bar], by dt: Double, drop: Int) -> [Bar] {
+            b.enumerated().compactMap { (i: Int, x: Bar) -> Bar? in
+                drop > 0 && i % drop == 3 ? nil
+                    : Bar(time: x.time.addingTimeInterval(dt), open: x.open, high: x.high, low: x.low, close: x.close * 0.7 + Double(i % 9), volume: x.volume)
+            }
+        }
+        for (name, b, intraday) in sets {
+            // Lining up (ChartView.recompute).
+            for k in 0..<120 {
+                let dt: Double = pick([0.0, 1, -1, 43_200, 43_201, -43_200, 3_600 * 5, -86_400 * 3, rnd() * 200_000 - 100_000])
+                let other: [Bar] = pick([shifted(b, by: dt, drop: 0), shifted(b, by: dt, drop: 4), shifted(daily, by: dt, drop: 0), [Bar](), Array(shifted(b, by: dt, drop: 0).prefix(3))])
+                let intra = k % 3 == 0 ? !intraday : intraday
+                check("series.align", "\(name) #\(k)", rust: { () -> [Double]? in ChartSeries.align(other, to: b, intraday: intra) })
+            }
+            // Scaling in a frame (the tags, the percent base of the lines and tags).
+            for k in 0..<400 where !b.isEmpty {
+                let plot = pick([CGRect(x: 0, y: 0, width: 800, height: 500), CGRect(x: 0, y: 120, width: 1100.5, height: 380), CGRect(x: 0, y: 0, width: 10, height: 10)])
+                let o = ChartOptions(log: rnd() < 0.4, inverted: rnd() < 0.3, percent: rnd() < 0.5, locked: false, autoScale: true)
+                guard let fit = RustCore.viewportFit(bars: b, compares: [], offset: pick([-20.0, 0, 7.5, rnd() * 300]), count: pick([5.0, 150, 900, rnd() * 400 + 1]),
+                                                     plot: plot, options: o, showVolume: true, manual: nil, scale: nil) ?? nil else { continue }
+                let v = ChartAxes.View(start: fit.start, end: fit.end, lastIndexF: fit.lastIndexF, perBar: fit.perBar, lo: fit.lo, hi: fit.hi,
+                                       plot: plot, base: fit.base, log: o.log, percent: o.percent, inverted: o.inverted)
+                func line(_ m: Double, nanEvery: Int, count: Int) -> [Double] {
+                    (0..<count).map { (i: Int) -> Double in nanEvery > 0 && i % nanEvery < 3 ? .nan : (i < b.count ? b[i].close : 100) * m + Double(i % 5) }
+                }
+                let lines: [[Double]] = pick([[line(0.5, nanEvery: 0, count: b.count)],
+                                              [line(1.3, nanEvery: 7, count: b.count), line(0.01, nanEvery: 0, count: max(0, b.count - 10)), []],
+                                              [b.map { _ in Double.nan }, line(pick([1.0, 0.2, 5, 1e-9]), nanEvery: pick([0, 4, 50]), count: b.count)]])
+                check("series.scaling", "\(name) #\(k)", rust: { () -> [Double]? in
+                    ChartSeries.scaling(lines, view: v).flatMap { (s: ChartSeries.Scaling) -> [Double] in
+                        [s.base ?? .nan, s.tag.map { Double($0.y) } ?? .nan, s.tag?.value ?? .nan]
+                    }
+                })
+            }
+            // Events on bars (ChartView.recompute; events oldest first, as the data calls give them).
+            let t0 = b.first?.time.timeIntervalSinceReferenceDate ?? 700_000_000, t1 = b.last?.time.timeIntervalSinceReferenceDate ?? t0
+            for k in 0..<150 {
+                let n = pick([0, 1, 3, 12, 60])
+                var times: [Double] = (0..<n).map { _ in
+                    pick([t0 + (t1 - t0) * rnd(), t0 - 86_400 * rnd() * 30, t1 + 86_400 * rnd() * 30, t0, t1,
+                          b.isEmpty ? t0 : b[Int(rnd() * Double(b.count)) % b.count].time.timeIntervalSinceReferenceDate])
+                }
+                times.sort()
+                let evs: [ChartEvent] = times.map { (t: Double) -> ChartEvent in
+                    ChartEvent(time: Date(timeIntervalSinceReferenceDate: t), kind: rnd() < 0.5 ? .dividend : .earnings,
+                               value: rnd() < 0.2 ? nil : rnd() * 3, estimate: rnd() < 0.5 ? nil : rnd() * 3)
+                }
+                let now = Date(timeIntervalSinceReferenceDate: pick([t1 + 1e6, t1, t0 + (t1 - t0) * 0.6, t0 - 10]))
+                func flat(_ idx: [Int: [ChartEvent]]) -> [Double] {
+                    idx.keys.sorted().flatMap { (i: Int) -> [Double] in
+                        [Double(i)] + idx[i]!.flatMap { (e: ChartEvent) -> [Double] in
+                            [e.kind == .dividend ? 0 : 1, e.time.timeIntervalSinceReferenceDate, e.value ?? .nan, e.estimate ?? .nan]
+                        }
+                    }
+                }
+                check("series.events", "\(name) #\(k)", rust: { () -> [Double]? in flat(ChartSeries.eventIndex(evs, bars: b, now: now)) })
+            }
+        }
+        report()
+    }
+
+    /// Indicator panes (ChartPanes, panes.rs): layout, hit tests and value scales, against ChartView's Swift answers.
+    func testPanes() {
+        var seed: UInt64 = 77
+        func rnd() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 11) / Double(1 << 53) }
+        func pick<T>(_ a: [T]) -> T { a[min(Int(rnd() * Double(a.count)), a.count - 1)] }
+        for k in 0..<3000 {
+            let n = pick([0, 1, 1, 2, 3, 5, 9])
+            let sizes: [Double?] = (0..<n).map { _ in pick([nil, nil, rnd() * 700, 40, 600, 39.5, 120, rnd() * 50]) }
+            let above = n == 0 ? 0 : Int(rnd() * Double(n + 1)) % (n + 1)
+            let size = CGSize(width: pick([1200.0, 80, 5, rnd() * 2000]), height: pick([900.0, 400, 150, 60, 10, rnd() * 1600]))
+            let timeAxis: CGFloat = pick([24, 36])
+            let l = ChartPanes.layout(size: size, timeAxis: timeAxis, axisWidth: 76, sizes: sizes, above: above)
+            let hs = l.heights, plot = l.plot
+            check("panes.layout", "#\(k)", rust: { () -> [Double]? in
+                [l.plot.minX, l.plot.minY, l.plot.width, l.plot.height].map { Double($0) } + l.tops.map { Double($0) } + l.heights.map { Double($0) }
+            })
+            for j in 0..<4 {
+                let y: CGFloat = pick([rnd() * size.height, plot.minY, plot.maxY, plot.maxY + 0.5, 0, size.height,
+                                       n > 0 ? l.tops[n - 1] : 0, n > 0 ? l.tops[n - 1] + hs[n - 1] : 0])
+                let x: CGFloat = pick([rnd() * size.width, 0, plot.maxX, plot.maxX - 0.25, -1])
+                check("panes.at", "#\(k) \(j)", rust: { () -> [Double]? in
+                    [ChartPanes.pane(atY: y, plot: plot, heights: hs, above: above).map(Double.init) ?? -1,
+                     ChartPanes.pane(at: CGPoint(x: x, y: y), plot: plot, heights: hs, above: above).map(Double.init) ?? -1]
+                })
+            }
+            for (j, h) in hs.enumerated() {
+                check("panes.top", "#\(k) \(j)", rust: { () -> [Double]? in [Double(ChartPanes.top(j, plot: plot, heights: hs, above: above)), Double(h)] })
+            }
+        }
+        // Scales (ChartView.drawPanes).
+        let count = 300
+        for k in 0..<4000 {
+            var out = StudyOutput()
+            let nl = pick([1, 1, 2, 3, 4])
+            for li in 0..<nl {
+                let kind = pick([0, 1, 2, 3])
+                let base = pick([50.0, 0, -3, 1e6, 0.001])
+                let vals: [Double] = (0..<count).map { (i: Int) -> Double in
+                    kind == 3 ? .nan : (kind == 2 && i % 5 == 0 ? .nan : base + sin(Double(i + li * 7) * 0.1) * pick([10.0, 0, 1e-9, 300]))
+                }
+                out.lines.append(StudyLine(name: "l\(li)", values: vals, colorHex: "#fff", style: rnd() < 0.25 ? .histogram : .line, hidden: rnd() < 0.2))
+            }
+            out.levels = pick([[], [30, 70], [0], [-100, 0, 100], [20, 50, 80], [1e9]])
+            out.range = rnd() < 0.25 ? pick([(0.0, 100.0), (-1.0, 1.0)]) : nil
+            let start = pick([0, 10, 150, 299, 300, Int(rnd() * 300)])
+            let end = min(count, start + pick([0, 1, 5, 150, 400]))
+            let stretch = pick([1.0, 1.0, 0.5, 2.3, 0.05, 20])
+            let rect = CGRect(x: 0, y: pick([0.0, 520, 700.5]), width: 900, height: pick([40.0, 140, 90.25, 600, 12]))
+            let last: Double? = rnd() < 0.15 ? nil : pick([50.0, -1e9, 1e9, 0, rnd() * 100])
+            check("panes.scale", "#\(k)", rust: { () -> [Double]? in
+                guard let s = ChartPanes.scale(out, start: start, end: end, stretch: stretch, rect: rect, last: last) else { return [] }
+                return [s.lo, s.hi, s.tagY.map { Double($0) } ?? .nan] + s.marks + [Double(s.y(42.5))]
+            })
+        }
+        report()
+    }
+
     /// Drawings' geometry and edits (ChartDrawings, drawings.rs) against ChartView's Swift answers (recorded before its copy
     /// went; the hit tests were Core Graphics' stroked-path `contains`).
     func testDrawings() {
@@ -1268,6 +1398,12 @@ final class RustCoreTests: XCTestCase {
     /// 0.1 ms slower.
     func testPerformance() {
         let b = Self.bars(5000, seed: 3), intra = Self.bars(5000, seed: 4, t0: 1_709_900_000, step: 300)
+        var paneOut = StudyOutput()
+        paneOut.lines = [StudyLine(name: "a", values: b.map { $0.close }, colorHex: "#fff"), StudyLine(name: "b", values: b.map { $0.open - 100 }, colorHex: "#fff", style: .histogram)]
+        paneOut.levels = [30, 70]
+        let perfEvents: [ChartEvent] = stride(from: 0, to: 5000, by: 60).map { (i: Int) -> ChartEvent in
+            ChartEvent(time: intra[i].time.addingTimeInterval(30), kind: i % 120 == 0 ? .dividend : .earnings, value: 0.5, estimate: nil)
+        }
         let studies = StudyKind.allCases.filter { $0 != .vpVisible && $0 != .vpFixed && $0 != .netVolume }.map { Study($0) }
         func median(_ runs: Int, _ f: () -> Void) -> Double {
             f()
@@ -1322,6 +1458,15 @@ final class RustCoreTests: XCTestCase {
                 _ = ChartAxes.legend(bars: intra, view: axView, hover: CGPoint(x: Double(k * 7), y: 50), needY: true, compares: [vpLine])
             } }),
             ("drawing index ×100", 0.006, { for k in 0..<100 { _ = ChartDrawings.index(of: intra[k * 37].time.addingTimeInterval(7), bars: intra) } }),
+            ("compare align", 0.053, { _ = ChartSeries.align(b, to: intra, intraday: true) }),
+            ("event index", 0.015, { _ = ChartSeries.eventIndex(perfEvents, bars: intra, now: Date()) }),
+            ("compare scaling ×100", 0.001, { for _ in 0..<100 { _ = ChartSeries.scaling([vpLine, vpLine], view: axView) } }),
+            ("pane layout ×100", 0.010, { for _ in 0..<100 {
+                _ = ChartPanes.layout(size: CGSize(width: 1200, height: 900), timeAxis: 24, axisWidth: 76, sizes: [nil, 120, nil], above: 1)
+            } }),
+            ("pane scale ×100", 0.018, { for _ in 0..<100 {
+                _ = ChartPanes.scale(paneOut, start: 4800, end: 4950, stretch: 1, rect: CGRect(x: 0, y: 600, width: 900, height: 140), last: 50)
+            } }),
             ("pan step ×1000", .nan, { var o = 0.0; for _ in 0..<1000 { o = ChartViewport.scrollPan(o, dx: 3, plotWidth: 900, count: 150, n: 5000) } }),
             ("layer order ×100", 0.783, { for _ in 0..<100 {
                 let present = Layers.present(studies: layerStudies, hasAverages: true, compares: ["MSFT", "QQQ"])

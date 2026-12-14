@@ -923,3 +923,179 @@ pub extern "C" fn cz_drawing(op: i32, bars: *const f64, n: usize, a: *const f64,
         1
     })
 }
+
+// MARK: Compares and events (chartizer_core::chart, events; ChartView.swift's ChartSeries)
+
+/// A compare series lined up with the main bars (chart::align_compare): `bars` (n) and `other` (m), Swift's storage;
+/// `out` (n) the last close at or before each bar (NaN: none). 1 an answer, -1 failed.
+#[no_mangle]
+pub extern "C" fn cz_compare_align(bars: *const f64, n: usize, other: *const f64, m: usize, intraday: i32, out: *mut f64) -> i32 {
+    guarded(|| {
+        if n > 0 && out.is_null() {
+            return -1;
+        }
+        let b: &[Bar] = slice(bars as *const Bar, n);
+        let o: &[Bar] = slice(other as *const Bar, m);
+        let v = chartizer_core::chart::align_compare(b, o, intraday != 0);
+        if n > 0 {
+            unsafe { std::slice::from_raw_parts_mut(out, n) }.copy_from_slice(&v);
+        }
+        1
+    })
+}
+
+/// The compare lines' scaling in a frame: `view` (11) and `flags` as cz_chart_axes, `cmp` the lines one after another,
+/// `lens` (ncmp) their lengths. `out` (3 × ncmp): each line's base (its first value in view, NaN: none), its
+/// last-value tag's y and value (the value, or the percent from its base in percent mode; NaN: no tag).
+#[no_mangle]
+pub extern "C" fn cz_compare_scaling(view: *const f64, flags: i32, cmp: *const f64, lens: *const usize, ncmp: usize, out: *mut f64) -> i32 {
+    use chartizer_core::chart::{compare_base, compare_tag, ChartOptions, Frame, Rect};
+    guarded(|| {
+        let v = slice(view, 11);
+        let lens = slice(lens, ncmp);
+        if v.len() != 11 || lens.len() != ncmp || (ncmp > 0 && out.is_null()) {
+            return -1;
+        }
+        let total: usize = lens.iter().sum();
+        let all = slice(cmp, total);
+        if all.len() != total {
+            return -1;
+        }
+        let opts = ChartOptions { log: flags & 1 != 0, percent: flags & 2 != 0, inverted: flags & 4 != 0, auto_scale: false };
+        let plot = Rect { x: v[6], y: v[7], w: v[8], h: v[9] };
+        let f = Frame { start: v[0] as usize, end: v[1] as usize, last_index: v[2], per_bar: v[3], lo: v[4], hi: v[5], plot, opts, base: v[10] };
+        let o = unsafe { std::slice::from_raw_parts_mut(out, 3 * ncmp) };
+        let mut at = 0;
+        for (k, len) in lens.iter().enumerate() {
+            let line = &all[at..at + len];
+            at += len;
+            let (y, val) = compare_tag(&f, line).unwrap_or((f64::NAN, f64::NAN));
+            o[k * 3..k * 3 + 3].copy_from_slice(&[compare_base(line, f.start, f.end).unwrap_or(f64::NAN), y, val]);
+        }
+        1
+    })
+}
+
+/// Events placed on bars (events::index_events): `bars` (n, Swift's storage), `events` (4 × k: kind 0 dividend /
+/// 1 earnings, time, value, estimate, NaN for none; times as the bars'), `now`. Writes up to k pairs (bar, event) to
+/// `out` (2 × k), in event order, and their count. 1 an answer, -1 failed.
+#[no_mangle]
+pub extern "C" fn cz_event_index(bars: *const f64, n: usize, events: *const f64, k: usize, now: f64, out: *mut f64, count: *mut usize) -> i32 {
+    use chartizer_core::events::{index_events, ChartEvent, EventKind};
+    guarded(|| {
+        let e = slice(events, 4 * k);
+        if e.len() != 4 * k || count.is_null() || (k > 0 && out.is_null()) {
+            return -1;
+        }
+        let b: &[Bar] = slice(bars as *const Bar, n);
+        let opt = |x: f64| (!x.is_nan()).then_some(x);
+        // Each event's position rides through index_events in its estimate's place (index_events doesn't read it).
+        let evs: Vec<ChartEvent> = e
+            .chunks_exact(4)
+            .map(|c| ChartEvent { time: c[1], kind: if c[0] == 0.0 { EventKind::Dividend } else { EventKind::Earnings }, value: opt(c[2]), estimate: opt(c[3]) })
+            .collect();
+        let tagged: Vec<ChartEvent> = evs.iter().enumerate().map(|(i, ev)| ChartEvent { estimate: Some(i as f64), ..ev.clone() }).collect();
+        let placed = index_events(b, &tagged, now);
+        let o = unsafe { std::slice::from_raw_parts_mut(out, 2 * k) };
+        for (p, (bar, ev)) in placed.iter().enumerate().take(k) {
+            o[p * 2] = *bar as f64;
+            o[p * 2 + 1] = ev.estimate.unwrap_or(0.0);
+        }
+        unsafe { *count = placed.len().min(k) };
+        1
+    })
+}
+
+// MARK: Indicator panes (chartizer_core::panes; ChartView.swift's ChartPanes)
+
+/// The panes' layout and hit tests: `a` (na) the arguments, `out` (nout) the answer.
+/// 1 layout: width, height, time axis, axis width, panes above, then each pane's own height (NaN: the default) →
+///   the price chart's x, y, w, h, then the panes' tops, then their heights (4 + 2n).
+/// 2 pane at a height: plot x, y, w, h, panes above, y, then the heights → the pane (-1: none).
+/// 3 pane at a point: plot x, y, w, h, panes above, x, y, then the heights → the pane (-1: none).
+/// 4 a pane's top edge: plot x, y, w, h, panes above, the pane, then the heights → its top.
+/// 1 an answer, -1 failed.
+#[no_mangle]
+pub extern "C" fn cz_panes(op: i32, a: *const f64, na: usize, out: *mut f64, nout: usize) -> i32 {
+    use chartizer_core::chart::Rect;
+    use chartizer_core::panes;
+    guarded(|| {
+        let a = slice(a, na);
+        if a.len() != na || out.is_null() {
+            return -1;
+        }
+        let o = unsafe { std::slice::from_raw_parts_mut(out, nout) };
+        let plot = |a: &[f64]| Rect { x: a[0], y: a[1], w: a[2], h: a[3] };
+        match op {
+            1 if na >= 5 => {
+                let sizes: Vec<Option<f64>> = a[5..].iter().map(|v| (!v.is_nan()).then_some(*v)).collect();
+                let n = sizes.len();
+                if nout < 4 + 2 * n {
+                    return -1;
+                }
+                let hs = panes::heights(a[1] - a[2], &sizes);
+                let above = a[4] as usize;
+                let p = panes::plot_rect(a[0], a[1], a[2], a[3], &hs, above);
+                o[..4].copy_from_slice(&[p.x, p.y, p.w, p.h]);
+                for k in 0..n {
+                    o[4 + k] = panes::top(p, &hs, above, k);
+                    o[4 + n + k] = hs[k];
+                }
+                1
+            }
+            2 if na >= 6 && nout >= 1 => {
+                o[0] = panes::at_y(plot(a), &a[6..], a[4] as usize, a[5]).map(|k| k as f64).unwrap_or(-1.0);
+                1
+            }
+            3 if na >= 7 && nout >= 1 => {
+                o[0] = panes::at_point(plot(a), &a[7..], a[4] as usize, (a[5], a[6])).map(|k| k as f64).unwrap_or(-1.0);
+                1
+            }
+            4 if na >= 6 && nout >= 1 => {
+                o[0] = panes::top(plot(a), &a[6..], a[4] as usize, a[5] as usize);
+                1
+            }
+            _ => -1,
+        }
+    })
+}
+
+/// A pane's scale (panes::scale, y, marks, tag_y): `lines` (nlines) the study's lines' storage, `lens` their lengths,
+/// `flags` their kinds (1 hidden, 2 histogram), `start`..`end` the bars in view, `range` (2; NaN: none) its fixed range,
+/// `levels` (nlevels) its guide levels, `stretch`, `rect` (4) the pane, `last` (NaN: none) the tagged line's last value.
+/// `out` (4 + max(nlevels, 2)): lo, hi, the tag's y (NaN: none), the marks' count, the marks. 1 an answer, 0 nothing in
+/// view, -1 failed.
+#[no_mangle]
+pub extern "C" fn cz_pane_scale(lines: *const *const f64, lens: *const usize, flags: *const i32, nlines: usize, start: usize, end: usize, range: *const f64,
+                                levels: *const f64, nlevels: usize, stretch: f64, rect: *const f64, last: f64, out: *mut f64) -> i32 {
+    use chartizer_core::chart::Rect;
+    use chartizer_core::panes;
+    guarded(|| {
+        let ptrs = slice(lines, nlines);
+        let lens = slice(lens, nlines);
+        let flags = slice(flags, nlines);
+        let range = slice(range, 2);
+        let levels = slice(levels, nlevels);
+        let rect = slice(rect, 4);
+        if ptrs.len() != nlines || lens.len() != nlines || flags.len() != nlines || range.len() != 2 || levels.len() != nlevels || rect.len() != 4 || out.is_null() {
+            return -1;
+        }
+        let histogram = flags.iter().any(|f| f & 2 != 0);
+        let shown = (0..nlines).filter(|k| flags[*k] & 1 == 0).map(|k| {
+            let v = slice(ptrs[k], lens[k]);
+            let e = end.min(v.len());
+            &v[start.min(e)..e]
+        });
+        let fixed = (!range[0].is_nan() && !range[1].is_nan()).then_some((range[0], range[1]));
+        let Some((lo, hi)) = panes::scale(shown, histogram, fixed, levels, stretch) else { return 0 };
+        let r = Rect { x: rect[0], y: rect[1], w: rect[2], h: rect[3] };
+        let marks = panes::marks(r, lo, hi, levels);
+        let o = unsafe { std::slice::from_raw_parts_mut(out, 4 + nlevels.max(2)) };
+        o[0] = lo;
+        o[1] = hi;
+        o[2] = if last.is_nan() { f64::NAN } else { panes::tag_y(r, lo, hi, last) };
+        o[3] = marks.len() as f64;
+        o[4..4 + marks.len()].copy_from_slice(&marks);
+        1
+    })
+}

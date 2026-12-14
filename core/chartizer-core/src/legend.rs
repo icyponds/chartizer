@@ -33,7 +33,7 @@ pub fn compare_value(f: &Frame, line: &[f64], i: usize) -> f64 {
     if v.is_nan() || !f.opts.percent {
         return v;
     }
-    let cb = (f.start..f.end).find(|k| *k < line.len() && !line[*k].is_nan()).map(|k| line[k]);
+    let cb = crate::chart::compare_base(line, f.start, f.end);
     f.label_from_v(f.v(v, cb))
 }
 
