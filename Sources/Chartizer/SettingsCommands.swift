@@ -92,6 +92,8 @@ enum SettingsCommands {
               set: nil),
         Entry(section: .data, key: "sec_contact_set", summary: "Whether an email for SEC is filled in (read-only; the person types it)",
               get: { _ in !LocalPrefs.shared.string("secContact").isEmpty }, set: nil),
+        Entry(section: .data, key: "fred_key_set", summary: "Whether a FRED API key is set (read-only; only the person adds it, in Settings)",
+              get: { _ in FREDKey.isSet }, set: nil),
         Entry(section: .sync, key: "icloud_sync", summary: "Sync via iCloud Drive (true/false)",
               get: { _ in CloudSync.shared.enabled }, set: { _, a in CloudSync.shared.setEnabled(try bool(a)) }),
         Entry(section: .ai, key: "ai_control", summary: "Allow AI control (read-only here: only the person turns it on or off)",

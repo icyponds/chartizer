@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 pub fn dispatch(f: &str, v: &Value) -> Option<R> {
     Some(match f {
-        "feedDelay" => now(v).map(|n| delay_json(feeds::feed_delay(st(&v["raw"]), v["effective"].as_str(), n))),
+        "feedDelay" => now(v).map(|n| delay_json(chartizer_data::fred::badge(st(&v["raw"]), feeds::feed_delay(st(&v["raw"]), v["effective"].as_str(), n)))),
         "indexFamilies" => Ok(json!({
             "families": INDEX_FAMILIES.iter().map(|f| json!({ "name": f.name, "aliases": f.aliases, "cash": f.cash, "futures": f.futures, "perp": f.perp })).collect::<Vec<_>>(),
             "hip3": HIP3_PERPS.iter().map(|(a, b)| json!([a, b])).collect::<Vec<_>>(),

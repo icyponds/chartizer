@@ -14,6 +14,8 @@ namespace Chartizer;
 /// "Chartizer", user "broker.&lt;id&gt;"). It is read at start and handed to the core in memory, and written when a
 /// connect or sign-in returns a new one. Never in settings files, the sync folder, logs or MCP. Sign-ins open the
 /// broker's page in the default browser; nothing here shows a web view.
+/// The optional FRED API key (FRED's series need it here: FRED's free download doesn't answer this app) is one more
+/// item, user "fred.key", handed to the core (cz_call fredSetKey, chartizer-ffi/src/fred_call.rs) the same way.
 /// Debug hook: CHARTIZER_POPUP=data-sources. With CHARTIZER_DEMO the Credential Manager is not read.</summary>
 public sealed partial class MainWindow
 {
@@ -55,6 +57,70 @@ public sealed partial class MainWindow
         catch (Exception) { } // nothing stored
     }
 
+    private const string FredUser = "fred.key";
+
+    private static string? FredVaultGet()
+    {
+        try
+        {
+            var c = new PasswordVault().Retrieve(VaultResource, FredUser);
+            c.RetrievePassword();
+            return string.IsNullOrEmpty(c.Password) ? null : c.Password;
+        }
+        catch (Exception) { return null; } // not stored
+    }
+
+    private static void FredVaultSet(string key)
+    {
+        try
+        {
+            var v = new PasswordVault();
+            v.Remove(v.Retrieve(VaultResource, FredUser));
+        }
+        catch (Exception) { } // nothing stored
+        if (key.Length > 0) new PasswordVault().Add(new PasswordCredential(VaultResource, FredUser, key));
+    }
+
+    /// <summary>FRED: the API key (masked, never shown again once saved), Remove, and FRED's page for a free key.</summary>
+    private static StackPanel FredPanel()
+    {
+        var st = BrokerCall(new JsonObject { ["fn"] = "fredStatus" });
+        var p = new StackPanel { Spacing = 6, Margin = new Thickness(0, 16, 0, 0) };
+        p.Children.Add(new TextBlock { Text = "FRED", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
+        p.Children.Add(new TextBlock
+        {
+            Text = (string?)st?["blurb"] ?? "", TextWrapping = TextWrapping.Wrap,
+            Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"], Foreground = Res("TextFillColorSecondaryBrush"),
+        });
+        var box = new PasswordBox { Header = (string?)st?["title"] ?? "FRED API key", PlaceholderText = (string?)st?["placeholder"] ?? "" };
+        var note = new TextBlock { Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"] };
+        var save = new Button { Content = "Save" };
+        var remove = new Button { Content = "Remove" };
+        void Show(JsonNode? s)
+        {
+            var has = (bool?)s?["hasKey"] ?? false;
+            note.Text = has ? "A key is saved in the Credential Manager." : "No key saved.";
+            remove.Visibility = has ? Visibility.Visible : Visibility.Collapsed;
+        }
+        void Set(string key)
+        {
+            box.Password = "";
+            Show(BrokerCall(new JsonObject { ["fn"] = "fredSetKey", ["key"] = key }));
+            _ = Task.Run(() => FredVaultSet(key));
+        }
+        save.Click += (_, _) => { var k = box.Password.Trim(); if (k.Length > 0) Set(k); };
+        remove.Click += (_, _) => Set("");
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        buttons.Children.Add(save);
+        buttons.Children.Add(remove);
+        buttons.Children.Add(new HyperlinkButton { Content = "Get a free key", NavigateUri = new Uri((string?)st?["keyPage"] ?? "https://fredaccount.stlouisfed.org/apikeys") });
+        p.Children.Add(box);
+        p.Children.Add(buttons);
+        p.Children.Add(note);
+        Show(st);
+        return p;
+    }
+
     /// <summary>At start: the order from prefs.json, and each broker's credential from the Credential Manager.</summary>
     private void InitDataSources()
     {
@@ -64,6 +130,7 @@ public sealed partial class MainWindow
             var creds = new JsonObject();
             foreach (var id in BrokerIds) if (VaultGet(id) is { } s) creds[id] = s;
             BrokerCall(new JsonObject { ["fn"] = "brokerLoad", ["credentials"] = creds });
+            if (FredVaultGet() is { } k) BrokerCall(new JsonObject { ["fn"] = "fredSetKey", ["key"] = k });
         });
     }
 
@@ -73,7 +140,7 @@ public sealed partial class MainWindow
     /// <summary>The Settings dialog's way in: closes it, then opens Data sources (one dialog at a time).</summary>
     private void AddDataSourcesEntry(StackPanel panel)
     {
-        var b = new Button { Content = "Data sources (brokers)…", Margin = new Thickness(0, 8, 0, 0) };
+        var b = new Button { Content = "Data sources (brokers, FRED key)…", Margin = new Thickness(0, 8, 0, 0) };
         b.Click += (_, _) => { pendingDataSources = true; prefsDialog?.Hide(); };
         panel.Children.Add(b);
     }
@@ -112,6 +179,7 @@ public sealed partial class MainWindow
             });
             var rows = list["sources"]?.AsArray() ?? new JsonArray();
             foreach (var r in rows) if (r != null) panel.Children.Add(BrokerRow(r, list, rows.Count, Fill));
+            panel.Children.Add(FredPanel());
         }
         Fill(BrokerCall(new JsonObject { ["fn"] = "brokerList" }));
         dlg.SecondaryButtonClick += (_, a) => { a.Cancel = true; Fill(BrokerCall(new JsonObject { ["fn"] = "brokerResetOrder" })); };

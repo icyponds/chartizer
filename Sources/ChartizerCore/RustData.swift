@@ -54,13 +54,18 @@ enum RustData {
         private let lock = NSLock()
         private var answers: [String: (Int32, Data)] = [:]
         init() {}
-        /// The request with its body decoded and clock values (ISO times, Unix seconds or milliseconds) floored to
-        /// 10 minutes, so the same request made a few seconds later finds the same answer.
+        /// The request with its body decoded, a batch's symbols sorted and clock values (ISO times, Unix seconds or
+        /// milliseconds) floored to 10 minutes, so the same request made a few seconds later finds the same answer.
         static func key(_ text: String) -> String {
             var t = text
             if let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] {
                 let body = (o["body"] as? String).flatMap { Data(base64Encoded: $0) }.map { String(decoding: $0, as: UTF8.self) } ?? ""
                 t = "\(o["method"] ?? "") \(o["url"] ?? "") \(body)"
+            }
+            // A batch's symbol list in a set order (CNBC's "symbols=A|B": Swift built it from a Set).
+            t = replace(t, #"symbols=[^&\s]+"#) { m in
+                let sep = m.contains("%7C") ? "%7C" : "|"
+                return "symbols=" + m.dropFirst("symbols=".count).components(separatedBy: sep).sorted().joined(separator: sep)
             }
             let iso = ISO8601DateFormatter()
             return replace(replace(t, #"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"#) { m in

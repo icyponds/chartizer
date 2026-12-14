@@ -193,6 +193,28 @@ fn ported_commands() {
     assert_eq!(r["result"]["general"]["settings"]["flash_ticks"]["value"], !flash, "{r}");
     let r = go(&mut s, &state, "get_settings", json!({"section": "Data Sources"}));
     assert_eq!(r["result"].as_object().unwrap().len(), 1, "{r}");
+    // The FRED API key: AI control sees only whether one is set, and can neither read nor set it.
+    chartizer_data::fred::set_key(Some("fakefredkey0123456789abcdef012345"));
+    let g = go(&mut s, &state, "get_settings", json!({}));
+    assert!(!g.to_string().contains("fakefredkey"), "no FRED key value: {g}");
+    assert_eq!(g["result"]["data"]["settings"]["fred_key_set"]["value"], true, "{g}");
+    assert_eq!(g["result"]["data"]["settings"]["fred_key_set"]["settable"], false);
+    let r = go(&mut s, &state, "set_setting", json!({"section": "data", "key": "fred_key_set", "value": "false"}));
+    assert!(r["error"].as_str().unwrap().contains("only be changed by the person"), "{r}");
+    for key in ["fred_key", "fred_api_key", "fredKey"] {
+        let r = go(&mut s, &state, "set_setting", json!({"section": "data", "key": key, "value": "otherkey"}));
+        assert!(r["error"].is_string(), "{key}: {r}");
+    }
+    for cmd in ["fredSetKey", "fredStatus", "set_fred_key"] {
+        let r = go(&mut s, &state, cmd, json!({"key": "otherkey"}));
+        assert!(r["error"].is_string(), "{cmd}: {r}");
+    }
+    assert!(!tools().to_string().to_lowercase().contains("fred_key\""), "no FRED key tool");
+    assert!(chartizer_data::fred::has_key(), "still the person's key");
+    let st = chartizer_ffi::fred_call::call("fredStatus", &json!({}));
+    assert!(st["hasKey"] == true && !st.to_string().contains("fakefredkey"), "the shells' status never hands the key back: {st}");
+    assert_eq!(st["account"], "fred.key");
+    chartizer_data::fred::set_key(None);
 
     // undo_edit / redo_edit walk the same history as ⌘Z, agents' changes included.
     let r = go(&mut s, &state, "undo_edit", json!({}));

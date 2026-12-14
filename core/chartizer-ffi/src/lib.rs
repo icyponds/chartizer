@@ -15,6 +15,7 @@ use std::ffi::{c_char, CStr, CString};
 pub mod broker_call;
 pub mod control;
 mod crypto_call;
+pub mod fred_call;
 mod grid_call;
 mod swift_broker;
 mod swift_call;
@@ -432,6 +433,8 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
         f if f.starts_with("sync") => sync_call::call(v),
         // Settings > Data sources (broker market data; secrets stay in the shell's secure store): see `broker_call`.
         f if f.starts_with("broker") => broker_call::call(v),
+        // Settings > Data sources' FRED API key (kept in the shell's secure store): see `fred_call`.
+        f @ ("fredSetKey" | "fredStatus") => fred_call::call(f, v),
         // Custom themes: see `themes_call`.
         f if f.starts_with("theme") => themes_call(v),
         // Live quotes and tick flashes (chartizer_data::stream): see `stream_call`.

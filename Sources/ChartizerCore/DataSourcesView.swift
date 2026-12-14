@@ -228,3 +228,34 @@ struct BrokerSourceLabel: View {
     }
     static func has(_ symbol: String) -> Bool { BrokerHub.shared.label(symbol) != nil }
 }
+
+/// Settings → Data Sources → FRED: the optional API key (Keychain only; the field never shows a saved key).
+struct FREDKeySettings: View {
+    @StateVar private var draft = ""
+    @StateVar private var hasKey = FREDKey.isSet
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        let st: [String: Any] = FREDKey.status
+        let page: String = st["keyPage"] as? String ?? "https://fredaccount.stlouisfed.org/apikeys"
+        Section {
+            HStack {
+                SecureField(hasKey ? "Key saved" : "FRED API key", text: $draft)
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    #endif
+                Button("Save") { FREDKey.set(draft); draft = ""; hasKey = FREDKey.isSet }
+                    .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                if hasKey {
+                    Button("Remove", role: .destructive) { FREDKey.set(""); draft = ""; hasKey = FREDKey.isSet }
+                }
+            }
+            Button("Get a free key from FRED") { if let u = URL(string: page) { openURL(u) } }
+                .buttonStyle(.borderless)
+        } header: {
+            Text("FRED")
+        } footer: {
+            Text((st["blurb"] as? String ?? "") + " The key stays in this device's Keychain.")
+        }
+    }
+}
