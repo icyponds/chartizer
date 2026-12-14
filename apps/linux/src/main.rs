@@ -30,6 +30,7 @@ mod style;
 mod themes;
 mod sync;
 mod timeframes;
+mod zoom;
 
 use adw::prelude::*;
 use chartizer_core::chart::AXIS_WIDTH;
@@ -154,6 +155,8 @@ pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
         match res {
             Ok(Ok(bars)) if !bars.is_empty() => {
                 st.s.set_bars(bars);
+                let i = st.grid.active;
+                zoom::restore(&mut st.s, i);
                 fetch_extras = true;
             }
             Ok(Ok(_)) => ui.toast.add_toast(adw::Toast::new(&format!("No data for {}", display(&symbol)))),
@@ -623,6 +626,10 @@ fn build(app: &adw::Application) {
                 st.s.chart.pan(-dx * if precise { 1.0 } else { 40.0 } / per_bar * per_bar, pw);
             } else {
                 st.s.chart.zoom(1.0 + dy * if precise { 0.01 } else { 0.1 }, pw);
+                drop(st);
+                zoom::remember(&state);
+                ui.area.queue_draw();
+                return glib::Propagation::Stop;
             }
             drop(st);
             ui.area.queue_draw();

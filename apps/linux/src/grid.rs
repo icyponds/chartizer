@@ -307,6 +307,7 @@ pub fn load_cell(state: &Shared, ui: &Rc<Ui>, i: usize) {
                 loaded = true;
                 let missing = s.missing_compares();
                 s.set_bars(bars);
+                crate::zoom::restore(s, i);
                 for (k, c) in missing.into_iter().enumerate() {
                     let b = if demo { Ok(demo_bars(600, 43 + k as u64, interval)) } else { chartizer_data::bars(&c, interval, eth) };
                     if let Ok(b) = b {

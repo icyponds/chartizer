@@ -341,6 +341,8 @@ fn apply(state: &Shared, ui: &Rc<Ui>, ch: &Value) {
     }
     if ch["chart"] == true {
         crate::settings::save(state);
+        // set_zoom (and undo of it): remembered like a zoom by hand.
+        crate::zoom::save_now(state);
         crate::grid::sync_ui(state, ui);
     }
     if ch["reload"] == true && !ch["applyLayout"].is_object() {

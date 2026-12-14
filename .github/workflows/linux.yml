@@ -61,7 +61,8 @@ jobs:
             call 36 export_settings "{\"path\":\"$RUNNER_TEMP/cz-export.json\"}"; call 37 import_settings "{\"path\":\"$RUNNER_TEMP/cz-export.json\"}"
             call 38 set_chart_style '{"style":{"thickness":0.3,"upBody":"#26A69A"}}'
             call 39 list_index_feeds '{"symbol":"NAS100"}'; call 40 set_index_feed '{"symbol":"NAS100","feed":"cash"}'
-            call 41 get_perp_stats '{"symbol":"HYPERLIQUID:BTCUSD.P"}'; call 42 set_index_feed '{"symbol":"NAS100","feed":"automatic"}'; } | ../../core/target/release/chartizer-mcp > mcp.out
+            call 41 get_perp_stats '{"symbol":"HYPERLIQUID:BTCUSD.P"}'; call 42 set_index_feed '{"symbol":"NAS100","feed":"automatic"}'
+            call 43 set_zoom '{"width":12}'; sleep 1; call 44 set_timeframe '{"timeframe":"1h"}'; sleep 3; call 45 get_zoom '{}'; } | ../../core/target/release/chartizer-mcp > mcp.out
           python3 - <<'PY'
           import json
           r = {m["id"]: m for m in map(json.loads, open("mcp.out"))}
@@ -137,6 +138,12 @@ jobs:
           ps = text(41)
           assert ps["funding_period"] == "1h" and ps["line"].startswith("funding "), ps
           assert text(42)["feed"] == "automatic"
+          # Zoom remembered as a candle width across timeframes (item 7), saved for the next start.
+          assert abs(text(43)["candle_width"] - 12) < 0.6, text(43)
+          ok(44)
+          assert abs(text(45)["candle_width"] - 12) < 1.2, text(45)
+          z = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/zoom.json"))
+          assert abs(z["*"] - 12) < 1.2, z
           print("MCP OK")
           PY
           pkill -f target/release/chartizer || true
