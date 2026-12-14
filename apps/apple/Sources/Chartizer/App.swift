@@ -87,8 +87,7 @@ struct ContentView: View {
         GeometryReader { geo in
             let total = geo.size.width
             let maxW = max(210, min(700, total - 500))
-            let w = min(maxW, max(210, CGFloat(ProcessInfo.processInfo.environment["CHARTIZER_WL_WIDTH"].flatMap(Double.init)
-                                               ?? Double(store.savedWatchlistWidth ?? total * Defaults.watchlistFraction))))
+            let w = min(maxW, max(210, CGFloat(store.savedWatchlistWidth ?? total * Defaults.watchlistFraction)))
             DetailView(windowID: windowID)
                 .safeAreaInset(edge: .trailing, spacing: 0) {
                     if showWatchlist { Color.clear.frame(width: w + Self.panelGap) }
@@ -1335,14 +1334,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // keeps every window below the desktop picture, where nobody sees or clicks it. Window captures
         // (`screencapture -l`, which needs the window on a screen) and the MCP screenshot still work.
         // A toolbar item that holds several controls gets the first control's tooltip for all of them; each control
-        // carries its own (`tip`), so the item's is cleared. CHARTIZER_DUMP_TOOLBAR=1 prints what's left.
+        // carries its own (`tip`), so the item's is cleared.
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             MainActor.assumeIsolated {
                 // Only items wide enough to hold a group of controls (a single button keeps its own tooltip).
                 for w in NSApp.windows { for item in w.toolbar?.items ?? [] where item.toolTip != nil && (item.view?.frame.width ?? 0) > 120 {
-                    if ProcessInfo.processInfo.environment["CHARTIZER_DUMP_TOOLBAR"] == "1" {
-                        FileHandle.standardError.write("toolbar item \(item.itemIdentifier.rawValue) tooltip: \(item.toolTip!)\n".data(using: .utf8)!)
-                    }
                     item.toolTip = nil
                 } }
             }

@@ -1,6 +1,5 @@
 .build/
 dist/
-.backups/
 .DS_Store
 *.xcuserstate
 xcuserdata/
