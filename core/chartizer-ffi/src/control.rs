@@ -1778,6 +1778,7 @@ mod tests {
     /// shared by the process.
     #[test]
     fn round_trip() {
+        let _book = crate::TEST_BOOK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         clear_undo();
         let mut s = Session::new(false);
         s.set_bars(session::demo_bars(600, 42, s.interval));
