@@ -24,6 +24,7 @@ mod logos;
 mod paint;
 mod prefs;
 mod scale;
+mod series;
 mod settings;
 mod sources;
 mod style;
@@ -180,6 +181,7 @@ pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
         }
         scale::refresh(&state, &ui);
         scale::debug_hook(&state, &ui);
+        series::debug_hook(&state, &ui);
         compare::fetch(&state, &ui);
         events::fetch(&state, &ui);
         if env("CHARTIZER_EVENTS").as_deref() == Some("card") {
@@ -697,6 +699,10 @@ fn build(app: &adw::Application) {
                 if r["placed"].as_bool() == Some(true) {
                     settings::save(&state);
                 }
+                // No drawing hit: a line, the volume or a profile, selected (Delete removes it).
+                if r["consumed"] != true {
+                    series::click(&state, x, y);
+                }
                 refresh_tools();
                 ui.area.queue_draw();
             }
@@ -735,6 +741,17 @@ fn build(app: &adw::Application) {
         });
     }
     area.add_controller(click);
+    // Right-click: the chart's menu (visual order, remove, reset view).
+    series::install(&state, &ui);
+    let right = gtk::GestureClick::builder().button(3).build();
+    {
+        let (state, ui) = (state.clone(), ui.clone());
+        right.connect_pressed(move |_, _, x, y| {
+            let (lx, ly) = grid::local(&state.borrow(), x, y);
+            series::menu(&state, &ui, x, y, lx, ly);
+        });
+    }
+    area.add_controller(right);
     // Escape stops placing a drawing; Delete removes the selected one.
     let keys = gtk::EventControllerKey::new();
     {
@@ -742,7 +759,12 @@ fn build(app: &adw::Application) {
         keys.connect_key_pressed(move |_, key, _, _| {
             let cmd = match key {
                 gdk::Key::Escape => json!({"cmd":"setTool","tool":null}),
-                gdk::Key::Delete | gdk::Key::BackSpace => json!({"cmd":"deleteSelected"}),
+                gdk::Key::Delete | gdk::Key::BackSpace => {
+                    if series::delete_selected(&state, &ui) {
+                        return glib::Propagation::Stop;
+                    }
+                    json!({"cmd":"deleteSelected"})
+                }
                 _ => return glib::Propagation::Proceed,
             };
             state.borrow_mut().s.command(&cmd);
