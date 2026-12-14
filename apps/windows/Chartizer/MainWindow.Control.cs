@@ -158,6 +158,21 @@ public sealed partial class MainWindow
         var args = req["args"] as JsonObject ?? new JsonObject();
         if (name == "list") return JsonNode.Parse(Native.Control(IntPtr.Zero, """{"command":"list"}"""))!;
         var kind = (string?)Call(new { fn = "controlInfo", command = name })?["kind"] ?? "";
+        // The agent's undo: its latest window or grid change first, else the core's chart step.
+        if (name == "undo") return await OnUi(() => AgentUndo(args));
+        // Window and grid commands: what they changed in the windows is a step of the agent's undo.
+        if (kind is "session" or "shell")
+        {
+            var (before, depth0) = await OnUi(() => (GridsNow(), CoreUndoDepth()));
+            var r = await RunWindowCommand(req, name, kind, args);
+            await OnUi(() => { NoteWindowSteps(before, depth0); return true; });
+            return r;
+        }
+        return await RunWindowCommand(req, name, kind, args);
+    }
+
+    private async Task<JsonNode> RunWindowCommand(JsonObject req, string name, string kind, JsonObject args)
+    {
         switch (kind)
         {
             case "data":
@@ -343,10 +358,10 @@ public sealed partial class MainWindow
             undo.Click += (_, _) =>
             {
                 b.IsOpen = false;
-                RunSession("undo", new JsonObject(), false);
+                AgentUndo(new JsonObject());
             };
             bar.ActionButton = undo;
-            Grid.SetRowSpan(bar, 2);
+            Grid.SetRowSpan(bar, Root.RowDefinitions.Count);
             Grid.SetColumnSpan(bar, 2);
             Root.Children.Add(bar);
             agentBar = bar;
