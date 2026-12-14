@@ -8,8 +8,11 @@ use std::time::SystemTime;
 /// The notices are the process's: tests that read them take turns.
 static NOTICES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Takes the turn and starts from no notices (an earlier test may have left some it didn't read).
 fn turn() -> std::sync::MutexGuard<'static, ()> {
-    NOTICES.lock().unwrap_or_else(|e| e.into_inner())
+    let g = NOTICES.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = userfile::take_notices();
+    g
 }
 
 fn temp(tag: &str) -> PathBuf {
