@@ -99,3 +99,25 @@ fn chart_style_commands_and_saved_with_settings() {
     let back = s.command(&json!({"cmd":"setChartStyle","reset":true}));
     assert_eq!(back["style"]["type"], "Candles");
 }
+
+#[test]
+fn candle_width_holds_across_timeframes() {
+    use chartizer_core::model::Interval;
+    use chartizer_core::session::demo_bars;
+    let mut s = Session::new(false);
+    s.set_bars(demo_bars(500, 1, Interval::D1));
+    s.render(800.0, 500.0);
+    let w0 = s.command(&json!({"cmd":"candleWidth"}))["width"].as_f64().unwrap();
+    assert!(w0 > 0.0);
+    // Zoomed to 12-point bars at the next render, on new bars of another timeframe too.
+    assert_eq!(s.command(&json!({"cmd":"setCandleWidth","width":12.0}))["ok"], true);
+    s.interval = Interval::H1;
+    s.set_bars(demo_bars(500, 2, Interval::H1));
+    s.render(800.0, 500.0);
+    let w = s.command(&json!({"cmd":"candleWidth"}))["width"].as_f64().unwrap();
+    assert!((w - 12.0).abs() < 0.5, "{w}");
+    // Applied once: a later zoom gesture isn't undone by the next render.
+    s.chart.zoom(2.0, 700.0);
+    s.render(800.0, 500.0);
+    assert!(s.command(&json!({"cmd":"candleWidth"}))["width"].as_f64().unwrap() < 8.0);
+}
