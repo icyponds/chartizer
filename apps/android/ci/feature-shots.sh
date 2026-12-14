@@ -66,3 +66,11 @@ shot scale-inverted --es interval D --es scale "$(q 'invert,stretch')"
 # Volume profiles (visible range and fixed period) and net dollar volume (public market data; generated bars on failure).
 WAIT=25 shot volume-profile --es demo "$(q '')" --es demo_fallback 1 --es symbol SPY --es interval D --es studies "$(q 'VPVR,VP')"
 WAIT=25 shot net-volume --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'COINBASE:BTCUSD')" --es interval D --es studies "$(q 'Net $ Vol')"
+# Ticker logos: company logos and coin icons from the web (cached by the core), flags, commodity icons, metals, a
+# formula's two legs (logo_kind's rule). Network: give the downloads time.
+LOGOS='[{"op":"newList","name":"Logos","id":"B0000000-0000-4000-8000-000000000003"},{"op":"add","symbol":"AAPL"},{"op":"add","symbol":"MSFT"},{"op":"add","symbol":"COINBASE:BTCUSD"},{"op":"add","symbol":"US10Y"},{"op":"add","symbol":"NIKKEI"},{"op":"add","symbol":"GC1!"},{"op":"add","symbol":"CL1!"},{"op":"add","symbol":"ZC1!"},{"op":"add","symbol":"VIX"},{"op":"add","symbol":"NVDA/AMD"}]'
+WAIT=20 shot logos --es tab watchlist --es watchlist_ops "$(q "$LOGOS")"
+WAIT=15 shot financials-logo --es popup financials --es symbol AAPL
+# Chart style settings: extended-hours shading in a set color and opacity, the sheet open.
+shot style-sheet --es popup style --es symbol AAPL --es interval 15m --es prefs "$(q '{"chart.extHoursColor":"#2962FF","chart.extHoursOpacity":30}')"
+shot ext-hours --es symbol AAPL --es interval 15m --es prefs "$(q '{"chart.extHoursColor":"#2962FF","chart.extHoursOpacity":30}')"

@@ -362,6 +362,8 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     var firstHit by remember { mutableStateOf<String?>(null) }
     var typeMenu by remember { mutableStateOf(false) }
     var studySheet by remember { mutableStateOf(false) }
+    // Debug hook: popup=style opens the chart style settings.
+    var styleSheet by remember { mutableStateOf(popup == "style") }
     var drawing by remember { mutableStateOf(drawDemo) }
     var settingsPage by remember { mutableIntStateOf(when (popup) { "studies" -> 0; "averages" -> 1; else -> -1 }) }
     // Debug hook: popup=timeframes opens the timeframe picker.
@@ -408,6 +410,8 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                         model.types.forEachIndexed { i, t ->
                             DropdownMenuItem(text = { Text(t) }, onClick = { typeMenu = false; model.edit { Core.lib.cz_chart_set_type(it, i) } })
                         }
+                        HorizontalDivider()
+                        DropdownMenuItem(text = { Text("Style settings…") }, onClick = { typeMenu = false; styleSheet = true })
                     }
                 }
                 IconButton(onClick = { studySheet = true }) { Icon(Icons.Filled.Functions, "Indicators") }
@@ -525,6 +529,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
             }
         }
     }
+    if (styleSheet) ChartStyleSheet(model) { styleSheet = false }
     if (settingsPage >= 0) ChartSettingsSheet(model, settingsPage) { settingsPage = -1 }
     if (tfPicker) TimeframeSheet(model, onPick = { iv -> tfPicker = false; scope.launch { model.load(null, iv, demo) } }) { tfPicker = false }
     if (gridSheet) GridSheet(model, demo) { gridSheet = false }
