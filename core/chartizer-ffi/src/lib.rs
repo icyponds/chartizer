@@ -544,6 +544,8 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
             let syms: Vec<String> = v["symbols"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
             chartizer_core::names::names_json(&syms, v["futuresNames"].as_bool().unwrap_or(true), chartizer_core::names::now())
         }
+        // Ticker logos: which one (logoKind), the disk copy, fetch / re-check, keep (swift_data.rs; chartizer_data::logos).
+        f if f.starts_with("logo") => swift_call::call(v),
         // The Mac and iOS apps (swift_call.rs; they call it through cz_swift_call).
         f if f.starts_with("swift.") => swift_call::call(v),
         other => json!({"error": format!("unknown fn {other}")}),
