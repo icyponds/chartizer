@@ -35,7 +35,16 @@ pub fn open_on(state: &Shared, ui: &Rc<Ui>, tab: Option<String>) {
     let who = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
     who.append(&crate::logos::widget(&symbol, 20));
     who.append(&gtk::Label::builder().label(display(&symbol)).css_classes(["heading"]).build());
-    header.pack_start(&who);
+    // Click the ticker to switch the window to another symbol (on the same tab).
+    let switch = {
+        let (state, ui, win, stack) = (state.clone(), ui.clone(), win.clone(), stack.clone());
+        crate::panel_symbol::switcher(&state.clone(), &ui.clone(), &symbol, &who, move |_| {
+            let tab = stack.visible_child_name().map(|n| n.to_string());
+            win.close();
+            open_on(&state, &ui, tab);
+        })
+    };
+    header.pack_start(&switch);
     tb.add_top_bar(&header);
     let spinner = gtk::Spinner::builder().spinning(true).width_request(32).height_request(32).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
     tb.set_content(Some(&spinner));

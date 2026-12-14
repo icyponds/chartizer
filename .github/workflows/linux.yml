@@ -260,6 +260,8 @@ jobs:
           screen options-saved CHARTIZER_DEMO=1 CHARTIZER_POPUP=options CHARTIZER_OPTIONS_PRESET="Iron condor" CHARTIZER_OPTIONS_SAVE="Condor test"
           # The payoff zoomed in to 40 % of its price range around the middle (compare options-condor-dark).
           screen options-payoff-zoom CHARTIZER_DEMO=1 CHARTIZER_POPUP=options CHARTIZER_OPTIONS_PRESET="Iron condor" CHARTIZER_PAYOFF_ZOOM=0.4
+          # The Financials title's symbol switcher open (the current watchlist before typing).
+          screen financials-switch CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_PANEL_SWITCH=1
           screen options-condor-dark CHARTIZER_DEMO=1 CHARTIZER_POPUP=options CHARTIZER_OPTIONS_PRESET="Iron condor" CHARTIZER_DARK=1
           screen portfolios CHARTIZER_DEMO=1 CHARTIZER_POPUP=portfolios
           run style-area CHARTIZER_DEMO=1 CHARTIZER_SETTINGS='{"chartStyle":{"type":"Area","areaOpacity":0.5,"lineColor":"#E91E63","lineWidth":3}}'

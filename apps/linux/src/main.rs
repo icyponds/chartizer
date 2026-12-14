@@ -22,6 +22,7 @@ mod extras;
 mod lists;
 mod logos;
 mod paint;
+mod panel_symbol;
 mod prefs;
 mod scale;
 mod series;

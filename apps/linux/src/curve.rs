@@ -30,7 +30,16 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
     let win = adw::Window::builder().title(format!("{} futures curve", spec.name)).default_width(900).default_height(760).transient_for(&ui.window).build();
     let tb = adw::ToolbarView::new();
     let header = adw::HeaderBar::new();
-    header.set_title_widget(Some(&adw::WindowTitle::new(&format!("{} futures curve", spec.name), &format!("{} · {}", spec.root, spec.exchange))));
+    // Click the title to switch the curve to another symbol.
+    let title = adw::WindowTitle::new(&format!("{} futures curve", spec.name), &format!("{} · {}", spec.root, spec.exchange));
+    let switch = {
+        let (state2, ui2, win2) = (state.clone(), ui.clone(), win.clone());
+        crate::panel_symbol::switcher(state, ui, &symbol, &title, move |_| {
+            win2.close();
+            open(&state2, &ui2);
+        })
+    };
+    header.set_title_widget(Some(&switch));
     tb.add_top_bar(&header);
     tb.set_content(Some(&gtk::Spinner::builder().spinning(true).width_request(32).height_request(32).halign(gtk::Align::Center).valign(gtk::Align::Center).build()));
     win.set_content(Some(&tb));

@@ -309,7 +309,8 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
     let titled = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).build();
     titled.append(&crate::logos::widget(&st.borrow().symbol, 20));
     titled.append(&title);
-    header.set_title_widget(Some(&titled));
+    let title_slot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    header.set_title_widget(Some(&title_slot));
     let expiry = gtk::DropDown::from_strings(&[]);
     expiry.set_tooltip_text(Some("Expiry"));
     header.pack_start(&expiry);
@@ -371,6 +372,29 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
             }
             s.strategy = strategy;
         }
+    }
+    // Click the title to switch the window to another symbol in place (its chain; the strategy starts over).
+    {
+        let (sh2, titled2) = (sh.clone(), titled.clone());
+        let switch = crate::panel_symbol::switcher(state, ui, &st.borrow().symbol.clone(), &titled, move |s| {
+            {
+                let mut st = sh2.0.borrow_mut();
+                if st.symbol == s {
+                    return;
+                }
+                st.symbol = s.clone();
+                st.expiry = None;
+                st.strategy = Value::Null;
+                st.days = 0.0;
+                st.last = Value::Null;
+            }
+            if let Some(logo) = titled2.first_child() {
+                titled2.remove(&logo);
+            }
+            titled2.prepend(&crate::logos::widget(&s, 20));
+            refresh(&sh2);
+        });
+        title_slot.append(&switch);
     }
     let saved = saved_button(&sh);
     header.pack_end(&saved);
