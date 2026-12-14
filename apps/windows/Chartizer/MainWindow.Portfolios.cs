@@ -161,7 +161,7 @@ public sealed partial class MainWindow
             foreach (var c in curs) bas.Items.Add(c);
             bas.SelectedIndex = Math.Max(0, curs.IndexOf((string?)v["base"] ?? "USD"));
             bas.SelectionChanged += (_, _) => { Edit(new JsonObject { ["op"] = "set", ["id"] = id, ["base"] = curs[bas.SelectedIndex] }); Render(); };
-            var cells2 = new FrameworkElement[] { start, sv, reb, bas };
+            var cells2 = new FrameworkElement[] { WithDatePresets(start), sv, reb, bas };
             for (int k = 0; k < 4; k++) { Grid.SetRow(cells2[k], k / 2); Grid.SetColumn(cells2[k], k % 2); rules.Children.Add(cells2[k]); }
             editor.Children.Add(rules);
             var div = new ToggleSwitch { Header = "Reinvest dividends (paid into cash on the ex-date; shorts owe them)", IsOn = (bool?)v["dividends"] == true };

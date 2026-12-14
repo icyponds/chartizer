@@ -143,6 +143,9 @@ jobs:
           # VWAP anchored to the month with ±1σ / ±2σ bands and the inner band filled: the chart and its settings.
           $vw = '{"studies":[{"id":"V","kind":"VWAP","params":[1,2,3],"colorHex":"#2962FF","vw":{"anchor":"M","bands":[true,true,false],"fill":true}}]}'
           Desktop "settings-vwap" @{ CHARTIZER_DEMO = "1"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_SETTINGS = $vw; CHARTIZER_POPUP = "studies" }
+          # VWAP from a date, with the quick-dates menu open.
+          $vwd = '{"studies":[{"id":"V","kind":"VWAP","params":[1,2,3],"colorHex":"#2962FF","vw":{"anchor":"t:1764000000","bands":[true,false,false],"fill":false}}]}'
+          Desktop "date-presets" @{ CHARTIZER_DEMO = "1"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_SETTINGS = $vwd; CHARTIZER_POPUP = "studies"; CHARTIZER_DATE_PRESETS = "1" }
           Desktop "search-toyota" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SEARCH = "toyota"; CHARTIZER_POPUP = "none" }
           Desktop "grid-flyout" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "grid" }
           # Starred timeframes as chips (custom stars, not saved) and the full picker open.

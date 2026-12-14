@@ -302,7 +302,8 @@ public sealed partial class MainWindow
                 var start = new DateTimeOffset(new DateTime(d.Year, d.Month, d.Day, 0, 0, 0, DateTimeKind.Local));
                 Send(new JsonObject { ["anchor"] = $"t:{start.ToUnixTimeSeconds()}" });
             };
-            card.Children.Add(LabeledRow("From", picker));
+            picker.Width = 150;
+            card.Children.Add(LabeledRow("From", WithDatePresets(picker)));
         }
         var bands = vw["bands"]?.AsArray().Select(b => (bool?)b == true).ToList() ?? new() { false, false, false };
         var mult = vw["multiples"]?.AsArray().Select(m => (double?)m ?? 0).ToList() ?? new();
