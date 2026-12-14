@@ -324,6 +324,11 @@ fn files_of(state: &Value) -> Value {
 }
 
 /// Forgets the agent's undo history (tests; a shell may call it when the person turns AI control off).
+/// The options builder for a shell's Options window (more::options_builder).
+pub fn options_builder(v: &Value) -> Value {
+    more::options_builder(v)
+}
+
 pub fn clear_undo() {
     if let Ok(mut u) = UNDO.lock() {
         u.clear();
