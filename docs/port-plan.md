@@ -263,7 +263,7 @@ Done: the screens' non-UI logic runs in the core. Swift keeps the fetches the da
 layout and drawing, and thin wrappers.
 
 ### 5. Feeds onto chartizer-data
-- [ ] Port what's missing first: FRED, CNBC and DVOL fetches, crypto market cap (CMC / Gecko), WTIRoll, Hyperliquid (markets, bars, contexts, perp stats), IndexCFD choice / freshness, FeedDelay, DataValidation
+- [x] Port what's missing first: FRED, CNBC and DVOL fetches, crypto market cap (CMC / Gecko), WTIRoll, Hyperliquid (markets, bars, contexts, perp stats), IndexCFD choice / freshness, FeedDelay, DataValidation
   Done so far: FRED, CNBC and DVOL (fred.rs, cnbc.rs, dvol.rs), crypto market caps (cap.rs), Hyperliquid (hyperliquid.rs, a fifth `Venue`), WTIRoll (wti.rs), DataValidation's checks and table (chartizer_core::validate), FeedDelay and IndexCFD's pick,
   automatic choice, titles and freshness (chartizer_core::feeds; chartizer-data index.rs routes index names on the
   other platforms). Swift keeps thin wrappers (RustData.swift, core/chartizer-ffi/src/swift_data.rs, swift_feeds.rs);
@@ -285,6 +285,9 @@ layout and drawing, and thin wrappers.
 - [x] Symbol search's two requests (Yahoo's chart for a continuous future, Yahoo's search) made by chartizer-data (`search_fetch`); the reading was already the core's (`searchAssemble`). URLs as URLComponents / `.urlPathAllowed` built them (tests/search_urls.rs)
 - [x] ureq behind chartizer-data's `native-http` feature (default on; chartizer-ffi passes it through): the Mac and iOS slices are built with `--no-default-features` (scripts/build-rust-core.sh), so every request goes through URLSession; stripped Mac binary 9,944,080 → 9,532,544 bytes. The websockets (tungstenite, rustls, webpki-roots: chartizer-data's stream threads and tastytrade's DXLink fetch) are in the same feature, since on Apple Swift keeps the sockets: → 8,544,976 bytes
 - [x] Remove the legacy TradierProvider (unused: Tradier is a broker source, step 6)
+
+Done: every feed runs on chartizer-data on all five platforms; Swift keeps the URLSession transport, the sockets
+and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback until step 9).
 
 ### 6. Brokers
 - [ ] All six adapters + OAuth1 signing + routing through broker_call; Keychain, the system-browser sign-in and the paste-back screen stay native. Read-only, with the no-order-endpoint test kept.
