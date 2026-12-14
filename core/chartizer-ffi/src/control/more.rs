@@ -88,19 +88,19 @@ fn option_column_ids() -> Vec<String> {
 
 // MARK: - Shell commands
 
-/// What each shell implements of the `Kind::Shell` commands (the Mac runs them all in Control.swift). The Linux and
-/// Windows apps have one window and no window tabs: `list_tabs` shows that one tab, `select_tab` / `close_tab` /
-/// `close_window` answer for it, and opening a second window or tab is "not available" there (`unavailable`). Android
+/// What each shell implements of the `Kind::Shell` commands (the Mac runs them all in Control.swift), per shell: Linux
+/// opens several windows (no window tabs yet: `new_tab` is "not available" there, `unavailable`), Windows several
+/// windows and window tabs. Android
 /// has no AI-control transport (no `chartizer-mcp` connection; docs/parity.md), so it is in no list.
 pub const SHELL_SUPPORT: &[(&str, &[&str])] = &[
     ("screenshot", &["mac", "linux", "windows"]),
     ("open_panel", &["mac", "linux", "windows"]),
     ("open_settings", &["mac", "linux", "windows"]),
     ("list_windows", &["mac", "linux", "windows"]),
-    ("new_window", &["mac", "linux"]),
+    ("new_window", &["mac", "linux", "windows"]),
     ("close_window", &["mac", "linux", "windows"]),
     ("list_tabs", &["mac", "linux", "windows"]),
-    ("new_tab", &["mac"]),
+    ("new_tab", &["mac", "windows"]),
     ("select_tab", &["mac", "linux", "windows"]),
     ("close_tab", &["mac", "linux", "windows"]),
     ("show_watchlist", &["mac", "linux", "windows"]),
@@ -322,9 +322,11 @@ pub(super) fn check_args(c: &Command, args: &Value, state: &Value) -> Result<(),
         return Ok(());
     }
     let a = Args(args);
+    // A shell with several windows says how many (`state.window_count`) and runs the command on that window's chart.
     if let Some(w) = a.f64("window").map(|w| w as i64) {
-        if w != 1 {
-            return Err(format!("No window {w}; there are 1"));
+        let count = state["window_count"].as_i64().unwrap_or(1).max(1);
+        if w < 1 || w > count {
+            return Err(format!("No window {w}; there are {count}"));
         }
     }
     if let Some(n) = a.f64("chart").map(|n| n as i64) {

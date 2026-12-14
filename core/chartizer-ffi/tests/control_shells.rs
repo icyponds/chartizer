@@ -24,7 +24,7 @@ fn every_shell_command_has_an_answer_on_each_desktop_port() {
     let missing: Vec<&str> = shell.iter().copied().filter(|n| !shell_supports(n, "linux")).collect();
     assert_eq!(missing, ["new_tab"], "several windows, no window tabs on Linux");
     for n in &shell {
-        if *n != "new_window" {
+        if !matches!(*n, "new_window" | "new_tab") {
             assert_eq!(shell_supports(n, "linux"), shell_supports(n, "windows"), "{n}: Linux and Windows answer the same");
         }
         assert!(shell_supports(n, "mac"), "{n}");
@@ -34,7 +34,8 @@ fn every_shell_command_has_an_answer_on_each_desktop_port() {
     // What the Windows app asks over cz_call.
     let call = |v: Value| chartizer_ffi::call(&v);
     assert_eq!(call(json!({"fn": "controlShellSupports", "command": "set_pane_symbol", "platform": "windows"}))["supported"], true);
-    assert_eq!(call(json!({"fn": "controlShellSupports", "command": "new_window", "platform": "windows"}))["supported"], false);
+    assert_eq!(call(json!({"fn": "controlShellSupports", "command": "new_window", "platform": "windows"}))["supported"], true);
+    assert_eq!(call(json!({"fn": "controlShellSupports", "command": "new_tab", "platform": "windows"}))["supported"], true);
     assert_eq!(call(json!({"fn": "gridName", "preset": {"groups": [2, 2], "columns": false}}))["name"], "2 × 2");
     assert_eq!(call(json!({"fn": "studyShorts", "kinds": ["Stochastic RSI", "nope"]})), json!(["Stoch RSI"]));
     assert!(single_window(&json!({})).is_ok());
