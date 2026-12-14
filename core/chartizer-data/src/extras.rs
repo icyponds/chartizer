@@ -8,7 +8,6 @@ use chartizer_core::expr::bucket;
 use chartizer_core::net_volume::{self as nv, NetVolumeData, NetVolumeOptions, Series, VenueReport};
 use chartizer_core::session::{Extras, ExtrasRequest};
 use chartizer_core::{symbols, Bar, Interval};
-use std::collections::{BTreeMap, HashMap};
 
 /// Fetches what `req` asks for. `demo`: no network (the chart's own bars stand in, so nothing is fetched).
 pub fn fetch(req: &ExtrasRequest, demo: bool) -> Extras {
@@ -145,7 +144,7 @@ fn venues(base: &str, interval: Interval, o: &NetVolumeOptions, bars: Option<Bar
     let mut wanted = vec![];
     for p in pairs {
         let name = format!("{}{}", p.venue.title(), if p.perp { " perp" } else { "" });
-        if o.excluded.iter().any(|x| x.eq_ignore_ascii_case(p.venue.code()) || x.eq_ignore_ascii_case(p.venue.title())) {
+        if nv::is_excluded(&o.excluded, p.venue.code(), p.venue.title()) {
             report.left_out.push(name);
             continue;
         }
@@ -161,22 +160,9 @@ fn venues(base: &str, interval: Interval, o: &NetVolumeOptions, bars: Option<Bar
         })).collect();
         hs.into_iter().filter_map(|h| h.join().ok()).collect()
     });
-    let mut data: BTreeMap<String, HashMap<u64, (f64, f64)>> = BTreeMap::new();
-    for (name, bars) in fetched {
-        if bars.is_empty() {
-            continue;
-        }
-        let m: HashMap<u64, (f64, f64)> =
-            bars.iter().filter(|b| b.close > 0.0).map(|b| (bucket(b.time, interval, tz).to_bits(), (nv::dollars(b), (b.high - b.low) / b.close))).collect();
-        // Two markets on one venue (USD and USDT) add up under the venue's name.
-        let e = data.entry(name).or_default();
-        for (t, (d, r)) in m {
-            let x = e.entry(t).or_insert((0.0, r));
-            x.0 += d;
-        }
-    }
-    report.counted = data.keys().cloned().collect();
-    let (sum, dropped) = nv::filtered(&data, o.drop_outliers);
+    let fetched: Vec<(String, Option<Vec<Bar>>)> = fetched.into_iter().map(|(n, b)| (n, Some(b))).collect();
+    let (sum, counted, dropped) = nv::venue_sum(&fetched, interval, tz, o.drop_outliers);
+    report.counted = counted;
     report.filtered = dropped;
     (sum, report)
 }
