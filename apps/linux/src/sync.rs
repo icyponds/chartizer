@@ -252,5 +252,71 @@ pub fn page(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>) -> adw
     group.add(&folder);
     group.add(&line);
     page.add(&group);
+    page.add(&file_group(state, ui));
     page
+}
+
+/// Runs AI control's export_settings / import_settings (the core's bundle, the Mac's file) on this app's folder.
+fn bundle(command: &str, path: &str) -> Value {
+    chartizer_ffi::control::run(None, &json!({"command": command, "args": {"path": path}, "state": {"localDir": local_dir()}}))
+}
+
+/// Exports the synced files to one file, or merges one in (nothing here is dropped). Returns the status line.
+pub(crate) fn export_to(path: &str) -> String {
+    let r = bundle("export_settings", path);
+    if r["ok"] == true { format!("Exported to {path}") } else { r["error"].as_str().unwrap_or("Export failed").to_string() }
+}
+
+pub(crate) fn import_from(state: &Shared, ui: &Rc<Ui>, path: &str) -> String {
+    let r = bundle("import_settings", path);
+    if r["ok"] != true {
+        return r["error"].as_str().unwrap_or("Import failed").to_string();
+    }
+    let names: Vec<String> = r["result"]["changed"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect();
+    reload(state, ui, &names);
+    if names.is_empty() { "Nothing new to import".into() } else { format!("Imported: {}", names.join(", ")) }
+}
+
+/// "Export settings…" / "Import…": the sync fallback, one JSON file the Mac and iPhone read too.
+fn file_group(state: &Shared, ui: &Rc<Ui>) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder().title("Export and import").description("Watchlists, layouts, portfolios, option strategies, themes and settings in one file. Importing merges it in item by item; nothing here is dropped.").build();
+    let row = adw::ActionRow::builder().title("Settings file").build();
+    let export = gtk::Button::builder().label("Export settings…").valign(gtk::Align::Center).build();
+    let import = gtk::Button::builder().label("Import…").valign(gtk::Align::Center).build();
+    row.add_suffix(&export);
+    row.add_suffix(&import);
+    let json_filter = || {
+        let f = gtk::FileFilter::new();
+        f.set_name(Some("JSON"));
+        f.add_suffix("json");
+        let l = gio::ListStore::new::<gtk::FileFilter>();
+        l.append(&f);
+        l
+    };
+    {
+        let (ui, row) = (ui.clone(), row.clone());
+        export.connect_clicked(move |_| {
+            let fd = gtk::FileDialog::builder().title("Export settings").initial_name("Chartizer settings.json").filters(&json_filter()).modal(true).build();
+            let row = row.clone();
+            fd.save(Some(&ui.window), gio::Cancellable::NONE, move |res| {
+                if let Some(p) = res.ok().and_then(|f| f.path()) {
+                    row.set_subtitle(&export_to(&p.display().to_string()));
+                }
+            });
+        });
+    }
+    {
+        let (state, ui, row) = (state.clone(), ui.clone(), row.clone());
+        import.connect_clicked(move |_| {
+            let fd = gtk::FileDialog::builder().title("Import settings").filters(&json_filter()).modal(true).build();
+            let (state, ui2, row) = (state.clone(), ui.clone(), row.clone());
+            fd.open(Some(&ui.window), gio::Cancellable::NONE, move |res| {
+                if let Some(p) = res.ok().and_then(|f| f.path()) {
+                    row.set_subtitle(&import_from(&state, &ui2, &p.display().to_string()));
+                }
+            });
+        });
+    }
+    group.add(&row);
+    group
 }

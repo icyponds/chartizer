@@ -57,7 +57,8 @@ jobs:
             call 28 show_event_card '{"type":"next_earnings"}'; call 29 list_windows '{}'; call 30 select_tab '{"window":1}'
             call 31 close_window '{"window":2}'
             call 32 set_preferences '{"extended_hours_color":"#2962FF","extended_hours_opacity":25}'
-            call 33 show_watchlist '{"shown":true}'; call 34 collapse_section '{"name":"stocks","collapsed":true}'; call 35 screenshot '{}'; } | ../../core/target/release/chartizer-mcp > mcp.out
+            call 33 show_watchlist '{"shown":true}'; call 34 collapse_section '{"name":"stocks","collapsed":true}'; call 35 screenshot '{}'
+            call 36 export_settings "{\"path\":\"$RUNNER_TEMP/cz-export.json\"}"; call 37 import_settings "{\"path\":\"$RUNNER_TEMP/cz-export.json\"}"; } | ../../core/target/release/chartizer-mcp > mcp.out
           python3 - <<'PY'
           import json
           r = {m["id"]: m for m in map(json.loads, open("mcp.out"))}
@@ -116,6 +117,11 @@ jobs:
           open("shots/mcp-collapsed-stocks.png", "wb").write(base64.b64decode(ok(35)["data"]))
           prefs = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/prefs.json"))
           assert any(k.endswith("|STOCKS") for k in prefs["watchlist.collapsed"]), prefs
+          # Settings export / import (item 18): the file holds the watchlists; importing it again changes nothing.
+          ok(36)
+          b = json.load(open(os.environ["RUNNER_TEMP"] + "/cz-export.json"))
+          assert b["chartizer"] == 1 and "watchlists.json" in b["files"] and "prefs.json" in b["files"], b.keys()
+          assert text(37)["changed"] == [], text(37)
           print("MCP OK")
           PY
           pkill -f target/release/chartizer || true
@@ -203,6 +209,9 @@ jobs:
           screen sync-settings CHARTIZER_DEMO=1 CHARTIZER_SYNC=1 CHARTIZER_SYNC_DIR=$RUNNER_TEMP/czsync CHARTIZER_POPUP=sync
           # Settings > Data sources: the brokers, nothing connected (demo mode never reads the keyring).
           screen data-sources CHARTIZER_DEMO=1 CHARTIZER_POPUP=data-sources
+          # Settings > Sync > Import…: a file from another device brings its list in (merged, nothing dropped).
+          echo '{"chartizer":1,"files":{"watchlists.json":{"version":1,"watchlists":[{"id":"D0000000-0000-4000-8000-000000000001","name":"Imported","symbols":["###FROM FILE","AMD","AVGO"]}]}}}' > $RUNNER_TEMP/import.json
+          screen settings-imported CHARTIZER_DEMO=1 CHARTIZER_IMPORT=$RUNNER_TEMP/import.json
           ls -la shots
           test -s shots/demo-offline.png
       - uses: actions/upload-artifact@v4

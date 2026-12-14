@@ -788,6 +788,10 @@ fn build(app: &adw::Application) {
             search.set_text(&q);
         });
     }
+    // Debug hook: CHARTIZER_IMPORT=<file> merges an exported settings file in at start (Settings > Sync > Import…).
+    if let Some(p) = env("CHARTIZER_IMPORT") {
+        println!("{}", sync::import_from(&state, &ui, &p));
+    }
     load(&state, &ui);
     grid::restore(&state, &ui);
     control::init(&state, &ui);
