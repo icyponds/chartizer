@@ -31,7 +31,7 @@ against the code of each shell on 2026-12-14.
 | Watchlist: collapse a section | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 3 |
 | Watchlist tab strip (several lists side by side) | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 3 |
 | Watchlist rows: live price and change, tick flash, names under symbols (futures, econ, bonds, crypto, "Spread") | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core `chartizer_data::stream`, `names` |
-| Watchlist rows: ticker logos | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 4. Core logos.rs fetches and re-checks them; only the Apple shells draw them |
+| Watchlist rows: ticker logos | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 4. Core logos.rs fetches and re-checks them; only the Apple shells draw them |
 | Watchlist rows: flag, extended-hours price, D (delayed) / EOD badges | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 5 |
 | Chart: 13 chart types, volume, last-price tag | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | The core's draw list, painted with Core Graphics / Cairo / Win2D / Android canvas |
 | Chart style: bar thickness, area fill, baseline level and the other style settings | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 6 (themes and their colors are there) |
@@ -66,7 +66,7 @@ against the code of each shell on 2026-12-14.
 | Typed dates with a calendar and presets (portfolio start, VWAP anchor) | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 16 (dates can be typed or picked, without presets) |
 | Multi-chart grid (23 presets), per-chart timeframes, saved layouts | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | layouts.json in the Swift shape |
 | Appearance, 8 theme families (light and dark), custom themes with editor, export / import | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
-| Extended-hours shading color and opacity | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 17 |
+| Extended-hours shading color and opacity | ✓ | ✓ | open | open | ✓ | iOS 2026-12-12 sim; Android 2026-12-14 CI | Open: 17 |
 | Time zone of the time axis, plus your own zone; right margin | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
 | Settings: every setting, Reset to defaults | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Grouped as each platform does it (Mac tabs, iPhone pages, libadwaita pages, one Windows dialog, the Android Settings tab) |
 | Sync (iCloud Drive on Apple, a picked folder elsewhere; same files) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core `chartizer_core::sync` |
@@ -91,7 +91,7 @@ it, in one change. Technical follow-ups that aren't platform gaps are in `docs/f
    `set_index_feed` aren't available there either).
 3. Watchlists on Linux, Windows and Android: sections can't be collapsed, and there is no tab strip of lists (one
    list at a time from a menu).
-4. Linux, Windows and Android show no ticker logos (watchlist rows, Financials, Options).
+4. Linux and Windows show no ticker logos (watchlist rows, Financials, Options).
 5. Watchlist rows on Linux, Windows and Android have no flag, no extended-hours price and no D / EOD badge for
    delayed data.
 6. The chart style settings (bar thickness, area fill, baseline level …) are missing on Linux, Windows and Android;
@@ -109,8 +109,7 @@ it, in one change. Technical follow-ups that aren't platform gaps are in `docs/f
 14. The options payoff chart can't be zoomed or panned on Linux, Windows and Android.
 15. On Linux, Windows and Android the Financials, Options and futures curve titles don't switch the symbol in place.
 16. Date fields on Linux, Windows and Android have no presets menu.
-17. The extended-hours shading color and opacity can't be set on Linux, Windows and Android (only through AI control
-    on Linux / Windows).
+17. The extended-hours shading color and opacity can't be set on Linux and Windows (only through AI control).
 18. Linux, Windows and Android can't export or import settings to a file (sync works).
 19. Linux, Windows and Android have no undo / redo of your own changes (Linux / Windows undo only what an AI agent
     did).
