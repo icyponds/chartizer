@@ -410,6 +410,7 @@ fn data_commands_keep_prefs_private() {
 /// The date fields' quick dates in a given zone.
 #[test]
 fn date_presets_call() {
+    let _serial = serial();
     // 2026-06-15 12:00 UTC.
     let r = chartizer_ffi::call(&serde_json::json!({"fn": "datePresets", "zone": "America/New_York", "now": 1_781_524_800}));
     let a = r.as_array().unwrap();

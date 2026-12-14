@@ -3,11 +3,19 @@
 
 use serde_json::Value;
 
+/// They share the FRED key, its switches and the transport hook (fred.rs, net.rs).
+/// Run in parallel they would change it under each other, so the tests here take turns.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 mod common;
 use common::{fixture, hexes};
 
 #[test]
 fn reads_as_swift_did() {
+    let _serial = serial();
     let answers: Value = serde_json::from_slice(&fixture("fred", "swift-answers.json")).unwrap();
     for name in ["DGS10.csv", "edge.csv"] {
         let got = hexes(&chartizer_data::fred::parse(&fixture("fred", name)));
@@ -21,6 +29,7 @@ fn reads_as_swift_did() {
 
 #[test]
 fn swift_doubles() {
+    let _serial = serial();
     use chartizer_data::net::swift_double as d;
     assert_eq!(d("0x1p3"), Some(8.0));
     assert_eq!(d("-0x1.8p1"), Some(-3.0));
@@ -36,6 +45,7 @@ fn swift_doubles() {
 #[test]
 #[ignore]
 fn live_without_apple_transport_is_dropped() {
+    let _serial = serial();
     // The download as the Mac would try it (here, without a key, FRED series answer "add a key" without asking).
     chartizer_data::fred::set_public_download(Some(true));
     match chartizer_data::fred::bars("FRED:DGS10", chartizer_core::Interval::D1) {
@@ -50,6 +60,7 @@ fn live_without_apple_transport_is_dropped() {
 /// an error. One test: the key, the switches and the transport are process-wide.
 #[test]
 fn api_key_rule() {
+    let _serial = serial();
     use chartizer_core::feeds::FeedDelay;
     use chartizer_core::Interval::D1;
     use chartizer_data::{fred, net, DataError};

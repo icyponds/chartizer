@@ -8,6 +8,13 @@ use chartizer_core::Interval;
 use chartizer_data::crypto::*;
 use serde_json::Value;
 
+/// They share the crypto feeds and index lists (crypto.rs, index.rs).
+/// Run in parallel they would change it under each other, so the tests here take turns.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn fx(name: &str) -> Value {
     let p = format!("{}/tests/fixtures/crypto/{name}.json", env!("CARGO_MANIFEST_DIR"));
     serde_json::from_str(&std::fs::read_to_string(&p).unwrap_or_else(|_| panic!("{p}"))).unwrap()
@@ -24,6 +31,7 @@ fn directory() -> Directory {
 
 #[test]
 fn market_lists() {
+    let _serial = serial();
     let d = directory();
     let k = &d.markets[&Venue::Kraken];
     assert_eq!(k.get("BTC/USD").map(String::as_str), Some("XXBTZUSD"));
@@ -43,6 +51,7 @@ fn market_lists() {
 
 #[test]
 fn routing() {
+    let _serial = serial();
     let d = directory();
     let r = |s: &str| d.resolve(s).map(|p| (p.venue, p.rest));
     assert_eq!(r("KRAKEN:BTCUSD"), Some((Venue::Kraken, "XXBTZUSD".into())));
@@ -68,6 +77,7 @@ fn routing() {
 
 #[test]
 fn search_and_feeds() {
+    let _serial = serial();
     let d = directory();
     let syms: Vec<String> = d.search("btc").iter().map(|p| p.symbol()).collect();
     assert_eq!(syms, ["COINBASE:BTCUSD", "KRAKEN:BTCUSD", "BINANCE:BTCUSDT", "OKX:BTCUSDT", "OKX:BTCUSDT.P"]);
@@ -84,6 +94,7 @@ fn search_and_feeds() {
 
 #[test]
 fn feed_choice_in_prefs() {
+    let _serial = serial();
     let t = set_feed_in_prefs(r#"{"appearance":"dark"}"#, "coinbase:btcusd", Some("kraken:btcusd"));
     let v: Value = serde_json::from_str(&t).unwrap();
     assert_eq!(v["appearance"], "dark");
@@ -98,6 +109,7 @@ fn feed_choice_in_prefs() {
 
 #[test]
 fn bars_from_each_venue() {
+    let _serial = serial();
     let k = parse_kraken_ohlc(&fx("kraken_ohlc"));
     assert_eq!(k.len(), 3);
     assert_eq!((k[0].time, k[0].open, k[0].high, k[0].low, k[0].close), (1733961600.0, 100000.0, 101500.5, 99000.0, 101000.0));
@@ -120,6 +132,7 @@ fn bars_from_each_venue() {
 
 #[test]
 fn quotes_from_each_venue() {
+    let _serial = serial();
     let k = parse_kraken_ticker(&fx("kraken_ticker")).unwrap();
     assert_eq!((k.price, k.previous_close), (102505.5, 101800.2));
     let o = parse_okx_ticker(&fx("okx_ticker")).unwrap();
@@ -128,6 +141,7 @@ fn quotes_from_each_venue() {
 
 #[test]
 fn stitches_older_history_where_it_agrees() {
+    let _serial = serial();
     use chartizer_core::Bar;
     let day = |d: f64, c: f64| Bar { time: 1_700_000_000.0 - 1_700_000_000.0 % 86_400.0 + d * 86_400.0, open: c, high: c, low: c, close: c, volume: 1.0 };
     let main: Vec<Bar> = (30..40).map(|d| day(d as f64, 100.0)).collect();
@@ -156,6 +170,7 @@ fn live(symbol: &str) {
 #[test]
 #[ignore]
 fn live_kraken() {
+    let _serial = serial();
     assert_eq!(pair("KRAKEN:BTCUSD").map(|p| p.venue), Some(Venue::Kraken));
     live("KRAKEN:BTCUSD");
 }
@@ -163,6 +178,7 @@ fn live_kraken() {
 #[test]
 #[ignore]
 fn live_binance() {
+    let _serial = serial();
     assert_eq!(pair("BINANCE:BTCUSDT").map(|p| p.venue), Some(Venue::Binance));
     live("BINANCE:BTCUSDT");
 }
@@ -170,6 +186,7 @@ fn live_binance() {
 #[test]
 #[ignore]
 fn live_okx() {
+    let _serial = serial();
     assert_eq!(pair("OKX:BTCUSDT").map(|p| p.venue), Some(Venue::Okx));
     live("OKX:BTCUSDT");
     let p = chartizer_data::bars("OKX:BTCUSDT.P", Interval::H1, false).unwrap();
@@ -179,6 +196,7 @@ fn live_okx() {
 #[test]
 #[ignore]
 fn live_search_lists_the_venues() {
+    let _serial = serial();
     let hits = chartizer_data::search("BTC", &[], true);
     for v in ["KRAKEN:BTC", "BINANCE:BTC", "OKX:BTC"] {
         assert!(hits.iter().any(|h| h.symbol.starts_with(v) && h.kind == "crypto"), "{v} missing");

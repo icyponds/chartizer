@@ -144,6 +144,7 @@ mod tests {
     // `shellUndo`: the undo stack is the process's, and round_trip walks it in parallel.
     #[test]
     fn saves_zoom_and_price_scale_per_chart() {
+        let _state = crate::test_state();
         let mut s = Session::new(true);
         s.set_bars(session::demo_bars(300, 7, s.interval));
         let cells = json!({"zoom": {"*|w": 5.0, "B|ps": 2.0}, "ids": ["A", "B"], "active": 0});

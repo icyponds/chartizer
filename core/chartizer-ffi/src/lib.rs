@@ -877,6 +877,7 @@ mod tests {
 
     #[test]
     fn round_trip() {
+        let _state = crate::test_state();
         let h = cz_chart_new(0);
         let iv = CString::new("D").unwrap();
         let sym = CString::new("spy").unwrap();
@@ -904,7 +905,7 @@ mod tests {
 
     #[test]
     fn portfolios() {
-        let _book = crate::TEST_BOOK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _state = crate::test_state();
         use serde_json::json;
         let wl = r#"{"version":1,"watchlists":[{"id":"L1","name":"Watchlist","symbols":["SPY"]}],"selectedListID":"L1"}"#;
         let r = call(&json!({"fn": "portfolioEdit", "file": "", "watchlists": wl,
@@ -933,6 +934,7 @@ mod tests {
 
     #[test]
     fn options_view() {
+        let _state = crate::test_state();
         let call = |req: serde_json::Value| -> serde_json::Value {
             let q = CString::new(req.to_string()).unwrap();
             let r = cz_call(q.as_ptr());
@@ -1025,6 +1027,12 @@ fn themes_call(v: &serde_json::Value) -> serde_json::Value {
     }
 }
 
-/// Tests that set the process-wide portfolio book hold this, so parallel tests don't swap it under each other.
+/// The unit tests that touch process-wide state (the portfolio book, the agent undo stack and edit history, AI
+/// control's prefs and tokens, the brokers' HTTP sender) hold this, so parallel tests don't change it under each other.
 #[cfg(test)]
-pub(crate) static TEST_BOOK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static TEST_STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+pub(crate) fn test_state() -> std::sync::MutexGuard<'static, ()> {
+    TEST_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}

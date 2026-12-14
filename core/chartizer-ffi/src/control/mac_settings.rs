@@ -173,6 +173,7 @@ mod tests {
 
     #[test]
     fn secrets_stay_out_of_reach() {
+        let _state = crate::test_state();
         for (sec, key) in [("data", "fred_key_set"), ("data", "sec_contact_set"), ("ai", "ai_control"), ("data", "broker_status")] {
             let r = call("set_setting", json!({"section": sec, "key": key, "value": "true"}));
             assert_eq!(r["error"], json!(format!("{key} can only be changed by the person in Settings")));
@@ -192,6 +193,7 @@ mod tests {
 
     #[test]
     fn changes_go_back_to_the_shell() {
+        let _state = crate::test_state();
         let r = call("set_setting", json!({"section": "chart", "key": "time_zone", "value": "europe/london"}));
         assert_eq!(r["changes"]["macSettings"], json!({"time_zone": "Europe/London"}));
         assert_eq!(r["result"]["chart"]["settings"]["time_zone"]["value"], json!("Europe/London"));

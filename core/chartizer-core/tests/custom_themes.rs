@@ -5,6 +5,13 @@ use chartizer_core::session::Session;
 use chartizer_core::theme::{self, normalized_hex, CustomThemes, COLOR_KEYS};
 use serde_json::{json, Map, Value};
 
+/// They share the process-wide custom themes (theme.rs CUSTOM).
+/// Run in parallel they would change it under each other, so the tests here take turns.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn golden_themes() -> Vec<Value> {
     let d: Value = serde_json::from_str(include_str!("../../golden/themes.json")).unwrap();
     d["themes"].as_array().unwrap().clone()
@@ -16,6 +23,7 @@ fn colors(pairs: &[(&str, &str)]) -> Map<String, Value> {
 
 #[test]
 fn hex_normalization() {
+    let _serial = serial();
     assert_eq!(normalized_hex("#abc").as_deref(), Some("#AABBCC"));
     assert_eq!(normalized_hex(" 12ab3F ").as_deref(), Some("#12AB3F"));
     assert_eq!(normalized_hex("#12345"), None);
@@ -25,6 +33,7 @@ fn hex_normalization() {
 
 #[test]
 fn create_from_family_copies_both_variants() {
+    let _serial = serial();
     let mut c = CustomThemes::default();
     let t = c.create("My theme", "midnight");
     assert!(t.id.starts_with("custom-") && t.id.len() == "custom-".len() + 8);
@@ -43,6 +52,7 @@ fn create_from_family_copies_both_variants() {
 
 #[test]
 fn names_are_unique() {
+    let _serial = serial();
     let mut c = CustomThemes::default();
     assert_eq!(c.create("My theme", "paper").name, "My theme");
     assert_eq!(c.create("My theme", "paper").name, "My theme 2");
@@ -58,6 +68,7 @@ fn names_are_unique() {
 
 #[test]
 fn edit_colors_validate_and_reset() {
+    let _serial = serial();
     let mut c = CustomThemes::default();
     let t = c.create("T", "classic");
     let e = c.set_colors(&t.id, true, &colors(&[("background", "#123"), ("upBody", "abcdef"), ("ma3", "#010203"), ("series15", "#0A0B0C")])).unwrap();
@@ -87,6 +98,7 @@ fn edit_colors_validate_and_reset() {
 
 #[test]
 fn export_import_round_trip() {
+    let _serial = serial();
     let mut c = CustomThemes::default();
     let t = c.create("Night shift", "terminal");
     c.set_colors(&t.id, true, &colors(&[("background", "#010101"), ("ma1", "#020202")])).unwrap();
@@ -119,6 +131,7 @@ fn export_import_round_trip() {
 /// themes.json as the Swift app writes it ([CustomTheme] with JSONEncoder): reads, and writes back the same keys.
 #[test]
 fn themes_file_matches_swift_shape() {
+    let _serial = serial();
     let g = golden_themes();
     let mut light = g.iter().find(|t| t["id"] == "synthwave-light").unwrap().clone();
     let mut dark = g.iter().find(|t| t["id"] == "synthwave").unwrap().clone();
@@ -159,6 +172,7 @@ fn themes_file_matches_swift_shape() {
 /// trip; a deleted theme falls back to Paper. The only test here that touches the shared registry.
 #[test]
 fn settings_round_trip_with_custom_theme() {
+    let _serial = serial();
     let mut c = CustomThemes::default();
     let t = c.create("Desk", "ocean");
     c.set_colors(&t.id, true, &colors(&[("background", "#0B0C0D")])).unwrap();

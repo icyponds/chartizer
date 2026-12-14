@@ -395,6 +395,7 @@ mod tests {
 
     #[test]
     fn calls_go_through_the_shells_sender() {
+        let _state = crate::test_state();
         cz_broker_set_http(Some(fake_http));
         let v = json!({"broker": "tradier", "credential": {"token": "fake-token"}, "call": 7, "symbols": ["SPY"], "now": 1.797e9});
         let r = call("brokerQuotes", &v).unwrap();
@@ -483,6 +484,7 @@ mod tests {
     /// "signIns"): what the shell saves comes from these answers.
     #[test]
     fn sign_in_steps_match_the_recorded_swift_flows() {
+        let _state = crate::test_state();
         use chartizer_data::broker::http::Fake;
         let p = format!("{}/../../apps/apple/Tests/ChartizerTests/fixtures/brokers/swift-recorded.json", env!("CARGO_MANIFEST_DIR"));
         let rec: Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
