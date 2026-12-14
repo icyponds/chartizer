@@ -17,17 +17,26 @@ mod portfolios;
 mod financials;
 mod grid;
 mod search;
+mod dates;
 mod draw_tools;
 mod extras;
 mod lists;
+mod logos;
 mod paint;
+mod panel_symbol;
 mod prefs;
 mod scale;
+mod series;
+mod shortcuts;
 mod settings;
 mod sources;
+mod style;
 mod themes;
 mod sync;
 mod timeframes;
+mod undo;
+mod windows;
+mod zoom;
 
 use adw::prelude::*;
 use chartizer_core::chart::AXIS_WIDTH;
@@ -52,6 +61,8 @@ pub(crate) struct State {
     drag_drawing: bool,
     /// A drag on the price axis is stretching the scale (and whether it has moved yet).
     drag_scale: Option<bool>,
+    /// A drag on an indicator pane's axis is stretching that pane.
+    drag_pane: bool,
     s: Session,
     lists: WatchlistFile,
     quotes: HashMap<String, Quote>,
@@ -63,7 +74,15 @@ pub(crate) struct State {
 
 pub(crate) type Shared = Rc<RefCell<State>>;
 
+thread_local! {
+    /// Building a second window: the debug hooks are for the first one only.
+    static HOOKS_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub(crate) fn env(k: &str) -> Option<String> {
+    if HOOKS_OFF.with(|h| h.get()) && !matches!(k, "CHARTIZER_DEMO" | "CHARTIZER_DARK") {
+        return None;
+    }
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
 
@@ -94,6 +113,7 @@ pub(crate) fn save_lists(f: &WatchlistFile) {
     let d = config_dir();
     let _ = std::fs::create_dir_all(&d);
     let _ = std::fs::write(d.join("watchlists.json"), f.to_json());
+    undo::changed();
 }
 
 fn apply_theme(st: &mut State) {
@@ -107,6 +127,8 @@ pub(crate) struct Ui {
     toast: adw::ToastOverlay,
     window: adw::ApplicationWindow,
     list_button: gtk::MenuButton,
+    /// The lists side by side (lists.rs `rebuild_tabs`).
+    list_tabs: gtk::Box,
     legend_box: gtk::Box,
     /// The starred timeframes' chips and the full picker.
     tf: timeframes::Widgets,
@@ -125,6 +147,29 @@ pub(crate) struct Ui {
     /// The watchlist sidebar beside the chart (show_watchlist) and the symbol search field (open_panel search).
     split: adw::OverlaySplitView,
     search: gtk::SearchEntry,
+    /// This tab's "win.*" actions (on the page, so each tab of a window has its own) and its keyboard shortcuts
+    /// (live while the tab is the one shown: crate::windows).
+    actions: gio::SimpleActionGroup,
+    shortcuts: gtk::ShortcutController,
+    /// The window's tabs (AdwTabView; the tab bar shows from two tabs) and the narrow-window breakpoint.
+    tabs: adw::TabView,
+    breakpoint: adw::Breakpoint,
+}
+
+impl Ui {
+    /// Keyboard shortcuts for one of this tab's actions ("win.name").
+    pub(crate) fn accel(&self, action: &str, keys: &[&str]) {
+        for k in keys {
+            if let Some(t) = gtk::ShortcutTrigger::parse_string(k) {
+                self.shortcuts.add_shortcut(gtk::Shortcut::new(Some(t), Some(gtk::NamedAction::new(action))));
+            }
+        }
+    }
+
+    /// This tab's page in its window.
+    pub(crate) fn page(&self) -> adw::TabPage {
+        self.tabs.page(&self.split)
+    }
 }
 
 pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
@@ -136,6 +181,8 @@ pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
         (st.s.symbol.clone(), st.s.interval, st.loading)
     };
     ui.legend.set_text(&format!("{}  ·  {}   loading…", display(&symbol), interval.name()));
+    // The tab's title: its chart's symbol.
+    ui.page().set_title(&display(&symbol));
     let (state, ui) = (state.clone(), ui.clone());
     glib::spawn_future_local(async move {
         let demo = env("CHARTIZER_DEMO").is_some();
@@ -150,6 +197,8 @@ pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
         match res {
             Ok(Ok(bars)) if !bars.is_empty() => {
                 st.s.set_bars(bars);
+                let i = st.grid.active;
+                zoom::restore(&mut st.s, i);
                 fetch_extras = true;
             }
             Ok(Ok(_)) => ui.toast.add_toast(adw::Toast::new(&format!("No data for {}", display(&symbol)))),
@@ -171,6 +220,7 @@ pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
         }
         scale::refresh(&state, &ui);
         scale::debug_hook(&state, &ui);
+        series::debug_hook(&state, &ui);
         compare::fetch(&state, &ui);
         events::fetch(&state, &ui);
         if env("CHARTIZER_EVENTS").as_deref() == Some("card") {
@@ -229,35 +279,72 @@ pub(crate) fn fill_list(state: &Shared, ui: &Rc<Ui>) {
     let dark = st.s.chart.theme.dark;
     let (show_futures, now) = (st.s.prefs.show_futures_names, chartizer_core::names::now());
     let mut rows = vec![];
+    let (folded, list_id) = (lists::collapsed(), st.lists.current().id.clone());
+    let badges = lists::delay_badges(&st.lists.current().symbols.iter().filter(|s| watchlist::section(s).is_none()).cloned().collect::<Vec<_>>());
+    let mut hidden = false;
     for (index, s) in st.lists.current().symbols.iter().enumerate() {
         if let Some(sec) = watchlist::section(s) {
-            let l = gtk::Label::builder().label(sec).xalign(0.0).css_classes(["caption-heading", "dim-label"]).margin_top(10).margin_start(12).build();
-            let row = gtk::ListBoxRow::builder().child(&l).activatable(false).selectable(false).build();
+            // The header: a chevron and the name; a click collapses or expands the section.
+            hidden = folded.contains(&format!("{list_id}|{}", sec.to_uppercase()));
+            let hb = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(4).margin_top(10).margin_start(8).build();
+            hb.append(&gtk::Image::builder().icon_name(if hidden { "pan-end-symbolic" } else { "pan-down-symbolic" }).pixel_size(12).css_classes(["dim-label"]).build());
+            hb.append(&gtk::Label::builder().label(sec).xalign(0.0).css_classes(["caption-heading", "dim-label"]).build());
+            let row = gtk::ListBoxRow::builder().child(&hb).activatable(false).selectable(false).tooltip_text(if hidden { "Expand" } else { "Collapse" }).build();
+            let click = gtk::GestureClick::builder().button(1).build();
+            {
+                let (state, ui, sec) = (state.clone(), ui.clone(), sec.to_string());
+                click.connect_released(move |_, _, _, _| {
+                    let (state, ui, sec) = (state.clone(), ui.clone(), sec.clone());
+                    glib::idle_add_local_once(move || lists::toggle_collapsed(&state, &ui, &sec));
+                });
+            }
+            row.add_controller(click);
             ui.list.append(&row);
             rows.push((row, index));
             continue;
         }
+        if hidden {
+            continue;
+        }
         let hb = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).margin_start(12).margin_end(12).margin_top(6).margin_bottom(6).build();
+        hb.append(&logos::widget(s, 20));
         // The ticker over its name ("Corn · Dec 2026" for futures), then price and change.
         let names = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
-        let name = gtk::Label::builder().label(display(s)).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+        let name = gtk::Label::builder().label(display(s)).xalign(0.0).width_chars(5).ellipsize(gtk::pango::EllipsizeMode::End).build();
         name.add_css_class("heading");
+        // The ticker, then its "D" / "EOD" badge when the feed is delayed or end of day.
+        let top = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(3).build();
+        top.append(&name);
+        if let Some((b, delayed, tip)) = badges.get(s) {
+            let color = if *delayed { "#FF9800" } else { "alpha(currentColor, 0.55)" };
+            let l = gtk::Label::builder().use_markup(true).valign(gtk::Align::Start).tooltip_text(tip.as_str()).build();
+            l.set_markup(&format!("<span size='x-small' weight='bold'{}>{b}</span>", if *delayed { format!(" foreground='{color}'") } else { String::new() }));
+            if !*delayed {
+                l.add_css_class("dim-label");
+            }
+            top.append(&l);
+        }
         let sub_text = chartizer_core::names::subtitle(s, show_futures, now);
         let sub = gtk::Label::builder().label(&sub_text).xalign(0.0).visible(!sub_text.is_empty()).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["caption", "dim-label"]).build();
-        names.append(&name);
+        names.append(&top);
         names.append(&sub);
         hb.append(&names);
         let price = gtk::Label::builder().xalign(1.0).css_classes(["numeric"]).build();
+        let ext = gtk::Label::builder().xalign(1.0).visible(false).css_classes(["caption", "dim-label", "numeric"]).build();
+        let last = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).build();
+        last.append(&price);
+        last.append(&ext);
         let chg = gtk::Label::builder().xalign(1.0).width_chars(8).css_classes(["numeric"]).build();
         if let Some(q) = st.quotes.get(s) {
             price.set_label(&fmt(q.price));
+            lists::set_ext(&ext, q);
             chg.set_markup(&lists::change_markup(q, dark));
         }
-        hb.append(&price);
+        hb.append(&last);
         hb.append(&chg);
         let row = gtk::ListBoxRow::builder().child(&hb).build();
         row.set_widget_name(s);
-        lists::register_row(s, lists::RowWidgets { row: row.clone(), price, change: chg, subtitle: sub });
+        lists::register_row(s, lists::RowWidgets { row: row.clone(), price, change: chg, subtitle: sub, ext });
         ui.list.append(&row);
         rows.push((row, index));
     }
@@ -268,6 +355,29 @@ pub(crate) fn fill_list(state: &Shared, ui: &Rc<Ui>) {
 }
 
 fn build(app: &adw::Application) {
+    build_window(app, None);
+    // Debug hook: CHARTIZER_NEW_WINDOW=1 opens a second window on QQQ (CI screenshots).
+    if env("CHARTIZER_NEW_WINDOW").is_some() {
+        glib::timeout_add_local_once(std::time::Duration::from_millis(2500), || {
+            if let Some((s, u)) = windows::get(1) {
+                let (s2, u2) = if env("CHARTIZER_NEW_WINDOW").as_deref() == Some("tab") { windows::open_tab(&s, &u) } else { windows::open(&s) };
+                s2.borrow_mut().s.symbol = "QQQ".into();
+                load(&s2, &u2);
+            }
+        });
+    }
+}
+
+/// A window: the first at start (`from` None: the saved chart and grid, the debug hooks, AI control's server, sync,
+/// the quote stream), or another opened from `from` (its chart copied).
+pub(crate) fn build_window(app: &adw::Application, from: Option<&Shared>) -> (Shared, Rc<Ui>) {
+    build_tab(app, from, None)
+}
+
+/// A chart tab: in a new window (`host` None), or a new tab of `host`'s window next to it.
+pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Option<&Rc<Ui>>) -> (Shared, Rc<Ui>) {
+    let first = from.is_none();
+    HOOKS_OFF.with(|h| h.set(!first));
     let mut s = Session::new(false);
     if let Some(sym) = env("CHARTIZER_SYMBOL") {
         s.symbol = sym;
@@ -275,7 +385,7 @@ fn build(app: &adw::Application) {
     if let Some(i) = env("CHARTIZER_INTERVAL").and_then(|s| Interval::from_name(&s)) {
         s.interval = i;
     }
-    let state: Shared = Rc::new(RefCell::new(State { s, lists: load_lists(), quotes: HashMap::new(), loading: 0, drag_last: 0.0, drag_drawing: false, drag_scale: None, grid: grid::Grid::default() }));
+    let state: Shared = Rc::new(RefCell::new(State { s, lists: load_lists(), quotes: HashMap::new(), loading: 0, drag_last: 0.0, drag_drawing: false, drag_scale: None, drag_pane: false, grid: grid::Grid::default() }));
     settings::load(&state);
     prefs::load(&state);
     portfolios::init();
@@ -288,6 +398,17 @@ fn build(app: &adw::Application) {
     }
     if env("CHARTIZER_DARK").is_some() {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
+    }
+    if let Some(f) = from {
+        // The chart it was opened from (its settings, symbol and timeframe); a single chart.
+        let (settings, sym, iv) = {
+            let f = f.borrow();
+            (f.s.settings_json(), f.s.symbol.clone(), f.s.interval)
+        };
+        let mut st = state.borrow_mut();
+        st.s.apply_settings(&settings);
+        st.s.symbol = sym;
+        st.s.interval = iv;
     }
     apply_theme(&mut state.borrow_mut());
 
@@ -308,6 +429,7 @@ fn build(app: &adw::Application) {
     let legend_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).halign(gtk::Align::Start).valign(gtk::Align::Start).build();
     legend_box.append(&legend);
     legend_box.append(&compare_chips);
+    legend_box.append(&feeds::perp_label(&state));
     overlay.add_overlay(&legend_box);
 
     // Sidebar: the watchlist.
@@ -319,10 +441,13 @@ fn build(app: &adw::Application) {
     side_header.pack_end(&add_button);
     let side = adw::ToolbarView::new();
     side.add_top_bar(&side_header);
+    let list_tabs = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(6).margin_start(10).margin_end(10).margin_bottom(6).css_classes(["list-tabs"]).build();
+    let tabs_scroll = gtk::ScrolledWindow::builder().child(&list_tabs).vscrollbar_policy(gtk::PolicyType::Never).hscrollbar_policy(gtk::PolicyType::External).build();
+    side.add_top_bar(&tabs_scroll);
     side.set_content(Some(&scroller));
 
     // Header bar: symbol, timeframe, chart type, indicators.
-    let search = gtk::SearchEntry::builder().placeholder_text("Symbol, name or formula").width_chars(20).search_delay(150).build();
+    let search = gtk::SearchEntry::builder().placeholder_text("Symbol, name or formula").width_chars(14).search_delay(150).build();
     let tf = timeframes::widgets();
     let type_names: Vec<&str> = ChartType::ALL.iter().map(|t| t.name()).collect();
     let type_drop = gtk::DropDown::from_strings(&type_names);
@@ -333,14 +458,16 @@ fn build(app: &adw::Application) {
     ind_box.set_margin_bottom(6);
     let ind_scroll = gtk::ScrolledWindow::builder().child(&ind_box).min_content_height(420).min_content_width(260).build();
     let ind_pop = gtk::Popover::builder().child(&ind_scroll).build();
-    let ind_btn = gtk::MenuButton::builder().label("Indicators").popover(&ind_pop).tooltip_text("Indicators").build();
+    let ind_btn = gtk::MenuButton::builder().label("Indicators").popover(&ind_pop).tooltip_text("Indicators (Ctrl+/)").build();
     let scale_capsule = scale::capsule();
     overlay.add_overlay(&scale_capsule.widget);
 
     let header = adw::HeaderBar::new();
     header.pack_start(&search);
     let tf_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    tf_box.append(&tf.chips);
+    // The chips scroll sideways when the header is short of room, so the buttons after them stay on screen.
+    let chips_scroll = gtk::ScrolledWindow::builder().child(&tf.chips).hscrollbar_policy(gtk::PolicyType::External).vscrollbar_policy(gtk::PolicyType::Never).propagate_natural_width(true).min_content_width(120).build();
+    tf_box.append(&chips_scroll);
     tf_box.append(&tf.picker);
     header.pack_start(&tf_box);
     header.pack_start(&type_drop);
@@ -354,17 +481,40 @@ fn build(app: &adw::Application) {
     toast.set_child(Some(&content));
 
     let split = adw::OverlaySplitView::builder().sidebar(&side).content(&toast).min_sidebar_width(240.0).max_sidebar_width(320.0).build();
-    let window = adw::ApplicationWindow::builder().application(app).title("Chartizer").default_width(1360).default_height(860).width_request(360).height_request(400).content(&split).build();
-    let bp = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 760sp").unwrap());
+    let actions = gio::SimpleActionGroup::new();
+    split.insert_action_group("win", Some(&actions));
+    let shortcuts = gtk::ShortcutController::new();
+    split.add_controller(shortcuts.clone());
+    let (window, tabs, bp) = match host {
+        Some(h) => (h.window.clone(), h.tabs.clone(), h.breakpoint.clone()),
+        None => {
+            let tabs = adw::TabView::new();
+            let bar = adw::TabBar::builder().view(&tabs).autohide(true).build();
+            let body = adw::ToolbarView::new();
+            body.add_top_bar(&bar);
+            body.set_content(Some(&tabs));
+            let window = adw::ApplicationWindow::builder().application(app).title("Chartizer").default_width(1360).default_height(860).width_request(360).height_request(400).content(&body).build();
+            let bp = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 760sp").unwrap());
+            window.add_breakpoint(bp.clone());
+            (window, tabs, bp)
+        }
+    };
     bp.add_setter(&split, "collapsed", Some(&true.to_value()));
-    window.add_breakpoint(bp);
+    let page = match host.map(|h| h.page()) {
+        Some(p) => tabs.add_page(&split, Some(&p)),
+        None => tabs.append(&split),
+    };
+    page.set_title("Chartizer");
 
-    let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone(), legend_box: legend_box.clone(), tf, scale: scale_capsule, type_drop: type_drop.clone(), syncing: Default::default(), refresh_studies: RefCell::new(None), compare_chips: compare_chips.clone(), compare_list: gtk::Box::new(gtk::Orientation::Vertical, 2), refresh_tools: RefCell::new(None), split: split.clone(), search: search.clone() });
+    let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone(), list_tabs, legend_box: legend_box.clone(), tf, scale: scale_capsule, type_drop: type_drop.clone(), syncing: Default::default(), refresh_studies: RefCell::new(None), compare_chips: compare_chips.clone(), compare_list: gtk::Box::new(gtk::Orientation::Vertical, 2), refresh_tools: RefCell::new(None), split: split.clone(), search: search.clone(), actions: actions.clone(), shortcuts, tabs: tabs.clone(), breakpoint: bp });
     timeframes::install(&state, &ui);
     scale::install(&state, &ui);
+    let style_btn = style::button(&state, &ui);
+    header.pack_start(&style_btn);
     let compare_btn = compare::button(&state, &ui);
     header.pack_start(&compare_btn);
-    header.pack_start(&feeds::button(&state, &ui));
+    let feed_btn = feeds::button(&state, &ui);
+    header.pack_start(&feed_btn);
     let layout_btn = grid::layout_button(&state, &ui);
     let grid_btn = grid::grid_button(&state, &ui);
     // The primary menu: Settings (Ctrl+,).
@@ -376,37 +526,75 @@ fn build(app: &adw::Application) {
         tools.append(Some("Options"), Some("win.options"));
         tools.append(Some("Portfolios"), Some("win.portfolios"));
         menu.append_section(None, &tools);
+        let file = gio::Menu::new();
+        file.append(Some("New Window"), Some("win.new-window"));
+        file.append(Some("New Tab"), Some("win.new-tab"));
+        menu.append_section(None, &file);
+        let edit = gio::Menu::new();
+        edit.append(Some("Undo"), Some("win.undo"));
+        edit.append(Some("Redo"), Some("win.redo"));
+        menu.append_section(None, &edit);
+        undo::install(&state, &ui);
         let general = gio::Menu::new();
         general.append(Some("Settings"), Some("win.settings"));
+        general.append(Some("Keyboard Shortcuts"), Some("win.show-shortcuts"));
         menu.append_section(None, &general);
         let primary = gtk::MenuButton::builder().icon_name("open-menu-symbolic").tooltip_text("Main menu").menu_model(&menu).primary(true).build();
         header.pack_end(&primary);
         let act = gio::SimpleAction::new("settings", None);
         let (st2, ui2) = (state.clone(), ui.clone());
         act.connect_activate(move |_, _| prefs::open(&st2, &ui2));
-        window.add_action(&act);
-        app.set_accels_for_action("win.settings", &["<Control>comma"]);
+        actions.add_action(&act);
+        ui.accel("win.settings", &["<Control>comma"]);
         let act = gio::SimpleAction::new("financials", None);
         let (st3, ui3) = (state.clone(), ui.clone());
         act.connect_activate(move |_, _| financials::open(&st3, &ui3));
-        window.add_action(&act);
-        app.set_accels_for_action("win.financials", &["<Control><Shift>f"]);
+        actions.add_action(&act);
+        ui.accel("win.financials", &["<Control>e", "<Control><Shift>f"]);
         let act = gio::SimpleAction::new("curve", None);
         let (st5, ui5) = (state.clone(), ui.clone());
         act.connect_activate(move |_, _| curve::open(&st5, &ui5));
-        window.add_action(&act);
+        actions.add_action(&act);
         let act = gio::SimpleAction::new("options", None);
         let (st4, ui4) = (state.clone(), ui.clone());
         act.connect_activate(move |_, _| options::open(&st4, &ui4));
-        window.add_action(&act);
-        app.set_accels_for_action("win.options", &["<Control><Shift>o"]);
+        actions.add_action(&act);
+        ui.accel("win.options", &["<Control>o", "<Control><Shift>o"]);
         let act = gio::SimpleAction::new("portfolios", None);
         let (st6, ui6) = (state.clone(), ui.clone());
         act.connect_activate(move |_, _| portfolios::open(&st6, &ui6));
-        window.add_action(&act);
+        actions.add_action(&act);
     }
     header.pack_end(&layout_btn);
     header.pack_end(&grid_btn);
+    // The Mac's shortcuts (Ctrl for ⌘): symbol search, compare, indicators, save the layout.
+    {
+        let add = |name: &str, keys: &[&str], f: Box<dyn Fn()>| {
+            let a = gio::SimpleAction::new(name, None);
+            a.connect_activate(move |_, _| f());
+            actions.add_action(&a);
+            ui.accel(&format!("win.{name}"), keys);
+        };
+        let s2 = search.clone();
+        add("symbol-search", &["<Control>k"], Box::new(move || {
+            s2.grab_focus();
+        }));
+        let st2 = state.clone();
+        add("new-window", &["<Control>n"], Box::new(move || {
+            windows::open(&st2);
+        }));
+        let (st3, ui3) = (state.clone(), ui.clone());
+        add("new-tab", &["<Control>t"], Box::new(move || {
+            windows::open_tab(&st3, &ui3);
+        }));
+        let c2 = compare_btn.clone();
+        add("compare", &["<Control><Shift>k"], Box::new(move || c2.popup()));
+        let i2 = ind_btn.clone();
+        add("indicators", &["<Control>slash"], Box::new(move || i2.popup()));
+        ui.accel("win.layout-save", &["<Control>s"]);
+        let w2 = window.clone();
+        add("show-shortcuts", &["<Control>question"], Box::new(move || shortcuts::window(&w2).present()));
+    }
     {
         // The legend follows the active chart's frame when the window resizes.
         let (state, ui) = (state.clone(), ui.clone());
@@ -491,6 +679,13 @@ fn build(app: &adw::Application) {
             let mut st = state.borrow_mut();
             let (x, y) = grid::local(&st, x, y);
             st.drag_last = 0.0;
+            // On an indicator pane's axis: the drag stretches that pane.
+            st.drag_pane = st.s.chart.active_tool.is_none() && st.s.command(&json!({"cmd":"paneAxisBegin","x":x,"y":y}))["pane"].is_u64();
+            if st.drag_pane {
+                st.drag_scale = None;
+                st.drag_drawing = false;
+                return;
+            }
             // On the price axis: the drag stretches the scale instead of panning.
             if st.s.chart.active_tool.is_none() && st.s.command(&json!({"cmd":"scaleDragBegin","x":x,"y":y}))["axis"] == true {
                 st.drag_scale = Some(false);
@@ -508,6 +703,12 @@ fn build(app: &adw::Application) {
                 return;
             }
             let mut st = state.borrow_mut();
+            if st.drag_pane {
+                st.s.command(&json!({"cmd":"paneAxisTo","dy":dy}));
+                drop(st);
+                ui.area.queue_draw();
+                return;
+            }
             if let Some(moved) = st.drag_scale {
                 // A few points of travel first, so a click on the axis doesn't turn auto-fit off.
                 if moved || dy.abs() > 3.0 {
@@ -537,6 +738,14 @@ fn build(app: &adw::Application) {
         let (state, ui) = (state.clone(), ui.clone());
         drag.connect_drag_end(move |_, _, _| {
             if grid::divider_end(&state) {
+                return;
+            }
+            if std::mem::take(&mut state.borrow_mut().drag_pane) {
+                let r = state.borrow_mut().s.command(&json!({"cmd":"paneAxisEnd"}));
+                if !r["stretch"].is_null() {
+                    settings::save(&state);
+                }
+                ui.area.queue_draw();
                 return;
             }
             let scaled = state.borrow_mut().drag_scale.take();
@@ -575,6 +784,10 @@ fn build(app: &adw::Application) {
                 st.s.chart.pan(-dx * if precise { 1.0 } else { 40.0 } / per_bar * per_bar, pw);
             } else {
                 st.s.chart.zoom(1.0 + dy * if precise { 0.01 } else { 0.1 }, pw);
+                drop(st);
+                zoom::remember(&state);
+                ui.area.queue_draw();
+                return glib::Propagation::Stop;
             }
             drop(st);
             ui.area.queue_draw();
@@ -619,6 +832,10 @@ fn build(app: &adw::Application) {
                 if r["placed"].as_bool() == Some(true) {
                     settings::save(&state);
                 }
+                // No drawing hit: a line, the volume or a profile, selected (Delete removes it).
+                if r["consumed"] != true {
+                    series::click(&state, x, y);
+                }
                 refresh_tools();
                 ui.area.queue_draw();
             }
@@ -629,6 +846,19 @@ fn build(app: &adw::Application) {
         click.connect_pressed(move |_, n, x, y| {
             if n == 2 && grid::divider_even(&state, &ui, x, y) {
                 return;
+            }
+            // A double-click on an indicator pane's axis: that pane fitted again.
+            if n == 2 {
+                let hit = {
+                    let mut st = state.borrow_mut();
+                    let (lx, ly) = grid::local(&st, x, y);
+                    st.s.command(&json!({"cmd":"paneAxisReset","x":lx,"y":ly}))["pane"].is_u64()
+                };
+                if hit {
+                    settings::save(&state);
+                    ui.area.queue_draw();
+                    return;
+                }
             }
             // A double-click on the price axis: auto-fit back on.
             if n == 2 && scale::on_axis(&state.borrow(), x, y) {
@@ -644,15 +874,40 @@ fn build(app: &adw::Application) {
         });
     }
     area.add_controller(click);
+    // Right-click: the chart's menu (visual order, remove, reset view).
+    series::install(&state, &ui);
+    let right = gtk::GestureClick::builder().button(3).build();
+    {
+        let (state, ui) = (state.clone(), ui.clone());
+        right.connect_pressed(move |_, _, x, y| {
+            let (lx, ly) = grid::local(&state.borrow(), x, y);
+            series::menu(&state, &ui, x, y, lx, ly);
+        });
+    }
+    area.add_controller(right);
     // Escape stops placing a drawing; Delete removes the selected one.
     let keys = gtk::EventControllerKey::new();
     {
         let (state, ui, refresh_tools) = (state.clone(), ui.clone(), refresh_tools.clone());
-        keys.connect_key_pressed(move |_, key, _, _| {
+        keys.connect_key_pressed(move |_, key, _, mods| {
             let cmd = match key {
                 gdk::Key::Escape => json!({"cmd":"setTool","tool":null}),
-                gdk::Key::Delete | gdk::Key::BackSpace => json!({"cmd":"deleteSelected"}),
-                _ => return glib::Propagation::Proceed,
+                gdk::Key::Delete | gdk::Key::BackSpace => {
+                    if series::delete_selected(&state, &ui) {
+                        return glib::Propagation::Stop;
+                    }
+                    json!({"cmd":"deleteSelected"})
+                }
+                // Typing a letter or digit on the chart starts a symbol search with it (as on the Mac).
+                k => match k.to_unicode().filter(|c| c.is_ascii_alphanumeric()) {
+                    Some(c) if (mods & (gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK | gdk::ModifierType::SUPER_MASK)).is_empty() => {
+                        ui.search.grab_focus();
+                        ui.search.set_text(&c.to_ascii_uppercase().to_string());
+                        ui.search.set_position(-1);
+                        return glib::Propagation::Stop;
+                    }
+                    _ => return glib::Propagation::Proceed,
+                },
             };
             state.borrow_mut().s.command(&cmd);
             settings::save(&state);
@@ -675,6 +930,7 @@ fn build(app: &adw::Application) {
                 return;
             }
             state.borrow_mut().s.chart.style.kind = ChartType::ALL[d.selected() as usize];
+            settings::save(&state);
             ui.area.queue_draw();
         });
     }
@@ -707,12 +963,15 @@ fn build(app: &adw::Application) {
     }
     // Debug hook: CHARTIZER_WATCHLIST_OPS, a JSON array of watchlist edits applied at start (CI screenshots).
     if let Some(ops) = env("CHARTIZER_WATCHLIST_OPS").and_then(|j| serde_json::from_str::<Vec<serde_json::Value>>(&j).ok()) {
-        for op in ops {
+        // Once per config folder: a list it makes (by id) that is already there means the edits ran before.
+        let done = ops.iter().any(|op| op["op"] == "newList" && op["id"].as_str().is_some_and(|id| state.borrow().lists.watchlists.iter().any(|w| w.id == id)));
+        for op in ops.into_iter().filter(|_| !done) {
             state.borrow_mut().lists.apply(&op);
         }
         lists::rebuild_menu(&state, &ui);
     }
     save_lists(&state.borrow().lists);
+    lists::collapse_hook(&state);
     lists::list_symbols_hook(&state);
     fill_list(&state, &ui);
     {
@@ -721,18 +980,22 @@ fn build(app: &adw::Application) {
         window.connect_is_active_notify(move |_| lists::stream_set(&state, &ui));
     }
     window.present();
+    tabs.set_selected_page(&page);
     // Debug hook: CHARTIZER_POPUP=lists | add | compare | studies | averages | row:N opens that menu (CI screenshots).
     if let Some(p) = env("CHARTIZER_POPUP") {
-        let (state, ui, add_button, compare_btn, grid_btn, layout_btn) = (state.clone(), ui.clone(), add_button.clone(), compare_btn.clone(), grid_btn.clone(), layout_btn.clone());
+        let (state, ui, add_button, compare_btn, grid_btn, layout_btn, style_btn, feed_btn) = (state.clone(), ui.clone(), add_button.clone(), compare_btn.clone(), grid_btn.clone(), layout_btn.clone(), style_btn.clone(), feed_btn.clone());
         glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || match p.as_str() {
             "lists" => ui.list_button.popup(),
             "studies" | "averages" => settings::open(&state, &ui, &p),
             "add" => add_button.popup(),
             "compare" => compare_btn.popup(),
+            "style" => style_btn.popup(),
+            "feed" => feed_btn.popup(),
             "grid" => grid_btn.popup(),
             "timeframes" => ui.tf.picker.popup(),
             "layouts" => layout_btn.popup(),
             "prefs" => prefs::open(&state, &ui),
+            "shortcuts" => shortcuts::window(&ui.window).present(),
             "sync" => prefs::open_dialog(&state, &ui).set_visible_page_name("sync"),
             "data-sources" => prefs::open_dialog(&state, &ui).set_visible_page_name("data-sources"),
             "theme-edit" => themes::open_editor_hook(&state, &ui),
@@ -758,12 +1021,21 @@ fn build(app: &adw::Application) {
             search.set_text(&q);
         });
     }
+    // Debug hook: CHARTIZER_IMPORT=<file> merges an exported settings file in at start (Settings > Sync > Import…).
+    if let Some(p) = env("CHARTIZER_IMPORT") {
+        println!("{}", sync::import_from(&state, &ui, &p));
+    }
     load(&state, &ui);
-    grid::restore(&state, &ui);
-    control::init(&state, &ui);
-    sync::init(&state, &ui);
-    sources::init();
-    lists::start_stream(&state, &ui);
+    windows::add(&state, &ui);
+    if first {
+        grid::restore(&state, &ui);
+        control::init(&state, &ui);
+        sync::init(&state, &ui);
+        sources::init();
+        lists::start_stream(&state, &ui);
+    }
+    HOOKS_OFF.with(|h| h.set(false));
+    (state, ui)
 }
 
 fn main() -> glib::ExitCode {

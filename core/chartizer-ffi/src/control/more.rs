@@ -100,7 +100,7 @@ pub const SHELL_SUPPORT: &[(&str, &[&str])] = &[
     ("new_window", &["mac", "linux", "windows"]),
     ("close_window", &["mac", "linux", "windows"]),
     ("list_tabs", &["mac", "linux", "windows"]),
-    ("new_tab", &["mac", "windows"]),
+    ("new_tab", &["mac", "linux", "windows"]),
     ("select_tab", &["mac", "linux", "windows"]),
     ("close_tab", &["mac", "linux", "windows"]),
     ("show_watchlist", &["mac", "linux", "windows"]),
@@ -551,12 +551,23 @@ fn edit_state() -> Value {
     json!({"can_undo": u, "can_redo": r})
 }
 
-/// `note_edit`: the shell is about to apply a change the person made.
-pub(super) fn note_edit(ctx: &mut Ctx) -> Value {
+/// The state an edit puts back, as `edit_snapshot` gives it ({chart, files, builder}): for a shell that notes the
+/// person's changes after they happen (`note_edit` with `before`).
+pub(super) fn edit_snapshot(ctx: &Ctx) -> Value {
+    let s = snap_now(ctx);
+    json!({"chart": s.chart, "files": s.files, "builder": s.builder})
+}
+
+/// `note_edit`: the shell is about to apply a change the person made, or (`before`: an `edit_snapshot` taken
+/// earlier) has just applied one and hands the state from before it.
+pub(super) fn note_edit(ctx: &mut Ctx, before: Option<&Value>) -> Value {
     let t = now();
     let fresh = HISTORY.lock().map(|h| t - h.last_note > 1.0).unwrap_or(false);
     if fresh {
-        let snap = snap_now(ctx);
+        let snap = match before.filter(|b| b.is_object()) {
+            Some(b) => Snap { chart: b["chart"].clone(), files: b["files"].clone(), builder: b["builder"].clone() },
+            None => snap_now(ctx),
+        };
         push_edit(snap);
     }
     if let Ok(mut h) = HISTORY.lock() {

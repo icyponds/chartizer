@@ -17,7 +17,7 @@ jobs:
       - name: GTK 4 and libadwaita
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev xvfb fonts-inter fonts-dejavu-core dbus-x11 adwaita-icon-theme
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev xvfb fonts-inter fonts-dejavu-core fonts-noto-color-emoji dbus-x11 adwaita-icon-theme
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -55,7 +55,25 @@ jobs:
             call 22 list_tabs '{}'; call 23 new_tab '{}'; call 24 open_settings '{"section":"sync"}'; call 25 open_settings '{"close":true}'
             call 26 open_panel '{"panel":"search","query":"spy"}'; call 27 open_panel '{"panel":"none"}'
             call 28 show_event_card '{"type":"next_earnings"}'; call 29 list_windows '{}'; call 30 select_tab '{"window":1}'
-            call 31 close_window '{"window":2}'; } | ../../core/target/release/chartizer-mcp > mcp.out
+            call 31 close_window '{"window":2}'
+            call 32 set_preferences '{"extended_hours_color":"#2962FF","extended_hours_opacity":25}'
+            call 33 show_watchlist '{"shown":true}'; call 34 collapse_section '{"name":"stocks","collapsed":true}'; call 35 screenshot '{}'
+            call 36 export_settings "{\"path\":\"$RUNNER_TEMP/cz-export.json\"}"; call 37 import_settings "{\"path\":\"$RUNNER_TEMP/cz-export.json\"}"
+            call 38 set_chart_style '{"style":{"thickness":0.3,"upBody":"#26A69A"}}'
+            call 39 list_index_feeds '{"symbol":"NAS100"}'; call 40 set_index_feed '{"symbol":"NAS100","feed":"cash"}'
+            call 41 get_perp_stats '{"symbol":"HYPERLIQUID:BTCUSD.P"}'; call 42 set_index_feed '{"symbol":"NAS100","feed":"automatic"}'
+            sleep 3; call 43 set_zoom '{"width":12}'; sleep 1; call 44 set_timeframe '{"timeframe":"1h"}'; sleep 3; call 45 get_zoom '{}'
+            call 46 set_preferences '{"drawing_tools_folded":true}'; sleep 1; call 47 screenshot '{}'
+            call 48 set_preferences '{"drawing_tools_folded":false}'
+            call 49 set_option_columns '{"columns":["bid","ask","iv","delta"]}'
+            call 50 build_strategy '{"symbol":"SPY","preset":"Bull call spread"}'; sleep 4; call 51 save_strategy '{"name":"Agent spread"}'
+            call 52 list_strategies '{}'
+            call 53 new_window '{}'; sleep 3; call 54 list_windows '{}'; call 55 list_tabs '{}'; call 56 close_window '{"window":2}'; sleep 1
+            call 57 list_windows '{}'; call 58 close_window '{"window":1}'
+            call 59 undo '{}'; sleep 3; call 60 list_windows '{}'; call 61 set_grid '{"rows":2,"cols":2,"window":1}'; sleep 2; call 62 list_windows '{}'
+            call 63 undo '{}'; sleep 2; call 64 list_windows '{}'
+            call 65 new_tab '{"window":1,"symbol":"MSFT"}'; sleep 3; call 66 list_tabs '{}'; call 67 screenshot '{}'
+            call 68 select_tab '{"window":1}'; call 69 list_tabs '{}'; call 70 close_tab '{"window":3}'; sleep 1; call 71 list_tabs '{}'; } | ../../core/target/release/chartizer-mcp > mcp.out
           python3 - <<'PY'
           import json
           r = {m["id"]: m for m in map(json.loads, open("mcp.out"))}
@@ -98,12 +116,86 @@ jobs:
           assert text(20)["charts"][1]["symbol"] == "MSFT"
           assert text(21)["watchlist_shown"] is False
           assert text(22)[0]["showing"] == 1
-          assert r[23]["result"].get("isError") and "isn't available on Linux" in r[23]["result"]["content"][0]["text"], r[23]
+          assert text(23)["window"] == 2, text(23)
           for i in (24, 25, 26, 27, 28, 30):
               ok(i)
           w = text(29)
-          assert len(w) == 1 and w[0]["layout"] and w[0]["watchlist_shown"] is False, w
-          assert r[31]["result"].get("isError") and "there are 1" in r[31]["result"]["content"][0]["text"], r[31]
+          assert len(w) == 2 and w[0]["layout"] and w[0]["watchlist_shown"] is False, w
+          ok(31)
+          # Extended-hours shading (the Chart style popover's settings, item 17).
+          p = text(32)
+          assert p["extended_hours_color"] == "#2962FF" and p["extended_hours_opacity"] == 25, p
+          # A collapsed section (item 3): written to prefs.json, the rows under it hidden (screenshot kept).
+          ok(33); ok(34)
+          import base64, os, glob
+          os.makedirs("shots", exist_ok=True)
+          open("shots/mcp-collapsed-stocks.png", "wb").write(base64.b64decode(ok(35)["data"]))
+          prefs = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/prefs.json"))
+          assert any(k.endswith("|STOCKS") for k in prefs["watchlist.collapsed"]), prefs
+          # Settings export / import (item 18): the file holds the watchlists; importing it again changes nothing.
+          ok(36)
+          b = json.load(open(os.environ["RUNNER_TEMP"] + "/cz-export.json"))
+          assert b["chartizer"] == 1 and "watchlists.json" in b["files"] and "prefs.json" in b["files"], b.keys()
+          assert text(37)["changed"] == [], text(37)
+          # Chart style (item 6): the change is the chart's, saved with it.
+          cs = text(38)
+          assert abs(cs["thickness"] - 0.3) < 1e-9 and cs["upBody"] == "#26A69A", cs
+          saved = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/chart.json"))
+          assert abs(saved["chartStyle"]["thickness"] - 0.3) < 1e-9, saved.get("chartStyle")
+          # Index sources and perpetual stats (items 1, 2).
+          ix = text(39)
+          assert ix["index"] == "Nasdaq 100" and [f["feed"] for f in ix["feeds"]] == ["perp", "futures", "cash"], ix
+          assert text(40) == {"symbol": "NAS100", "feed": "cash", "shows": "NDX"}, text(40)
+          ps = text(41)
+          assert ps["funding_period"] == "1h" and ps["line"].startswith("funding "), ps
+          assert text(42)["feed"] == "automatic"
+          # Zoom remembered as a candle width across timeframes (item 7), saved for the next start.
+          assert abs(text(43)["candle_width"] - 12) < 0.6, text(43)
+          ok(44)
+          assert abs(text(45)["candle_width"] - 12) < 1.2, text(45)
+          z = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/zoom.json"))
+          assert abs(z["*"] - 12) < 1.2, z
+          # The drawing-tools strip folds and unfolds through AI control, remembered in prefs.json (item 10).
+          ok(46); ok(48)
+          open("shots/mcp-tools-folded.png", "wb").write(base64.b64decode(ok(47)["data"]))
+          p = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/prefs.json"))
+          assert "draw.railCollapsed" not in p, p
+          # The chain's columns (item 12): the key the Options window's Columns menu reads.
+          ok(49)
+          p = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/prefs.json"))
+          assert p["options.columns"] == ["bid", "ask", "iv", "delta"], p
+          # Saved strategies (item 13): the agent's strategy saved in strategies.json, listed back.
+          ok(50); ok(51)
+          assert any(x["name"] == "Agent spread" for x in text(52)), text(52)
+          sv = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/strategies.json"))
+          assert any(x["name"] == "Agent spread" for x in sv), sv
+          # Several windows (item 22 / 23): a second window opens, is listed and closes; the first stays.
+          assert text(53)["window"] == 2, text(53)
+          assert [w["window"] for w in text(54)] == [1, 2], text(54)
+          assert len(text(55)) == 2, text(55)
+          ok(56)
+          assert [w["window"] for w in text(57)] == [1], text(57)
+          assert r[58]["result"].get("isError") and "main window stays open" in r[58]["result"]["content"][0]["text"], r[58]
+          # Undoing them (item 23): the closed window comes back, a grid change goes back.
+          ok(59)
+          assert [w["window"] for w in text(60)] == [1, 2], text(60)
+          ok(61)
+          assert text(62)[0]["layout"] != text(60)[0]["layout"], (text(60), text(62))
+          ok(63)
+          assert text(64)[0]["layout"] == text(60)[0]["layout"], (text(60), text(64))
+          # Window tabs (item 22): a tab next to window 1, listed in its group, shown, saved in grid.json; closed.
+          assert text(65)["window"] == 3, text(65)
+          g = [x for x in text(66) if any(t["window"] == 1 for t in x["tabs"])][0]
+          assert [t["window"] for t in g["tabs"]] == [1, 3] and g["showing"] == 3, text(66)
+          assert any(t["title"] == "MSFT" for t in g["tabs"]), g
+          open("shots/mcp-tabs.png", "wb").write(base64.b64decode(ok(67)["data"]))
+          g = [x for x in text(69) if any(t["window"] == 1 for t in x["tabs"])][0]
+          assert g["showing"] == 1, text(69)
+          ok(70)
+          g = [x for x in text(71) if any(t["window"] == 1 for t in x["tabs"])][0]
+          assert [t["window"] for t in g["tabs"]] == [1], text(71)
+          gj = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/grid.json"))
+          assert "tabs" not in gj, gj
           print("MCP OK")
           PY
           pkill -f target/release/chartizer || true
@@ -136,28 +228,52 @@ jobs:
           run drawings-dark CHARTIZER_DEMO=1 CHARTIZER_DRAW_DEMO=1 CHARTIZER_DARK=1
           run events-aapl CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=D
           run theme-midnight-tokyo CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=1h CHARTIZER_PREFS='{"appearance":"dark","darkTheme":"midnight","chart.timeZone":"Asia/Tokyo"}'
+          # Extended-hours shading in a color of one's own (Chart style popover).
+          run eth-shading CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=15m CHARTIZER_PREFS='{"chart.extHoursColor":"#2962FF","chart.extHoursOpacity":30}'
           run theme-solar CHARTIZER_DEMO=1 CHARTIZER_PREFS='{"appearance":"light","lightTheme":"solar"}'
           run theme-custom-dark CHARTIZER_DEMO=1 CHARTIZER_THEME_DEMO=1 CHARTIZER_STUDIES=BB,RSI CHARTIZER_PREFS='{"appearance":"dark"}'
           # Watchlist rows: a tick flash kept lit, futures names under the tickers.
           run tick-flash CHARTIZER_DEMO=1 CHARTIZER_FLASH=AAPL
+          # Logos, the post-market line under the price, D (delayed) / EOD badges.
+          run watchlist-badges CHARTIZER_DEMO=1 CHARTIZER_EXT=AAPL,SPY CHARTIZER_LIST_SYMBOLS='AAPL,SPY,CL1!,GC1!,ZCZ26,FRED:SOFR,US10Y,DE10Y,COINBASE:BTCUSD,NVDA/AMD'
+          # A Hyperliquid perpetual: funding and open interest under the legend; an index name's source on its Feed button.
+          run hl-perp CHARTIZER_SYMBOL=HYPERLIQUID:BTCUSD.P CHARTIZER_INTERVAL=1h CHARTIZER_SCREENSHOT_DELAY=6000
+          run index-nas100 CHARTIZER_SYMBOL=NAS100 CHARTIZER_INTERVAL=1h CHARTIZER_SCREENSHOT_DELAY=5000
           run futures-names CHARTIZER_DEMO=1 CHARTIZER_LIST_SYMBOLS='ZC1!,ZCZ26,CL2!,ES1!,GC1!,SPY'
           # The scale capsule (inverted, axis stretched), volume profiles and net dollar volume (venue sums load after
           # the bars: a longer wait).
+          # An indicator pane squeezed on its own axis (RSI's 30 / 70 lines closer together), the price chart untouched.
+          run tools-folded CHARTIZER_DEMO=1 CHARTIZER_TOOLS_FOLDED=1
+          run pane-stretch CHARTIZER_DEMO=1 CHARTIZER_STUDIES=RSI,MACD CHARTIZER_SCALE=pane
           run scale-inverted CHARTIZER_DEMO=1 CHARTIZER_SCALE=invert,stretch
           run volume-profile CHARTIZER_SYMBOL=SPY CHARTIZER_INTERVAL=D CHARTIZER_STUDIES=VPVR,VP CHARTIZER_SCREENSHOT_DELAY=6000
           run net-volume CHARTIZER_SYMBOL=COINBASE:BTCUSD CHARTIZER_INTERVAL=D CHARTIZER_STUDIES='Net $ Vol' CHARTIZER_SCREENSHOT_DELAY=12000
           # Menus and popovers are separate surfaces: capture the whole X screen for those.
           sudo apt-get install -y --no-install-recommends imagemagick >/dev/null
-          screen() { name=$1; shift; Xvfb :77 -screen 0 1440x900x24 & xv=$!; sleep 1
+          screen() { name=$1; shift; Xvfb :77 -screen 0 ${SCREEN_SIZE:-1440x900}x24 & xv=$!; sleep 1
             env DISPLAY=:77 "$@" dbus-run-session ./target/release/chartizer & app=$!
             sleep 10; DISPLAY=:77 import -window root shots/$name.png; kill $app $xv || true; sleep 1; }
           OPS='[{"op":"newList","name":"Swing trades","id":"B0000000-0000-4000-8000-000000000001"},{"op":"addSection","name":"Semis"},{"op":"add","symbol":"NVDA","section":"SEMIS"},{"op":"add","symbol":"AMD"},{"op":"add","symbol":"TSM"},{"op":"addSection","name":"Energy"},{"op":"add","symbol":"XOM"},{"op":"add","symbol":"USOIL"}]'
           screen watchlist-lists CHARTIZER_DEMO=1 CHARTIZER_WATCHLIST_OPS="$OPS" CHARTIZER_POPUP=lists
           screen watchlist-row-menu CHARTIZER_DEMO=1 CHARTIZER_WATCHLIST_OPS="$OPS" CHARTIZER_POPUP=row:3
+          screen watchlist-tabs-collapsed CHARTIZER_DEMO=1 CHARTIZER_WATCHLIST_OPS="$OPS" CHARTIZER_COLLAPSE=ENERGY
           screen watchlist-add CHARTIZER_DEMO=1 CHARTIZER_WATCHLIST_OPS="$OPS" CHARTIZER_POPUP=add
           SET='{"studies":[{"id":"A","kind":"Bollinger Bands","params":[20,2],"colorHex":"#7E57C2"},{"id":"B","kind":"RSI","params":[9],"colorHex":"#E91E63","style":{"source":"hl2"}}],"movingAverages":[{"id":"1","kind":"EMA","length":21,"colorHex":"#FF9800"},{"id":"2","kind":"HMA","length":55,"colorHex":"#00897B","width":2},{"id":"3","kind":"SMA","length":200,"colorHex":"#212121"}]}'
           screen settings-studies CHARTIZER_DEMO=1 CHARTIZER_SETTINGS="$SET" CHARTIZER_POPUP=studies
           screen settings-averages CHARTIZER_DEMO=1 CHARTIZER_SETTINGS="$SET" CHARTIZER_POPUP=averages
+          # VWAP anchored to the week with ±1σ and ±2σ bands: its settings rows, and the chart.
+          VW='{"studies":[{"id":"V","kind":"VWAP","params":[1,2,3],"colorHex":"#2962FF","vw":{"anchor":"W","bands":[true,true,false],"fill":true}}]}'
+          screen settings-vwap CHARTIZER_DEMO=1 CHARTIZER_INTERVAL=15m CHARTIZER_SETTINGS="$VW" CHARTIZER_POPUP=studies
+          # VWAP from a date: the From field and its Quick dates menu.
+          VWD='{"studies":[{"id":"V","kind":"VWAP","params":[1,2,3],"colorHex":"#2962FF","vw":{"anchor":"t:1767225600","bands":[true,false,false],"fill":true}}]}'
+          screen settings-vwap-date CHARTIZER_DEMO=1 CHARTIZER_INTERVAL=15m CHARTIZER_SETTINGS="$VWD" CHARTIZER_POPUP=studies CHARTIZER_DATE_PRESETS=1
+          run vwap-week-bands CHARTIZER_DEMO=1 CHARTIZER_INTERVAL=15m CHARTIZER_SETTINGS="$VW"
+          # The chart's right-click menu over the volume (selected, drawn stronger): Visual order, Arrange all, Hide volume.
+          screen chart-menu-volume CHARTIZER_DEMO=1 CHARTIZER_STUDIES=BB CHARTIZER_CHART_MENU=volume
+          # A click in an indicator pane selects its indicator; the menu there removes it ("Remove RSI").
+          screen chart-menu-pane CHARTIZER_DEMO=1 CHARTIZER_STUDIES=RSI CHARTIZER_CHART_MENU=pane
+          # Undo of the person's own change: RSI then MACD added, one Ctrl+Z (RSI stays, MACD is gone).
+          screen undo-own-change XDG_CONFIG_HOME=$RUNNER_TEMP/undo-config CHARTIZER_DEMO=1 CHARTIZER_UNDO_DEMO=1
           screen search-toyota CHARTIZER_DEMO=1 CHARTIZER_SEARCH=toyota
           screen search-crude CHARTIZER_DEMO=1 CHARTIZER_SEARCH=crude
           screen search-btc-venues CHARTIZER_DEMO=1 CHARTIZER_SEARCH=btc
@@ -171,6 +287,11 @@ jobs:
           rm -f ~/.config/chartizer/grid.json
           screen events-card CHARTIZER_DEMO=1 CHARTIZER_EVENTS=card
           screen prefs CHARTIZER_DEMO=1 CHARTIZER_POPUP=prefs
+          screen keyboard-shortcuts CHARTIZER_DEMO=1 CHARTIZER_POPUP=shortcuts
+          # A second window (Ctrl+N), opened from the first and switched to QQQ.
+          screen two-windows CHARTIZER_DEMO=1 CHARTIZER_NEW_WINDOW=1
+          # Window tabs (Ctrl+T): a second tab on QQQ, the tab bar above both.
+          screen window-tabs XDG_CONFIG_HOME=$RUNNER_TEMP/tabs-config CHARTIZER_DEMO=1 CHARTIZER_NEW_WINDOW=tab
           screen theme-editor CHARTIZER_DEMO=1 CHARTIZER_THEME_DEMO=1 CHARTIZER_POPUP=theme-edit
           screen financials-eps CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials
           screen financials-overview CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_FIN_TAB=overview
@@ -180,13 +301,26 @@ jobs:
           screen financials-statements CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_FIN_TAB=statements
           screen curve-crude CHARTIZER_DEMO=1 CHARTIZER_SYMBOL=CL1! CHARTIZER_POPUP=curve CHARTIZER_CURVE_OVERLAYS=1M,1Y
           screen options-chain CHARTIZER_DEMO=1 CHARTIZER_POPUP=options
+          screen options-columns CHARTIZER_DEMO=1 CHARTIZER_POPUP=options CHARTIZER_OPTIONS_COLUMNS=1
+          screen options-saved CHARTIZER_DEMO=1 CHARTIZER_POPUP=options CHARTIZER_OPTIONS_PRESET="Iron condor" CHARTIZER_OPTIONS_SAVE="Condor test"
+          # The payoff zoomed in to 40 % of its price range around the middle (compare options-condor-dark).
+          screen options-payoff-zoom CHARTIZER_DEMO=1 CHARTIZER_POPUP=options CHARTIZER_OPTIONS_PRESET="Iron condor" CHARTIZER_PAYOFF_ZOOM=0.4
+          # The Financials title's symbol switcher open (the current watchlist before typing).
+          screen financials-switch CHARTIZER_DEMO=1 CHARTIZER_POPUP=financials CHARTIZER_PANEL_SWITCH=1
           screen options-condor-dark CHARTIZER_DEMO=1 CHARTIZER_POPUP=options CHARTIZER_OPTIONS_PRESET="Iron condor" CHARTIZER_DARK=1
           screen portfolios CHARTIZER_DEMO=1 CHARTIZER_POPUP=portfolios
+          run style-area CHARTIZER_DEMO=1 CHARTIZER_SETTINGS='{"chartStyle":{"type":"Area","areaOpacity":0.5,"lineColor":"#E91E63","lineWidth":3}}'
+          # Wider screen: the header (and the Feed button at its end) is wider than 1440 points.
+          SCREEN_SIZE=1920x1080 screen index-feed-menu CHARTIZER_DEMO=1 CHARTIZER_SYMBOL=NAS100 CHARTIZER_POPUP=feed
+          screen style-popover CHARTIZER_DEMO=1 CHARTIZER_PREFS='{"chart.extHoursColor":"#2962FF","chart.extHoursOpacity":30}' CHARTIZER_POPUP=style
           screen compare-popover CHARTIZER_DEMO=1 CHARTIZER_COMPARE=QQQ,AAPL/MSFT CHARTIZER_POPUP=compare
           # Settings sync through a folder: on for this run (not saved), synced once with a temp folder.
           screen sync-settings CHARTIZER_DEMO=1 CHARTIZER_SYNC=1 CHARTIZER_SYNC_DIR=$RUNNER_TEMP/czsync CHARTIZER_POPUP=sync
           # Settings > Data sources: the brokers, nothing connected (demo mode never reads the keyring).
           screen data-sources CHARTIZER_DEMO=1 CHARTIZER_POPUP=data-sources
+          # Settings > Sync > Import…: a file from another device brings its list in (merged, nothing dropped).
+          echo '{"chartizer":1,"files":{"watchlists.json":{"version":1,"watchlists":[{"id":"D0000000-0000-4000-8000-000000000001","name":"Imported","symbols":["###FROM FILE","AMD","AVGO"]}]}}}' > $RUNNER_TEMP/import.json
+          screen settings-imported CHARTIZER_DEMO=1 CHARTIZER_IMPORT=$RUNNER_TEMP/import.json
           ls -la shots
           test -s shots/demo-offline.png
       - uses: actions/upload-artifact@v4

@@ -1,6 +1,9 @@
-//! The crypto Feed menu (CryptoFeedMenu.swift): where a crypto chart's prices come from. Default (the symbol's own
-//! exchange, with older daily history from the exchange that goes back furthest) or one exchange's spot market or
-//! perpetual. Saved in prefs.json ("crypto.feeds"), as on the Mac. The button shows only for crypto symbols.
+//! The Feed menu (CryptoFeedMenu.swift, IndexCFD.swift's IndexFeedLabel): where a chart's prices come from.
+//! Crypto: Default (the symbol's own exchange, with older daily history from the exchange that goes back furthest) or
+//! one exchange's spot market or perpetual ("crypto.feeds"). Index names (NAS100, US500, US30, US2000): Automatic, the
+//! Hyperliquid perpetual, CME futures or the cash index, each with how fresh it is, and a source as its own watchlist
+//! row ("index.feeds"). Saved in prefs.json, as on the Mac. A perpetual's funding and open interest show under the
+//! legend, refreshed every 30 seconds. The button shows only for crypto symbols and index names.
 
 use crate::{config_dir, load, Shared, Ui};
 use adw::prelude::*;
@@ -8,10 +11,14 @@ use chartizer_core::symbols::crypto_product;
 use gtk::{gio, glib};
 use serde_json::Value;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 thread_local! {
-    static BUTTON: RefCell<Option<gtk::MenuButton>> = const { RefCell::new(None) };
+    /// Each window's Feed button, by its state (crate::windows::key).
+    static BUTTON: RefCell<HashMap<usize, gtk::MenuButton>> = RefCell::new(HashMap::new());
+    /// Each window's funding / open interest line under the legend, and which symbol it is for.
+    static PERP: RefCell<HashMap<usize, (gtk::Label, String)>> = RefCell::new(HashMap::new());
 }
 
 fn prefs_path() -> std::path::PathBuf {
@@ -25,18 +32,148 @@ fn source_label(symbol: &str) -> String {
     d.and_then(|d| d.resolve(&raw)).map(|p| p.label()).unwrap_or_else(|| "Feed".into())
 }
 
-/// Shows the button for a crypto chart, with where its prices come from.
+/// The perpetual a chart shows (a crypto perp, its picked feed, or an index name's perp source), if any.
+fn perp_symbol(sym: &str) -> Option<String> {
+    if let Some(p) = chartizer_data::index::perp_of(sym) {
+        return Some(p.to_string());
+    }
+    crypto_product(sym)?;
+    let raw = chartizer_data::crypto::feed(sym).unwrap_or_else(|| sym.to_string());
+    let p = chartizer_data::crypto::pair(&raw)?;
+    p.perp.then(|| p.symbol())
+}
+
+/// Shows the button for a crypto chart or an index name, with where its prices come from; the perp line follows.
 pub fn sync(state: &Shared) {
     let sym = state.borrow().s.symbol.clone();
+    let key = crate::windows::key(state);
     BUTTON.with(|b| {
-        if let Some(b) = b.borrow().as_ref() {
+        if let Some(b) = b.borrow().get(&key) {
+            let index = chartizer_data::index::info(&sym);
             let crypto = crypto_product(&sym).is_some();
-            b.set_visible(crypto);
-            if crypto {
+            b.set_visible(crypto || index.is_some());
+            if let Some(i) = &index {
+                b.set_label(&format!("{} · {}", i["in_use_source"].as_str().unwrap_or(""), i["in_use_freshness"].as_str().unwrap_or("")));
+            } else if crypto {
                 b.set_label(&source_label(&sym));
             }
         }
     });
+    let perp = perp_symbol(&sym);
+    let hit = PERP.with(|p| {
+        let mut p = p.borrow_mut();
+        let (l, cur) = p.get_mut(&key)?;
+        let next = perp.clone().unwrap_or_default();
+        (*cur != next).then(|| {
+            *cur = next;
+            l.set_visible(false);
+            l.clone()
+        })
+    });
+    if let Some(l) = hit {
+        refresh_perp(key, l, perp);
+    }
+}
+
+/// Fetches the perpetual's funding and open interest (off the main thread) into the line.
+fn refresh_perp(key: usize, label: gtk::Label, perp: Option<String>) {
+    let Some(perp) = perp else { return };
+    let demo = crate::env("CHARTIZER_DEMO").is_some();
+    glib::spawn_future_local(async move {
+        let p2 = perp.clone();
+        let r = gio::spawn_blocking(move || chartizer_ffi::call(&serde_json::json!({"fn": "perpStats", "symbol": p2, "demo": demo}))).await.unwrap_or(Value::Null);
+        // Still the chart's perpetual?
+        if PERP.with(|p| p.borrow().get(&key).map(|(_, s)| s == &perp)) != Some(true) {
+            return;
+        }
+        if let Some(line) = r["line"].as_str() {
+            label.set_label(line);
+            label.set_visible(true);
+        }
+    });
+}
+
+/// The line under the legend; refreshed every 30 seconds while a perpetual is shown.
+pub fn perp_label(state: &Shared) -> gtk::Label {
+    let l = gtk::Label::builder().xalign(0.0).halign(gtk::Align::Start).margin_start(10).visible(false).css_classes(["caption", "dim-label", "numeric"]).build();
+    l.set_can_target(false);
+    let key = crate::windows::key(state);
+    PERP.with(|p| p.borrow_mut().insert(key, (l.clone(), String::new())));
+    sync(state);
+    let l2 = l.downgrade();
+    glib::timeout_add_seconds_local(30, move || {
+        // Until the window closes.
+        let Some(l2) = l2.upgrade() else {
+            PERP.with(|p| p.borrow_mut().remove(&key));
+            BUTTON.with(|b| b.borrow_mut().remove(&key));
+            return glib::ControlFlow::Break;
+        };
+        let perp = PERP.with(|p| p.borrow().get(&key).map(|(_, s)| s.clone())).filter(|s| !s.is_empty());
+        refresh_perp(key, l2, perp);
+        glib::ControlFlow::Continue
+    });
+    l
+}
+
+/// An index name's source picked (None: automatic), saved in prefs.json.
+fn choose_index(state: &Shared, ui: &Rc<Ui>, symbol: &str, feed: Option<&str>) {
+    let old = std::fs::read_to_string(prefs_path()).unwrap_or_default();
+    let r = chartizer_ffi::call(&serde_json::json!({"fn": "indexFeedSet", "prefs": old, "symbol": symbol, "feed": feed.unwrap_or("automatic")}));
+    let Some(next) = r["prefs"].as_str() else { return };
+    let _ = std::fs::create_dir_all(config_dir());
+    let _ = std::fs::write(prefs_path(), next);
+    crate::undo::changed();
+    chartizer_data::crypto::load_feeds(next);
+    sync(state);
+    load(state, ui);
+}
+
+/// The index name's menu: Automatic, each source with its freshness, and a source as its own watchlist row.
+fn index_menu(body: &gtk::Box, pop: &gtk::Popover, state: &Shared, ui: &Rc<Ui>, sym: &str, i: &Value) {
+    let choice = i["choice"].as_str().unwrap_or("automatic").to_string();
+    body.append(&gtk::Label::builder().label(i["index"].as_str().unwrap_or("")).xalign(0.0).css_classes(["heading"]).build());
+    let first = gtk::CheckButton::builder().label(format!("Automatic: {}", i["automatic_source"].as_str().unwrap_or(""))).active(choice == "automatic").build();
+    {
+        let (state, ui, pop, sym) = (state.clone(), ui.clone(), pop.clone(), sym.to_string());
+        first.connect_toggled(move |c| {
+            if c.is_active() {
+                pop.popdown();
+                choose_index(&state, &ui, &sym, None);
+            }
+        });
+    }
+    body.append(&first);
+    let feeds = i["feeds"].as_array().cloned().unwrap_or_default();
+    for f in &feeds {
+        let feed = f["feed"].as_str().unwrap_or("").to_string();
+        let c = gtk::CheckButton::builder().label(format!("{} · {}", f["source"].as_str().unwrap_or(""), f["freshness"].as_str().unwrap_or(""))).group(&first).active(choice == feed).build();
+        let (state, ui, pop, sym) = (state.clone(), ui.clone(), pop.clone(), sym.to_string());
+        c.connect_toggled(move |c| {
+            if c.is_active() {
+                pop.popdown();
+                choose_index(&state, &ui, &sym, Some(&feed));
+            }
+        });
+        body.append(&c);
+    }
+    body.append(&gtk::Label::builder().label("Add one source as its own watchlist row").xalign(0.0).css_classes(["heading"]).margin_top(8).build());
+    let (listed, portfolios) = {
+        let st = state.borrow();
+        (st.lists.current().symbols.clone(), st.lists.current().is_portfolios())
+    };
+    for f in &feeds {
+        let s = f["symbol"].as_str().unwrap_or("").to_string();
+        let b = gtk::Button::builder().label(format!("{} · {}", chartizer_core::symbols::display(&s), f["source"].as_str().unwrap_or(""))).css_classes(["flat"]).sensitive(!portfolios && !listed.contains(&s)).build();
+        if let Some(l) = b.child().and_downcast::<gtk::Label>() {
+            l.set_xalign(0.0);
+        }
+        let (state, ui, pop) = (state.clone(), ui.clone(), pop.clone());
+        b.connect_clicked(move |_| {
+            pop.popdown();
+            crate::lists::edit(&state, &ui, serde_json::json!({"op": "add", "symbol": s}));
+        });
+        body.append(&b);
+    }
 }
 
 fn choose(state: &Shared, ui: &Rc<Ui>, symbol: &str, feed: Option<&str>) {
@@ -44,6 +181,7 @@ fn choose(state: &Shared, ui: &Rc<Ui>, symbol: &str, feed: Option<&str>) {
     let next = chartizer_core::crypto::set_feed_in_prefs(&old, symbol, feed);
     let _ = std::fs::create_dir_all(config_dir());
     let _ = std::fs::write(prefs_path(), &next);
+    crate::undo::changed();
     chartizer_data::crypto::load_feeds(&next);
     sync(state);
     load(state, ui);
@@ -63,6 +201,13 @@ pub fn button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
         }
         body.append(&gtk::Label::builder().label("Loading the exchanges' markets…").css_classes(["dim-label"]).build());
         let sym = state2.borrow().s.symbol.clone();
+        if let Some(i) = chartizer_data::index::info(&sym) {
+            while let Some(c) = body.first_child() {
+                body.remove(&c);
+            }
+            index_menu(&body, pop, &state2, &ui2, &sym, &i);
+            return;
+        }
         let (body, pop, state, ui) = (body.clone(), pop.clone(), state2.clone(), ui2.clone());
         glib::spawn_future_local(async move {
             let s2 = sym.clone();
@@ -104,7 +249,7 @@ pub fn button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
             }
         });
     });
-    BUTTON.with(|x| *x.borrow_mut() = Some(b.clone()));
+    BUTTON.with(|x| x.borrow_mut().insert(crate::windows::key(state), b.clone()));
     sync(state);
     b
 }

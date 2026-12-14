@@ -317,3 +317,19 @@ fn series_hits_removal_and_visual_order() {
     assert!(s.chart.selected_series.is_none());
     assert!(s.averages.len() < n || s.studies.is_empty());
 }
+
+/// A tap in an indicator pane finds its indicator; on the price chart, none.
+#[test]
+fn pane_under_a_tap() {
+    let mut s = session(Interval::D1);
+    s.set_bars(demo_bars(300, 7, Interval::D1));
+    let id = s.command(&json!({"cmd":"addStudy","kind":"RSI"}))["id"].as_str().unwrap().to_string();
+    let (w, h) = (900.0, 600.0);
+    s.render(w, h);
+    let plot = s.chart.plot_rect(w, h);
+    let hs = s.chart.pane_heights(h - s.chart.time_axis_height());
+    let r = chartizer_core::panes::rect(plot, &hs, s.chart.panes_above, 0);
+    let k = s.command(&json!({"cmd":"paneAt","x": r.x + r.w / 2.0, "y": r.y + r.h / 2.0}));
+    assert_eq!(k["key"], format!("st:{id}"), "{k}");
+    assert!(s.command(&json!({"cmd":"paneAt","x": plot.x + 10.0, "y": plot.y + 10.0}))["key"].is_null());
+}

@@ -133,6 +133,7 @@ fn cache_group() -> adw::PreferencesGroup {
     show();
     clear.connect_clicked(move |_| {
         chartizer_ffi::call(&json!({"fn": "cacheClear"}));
+        crate::logos::forget();
         show();
     });
     group.add(&row);

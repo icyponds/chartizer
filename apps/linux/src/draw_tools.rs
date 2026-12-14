@@ -40,6 +40,38 @@ fn glyph(path: &str) -> gtk::DrawingArea {
     a
 }
 
+/// prefs.json's key for the folded strip (the Mac's).
+const FOLDED_KEY: &str = "draw.railCollapsed";
+
+thread_local! {
+    static SET_FOLDED: std::cell::RefCell<Option<Rc<dyn Fn(bool)>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn prefs_map() -> serde_json::Map<String, Value> {
+    std::fs::read_to_string(crate::config_dir().join("prefs.json")).ok().and_then(|t| chartizer_core::prefs::parse_file(&t)).unwrap_or_default()
+}
+
+/// Whether the strip is folded to one button (prefs.json; CHARTIZER_TOOLS_FOLDED=1 for screenshots).
+fn folded() -> bool {
+    crate::env("CHARTIZER_TOOLS_FOLDED").is_some() || prefs_map().get(FOLDED_KEY).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Folds or unfolds the strip and remembers it (the button, or AI control's set_preferences drawing_tools_folded).
+pub fn set_folded(on: bool) {
+    let mut m = prefs_map();
+    if on {
+        m.insert(FOLDED_KEY.into(), json!(true));
+    } else {
+        m.remove(FOLDED_KEY);
+    }
+    let _ = std::fs::create_dir_all(crate::config_dir());
+    let _ = std::fs::write(crate::config_dir().join("prefs.json"), chartizer_core::prefs::file_text(&m));
+    crate::undo::changed();
+    if let Some(f) = SET_FOLDED.with(|f| f.borrow().clone()) {
+        f(on);
+    }
+}
+
 pub struct Tools {
     pub widget: gtk::Box,
     pub refresh: Rc<dyn Fn()>,
@@ -51,7 +83,25 @@ pub fn build(state: &Shared, ui: &Rc<Ui>) -> Tools {
         (st.s.command(&json!({"cmd":"tools"})), st.s.command(&json!({"cmd":"icons"})))
     };
     let tools = tools.as_array().cloned().unwrap_or_default();
-    let bar = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).css_classes(["toolbar", "card", "drawing-tools"]).halign(gtk::Align::Start).valign(gtk::Align::Center).margin_start(8).build();
+    let outer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).halign(gtk::Align::Start).valign(gtk::Align::Center).margin_start(8).build();
+    let bar = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).css_classes(["toolbar", "card", "drawing-tools"]).build();
+    // Folded: one button that brings the strip back (the Mac's); unfolded, a chevron at its top folds it.
+    let show = gtk::Button::builder().icon_name("document-edit-symbolic").tooltip_text("Show drawing tools").css_classes(["circular", "card"]).build();
+    let hide = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text("Hide drawing tools").css_classes(["flat"]).build();
+    show.connect_clicked(|_| set_folded(false));
+    hide.connect_clicked(|_| set_folded(true));
+    bar.append(&hide);
+    outer.append(&show);
+    outer.append(&bar);
+    let apply_folded: Rc<dyn Fn(bool)> = {
+        let (show, bar) = (show.clone(), bar.clone());
+        Rc::new(move |on| {
+            show.set_visible(on);
+            bar.set_visible(!on);
+        })
+    };
+    apply_folded(folded());
+    SET_FOLDED.with(|f| *f.borrow_mut() = Some(apply_folded));
     let buttons: Rc<Vec<(String, gtk::ToggleButton)>> = Rc::new(
         tools
             .iter()
@@ -95,10 +145,11 @@ pub fn build(state: &Shared, ui: &Rc<Ui>) -> Tools {
     let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("More drawing tools").menu_model(&more_menu).css_classes(["flat"]).direction(gtk::ArrowType::Right).build();
     bar.append(&more);
     {
-        let a = gtk::gio::SimpleAction::new("draw-tool", Some(glib::VariantTy::STRING));
+        // Stateful: the menu marks the tool being placed (refresh keeps the state).
+        let a = gtk::gio::SimpleAction::new_stateful("draw-tool", Some(glib::VariantTy::STRING), &"".to_variant());
         let set_tool = set_tool.clone();
         a.connect_activate(move |_, v| set_tool(v.and_then(|v| v.get::<String>())));
-        ui.window.add_action(&a);
+        ui.actions.add_action(&a);
     }
     bar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let magnet = gtk::ToggleButton::builder()
@@ -136,7 +187,7 @@ pub fn build(state: &Shared, ui: &Rc<Ui>) -> Tools {
     let delete = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text("Delete drawing (Delete)").css_classes(["flat"]).visible(false).build();
     bar.append(&delete);
     let refresh: Rc<dyn Fn()> = {
-        let (state, buttons, magnet, color, delete, syncing) = (state.clone(), buttons.clone(), magnet.clone(), color.clone(), delete.clone(), syncing.clone());
+        let (state, buttons, magnet, color, delete, syncing, win) = (state.clone(), buttons.clone(), magnet.clone(), color.clone(), delete.clone(), syncing.clone(), ui.actions.clone());
         Rc::new(move || {
             let ds: Value = state.borrow_mut().s.command(&json!({"cmd":"drawState"}));
             syncing.set(true);
@@ -144,6 +195,9 @@ pub fn build(state: &Shared, ui: &Rc<Ui>) -> Tools {
                 b.set_active(ds["tool"].as_str() == Some(name.as_str()));
             }
             magnet.set_active(ds["magnet"].as_bool().unwrap_or(false));
+            if let Some(a) = win.lookup_action("draw-tool").and_downcast::<gtk::gio::SimpleAction>() {
+                a.set_state(&ds["tool"].as_str().unwrap_or("").to_variant());
+            }
             let sel = ds["selected"].is_string();
             color.set_visible(sel);
             delete.set_visible(sel);
@@ -163,5 +217,5 @@ pub fn build(state: &Shared, ui: &Rc<Ui>) -> Tools {
         });
     }
     refresh();
-    Tools { widget: bar, refresh }
+    Tools { widget: outer, refresh }
 }

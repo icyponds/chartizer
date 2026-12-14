@@ -59,11 +59,16 @@ pub fn running() -> bool {
 
 /// At start: remembers the window for requests and starts the server when the setting (or CHARTIZER_MCP) is on.
 pub fn init(state: &Shared, ui: &Rc<Ui>) {
-    CTX.with(|c| *c.borrow_mut() = Some((state.clone(), ui.clone())));
-    PAINTABLE.with(|p| *p.borrow_mut() = Some(gtk::WidgetPaintable::new(Some(&ui.window))));
+    set_ctx(state, ui);
     if saved() || env("CHARTIZER_MCP").is_some() {
         start();
     }
+}
+
+/// The window AI control acts on (the one in front: crate::windows).
+pub fn set_ctx(state: &Shared, ui: &Rc<Ui>) {
+    CTX.with(|c| *c.borrow_mut() = Some((state.clone(), ui.clone())));
+    PAINTABLE.with(|p| *p.borrow_mut() = Some(gtk::WidgetPaintable::new(Some(&ui.window))));
 }
 
 /// The Settings switch: saves it and starts or stops the server.
@@ -168,13 +173,18 @@ enum Step {
 fn dispatch(req: Value) -> Value {
     let (tx, rx) = std::sync::mpsc::channel::<Step>();
     glib::MainContext::default().invoke(move || {
-        let step = CTX.with(|c| c.borrow().as_ref().map(|(state, ui)| handle(state, ui, &req)));
+        // Taken out first: a command may change the window in front (new_window, select_tab).
+        let ctx = CTX.with(|c| c.borrow().clone());
+        let step = ctx.map(|(state, ui)| handle(&state, &ui, &req));
         let _ = tx.send(step.unwrap_or_else(|| Step::Done(json!({"ok": false, "error": "App not ready"}))));
     });
     match rx.recv_timeout(std::time::Duration::from_secs(60)) {
         Ok(Step::Done(v)) => v,
         Ok(Step::Offload(q)) => {
             let r = control::run(None, &q);
+            if r["mutates"] == true {
+                glib::MainContext::default().invoke(|| CORE_STEPS.with(|c| c.set(c.get() + 1)));
+            }
             // disconnect_broker: the core forgot the sign-in; the secure-store item goes here.
             if let Some(id) = r["changes"]["deleteCredential"]["account"].as_str().and_then(|a| a.strip_prefix("broker.")) {
                 crate::sources::store_delete(id);
@@ -185,14 +195,13 @@ fn dispatch(req: Value) -> Value {
             if has_changes || r["mutates"] == true {
                 let (changes, mutates, name) = (r["changes"].clone(), r["mutates"] == true, q["command"].as_str().unwrap_or("").to_string());
                 glib::MainContext::default().invoke(move || {
-                    CTX.with(|c| {
-                        if let Some((state, ui)) = c.borrow().as_ref() {
-                            apply(state, ui, &changes);
-                            if mutates {
-                                show_toast(state, ui, &name);
-                            }
+                    if let Some((state, ui)) = CTX.with(|c| c.borrow().clone()) {
+                        apply(&state, &ui, &changes);
+                        crate::undo::rebase(&state);
+                        if mutates {
+                            show_toast(&state, &ui, &name);
                         }
-                    })
+                    }
                 });
             }
             r
@@ -202,7 +211,7 @@ fn dispatch(req: Value) -> Value {
 }
 
 /// What the core needs from the shell: the files it edits and the chart's defaults.
-fn state_json(state: &Shared) -> Value {
+pub(crate) fn state_json(state: &Shared) -> Value {
     let st = state.borrow();
     json!({
         "watchlists": st.lists.to_json(),
@@ -218,9 +227,148 @@ fn state_json(state: &Shared) -> Value {
     })
 }
 
+/// An agent's window or grid change, for its undo: the core's undo stack holds the chart's state, this one what the
+/// shell keeps (each window's grid, the windows themselves). `depth`: the core's undo depth just after the change (it
+/// is the latest step while the depth is still that); `core`: the change also pushed a core step, undone with it.
+enum WindowStep {
+    Grid { window: usize, grid: Value },
+    Opened { window: usize },
+    Closed { grid: Value },
+}
+
+thread_local! {
+    /// (core depth after, also a core step, command number, what to put back).
+    static WINDOW_UNDO: RefCell<Vec<(usize, bool, u64, WindowStep)>> = const { RefCell::new(Vec::new()) };
+    static COMMAND_NO: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The agent's chart steps on the core's undo stack (up on a change, down on its undo): a window step is the
+    /// latest while this is what it was just after it.
+    static CORE_STEPS: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
+
+fn core_steps() -> usize {
+    CORE_STEPS.with(|c| c.get().max(0) as usize)
+}
+
+/// What an agent's command did to the core's undo stack.
+fn count_core(r: &Value, undo: bool) {
+    if undo && r["ok"] == true {
+        CORE_STEPS.with(|c| c.set(c.get() - 1));
+    } else if !undo && r["mutates"] == true {
+        CORE_STEPS.with(|c| c.set(c.get() + 1));
+    }
+}
+
+/// Every window's grid, by window key.
+fn grids() -> Vec<(usize, Value)> {
+    crate::windows::all().iter().map(|(s, _)| (crate::windows::key(s), crate::grid::snapshot(&s.borrow()))).collect()
+}
+
+/// After an agent's command: what it changed in the windows and grids, as one undo step.
+fn note_window_step(before: &[(usize, Value)], depth0: usize, name: &str, target: usize) {
+    // Opening or closing a window or tab is that step alone (the grids around it may move a little meanwhile).
+    let opens_or_closes = matches!(name, "new_window" | "new_tab" | "close_window" | "close_tab");
+    let after = grids();
+    let depth = core_steps();
+    let core = depth > depth0;
+    let mut steps = vec![];
+    for (k, g) in before {
+        match after.iter().find(|(k2, _)| k2 == k) {
+            None => steps.push(WindowStep::Closed { grid: g.clone() }),
+            Some((_, g2)) if g2 != g && !opens_or_closes && *k == target => steps.push(WindowStep::Grid { window: *k, grid: g.clone() }),
+            _ => {}
+        }
+    }
+    for (k, _) in &after {
+        if !before.iter().any(|(k0, _)| k0 == k) {
+            steps.push(WindowStep::Opened { window: *k });
+        }
+    }
+    let no = COMMAND_NO.with(|c| {
+        c.set(c.get() + 1);
+        c.get()
+    });
+    WINDOW_UNDO.with(|u| {
+        let mut u = u.borrow_mut();
+        for s in steps {
+            u.push((depth, core, no, s));
+        }
+        if u.len() > 50 {
+            u.remove(0);
+        }
+    });
+}
+
+/// The agent's undo (the undo tool and the toast's Undo): its latest window or grid change, else the core's.
+fn agent_undo(state: &Shared, ui: &Rc<Ui>, q: Value) -> Value {
+    let depth = core_steps();
+    let step = WINDOW_UNDO.with(|u| {
+        let mut u = u.borrow_mut();
+        if u.last().is_some_and(|(d, _, _, _)| *d == depth) {
+            u.pop()
+        } else {
+            None
+        }
+    });
+    eprintln!("agent undo: {}", match &step { Some((_, _, _, WindowStep::Grid { .. })) => "grid", Some((_, _, _, WindowStep::Opened { .. })) => "opened", Some((_, _, _, WindowStep::Closed { .. })) => "closed", None => "chart" });
+    let Some((_, core, no, step)) = step else {
+        let r = run_session(state, ui, q, false);
+        count_core(&r, true);
+        return r;
+    };
+    let find = |k: usize| crate::windows::all().into_iter().find(|(s, _)| crate::windows::key(s) == k);
+    match step {
+        WindowStep::Grid { window, grid } => {
+            if let Some((s, u)) = find(window) {
+                crate::grid::apply_snapshot(&s, &u, &grid, false);
+                crate::grid::save_window(&s);
+            }
+        }
+        WindowStep::Opened { window } => {
+            if let Some((_, u)) = find(window) {
+                crate::windows::close(&u);
+            }
+        }
+        WindowStep::Closed { grid } => {
+            let (s, u) = crate::windows::open(state);
+            crate::grid::apply_snapshot(&s, &u, &grid, false);
+            u.window.present();
+            // The window the agent works in stays the one in front for AI control.
+            crate::windows::focus_now(state, ui);
+        }
+    }
+    // More of the same step (one command can change several windows).
+    let more = WINDOW_UNDO.with(|u| u.borrow().last().is_some_and(|(d, _, n, _)| *d == depth && *n == no));
+    if more {
+        return agent_undo(state, ui, q);
+    }
+    if core {
+        let r = run_session(state, ui, q, false);
+        count_core(&r, true);
+        return r;
+    }
+    json!({"ok": true, "result": {"undone": true, "remaining": control::undo_depth() + WINDOW_UNDO.with(|u| u.borrow().len())}, "mutates": false, "changes": {}})
+}
+
 fn handle(state: &Shared, ui: &Rc<Ui>, req: &Value) -> Step {
     let name = req["command"].as_str().unwrap_or("");
+    if name == "undo" {
+        return Step::Done(agent_undo(state, ui, req.clone()));
+    }
     let info = control::info(name);
+    // Window and grid commands (the shell's own, and the chart commands that change a grid or load a layout) are
+    // undone here; the chart's own changes are the core's steps.
+    let window_cmd = info["kind"] == "shell" || matches!(name, "set_grid" | "set_chart_sync" | "load_layout");
+    if info["mutates"] == true && window_cmd {
+        let (before, depth0) = (grids(), core_steps());
+        let step = handle_one(state, ui, req, name, &info);
+        let target = req["args"]["window"].as_i64().and_then(|n| crate::windows::get(n.max(0) as usize)).map(|(s, _)| crate::windows::key(&s)).unwrap_or_else(|| crate::windows::key(state));
+        note_window_step(&before, depth0, name, target);
+        return step;
+    }
+    handle_one(state, ui, req, name, &info)
+}
+
+fn handle_one(state: &Shared, ui: &Rc<Ui>, req: &Value, name: &str, info: &Value) -> Step {
     let mut q = req.clone();
     match info["kind"].as_str().unwrap_or("") {
         "data" => {
@@ -232,19 +380,36 @@ fn handle(state: &Shared, ui: &Rc<Ui>, req: &Value) -> Step {
             Ok(args) => shell(state, ui, name, &args),
             Err(e) => json!({"ok": false, "error": e}),
         }),
-        "session" => Step::Done(run_session(state, ui, q, true)),
+        // A chart or grid command for another window (`window`) runs on that window's chart.
+        "session" => match req["args"]["window"].as_i64() {
+            Some(n) => match crate::windows::get(n.max(0) as usize) {
+                Some((s, u)) => {
+                    let r = run_session(&s, &u, q, true);
+                    count_core(&r, false);
+                    Step::Done(r)
+                }
+                None => Step::Done(json!({"ok": false, "error": format!("No window {n}; there are {}", crate::windows::all().len())})),
+            },
+            None => {
+                let r = run_session(state, ui, q, true);
+                count_core(&r, false);
+                Step::Done(r)
+            }
+        },
         _ => Step::Done(control::run(None, req)),
     }
 }
 
 /// Runs a chart command on the main thread and applies what it changed.
-fn run_session(state: &Shared, ui: &Rc<Ui>, mut q: Value, toast: bool) -> Value {
+pub(crate) fn run_session(state: &Shared, ui: &Rc<Ui>, mut q: Value, toast: bool) -> Value {
     q["state"] = state_json(state);
     let r = {
         let mut st = state.borrow_mut();
         control::run(Some(&mut st.s), &q)
     };
     apply(state, ui, &r["changes"]);
+    // The history already holds this change (or put it back): the next change of the person's starts from here.
+    crate::undo::rebase(state);
     if toast && r["mutates"] == true {
         show_toast(state, ui, q["command"].as_str().unwrap_or(""));
     }
@@ -255,7 +420,7 @@ fn show_toast(state: &Shared, ui: &Rc<Ui>, name: &str) {
     let t = adw::Toast::builder().title(format!("AI agent: {}", name.replace('_', " "))).button_label("Undo").timeout(6).build();
     let (state, ui2) = (state.clone(), ui.clone());
     t.connect_button_clicked(move |_| {
-        run_session(&state, &ui2, json!({"command": "undo"}), false);
+        agent_undo(&state, &ui2, json!({"command": "undo"}));
     });
     ui.toast.add_toast(t);
 }
@@ -265,6 +430,7 @@ fn apply(state: &Shared, ui: &Rc<Ui>, ch: &Value) {
         if let Some(f) = WatchlistFile::parse(text) {
             state.borrow_mut().lists = f;
             crate::save_lists(&state.borrow().lists);
+            crate::windows::lists_changed(state);
             crate::fill_list(state, ui);
             crate::lists::rebuild_menu(state, ui);
             crate::refresh_quotes(state, ui);
@@ -289,6 +455,13 @@ fn apply(state: &Shared, ui: &Rc<Ui>, ch: &Value) {
         // The core holds the custom themes already; themes.json keeps them.
         let _ = std::fs::create_dir_all(config_dir());
         let _ = std::fs::write(config_dir().join("themes.json"), text);
+    }
+    // A prefs.json edit by a command (collapse_section and the others the core writes itself).
+    if let Some(on) = ch["toolRailCollapsed"].as_bool() {
+        crate::draw_tools::set_folded(on);
+    }
+    if ch["prefsFile"].is_string() {
+        crate::fill_list(state, ui);
     }
     if ch["prefs"] == true || ch["themes"].is_string() {
         let p = state.borrow().s.prefs.to_json();
@@ -333,10 +506,12 @@ fn apply(state: &Shared, ui: &Rc<Ui>, ch: &Value) {
     }
     // The options builder's commands show the Options window, as on the Mac.
     if ch["panel"] == "options" {
-        let _ = WidgetExt::activate_action(&ui.window, "win.options", None);
+        crate::options::show_builder(ui);
     }
     if ch["chart"] == true {
         crate::settings::save(state);
+        // set_zoom (and undo of it): remembered like a zoom by hand.
+        crate::zoom::save_now(state);
         crate::grid::sync_ui(state, ui);
     }
     if ch["reload"] == true && !ch["applyLayout"].is_object() {
@@ -361,7 +536,7 @@ fn window_info(state: &Shared) -> Value {
         })
         .collect();
     let p = g.preset.to_json();
-    json!({"window": 1, "layout": g.preset.name(), "rows_or_columns": p["groups"], "columns": p["columns"], "active_chart": g.active + 1,
+    json!({"window": crate::windows::number(state), "layout": g.preset.name(), "rows_or_columns": p["groups"], "columns": p["columns"], "active_chart": g.active + 1,
            "shared_timeframe": iv["shared"], "charts": charts,
            "sync": {"symbol": g.sync.symbol, "timeframe": g.sync.interval, "crosshair": g.sync.crosshair, "time": g.sync.time},
            "watchlist_shown": g.show_watchlist})
@@ -400,15 +575,69 @@ fn chart_index(state: &Shared, args: &Value) -> Result<usize, String> {
     Ok(k as usize - 1)
 }
 
-/// Commands the shell runs itself (the core checked their arguments: `control::validate`). The app has one window and
-/// no window tabs: list_tabs shows that one, select_tab / close_tab / close_window answer for it, and a second window
-/// or tab isn't available (`control::SHELL_SUPPORT`).
-fn shell(state: &Shared, ui: &Rc<Ui>, name: &str, args: &Value) -> Value {
+/// Commands the shell runs itself (the core checked their arguments: `control::validate`). Several windows
+/// (crate::windows), numbered in the order they opened, and no window tabs: list_tabs shows each window as its own
+/// group, select_tab brings one to the front, new_tab isn't available (`control::SHELL_SUPPORT`). Without `window`,
+/// a command acts on the window in front.
+fn shell(front: &Shared, front_ui: &Rc<Ui>, name: &str, args: &Value) -> Value {
     if !control::shell_supports(name, "linux") {
         return err(control::unavailable(name, "Linux"));
     }
-    if let Err(e) = control::single_window(args) {
-        return err(e);
+    let all = crate::windows::all();
+    let (state, ui) = match args["window"].as_i64() {
+        None => (front.clone(), front_ui.clone()),
+        Some(n) => match crate::windows::get(n.max(0) as usize) {
+            Some(w) => w,
+            None => return err(format!("No window {n}; there are {}", all.len())),
+        },
+    };
+    let (state, ui) = (&state, &ui);
+    match name {
+        "list_windows" => return ok(json!(all.iter().map(|(s, _)| window_info(s)).collect::<Vec<_>>())),
+        "list_tabs" => {
+            // One group per window: its tabs in tab-bar order, and the one it shows.
+            let mut groups: Vec<Value> = vec![];
+            let mut seen: Vec<adw::TabView> = vec![];
+            for (_, u) in &all {
+                if seen.contains(&u.tabs) {
+                    continue;
+                }
+                seen.push(u.tabs.clone());
+                let mates = crate::windows::tabs_of(u);
+                let tabs: Vec<Value> = mates
+                    .iter()
+                    .map(|(s, m)| json!({"window": crate::windows::number(s), "title": m.page().title().to_string(), "key": m.window.is_active() && crate::windows::is_shown(m)}))
+                    .collect();
+                let showing = mates.iter().find(|(_, m)| crate::windows::is_shown(m)).map(|(s, _)| crate::windows::number(s));
+                groups.push(json!({"tabs": tabs, "showing": showing}));
+            }
+            return ok(json!(groups));
+        }
+        "new_window" => {
+            let (_, u2) = crate::windows::open(front);
+            u2.window.present();
+            return ok(json!({"window": crate::windows::all().len()}));
+        }
+        "new_tab" => {
+            let (s2, u2) = crate::windows::open_tab(state, ui);
+            if let Some(sym) = args["symbol"].as_str().filter(|s| !s.is_empty()) {
+                s2.borrow_mut().s.symbol = sym.to_uppercase();
+                crate::load(&s2, &u2);
+            }
+            crate::windows::focus_now(&s2, &u2);
+            return ok(json!({"window": crate::windows::number(&s2)}));
+        }
+        "select_tab" => {
+            crate::windows::select(ui);
+            crate::windows::focus_now(state, ui);
+            return ok(json!({"window": crate::windows::number(state)}));
+        }
+        // close_window / close_tab: window 1 is refused by the core ("The main window stays open").
+        "close_window" | "close_tab" => {
+            crate::windows::close(ui);
+            return ok(json!({"closed": args["window"], "windows": crate::windows::all().len()}));
+        }
+        _ => {}
     }
     let changed = |r: Result<Vec<usize>, String>| match r {
         Ok(cells) => {
@@ -418,17 +647,6 @@ fn shell(state: &Shared, ui: &Rc<Ui>, name: &str, args: &Value) -> Value {
         Err(e) => err(e),
     };
     match name {
-        "list_windows" => ok(json!([window_info(state)])),
-        "list_tabs" => {
-            let title = ui.window.title().map(|t| t.to_string()).unwrap_or_default();
-            ok(json!([{"tabs": [{"window": 1, "title": title, "key": ui.window.is_active()}], "showing": 1}]))
-        }
-        "select_tab" => {
-            ui.window.present();
-            ok(json!({"window": 1}))
-        }
-        // close_window / close_tab: window 1 is refused by the core ("The main window stays open"); there is no other.
-        "close_window" | "close_tab" => err(format!("No window {}; there are 1", args["window"].as_i64().unwrap_or(0))),
         "show_watchlist" => {
             let shown = args["shown"].as_bool().unwrap_or(true);
             state.borrow_mut().grid.show_watchlist = shown;
@@ -537,7 +755,7 @@ fn shell(state: &Shared, ui: &Rc<Ui>, name: &str, args: &Value) -> Value {
                 "financials" => crate::financials::open_on(state, ui, args["tab"].as_str().map(str::to_lowercase)),
                 "curve" | "options" | "portfolio" => {
                     let action = if panel == "portfolio" { "portfolios" } else { panel };
-                    let _ = WidgetExt::activate_action(&ui.window, &format!("win.{action}"), None);
+                    let _ = WidgetExt::activate_action(&ui.split, &format!("win.{action}"), None);
                 }
                 "settings" => {
                     return shell(state, ui, "open_settings", &json!({}));

@@ -976,6 +976,15 @@ impl Session {
             // front to back [{key, title, moves: {front, forward, backward, back}}], "custom"}; "moveLayer" {key, move}
             // or {reset: true} → {"ok", "prefs"}.
             "seriesAt" => json!({"key": self.chart.series_at(v["x"].as_f64().unwrap_or(-1.0), v["y"].as_f64().unwrap_or(-1.0), self.size.0, self.size.1)}),
+            // An indicator pane under a tap (ChartView.tap: a click in a pane selects its indicator): {x, y} →
+            // {"key": "st:<id>" | null}.
+            "paneAt" => {
+                let (w, h) = self.size;
+                let plot = self.chart.plot_rect(w, h);
+                let hs = self.chart.pane_heights(h - self.chart.time_axis_height());
+                let k = crate::panes::at_point(plot, &hs, self.chart.panes_above, (v["x"].as_f64().unwrap_or(-1.0), v["y"].as_f64().unwrap_or(-1.0)));
+                json!({"key": k.and_then(|k| self.chart.pane_keys.get(k).cloned())})
+            }
             "selectSeries" => {
                 self.chart.selected_series = v["key"].as_str().map(String::from);
                 if self.chart.selected_series.is_some() {

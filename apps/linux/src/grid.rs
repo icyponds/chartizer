@@ -56,6 +56,7 @@ fn load_layouts() -> LayoutFile {
 fn save_layouts(f: &LayoutFile) {
     let _ = std::fs::create_dir_all(crate::config_dir());
     let _ = std::fs::write(layouts_path(), serde_json::to_string_pretty(&f.to_json()).unwrap_or_default());
+    crate::undo::changed();
 }
 
 /// Which chart a point of the area is in, and the point in that chart's own coordinates.
@@ -307,6 +308,7 @@ pub fn load_cell(state: &Shared, ui: &Rc<Ui>, i: usize) {
                 loaded = true;
                 let missing = s.missing_compares();
                 s.set_bars(bars);
+                crate::zoom::restore(s, i);
                 for (k, c) in missing.into_iter().enumerate() {
                     let b = if demo { Ok(demo_bars(600, 43 + k as u64, interval)) } else { chartizer_data::bars(&c, interval, eth) };
                     if let Ok(b) = b {
@@ -437,7 +439,7 @@ pub fn try_plan_intervals(state: &Shared, mut op: Value) -> Result<Vec<usize>, S
 }
 
 /// The window's grid as a GridSnapshot (Grid.swift), every chart's setup with its symbol.
-fn snapshot(st: &crate::State) -> Value {
+pub(crate) fn snapshot(st: &crate::State) -> Value {
     let cells: Vec<Value> = (0..st.grid.cells.len())
         .map(|i| if i == st.grid.active { st.s.capture_layout("", true) } else { st.grid.cells[i].capture_layout("", true) })
         .collect();
@@ -459,10 +461,46 @@ fn snapshot(st: &crate::State) -> Value {
 }
 
 /// windows.json-like local state: this window's grid, so it comes back next time.
+/// The first window comes back with its tabs: the first tab's grid, and the other tabs' grids in tab-bar order
+/// ("tabs"); other windows are for this run.
 pub fn save_window(state: &Shared) {
-    let st = state.borrow();
+    if RESTORING.with(|r| r.get()) {
+        return;
+    }
+    let Some((main, main_ui)) = crate::windows::get(1) else { return };
+    let Some((_, ui)) = crate::windows::get(crate::windows::number(state)) else { return };
+    if ui.tabs != main_ui.tabs {
+        return;
+    }
+    let mut v = snapshot(&main.borrow());
+    let tabs: Vec<Value> = crate::windows::tabs_of(&main_ui).iter().filter(|(s, _)| !Rc::ptr_eq(s, &main)).map(|(s, _)| snapshot(&s.borrow())).collect();
+    if !tabs.is_empty() {
+        v["tabs"] = json!(tabs);
+    }
     let _ = std::fs::create_dir_all(crate::config_dir());
-    let _ = std::fs::write(crate::config_dir().join("grid.json"), snapshot(&st).to_string());
+    let _ = std::fs::write(crate::config_dir().join("grid.json"), v.to_string());
+}
+
+thread_local! {
+    static RESTORING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The first window's other tabs, as saved last time.
+pub fn restore_tabs(state: &Shared, ui: &Rc<Ui>) {
+    let Some(g) = std::fs::read_to_string(crate::config_dir().join("grid.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return };
+    let tabs = g["tabs"].as_array().cloned().unwrap_or_default();
+    if tabs.is_empty() {
+        return;
+    }
+    RESTORING.with(|r| r.set(true));
+    let mut last = ui.clone();
+    for t in &tabs {
+        let (s2, u2) = crate::windows::open_tab(state, &last);
+        apply_snapshot(&s2, &u2, t, false);
+        last = u2;
+    }
+    RESTORING.with(|r| r.set(false));
+    crate::windows::select(ui);
 }
 
 /// Restores a GridSnapshot: its charts, with their symbols unless `keep_symbols`.
@@ -545,6 +583,7 @@ pub fn restore(state: &Shared, ui: &Rc<Ui>) {
             ui.split.set_show_sidebar(false);
         }
     }
+    restore_tabs(state, ui);
 }
 
 /// The grid button's popover: presets by number of charts, and what the charts follow.
@@ -629,13 +668,16 @@ pub fn layout_button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
     let menu = gio::Menu::new();
     let b = gtk::MenuButton::builder().label("Layout").tooltip_text("Saved layouts").menu_model(&menu).build();
     let rebuild: Rc<dyn Fn()> = {
-        let state = state.clone();
+        let (state, ui2) = (state.clone(), ui.clone());
         Rc::new(move || {
             let st = state.borrow();
             menu.remove_all();
             let names = gio::Menu::new();
             let m = st.grid.layouts.menu();
             let current = m["current"].as_str().unwrap_or("").to_string();
+            if let Some(a) = ui2.actions.lookup_action("layout-select").and_downcast::<gio::SimpleAction>() {
+                a.set_state(&current.to_variant());
+            }
             let modified = !same_setup(&st.s.capture_layout("", false), &current_layout(&st));
             for l in m["layouts"].as_array().into_iter().flatten() {
                 let id = l["id"].as_str().unwrap_or("");
@@ -670,7 +712,7 @@ pub fn layout_button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
             }
         });
     }
-    let win = &ui.window;
+    let win = &ui.actions;
     let edit = {
         let (state, rebuild) = (state.clone(), rebuild.clone());
         Rc::new(move |op: Value| {
@@ -689,12 +731,15 @@ pub fn layout_button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
     };
     {
         let (state, ui, edit) = (state.clone(), ui.clone(), edit.clone());
-        action("layout-select", Box::new(move |v| {
+        // Stateful: the menu marks the current layout (its rebuild keeps the state).
+        let a = gio::SimpleAction::new_stateful("layout-select", Some(glib::VariantTy::STRING), &"".to_variant());
+        a.connect_activate(move |_, v| {
             let Some(id) = v.and_then(|v| v.get::<String>()) else { return };
             let l = if id == DEFAULT_LAYOUT_ID { default_layout() } else { state.borrow().grid.layouts.get(&id).cloned().unwrap_or(Value::Null) };
             edit(json!({"op":"select","id":id}));
             apply_layout(&state, &ui, &l);
-        }), Some(glib::VariantTy::STRING));
+        });
+        win.add_action(&a);
     }
     {
         let (state, edit) = (state.clone(), edit.clone());

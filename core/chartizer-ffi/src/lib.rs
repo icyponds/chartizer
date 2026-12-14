@@ -563,6 +563,17 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
         // `{"fn":"indexFeedSet","prefs","symbol","feed"}` (feed "automatic" for none) → `{"prefs"}` (the new prefs.json
         // text, picks loaded) or `{"error"}`. `{"fn":"perpStats","symbol","demo"?}` (blocks) → get_perp_stats' answer,
         // with "line" ("funding 0.0013%/1h · OI $1.24B"), or `{"error"}`.
+        // The date fields' quick dates (DateField.presetList) in the device's zone: {"zone"?: IANA id, "offset"?:
+        // seconds east of UTC, "now"?: Unix seconds} → [{"short", "date" (Unix seconds), "title"}].
+        "datePresets" => {
+            use chrono::TimeZone;
+            let now = v["now"].as_f64().map(|t| t as i64).unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0));
+            let list = match v["zone"].as_str().and_then(|z| z.parse::<chrono_tz::Tz>().ok()) {
+                Some(tz) => tz.timestamp_opt(now, 0).single().map(|d| chartizer_core::date_presets::presets(&d)),
+                None => chrono::FixedOffset::east_opt(v["offset"].as_i64().unwrap_or(0) as i32).and_then(|o| o.timestamp_opt(now, 0).single()).map(|d| chartizer_core::date_presets::presets(&d)),
+            };
+            Value::Array(list.unwrap_or_default().into_iter().map(|(s, d, t)| json!({"short": s, "date": d, "title": t})).collect())
+        }
         "indexFeeds" => chartizer_data::index::info(v["symbol"].as_str().unwrap_or("")).unwrap_or(Value::Null),
         "indexFeedSet" => match chartizer_data::index::set_choice(v["prefs"].as_str().unwrap_or("{}"), v["symbol"].as_str().unwrap_or(""), v["feed"].as_str()) {
             Ok(t) => json!({"prefs": t}),

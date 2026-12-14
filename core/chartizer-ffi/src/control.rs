@@ -542,7 +542,11 @@ pub fn run(s: Option<&mut Session>, req: &Value) -> Value {
     }
     if name == "note_edit" {
         let mut ctx = Ctx { s, state, changes: Map::new(), demo: false };
-        return more::note_edit(&mut ctx);
+        return more::note_edit(&mut ctx, args.get("before"));
+    }
+    if name == "edit_snapshot" {
+        let ctx = Ctx { s, state, changes: Map::new(), demo: false };
+        return json!({"ok": true, "result": more::edit_snapshot(&ctx)});
     }
     let Some(c) = registry().into_iter().find(|c| c.name == name) else {
         return json!({"ok": false, "error": format!("Unknown command {name}")});

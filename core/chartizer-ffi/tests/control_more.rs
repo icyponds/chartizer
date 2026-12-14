@@ -245,6 +245,17 @@ fn ported_commands() {
     s.prefs.right_margin = 30;
     go(&mut s, &state, "undo_edit", json!({}));
     assert_eq!(s.prefs.right_margin, 12);
+    // Noted after the change, with the state from before it (edit_snapshot), as the Linux shell does.
+    let before = run(Some(&mut s), &json!({"command": "edit_snapshot", "state": state}))["result"].clone();
+    assert!(before["chart"].is_object() && before["files"].is_object(), "{before}");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    s.prefs.right_margin = 40;
+    run(Some(&mut s), &json!({"command": "note_edit", "args": {"before": before}, "state": state}));
+    go(&mut s, &state, "undo_edit", json!({}));
+    assert_eq!(s.prefs.right_margin, 12);
+    go(&mut s, &state, "redo_edit", json!({}));
+    assert_eq!(s.prefs.right_margin, 40);
+    s.prefs.right_margin = 12;
     // Undoing a visual-order change puts the live chart's order back too (it lives in prefs.json).
     let v = go(&mut s, &state, "set_visual_order", json!({"item": "volume", "move": "front"}));
     keep(&mut state, &v);
@@ -394,4 +405,18 @@ fn data_commands_keep_prefs_private() {
     // The checks the Mac asks for answer only with the arguments given.
     let r = run(None, &json!({"command": "set_setting", "args": {"section": "ai", "key": "ai_control", "value": "true"}, "check": true, "state": st}));
     assert!(!r.to_string().contains("fakeprivatevalue123"), "{r}");
+}
+
+/// The date fields' quick dates in a given zone.
+#[test]
+fn date_presets_call() {
+    // 2026-06-15 12:00 UTC.
+    let r = chartizer_ffi::call(&serde_json::json!({"fn": "datePresets", "zone": "America/New_York", "now": 1_781_524_800}));
+    let a = r.as_array().unwrap();
+    assert_eq!(a.len(), 5, "{r}");
+    assert_eq!(a[0]["title"], "Start of this year");
+    // 2026-01-01 00:00 in New York.
+    assert_eq!(a[0]["date"], 1_767_243_600);
+    let f = chartizer_ffi::call(&serde_json::json!({"fn": "datePresets", "offset": 0, "now": 1_781_524_800}));
+    assert_eq!(f[1]["short"], "1Y");
 }
