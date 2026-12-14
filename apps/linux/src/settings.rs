@@ -90,6 +90,8 @@ fn fill_studies_into(state: &Shared, ui: &Rc<Ui>, page: &adw::PreferencesPage, g
             actions.append(&reset);
             actions.append(&remove);
             g.set_header_suffix(Some(&actions));
+            // VWAP's anchor and bands come first (what the person sets most).
+            vwap_rows(state, ui, &id, &st, &g);
             let params = st["params"].as_array().cloned().unwrap_or_default();
             let values: Rc<std::cell::RefCell<Vec<f64>>> = Rc::new(std::cell::RefCell::new(params.iter().map(|p| p["value"].as_f64().unwrap_or(0.0)).collect()));
             for (i, p) in params.iter().enumerate() {
@@ -128,7 +130,6 @@ fn fill_studies_into(state: &Shared, ui: &Rc<Ui>, page: &adw::PreferencesPage, g
             style_rows(state, ui, &id, &st, &g);
             profile_rows(state, ui, &id, &st, &g);
             net_volume_rows(state, ui, &id, &st, &g);
-            vwap_rows(state, ui, &id, &st, &g);
             {
                 let (state, ui, id, page2, groups2) = (state.clone(), ui.clone(), id.clone(), page.clone(), groups.clone());
                 reset.connect_clicked(move |_| {

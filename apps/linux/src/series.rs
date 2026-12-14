@@ -211,6 +211,10 @@ pub fn menu(state: &Shared, ui: &Rc<Ui>, x: f64, y: f64, lx: f64, ly: f64) {
         glib::idle_add_local_once(move || p.unparent());
     });
     pop.popup();
+    if crate::env("CHARTIZER_CHART_MENU").is_some() {
+        let p2 = pop.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || eprintln!("chart menu shown: {}", p2.is_visible()));
+    }
 }
 
 /// Debug hook CHARTIZER_CHART_MENU=volume (once, after the first load): the chart's menu opened over the volume of a
@@ -223,11 +227,11 @@ pub fn debug_hook(state: &Shared, ui: &Rc<Ui>) {
         return;
     }
     let (state, ui) = (state.clone(), ui.clone());
-    glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
+    glib::timeout_add_local_once(std::time::Duration::from_millis(2500), move || {
         let p = {
             let st = state.borrow();
             let plot = st.s.chart.plot_rect(st.s.size.0, st.s.size.1);
-            st.s.chart.frame(plot).map(|f| (f.x((f.end.max(6) - 6) as f64), plot.max_y() - 2.0))
+            st.s.chart.frame(plot).map(|f| (f.x((f.end.max(40) - 40) as f64), plot.max_y() - 2.0))
         };
         if let Some((x, y)) = p {
             menu(&state, &ui, x, y, x, y);
