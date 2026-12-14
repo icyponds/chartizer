@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -140,7 +141,7 @@ fun DrawingTools(model: ChartModel, modifier: Modifier = Modifier) {
                         val t = tools.getJSONObject(i)
                         if (t.optBoolean("favorite")) continue
                         DropdownMenuItem(text = { Text(t.getString("name")) }, leadingIcon = { Icon(glyph(t.getString("icon")), null) },
-                            trailingIcon = { if (ds.optString("tool") == t.getString("name")) Icon(androidx.compose.material.icons.Icons.Filled.Check, "Selected") },
+                            trailingIcon = { if (ds.optString("tool") == t.getString("name")) Icon(Icons.Filled.Check, "Selected") },
                             onClick = { more = false; setTool(t.getString("name")) })
                     }
                 }

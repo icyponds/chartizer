@@ -103,7 +103,6 @@ class ChartModel(dark: Boolean, val filesDir: File) {
     var listId by mutableStateOf("")
     var listName by mutableStateOf("")
     var watchlistJson = ""
-        private set
 
     /** Every watchlist's symbols, for search (a JSON array). */
     fun allWatchlistSymbols(): String {
