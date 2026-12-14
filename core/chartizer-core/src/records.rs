@@ -165,6 +165,95 @@ impl StudyRecord {
         })
     }
 
+    /// What the AI control says about a study (the Mac's Study.info): id, name, short, pane, params by name and color;
+    /// a profile's, a VWAP's or net volume's own options; then the settings-sheet style (source, average type, offset,
+    /// decimals, lines and guide levels, computed with no bars as the Mac does). `has_default`: a saved default exists
+    /// for the kind (not said for profiles).
+    pub fn agent_info(&self, has_default: bool) -> Value {
+        let k = self.study.kind;
+        let mut o = Map::new();
+        o.insert("id".into(), json!(self.id));
+        o.insert("name".into(), json!(k.name()));
+        o.insert("short".into(), json!(k.short()));
+        o.insert("pane".into(), json!(if k.overlay() { "price" } else { "below" }));
+        let params: Map<String, Value> = k.params().iter().enumerate().map(|(i, (n, _))| (n.to_string(), json!(self.study.p(i)))).collect();
+        o.insert("params".into(), Value::Object(params));
+        o.insert("color".into(), json!(self.study.color));
+        let profile = matches!(k, StudyKind::VpFixed | StudyKind::VpVisible);
+        if profile {
+            let v = self.vp_options();
+            let mut add = |key: &str, x: Value| {
+                o.insert(key.into(), x);
+            };
+            add("placement", json!(if v.left { "left" } else { "right" }));
+            add("split_up_down", json!(v.split));
+            add("poc", json!(v.poc));
+            add("value_area_lines", json!(v.value_area));
+            add("extend_poc", json!(v.extend_poc));
+            add("outline", json!(v.outline));
+            add("labels", json!(v.labels));
+            add("style", json!(v.draw_style()));
+            add("outline_width", json!(v.line_width()));
+            if k == StudyKind::VpFixed {
+                add("extend_value_area", json!(v.extend_va.unwrap_or(false)));
+                add("prior_levels", json!(v.prior_levels.unwrap_or(false)));
+                add("open_lines", json!(v.open_lines.unwrap_or(false)));
+                add("stats", json!(v.stats.unwrap_or(false)));
+                add("period", self.extra.get("period").filter(|p| p.is_string()).cloned().unwrap_or_else(|| json!("auto (next timeframe up)")));
+            }
+        }
+        if k == StudyKind::Vwap {
+            let v = self.study.vwap_options();
+            let anchor = match v.anchor.as_deref() {
+                None => json!("auto (session intraday, year on daily and longer)"),
+                Some(a) => match a.strip_prefix("t:").and_then(|t| t.parse::<i64>().ok()).and_then(|t| chrono::DateTime::from_timestamp(t, 0)) {
+                    Some(d) => json!(d.format("%Y-%m-%dT%H:%M:%SZ").to_string()),
+                    None => json!(a),
+                },
+            };
+            o.insert("anchor".into(), anchor);
+            let bands: Vec<f64> = (0..3).filter(|&i| v.bands.get(i) == Some(&true)).map(|i| self.study.p(i)).collect();
+            o.insert("bands".into(), json!(bands));
+            o.insert("band_fill".into(), json!(v.fill));
+        }
+        if k == StudyKind::NetVolume {
+            let v = self.net_volume_options();
+            o.insert("mode".into(), json!(v.mode.name()));
+            o.insert("all_venues".into(), json!(v.all_venues));
+            o.insert("perps".into(), json!(v.perps));
+            o.insert("filter_outliers".into(), json!(v.drop_outliers));
+            o.insert("exclude_venues".into(), json!(v.excluded));
+        }
+        if !profile {
+            let st = self.study.style.clone().unwrap_or_default();
+            if let Some(s) = self.study.source() {
+                o.insert("source".into(), json!(s.name()));
+            }
+            if let Some(m) = self.study.ma_type() {
+                o.insert("ma_type".into(), json!(m.name()));
+            }
+            if k.takes_offset() {
+                o.insert("offset".into(), json!(st.offset.unwrap_or(0)));
+            }
+            o.insert("precision".into(), st.precision.map(|p| json!(p)).unwrap_or_else(|| json!("auto")));
+            let base = self.study.compute(&[], false);
+            let (styled, _, _) = self.study.styled(base.clone());
+            let lines: Vec<Value> = styled
+                .lines
+                .iter()
+                .map(|l| json!({"name": l.name, "color": l.color, "width": l.width, "dashed": l.style == crate::indicators::LineStyle::Dashed, "visible": !l.hidden}))
+                .collect();
+            o.insert("lines".into(), json!(lines));
+            if !base.levels.is_empty() {
+                o.insert("levels".into(), json!(st.levels.clone().unwrap_or(base.levels.clone())));
+                o.insert("show_levels".into(), json!(st.show_levels != Some(false)));
+                o.insert("level_fill".into(), json!(st.level_fill.unwrap_or(base.range.is_some())));
+            }
+            o.insert("has_my_default".into(), json!(has_default));
+        }
+        Value::Object(o)
+    }
+
     /// Applies a settings sheet's changes (each optional): params, color, source, maType, offset, precision
     /// (null: automatic), lines {name: {color, width, dashed, hidden}}, levels, showLevels, levelFill.
     pub fn update(&mut self, v: &Value) {

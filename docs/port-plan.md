@@ -468,6 +468,28 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
       `locked` (the session keeps it) and reports it instead of the magnet, set_magnet_mode `{magnet_mode}` and off
       without `on`, add_compare / remove_compare the list (a symbol already there or not there is no error).
       control-compare against (e1): 0 of 272 differ.
+    - [x] (e2b) Second group: add_drawing, add_indicator, remove_drawing, remove_indicator, set_moving_averages,
+      set_symbol, set_time_zone, set_timeframe, set_visibility, set_visual_order, update_indicator (their Swift runners
+      and helpers are gone). `CoreControl.take` also brings back hidden series, the time zone, its recents, the local
+      time row, the right margin, the visual order and the saved indicator / average defaults (prefs.json's
+      `indicator.defaults`, `indicator.movingAverages`). The core answers as the Mac on every platform: a study as
+      `StudyRecord::agent_info` (Study.info: params by name, pane, the profile / VWAP / net volume options, source,
+      average type, offset, decimals, lines, levels, `has_my_default`), the averages with their defaults filled in and
+      whether each shows; update_indicator `visible` hides the study as a series (`st:<id>`, as the legend's eye),
+      set_moving_averages `visible: false` hides `ma:<id>` and a missing kind is EMA, color #2962FF; add_drawing takes
+      the points the Mac takes (one is enough, a third is kept for every tool: a position's stop) in #2962FF and says
+      `{id}`; set_symbol says "ok", remove_drawing "cleared" / "removed"; the UTC zone is named GMT. control-compare
+      against (e2a): 0 of 272 differ; chart-compare 0 on the chart canvas (but the old build's own noise).
+    - [x] (e2c) Zoom, price scale, scrolling and panes: get_zoom, set_zoom, get_price_scale, set_price_scale,
+      pan_chart, move_pane, move_indicator_pane (their Swift runners and helpers are gone). The grid's saved zoom and
+      price scales per chart (Store.zoomBars) go with the request (`state.cells`: the map, the live window's chart ids,
+      the active one) and come back edited (`changes.zoomBars`; control/cells.rs, with the Mac's rules: widths to 0.01,
+      the last width for charts with none, scales through `ui_state::price_scale`); without `state.cells` the commands
+      act on the session's view as before. An indicator pane's stretch (`set_price_scale indicator`) works on every
+      platform now. pan_chart moves by bars within the history (`viewport::clamp_offset`) and the Mac's chart view
+      follows (`changes.viewOffset`). get_volume_profile stays in Swift for now: the Mac's answer builds profiles from
+      dates and finer bars it fetches, the core's from the view. control-compare against (e2b): 0 of 272 differ, and a
+      two-chart grid script (zoom and scales per chart, reset, margin, undo, pane stretch and moves) answers the same.
 
 ### 8. AI control
 - [x] The 46 Swift-only commands in the core (control/more.rs: same names, parameters, descriptions; window / tab
@@ -494,7 +516,7 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
   take its parameters where the core has the state. `scripts/control-compare.py both` old vs new app: 271 of 272
   answers identical, the tool list being the one difference (get_timeframes). Keys, sign-ins, broker credentials, the
   FRED key and the AI-control switch stay unchangeable and unreadable via MCP.
-- [ ] Open item for step 7 (the Mac on session.rs; step 7 (e) is moving them: (e1) the live chart's reads): the ~85 session commands (chart, studies, drawings, layouts,
+- [ ] Open item for step 7 (the Mac on session.rs; step 7 (e) is moving them: (e1) the live chart's reads, (e2a)/(e2b) its first changing commands): the ~85 session commands (chart, studies, drawings, layouts,
   watchlists, portfolios, themes, settings, grid) stay in Control.swift until the Mac's chart runs on the core's
   Session; then switch them to cz_control, and the window / tab commands to the core's `validate` (its messages and
   required parameters still differ from the Mac's: the Mac checks the window first, e.g. "No window 0; there are 1").

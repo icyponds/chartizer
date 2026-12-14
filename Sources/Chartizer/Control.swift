@@ -40,31 +40,8 @@ private func json<T: Encodable>(_ v: T) -> Any {
 }
 private let isoOut: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime]; return f }()
 private func iso(_ d: Date?) -> Any { d.map { isoOut.string(from: $0) } ?? NSNull() }
-private func num(_ v: Double?) -> Any { v.map { $0.isFinite ? $0 as Any : NSNull() } ?? NSNull() }
 
 /// Timeframe from what an agent is likely to write: "5m", "1h", "D", "1D", "daily", "W", "1W", "M" (month).
-/// The chart (cell id) and timeframe a zoom command is about.
-/// Panes top to bottom: {id, name}; the price chart is id "price".
-@MainActor func paneList(_ s: Store) -> [[String: Any]] {
-    Store.paneStack(s.studies).map { id in
-        guard let id, let st = s.studies.first(where: { $0.id == id }) else { return ["id": "price", "name": "Price chart"] }
-        return ["id": id.uuidString, "name": st.title, "height": st.paneHeight ?? NSNull()]
-    }
-}
-
-@MainActor func zoomTarget(_ s: Store, _ a: CommandArgs) throws -> (UUID, Interval) {
-    guard let w = s.windowIndex(s.liveWindow) else { throw ControlError("No chart window") }
-    let st = s.chartWindows[w]
-    let i = (a.int("chart") ?? (st.active + 1)) - 1
-    guard st.cellIDs.indices.contains(i) else { throw ControlError("No chart \(i + 1); the window has \(st.cellIDs.count)") }
-    var iv = i == st.active ? s.interval : (st.cells.indices.contains(i) ? st.cells[i].interval : s.interval)
-    if let t = a.optString("timeframe") {
-        guard let p = parseInterval(t) else { throw ControlError("Unknown timeframe \(t)") }
-        iv = p
-    }
-    return (st.cellIDs[i], iv)
-}
-
 func parseInterval(_ s: String) -> Interval? {
     if let i = Interval(rawValue: s) { return i }
     let aliases: [String: Interval] = ["1d": .d1, "d1": .d1, "daily": .d1, "day": .d1, "1w": .w1, "weekly": .w1, "week": .w1,
@@ -77,15 +54,6 @@ private func studyKind(_ s: String) -> StudyKind? {
     let l = s.lowercased()
     return StudyKind.allCases.first { $0.rawValue.lowercased() == l || $0.short.lowercased() == l }
         ?? StudyKind.allCases.first { $0.rawValue.lowercased().contains(l) || $0.keywords.contains(l) }
-}
-
-private func parseDate(_ v: Any?) -> Date? {
-    if let n = v as? NSNumber { let t = n.doubleValue; return Date(timeIntervalSince1970: t > 1e11 ? t / 1000 : t) }
-    guard let s = v as? String else { return nil }
-    if let d = isoOut.date(from: s) { return d }
-    let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC")
-    for fmt in ["yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"] { f.dateFormat = fmt; if let d = f.date(from: s) { return d } }
-    return nil
 }
 
 extension Study {
@@ -118,44 +86,6 @@ extension Study {
         return d
     }
 
-    /// Settings-sheet options from MCP arguments.
-    mutating func applyStyleArgs(_ a: CommandArgs) throws {
-        var s = style ?? StudyStyle()
-        if let v = a.optString("source") {
-            guard kind.defaultSource != nil else { throw ControlError("\(kind.rawValue) has no price source") }
-            guard let p = PriceSource(rawValue: v.lowercased()) else { throw ControlError("Source: \(PriceSource.allCases.map(\.rawValue).joined(separator: ", "))") }
-            s.source = p == kind.defaultSource ? nil : p
-        }
-        if let v = a.optString("ma_type") {
-            guard let def = kind.defaultMA else { throw ControlError("\(kind.rawValue) has no moving-average type") }
-            guard let m = MovingAverage.Kind(rawValue: v.uppercased()) else { throw ControlError("ma_type: \(MovingAverage.Kind.allCases.map(\.rawValue).joined(separator: ", "))") }
-            s.maType = m == def ? nil : m
-        }
-        if let v = a.double("offset") {
-            guard kind.takesOffset else { throw ControlError("\(kind.rawValue) takes no offset") }
-            s.offset = Int(v.rounded())
-        }
-        if let v = a.optString("precision") { s.precision = v == "auto" ? nil : Int(v) }
-        else if let v = a.double("precision") { s.precision = Int(v) }
-        if let ls = a.object("lines") {
-            var map = s.lines ?? [:]
-            for (name, val) in ls {
-                guard let o = val as? [String: Any] else { continue }
-                var l = map[name] ?? LineStyle()
-                if let c = o["color"] as? String { l.color = c }
-                if let w = (o["width"] as? NSNumber)?.doubleValue { l.width = min(max(w, 0.5), 6) }
-                if let d = o["dashed"] as? Bool { l.dashed = d }
-                if let v = o["visible"] as? Bool { l.hidden = v ? nil : true }
-                map[name] = l == LineStyle() ? nil : l
-            }
-            s.lines = map.isEmpty ? nil : map
-        }
-        if let lv = a.array("levels") { let v = lv.compactMap { ($0 as? NSNumber)?.doubleValue }; s.levels = v.isEmpty ? nil : v }
-        if let v = a.bool("show_levels") { s.showLevels = v ? nil : false }
-        if let v = a.bool("level_fill") { s.levelFill = v }
-        style = s.isEmpty ? nil : s
-        self = validated
-    }
     private var vwapInfo: [String: Any] {
         let o = vwapOptions
         var anchor: Any = o.anchor ?? "auto (session intraday, year on daily and longer)"
@@ -163,25 +93,6 @@ extension Study {
         return ["anchor": anchor, "bands": (0..<3).filter { $0 < o.bands.count && o.bands[$0] }.map { p($0) }, "band_fill": o.fill]
     }
 
-    /// VWAP settings from MCP arguments: anchor and bands.
-    mutating func applyVWAPArgs(_ a: CommandArgs) throws {
-        guard kind == .vwap else { return }
-        var o = vwapOptions
-        if let v = a.optString("anchor") {
-            let names = ["session": "D", "day": "D", "week": "W", "month": "M", "quarter": "3M", "half": "6M", "year": "12M"]
-            if v == "auto" { o.anchor = nil }
-            else if v == "visible" { o.anchor = "visible" }
-            else if let iv = Interval(rawValue: names[v.lowercased()] ?? v), [.d1, .w1, .mo1, .mo3, .mo6, .mo12].contains(iv) { o.anchor = iv.rawValue }
-            else if let d = parseDate(v) { o.anchor = VWAPAnchor.date(d).raw }
-            else { throw ControlError("Unknown anchor \(v): use session, week, month, quarter, half, year, visible, auto or a date (2026-03-02 or 2026-03-02T14:30)") }
-        }
-        if let b = a.array("bands") {
-            let on = Set(b.compactMap { ($0 as? NSNumber)?.intValue })
-            o.bands = [1, 2, 3].map { on.contains($0) }
-        }
-        if let v = a.bool("band_fill") { o.fill = v }
-        vw = o
-    }
     private var profileInfo: [String: Any] {
         let o = vpOptions
         var d: [String: Any] = ["placement": o.left ? "left" : "right", "split_up_down": o.split, "poc": o.poc,
@@ -195,37 +106,6 @@ extension Study {
         return d
     }
 
-    /// Volume profile settings from MCP arguments (period, placement and the on / off options).
-    mutating func applyProfileArgs(_ a: CommandArgs) throws {
-        guard kind == .vpFixed || kind == .vpVisible else { return }
-        if let p = a.optString("period") {
-            if p == "auto" { period = nil }
-            else {
-                guard let iv = Interval(rawValue: p) ?? Interval.allCases.first(where: { $0.rawValue.lowercased() == p.lowercased() }) else {
-                    throw ControlError("Unknown period \(p): use a timeframe such as 1h, D, W, M, 3M or 'auto'")
-                }
-                period = iv.rawValue
-            }
-        }
-        var o = vpOptions
-        if let v = a.optString("placement") { o.left = v == "left" }
-        if let v = a.bool("split_up_down") { o.split = v }
-        if let v = a.bool("poc") { o.poc = v }
-        if let v = a.bool("value_area_lines") { o.valueArea = v }
-        if let v = a.bool("extend_poc") { o.extendPOC = v }
-        if let v = a.bool("outline") { o.outline = v; o.style = nil }
-        if let v = a.optString("style") {
-            guard let s = VPStyle(rawValue: v) else { throw ControlError("Unknown style \(v): use filled, outline or both") }
-            o.style = s; o.outline = s != .filled
-        }
-        if let v = a.double("outline_width") { o.outlineWidth = min(max(v, 0.5), 4) }
-        if let v = a.bool("labels") { o.labels = v }
-        if let v = a.bool("extend_value_area") { o.extendVA = v }
-        if let v = a.bool("prior_levels") { o.priorLevels = v }
-        if let v = a.bool("open_lines") { o.openLines = v }
-        if let v = a.bool("stats") { o.stats = v }
-        vp = o
-    }
 }
 
 @MainActor
@@ -254,36 +134,11 @@ enum AppCommands {
         return i
     }
 
-    private static func study(_ store: Store, _ a: CommandArgs) throws -> Int {
-        let key = try a.string("id")
-        if let i = store.studies.firstIndex(where: { $0.id.uuidString == key.uppercased() }) { return i }
-        if let k = studyKind(key), let i = store.studies.firstIndex(where: { $0.kind == k }) { return i }
-        throw ControlError("No indicator \(key) on the chart")
-    }
-
     private static func layout(_ store: Store, _ name: String) throws -> ChartLayout {
         guard let l = store.allLayouts.first(where: { $0.name.lowercased() == name.lowercased() }) else { throw ControlError("No layout named \(name)") }
         return l
     }
 
-    /// A price-chart layer key from what an agent passes: price, volume, moving_averages / ma, drawings, an
-    /// indicator's id or name, or a compare's symbol.
-    private static func layerKey(_ s: Store, _ raw: String) throws -> String {
-        let r = raw.lowercased().replacingOccurrences(of: "_", with: " ")
-        switch r {
-        case "price", "candles": return "price"
-        case "volume", "vol": return "volume"
-        case "ma", "mas", "moving averages", "averages": return "ma"
-        case "drawings", "drawing": return "drawings"
-        default: break
-        }
-        let present = s.presentLayers
-        if present.contains(raw) { return raw }
-        if let st = s.studies.first(where: { $0.id.uuidString == raw.uppercased() }) ?? studyKind(raw).flatMap({ k in s.studies.first { $0.kind == k } }),
-           present.contains("st:\(st.id)") { return "st:\(st.id)" }
-        if let c = s.compareSymbols.first(where: { $0.lowercased() == raw.lowercased() }) { return "cmp:\(c)" }
-        throw ControlError("Nothing called \(raw) on the price chart (indicators in their own pane have no visual order)")
-    }
 
     static func layerList(_ s: Store) -> [String: Any] {
         ["back_to_front": s.resolvedLayers.map { k -> [String: Any] in
@@ -295,13 +150,13 @@ enum AppCommands {
          "custom": !s.layerOrder.isEmpty]
     }
 
-    static func timeZoneInfo(_ s: Store) -> [String: Any] {
-        let sym = s.selectedSymbol ?? ""
-        let tz = ChartTimeZone.zone(s.chartTimeZone, symbol: sym)
-        return ["setting": s.chartTimeZone, "zone": tz.identifier, "offset": ChartTimeZone.offset(tz),
-                "title": ChartTimeZone.title(s.chartTimeZone, symbol: sym), "exchange_zone": ChartTimeZone.exchangeZone(sym).identifier,
-                "recents": ChartTimeZone.recents, "show_local": s.showLocalTime, "local_zone": TimeZone.current.identifier,
-                "local_abbreviation": ChartTimeZone.abbr(.current), "zone_abbreviation": ChartTimeZone.abbr(tz)]
+
+    /// The study an `id` names: its id, else the first of that kind.
+    private static func study(_ store: Store, _ a: CommandArgs) throws -> Int {
+        let key = try a.string("id")
+        if let i = store.studies.firstIndex(where: { $0.id.uuidString == key.uppercased() }) { return i }
+        if let k = studyKind(key), let i = store.studies.firstIndex(where: { $0.kind == k }) { return i }
+        throw ControlError("No indicator \(key) on the chart")
     }
 
     static func appearanceInfo(_ s: Store) -> [String: Any] {
@@ -517,102 +372,8 @@ enum AppCommands {
         })
 
         // Chart
-        c.append(AppCommand(name: "set_symbol") { (s: Store, a: CommandArgs) async throws -> Any in
-            s.selectedSymbol = try a.string("symbol").trimmingCharacters(in: .whitespaces); return "ok"
-        })
-        c.append(AppCommand(name: "set_timeframe") { (s: Store, a: CommandArgs) async throws -> Any in
-            let t = try a.string("timeframe")
-            guard let i = parseInterval(t) else { throw ControlError("Unknown timeframe \(t)") }
-            s.interval = i; return i.rawValue
-        })
-        c.append(AppCommand(name: "pan_chart") { (s: Store, a: CommandArgs) async throws -> Any in
-            s.panRequest = PanRequest(bars: a.double("bars") ?? 0, latest: a.bool("latest") == true)
-            try? await Task.sleep(for: .milliseconds(150))
-            return ["bars_hidden_right": s.panOffset, "bars": s.bars.count]
-        })
-        c.append(AppCommand(name: "get_price_scale") { (s: Store, a: CommandArgs) async throws -> Any in
-            let (cell, _) = try zoomTarget(s, a)
-            let ps = s.priceScale(cell)
-            return ["auto": s.autoScale, "stretch": ps?.stretch as Any? ?? NSNull(), "shift": ps?.shift as Any? ?? NSNull(),
-                    "panes": s.studies.filter { !$0.kind.overlay }.map { ["id": $0.id.uuidString, "name": $0.title, "stretch": $0.paneScale ?? 1] }]
-        })
-        c.append(AppCommand(name: "set_price_scale") { (s: Store, a: CommandArgs) async throws -> Any in
-            if let idS = a.optString("indicator") {
-                guard let id = UUID(uuidString: idS), let i = s.studies.firstIndex(where: { $0.id == id && !$0.kind.overlay }) else { throw ControlError("No indicator pane \(idS)") }
-                let k = a.bool("auto") == true ? nil : a.double("stretch").map { min(max($0, 0.05), 20) }
-                s.studies[i].paneScale = k.flatMap { abs($0 - 1) < 0.001 ? nil : $0 }
-                return ["id": idS, "stretch": s.studies[i].paneScale ?? 1]
-            }
-            let (cell, _) = try zoomTarget(s, a)
-            if a.bool("auto") == true {
-                s.setPriceScale(nil, cell: cell); s.autoScale = true
-            } else if let k = a.double("stretch") {
-                s.setPriceScale(PriceScale(stretch: k, shift: a.double("shift") ?? 0), cell: cell); s.autoScale = false
-            } else { throw ControlError("Give auto: true, or a stretch") }
-            s.priceScaleVersion += 1
-            let ps = s.priceScale(cell)
-            return ["auto": s.autoScale, "stretch": ps?.stretch as Any? ?? NSNull(), "shift": ps?.shift as Any? ?? NSNull()]
-        })
-        c.append(AppCommand(name: "get_zoom") { (s: Store, a: CommandArgs) async throws -> Any in
-            let (cell, _) = try zoomTarget(s, a)
-            return ["candle_width": s.zoomWidth(cell) as Any? ?? NSNull(), "right_margin": s.rightMargin]
-        })
-        c.append(AppCommand(name: "set_zoom") { (s: Store, a: CommandArgs) async throws -> Any in
-            let (cell, _) = try zoomTarget(s, a)
-            if let m = a.int("right_margin") {
-                s.rightMargin = m
-                s.panRequest = PanRequest(bars: 0, latest: true)
-                if a.double("width") == nil && a.bool("reset") != true { return ["candle_width": s.zoomWidth(cell) as Any? ?? NSNull(), "right_margin": s.rightMargin] }
-            }
-            if a.bool("reset") == true {
-                s.zoomBars = s.zoomBars.filter { ($0.key.hasSuffix("|ps") || $0.key.hasSuffix("|pc")) || (!$0.key.hasPrefix("\(cell)|") && !$0.key.hasPrefix("*|")) }
-                return ["candle_width": NSNull()]
-            }
-            guard let w = a.double("width"), w > 0 else { throw ControlError("width: points per bar, e.g. 6") }
-            s.setZoomWidth(w, cell: cell)
-            return ["candle_width": s.zoomWidth(cell) ?? w]
-        })
-        c.append(AppCommand(name: "set_visibility") { (s: Store, a: CommandArgs) async throws -> Any in
-            let k = try a.string("key"), v = a.bool("visible") ?? true
-            if s.hiddenSeries.contains(k) == v { s.toggleHidden(k) }
-            return ["key": k, "visible": v]
-        })
 
         // Indicators
-        c.append(AppCommand(name: "add_indicator") { (s: Store, a: CommandArgs) async throws -> Any in
-            let n = try a.string("name")
-            guard let k = studyKind(n) else { throw ControlError("No indicator called \(n)") }
-            var st = s.newStudy(k)
-            if let p = a.object("params") {
-                for (i, d) in k.params.enumerated() { if let v = (p[d.0] as? NSNumber)?.doubleValue ?? (p[d.0.lowercased()] as? NSNumber)?.doubleValue { st.params[i] = v } }
-            }
-            if let c = a.optString("color") { st.colorHex = c }
-            try st.applyProfileArgs(a)
-            try st.applyVWAPArgs(a)
-            if k == .netVolume { st.nv = try PortfolioCommands.netVolumeOptions(a, base: st.netVolumeOptions) }
-            s.studies.append(st)
-            return st.info
-        })
-        c.append(AppCommand(name: "update_indicator") { (s: Store, a: CommandArgs) async throws -> Any in
-            let i = try study(s, a)
-            var st = s.studies[i]
-            if let r = a.optString("reset") ?? (a.bool("reset") == true ? "mine" : nil) {
-                if r == "shipped" { IndicatorDefaults.clear(st.kind) }
-                let old = st; st = s.newStudy(st.kind); st.id = old.id; st.paneHeight = old.paneHeight; st.abovePrice = old.abovePrice
-            }
-            if let p = a.object("params") {
-                for (k, d) in st.kind.params.enumerated() { if let v = (p[d.0] as? NSNumber)?.doubleValue { while st.params.count <= k { st.params.append(st.kind.params[st.params.count].1) }; st.params[k] = v } }
-            }
-            if let c = a.optString("color") { st.colorHex = c }
-            try st.applyProfileArgs(a)
-            try st.applyVWAPArgs(a)
-            try st.applyStyleArgs(a)
-            if st.kind == .netVolume { st.nv = try PortfolioCommands.netVolumeOptions(a, base: st.netVolumeOptions) }
-            s.studies[i] = st
-            if a.bool("save_as_default") == true { IndicatorDefaults.save(st) }
-            if let v = a.bool("visible"), s.hiddenSeries.contains("st:\(st.id)") == v { s.toggleHidden("st:\(st.id)") }
-            return st.info
-        })
         c.append(AppCommand(name: "get_volume_profile") { (s: Store, a: CommandArgs) async throws -> Any in
             let st = s.studies[try study(s, a)]
             guard st.kind == .vpFixed || st.kind == .vpVisible else { throw ControlError("\(st.kind.rawValue) is not a volume profile") }
@@ -642,16 +403,6 @@ enum AppCommands {
                         }
                         return d
                     }]
-        })
-        c.append(AppCommand(name: "remove_indicator") { (s: Store, a: CommandArgs) async throws -> Any in
-            if a.bool("all") == true { s.studies = []; return "removed all" }
-            let i = try study(s, a); s.removeStudy(s.studies[i].id); return "removed"
-        })
-        c.append(AppCommand(name: "move_indicator_pane") { (s: Store, a: CommandArgs) async throws -> Any in
-            let i = try study(s, a), id = s.studies[i].id
-            if let d = a.optString("direction") { s.movePane(id, by: d == "up" ? -1 : 1) }
-            if let h = a.double("height") { s.setPaneHeight(id, min(max(h, 40), 600)) }
-            return paneList(s)
         })
         c.append(AppCommand(name: "list_themes") { (s: Store, _: CommandArgs) async throws -> Any in
             ChartTheme.families.map { f in
@@ -706,29 +457,6 @@ enum AppCommands {
             s.pickFamily(t.id)
             return themeInfo(t)
         })
-        c.append(AppCommand(name: "set_time_zone") { (s: Store, a: CommandArgs) async throws -> Any in
-            if let v = a.bool("show_local") { s.showLocalTime = v }
-            guard let raw = a.optString("zone") else { return timeZoneInfo(s) }
-            let z = [ChartTimeZone.exchange, ChartTimeZone.utc, ChartTimeZone.local].first { $0 == raw.lowercased() }
-                ?? TimeZone.knownTimeZoneIdentifiers.first { $0.lowercased() == raw.lowercased() } ?? (TimeZone(identifier: raw) != nil ? raw : nil)
-            guard let z else { throw ControlError("Unknown time zone \(raw): use exchange, utc, local or an IANA id like Europe/London") }
-            s.chartTimeZone = z
-            ChartTimeZone.noteRecent(z)
-            return timeZoneInfo(s)
-        })
-        c.append(AppCommand(name: "set_visual_order") { (s: Store, a: CommandArgs) async throws -> Any in
-            if a.bool("reset") == true { s.layerOrder = [] }
-            if let o = a.array("order")?.compactMap({ $0 as? String }) {
-                let keys = try o.map { try layerKey(s, $0) }
-                s.layerOrder = Layers.resolve(keys, present: s.presentLayers, studies: s.studies)
-            }
-            if let item = a.optString("item") {
-                guard let m = a.optString("move").flatMap(LayerMove.init(rawValue:)) else { throw ControlError("move: front, forward, backward or back") }
-                let k = try layerKey(s, item)
-                if !s.moveLayer(k, m) { throw ControlError("\(Layers.title(k, studies: s.studies)) is already at the \(m == .front || m == .forward ? "front" : "back")") }
-            }
-            return layerList(s)
-        })
         c.append(AppCommand(name: "get_appearance") { (s: Store, _: CommandArgs) async throws -> Any in
             appearanceInfo(s)
         })
@@ -761,67 +489,10 @@ enum AppCommands {
             if a.bool("reset_colors") == true { s.resetColorsToTheme() }
             return appearanceInfo(s)
         })
-        c.append(AppCommand(name: "move_pane") { (s: Store, a: CommandArgs) async throws -> Any in
-            let key = try a.string("id")
-            let id: UUID? = key.lowercased() == "price" ? nil : s.studies[try study(s, a)].id
-            if let d = a.optString("direction") { s.movePane(id, by: d == "up" ? -1 : 1) }
-            if let to = a.int("index") {
-                var stack = Store.paneStack(s.studies)
-                if let from = stack.firstIndex(of: id) {
-                    stack.remove(at: from); stack.insert(id, at: min(max(to, 0), stack.count)); s.setPaneStack(stack)
-                }
-            }
-            return paneList(s)
-        })
-        c.append(AppCommand(name: "set_moving_averages") { (s: Store, a: CommandArgs) async throws -> Any in
-            if let r = a.optString("reset") ?? (a.bool("reset") == true ? "shipped" : nil) {
-                if r == "shipped" { IndicatorDefaults.clearAverages(); s.movingAverages = Defaults.movingAverages }
-                else { s.movingAverages = IndicatorDefaults.startingAverages }
-            } else if let list = a.array("averages") as? [[String: Any]] {
-                var hide: [UUID] = [], show: [UUID] = []
-                s.movingAverages = try list.map { m in
-                    guard let l = (m["length"] as? NSNumber)?.intValue else { throw ControlError("Each average needs a length") }
-                    let ks = (m["kind"] as? String)?.uppercased() ?? "EMA"
-                    guard let k = MovingAverage.Kind(rawValue: ks) else { throw ControlError("kind: \(MovingAverage.Kind.allCases.map(\.rawValue).joined(separator: ", "))") }
-                    var ma = MovingAverage(kind: k, length: l, colorHex: (m["color"] as? String) ?? "#2962FF")
-                    if let src = m["source"] as? String {
-                        guard let p = PriceSource(rawValue: src.lowercased()) else { throw ControlError("source: \(PriceSource.allCases.map(\.rawValue).joined(separator: ", "))") }
-                        ma.source = p == .close ? nil : p
-                    }
-                    ma.offset = (m["offset"] as? NSNumber)?.intValue
-                    ma.width = (m["width"] as? NSNumber)?.doubleValue
-                    ma.dashed = (m["dashed"] as? Bool) == true ? true : nil
-                    if let v = m["visible"] as? Bool { if v { show.append(ma.id) } else { hide.append(ma.id) } }
-                    return ma.validated
-                }
-                for id in hide where !s.hiddenSeries.contains("ma:\(id)") { s.toggleHidden("ma:\(id)") }
-                _ = show
-            }
-            if a.bool("save_as_default") == true { IndicatorDefaults.saveAverages(s.movingAverages) }
-            return state(s)["moving_averages"]!
-        })
 
         // Compares
 
         // Drawings
-        c.append(AppCommand(name: "add_drawing") { (s: Store, a: CommandArgs) async throws -> Any in
-            let t = try a.string("tool")
-            guard let tool = DrawingTool.allCases.first(where: { $0.rawValue.lowercased() == t.lowercased() }) else { throw ControlError("Unknown tool \(t)") }
-            let pts: [ChartPoint] = ((a.array("points") as? [[String: Any]]) ?? []).compactMap { p in
-                guard let price = (p["price"] as? NSNumber)?.doubleValue else { return nil }
-                return ChartPoint(time: parseDate(p["time"]) ?? s.bars.last?.time ?? Date(), price: price)
-            }
-            guard let first = pts.first else { throw ControlError("Need at least one point with a price") }
-            let d = Drawing(tool: tool, a: first, b: pts.count > 1 ? pts[1] : first, c: pts.count > 2 ? pts[2] : nil,
-                            colorHex: a.optString("color") ?? "#2962FF")
-            s.addDrawing(d)
-            return ["id": d.id.uuidString]
-        })
-        c.append(AppCommand(name: "remove_drawing") { (s: Store, a: CommandArgs) async throws -> Any in
-            if a.bool("all") == true { if let sym = s.selectedSymbol { s.drawings[sym] = [] }; return "cleared" }
-            guard let id = UUID(uuidString: try a.string("id")) else { throw ControlError("Bad id") }
-            s.removeDrawing(id); return "removed"
-        })
 
         // Layouts
         c.append(AppCommand(name: "list_layouts") { (s: Store, _: CommandArgs) async throws -> Any in
@@ -1043,7 +714,7 @@ enum AppCommands {
     /// Runs a command for an agent: the core checks the arguments (or runs it), then toast and undo snapshot for changes.
     static func run(_ name: String, _ args: [String: Any], store: Store) async throws -> Any {
         if CoreControl.runByCore.contains(name) { return try await CoreControl.run(name, args, store: store) }
-        let checked = try CoreControl.check(name, args)
+        let checked = try CoreControl.check(name, args, state: ["cells": CoreControl.cells(store)])
         let onChart: Bool = CoreControl.runOnChart.contains(name)
         let c: AppCommand? = find(name)
         guard onChart || c != nil else { throw ControlError("Unknown command \(name)") }

@@ -31,6 +31,7 @@ use chartizer_core::Interval;
 use serde_json::{json, Map, Value};
 use std::sync::Mutex;
 
+mod cells;
 mod more;
 mod shared;
 pub use more::{clear_history, event_card, pane_intervals, run_with_shell, shell_supports, single_window, unavailable, validate, ShellHost, SECTIONS, SHELL_SUPPORT};
@@ -495,7 +496,7 @@ fn time_zone_info(s: &Session, p: &chartizer_core::prefs::Prefs, zone: Option<ch
     let (z, local) = (zone.unwrap_or(s.chart.tz), tz::local_zone());
     let ex = exchange.unwrap_or_else(|| tz::exchange_zone(&s.symbol));
     json!({
-        "setting": p.time_zone, "zone": z.name(), "offset": tz::offset(z, t),
+        "setting": p.time_zone, "zone": if z.name() == "UTC" { "GMT" } else { z.name() }, "offset": tz::offset(z, t),
         "title": tz::title_with(&p.time_zone, z.name(), tz::seconds_from_gmt(z, t) as i64),
         "exchange_zone": ex.name(), "recents": p.time_zone_recents, "show_local": p.show_local_time,
         "local_zone": local.name(), "local_abbreviation": tz::abbr(local, t), "zone_abbreviation": tz::abbr(z, t),
@@ -659,6 +660,9 @@ fn apply_default(s: &mut Session, id: &str, d: &chartizer_core::records::StudyRe
 }
 
 fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
+    if let Some(r) = cells::run(ctx, name, a) {
+        return r;
+    }
     match name {
         "get_state" => get_state(ctx),
         "search" | "get_quotes" | "get_bars" | "get_events" | "get_financials" | "get_estimates" | "get_futures_curve" => data(ctx, name, a),
@@ -680,7 +684,7 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             s.symbol = sym.clone();
             ctx.chart_changed();
             ctx.reload();
-            Ok(json!(sym))
+            Ok(json!("ok"))
         }
         "set_timeframe" => {
             let t = a.need("timeframe")?;
@@ -691,17 +695,23 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             Ok(json!(i.name()))
         }
         "pan_chart" => {
+            // By bars, kept within the history (viewport.rs, as a drag ends), or back to the latest bar; the shell's
+            // chart view follows `changes.viewOffset` (`viewLatest`: its own latest-bar spot).
             let s = ctx.s()?;
-            let pw = (s.size.0 - AXIS_WIDTH).max(50.0);
-            if a.bool("latest") == Some(true) {
-                s.chart.right_offset = -(s.prefs.right_margin as f64);
-            } else if let Some(b) = a.f64("bars") {
-                let per_bar = (pw / s.chart.visible_count).max(0.5);
-                s.chart.pan(b * per_bar, pw);
+            let (n, count, off) = (s.chart.bars.len(), s.chart.visible_count, s.chart.right_offset);
+            let latest = a.bool("latest") == Some(true);
+            let to = if latest {
+                -(s.prefs.right_margin as f64)
+            } else {
+                chartizer_core::viewport::clamp_offset(off + a.f64("bars").unwrap_or(0.0), count, n)
+            };
+            s.chart.right_offset = to;
+            ctx.changes.insert("viewOffset".into(), json!(to));
+            if latest {
+                ctx.changes.insert("viewLatest".into(), json!(true));
             }
-            let (off, n) = (s.chart.right_offset, s.chart.bars.len());
             ctx.chart_changed();
-            Ok(json!({"bars_hidden_right": off, "bars": n}))
+            Ok(json!({"bars_hidden_right": to, "bars": n}))
         }
         "get_zoom" => {
             let s = ctx.s()?;
@@ -818,7 +828,7 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
                 s.update_study(&id, &upd);
             }
             apply_vwap_args(s, &id, a)?;
-            let info = study_info(s, &id);
+            let info = study_answer(s, &id, def.is_some());
             ctx.chart_changed();
             if matches!(k, StudyKind::VpFixed | StudyKind::VpVisible | StudyKind::NetVolume) {
                 ctx.extras();
@@ -842,6 +852,7 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
                     }
                 });
             }
+            let has_default = indicator_default(ctx, kind).is_some();
             let def = if reset.as_deref() == Some("mine") { indicator_default(ctx, kind) } else { None };
             let s = ctx.s()?;
             if reset.is_some() {
@@ -876,9 +887,10 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
                 }
                 upd["lines"] = Value::Object(m);
             }
-            if let Some(v) = a.bool("visible") {
-                let names = line_names(s, &id);
-                upd["lines"] = Value::Object(names.into_iter().map(|n| (n, json!({"hidden": !v}))).collect());
+            // Shows or hides the whole study, as the legend's eye does (a hidden series, "st:<id>").
+            let visible = a.bool("visible");
+            if let Some(v) = visible {
+                s.prefs.set_hidden(&format!("st:{id}"), !v);
             }
             if a.0["levels"].is_array() {
                 upd["levels"] = a.0["levels"].clone();
@@ -899,8 +911,9 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             }
             apply_vwap_args(s, &id, a)?;
             let rec = s.studies.iter().find(|x| x.id == id).map(|r| r.to_json());
-            let info = study_info(s, &id);
-            if let (Some(true), Some(rec)) = (a.bool("save_as_default"), rec) {
+            let save = a.bool("save_as_default") == Some(true);
+            let info = study_answer(s, &id, save || (reset.as_deref() != Some("shipped") && has_default));
+            if let (true, Some(rec)) = (save, rec) {
                 let t = chartizer_core::ui_state::indicator_template(&rec, &watchlist::new_id());
                 more::edit_prefs(ctx, |m| {
                     let e = m.entry("indicator.defaults").or_insert(json!({}));
@@ -909,6 +922,9 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
                     }
                     e[kind.name()] = json!(t);
                 });
+            }
+            if visible.is_some() {
+                ctx.prefs_changed();
             }
             ctx.chart_changed();
             if matches!(kind, StudyKind::VpFixed | StudyKind::VpVisible | StudyKind::NetVolume) {
@@ -947,30 +963,42 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             } else {
                 let list = a.0["averages"].as_array().ok_or("Give averages (a list) or reset")?;
                 let mut out = vec![];
+                let mut hide: Vec<String> = vec![];
                 for (i, m) in list.iter().enumerate() {
-                    let kind = m["kind"].as_str().unwrap_or("SMA");
+                    let kind = m["kind"].as_str().unwrap_or("EMA");
                     let k = chartizer_core::indicators::MaKind::ALL.iter().find(|x| x.name().eq_ignore_ascii_case(kind)).ok_or_else(|| format!("Unknown average kind {kind}"))?;
                     let len = m["length"].as_f64().ok_or_else(|| format!("Average {}: length missing", i + 1))?;
-                    let color = m["color"].as_str().or(m["colorHex"].as_str()).unwrap_or(theme::palette::COMPARES[i % theme::palette::COMPARES.len()]);
-                    let mut o = json!({"kind": k.name(), "length": len.round() as u64, "colorHex": color});
+                    let color = m["color"].as_str().or(m["colorHex"].as_str()).unwrap_or("#2962FF");
+                    let mut o = json!({"kind": k.name(), "length": len.round() as u64, "colorHex": color, "id": watchlist::new_id()});
                     for key in ["source", "offset", "width", "dashed", "id"] {
                         if !m[key].is_null() {
                             o[key] = m[key].clone();
                         }
                     }
+                    if m["visible"].as_bool() == Some(false) {
+                        hide.push(format!("ma:{}", o["id"].as_str().unwrap_or_default()));
+                    }
                     out.push(o);
                 }
                 s.set_averages(&Value::Array(out));
+                for k in &hide {
+                    s.prefs.set_hidden(k, true);
+                }
+                if !hide.is_empty() {
+                    s.recompute();
+                }
             }
             let v = s.averages_json();
+            let answer = averages_answer(s);
             if a.bool("save_as_default") == Some(true) {
                 let t = chartizer_core::swift_json::encoder_compact(&v);
                 more::edit_prefs(ctx, |m| {
                     m.insert("indicator.movingAverages".into(), json!(t));
                 });
             }
+            ctx.prefs_changed();
             ctx.chart_changed();
-            Ok(v)
+            Ok(answer)
         }
         "add_compare" => {
             // The symbol without spaces; one already there (or the chart's own) changes nothing.
@@ -1010,29 +1038,26 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             Ok(Value::Array(s.chart.drawings.iter().map(drawing_info).collect()))
         }
         "add_drawing" => {
+            // As the Mac: points without a price are skipped, a missing time is the last bar's; a second and third
+            // point are used when given (one point: both ends on it), the color is the drawing default.
             let t = a.need("tool")?;
-            let tool = DrawingTool::ALL.iter().copied().find(|x| x.name().eq_ignore_ascii_case(t.trim())).ok_or_else(|| format!("Unknown drawing tool {t}"))?;
+            let tool = DrawingTool::ALL.iter().copied().find(|x| x.name().eq_ignore_ascii_case(t.trim())).ok_or_else(|| format!("Unknown tool {t}"))?;
+            let s = ctx.s()?;
+            let last = s.chart.bars.last().map(|b| b.time).unwrap_or_else(now);
             let pts: Vec<ChartPoint> = a.0["points"]
                 .as_array()
-                .ok_or("points: a list of {time, price}")?
-                .iter()
-                .map(|p| Some(ChartPoint { time: parse_time(&p["time"])?, price: p["price"].as_f64()? }))
-                .collect::<Option<Vec<_>>>()
-                .ok_or("Each point needs a time (ISO 8601 or unix seconds) and a price")?;
-            let need = tool.clicks();
-            if pts.len() < need {
-                return Err(format!("{} needs {need} point(s)", tool.name()));
-            }
-            let s = ctx.s()?;
+                .map(|v| v.iter().filter_map(|p| Some(ChartPoint { time: parse_time(&p["time"]).unwrap_or(last), price: p["price"].as_f64()? })).collect())
+                .unwrap_or_default();
+            let first = *pts.first().ok_or("Need at least one point with a price")?;
             s.sync_drawings();
-            let color = a.str("color").unwrap_or_else(|| s.chart.theme.line.clone());
-            let d = Drawing { id: watchlist::new_id(), tool, a: pts[0], b: *pts.get(1).unwrap_or(&pts[0]), c: if need >= 3 { pts.get(2).copied() } else { None }, color };
-            let info = drawing_info(&d);
+            let color = a.str("color").unwrap_or_else(|| "#2962FF".to_string());
+            let d = Drawing { id: watchlist::new_id(), tool, a: first, b: *pts.get(1).unwrap_or(&first), c: pts.get(2).copied(), color };
+            let id = d.id.clone();
             s.chart.drawings.push(d);
             let settings = s.settings_json();
             s.apply_settings(&json!({"drawings": settings["drawings"]}));
             ctx.chart_changed();
-            Ok(info)
+            Ok(json!({"id": id}))
         }
         "remove_drawing" => {
             let s = ctx.s()?;
@@ -1047,9 +1072,9 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
                 s.chart.selected = Some(id);
                 s.command(&json!({"cmd": "deleteSelected"}));
             }
-            let n = s.chart.drawings.len();
+            let all = a.bool("all") == Some(true);
             ctx.chart_changed();
-            Ok(json!({"drawings": n}))
+            Ok(json!(if all { "cleared" } else { "removed" }))
         }
         "set_magnet_mode" => {
             let on = a.bool("on").unwrap_or(false);
@@ -1085,7 +1110,7 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
                 _ => z.trim().to_string(),
             };
             if !chartizer_core::timezones::is_valid(&z) {
-                return Err(format!("Unknown time zone {z}"));
+                return Err(format!("Unknown time zone {z}: use exchange, utc, local or an IANA id like Europe/London"));
             }
             let s = ctx.s()?;
             s.command(&json!({"cmd": "applyPrefs", "prefs": {"chart.timeZone": z}}));
@@ -1380,12 +1405,27 @@ fn study_info(s: &Session, id: &str) -> Value {
     s.studies_json().as_array().and_then(|a| a.iter().find(|x| x["id"] == id).cloned()).unwrap_or(Value::Null)
 }
 
-fn p_values(s: &Session, id: &str) -> Vec<f64> {
-    study_info(s, id)["params"].as_array().map(|a| a.iter().filter_map(|p| p["value"].as_f64()).collect()).unwrap_or_default()
+/// The moving averages as the AI control answers them (the Mac's shape): defaults filled in, and whether each shows.
+fn averages_answer(s: &Session) -> Value {
+    let v: Vec<Value> = s
+        .averages
+        .iter()
+        .map(|m| {
+            json!({"id": m.id, "kind": m.kind.name(), "length": m.length, "color": m.color, "source": m.source.map(|x| x.name()).unwrap_or("close"),
+                   "offset": m.offset.unwrap_or(0), "width": m.width.unwrap_or(1.2), "dashed": m.dashed == Some(true),
+                   "visible": !s.prefs.is_hidden(&format!("ma:{}", m.id))})
+        })
+        .collect();
+    Value::Array(v)
 }
 
-fn line_names(s: &Session, id: &str) -> Vec<String> {
-    study_info(s, id)["lines"].as_array().map(|a| a.iter().filter_map(|l| l["name"].as_str().map(str::to_string)).collect()).unwrap_or_default()
+/// A study as the AI control answers it (the Mac's shape, StudyRecord::agent_info).
+fn study_answer(s: &Session, id: &str, has_default: bool) -> Value {
+    s.studies.iter().find(|x| x.id == id).map(|r| r.agent_info(has_default)).unwrap_or(Value::Null)
+}
+
+fn p_values(s: &Session, id: &str) -> Vec<f64> {
+    study_info(s, id)["params"].as_array().map(|a| a.iter().filter_map(|p| p["value"].as_f64()).collect()).unwrap_or_default()
 }
 
 /// The full parameter list with the named values replaced (names matched without case).
@@ -1874,15 +1914,18 @@ mod tests {
         assert_eq!(r["mutates"], true);
         assert_eq!(r["changes"]["reload"], true);
         assert_eq!(s.symbol, "AAPL");
+        assert_eq!(r["result"], "ok");
         let r = go(&mut s, &state, "add_indicator", json!({"name": "rsi", "params": {"length": 7}, "color": "#112233"}));
         assert_eq!(r["result"]["short"], "RSI", "{r}");
-        assert_eq!(r["result"]["params"][0]["value"], 7.0);
+        assert_eq!(r["result"]["params"]["Length"], 7.0);
+        assert_eq!(r["result"]["levels"], json!([30.0, 50.0, 70.0]));
+        assert_eq!(r["result"]["has_my_default"], false);
         assert_eq!(r["result"]["color"], "#112233");
         let id = r["result"]["id"].as_str().unwrap().to_string();
         let r = go(&mut s, &state, "update_indicator", json!({"id": "RSI", "params": {"Length": 9}, "visible": false}));
         assert_eq!(r["result"]["id"], id.as_str());
-        assert_eq!(r["result"]["params"][0]["value"], 9.0);
-        assert!(r["result"]["lines"].as_array().unwrap().iter().all(|l| l["hidden"] == true));
+        assert_eq!(r["result"]["params"]["Length"], 9.0);
+        assert!(s.prefs.is_hidden(&format!("st:{id}")), "hidden as a series, as the legend's eye does");
         let r = go(&mut s, &state, "set_timeframe", json!({"timeframe": "daily"}));
         assert_eq!(r["result"], "D");
         let r = go(&mut s, &state, "set_chart_type", json!({"type": "line"}));

@@ -35,6 +35,9 @@ enum CoreControl {
     static let runOnChart: Set<String> = [
         "get_time_zone", "get_timeframes", "get_visual_order", "list_chart_types", "list_drawings", "list_indicator_types", "list_panes",
         "add_compare", "remove_compare", "set_chart_style", "set_chart_type", "set_magnet_mode", "set_toggles",
+        "add_drawing", "add_indicator", "remove_drawing", "remove_indicator", "set_moving_averages", "set_symbol", "set_time_zone",
+        "set_timeframe", "set_visibility", "set_visual_order", "update_indicator",
+        "get_price_scale", "get_zoom", "move_indicator_pane", "move_pane", "pan_chart", "set_price_scale", "set_zoom",
     ]
 
     /// The Store's chart settings in cz_mirror_state's keys: the session takes them before a command, so it acts on
@@ -57,7 +60,7 @@ enum CoreControl {
     }
 
     /// Takes what a command changed on the session (`before` → `after`, cz_control's snapshots) into the Store.
-    @MainActor static func take(_ before: [String: Any], _ after: [String: Any], into s: Store) {
+    @MainActor static func take(_ before: [String: Any], _ after: [String: Any], changes: [String: Any], into s: Store) {
         func at(_ v: [String: Any], _ path: [String]) -> Any? {
             var x: Any? = v
             for k in path { x = (x as? [String: Any])?[k] }
@@ -89,6 +92,30 @@ enum CoreControl {
         if let v = changed("style"), let x = decode(v, as: ChartStyle.self) { s.chartStyle = x }
         if let v = changed("options", "locked") as? Bool { s.locked = v }
         if let v = changed("prefs", "chart.eth") as? Bool { s.extendedHours = v }
+        if let v = changed("prefs", "chart.hidden") as? [String] { s.hiddenSeries = Set(v) }
+        if let v = changed("prefs", "chart.timeZoneRecents") as? [String] { LocalPrefs.shared.set(v, forKey: "chart.timeZoneRecents") }
+        if let v = changed("prefs", "chart.timeZone") as? String { s.chartTimeZone = v }
+        if let v = changed("prefs", "chart.showLocalTime") as? Bool { s.showLocalTime = v }
+        if let v = changed("prefs", "chart.rightMargin") as? Int { s.rightMargin = v }
+        // What the core wrote into prefs.json beside the session's own settings (the visual order).
+        if let text = changes["prefsFile"] as? String, let d = text.data(using: .utf8),
+           let m = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {
+            let layers: [String] = m["chart.layers"] as? [String] ?? []
+            if layers != s.layerOrder { s.layerOrder = layers }
+            // Saved indicator and moving-average defaults (IndicatorDefaults), set or forgotten.
+            let defaults: [String: String]? = m["indicator.defaults"] as? [String: String]
+            if (defaults ?? [:]) != LocalPrefs.shared.stringMap("indicator.defaults") {
+                LocalPrefs.shared.set(defaults, forKey: "indicator.defaults")
+            }
+            let averages: String? = m["indicator.movingAverages"] as? String
+            if averages != LocalPrefs.shared.optionalString("indicator.movingAverages") {
+                LocalPrefs.shared.set(averages, forKey: "indicator.movingAverages")
+            }
+        }
+        // The grid's saved zoom and price scales; the live chart drops a dragged range, or scrolls to the latest bar.
+        if let z = changes["zoomBars"] as? [String: Double], z != s.zoomBars { s.zoomBars = z }
+        if changes["priceScale"] as? Bool == true { s.priceScaleVersion += 1 }
+        if changes["panLatest"] as? Bool == true { s.panRequest = PanRequest(bars: 0, latest: true) }
         // Last: setting the % scale clears the Store's "comparing switched it" flag.
         if let v = at(after, ["options", "fromCompare"]) as? Bool { s.percentFromCompare = v }
     }
@@ -106,21 +133,43 @@ enum CoreControl {
         let zone: TimeZone = ChartTimeZone.zone(setting, symbol: sym)
         st["exchangeZone"] = exchange.identifier
         st["zone"] = zone.identifier
+        st["cells"] = cells(store)
         let changing: Bool = mutates(name)
         if changing { st["shellUndo"] = true; st["withSnapshot"] = true }
         let req: [String: Any] = ["command": name, "args": args, "state": st]
         guard let d = try? JSONSerialization.data(withJSONObject: req), let text = String(data: d, encoding: .utf8),
               let reply = chart.control(text),
               let r = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] else { throw ControlError("Bad answer") }
-        if changing, let b = r["before"] as? [String: Any], let a = r["snapshot"] as? [String: Any] { take(b, a, into: store) }
+        if changing, let b = r["before"] as? [String: Any], let a = r["snapshot"] as? [String: Any] {
+            take(b, a, changes: r["changes"] as? [String: Any] ?? [:], into: store)
+        }
+        // A scroll (pan_chart, not an undo step): the live chart's view follows the session's.
+        let ch: [String: Any] = r["changes"] as? [String: Any] ?? [:]
+        if ch["viewLatest"] as? Bool == true {
+            store.panRequest = PanRequest(bars: 0, latest: true)
+        } else if let o = ch["viewOffset"] as? Double, o != store.panOffset {
+            store.panRequest = PanRequest(bars: o - store.panOffset)
+        }
         guard r["ok"] as? Bool == true else { throw ControlError(r["error"] as? String ?? "Failed") }
         return r["result"] ?? NSNull()
     }
 
+    /// The grid's saved zoom and price scales with the live window's chart ids (control/cells.rs).
+    @MainActor static func cells(_ s: Store) -> [String: Any] {
+        var ids: [String] = [], active = 0
+        if let w = s.windowIndex(s.liveWindow) {
+            let g = s.chartWindows[w]
+            ids = g.cellIDs.map(\.uuidString)
+            active = g.active
+        }
+        return ["zoom": s.zoomBars, "ids": ids, "active": active]
+    }
+
     /// The arguments of a command the app runs, checked by the core (parameters it doesn't take; for the window and
     /// tab commands also required ones, types, choices and their own rules, normalized).
-    static func check(_ name: String, _ args: [String: Any]) throws -> [String: Any] {
-        let r = call(["command": name, "args": args, "check": true])
+    /// `state`: what the checks read of the app (the grid's charts, `cells`).
+    static func check(_ name: String, _ args: [String: Any], state: [String: Any] = [:]) throws -> [String: Any] {
+        let r = call(["command": name, "args": args, "check": true, "state": state])
         guard r["ok"] as? Bool == true else { throw ControlError(r["error"] as? String ?? "Bad arguments") }
         return r["args"] as? [String: Any] ?? args
     }

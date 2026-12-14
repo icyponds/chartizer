@@ -328,7 +328,8 @@ pub(super) fn check_args(c: &Command, args: &Value, state: &Value) -> Result<(),
         }
     }
     if let Some(n) = a.f64("chart").map(|n| n as i64) {
-        if c.name != "select_chart" {
+        // A shell that keeps each chart's zoom (control/cells.rs) checks the chart there.
+        if c.name != "select_chart" && !cells::keeps(c.name, state) {
             let g = &state["grid"];
             let cells = g["cells"].as_i64().or_else(|| chartizer_core::layouts::GridPreset::from_json(&g["preset"]).map(|p| p.count() as i64)).unwrap_or(1);
             if n < 1 || n > cells {
@@ -338,11 +339,6 @@ pub(super) fn check_args(c: &Command, args: &Value, state: &Value) -> Result<(),
             if g["active"].as_i64().is_some_and(|a| a + 1 != n) {
                 return Err(format!("Chart {n} isn't the active chart here: select_chart {n} first"));
             }
-        }
-    }
-    for (cmd, p) in [("set_price_scale", "indicator")] {
-        if c.name == cmd && !args[p].is_null() {
-            return Err(format!("{cmd}: {p} isn't available here yet"));
         }
     }
     Ok(())
