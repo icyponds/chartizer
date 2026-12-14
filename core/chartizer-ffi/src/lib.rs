@@ -542,7 +542,20 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
         // Names under tickers and in the legend, futures decoded (chartizer_core::names).
         "symbolNames" => {
             let syms: Vec<String> = v["symbols"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
-            chartizer_core::names::names_json(&syms, v["futuresNames"].as_bool().unwrap_or(true), chartizer_core::names::now())
+            let now = chartizer_core::names::now();
+            let mut r = chartizer_core::names::names_json(&syms, v["futuresNames"].as_bool().unwrap_or(true), now);
+            // The watchlist's "D" (delayed) / "EOD" badge (FeedDelay.swift's DelayBadge): `delay` null when real-time.
+            if let Some(m) = r.as_object_mut() {
+                for (sym, e) in m.iter_mut() {
+                    let d = chartizer_data::fred::badge(sym, chartizer_core::feeds::feed_delay(sym, None, now));
+                    e["delay"] = match &d {
+                        Some(chartizer_core::feeds::FeedDelay::Delayed { .. }) => json!({"kind": "delayed", "badge": "D", "tooltip": d.as_ref().map(|d| d.tooltip())}),
+                        Some(chartizer_core::feeds::FeedDelay::EndOfDay { .. }) => json!({"kind": "eod", "badge": "EOD", "tooltip": d.as_ref().map(|d| d.tooltip())}),
+                        None => Value::Null,
+                    };
+                }
+            }
+            r
         }
         // Ticker logos: which one (logoKind), the disk copy, fetch / re-check, keep (swift_data.rs; chartizer_data::logos).
         f if f.starts_with("logo") => swift_call::call(v),
@@ -555,7 +568,7 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
 
 /// Live quotes (`chartizer_data::stream`): `{"fn":"streamSet","symbols":[…],"active"?:true,"demo"?:false,"flash"?:true}`
 /// keeps those symbols live (websocket trades for crypto, polling for the rest) → `{"ok":true}`;
-/// `{"fn":"streamPoll"}` → `{"quotes":{"SYM":[price, previousClose]},"flash":{"SYM":"up"|"down"},"streaming":[…],
+/// `{"fn":"streamPoll"}` → `{"quotes":{"SYM":[price, previousClose, ext or null, extLabel ("pre" / "post") or null]},"flash":{"SYM":"up"|"down"},"streaming":[…],
 /// "style":{"up","down","strength","half","stepMs"}}` (call a few times a second; flash a row's background in `up` /
 /// `down` at `strength` opacity for `stepMs`, then at `strength × half` for `stepMs`, then clear);
 /// `{"fn":"streamInject","symbol","price","previousClose"?}` (demo ticks) and `{"fn":"streamFlash","symbol","up"}` (a
