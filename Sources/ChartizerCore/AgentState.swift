@@ -1,4 +1,5 @@
 import SwiftUI
+import ChartizerFFI
 
 // Agent-facing state shared by every platform: panel/card requests, the change toast and the undo snapshots.
 // The commands and the socket server that use them are macOS-only (Sources/Chartizer/Control.swift).
@@ -44,10 +45,44 @@ struct AgentSnapshot {
     var general: (flash: Bool, futuresNames: Bool, sync: Bool)? = nil
 }
 
+/// The core's edit history (core/chartizer-ffi/src/control/more.rs, `history`): it holds a token per snapshot and
+/// decides the steps (a burst of changes within a second is one), what undo and redo put back, and how many are kept
+/// (50 of the person's changes, 30 of an agent's); the snapshots themselves stay in the Store.
+enum EditHistory {
+    nonisolated(unsafe) private static var next: UInt64 = 1
+    private static let lock = NSLock()
+
+    static func token() -> UInt64 { lock.withLock { defer { next += 1 }; return next } }
+
+    static func call(_ args: [String: Any]) -> [String: Any] {
+        let req: [String: Any] = ["command": "history", "args": args]
+        guard let d = try? JSONSerialization.data(withJSONObject: req), let text = String(data: d, encoding: .utf8),
+              let p = text.withCString({ cz_control(nil, $0) }) else { return [:] }
+        defer { cz_free(p) }
+        let reply = (try? JSONSerialization.jsonObject(with: Data(bytesNoCopy: p, count: strlen(p), deallocator: .none))) as? [String: Any]
+        return reply?["result"] as? [String: Any] ?? [:]
+    }
+}
+
 extension Store {
+    /// One history step: `token` stands for `snap` (taken and kept only when the core keeps the token); returns the
+    /// snapshot to put back.
+    @discardableResult
+    private func history(_ op: String, token: UInt64? = nil, snap: @autoclosure () -> AgentSnapshot? = nil) -> AgentSnapshot? {
+        var args: [String: Any] = ["op": op]
+        if let token { args["token"] = token }
+        let r = EditHistory.call(args)
+        let kept = r["pushed"] as? Bool ?? (r["restore"] is NSNumber || op == "agent")
+        if let token, kept, let s = snap() { undoSnapshots[token] = s }
+        if op == "note", kept { undoVersion += 1 }
+        let back = (r["restore"] as? NSNumber).flatMap { undoSnapshots[$0.uint64Value] }
+        for d in r["dropped"] as? [NSNumber] ?? [] { undoSnapshots[d.uint64Value] = nil }
+        undoState = (r["can_undo"] as? Bool ?? false, r["can_redo"] as? Bool ?? false)
+        return back
+    }
+
     func snapshotForAgent() {
-        agentUndo.append(makeSnapshot())
-        if agentUndo.count > 30 { agentUndo.removeFirst() }
+        history("agent", token: EditHistory.token(), snap: makeSnapshot())
     }
 
     func makeSnapshot() -> AgentSnapshot {
@@ -69,7 +104,7 @@ extension Store {
     }
 
     @discardableResult func undoAgentChange() -> Bool {
-        guard let s = agentUndo.popLast() else { return false }
+        guard let s = history("agent_undo") else { return false }
         restore(s)
         agentToast = nil
         return true
@@ -80,27 +115,20 @@ extension Store {
     /// Before a change: keep the state as it was, once per burst (a drag or a typed value is one step).
     func noteUserChange() {
         guard loadedForUndo, !restoringUndo else { return }
-        if Date().timeIntervalSince(lastUserChange) > 1 {
-            userUndo.append(makeSnapshot())
-            if userUndo.count > 50 { userUndo.removeFirst() }
-            userRedo = []
-            undoVersion += 1
-        }
-        lastUserChange = Date()
+        // The snapshot is taken only when the core starts a new step with it.
+        history("note", token: EditHistory.token(), snap: makeSnapshot())
     }
 
-    var canUndo: Bool { _ = undoVersion; return !userUndo.isEmpty }
-    var canRedo: Bool { _ = undoVersion; return !userRedo.isEmpty }
+    var canUndo: Bool { _ = undoVersion; return undoState.canUndo }
+    var canRedo: Bool { _ = undoVersion; return undoState.canRedo }
 
     func undoUserChange() {
-        guard let s = userUndo.popLast() else { return }
-        userRedo.append(makeSnapshot())
+        guard undoState.canUndo, let s = history("undo", token: EditHistory.token(), snap: makeSnapshot()) else { return }
         restoring { restore(s) }
     }
 
     func redoUserChange() {
-        guard let s = userRedo.popLast() else { return }
-        userUndo.append(makeSnapshot())
+        guard undoState.canRedo, let s = history("redo", token: EditHistory.token(), snap: makeSnapshot()) else { return }
         restoring { restore(s) }
     }
 
@@ -108,7 +136,6 @@ extension Store {
         restoringUndo = true
         f()
         restoringUndo = false
-        lastUserChange = .distantPast
         undoVersion += 1
     }
 
