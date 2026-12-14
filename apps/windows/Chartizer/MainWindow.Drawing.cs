@@ -16,6 +16,46 @@ public sealed partial class MainWindow
     private ToggleButton? magnetButton;
     private Button? drawColorButton, deleteDrawingButton;
     private bool syncingTools;
+    private Border? toolRailHost;
+    private StackPanel? toolRail;
+
+    /// <summary>prefs.json "draw.railCollapsed": the strip folded to one button (the Mac's toolRailCollapsed).</summary>
+    private bool ToolRailFolded
+    {
+        get
+        {
+            try { return File.Exists(PrefsPath) && (bool?)JsonNode.Parse(File.ReadAllText(PrefsPath))?["draw.railCollapsed"] == true; }
+            catch (System.Text.Json.JsonException) { return false; }
+        }
+    }
+
+    /// <summary>Folds the drawing-tools strip to one button, or shows it in full; kept in prefs.json (only when folded,
+    /// as the default is shown).</summary>
+    private void SetToolRailFolded(bool folded, bool save = true)
+    {
+        if (save)
+        {
+            JsonObject file;
+            try { file = File.Exists(PrefsPath) ? JsonNode.Parse(File.ReadAllText(PrefsPath)) as JsonObject ?? new() : new(); }
+            catch (System.Text.Json.JsonException) { file = new(); }
+            if (folded) file["draw.railCollapsed"] = true; else file.Remove("draw.railCollapsed");
+            Directory.CreateDirectory(ConfigDir);
+            File.WriteAllText(PrefsPath, file.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        }
+        if (toolRailHost == null || toolRail == null) return;
+        if (folded)
+        {
+            var open = new Button
+            {
+                Content = new FontIcon { Glyph = "\uE70F", FontSize = 15 }, Width = 36, Height = 34, Padding = new Thickness(0),
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0),
+            };
+            ToolTipService.SetToolTip(open, "Show drawing tools");
+            open.Click += (_, _) => SetToolRailFolded(false);
+            toolRailHost.Child = new Border { Child = open, Padding = new Thickness(4) };
+        }
+        else toolRailHost.Child = toolRail;
+    }
 
     private static PathIcon Glyph(string path) => new()
     {
@@ -41,6 +81,11 @@ public sealed partial class MainWindow
             ToolTipService.SetToolTip(b, tip);
             return b;
         }
+        // Fold the strip to one button (as the Mac's chevron at its top).
+        var fold = Plain(new FontIcon { Glyph = "\uE76B", FontSize = 10, Opacity = 0.7 }, "Hide drawing tools");
+        fold.Height = 20;
+        fold.Click += (_, _) => SetToolRailFolded(true);
+        bar.Children.Add(fold);
         foreach (var t in tools.Where(t => (bool?)t!["favorite"] == true))
         {
             var name = (string?)t!["name"] ?? "";
@@ -79,6 +124,8 @@ public sealed partial class MainWindow
             BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"], BorderThickness = new Thickness(1),
         };
         ChartGrid.Children.Add(host);
+        (toolRailHost, toolRail) = (host, bar);
+        if (ToolRailFolded) SetToolRailFolded(true, save: false);
         Root.KeyDown += (_, e) =>
         {
             if (e.OriginalSource is TextBox or AutoSuggestBox) return;

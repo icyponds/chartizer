@@ -94,6 +94,10 @@ jobs:
           '{"watchlist.collapsed":["B0000000-0000-4000-8000-000000000001|SEMIS"]}' | Set-Content "$env:APPDATA\Chartizer\prefs.json"
           Shot "watchlist-tabs-collapsed" @{ CHARTIZER_DEMO = "1"; CHARTIZER_WATCHLIST_OPS = $tabs }
           Remove-Item "$env:APPDATA\Chartizer\watchlists.json", "$env:APPDATA\Chartizer\prefs.json" -ErrorAction SilentlyContinue
+          # The drawing-tools strip folded to one button.
+          '{"draw.railCollapsed":true}' | Set-Content "$env:APPDATA\Chartizer\prefs.json"
+          Shot "draw-tools-folded" @{ CHARTIZER_DEMO = "1" }
+          Remove-Item "$env:APPDATA\Chartizer\prefs.json" -ErrorAction SilentlyContinue
           # Settings export, then import into fresh settings: the exported list comes back (a tab in the strip).
           $exp = '[{"op":"newList","name":"Exported","id":"B0000000-0000-4000-8000-000000000005"},{"op":"add","symbol":"TSLA"},{"op":"add","symbol":"NFLX"}]'
           Shot "settings-export" @{ CHARTIZER_DEMO = "1"; CHARTIZER_WATCHLIST_OPS = $exp; CHARTIZER_EXPORT = "$PWD\shots\settings-bundle.json" }
@@ -193,7 +197,8 @@ jobs:
             (Call 17 'list_tabs' '{}'), (Call 18 'new_window' '{}'), (Call 19 'list_windows' '{}'), (Call 20 'show_event_card' '{"type":"next_earnings"}'),
             (Call 21 'open_panel' '{"panel":"search","query":"spy"}'), (Call 22 'close_tab' '{"window":3}'),
             (Call 23 'set_chart_style' '{"style":{"thickness":0.3,"areaOpacity":0.4}}'), (Call 24 'get_state' '{}'),
-            (Call 25 'collapse_section' '{"name":"Stocks","collapsed":true}'))
+            (Call 25 'collapse_section' '{"name":"Stocks","collapsed":true}'),
+            (Call 26 'set_preferences' '{"drawing_tools_folded":true}'))
           $out = $lines | & ..\..\..\core\target\release\chartizer-mcp.exe
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           $r = @{}; foreach ($l in $out) { $m = $l | ConvertFrom-Json; $r[[int]$m.id] = $m }
@@ -219,6 +224,8 @@ jobs:
           if (-not $r[22].result.isError -or $r[22].result.content[0].text -notlike "*there are 1*") { $fail += "close_tab: $($r[22].result.content[0].text)" }
           $st = (Text 24).chart_style; if ($r[23].result.isError -or $st.thickness -ne 0.3 -or $st.areaOpacity -ne 0.4) { $fail += "set_chart_style: $($r[24].result.content[0].text)" }
           if ($r[25].result.isError) { $fail += "collapse_section: $($r[25].result.content[0].text)" }
+          if ($r[26].result.isError) { $fail += "set_preferences: $($r[26].result.content[0].text)" }
+          elseif (-not ((Get-Content "$env:APPDATA\Chartizer\prefs.json" -Raw) -match '"draw.railCollapsed": true')) { $fail += "drawing_tools_folded not saved in prefs.json" }
           if ($fail) { $fail | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
           Write-Host "MCP OK: $($r[2].result.tools.Count) tools"
       - name: Zip

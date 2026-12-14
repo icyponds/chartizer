@@ -253,6 +253,8 @@ public sealed partial class MainWindow
             // prefs.json keys the shell reads itself (collapsed watchlist sections).
             ShowWatchlist();
         }
+        // set_preferences drawing_tools_folded: the strip is the shell's.
+        if (ch["toolRailCollapsed"] is JsonValue tr && tr.TryGetValue<bool>(out var folded)) SetToolRailFolded(folded);
         if (ch["strategies"] is JsonValue sv && sv.TryGetValue<string>(out var strategies))
         {
             Directory.CreateDirectory(ConfigDir);

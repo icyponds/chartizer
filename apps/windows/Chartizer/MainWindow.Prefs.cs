@@ -181,6 +181,7 @@ public sealed partial class MainWindow
             ResetDataSources();
             ApplyPrefsAll(reset);
             SetPref(new JsonObject());
+            SetToolRailFolded(false);
             Load(null, null);
         }
     }
