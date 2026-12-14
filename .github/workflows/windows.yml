@@ -94,6 +94,9 @@ jobs:
           '{"watchlist.collapsed":["B0000000-0000-4000-8000-000000000001|SEMIS"]}' | Set-Content "$env:APPDATA\Chartizer\prefs.json"
           Shot "watchlist-tabs-collapsed" @{ CHARTIZER_DEMO = "1"; CHARTIZER_WATCHLIST_OPS = $tabs }
           Remove-Item "$env:APPDATA\Chartizer\watchlists.json", "$env:APPDATA\Chartizer\prefs.json" -ErrorAction SilentlyContinue
+          # A Hyperliquid perpetual's funding and open interest beside its feed; an index name's sources (live data).
+          Shot "perp-funding" @{ CHARTIZER_SYMBOL = "HYPERLIQUID:BTCUSD.P"; CHARTIZER_INTERVAL = "1h" }
+          Desktop "index-feed-menu" @{ CHARTIZER_SYMBOL = "NAS100"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_POPUP = "feed" }
           # The drawing-tools strip folded to one button.
           '{"draw.railCollapsed":true}' | Set-Content "$env:APPDATA\Chartizer\prefs.json"
           Shot "draw-tools-folded" @{ CHARTIZER_DEMO = "1" }
@@ -198,7 +201,9 @@ jobs:
             (Call 21 'open_panel' '{"panel":"search","query":"spy"}'), (Call 22 'close_tab' '{"window":3}'),
             (Call 23 'set_chart_style' '{"style":{"thickness":0.3,"areaOpacity":0.4}}'), (Call 24 'get_state' '{}'),
             (Call 25 'collapse_section' '{"name":"Stocks","collapsed":true}'),
-            (Call 26 'set_preferences' '{"drawing_tools_folded":true}'))
+            (Call 26 'set_preferences' '{"drawing_tools_folded":true}'),
+            (Call 27 'list_index_feeds' '{"symbol":"NAS100"}'), (Call 28 'set_index_feed' '{"symbol":"NAS100","feed":"cash"}'),
+            (Call 29 'get_perp_stats' '{"symbol":"HYPERLIQUID:BTCUSD.P"}'))
           $out = $lines | & ..\..\..\core\target\release\chartizer-mcp.exe
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           $r = @{}; foreach ($l in $out) { $m = $l | ConvertFrom-Json; $r[[int]$m.id] = $m }
@@ -226,6 +231,8 @@ jobs:
           if ($r[25].result.isError) { $fail += "collapse_section: $($r[25].result.content[0].text)" }
           if ($r[26].result.isError) { $fail += "set_preferences: $($r[26].result.content[0].text)" }
           elseif (-not ((Get-Content "$env:APPDATA\Chartizer\prefs.json" -Raw) -match '"draw.railCollapsed": true')) { $fail += "drawing_tools_folded not saved in prefs.json" }
+          foreach ($id in 27, 28, 29) { if ($r[$id].result.isError) { $fail += "call $id`: $($r[$id].result.content[0].text)" } }
+          if ((Text 29).line -notlike "funding*") { $fail += "get_perp_stats: no line" }
           if ($fail) { $fail | ForEach-Object { Write-Host "::error::$_" }; exit 1 }
           Write-Host "MCP OK: $($r[2].result.tools.Count) tools"
       - name: Zip

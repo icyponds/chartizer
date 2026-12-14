@@ -8,10 +8,15 @@ namespace Chartizer;
 /// <summary>The crypto Feed menu (CryptoFeedMenu.swift): where a crypto chart's prices come from. Default (the symbol's
 /// own exchange, with older daily history from the exchange that goes back furthest) or one exchange's spot market or
 /// perpetual (Coinbase, Kraken, Binance, OKX). Saved in prefs.json ("crypto.feeds"), as on the Mac. The button shows
-/// only for crypto symbols.</summary>
+/// only for crypto symbols. Index names (NAS100, US500, US30, US2000; IndexFeedLabel on the Mac) get their own menu:
+/// automatic or one source (Hyperliquid perp, CME futures, cash index), saved in prefs.json "index.feeds". A
+/// perpetual shows its funding and open interest beside the button, refreshed every 30 s.</summary>
 public sealed partial class MainWindow
 {
     private readonly Button feedButton = new() { Content = "Feed", Visibility = Visibility.Collapsed };
+    private readonly TextBlock perpText = new() { VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7, Visibility = Visibility.Collapsed };
+    private DispatcherTimer? perpTimer;
+    private int perpToken;
 
     private static string CryptoCacheDir => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Chartizer");
 
@@ -21,12 +26,51 @@ public sealed partial class MainWindow
         Call(new JsonObject { ["fn"] = "cryptoFeedsLoad", ["prefs"] = prefs, ["cacheDir"] = CryptoCacheDir });
         ToolTipService.SetToolTip(feedButton, "Where the prices come from. Pick an exchange, spot or perpetual; Default joins older daily history from the exchange that goes back furthest.");
         feedButton.Click += async (_, _) => await ShowFeedMenu();
-        if (CompareButton.Parent is Panel p) p.Children.Insert(p.Children.IndexOf(CompareButton) + 1, feedButton);
+        if (CompareButton.Parent is Panel p)
+        {
+            p.Children.Insert(p.Children.IndexOf(CompareButton) + 1, feedButton);
+            p.Children.Insert(p.Children.IndexOf(feedButton) + 1, perpText);
+        }
+        perpTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        perpTimer.Tick += (_, _) => _ = RefreshPerpLine();
+        perpTimer.Start();
+    }
+
+    /// <summary>The active chart's index sources (null: not an index name).</summary>
+    private static JsonObject? IndexFeeds(string symbol) => Call(new { fn = "indexFeeds", symbol }) as JsonObject;
+
+    /// <summary>"funding 0.0013%/1h · OI $1.24B" beside the Feed button when the chart shows a perpetual (a crypto perp,
+    /// its picked perp feed, or an index name showing its Hyperliquid perp).</summary>
+    private async Task RefreshPerpLine()
+    {
+        var token = ++perpToken;
+        var sym = Native.Symbol(chart);
+        var isDemo = demo;
+        var line = await Task.Run(() =>
+        {
+            if (!IsCrypto(sym) && IndexFeeds(sym) == null) return null;
+            var r = Call(new { fn = "perpStats", symbol = sym, demo = isDemo });
+            if (r?["line"] is null && IsCrypto(sym) && (string?)Call(new { fn = "cryptoFeeds", symbol = sym })?["current"] is { Length: > 0 } feed)
+                r = Call(new { fn = "perpStats", symbol = feed, demo = isDemo });
+            return (string?)r?["line"];
+        });
+        if (token != perpToken) return;
+        perpText.Text = line is { Length: > 0 } ? "· " + line : "";
+        perpText.Visibility = line is { Length: > 0 } ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SyncFeedButton()
     {
-        feedButton.Visibility = IsCrypto(Native.Symbol(chart)) ? Visibility.Visible : Visibility.Collapsed;
+        var sym = Native.Symbol(chart);
+        var index = IndexFeeds(sym);
+        feedButton.Visibility = IsCrypto(sym) || index != null ? Visibility.Visible : Visibility.Collapsed;
+        // An index name: the source in use and its freshness, as the Mac's label.
+        feedButton.Content = index != null ? $"{(string?)index["in_use_source"]} · {(string?)index["in_use_freshness"]}" : "Feed";
+        ToolTipService.SetToolTip(feedButton, index != null
+            ? $"{(string?)index["index"]}: pick where the prices come from. The perpetual, the future and the cash index are different series (funding, basis), so the chart shows one at a time."
+            : "Where the prices come from. Pick an exchange, spot or perpetual; Default joins older daily history from the exchange that goes back furthest.");
+        perpText.Visibility = Visibility.Collapsed;
+        _ = RefreshPerpLine();
     }
 
     /// <summary>Crypto: what the core calls a crypto symbol (search kind), with no network.</summary>
@@ -46,6 +90,7 @@ public sealed partial class MainWindow
     private async Task ShowFeedMenu()
     {
         var sym = Native.Symbol(chart);
+        if (IndexFeeds(sym) is { } index) { ShowIndexFeedMenu(sym, index); return; }
         var menu = await Task.Run(() => Call(new { fn = "cryptoFeeds", symbol = sym }));
         if (menu is not JsonObject m) return;
         var fly = new MenuFlyout { Placement = FlyoutPlacementMode.Bottom };
@@ -69,6 +114,46 @@ public sealed partial class MainWindow
         }
         if ((string?)m["source"] is { } src) feedButton.Content = src;
         fly.ShowAt(feedButton);
+    }
+
+    /// <summary>An index name's sources: automatic, each source with its freshness, and adding one as a watchlist row.</summary>
+    private void ShowIndexFeedMenu(string sym, JsonObject index)
+    {
+        var fly = new MenuFlyout { Placement = FlyoutPlacementMode.Bottom };
+        var choice = (string?)index["choice"] ?? "automatic";
+        var auto = new RadioMenuFlyoutItem { Text = $"Automatic: {(string?)index["automatic_source"]}", IsChecked = choice == "automatic", GroupName = "index" };
+        auto.Click += (_, _) => SetIndexFeed(sym, "automatic");
+        fly.Items.Add(auto);
+        fly.Items.Add(new MenuFlyoutSeparator());
+        var add = new MenuFlyoutSubItem { Text = "Add one source as its own watchlist row" };
+        var inList = rows.Select(r => r.Symbol).ToHashSet();
+        foreach (var f in index["feeds"]?.AsArray() ?? new JsonArray())
+        {
+            var feed = (string?)f!["feed"] ?? "";
+            var item = new RadioMenuFlyoutItem { Text = $"{(string?)f["source"]} · {(string?)f["freshness"]}", IsChecked = choice == feed, GroupName = "index" };
+            item.Click += (_, _) => SetIndexFeed(sym, feed);
+            fly.Items.Add(item);
+            if ((string?)f["symbol"] is { Length: > 0 } s)
+            {
+                var row = new MenuFlyoutItem { Text = $"{Native.Display(s)} · {(string?)f["source"]}", IsEnabled = !inList.Contains(s) };
+                row.Click += (_, _) => Edit(Op("add", ("symbol", s)));
+                add.Items.Add(row);
+            }
+        }
+        fly.Items.Add(new MenuFlyoutSeparator());
+        fly.Items.Add(add);
+        fly.ShowAt(feedButton);
+    }
+
+    private void SetIndexFeed(string symbol, string feed)
+    {
+        var prefs = File.Exists(PrefsPath) ? File.ReadAllText(PrefsPath) : "{}";
+        if (Call(new JsonObject { ["fn"] = "indexFeedSet", ["prefs"] = prefs, ["symbol"] = symbol, ["feed"] = feed }) is JsonObject r && (string?)r["prefs"] is { } next)
+        {
+            Directory.CreateDirectory(ConfigDir);
+            File.WriteAllText(PrefsPath, next);
+        }
+        Load(null, null);
     }
 
     private void SetFeed(string symbol, string? feed)

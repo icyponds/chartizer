@@ -454,6 +454,7 @@ public sealed partial class MainWindow
             case "financials": _ = OpenFinancials(Environment.GetEnvironmentVariable("CHARTIZER_FIN_TAB"), Environment.GetEnvironmentVariable("CHARTIZER_FIN_ANNUAL") is { Length: > 0 }); break;
             case "layouts": LayoutMenu().ShowAt(LayoutButton); break;
             case "timeframes": IntervalMore.Flyout?.ShowAt(IntervalMore); break;
+            case "feed": _ = ShowFeedMenu(); break;
             case string r when r.StartsWith("row:") && int.TryParse(r[4..], out var i) && i < rows.Count:
                 if (Watchlist.ContainerFromIndex(i) is FrameworkElement c) RowMenu(rows[i]).ShowAt(c, new Windows.Foundation.Point(120, 20));
                 break;
