@@ -112,3 +112,7 @@ shot options-chain-columns --es popup options --es raw_prefs "$(q '{"options.col
 shot options-saved --es popup "$(q 'options:Iron condor|save=Weekly condor')"
 shot options-payoff-zoom --es popup "$(q 'options:Bull call spread|zoom=0.4')"
 shot financials-switcher --es popup financials --es panel_search 1
+# A tapped line, volume or pane: selected (drawn stronger) with its Remove / Hide bar; Arrange all, front to back.
+shot select-volume --es select_series volume
+shot select-pane --es studies RSI --es select_series pane
+shot arrange-all --es studies "$(q 'BB,VWAP')" --es popup arrange

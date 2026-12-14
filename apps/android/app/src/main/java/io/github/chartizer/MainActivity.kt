@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Search
@@ -150,6 +151,8 @@ class ChartModel(dark: Boolean, val filesDir: File) {
     var railFolded by mutableStateOf(false)
     /** Bumped when a crypto or index feed is picked: the Feed chips and the funding line follow. */
     var cryptoFeedVersion by mutableStateOf(0)
+    /** The line, volume, profile or pane selected by a tap ("ma:<id>", "st:<id>", "cmp:<symbol>", "volume"; Layers.kt). */
+    var selectedSeries by mutableStateOf<String?>(null)
 
     /** One watchlist edit, applied by the core (WatchlistFile::apply) and saved. Returns whether it changed. */
     fun editList(op: JSONObject): Boolean {
@@ -187,6 +190,7 @@ class ChartModel(dark: Boolean, val filesDir: File) {
 
     suspend fun load(symbol: String?, iv: String?, demo: Boolean) {
         loading = true
+        if (symbol != null) selectedSeries = null
         if (iv != null) interval = iv
         val err = withContext(Dispatchers.IO) { lock.withLock { Core.take(Core.lib.cz_chart_load(handle, symbol ?: "", iv ?: "", if (demo) 1 else 0)) } }
         error = err
@@ -391,14 +395,14 @@ fun App(model: ChartModel, extra: (String) -> String?) {
         Box(Modifier.padding(pad).fillMaxSize()) {
             if (tab == 0) WatchlistScreen(model, extra("popup")) { sym -> tab = 1; scope.launch { model.load(sym, null, demo) } }
             else if (tab == 2) SettingsScreen(model, demo, extra("popup") == "zones", extra("popup") == "theme-edit", extra("popup") == "sync")
-            else ChartScreen(model, demo, extra("popup"), extra("draw_demo") != null, extra("search"), extra("events"), extra("overlays"), extra("index_feed"))
+            else ChartScreen(model, demo, extra("popup"), extra("draw_demo") != null, extra("search"), extra("events"), extra("overlays"), extra("index_feed"), extra("select_series"))
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDemo: Boolean = false, searchDemo: String? = null, eventsHook: String? = null, extraOverlays: String? = null, indexFeedHook: String? = null) {
+fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDemo: Boolean = false, searchDemo: String? = null, eventsHook: String? = null, extraOverlays: String? = null, indexFeedHook: String? = null, selectHook: String? = null) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf(searchDemo ?: "") }
     // The first search hit, which the keyboard's search key opens (else the text as typed).
@@ -407,6 +411,15 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     var studySheet by remember { mutableStateOf(false) }
     // Debug hook: popup=style opens the chart style settings.
     var styleSheet by remember { mutableStateOf(popup == "style") }
+    // Debug hooks: popup=arrange opens Arrange all; select_series=<key | pane> selects it (pane: the first pane's indicator).
+    var arrange by remember { mutableStateOf(popup == "arrange") }
+    LaunchedEffect(selectHook, model.version) {
+        if (selectHook == null || model.selectedSeries != null || model.loading) return@LaunchedEffect
+        delay(600)
+        val key = if (selectHook == "pane") model.cmd("studies")?.let { runCatching { org.json.JSONArray(it) }.getOrNull() }?.let { a ->
+            (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { !it.optBoolean("overlay") }?.optString("id")?.let { "st:$it" } } else selectHook
+        if (key != null) model.selectSeries(key)
+    }
     var drawing by remember { mutableStateOf(drawDemo) }
     var settingsPage by remember { mutableIntStateOf(when (popup) { "studies" -> 0; "averages" -> 1; else -> -1 }) }
     // Debug hook: popup=timeframes opens the timeframe picker.
@@ -472,6 +485,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                         DropdownMenuItem(text = { Text("Options") }, leadingIcon = { Icon(Icons.Filled.Functions, null) }, onClick = { moreMenu = false; options = true })
                         DropdownMenuItem(text = { Text("Futures curve") }, leadingIcon = { Icon(Icons.Filled.ShowChart, null) }, onClick = { moreMenu = false; curve = true })
                         DropdownMenuItem(text = { Text("Financials") }, leadingIcon = { Icon(Icons.Filled.BarChart, null) }, onClick = { moreMenu = false; financials = true })
+                        DropdownMenuItem(text = { Text("Arrange all, front to back") }, leadingIcon = { Icon(Icons.Filled.Layers, null) }, onClick = { moreMenu = false; arrange = true })
                         DropdownMenuItem(text = { Text("Indicator and average settings") }, leadingIcon = { Icon(Icons.Filled.Tune, null) }, onClick = { moreMenu = false; settingsPage = 1 })
                     }
                     LayoutMenu(model, demo, layoutMenu) { layoutMenu = false }
@@ -519,6 +533,9 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                                     }
                                     val r = model.cmd("tap", "x" to lx, "y" to ly, "touch" to true)?.let { JSONObject(it) }
                                     if (r?.optBoolean("consumed") != true) model.edit { Core.lib.cz_chart_hover(it, -1.0, -1.0) }
+                                    // No drawing hit (and no tool): the pane, line, volume or profile under the tap.
+                                    if (r?.optBoolean("consumed") != true && (!model.drawState.has("tool") || model.drawState.isNull("tool"))) model.selectSeriesAt(lx, ly)
+                                    else if (r?.optBoolean("consumed") == true && model.selectedSeries != null) model.selectSeries(null)
                                     model.afterSettingsChange()
                                 },
                                 onLongPress = { p -> val (_, lx, ly) = model.cellAt(p.x / density, p.y / density); model.edit { Core.lib.cz_chart_hover(it, lx, ly) } },
@@ -566,6 +583,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                     }
                 }
             }
+            SelectionBar(model, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp))
             if (drawing) DrawingTools(model, Modifier.align(Alignment.CenterStart).padding(start = 6.dp))
             if (query.isNotBlank()) SearchResults(model, query, demo, Modifier.align(Alignment.TopCenter), onFirst = { firstHit = it }) { sym ->
                 query = ""
@@ -577,6 +595,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
             }
         }
     }
+    if (arrange) ArrangeAllSheet(model) { arrange = false }
     if (styleSheet) ChartStyleSheet(model) { styleSheet = false }
     if (settingsPage >= 0) ChartSettingsSheet(model, settingsPage) { settingsPage = -1 }
     if (tfPicker) TimeframeSheet(model, onPick = { iv -> tfPicker = false; scope.launch { model.load(null, iv, demo) } }) { tfPicker = false }
