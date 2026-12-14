@@ -1,7 +1,8 @@
 name: Chart compare
 # On demand: builds the Mac app at two commits on a macOS runner and runs scripts/chart-compare.sh on them (the same
 # chart steps in two test copies, pixels compared after each step, then frame times). Run it with the market closed,
-# or compare a build with itself first to see what moves between runs. No signing, no secrets.
+# or compare a build with itself first to see what moves between runs. The script comes from the branch the run is
+# started on; "expect" names steps with an intended change (printed in the summary as declared exceptions). No signing, no secrets.
 on:
   workflow_dispatch:
     inputs:
@@ -11,6 +12,10 @@ on:
       new:
         description: "Commit or branch for the new app"
         required: true
+      expect:
+        description: "Steps whose differences are an intended, reviewed change (space-separated, e.g. intraday); listed in the summary, not failures"
+        required: false
+        default: ""
 permissions:
   contents: read
 jobs:
@@ -18,6 +23,8 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 120
     steps:
+      - uses: actions/checkout@v4
+        with: { path: tools }
       - uses: actions/checkout@v4
         with: { ref: "${{ inputs.new }}", path: new }
       - uses: actions/checkout@v4
@@ -31,7 +38,9 @@ jobs:
           for v in old new; do (cd $v && scripts/build-rust-core.sh macos && CHARTIZER_DIST="$GITHUB_WORKSPACE/apps-$v" ./build.sh); done
           ls apps-old apps-new
       - name: Compare
-        run: new/scripts/chart-compare.sh "$GITHUB_WORKSPACE/apps-old/Chartizer.app" "$GITHUB_WORKSPACE/apps-new/Chartizer.app" "$GITHUB_WORKSPACE/out"
+        env:
+          CHART_COMPARE_EXPECT: ${{ inputs.expect }}
+        run: tools/scripts/chart-compare.sh "$GITHUB_WORKSPACE/apps-old/Chartizer.app" "$GITHUB_WORKSPACE/apps-new/Chartizer.app" "$GITHUB_WORKSPACE/out"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

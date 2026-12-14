@@ -12,6 +12,9 @@
 #       two copies of one build first to see what moves between runs).
 #       Extra debug hooks for both copies go in CHART_COMPARE_ENV, e.g. CHART_COMPARE_ENV="CHARTIZER_HOVER=420,180" runs
 #       every step with the crosshair at that point.
+#       CHART_COMPARE_EXPECT="step1 step2" names steps whose differences are intended (a reviewed change, e.g. "intraday"):
+#       they are still diffed, printed and listed at the end as declared exceptions, but don't fail the run. Every
+#       other step still fails on any difference. Look at that step's images yourself.
 #       CHART_COMPARE_ENV_NEW goes to the new copy only (e.g. a debug hook one build has and the other lacks).
 # The copies are stopped at the end; PNGs and timings stay in the out dir (default $TMPDIR/chart-compare).
 set -uo pipefail
@@ -74,7 +77,13 @@ if m: open(sys.argv[2], "wb").write(base64.b64decode(m.group(0).replace("\\", ""
 PY
 }
 capture() { for c in "$@"; do rm -f "$OUT/$c"/chart-* "$OUT/$c/window.png"; mcp "$c" screenshot '{}'; window_png "$OUT/$c.answer" "$OUT/$c/window.png"; done; }
-A=cmp-old; B=cmp-new; fail=0
+A=cmp-old; B=cmp-new; fail=0; declared=""
+expected() { case " ${CHART_COMPARE_EXPECT:-} " in *" $1 "*) return 0;; esac; return 1; }
+check() { # step result-of-pxdiff rc
+  [ "$3" = 0 ] && return 0
+  if expected "$1"; then declared="$declared
+  $1: $2"; else fail=1; fi
+}
 trap '"$TC" stop $A >/dev/null 2>&1; "$TC" stop $B >/dev/null 2>&1' EXIT
 
 step() { # name wait [tool json]...
@@ -84,12 +93,12 @@ step() { # name wait [tool json]...
   for f in "$OUT/$A"/chart-*.png; do
     [ -f "$f" ] || { echo "$name: no chart captured"; fail=1; continue; }
     local k; k=$(basename "$f" .png)
-    r=$("$DIFF" "$f" "$OUT/$B/$k.png") || fail=1
+    local rc=0; r=$("$DIFF" "$f" "$OUT/$B/$k.png") || rc=$?; check "$name" "$k: $r" $rc
     printf '%-8s %s: %s\n         old %s         new %s\n' "$name" "$k" "$r" "$(cat "$OUT/$A/$k.txt" 2>/dev/null)" "$(cat "$OUT/$B/$k.txt" 2>/dev/null)"
     cp "$f" "$OUT/$name-$k-old.png"; cp "$OUT/$B/$k.png" "$OUT/$name-$k-new.png"
   done
   if [ -f "$OUT/$A/window.png" ] && [ -f "$OUT/$B/window.png" ]; then
-    r=$("$DIFF" "$OUT/$A/window.png" "$OUT/$B/window.png") || fail=1
+    local rc=0; r=$("$DIFF" "$OUT/$A/window.png" "$OUT/$B/window.png") || rc=$?; check "$name" "window: $r" $rc
     printf '%-8s window: %s\n' "$name" "$r"
     cp "$OUT/$A/window.png" "$OUT/$name-window-old.png"; cp "$OUT/$B/window.png" "$OUT/$name-window-new.png"
   fi
@@ -126,4 +135,8 @@ for c in $A $B; do mcp $c add_indicator '{"name":"Bollinger Bands"}'; mcp $c add
 capture $A $B; sleep 20; capture $A $B
 echo "ticks    old $(cat "$OUT/$A/chart-0.txt" 2>/dev/null)"
 echo "         new $(cat "$OUT/$B/chart-0.txt" 2>/dev/null)"
+if [ -n "$declared" ]; then
+  echo "Declared exceptions (CHART_COMPARE_EXPECT=\"$CHART_COMPARE_EXPECT\"), not counted as failures:$declared"
+  [ -n "${GITHUB_STEP_SUMMARY:-}" ] && printf '### Declared chart differences (not failures)\n```%s\n```\n' "$declared" >> "$GITHUB_STEP_SUMMARY"
+fi
 exit $fail
