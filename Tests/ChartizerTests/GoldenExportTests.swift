@@ -591,3 +591,11 @@ final class GoldenExportTests: XCTestCase {
         try write("financials.json", ["labels": labels, "ends": ends, "probes": Self.j(probes), "reported": reported, "upcoming": upcoming])
     }
 }
+
+/// The chart's old Swift price-axis step (the app's axis ticks are the Rust core's now: axis.rs), kept for format.json.
+fileprivate func niceStep(_ raw: Double) -> Double {
+    guard raw > 0, raw.isFinite else { return 1 }
+    let mag = pow(10, floor(log10(raw)))
+    let n = raw / mag
+    return (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * mag
+}

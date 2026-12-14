@@ -9,6 +9,8 @@
 #       then, on BTC-USD 1m with live ticks for 20 s, the median of the frames drawn on screen.
 #       Exits 1 when any step's pixels differ. Daily stock bars are only stable while the market is closed (or compare
 #       two copies of one build first to see what moves between runs).
+#       Extra debug hooks for both copies go in CHART_COMPARE_ENV, e.g. CHART_COMPARE_ENV="CHARTIZER_HOVER=420,180" runs
+#       every step with the crosshair at that point.
 # The copies are stopped at the end; PNGs and timings stay in the out dir (default $TMPDIR/chart-compare).
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -55,7 +57,7 @@ mcp() { # copy tool json
 }
 start() { # copy app symbol interval
   "$TC" stop "$1" >/dev/null 2>&1; rm -rf "${OUT:?}/$1"
-  "$TC" start "$1" "$2" -- CHARTIZER_SYMBOL="$3" CHARTIZER_INTERVAL="$4" CHARTIZER_CHART_PNG="$OUT/$1" CHARTIZER_FRAME_BENCH=30 >/dev/null
+  "$TC" start "$1" "$2" -- CHARTIZER_SYMBOL="$3" CHARTIZER_INTERVAL="$4" CHARTIZER_CHART_PNG="$OUT/$1" CHARTIZER_FRAME_BENCH=30 ${CHART_COMPARE_ENV:-} >/dev/null
   sleep 2; osascript -e "tell application id \"local.chartizer.tc-$1\" to reopen"
 }
 capture() { for c in "$@"; do rm -f "$OUT/$c"/chart-*; mcp "$c" screenshot '{}'; done; }

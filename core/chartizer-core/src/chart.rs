@@ -4,7 +4,7 @@
 //!
 //! Coordinates are points, origin top left. Text is placed by an anchor point; the painter measures it.
 
-use crate::format::{fmt, nice_step, pane_label, pct};
+use crate::format::{fmt, pane_label, pct};
 use crate::indicators::{LineStyle, StudyOutput};
 use crate::model::Interval;
 use crate::ta::{max2, min2};
@@ -422,10 +422,7 @@ impl Chart {
 
     /// The last bar at or before `t` (none before the first bar): where another chart's crosshair time falls here.
     pub fn sync_index(&self, t: f64) -> Option<usize> {
-        if self.bars.first().map(|b| t < b.time).unwrap_or(true) {
-            return None;
-        }
-        Some(self.bars.partition_point(|b| b.time <= t) - 1)
+        crate::axis::sync_index(self.bars.len(), |i| self.bars[i].time, t)
     }
 
     /// The x of time `t` in a chart of this size (the sync line's place), when that bar is on screen.
@@ -467,34 +464,18 @@ impl Chart {
         });
 
         // Price axis labels.
-        let (lv, hv) = (f.label_from_v(f.lo), f.label_from_v(f.hi));
-        let step = nice_step((hv - lv).abs() / 9.0);
-        let mut p = (min2(lv, hv) / step).ceil() * step;
-        let mut last_y = f64::INFINITY;
         let o = self.options;
-        while p < max2(lv, hv) {
-            let u = if o.percent {
-                if o.log { max2(p / 100.0 + 1.0, 1e-9).ln() } else { p }
-            } else if o.log {
-                max2(p, 1e-9).ln()
-            } else {
-                p
-            };
-            let y = f.y_v(u);
-            if (y - last_y).abs() > 16.0 && y > plot.y + 6.0 && y < plot.max_y() - plot.h * 0.18 && (o.percent || p >= 0.0) {
-                ops.push(Op::Text {
-                    text: if o.percent { pct(p) } else { fmt(p) },
-                    x: plot.max_x() + 6.0,
-                    y,
-                    anchor: Anchor::Leading,
-                    size: 11.0,
-                    bold: false,
-                    mono,
-                    color: text,
-                });
-                last_y = y;
-            }
-            p += step;
+        for (p, y) in crate::axis::price_ticks(&f) {
+            ops.push(Op::Text {
+                text: if o.percent { pct(p) } else { fmt(p) },
+                x: plot.max_x() + 6.0,
+                y,
+                anchor: Anchor::Leading,
+                size: 11.0,
+                bold: false,
+                mono,
+                color: text,
+            });
         }
 
         self.time_axis(&mut ops, &f, full, text);
@@ -536,25 +517,23 @@ impl Chart {
             }
         }
         // Crosshair: through the panes, with price and date tags.
+        let bottom = if self.show_volume { plot.h * 0.18 } else { 22.0 };
         if let Some((hx, hy)) = self.hover {
-            if full.contains(hx, hy) {
+            if let Some(c) = crate::axis::crosshair(&f, full, hx, hy, self.bars.len(), bottom) {
                 let mut cross = Path::new();
-                if plot.contains(hx, hy) {
+                if c.in_plot {
                     cross.mv(plot.x, hy);
                     cross.ln(plot.max_x(), hy);
                 }
-                let i = f.index(hx).clamp(0, self.bars.len() as i64 - 1);
-                let x = f.x(i as f64);
+                let (i, x) = (c.index, c.x);
                 cross.mv(x, full.y);
                 cross.ln(x, full.max_y());
                 ops.push(Op::Stroke { path: cross.0, color: text.opacity(0.5), width: 1.0, dash: vec![4.0, 4.0] });
-                let bottom = if self.show_volume { plot.h * 0.18 } else { 22.0 };
-                if plot.contains(hx, hy) && hy < plot.max_y() - bottom {
-                    let pv = f.price_at(hy);
+                if let Some(pv) = c.price {
                     let label = if o.percent { pct(f.label_from_v(f.v(pv, None))) } else { fmt(pv) };
                     self.tag(&mut ops, label, hy, plot.max_x(), Rgba::hex(&t.tag), 20.0, 11.0);
                 }
-                let dl = self.date_label(self.bars[i as usize].time);
+                let dl = self.date_label(self.bars[i].time);
                 let w = dl.chars().count() as f64 * 7.0 + 14.0;
                 ops.push(Op::Fill { path: vec![Seg::Rect(Rect { x: x - w / 2.0, y: full.max_y() + 2.0, w, h: 20.0 })], color: Rgba::hex(&t.tag) });
                 ops.push(Op::Text { text: dl, x, y: full.max_y() + 12.0, anchor: Anchor::Center, size: 11.0, bold: false, mono, color: Rgba::WHITE });
@@ -1078,64 +1057,9 @@ impl Chart {
 
     /// Date labels along the bottom: years, months, days or times depending on zoom.
     fn time_axis(&self, ops: &mut Vec<Op>, f: &Frame, plot: Rect, color: Rgba) {
-        let bars = &self.bars;
-        let tz = self.tz;
-        // Boundary level of bar i vs bar i-1: 4 year, 3 month, 2 day, 1 hour, 0 none.
-        let level = |i: usize| -> u8 {
-            if i == 0 {
-                return 4;
-            }
-            let (a, b) = (local(bars[i - 1].time, tz), local(bars[i].time, tz));
-            if a.year() != b.year() {
-                4
-            } else if a.month() != b.month() {
-                3
-            } else if a.day() != b.day() {
-                2
-            } else if a.hour() != b.hour() {
-                1
-            } else {
-                0
-            }
-        };
-        let lo = (f.index(plot.x).max(f.start as i64)) as usize;
-        let hi = ((f.index(plot.max_x()) + 1).min(f.end as i64)).max(lo as i64) as usize;
-        let levels: Vec<u8> = (lo..hi).map(level).collect();
-        let min_gap = 60.0;
-        let count = |l: u8| levels.iter().filter(|x| **x >= l).count();
-        let mut chosen: Option<u8> = None;
-        for l in 0..=4u8 {
-            let n = count(l);
-            if n > 0 && plot.w / n as f64 >= min_gap {
-                chosen = Some(l);
-                break;
-            }
-        }
-        let mut shown = chosen.unwrap_or_else(|| (2..=4u8).rev().find(|l| count(*l) >= 2).unwrap_or(2));
-        let mut month_step = 1;
-        if shown == 4 {
-            let months = count(3);
-            if let Some(step) = [2u32, 3, 6].into_iter().find(|s| plot.w / (months as f64 / *s as f64) >= min_gap) {
-                if months >= 2 {
-                    shown = 3;
-                    month_step = step;
-                }
-            }
-        }
-        let mut last_x = -f64::INFINITY;
-        for (k, i) in (lo..hi).enumerate() {
-            if levels[k] < shown {
-                continue;
-            }
-            let d = local(bars[i].time, tz);
-            if levels[k] == 3 && month_step > 1 && (d.month() - 1) % month_step != 0 {
-                continue;
-            }
-            let x = f.x(i as f64);
-            if x - last_x < min_gap || x <= plot.x + 16.0 || x >= plot.max_x() - 16.0 {
-                continue;
-            }
-            let text = match levels[k] {
+        for l in crate::axis::time_labels(self.bars.len(), |i| self.bars[i].time, self.tz, f, plot) {
+            let d = local(self.bars[l.index].time, self.tz);
+            let text = match l.level {
                 4 => d.year().to_string(),
                 3 => MONTHS[d.month0() as usize].to_string(),
                 2 => d.day().to_string(),
@@ -1143,15 +1067,14 @@ impl Chart {
             };
             ops.push(Op::Text {
                 text,
-                x,
+                x: l.x,
                 y: plot.max_y() + TIME_AXIS_HEIGHT / 2.0,
                 anchor: Anchor::Center,
                 size: 11.0,
-                bold: levels[k] >= 4,
+                bold: l.level >= 4,
                 mono: false,
                 color,
             });
-            last_x = x;
         }
     }
 }

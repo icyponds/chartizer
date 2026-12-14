@@ -326,8 +326,16 @@ layout and drawing, and thin wrappers.
   `chart-compare.sh` old (428985e) vs new: 0 pixels differ on all 11 steps; offscreen draw and live-tick frames
   unchanged (within run-to-run noise); "viewport frame ×100" 0.039 ms (Swift) → 0.032 ms. The per-point mapping
   (`Frame.x`, `y`, `price(atY:)`) stays in Swift as the painter's arithmetic (same formulas as the core's `Frame`).
-- [ ] Crosshair and hover readouts, axis ticks and labels, drawings hit tests and edit math, compares' scaling, panes and
-  indicator pane layout, event placement, legend values onto session.rs; Swift paints the draw list with Core Graphics
+- [x] Axis ticks and labels, crosshair and grid sync: `chartizer-core/src/axis.rs` (price-axis values and their y, the
+  time axis's labelled bars and levels, the crosshair's bar, x and price tag, the bar another chart's crosshair time
+  falls on), used by `Chart::render` and by ChartAxes.swift in one direct call a frame (`cz_chart_axes`); Swift formats
+  the texts (locale-aware dates) and draws. The price-axis loop now stops after 1000 steps (a range too narrow for its
+  magnitude never ended). RustCoreTests.testAxes: 1,832 answers recorded from the Swift copy, 0 differences.
+  `chart-compare.sh` old (a8b8bfb + the `CHARTIZER_HOVER` hook) vs new: 0 pixels differ on all 11 steps, with and
+  without the crosshair (`CHART_COMPARE_ENV="CHARTIZER_HOVER=420,180"`); offscreen draw 0.60–1.18 ms vs 0.60–1.46 ms,
+  live ticks on screen 2.61 vs 2.88 ms; "axes ×100" 49.2 ms (Swift, Calendar per bar) → 1.07 ms.
+- [ ] Hover readouts (legend values), drawings hit tests and edit math, compares' scaling, panes and
+  indicator pane layout, event placement onto session.rs; Swift paints the draw list with Core Graphics
   and forwards gestures
 
 ### 8. AI control

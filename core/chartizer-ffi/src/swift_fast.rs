@@ -752,3 +752,64 @@ pub extern "C" fn cz_viewport(op: i32, a: *const f64, na: usize, out: *mut f64) 
         1
     })
 }
+
+// MARK: Chart axes and crosshair (chartizer_core::axis; ChartView.swift's ChartAxes)
+
+/// The chart's axes and crosshair for one frame. `bars` (n, Swift's storage), `view` (11) = start, end, fractional
+/// last index, points a bar, lo, hi, plot x, y, w, h, percent base; `flags` bits 1 log, 2 percent, 4 inverted; `extra` (6) = height
+/// of the plot with its panes, hover x, hover y (NaN: none), another chart's crosshair time (NaN: none), the price
+/// tag's bottom zone, the time offset (Swift's 978307200); `tz` the chart's zone id. Writes up to `tick_cap` price
+/// labels (value, y) to `ticks`, up to `label_cap` time labels (bar, level 0-4, x) to `labels`, their counts, and
+/// `cross` (5) = crosshair bar (-1: none), its x, over the price plot (0/1), the price for its tag (NaN: none), the
+/// synced bar (-1: none, or not in view). 1 an answer, -1 failed (bad arguments, unknown zone).
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn cz_chart_axes(
+    bars: *const f64, n: usize, view: *const f64, flags: i32, extra: *const f64, tz: *const c_char,
+    ticks: *mut f64, tick_cap: usize, nticks: *mut usize, labels: *mut f64, label_cap: usize, nlabels: *mut usize, cross: *mut f64,
+) -> i32 {
+    use chartizer_core::axis;
+    use chartizer_core::chart::{ChartOptions, Frame, Rect};
+    guarded(|| {
+        let v = slice(view, 11);
+        let e = slice(extra, 6);
+        if v.len() != 11 || e.len() != 6 || nticks.is_null() || nlabels.is_null() || cross.is_null()
+            || (tick_cap > 0 && ticks.is_null()) || (label_cap > 0 && labels.is_null()) {
+            return -1;
+        }
+        let Ok(zone) = text(tz).parse::<chrono_tz::Tz>() else { return -1 };
+        let b: &[Bar] = slice(bars as *const Bar, n);
+        let off = e[5];
+        let time = |i: usize| b[i].time + off;
+        let opts = ChartOptions { log: flags & 1 != 0, percent: flags & 2 != 0, inverted: flags & 4 != 0, auto_scale: false };
+        let plot = Rect { x: v[6], y: v[7], w: v[8], h: v[9] };
+        let f = Frame { start: v[0] as usize, end: (v[1] as usize).min(n), last_index: v[2], per_bar: v[3], lo: v[4], hi: v[5], plot, opts, base: v[10] };
+        let full = Rect { x: plot.x, y: 0.0, w: plot.w, h: e[0] };
+        let t_out = unsafe { std::slice::from_raw_parts_mut(ticks, tick_cap * 2) };
+        let mut k = 0;
+        for (p, y) in axis::price_ticks(&f).into_iter().take(tick_cap) {
+            t_out[k * 2] = p;
+            t_out[k * 2 + 1] = y;
+            k += 1;
+        }
+        unsafe { *nticks = k };
+        let l_out = unsafe { std::slice::from_raw_parts_mut(labels, label_cap * 3) };
+        let mut k = 0;
+        for l in axis::time_labels(n, time, zone, &f, full).into_iter().take(label_cap) {
+            l_out[k * 3] = l.index as f64;
+            l_out[k * 3 + 1] = l.level as f64;
+            l_out[k * 3 + 2] = l.x;
+            k += 1;
+        }
+        unsafe { *nlabels = k };
+        let c = unsafe { std::slice::from_raw_parts_mut(cross, 5) };
+        let hover = (!e[1].is_nan() && !e[2].is_nan()).then(|| axis::crosshair(&f, full, e[1], e[2], n, e[4])).flatten();
+        match hover {
+            Some(h) => c[..4].copy_from_slice(&[h.index as f64, h.x, if h.in_plot { 1.0 } else { 0.0 }, h.price.unwrap_or(f64::NAN)]),
+            None => c[..4].copy_from_slice(&[-1.0, 0.0, 0.0, f64::NAN]),
+        }
+        let synced = if e[3].is_nan() { None } else { axis::sync_index(n, |i| b[i].time, e[3]) };
+        c[4] = synced.filter(|i| *i >= f.start && *i < f.end).map(|i| i as f64).unwrap_or(-1.0);
+        1
+    })
+}

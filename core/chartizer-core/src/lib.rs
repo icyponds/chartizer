@@ -2,6 +2,7 @@
 //! written by the Swift code (`core/golden`, see `Tests/ChartizerTests/GoldenExportTests.swift`): same inputs, same
 //! numbers. Order of floating-point operations follows the Swift code so results match to the last bit.
 
+pub mod axis;
 pub mod bars;
 pub mod calendar;
 pub mod chart;
