@@ -50,15 +50,15 @@ against the code of each shell on 2026-12-14.
 | Compare symbols, formulas | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
 | Drawing tools (11), magnet, select / drag / delete / color, date & price range label | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI; iOS 2026-12-13 UI test | |
 | Drawing tools strip folds to one button (AI: `set_preferences` `drawing_tools_folded`) | ✓ | n/a | ✓ | open | open | Mac; Linux 2026-12-14 CI | n/a: the iPhone's drawing bar shows only while drawing (from the pencil), so there is nothing to fold. Open: 10 |
-| Select a line, volume, profile or pane on the chart and remove it | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 11 (drawings can be selected everywhere) |
-| Visual order of what's under the pointer, Arrange all | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 11 |
+| Select a line, volume, profile or pane on the chart and remove it | ✓ | ✓ | ✓ | open | open | iOS 2026-12-12 sim; Linux 2026-12-14 CI | Open: 11 (drawings can be selected everywhere) |
+| Visual order of what's under the pointer, Arrange all | ✓ | ✓ | ✓ | open | open | iOS 2026-12-12 sim; Linux 2026-12-14 CI | Open: 11 |
 | Events: E / D bubbles and cards | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
 | Financials: all five tabs, estimates, dividends | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core fin_view |
 | Futures curve and structure | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core curve_view |
 | Options: chain, expiries, greeks, all strikes | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | |
 | Options: Columns choice | ✓ | ✓ | ✓ | open | open | iOS 2026-12-12 sim; Linux 2026-12-14 CI | Open: 12 (Windows shows five fixed columns, Android three) |
 | Options: strategy builder (presets, legs, payoff at expiry and on a date, IV shift, stats) | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Core options_view |
-| Options: saved strategies; the window shows the strategy an AI agent builds | ✓ | ✓ | open | open | open | iOS 2026-12-12 sim | Open: 13 |
+| Options: saved strategies; the window shows the strategy an AI agent builds | ✓ | ✓ | ✓ | open | open | iOS 2026-12-12 sim; Linux 2026-12-14 CI | Open: 13 |
 | Options: one rule for "same expiry" (which calendar day a leg's contract is matched on) | open | open | open | open | open | 2026-12-14 tests | Open: 24 |
 | Options: payoff zoom (pinch / drag / double-tap, wheel on desktop) | ✓ | ✓ | ✓ | open | open | iOS 2026-12-13 UI test; Linux 2026-12-14 CI | Open: 14 |
 | Panel title switches the symbol in place (Financials, Options, futures curve) | ✓ | ✓ | ✓ | open | open | iOS 2026-12-12 sim; Linux 2026-12-14 CI | Open: 15 |
@@ -75,9 +75,9 @@ against the code of each shell on 2026-12-14.
 | Menus mark the current choice with a checkmark | ✓ | ✓ | ✓ | open | open | iOS 2026-12-13 UI test; Linux 2026-12-14 CI | Open: 20 (some menus do) |
 | Menus in the platform's own place | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-13 CI | Mac menu bar, iPhone touch menus, GNOME main menu, WinUI command bar, Android menus |
 | Keyboard shortcuts (undo, timeframes, panels) | ✓ | n/a | ✓ | open | n/a | Mac; Linux 2026-12-14 CI | n/a: touch apps, no keyboard expected. Open: 21 (Windows has Ctrl+, and the panel keys only) |
-| Several windows, window tabs | ✓ | n/a | open | open | n/a | Mac | n/a: a phone app has one window. Open: 22 |
+| Several windows, window tabs | ✓ | n/a | ✓ | open | n/a | Mac; Linux 2026-12-14 CI | n/a: a phone app has one window. Open: 22 |
 | AI control (MCP server, `chartizer-mcp`), off by default, Undo notice | ✓ | n/a | ✓ | ✓ | n/a | 2026-12-14 tests | n/a: the owner decided the iPhone and Android have no AI control: "no new way into the phone" (a phone app can't host a server other apps reach without opening it to every app on the device). Keys, sign-ins and the AI-control switch stay unreachable |
-| AI control: window and grid commands, and undoing them | ✓ | n/a | open | open | n/a | 2026-12-14 tests | n/a: no AI control on phones. Open: 23 (the commands work on Linux / Windows; `new_window` / `new_tab` and undo of window / grid commands don't) |
+| AI control: window and grid commands, and undoing them | ✓ | n/a | ✓ | open | n/a | 2026-12-14 tests; Linux 2026-12-14 CI | n/a: no AI control on phones. Open: 23 (the commands work on Windows; `new_window` / `new_tab` and undo of window / grid commands don't) |
 
 ## Open items
 
@@ -100,10 +100,10 @@ it, in one change. Technical follow-ups that aren't platform gaps are in `docs/f
 9. VWAP on Windows and Android has no anchor choice (period, bars in view, date) and no ±σ bands.
 10. The drawing tools strip can't be folded on Windows or Android, and the AI command that folds it does
     nothing there.
-11. On Linux, Windows and Android only drawings can be clicked and removed; lines, volume, profiles and panes can't,
+11. On Windows and Android only drawings can be clicked and removed; lines, volume, profiles and panes can't,
     and there is no Visual order / Arrange all.
 12. Options on Windows and Android have no Columns choice (Android shows only delta, bid and ask).
-13. The Options builder on Linux, Windows and Android keeps its own strategy: no saved strategies (save, list, load),
+13. The Options builder on Windows and Android keeps its own strategy: no saved strategies (save, list, load),
     and a strategy an AI agent builds opens the Options window without showing it there.
 14. The options payoff chart can't be zoomed or panned on Windows and Android.
 15. On Windows and Android the Financials, Options and futures curve titles don't switch the symbol in place.
@@ -114,9 +114,9 @@ it, in one change. Technical follow-ups that aren't platform gaps are in `docs/f
 19. Windows and Android have no undo / redo of your own changes (Windows undoes only what an AI agent did).
 20. Menus on Windows and Android don't all mark the current choice with a checkmark.
 21. Windows has only a few keyboard shortcuts (Settings, Financials, Options, Esc / Delete for drawings).
-22. Linux and Windows have one window: no second window or window tabs.
-23. On Linux and Windows the AI agent's window and grid commands can't be undone, and `new_window` / `new_tab`
-    answer that they aren't available.
+22. Windows has one window: no second window or window tabs.
+23. On Windows the AI agent's window and grid commands can't be undone, and `new_window` / `new_tab` answer that
+    they aren't available.
 24. Options: when a leg takes a chain's contract or a moved strike is filled, "same expiry" is the device's calendar
     day on the Mac and iPhone but the New York day on Linux, Windows and Android. Pick one rule for all five.
 25. Net Dollar Volume: on Linux, Windows and Android a venue is left out by its code or title in any case, and two
