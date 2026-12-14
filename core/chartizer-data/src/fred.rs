@@ -1,4 +1,4 @@
-//! FRED (St. Louis Fed) economic series (FREDProvider in DataProvider.swift): the free CSV download, no key, daily at
+//! FRED (St. Louis Fed) economic series: the free CSV download, no key, daily at
 //! best. One fetch per series every 15 minutes.
 //!
 //! FRED sits behind Akamai's bot manager, which drops (HTTP/2 stream reset, or no answer on HTTP/1.1) requests whose

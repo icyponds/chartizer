@@ -1,4 +1,4 @@
-//! CNBC (CNBCProvider in DataProvider.swift): government bond yields with real OHLC (every US tenor, the foreign
+//! CNBC: government bond yields with real OHLC (every US tenor, the foreign
 //! 10-years, China's), free, no key. Bars kept a minute per symbol and resolution.
 
 use crate::{net, DataError, Quote};
