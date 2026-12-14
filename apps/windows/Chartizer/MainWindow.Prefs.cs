@@ -37,10 +37,17 @@ public sealed partial class MainWindow
             var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
                 .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
             if (ctrl && (int)e.Key == 188) { e.Handled = true; _ = OpenPrefs(); }
+            // Undo / redo of your own changes (a text field keeps its own).
+            var typing = e.OriginalSource is TextBox or AutoSuggestBox or NumberBox or PasswordBox;
+            var shiftDown = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift)
+                .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+            if (ctrl && !typing && e.Key == Windows.System.VirtualKey.Z) { e.Handled = true; UndoRedo(shiftDown ? "redo" : "undo"); }
+            if (ctrl && !typing && e.Key == Windows.System.VirtualKey.Y) { e.Handled = true; UndoRedo("redo"); }
             var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Shift)
                 .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
             if (ctrl && shift && e.Key == Windows.System.VirtualKey.F) { e.Handled = true; _ = OpenFinancials(); }
-            if (ctrl && shift && e.Key == Windows.System.VirtualKey.O) { e.Handled = true; _ = OpenOptions(); }
+            else if (ctrl && shift && e.Key == Windows.System.VirtualKey.O) { e.Handled = true; _ = OpenOptions(); }
+            else if (!e.Handled && HandleShortcut(e, ctrl, shift)) e.Handled = true;
         };
     }
 
@@ -51,6 +58,24 @@ public sealed partial class MainWindow
         var file = File.Exists(PrefsPath) ? JsonNode.Parse(File.ReadAllText(PrefsPath)) as JsonObject ?? new() : new JsonObject();
         foreach (var (k, v) in prefs)
             if (k is not ("dark" or "timeZoneTitle")) file[k] = v?.DeepClone();
+        Directory.CreateDirectory(ConfigDir);
+        File.WriteAllText(PrefsPath, file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    /// <summary>A prefs.json key the shell keeps itself (not in the session's prefs), or null.</summary>
+    private static JsonNode? FilePref(string key)
+    {
+        try { return File.Exists(PrefsPath) ? JsonNode.Parse(File.ReadAllText(PrefsPath))?[key]?.DeepClone() : null; }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>Writes (or with null removes) a prefs.json key the shell keeps itself; the other keys stay.</summary>
+    private static void SetFilePref(string key, JsonNode? value)
+    {
+        JsonObject file;
+        try { file = File.Exists(PrefsPath) ? JsonNode.Parse(File.ReadAllText(PrefsPath)) as JsonObject ?? new() : new(); }
+        catch (JsonException) { file = new(); }
+        if (value == null) file.Remove(key); else file[key] = value;
         Directory.CreateDirectory(ConfigDir);
         File.WriteAllText(PrefsPath, file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
@@ -76,6 +101,16 @@ public sealed partial class MainWindow
         BuildIntervalChips();
         SyncScaleButtons();
         Canvas.Invalidate();
+        // The other windows take the same prefs (one prefs.json).
+        foreach (var w in OpenWindows.Where(w => w != this))
+        {
+            w.ApplyPrefsAll(change);
+            w.ApplyAppearance();
+            lock (w.chartLock) foreach (var h in w.cells) Native.cz_chart_set_dark(h, w.IsDark ? 1 : 0);
+            w.BuildIntervalChips();
+            w.SyncScaleButtons();
+            w.Canvas.Invalidate();
+        }
     }
 
     private void MoreSettings_Click(object sender, RoutedEventArgs e) => _ = OpenPrefs();
@@ -181,6 +216,7 @@ public sealed partial class MainWindow
             ResetDataSources();
             ApplyPrefsAll(reset);
             SetPref(new JsonObject());
+            SetToolRailFolded(false);
             Load(null, null);
         }
     }

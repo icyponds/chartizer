@@ -15,26 +15,50 @@ public sealed partial class MainWindow
 {
     private void Options_Click(object sender, RoutedEventArgs e) => _ = OpenOptions();
 
-    private async Task OpenOptions(string? preset = null)
+    /// <summary>The open Options dialog takes the builder's strategy (an AI agent built or loaded one).</summary>
+    private Action? optionsFromBuilder;
+
+    /// <summary>An options builder command through AI control's runner (saved strategies), its changes applied.</summary>
+    private JsonObject? OptionsCommand(string command, JsonObject args) => RunSession(command, args, toast: false) as JsonObject;
+
+    private async Task OpenOptions(string? preset = null, bool fromBuilder = false, string? forSymbol = null)
     {
-        var symbol = Native.Symbol(chart);
+        var symbol = forSymbol ?? Native.Symbol(chart);
         var demo = Environment.GetEnvironmentVariable("CHARTIZER_DEMO") is { Length: > 0 };
         double? expiry = null, hover = null;
         double days = 0, ivShift = 0, payW = 440;
         JsonNode? strategy = preset != null ? new JsonObject { ["preset"] = preset } : null;
         JsonObject? last = null;
         bool syncing = false;
+        // Columns each side and two-sided strikes (prefs.json "options.columns" / "options.twoSided", as the Mac's).
+        var catalog = JsonNode.Parse(Native.Call(new JsonObject { ["fn"] = "optionsView", ["symbol"] = "", ["demo"] = false }.ToJsonString()))?["columnsCatalog"];
+        var allCols = catalog?["all"]?.AsArray().Select(x => ((string)x!["key"]!, (string)x["title"]!)).ToList() ?? new();
+        var defaultCols = catalog?["defaults"]?.AsArray().Select(x => (string)x!).ToList() ?? new();
+        List<string> columns = (FilePref("options.columns") as JsonArray)?.Select(x => (string?)x ?? "").Where(k => allCols.Any(c => c.Item1 == k)).ToList() ?? defaultCols;
+        bool twoSided = (bool?)FilePref("options.twoSided") ?? (bool?)catalog?["twoSidedOnly"] ?? false;
 
+        // The payoff chart's zoom (price range, and the P&L range once dragged): wheel, drag, double-click resets.
+        JsonObject? view = null;
+        JsonNode? StrategyWithView()
+        {
+            var st = strategy?.DeepClone();
+            if (st is JsonObject o && o["legs"] != null && view != null) o["view"] = view.DeepClone();
+            return st;
+        }
         JsonObject Request() => new()
         {
             ["fn"] = "optionsView", ["symbol"] = symbol, ["demo"] = demo, ["dark"] = IsDark, ["expiry"] = expiry,
-            ["strategy"] = strategy?.DeepClone(), ["daysForward"] = days, ["ivShift"] = ivShift, ["hover"] = hover, ["w"] = payW, ["h"] = 260.0,
-            ["columns"] = new JsonArray("oi", "iv", "delta", "bid", "ask"),
+            ["strategy"] = StrategyWithView(), ["daysForward"] = days, ["ivShift"] = ivShift, ["hover"] = hover, ["w"] = payW, ["h"] = 260.0,
+            ["columns"] = new JsonArray(columns.Select(k => (JsonNode?)k).ToArray()), ["twoSidedOnly"] = twoSided,
         };
 
         var host = new Grid { Width = Math.Min(1180, Root.ActualWidth - 100), Height = Math.Min(700, Root.ActualHeight - 200) };
         host.Children.Add(new ProgressRing { IsActive = true, Width = 40, Height = 40 });
-        var dlg = new ContentDialog { Title = "Options", Content = host, CloseButtonText = "Close", XamlRoot = Root.XamlRoot };
+        ContentDialog? dlgRef = null;
+        StackPanel Title(string sym, out TextBlock label) => SwitcherTitle(sym, "Options", out label, s => SwitchPanel(dlgRef!, s, x => OpenOptions(forSymbol: x)));
+        var titleBar = Title(symbol, out var titleText);
+        var dlg = new ContentDialog { Title = titleBar, Content = host, CloseButtonText = "Close", XamlRoot = Root.XamlRoot };
+        dlgRef = dlg;
         dlg.Resources["ContentDialogMaxWidth"] = 1260.0;
         dlg.Resources["ContentDialogMaxHeight"] = 900.0;
         var shown = dlg.ShowAsync();
@@ -54,15 +78,25 @@ public sealed partial class MainWindow
         var stats = new Grid { ColumnSpacing = 16, RowSpacing = 6 };
         for (int i = 0; i < 3; i++) stats.ColumnDefinitions.Add(new ColumnDefinition());
         var note = new TextBlock { FontSize = 11, Foreground = Secondary, TextWrapping = TextWrapping.Wrap };
-        var clear = new HyperlinkButton { Content = "Clear", HorizontalAlignment = HorizontalAlignment.Right };
+        var clear = new HyperlinkButton { Content = "Clear" };
+        var saveButtonSlot = new ContentControl();
         var strategyPanel = new StackPanel { Spacing = 8 };
         var legsHead = new Grid();
         legsHead.Children.Add(new TextBlock { Text = "Legs", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], VerticalAlignment = VerticalAlignment.Center });
-        legsHead.Children.Add(clear);
+        var legsActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        legsActions.Children.Add(saveButtonSlot);
+        legsActions.Children.Add(clear);
+        legsHead.Children.Add(legsActions);
         foreach (var el in new UIElement[] { legsHead, legs, payoff, daysLabel, daysSlider, ivLabel, ivSlider, stats, note }) strategyPanel.Children.Add(el);
         var emptyPanel = new TextBlock { Text = "No strategy yet. Pick one from Strategies, or click a call or put to buy it (right-click to sell).", TextWrapping = TextWrapping.Wrap, Foreground = Secondary, Margin = new Thickness(0, 24, 0, 0) };
         var side = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, Width = 340 };
 
+        JsonObject WithView(JsonObject so)
+        {
+            var c = (JsonObject)so.DeepClone();
+            if (view != null) c["view"] = view.DeepClone();
+            return c;
+        }
         bool busy = false, again = false;
         async Task Refresh()
         {
@@ -71,7 +105,16 @@ public sealed partial class MainWindow
             var req = Request();
             var r = await Task.Run(() => JsonNode.Parse(Native.Call(req.ToJsonString())) as JsonObject);
             busy = false;
-            if (r != null && r["error"] == null) { last = r; Apply(); }
+            if (r != null && r["error"] == null)
+            {
+                last = r;
+                Apply();
+                // The window's strategy is the builder AI control sees (get_payoff, save_strategy), as on the Mac.
+                var st = r["strategy"] is JsonObject so && so["legs"] is JsonArray { Count: > 0 }
+                    ? new JsonObject { ["strategy"] = WithView(so), ["spot"] = (double?)r["chain"]?["underlying"] ?? 0, ["daysForward"] = days, ["ivShift"] = ivShift }
+                    : null;
+                Call(new JsonObject { ["fn"] = "optionsBuilder", ["set"] = st });
+            }
             else if (last == null) ShowError(r);
             if (again) { again = false; await Refresh(); }
         }
@@ -102,7 +145,7 @@ public sealed partial class MainWindow
             var v = last!;
             var c = v["chain"]!;
             syncing = true;
-            dlg.Title = (string?)c["title"] ?? "Options";
+            titleText.Text = (string?)c["title"] ?? "Options";
             subtitle.Text = $"{(string?)c["underlyingText"]}  ·  {(string?)c["atmIvText"]}  ·  {(string?)c["sourceLine"]}";
             expiryBox.Items.Clear();
             var exps = c["expiries"]!.AsArray();
@@ -172,10 +215,100 @@ public sealed partial class MainWindow
         };
         daysSlider.ValueChanged += (_, e) => { if (!syncing) { days = Math.Round(e.NewValue); _ = Refresh(); } };
         ivSlider.ValueChanged += (_, e) => { if (!syncing) { ivShift = Math.Round(e.NewValue) / 100; _ = Refresh(); } };
-        clear.Click += (_, _) => { strategy = null; _ = Refresh(); };
-        payoff.PointerMoved += (_, e) => { hover = e.GetCurrentPoint(payoff).Position.X; _ = Refresh(); };
+        clear.Click += (_, _) => { strategy = null; view = null; _ = Refresh(); };
+        // Zoom and pan (the core's payoff gestures: swift.optPayoff).
+        static double Num(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var h) && h.Length == 16
+            ? BitConverter.Int64BitsToDouble(Convert.ToInt64(h, 16)) : (double?)n ?? double.NaN;
+        JsonObject CurrentView()
+        {
+            var pay = last?["payoff"];
+            return view?.DeepClone().AsObject() ?? new JsonObject { ["lo"] = (double?)pay?["priceRange"]?[0] ?? 0, ["hi"] = (double?)pay?["priceRange"]?[1] ?? 1 };
+        }
+        // optPayoff's view is {lo, hi, pl, ph}; the strategy's {lo, hi, pnlLo, pnlHi}.
+        JsonObject ToCore(JsonObject v) => new() { ["lo"] = v["lo"]?.DeepClone(), ["hi"] = v["hi"]?.DeepClone(), ["pl"] = v["pnlLo"]?.DeepClone(), ["ph"] = v["pnlHi"]?.DeepClone() };
+        void TakeView(JsonNode? r)
+        {
+            if (r?["view"] is not JsonObject v) return;
+            var next = new JsonObject { ["lo"] = Num(v["lo"]), ["hi"] = Num(v["hi"]) };
+            if (v["pl"] is JsonNode pl && v["ph"] is JsonNode ph) { next["pnlLo"] = Num(pl); next["pnlHi"] = Num(ph); }
+            view = next;
+            _ = Refresh();
+        }
+        (double X, double Y, double W, double H) PlotRect()
+        {
+            var r = last?["payoff"]?["rect"]?.AsArray();
+            return r == null ? (52, 8, Math.Max(10, payW - 60), 230) : ((double)r[0]!, (double)r[1]!, (double)r[2]!, (double)r[3]!);
+        }
+        double Spot() => (double?)last?["payoff"]?["spot"] ?? (double?)last?["chain"]?["underlying"] ?? 0;
+        payoff.PointerWheelChanged += (_, e) =>
+        {
+            if (last?["payoff"] == null) return;
+            var pt = e.GetCurrentPoint(payoff);
+            var (x, _, w, _) = PlotRect();
+            var cur = CurrentView();
+            var delta = pt.Properties.MouseWheelDelta / 120.0;
+            var sc = Call(new JsonObject
+            {
+                ["fn"] = "swift.optPayoff", ["op"] = "scroll", ["dx"] = pt.Properties.IsHorizontalMouseWheel ? -delta * 40 : 0, ["dy"] = pt.Properties.IsHorizontalMouseWheel ? 0 : delta,
+                ["precise"] = false, ["fraction"] = Math.Clamp((pt.Position.X - x) / w, 0, 1), ["width"] = w, ["x0"] = cur["lo"]?.DeepClone(), ["x1"] = cur["hi"]?.DeepClone(),
+            });
+            if (sc?["zoom"] is JsonArray z)
+                TakeView(Call(new JsonObject { ["fn"] = "swift.optPayoff", ["op"] = "zoom", ["view"] = ToCore(cur), ["factor"] = Num(z[0]), ["price"] = Num(z[1]), ["spot"] = Spot() }));
+            else if (sc?["pan"] is JsonNode pan && pan is not null)
+                TakeView(Call(new JsonObject { ["fn"] = "swift.optPayoff", ["op"] = "pan", ["view"] = ToCore(cur), ["dp"] = Num(pan), ["spot"] = Spot() }));
+            e.Handled = true;
+        };
+        Windows.Foundation.Point? payDrag = null;
+        payoff.PointerPressed += (_, e) =>
+        {
+            if (last?["payoff"] == null) return;
+            payDrag = e.GetCurrentPoint(payoff).Position;
+            payoff.CapturePointer(e.Pointer);
+        };
+        payoff.PointerReleased += (_, e) => { payDrag = null; payoff.ReleasePointerCapture(e.Pointer); };
+        payoff.DoubleTapped += (_, _) => { view = null; _ = Refresh(); };
+        payoff.PointerMoved += (_, e) =>
+        {
+            var pos = e.GetCurrentPoint(payoff).Position;
+            if (payDrag is { } from)
+            {
+                var (_, _, w, h) = PlotRect();
+                payDrag = pos;
+                TakeView(Call(new JsonObject { ["fn"] = "swift.optPayoff", ["op"] = "drag", ["view"] = ToCore(CurrentView()), ["dx"] = (pos.X - from.X) / w, ["dy"] = (pos.Y - from.Y) / h, ["spot"] = Spot() }));
+                return;
+            }
+            hover = pos.X;
+            _ = Refresh();
+        };
         payoff.PointerExited += (_, _) => { hover = null; _ = Refresh(); };
         payoff.SizeChanged += (_, _) => { if (Math.Abs(payoff.ActualWidth - payW) > 1) { payW = payoff.ActualWidth; _ = Refresh(); } };
+
+        // The strategy the builder holds (an agent's build_strategy / load_strategy): its legs, expiry and symbol.
+        bool TakeBuilder()
+        {
+            var b = Call(new { fn = "optionsBuilder" });
+            if (b?["strategy"]?["legs"] is not JsonArray bl || bl.Count == 0) return false;
+            if ((string?)b["strategy"]!["symbol"] is { Length: > 0 } bs && !bs.Equals(symbol, StringComparison.OrdinalIgnoreCase))
+            {
+                symbol = bs;
+                titleBar = Title(symbol, out titleText);
+                dlg.Title = titleBar;
+            }
+            strategy = new JsonObject
+            {
+                ["name"] = (string?)b["strategy"]!["name"] ?? "Strategy",
+                ["legs"] = new JsonArray(bl.Select(l => (JsonNode)new JsonObject { ["kind"] = l!["kind"]!.DeepClone(), ["quantity"] = l["quantity"]!.DeepClone(), ["strike"] = l["strike"]!.DeepClone(), ["expiry"] = l["expiry"]!.DeepClone(), ["price"] = l["price"]!.DeepClone(), ["iv"] = l["iv"]!.DeepClone() }).ToArray()),
+            };
+            var exps = bl.Where(l => (string?)l!["kind"] != "S").Select(l => (double?)l!["expiry"]).Where(e => e != null).ToList();
+            if (exps.Count > 0) expiry = exps.Min();
+            view = b["strategy"]!["view"] is JsonObject bv && bv["lo"] != null ? (JsonObject)bv.DeepClone() : null;
+            days = (double?)b["daysForward"] ?? 0;
+            ivShift = (double?)b["ivShift"] ?? 0;
+            return true;
+        }
+        if (fromBuilder) TakeBuilder();
+        optionsFromBuilder = () => { if (TakeBuilder()) _ = Refresh(); };
+        dlg.Closed += (_, _) => optionsFromBuilder = null;
 
         var flyout = new MenuFlyout();
         foreach (var g in Native.Call(new JsonObject { ["fn"] = "optionsView", ["symbol"] = "", ["demo"] = false }.ToJsonString()) is var s && JsonNode.Parse(s)?["presets"]?.AsArray() is JsonArray groups ? groups : new JsonArray())
@@ -186,12 +319,99 @@ public sealed partial class MainWindow
                 var name = (string)p!["name"]!;
                 var item = new MenuFlyoutItem { Text = name };
                 ToolTipService.SetToolTip(item, (string?)p["blurb"]);
-                item.Click += (_, _) => { strategy = new JsonObject { ["preset"] = name }; days = 0; _ = Refresh(); };
+                item.Click += (_, _) => { strategy = new JsonObject { ["preset"] = name }; days = 0; view = null; _ = Refresh(); };
                 sub.Items.Add(item);
             }
             flyout.Items.Add(sub);
         }
         presetsButton.Flyout = flyout;
+
+        // Saved strategies (strategies.json): load or delete; Save… keeps the one in the window under a name.
+        var savedButton = new DropDownButton { Content = "Saved" };
+        ToolTipService.SetToolTip(savedButton, "Strategies you saved: load or delete");
+        var savedMenu = new MenuFlyout();
+        savedMenu.Opening += (_, _) =>
+        {
+            savedMenu.Items.Clear();
+            var list = OptionsCommand("list_strategies", new JsonObject())?["result"] as JsonArray ?? new JsonArray();
+            if (list.Count == 0) savedMenu.Items.Add(new MenuFlyoutItem { Text = "No saved strategies", IsEnabled = false });
+            foreach (var st in list)
+            {
+                var name = (string?)st!["name"] ?? "";
+                var first = st["legs"]?.AsArray().Select(l => (string?)l!["expiry"]).Where(e => e is { Length: > 0 }).OrderBy(e => e).FirstOrDefault();
+                var sub = new MenuFlyoutSubItem { Text = $"{name} · {Native.Display((string?)st["symbol"] ?? "")}{(first != null ? " · " + first : "")}" };
+                var load = new MenuFlyoutItem { Text = "Load" };
+                load.Click += (_, _) => OptionsCommand("load_strategy", new JsonObject { ["name"] = name });
+                var del = new MenuFlyoutItem { Text = "Delete" };
+                del.Click += (_, _) => OptionsCommand("delete_strategy", new JsonObject { ["name"] = name });
+                sub.Items.Add(load);
+                sub.Items.Add(del);
+                savedMenu.Items.Add(sub);
+            }
+        };
+        savedButton.Flyout = savedMenu;
+        var saveButton = new Button { Content = "Save…" };
+        var saveName = new TextBox { Header = "Name", Width = 220 };
+        var saveOk = new Button { Content = "Save", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var saveNote = new TextBlock { Text = "Saved on this computer, in strategies.json.", FontSize = 11, Foreground = Secondary };
+        var savePanel = new StackPanel { Spacing = 8 };
+        savePanel.Children.Add(saveName);
+        savePanel.Children.Add(saveNote);
+        savePanel.Children.Add(saveOk);
+        var saveFlyout = new Flyout { Content = savePanel };
+        saveButton.Flyout = saveFlyout;
+        saveFlyout.Opening += (_, _) => saveName.Text = (string?)last?["strategy"]?["name"] ?? "";
+        saveOk.Click += (_, _) =>
+        {
+            var n = saveName.Text.Trim();
+            if (n.Length == 0) return;
+            var r = OptionsCommand("save_strategy", new JsonObject { ["name"] = n });
+            if ((bool?)r?["ok"] == true) saveFlyout.Hide(); else saveNote.Text = (string?)r?["error"] ?? "Not saved";
+        };
+
+        // Columns (each side), greeks included; empty volume / open interest columns are hidden by the core.
+        var columnsButton = new DropDownButton { Content = "Columns" };
+        ToolTipService.SetToolTip(columnsButton, "Choose the columns, greeks included");
+        var colPanel = new StackPanel { Spacing = 2, MinWidth = 240 };
+        void BuildColumns()
+        {
+            colPanel.Children.Clear();
+            colPanel.Children.Add(new TextBlock { Text = "Columns (each side)", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], Margin = new Thickness(0, 0, 0, 4) });
+            foreach (var (key, title) in allCols)
+            {
+                var cb = new CheckBox { Content = title, IsChecked = columns.Contains(key), MinWidth = 0 };
+                cb.Click += (_, _) =>
+                {
+                    var on = cb.IsChecked == true;
+                    var next = allCols.Select(c => c.Item1).Where(k => k == key ? on : columns.Contains(k)).ToList();
+                    columns = next;
+                    SetFilePref("options.columns", new JsonArray(next.Select(k => (JsonNode?)k).ToArray()));
+                    _ = Refresh();
+                };
+                colPanel.Children.Add(cb);
+            }
+            colPanel.Children.Add(new MenuFlyoutSeparator());
+            var two = new CheckBox { Content = "Only strikes with both a call and a put", IsChecked = twoSided, MinWidth = 0 };
+            ToolTipService.SetToolTip(two, "Index weeklies list many strikes on one side only; hiding them keeps each row a call and a put");
+            two.Click += (_, _) => { twoSided = two.IsChecked == true; SetFilePref("options.twoSided", twoSided); _ = Refresh(); };
+            colPanel.Children.Add(two);
+            colPanel.Children.Add(new TextBlock { Text = "Empty columns (no volume or open interest from the source) are hidden.", FontSize = 11, Foreground = Secondary, TextWrapping = TextWrapping.Wrap, MaxWidth = 260 });
+            colPanel.Children.Add(new MenuFlyoutSeparator());
+            var reset = new Button { Content = "Reset to defaults" };
+            reset.Click += (_, _) =>
+            {
+                columns = defaultCols;
+                twoSided = (bool?)catalog?["twoSidedOnly"] ?? false;
+                SetFilePref("options.columns", null);
+                SetFilePref("options.twoSided", null);
+                BuildColumns();
+                _ = Refresh();
+            };
+            colPanel.Children.Add(reset);
+        }
+        BuildColumns();
+        columnsButton.Flyout = new Flyout { Content = colPanel };
+        saveButtonSlot.Content = saveButton;
 
         await Refresh();
         if (last == null) { await shown; return; }
@@ -199,6 +419,8 @@ public sealed partial class MainWindow
         var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         top.Children.Add(expiryBox);
         top.Children.Add(presetsButton);
+        top.Children.Add(savedButton);
+        top.Children.Add(columnsButton);
         top.Children.Add(subtitle);
         var body = new Grid { ColumnSpacing = 16, RowSpacing = 10 };
         body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -213,6 +435,20 @@ public sealed partial class MainWindow
         Grid.SetRow(sideScroll, 1); Grid.SetColumn(sideScroll, 1);
         body.Children.Add(sideScroll);
         host.Children.Add(body);
+        // Debug hook: CHARTIZER_OPTIONS_COLUMNS=1 opens the Columns picker (CI).
+        if (Environment.GetEnvironmentVariable("CHARTIZER_OPTIONS_COLUMNS") is { Length: > 0 })
+            columnsButton.Loaded += (_, _) => columnsButton.Flyout.ShowAt(columnsButton);
+        // CHARTIZER_PAYOFF_ZOOM=n: n wheel steps in at the payoff chart's middle (CI).
+        if (int.TryParse(Environment.GetEnvironmentVariable("CHARTIZER_PAYOFF_ZOOM"), out var zoomSteps) && last?["payoff"] != null)
+            for (var k = 0; k < zoomSteps; k++)
+            {
+                var cur = CurrentView();
+                var mid = ((double)cur["lo"]! + (double)cur["hi"]!) / 2;
+                TakeView(Call(new JsonObject { ["fn"] = "swift.optPayoff", ["op"] = "zoom", ["view"] = ToCore(cur), ["factor"] = 0.9, ["price"] = mid, ["spot"] = Spot() }));
+            }
+        // CHARTIZER_OPTIONS_SAVED=1 opens the Saved menu (CI).
+        if (Environment.GetEnvironmentVariable("CHARTIZER_OPTIONS_SAVED") is { Length: > 0 })
+            savedButton.Loaded += (_, _) => savedButton.Flyout.ShowAt(savedButton);
         await shown;
     }
 

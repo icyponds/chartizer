@@ -86,7 +86,7 @@ public sealed partial class MainWindow
         }
         return new JsonObject
         {
-            ["window"] = 1, ["layout"] = Call(new JsonObject { ["fn"] = "gridName", ["preset"] = gridPreset.DeepClone() })?["name"]?.DeepClone() ?? "",
+            ["window"] = WindowNumber, ["layout"] = Call(new JsonObject { ["fn"] = "gridName", ["preset"] = gridPreset.DeepClone() })?["name"]?.DeepClone() ?? "",
             ["rows_or_columns"] = gridPreset["groups"]?.DeepClone(), ["columns"] = gridPreset["columns"]?.DeepClone(),
             ["active_chart"] = active + 1, ["shared_timeframe"] = iv["shared"]?.DeepClone(), ["charts"] = charts,
             ["sync"] = new JsonObject
@@ -124,24 +124,35 @@ public sealed partial class MainWindow
     {
         var supported = (bool?)Call(new JsonObject { ["fn"] = "controlShellSupports", ["command"] = name, ["platform"] = "windows" })?["supported"] ?? false;
         if (!supported) return ControlError(Unavailable(name));
-        if (args["window"] is JsonNode wn && (int?)wn is int w && w != 1) return ControlError($"No window {w}; there are 1");
+        if (args["window"] is JsonNode wn && (int?)wn is int w && (w < 1 || w > OpenWindows.Count)) return ControlError($"No window {w}; there are {OpenWindows.Count}");
         switch (name)
         {
             case "list_windows":
-                return ShellOk(new JsonArray(WindowInfo()));
+                return ShellOk(new JsonArray(OpenWindows.Select(x => (JsonNode)x.WindowInfo()).ToArray()));
+            case "new_window":
+            {
+                OpenNewWindow();
+                return ShellOk(new JsonObject { ["window"] = OpenWindows.Count });
+            }
             case "list_tabs":
-                return ShellOk(new JsonArray(new JsonObject
-                {
-                    ["tabs"] = new JsonArray(new JsonObject { ["window"] = 1, ["title"] = base.Title, ["key"] = true }),
-                    ["showing"] = 1,
-                }));
+                return ShellOk(TabGroupsJson());
+            case "new_tab":
+            {
+                var tab = OpenNewTab((string?)args["symbol"]);
+                return ShellOk(new JsonObject { ["window"] = tab.WindowNumber });
+            }
             case "select_tab":
-                Activate();
-                return ShellOk(new JsonObject { ["window"] = 1 });
+            {
+                // The tab shows in place of its group's tab in front.
+                if (TabMates().FirstOrDefault(m => !m.hiddenAsTab) is { } shown && shown != this) shown.ShowTab(this);
+                else Activate();
+                return ShellOk(new JsonObject { ["window"] = WindowNumber });
+            }
             case "close_window":
             case "close_tab":
-                // Window 1 is refused by the core ("The main window stays open"); there is no other.
-                return ControlError($"No window {(int?)args["window"] ?? 0}; there are 1");
+                // Window 1 is refused by the core ("The main window stays open").
+                Close();
+                return ShellOk(new JsonObject { ["windows"] = OpenWindows.Count });
             case "show_watchlist":
                 SetWatchlistShown((bool?)args["shown"] ?? true);
                 SaveGrid();

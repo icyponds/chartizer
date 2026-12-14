@@ -324,6 +324,11 @@ fn files_of(state: &Value) -> Value {
 }
 
 /// Forgets the agent's undo history (tests; a shell may call it when the person turns AI control off).
+/// The options builder for a shell's Options window (more::options_builder).
+pub fn options_builder(v: &Value) -> Value {
+    more::options_builder(v)
+}
+
 pub fn clear_undo() {
     if let Ok(mut u) = UNDO.lock() {
         u.clear();
@@ -798,18 +803,7 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
         }
         "set_chart_style" => {
             let s = ctx.s()?;
-            if a.bool("reset") == Some(true) {
-                let k = s.chart.style.kind;
-                s.chart.style = ChartStyle::default();
-                s.chart.style.kind = k;
-            }
-            if let Some(o) = a.0["style"].as_object() {
-                let mut cur = serde_json::to_value(&s.chart.style).unwrap_or(json!({}));
-                for (k, v) in o {
-                    cur[k] = v.clone();
-                }
-                s.chart.style = ChartStyle::from_value(&cur);
-            }
+            s.set_chart_style(a.0["style"].as_object(), a.bool("reset") == Some(true), true);
             let v = serde_json::to_value(&s.chart.style).unwrap_or(Value::Null);
             ctx.chart_changed();
             Ok(v)

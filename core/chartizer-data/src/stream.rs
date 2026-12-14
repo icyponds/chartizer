@@ -305,6 +305,22 @@ pub fn inject(symbol: &str, price: f64, previous_close: Option<f64>) {
     }
 }
 
+/// Debug hook: a pre / post-market price on `symbol`'s quote ("pre" or "post"; anything else clears it), for CI
+/// screenshots of the watchlist's extended-hours line.
+pub fn inject_ext(symbol: &str, ext: f64, label: &str) {
+    let label = match label {
+        "pre" => Some("pre"),
+        "post" => Some("post"),
+        _ => None,
+    };
+    if let Ok(mut s) = shared().lock() {
+        if let Some(q) = s.board.quotes.get_mut(symbol) {
+            q.ext = label.map(|_| ext);
+            q.ext_label = label;
+        }
+    }
+}
+
 /// Debug hook: a flash on `symbol` now (CI screenshots of the flash).
 pub fn force_flash(symbol: &str, up: bool) {
     if let Ok(mut s) = shared().lock() {
@@ -321,7 +337,7 @@ pub fn poll() -> Value {
     let mut quotes = serde_json::Map::new();
     for sym in &s.symbols {
         if let Some(q) = s.board.quotes.get(sym) {
-            quotes.insert(sym.clone(), json!([q.price, q.previous_close]));
+            quotes.insert(sym.clone(), json!([q.price, q.previous_close, q.ext, q.ext_label]));
         }
     }
     let streaming: Vec<&String> = s.symbols.iter().filter(|x| s.last_tick.get(*x).is_some_and(|t| t.elapsed() < Duration::from_secs(60))).collect();

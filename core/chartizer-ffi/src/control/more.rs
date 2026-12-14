@@ -88,19 +88,19 @@ fn option_column_ids() -> Vec<String> {
 
 // MARK: - Shell commands
 
-/// What each shell implements of the `Kind::Shell` commands (the Mac runs them all in Control.swift). The Linux and
-/// Windows apps have one window and no window tabs: `list_tabs` shows that one tab, `select_tab` / `close_tab` /
-/// `close_window` answer for it, and opening a second window or tab is "not available" there (`unavailable`). Android
+/// What each shell implements of the `Kind::Shell` commands (the Mac runs them all in Control.swift), per shell: Linux
+/// opens several windows (no window tabs yet: `new_tab` is "not available" there, `unavailable`), Windows several
+/// windows and window tabs. Android
 /// has no AI-control transport (no `chartizer-mcp` connection; docs/parity.md), so it is in no list.
 pub const SHELL_SUPPORT: &[(&str, &[&str])] = &[
     ("screenshot", &["mac", "linux", "windows"]),
     ("open_panel", &["mac", "linux", "windows"]),
     ("open_settings", &["mac", "linux", "windows"]),
     ("list_windows", &["mac", "linux", "windows"]),
-    ("new_window", &["mac"]),
+    ("new_window", &["mac", "linux", "windows"]),
     ("close_window", &["mac", "linux", "windows"]),
     ("list_tabs", &["mac", "linux", "windows"]),
-    ("new_tab", &["mac"]),
+    ("new_tab", &["mac", "windows"]),
     ("select_tab", &["mac", "linux", "windows"]),
     ("close_tab", &["mac", "linux", "windows"]),
     ("show_watchlist", &["mac", "linux", "windows"]),
@@ -322,9 +322,11 @@ pub(super) fn check_args(c: &Command, args: &Value, state: &Value) -> Result<(),
         return Ok(());
     }
     let a = Args(args);
+    // A shell with several windows says how many (`state.window_count`) and runs the command on that window's chart.
     if let Some(w) = a.f64("window").map(|w| w as i64) {
-        if w != 1 {
-            return Err(format!("No window {w}; there are 1"));
+        let count = state["window_count"].as_i64().unwrap_or(1).max(1);
+        if w < 1 || w > count {
+            return Err(format!("No window {w}; there are {count}"));
         }
     }
     if let Some(n) = a.f64("chart").map(|n| n as i64) {
@@ -1208,15 +1210,45 @@ fn crypto(ctx: &mut Ctx, name: &str, a: &Args) -> R {
     Ok(json!({"symbol": sym, "feed": f}))
 }
 
-// MARK: - Pending: index feeds and perp stats (chartizer-data, step 5)
+// MARK: - Index feeds and perp stats
 
-/// Index CFD names (IndexCFD.swift) and perpetual stats (Hyperliquid / OKX contexts) are being ported to chartizer-data
-/// (port plan step 5). Until then these answer with what the core knows and say the rest is pending.
+/// Index CFD names' sources (IndexCFD.swift; chartizer_data::index) and a perpetual's funding and open interest.
 fn pending(ctx: &mut Ctx, name: &str, a: &Args) -> R {
     let sym = ctx.symbol(a);
     match name {
-        "get_perp_stats" => Err(format!("Perpetual stats for {sym} aren't in this app's core yet (Hyperliquid and OKX contexts are being ported)")),
-        _ => Err(format!("{sym}: index feed choice isn't in this app's core yet (it is being ported with the Hyperliquid feed)")),
+        "get_perp_stats" => {
+            // An index name showing its perpetual: that perpetual's stats.
+            let perp = chartizer_data::index::perp_of(&sym).map(String::from).unwrap_or_else(|| sym.clone());
+            if !(chartizer_core::symbols::crypto_product(&perp).is_some() && chartizer_core::symbols::is_perp(&perp)) {
+                return Err(format!("{sym} isn't a perpetual (Hyperliquid or OKX, e.g. HYPERLIQUID:BTCUSD.P)"));
+            }
+            let mut st = if ctx.demo {
+                json!({"funding_rate": 0.0000125, "funding_period": "1h", "open_interest_usd": 1.24e9, "mark": 0.0})
+            } else {
+                chartizer_data::crypto::perp_stats(&perp).ok_or_else(|| format!("No funding or open interest for {perp}"))?
+            };
+            st["symbol"] = json!(perp);
+            st["line"] = json!(chartizer_data::index::perp_line(&st));
+            Ok(st)
+        }
+        "list_index_feeds" => {
+            chartizer_data::crypto::load_feeds(&prefs_text(ctx));
+            chartizer_data::index::info(&sym).ok_or_else(|| {
+                let all: Vec<&str> = chartizer_core::symbols::INDEX_FAMILIES.iter().flat_map(|f| f.aliases.iter().copied()).collect();
+                format!("{sym} isn't an index name with sources ({})", all.join(", "))
+            })
+        }
+        _ => {
+            let feed = a.need("feed")?;
+            let next = chartizer_data::index::set_choice(&prefs_text(ctx), &sym, Some(&feed))?;
+            set_prefs_text(ctx, next);
+            ctx.reload();
+            let info = chartizer_data::index::info(&sym).unwrap_or_default();
+            if info["choice"] == "automatic" {
+                return Ok(json!({"symbol": sym, "feed": "automatic"}));
+            }
+            Ok(json!({"symbol": sym, "feed": info["in_use"], "shows": info["in_use_symbol"]}))
+        }
     }
 }
 
@@ -1406,6 +1438,22 @@ pub(super) fn builder_snapshot() -> Value {
         .ok()
         .and_then(|b| b.as_ref().map(|b| json!({"strategy": strategy_value(&b.strategy), "spot": b.spot, "daysForward": b.days_forward, "ivShift": b.iv_shift})))
         .unwrap_or(Value::Null)
+}
+
+/// The options builder for a shell's Options window (`{"fn":"optionsBuilder"}`): `set` (a snapshot as
+/// builder_snapshot gives, or null to clear) makes the window's strategy the one AI control's builder commands see;
+/// the answer is the builder as it stands (null before any), so a window shows the strategy an agent built.
+pub(crate) fn options_builder(v: &Value) -> Value {
+    if let Some(set) = v.get("set") {
+        let same = BUILDER.lock().ok().and_then(|b| b.as_ref().map(|b| b.strategy.symbol.eq_ignore_ascii_case(set["strategy"]["symbol"].as_str().unwrap_or("")))).unwrap_or(false);
+        if !same {
+            if let Ok(mut b) = BUILDER.lock() {
+                *b = None;
+            }
+        }
+        restore_builder(set);
+    }
+    builder_snapshot()
 }
 
 fn restore_builder(v: &Value) {

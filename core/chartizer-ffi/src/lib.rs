@@ -523,6 +523,8 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
         "controlTools" => control::tools(),
         "controlInfo" => control::info(v["command"].as_str().unwrap_or("")),
         // Shell commands' shared logic: a grid's shared / own timeframes, the bubble show_event_card means.
+        // How many agent steps the core can undo (a shell keeping its own window steps orders them by it).
+        "controlUndoDepth" => serde_json::json!({"depth": control::undo_depth()}),
         "controlShellSupports" => serde_json::json!({"supported": control::shell_supports(v["command"].as_str().unwrap_or(""), v["platform"].as_str().unwrap_or(""))}),
         // A grid's name ("2x1", "1+2"…) and its charts' indicators by short name, for a shell's list_windows.
         "gridName" => serde_json::json!({"name": GridPreset::from_json(&v["preset"]).map(|p| p.name()).unwrap_or_default()}),
@@ -542,8 +544,40 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
         // Names under tickers and in the legend, futures decoded (chartizer_core::names).
         "symbolNames" => {
             let syms: Vec<String> = v["symbols"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
-            chartizer_core::names::names_json(&syms, v["futuresNames"].as_bool().unwrap_or(true), chartizer_core::names::now())
+            let now = chartizer_core::names::now();
+            let mut r = chartizer_core::names::names_json(&syms, v["futuresNames"].as_bool().unwrap_or(true), now);
+            // The watchlist's "D" (delayed) / "EOD" badge (FeedDelay.swift's DelayBadge): `delay` null when real-time.
+            if let Some(m) = r.as_object_mut() {
+                for (sym, e) in m.iter_mut() {
+                    let d = chartizer_data::fred::badge(sym, chartizer_core::feeds::feed_delay(sym, None, now));
+                    e["delay"] = match &d {
+                        Some(chartizer_core::feeds::FeedDelay::Delayed { .. }) => json!({"kind": "delayed", "badge": "D", "tooltip": d.as_ref().map(|d| d.tooltip())}),
+                        Some(chartizer_core::feeds::FeedDelay::EndOfDay { .. }) => json!({"kind": "eod", "badge": "EOD", "tooltip": d.as_ref().map(|d| d.tooltip())}),
+                        None => Value::Null,
+                    };
+                }
+            }
+            r
         }
+        // Index names' sources (the Feed menu): `{"fn":"indexFeeds","symbol"}` → list_index_feeds' answer or null;
+        // `{"fn":"indexFeedSet","prefs","symbol","feed"}` (feed "automatic" for none) → `{"prefs"}` (the new prefs.json
+        // text, picks loaded) or `{"error"}`. `{"fn":"perpStats","symbol","demo"?}` (blocks) → get_perp_stats' answer,
+        // with "line" ("funding 0.0013%/1h · OI $1.24B"), or `{"error"}`.
+        "indexFeeds" => chartizer_data::index::info(v["symbol"].as_str().unwrap_or("")).unwrap_or(Value::Null),
+        "indexFeedSet" => match chartizer_data::index::set_choice(v["prefs"].as_str().unwrap_or("{}"), v["symbol"].as_str().unwrap_or(""), v["feed"].as_str()) {
+            Ok(t) => json!({"prefs": t}),
+            Err(e) => json!({"error": e}),
+        },
+        "perpStats" => {
+            let r = control::run(None, &json!({"command": "get_perp_stats", "args": {"symbol": v["symbol"]}, "state": {"demo": v["demo"]}}));
+            if r["ok"] == true { r["result"].clone() } else { json!({"error": r["error"]}) }
+        }
+        // The options builder AI control edits (Options window): `{"fn":"optionsBuilder","set"?}` → `{"strategy":
+        // {name, symbol, multiplier, model, rate, yield, view, legs: [{kind, quantity, strike, expiry, price, iv}]}, "spot",
+        // "daysForward", "ivShift"}` or null; `set` (that shape, or null) puts the window's strategy there first.
+        "optionsBuilder" => control::options_builder(v),
+        // Ticker logos: which one (logoKind), the disk copy, fetch / re-check, keep (swift_data.rs; chartizer_data::logos).
+        f if f.starts_with("logo") => swift_call::call(v),
         // The Mac and iOS apps (swift_call.rs; they call it through cz_swift_call).
         f if f.starts_with("swift.") => swift_call::call(v),
         other => json!({"error": format!("unknown fn {other}")}),
@@ -553,10 +587,10 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
 
 /// Live quotes (`chartizer_data::stream`): `{"fn":"streamSet","symbols":[…],"active"?:true,"demo"?:false,"flash"?:true}`
 /// keeps those symbols live (websocket trades for crypto, polling for the rest) → `{"ok":true}`;
-/// `{"fn":"streamPoll"}` → `{"quotes":{"SYM":[price, previousClose]},"flash":{"SYM":"up"|"down"},"streaming":[…],
+/// `{"fn":"streamPoll"}` → `{"quotes":{"SYM":[price, previousClose, ext or null, extLabel ("pre" / "post") or null]},"flash":{"SYM":"up"|"down"},"streaming":[…],
 /// "style":{"up","down","strength","half","stepMs"}}` (call a few times a second; flash a row's background in `up` /
 /// `down` at `strength` opacity for `stepMs`, then at `strength × half` for `stepMs`, then clear);
-/// `{"fn":"streamInject","symbol","price","previousClose"?}` (demo ticks) and `{"fn":"streamFlash","symbol","up"}` (a
+/// `{"fn":"streamInject","symbol","price","previousClose"?,"ext"?,"extLabel"?}` (demo ticks, with a pre / post-market price) and `{"fn":"streamFlash","symbol","up"}` (a
 /// flash now, for screenshots).
 fn stream_call(v: &serde_json::Value) -> serde_json::Value {
     use chartizer_data::stream;
@@ -575,6 +609,9 @@ fn stream_call(v: &serde_json::Value) -> serde_json::Value {
         "streamInject" => {
             if let Some(p) = v["price"].as_f64() {
                 stream::inject(&sym, p, v["previousClose"].as_f64());
+            }
+            if let Some(e) = v["ext"].as_f64() {
+                stream::inject_ext(&sym, e, v["extLabel"].as_str().unwrap_or("pre"));
             }
             json!({"ok": true})
         }

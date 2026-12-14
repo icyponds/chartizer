@@ -80,3 +80,100 @@ fn study_style_applies_and_round_trips() {
     s.command(&json!({"cmd":"updateStudy","id":rsi,"showLevels":false}));
     assert!(s.chart.panes[0].out.levels.is_empty());
 }
+
+#[test]
+fn chart_style_commands_and_saved_with_settings() {
+    let mut s = Session::new(false);
+    let r = s.command(&json!({"cmd":"setChartStyle","style":{"thickness":0.4,"areaOpacity":0.3,"type":"Area"}}));
+    assert_eq!(r["style"]["thickness"], 0.4);
+    assert_eq!(r["style"]["type"], "Area");
+    assert_eq!(r["defaults"]["baselineLevel"], 0.5);
+    let saved = s.settings_json();
+    assert_eq!(saved["chartStyle"]["areaOpacity"], 0.3);
+    let mut t = Session::new(false);
+    t.apply_settings(&saved);
+    assert_eq!(t.command(&json!({"cmd":"chartStyle"}))["style"], r["style"]);
+    let back = s.command(&json!({"cmd":"setChartStyle","reset":true,"keepType":true}));
+    assert_eq!(back["style"]["thickness"], 0.7);
+    assert_eq!(back["style"]["type"], "Area");
+    let back = s.command(&json!({"cmd":"setChartStyle","reset":true}));
+    assert_eq!(back["style"]["type"], "Candles");
+}
+
+#[test]
+fn candle_width_holds_across_timeframes() {
+    use chartizer_core::model::Interval;
+    use chartizer_core::session::demo_bars;
+    let mut s = Session::new(false);
+    s.set_bars(demo_bars(500, 1, Interval::D1));
+    s.render(800.0, 500.0);
+    let w0 = s.command(&json!({"cmd":"candleWidth"}))["width"].as_f64().unwrap();
+    assert!(w0 > 0.0);
+    // Zoomed to 12-point bars at the next render, on new bars of another timeframe too.
+    assert_eq!(s.command(&json!({"cmd":"setCandleWidth","width":12.0}))["ok"], true);
+    s.interval = Interval::H1;
+    s.set_bars(demo_bars(500, 2, Interval::H1));
+    s.render(800.0, 500.0);
+    let w = s.command(&json!({"cmd":"candleWidth"}))["width"].as_f64().unwrap();
+    assert!((w - 12.0).abs() < 0.5, "{w}");
+    // Applied once: a later zoom gesture isn't undone by the next render.
+    s.chart.zoom(2.0, 700.0);
+    s.render(800.0, 500.0);
+    assert!(s.command(&json!({"cmd":"candleWidth"}))["width"].as_f64().unwrap() < 8.0);
+}
+
+#[test]
+fn indicator_pane_axis_stretch_is_saved_with_the_indicator() {
+    use chartizer_core::model::Interval;
+    use chartizer_core::session::demo_bars;
+    let mut s = Session::new(false);
+    s.set_bars(demo_bars(300, 3, Interval::D1));
+    let id = s.command(&json!({"cmd":"addStudy","kind":"RSI"}))["id"].as_str().unwrap().to_string();
+    s.render(800.0, 600.0);
+    let plot = s.chart.plot_rect(800.0, 600.0);
+    // Beside the RSI pane (below the price chart), on the axis.
+    let (x, y) = (plot.max_x() + 10.0, plot.max_y() + 30.0);
+    assert_eq!(s.command(&json!({"cmd":"paneAxisBegin","x":x,"y":y}))["pane"], 0);
+    let v = s.command(&json!({"cmd":"paneAxisTo","dy":60.0}))["stretch"].as_f64().unwrap();
+    assert!(v > 1.3, "down squeezes: {v}");
+    assert!((s.command(&json!({"cmd":"paneAxisEnd"}))["stretch"].as_f64().unwrap() - v).abs() < 1e-12);
+    let saved = s.settings_json();
+    let rec = saved["studies"].as_array().unwrap().iter().find(|r| r["id"] == id.as_str()).unwrap().clone();
+    assert!((rec["paneScale"].as_f64().unwrap() - v).abs() < 1e-12);
+    assert!((s.chart.panes[0].scale - v).abs() < 1e-12);
+    // Over the price chart's axis it is no pane; a double tap on the pane's axis fits it again.
+    assert_eq!(s.command(&json!({"cmd":"paneAxisBegin","x":x,"y":plot.y + 20.0}))["pane"], json!(null));
+    assert_eq!(s.command(&json!({"cmd":"paneAxisReset","x":x,"y":y}))["pane"], 0);
+    assert_eq!(s.chart.panes[0].scale, 1.0);
+}
+
+#[test]
+fn vwap_anchor_bands_and_fill_from_the_settings_sheet() {
+    use chartizer_core::model::Interval;
+    use chartizer_core::session::demo_bars;
+    let mut s = Session::new(false);
+    s.interval = Interval::D1;
+    s.set_bars(demo_bars(300, 5, Interval::D1));
+    let id = s.command(&json!({"cmd":"addStudy","kind":"VWAP"}))["id"].as_str().unwrap().to_string();
+    let d = &s.command(&json!({"cmd":"studies"}))[0]["vwap"];
+    assert_eq!(d["anchor"], json!(null));
+    assert_eq!(d["anchors"][0][1], "Auto (year)");
+    let lines0 = s.chart.overlays[0].lines.len();
+    s.command(&json!({"cmd":"updateStudy","id":id,"vwap":{"anchor":"M","bands":[true,false,true],"fill":false}}));
+    let d = &s.command(&json!({"cmd":"studies"}))[0]["vwap"];
+    assert_eq!(d["anchor"], "M");
+    assert_eq!(d["bands"], json!([true, false, true]));
+    assert_eq!(d["fill"], false);
+    assert_eq!(s.chart.overlays[0].lines.len(), 5, "VWAP and ±1σ, ±3σ (was {lines0})");
+    let saved = s.settings_json();
+    assert_eq!(saved["studies"][0]["vw"]["anchor"], "M");
+    // "From a date…": the latest bar's day; a bad anchor is auto.
+    s.command(&json!({"cmd":"updateStudy","id":id,"vwap":{"anchor":"date"}}));
+    let a = s.command(&json!({"cmd":"studies"}))[0]["vwap"]["anchor"].as_str().unwrap().to_string();
+    assert!(a.starts_with("t:"), "{a}");
+    s.command(&json!({"cmd":"updateStudy","id":id,"vwap":{"anchor":"nope"}}));
+    assert_eq!(s.command(&json!({"cmd":"studies"}))[0]["vwap"]["anchor"], json!(null));
+    // Reset: back to the defaults.
+    s.command(&json!({"cmd":"updateStudy","id":id,"reset":true}));
+    assert!(s.settings_json()["studies"][0].get("vw").is_none());
+}

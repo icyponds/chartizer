@@ -23,17 +23,27 @@ public sealed partial class MainWindow
     private void LoadChartSettings()
     {
         if (!File.Exists(ChartSettingsPath)) return;
-        try { Native.Command(chart, new JsonObject { ["cmd"] = "applySettings", ["settings"] = JsonNode.Parse(File.ReadAllText(ChartSettingsPath)) }.ToJsonString()); }
+        try
+        {
+            var saved = JsonNode.Parse(File.ReadAllText(ChartSettingsPath));
+            Native.Command(chart, new JsonObject { ["cmd"] = "applySettings", ["settings"] = saved?.DeepClone() }.ToJsonString());
+            LoadZoomWidths(saved?["zoom"] as JsonObject);
+        }
         catch (JsonException) { }
     }
 
     private void SaveChartSettings()
     {
+        // Another window's charts are kept with its grid (chart.json is the main window's chart).
+        if (!IsMainWindow) { SaveGrid(); NoteEdit(); return; }
         Directory.CreateDirectory(ConfigDir);
         // Written over the old file: keys another device synced (the Mac's settings.json) are kept.
         var file = File.Exists(ChartSettingsPath) ? File.ReadAllText(ChartSettingsPath) : "";
-        var merged = Native.Call(new JsonObject { ["fn"] = "syncOverlay", ["file"] = file, ["value"] = Cmd(new { cmd = "settings" }) }.ToJsonString());
+        var value = Cmd(new { cmd = "settings" }) as JsonObject ?? new JsonObject();
+        value["zoom"] = ZoomJson(file);
+        var merged = Native.Call(new JsonObject { ["fn"] = "syncOverlay", ["file"] = file, ["value"] = value }.ToJsonString());
         File.WriteAllText(ChartSettingsPath, (string?)JsonNode.Parse(merged)?["text"] ?? "{}");
+        NoteEdit();
     }
 
     /// <summary>Ticks the Indicators menu from what's on the chart.</summary>
@@ -177,6 +187,8 @@ public sealed partial class MainWindow
                 box.SelectionChanged += (_, _) => { if (box.SelectedItem is string src) { Cmd(new { cmd = "updateStudy", id, source = src }); Changed(); } };
                 card.Children.Add(LabeledRow("Source", box));
             }
+            // VWAP's anchor and bands come first (VWAPSettings on the Mac), before the lines' looks.
+            VwapRows(card, st, id, rebuild);
             StyleRows(card, st, id);
             ProfileRows(card, st, id);
             NetVolumeRows(card, st, id);
@@ -263,6 +275,59 @@ public sealed partial class MainWindow
             fill.Toggled += (_, _) => Send(new JsonObject { ["levelFill"] = fill.IsOn });
             card.Children.Add(LabeledRow("Shade between levels", fill));
         }
+    }
+
+    /// <summary>VWAP's anchor (auto, a period, the bars in view or a date) and its ±σ bands with the inner band's fill
+    /// (VWAPSettings on the Mac); the core keeps them as the study's "vw".</summary>
+    private void VwapRows(StackPanel card, JsonNode st, string id, Action rebuild)
+    {
+        if (st["vwap"] is not JsonObject vw) return;
+        void Send(JsonObject o, bool again = false) { Cmd(new JsonObject { ["cmd"] = "updateStudy", ["id"] = id, ["vwap"] = o }); Changed(); if (again) rebuild(); }
+        var anchors = vw["anchors"]?.AsArray().Select(a => ((string?)a![0] ?? "", (string?)a[1] ?? "")).ToList() ?? new();
+        var anchor = (string?)vw["anchor"] ?? "";
+        var isDate = anchor.StartsWith("t:");
+        var box = new ComboBox { ItemsSource = anchors.Select(a => a.Item2).ToList(), Width = 150 };
+        box.SelectedIndex = Math.Max(0, anchors.FindIndex(a => a.Item1 == (isDate ? "date" : anchor)));
+        box.SelectionChanged += (_, _) =>
+        {
+            if (box.SelectedIndex < 0) return;
+            var v = anchors[box.SelectedIndex].Item1;
+            if (v == (isDate ? "date" : anchor)) return;
+            Send(new JsonObject { ["anchor"] = v.Length == 0 ? null : v }, again: true);
+        };
+        card.Children.Add(LabeledRow("Anchor", box));
+        if (isDate && (double?)vw["date"] is double t)
+        {
+            // The day it starts, in this device's calendar (as the Mac's DateField).
+            var picker = new CalendarDatePicker { Date = DateTimeOffset.FromUnixTimeSeconds((long)t).ToLocalTime(), Width = 150 };
+            picker.DateChanged += (_, e) =>
+            {
+                if (e.NewDate is not { } d) return;
+                var start = new DateTimeOffset(new DateTime(d.Year, d.Month, d.Day, 0, 0, 0, DateTimeKind.Local));
+                Send(new JsonObject { ["anchor"] = $"t:{start.ToUnixTimeSeconds()}" });
+            };
+            picker.Width = 150;
+            card.Children.Add(LabeledRow("From", WithDatePresets(picker)));
+        }
+        var bands = vw["bands"]?.AsArray().Select(b => (bool?)b == true).ToList() ?? new() { false, false, false };
+        var mult = vw["multiples"]?.AsArray().Select(m => (double?)m ?? 0).ToList() ?? new();
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        for (var k = 0; k < 3; k++)
+        {
+            var idx = k;
+            var cb = new CheckBox { Content = $"±{(k < mult.Count ? mult[k] : k + 1):0.##}σ", IsChecked = k < bands.Count && bands[k], MinWidth = 0 };
+            cb.Click += (_, _) =>
+            {
+                while (bands.Count < 3) bands.Add(false);
+                bands[idx] = cb.IsChecked == true;
+                Send(new JsonObject { ["bands"] = new JsonArray(bands.Select(b => (JsonNode?)b).ToArray()) });
+            };
+            row.Children.Add(cb);
+        }
+        card.Children.Add(LabeledRow("Bands", row));
+        var fill = new CheckBox { Content = "Inner band", IsChecked = (bool?)vw["fill"] == true, MinWidth = 0 };
+        fill.Click += (_, _) => Send(new JsonObject { ["fill"] = fill.IsChecked == true });
+        card.Children.Add(LabeledRow("Band fill", fill));
     }
 
     private static TextBlock SettingsCaption(string text) => new()

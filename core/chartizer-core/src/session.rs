@@ -114,6 +114,10 @@ pub struct Session {
     pub averages: Vec<MovingAverage>,
     /// Last size rendered, for hit testing and pane heights.
     pub size: (f64, f64),
+    /// An indicator pane axis drag under way: the pane and the stretch it began with.
+    pane_axis: Option<(usize, f64)>,
+    /// A saved candle width to zoom to at the next render (its plot width known then): `setCandleWidth`.
+    pub pending_width: Option<f64>,
     /// Drawings by symbol (Store.drawings); the chart holds the current symbol's.
     pub drawings: std::collections::BTreeMap<String, Vec<Drawing>>,
     drawings_symbol: String,
@@ -175,6 +179,8 @@ impl Session {
             studies: vec![],
             averages: MovingAverage::defaults(|_| new_id()),
             size: (1000.0, 700.0),
+            pending_width: None,
+            pane_axis: None,
             drawings: Default::default(),
             drawings_symbol: String::new(),
             drag: None,
@@ -237,9 +243,18 @@ impl Session {
     /// Applies a prefs object (the keys present); the shells save `prefs_json` to prefs.json.
     pub fn apply_prefs(&mut self, v: &Value) {
         let margin = self.prefs.right_margin;
+        let shading = self.chart.ext_session;
         self.prefs.apply(v);
         self.apply_theme();
         self.apply_time_zone();
+        // The extended-hours shading (its color, opacity or the theme's tint) is worked out in recompute.
+        if shading.is_some() {
+            let c = if self.prefs.ext_hours_color.is_empty() { self.chart.theme.session_tint() } else { &self.prefs.ext_hours_color };
+            let now = (crate::chart::Rgba::hex(c), self.prefs.ext_hours_opacity.clamp(0.0, 100.0) / 100.0);
+            if shading != Some(now) {
+                self.recompute();
+            }
+        }
         if self.prefs.right_margin != margin && self.chart.right_offset == -(margin as f64) {
             self.chart.right_offset = -(self.prefs.right_margin as f64);
         }
@@ -272,6 +287,33 @@ impl Session {
 
     pub fn set_type(&mut self, t: ChartType) {
         self.chart.style.kind = t;
+    }
+
+    pub fn chart_style_json(&self) -> Value {
+        json!({
+            "style": serde_json::to_value(&self.chart.style).unwrap_or(Value::Null),
+            "applied": serde_json::to_value(self.chart.theme.apply(&self.chart.style)).unwrap_or(Value::Null),
+            "defaults": crate::ui_state::chart_style_default(),
+        })
+    }
+
+    /// Changes the fields of `fields` (the saved shape: "upBody", "thickness" …); `reset` first goes back to the
+    /// default style (with `keep_type` the chart type stays).
+    pub fn set_chart_style(&mut self, fields: Option<&serde_json::Map<String, Value>>, reset: bool, keep_type: bool) {
+        if reset {
+            let k = self.chart.style.kind;
+            self.chart.style = theme::ChartStyle::default();
+            if keep_type {
+                self.chart.style.kind = k;
+            }
+        }
+        if let Some(o) = fields {
+            let mut cur = serde_json::to_value(&self.chart.style).unwrap_or(json!({}));
+            for (k, v) in o {
+                cur[k] = v.clone();
+            }
+            self.chart.style = theme::ChartStyle::from_value(&cur);
+        }
     }
 
     /// New bars for the current symbol and timeframe: the view goes back to the latest bar.
@@ -493,6 +535,33 @@ impl Session {
         h
     }
 
+    /// The indicator pane whose price axis is at (x, y) (beside the pane, right of the plots), by index.
+    pub fn pane_axis_at(&self, x: f64, y: f64) -> Option<usize> {
+        let (w, h) = self.size;
+        let plot = self.chart.plot_rect(w, h);
+        if x < plot.max_x() || x > w {
+            return None;
+        }
+        let hs = self.chart.pane_heights(h - self.chart.time_axis_height());
+        crate::panes::at_y(plot, &hs, self.chart.panes_above, y)
+    }
+
+    /// Saves pane `k`'s stretch with its indicator ("paneScale", as the Mac's Study.paneScale; None or about 1: fitted).
+    fn set_pane_scale(&mut self, k: usize, v: Option<f64>) {
+        let Some(id) = self.chart.pane_keys.get(k).and_then(|key| key.strip_prefix("st:")).map(str::to_string) else { return };
+        if let Some(r) = self.studies.iter_mut().find(|r| r.id == id) {
+            match v.filter(|v| (v - 1.0).abs() >= 0.02) {
+                Some(v) => {
+                    r.extra.insert("paneScale".into(), json!(v));
+                }
+                None => {
+                    r.extra.remove("paneScale");
+                }
+            }
+        }
+        self.recompute();
+    }
+
     /// The pane stretch (`resize` false) or resize is over.
     pub fn pane_end(&mut self, resize: bool) {
         if resize {
@@ -548,6 +617,18 @@ impl Session {
         if let Some(r) = self.studies.iter_mut().find(|s| s.id == id) {
             if v.get("reset").and_then(Value::as_bool) == Some(true) {
                 r.reset();
+            } else if v["vwap"]["anchor"].as_str() == Some("date") {
+                // "From a date…": the start of the latest bar's day, in the chart's time zone.
+                let t = self.chart.bars.last().map(|b| b.time).unwrap_or(0.0);
+                let day = chrono::DateTime::from_timestamp(t as i64, 0)
+                    .map(|d| d.with_timezone(&self.chart.tz).date_naive())
+                    .and_then(|d| d.and_hms_opt(0, 0, 0))
+                    .and_then(|d| d.and_local_timezone(self.chart.tz).earliest())
+                    .map(|d| d.timestamp())
+                    .unwrap_or(t as i64);
+                let mut v = v.clone();
+                v["vwap"]["anchor"] = json!(format!("t:{day}"));
+                r.update(&v);
             } else {
                 r.update(v);
             }
@@ -836,6 +917,37 @@ impl Session {
                 self.scale_drag_end();
                 self.scale_json()
             }
+            // An indicator pane's price axis (ChartView's pane stretch): a drag from (x, y) on it stretches the pane
+            // (up) or squeezes it (down), saved with the indicator when it ends; a double tap fits it again.
+            // "paneAxisBegin" {x, y} → {"pane": k | null}; "paneAxisTo" {dy} (points down since it began) →
+            // {"stretch"}; "paneAxisEnd" → {"stretch" | null}; "paneAxisReset" {x, y} → {"pane": k | null}.
+            "paneAxisBegin" => {
+                let k = self.pane_axis_at(v["x"].as_f64().unwrap_or(-1.0), v["y"].as_f64().unwrap_or(-1.0));
+                self.pane_axis = k.map(|k| (k, self.chart.panes.get(k).map(|p| p.scale).unwrap_or(1.0)));
+                self.pane_gesture.0 = None;
+                json!({"pane": k})
+            }
+            "paneAxisTo" => match self.pane_axis {
+                Some((k, start)) => json!({"stretch": self.pane_stretch(k, false, v["dy"].as_f64().unwrap_or(0.0), start)}),
+                None => json!({"stretch": null}),
+            },
+            "paneAxisEnd" => {
+                let st = self.chart.pane_stretch;
+                self.pane_end(false);
+                if let (Some((k, _)), Some((_, v))) = (self.pane_axis.take(), st) {
+                    self.set_pane_scale(k, Some(v));
+                    json!({"stretch": v})
+                } else {
+                    json!({"stretch": null})
+                }
+            }
+            "paneAxisReset" => {
+                let k = self.pane_axis_at(v["x"].as_f64().unwrap_or(-1.0), v["y"].as_f64().unwrap_or(-1.0));
+                if let Some(k) = k {
+                    self.set_pane_scale(k, None);
+                }
+                json!({"pane": k})
+            }
             "resetScale" => {
                 self.set_auto_scale(true);
                 self.scale_json()
@@ -852,6 +964,97 @@ impl Session {
             "volumeProfile" => self.volume_profile_json(v["id"].as_str()),
             "netVolume" => self.net_volume_json(v["id"].as_str()),
             "needsExtras" => json!({"needs": self.extras_request().is_some()}),
+            // The chart style (type, candle parts, bar thickness, area fill, baseline level …): `style` as saved,
+            // `applied` with the theme's colors for fields still at their defaults (what the color pickers show).
+            // The zoom as a candle width (points per bar; the Mac saves it per chart, the same on every timeframe):
+            // "candleWidth" → {"width": n | null}; "setCandleWidth" {width} zooms to it at the next render, when the
+            // plot's width is known (call it after new bars).
+            // The price chart's series under a click and their visual order (ChartView's seriesHit, legend and chart
+            // menus): "seriesAt" {x, y} → {"key": "ma:<id>" | "cmp:<symbol>" | "st:<id>" | "volume" | null};
+            // "selectSeries" {key | null} draws it stronger (and unselects the drawing); "removeSeries" {key} removes
+            // it (the volume is hidden instead) → {"removed", "prefs"}: prefs changed (save them); "layers" → {"items":
+            // front to back [{key, title, moves: {front, forward, backward, back}}], "custom"}; "moveLayer" {key, move}
+            // or {reset: true} → {"ok", "prefs"}.
+            "seriesAt" => json!({"key": self.chart.series_at(v["x"].as_f64().unwrap_or(-1.0), v["y"].as_f64().unwrap_or(-1.0), self.size.0, self.size.1)}),
+            "selectSeries" => {
+                self.chart.selected_series = v["key"].as_str().map(String::from);
+                if self.chart.selected_series.is_some() {
+                    self.chart.selected = None;
+                }
+                json!({"key": self.chart.selected_series})
+            }
+            "removeSeries" => {
+                let k = v["key"].as_str().unwrap_or("").to_string();
+                let mut prefs = false;
+                let removed = if let Some(id) = k.strip_prefix("st:") {
+                    let had = self.studies.iter().any(|r| r.id == id);
+                    self.remove_study(id);
+                    had
+                } else if let Some(id) = k.strip_prefix("ma:") {
+                    let n = self.averages.len();
+                    self.averages.retain(|m| m.id != id);
+                    self.recompute();
+                    n != self.averages.len()
+                } else if let Some(sym) = k.strip_prefix("cmp:") {
+                    let had = self.compare_symbols.iter().any(|c| c == sym);
+                    self.remove_compare(sym);
+                    had
+                } else if k == "volume" && !self.prefs.is_hidden("volume") {
+                    self.prefs.set_hidden("volume", true);
+                    self.recompute();
+                    prefs = true;
+                    true
+                } else {
+                    false
+                };
+                if removed && self.chart.selected_series.as_deref() == Some(k.as_str()) {
+                    self.chart.selected_series = None;
+                }
+                json!({"removed": removed, "prefs": prefs})
+            }
+            "layers" => {
+                use crate::layers as lay;
+                let studies: Vec<lay::LayerStudy> = self.studies.iter().map(|r| (r.id.as_str(), r.study.kind)).collect();
+                let present = lay::present(&studies, !self.averages.is_empty(), &self.compare_symbols);
+                let order = lay::resolve(&self.prefs.layers, &present, &studies);
+                let items: Vec<Value> = order
+                    .iter()
+                    .rev()
+                    .map(|k| {
+                        let title = if k == "ma" { format!("{} MAs", self.averages.len()) } else { lay::title(k, &studies) };
+                        let moves: serde_json::Map<String, Value> = lay::MOVES.iter().map(|m| (m.to_string(), json!(lay::moved(&self.prefs.layers, k, m, &present, &studies).is_some()))).collect();
+                        json!({"key": k, "title": title, "moves": moves})
+                    })
+                    .collect();
+                json!({"items": items, "custom": !self.prefs.layers.is_empty()})
+            }
+            "moveLayer" => {
+                use crate::layers as lay;
+                let studies: Vec<(String, StudyKind)> = self.studies.iter().map(|r| (r.id.clone(), r.study.kind)).collect();
+                let studies: Vec<lay::LayerStudy> = studies.iter().map(|(i, k)| (i.as_str(), *k)).collect();
+                let present = lay::present(&studies, !self.averages.is_empty(), &self.compare_symbols);
+                let next = if v["reset"] == true {
+                    Some(vec![])
+                } else {
+                    lay::moved(&self.prefs.layers, v["key"].as_str().unwrap_or(""), v["move"].as_str().unwrap_or(""), &present, &studies).map(|o| lay::stored(o, &present))
+                };
+                let ok = next.is_some();
+                if let Some(o) = next {
+                    self.prefs.layers = o;
+                    self.chart.layers = self.resolved_layers();
+                }
+                json!({"ok": ok, "layers": self.prefs.layers})
+            }
+            "candleWidth" => json!({"width": self.candle_width()}),
+            "setCandleWidth" => {
+                self.pending_width = v["width"].as_f64().filter(|w| *w > 0.0);
+                json!({"ok": self.pending_width.is_some()})
+            }
+            "chartStyle" => self.chart_style_json(),
+            "setChartStyle" => {
+                self.set_chart_style(v["style"].as_object(), v["reset"].as_bool().unwrap_or(false), v["keepType"].as_bool().unwrap_or(false));
+                self.chart_style_json()
+            }
             other => json!({"error": format!("unknown command {other}")}),
         }
     }
@@ -933,10 +1136,14 @@ impl Session {
             "percentScale": self.chart.options.percent,
             "inverted": self.chart.options.inverted,
             "autoScale": self.chart.options.auto_scale,
+            "chartStyle": serde_json::to_value(&self.chart.style).unwrap_or(Value::Null),
         })
     }
 
     pub fn apply_settings(&mut self, v: &Value) {
+        if v.get("chartStyle").is_some_and(Value::is_object) {
+            self.chart.style = theme::ChartStyle::from_value(&v["chartStyle"]);
+        }
         if let Some(a) = v.get("studies").and_then(Value::as_array) {
             self.studies = a.iter().filter_map(StudyRecord::from_json).collect();
             for s in &mut self.studies {
@@ -1485,7 +1692,27 @@ impl Session {
     pub fn render(&mut self, w: f64, h: f64) -> Vec<crate::chart::Op> {
         self.sync_drawings();
         self.size = (w, h);
+        if let Some(cw) = self.pending_width.filter(|_| !self.chart.bars.is_empty()) {
+            self.pending_width = None;
+            self.set_candle_width(cw);
+        }
         self.chart.render(w, h)
+    }
+
+    /// The zoom as the width of a bar in points (the plot's width over the bars across), which the Mac saves per chart
+    /// and keeps across timeframes (Store.zoomWidth); None before bars.
+    pub fn candle_width(&self) -> Option<f64> {
+        let pw = self.chart.plot_rect(self.size.0, self.size.1).w;
+        (pw > 1.0 && self.chart.visible_count > 0.0 && !self.chart.bars.is_empty()).then(|| pw / self.chart.visible_count)
+    }
+
+    /// Zooms to bars `width` points wide (the saved candle width) at the plot's current width.
+    pub fn set_candle_width(&mut self, width: f64) -> bool {
+        let pw = self.chart.plot_rect(self.size.0, self.size.1).w;
+        if !(width > 0.0) || pw <= 1.0 {
+            return false;
+        }
+        self.view_zoom(pw / width, pw)
     }
 }
 

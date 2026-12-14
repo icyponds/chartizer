@@ -29,6 +29,7 @@ public partial class App : Application
         {
             window = new MainWindow();
             window.Activate();
+            MainWindow.RestoreSavedWindows();
         }
         catch (Exception e)
         {

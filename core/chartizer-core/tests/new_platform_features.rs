@@ -269,3 +269,51 @@ fn hidden_series() {
     s.recompute();
     assert_eq!(s.chart.averages.len(), 8);
 }
+
+/// A click on a moving average, an overlay or the volume finds it (front to back); remove and the visual order.
+#[test]
+fn series_hits_removal_and_visual_order() {
+    let mut s = session(Interval::D1);
+    s.set_bars(demo_bars(300, 7, Interval::D1));
+    s.command(&json!({"cmd":"addStudy","kind":"BB"}));
+    let (w, h) = (900.0, 600.0);
+    s.render(w, h);
+    let plot = s.chart.plot_rect(w, h);
+    let f = s.chart.frame(plot).unwrap();
+    let i = f.end - 20;
+    let x = f.x(i as f64);
+    // The first average's line at that bar.
+    let ma = s.chart.averages.iter().position(|a| a.values.len() == s.chart.bars.len() && !a.values[i].is_nan()).unwrap();
+    let y = f.y(s.chart.averages[ma].values[i], None);
+    let key = s.command(&json!({"cmd":"seriesAt","x":x,"y":y}))["key"].as_str().map(String::from).unwrap();
+    assert!(key.starts_with("ma:") || key.starts_with("st:"), "{key}");
+    // The volume: the bottom of the plot under a bar.
+    let vol = s.command(&json!({"cmd":"seriesAt","x":x,"y":plot.max_y() - 1.0}));
+    assert_eq!(vol["key"], "volume", "{vol}");
+    // Off the plot: nothing.
+    assert!(s.command(&json!({"cmd":"seriesAt","x":plot.max_x() + 5.0,"y":y}))["key"].is_null());
+    // Visual order: front to back with the moves each item can make.
+    let l = s.command(&json!({"cmd":"layers"}));
+    let items = l["items"].as_array().unwrap();
+    assert_eq!(items[0]["key"], "drawings");
+    assert_eq!(items.last().unwrap()["key"], "volume");
+    assert_eq!(items[0]["moves"]["front"], false);
+    assert_eq!(l["custom"], false);
+    let r = s.command(&json!({"cmd":"moveLayer","key":"volume","move":"front"}));
+    assert_eq!(r["ok"], true);
+    assert_eq!(s.command(&json!({"cmd":"layers"}))["items"][0]["key"], "volume");
+    assert_eq!(s.command(&json!({"cmd":"seriesAt","x":x,"y":plot.max_y() - 1.0}))["key"], "volume");
+    assert_eq!(s.command(&json!({"cmd":"moveLayer","key":"volume","move":"front"}))["ok"], false);
+    s.command(&json!({"cmd":"moveLayer","reset":true}));
+    assert_eq!(s.command(&json!({"cmd":"layers"}))["custom"], false);
+    // Remove: the volume is hidden (a pref), an average removed.
+    let r = s.command(&json!({"cmd":"removeSeries","key":"volume"}));
+    assert_eq!((r["removed"].as_bool(), r["prefs"].as_bool()), (Some(true), Some(true)));
+    assert!(s.prefs.is_hidden("volume"));
+    let n = s.averages.len();
+    s.command(&json!({"cmd":"selectSeries","key":key}));
+    assert_eq!(s.chart.selected_series.as_deref(), Some(key.as_str()));
+    assert_eq!(s.command(&json!({"cmd":"removeSeries","key":key}))["removed"], true);
+    assert!(s.chart.selected_series.is_none());
+    assert!(s.averages.len() < n || s.studies.is_empty());
+}

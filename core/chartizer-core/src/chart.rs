@@ -359,6 +359,8 @@ fn local(t: f64, tz: Tz) -> chrono::DateTime<Tz> {
 mod chart_drawings;
 #[path = "chart_profiles.rs"]
 mod chart_profiles;
+#[path = "chart_hit.rs"]
+mod chart_hit;
 pub use chart_profiles::{ProfileLayer, VpOptions};
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

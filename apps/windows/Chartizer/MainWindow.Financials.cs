@@ -20,9 +20,9 @@ public sealed partial class MainWindow
 
     private Brush Secondary => (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
 
-    private async Task OpenFinancials(string? startTab = null, bool startAnnual = false)
+    private async Task OpenFinancials(string? startTab = null, bool startAnnual = false, string? forSymbol = null)
     {
-        var symbol = Native.Symbol(chart);
+        var symbol = forSymbol ?? Native.Symbol(chart);
         var demo = Environment.GetEnvironmentVariable("CHARTIZER_DEMO") is { Length: > 0 };
         var dark = IsDark;
         JsonObject Base(string tab, double w) => new() { ["fn"] = "finView", ["symbol"] = symbol, ["demo"] = demo, ["dark"] = dark, ["tab"] = tab, ["w"] = w };
@@ -30,7 +30,10 @@ public sealed partial class MainWindow
 
         var host = new Grid { Width = Math.Min(860, Root.ActualWidth - 120), Height = Math.Min(640, Root.ActualHeight - 200) };
         host.Children.Add(new ProgressRing { IsActive = true, Width = 40, Height = 40 });
-        var dlg = new ContentDialog { Title = $"{symbol} · Financials", Content = host, CloseButtonText = "Close", XamlRoot = Root.XamlRoot };
+        ContentDialog? dlgRef = null;
+        var titleBar = SwitcherTitle(symbol, $"{symbol} · Financials", out var titleText, s => SwitchPanel(dlgRef!, s, x => OpenFinancials(startTab, startAnnual, x)));
+        var dlg = new ContentDialog { Title = titleBar, Content = host, CloseButtonText = "Close", XamlRoot = Root.XamlRoot };
+        dlgRef = dlg;
         dlg.Resources["ContentDialogMaxWidth"] = 940.0;
         dlg.Resources["ContentDialogMaxHeight"] = 820.0;
         var shown = dlg.ShowAsync();
@@ -70,7 +73,7 @@ public sealed partial class MainWindow
         // The tabs for these financials (again after a refresh, on the tab in view); answers that tab's index.
         int Show(JsonObject data, bool refreshing)
         {
-            if ((string?)data["name"] is { Length: > 0 } name) dlg.Title = $"{name} · Financials";
+            if ((string?)data["name"] is { Length: > 0 } name) titleText.Text = $"{name} · Financials";
             var content = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
             var tabs = new SelectorBar();
             foreach (var (_, text) in tabNames) tabs.Items.Add(new SelectorBarItem { Text = text });
@@ -79,7 +82,7 @@ public sealed partial class MainWindow
                 var stack = new StackPanel { Spacing = 16, Padding = new Thickness(0, 4, 16, 8) };
                 switch (tab)
                 {
-                    case "overview": BuildOverview(stack, data); break;
+                    case "overview": BuildOverview(stack, data, symbol); break;
                     case "estimates": stack.Children.Add(EstimatesCard(startAnnual, Base, View)); break;
                     case "dividends": stack.Children.Add(DividendsPage(startAnnual, Base, View)); break;
                     case "statements": stack.Children.Add(StatementsCard(startAnnual, Base, View)); break;
@@ -144,7 +147,7 @@ public sealed partial class MainWindow
         return c;
     }
 
-    private void BuildOverview(StackPanel stack, JsonObject ov)
+    private void BuildOverview(StackPanel stack, JsonObject ov, string symbol)
     {
         var stats = new Grid { ColumnSpacing = 12, RowSpacing = 12 };
         for (int c = 0; c < 4; c++) stats.ColumnDefinitions.Add(new ColumnDefinition());
@@ -171,7 +174,7 @@ public sealed partial class MainWindow
             bool eps = i == 1;
             UIElement body = groups == "[]"
                 ? new TextBlock { Text = "No data", Foreground = Secondary }
-                : OpsCanvas(w => Native.Call(new JsonObject { ["fn"] = "finView", ["symbol"] = Native.Symbol(chart), ["demo"] = Environment.GetEnvironmentVariable("CHARTIZER_DEMO") is { Length: > 0 }, ["dark"] = IsDark, ["tab"] = "overview", ["w"] = w }.ToJsonString()) is var s && JsonNode.Parse(s) is JsonObject o ? (string?)o["charts"]![eps ? 1 : 0]!["ops"] ?? "[]" : "[]", 170);
+                : OpsCanvas(w => Native.Call(new JsonObject { ["fn"] = "finView", ["symbol"] = symbol, ["demo"] = Environment.GetEnvironmentVariable("CHARTIZER_DEMO") is { Length: > 0 }, ["dark"] = IsDark, ["tab"] = "overview", ["w"] = w }.ToJsonString()) is var s && JsonNode.Parse(s) is JsonObject o ? (string?)o["charts"]![eps ? 1 : 0]!["ops"] ?? "[]" : "[]", 170);
             var card = Card(CardTitle((string)c["title"]!), body);
             Grid.SetColumn(card, i);
             charts.Children.Add(card);

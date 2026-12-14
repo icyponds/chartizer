@@ -92,6 +92,94 @@ public sealed partial class MainWindow
         return m;
     }
 
+    // MARK: Collapsed sections and the tab strip
+
+    /// <summary>How many entries the shown list has (sections included), hidden rows too.</summary>
+    private int listCount;
+
+    /// <summary>prefs.json "watchlist.collapsed": "&lt;list id&gt;|&lt;SECTION&gt;" for each collapsed section (the Mac's keys;
+    /// AI control's collapse_section writes the same).</summary>
+    private HashSet<string> CollapsedSections()
+    {
+        try
+        {
+            if (File.Exists(PrefsPath) && JsonNode.Parse(File.ReadAllText(PrefsPath))?["watchlist.collapsed"] is JsonArray a)
+                return a.Select(x => (string?)x ?? "").ToHashSet();
+        }
+        catch (Exception ex) when (ex is JsonException or IOException) { }
+        return new();
+    }
+
+    private void ToggleCollapsed(string section)
+    {
+        var set = CollapsedSections();
+        var k = $"{CurrentListId}|{section}";
+        if (!set.Remove(k)) set.Add(k);
+        JsonObject file;
+        try { file = File.Exists(PrefsPath) ? JsonNode.Parse(File.ReadAllText(PrefsPath)) as JsonObject ?? new() : new(); }
+        catch (JsonException) { file = new(); }
+        if (set.Count == 0) file.Remove("watchlist.collapsed");
+        else file["watchlist.collapsed"] = new JsonArray(set.OrderBy(x => x).Select(x => (JsonNode?)x).ToArray());
+        Directory.CreateDirectory(ConfigDir);
+        File.WriteAllText(PrefsPath, file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        ShowWatchlist();
+        RefreshQuotes();
+    }
+
+    private static FontIcon Chevron(bool collapsed) => new()
+    {
+        Glyph = collapsed ? "\uE76C" : "\uE70D", FontSize = 9, Width = 18, Opacity = 0.6, VerticalAlignment = VerticalAlignment.Center,
+    };
+
+    /// <summary>The lists as tabs (the Mac's strip): the shown one filled; click to open, right-click to move,
+    /// rename or delete. Hidden while there is one list.</summary>
+    private void BuildListStrip()
+    {
+        ListStrip.Children.Clear();
+        ListStripScroll.Visibility = ListNames.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        for (var k = 0; k < ListNames.Count; k++)
+        {
+            var (id, name) = ListNames[k];
+            var on = id == CurrentListId;
+            var tab = new ToggleButton
+            {
+                Content = name, IsChecked = on, CornerRadius = new CornerRadius(12), Padding = new Thickness(10, 2, 10, 3), MinHeight = 0, MinWidth = 0,
+                FontSize = 12, FontWeight = on ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+            };
+            ToolTipService.SetToolTip(tab, "Click to open · right-click for more");
+            tab.Click += (_, _) => { if (id != CurrentListId) Edit(Op("select", ("id", id))); else tab.IsChecked = true; };
+            var index = k;
+            tab.ContextFlyout = TabMenu(id, name, index);
+            ListStrip.Children.Add(tab);
+            if (on) tab.Loaded += (_, _) => tab.StartBringIntoView(new BringIntoViewOptions { HorizontalAlignmentRatio = 0.5, AnimationDesired = false });
+        }
+    }
+
+    private MenuFlyout TabMenu(string id, string name, int index)
+    {
+        var m = new MenuFlyout();
+        void Add(string text, bool enabled, Action a)
+        {
+            var i = new MenuFlyoutItem { Text = text, IsEnabled = enabled };
+            i.Click += (_, _) => a();
+            m.Items.Add(i);
+        }
+        Add("Move left", index > 0, () => Edit(Op("moveList", ("id", id), ("by", -1))));
+        Add("Move right", index < ListNames.Count - 1, () => Edit(Op("moveList", ("id", id), ("by", 1))));
+        m.Items.Add(new MenuFlyoutSeparator());
+        Add("Rename…", true, async () => { if (await AskName("Rename watchlist", name) is { } n) Edit(Op("renameList", ("id", id), ("name", n))); });
+        Add("Delete", ListNames.Count > 1, async () =>
+        {
+            var d = new ContentDialog
+            {
+                Title = $"Delete “{name}”?", Content = "Its symbols are removed with it.",
+                PrimaryButtonText = "Delete", CloseButtonText = "Cancel", XamlRoot = Root.XamlRoot,
+            };
+            if (await d.ShowAsync() == ContentDialogResult.Primary) Edit(Op("deleteList", ("id", id)));
+        });
+        return m;
+    }
+
     // MARK: Add flyout
 
     private void AddFlyout_Opening(object sender, object e)
@@ -148,6 +236,7 @@ public sealed partial class MainWindow
         }
         if (r.IsSection)
         {
+            Add(m.Items, CollapsedSections().Contains($"{CurrentListId}|{r.Name}") ? "Expand" : "Collapse", () => ToggleCollapsed(r.Name));
             Add(m.Items, "Rename section…", async () => { if (await AskName("Rename section", Title(r.Name)) is { } n) Edit(Op("renameSection", ("old", r.Name), ("name", n))); });
             Add(m.Items, "Remove header (keep tickers)", () => Edit(Op("removeSection", ("name", r.Name))));
             Add(m.Items, "Delete section and its tickers", () => Edit(Op("deleteSection", ("name", r.Name))));
@@ -178,8 +267,11 @@ public sealed partial class MainWindow
         if (!reorderPending || args.Items.FirstOrDefault() is not Row moved) return;
         reorderPending = false;
         var to = rows.IndexOf(moved);
-        if (to < 0 || to == moved.Index) return;
-        Edit(Op("move", ("from", moved.Index), ("to", to > moved.Index ? to + 1 : to)));
+        if (to < 0) return;
+        // Rows of collapsed sections aren't shown: insert before the row now after it, as positions in the full list.
+        var dst = to + 1 < rows.Count ? rows[to + 1].Index : listCount;
+        if (dst == moved.Index || dst == moved.Index + 1) { ShowWatchlist(); return; }
+        Edit(Op("move", ("from", moved.Index), ("to", dst)));
     }
 
     // MARK: Live quotes and the tick flash
@@ -225,6 +317,8 @@ public sealed partial class MainWindow
     /// gains or loses focus (5 s or 30 s polls) and when "Flash price changes" changes.</summary>
     private void RefreshQuotes()
     {
+        // One stream for the app: the main window's (the others show its quotes).
+        if (!IsMainWindow) { OpenWindows.FirstOrDefault(w => w.IsMainWindow)?.RefreshQuotes(); return; }
         var syms = new JsonArray(rows.Where(r => !r.IsSection).Select(r => (JsonNode?)JsonValue.Create(r.Symbol)).ToArray());
         var flash = flashPref;
         var req = new JsonObject { ["fn"] = "streamSet", ["symbols"] = syms, ["active"] = windowActive, ["demo"] = demo, ["flash"] = flash };
@@ -242,7 +336,12 @@ public sealed partial class MainWindow
         if (r["quotes"] is JsonObject q && q.Count > 0)
         {
             var json = q.ToJsonString();
-            if (json != lastQuotes) FillQuotes(json);
+            if (json != lastQuotes)
+            {
+                FillQuotes(json);
+                // The other windows' watchlists show the same quotes (one stream, the main window's).
+                foreach (var w in OpenWindows.Where(w => w != this)) w.FillQuotes(json);
+            }
             // Stock names come with their first quote (the core caches them): refresh the subtitles then.
             if (q.Count != namedQuotes) { namedQuotes = q.Count; RefreshNames(); }
         }
@@ -304,8 +403,16 @@ public sealed partial class MainWindow
             ["futuresNames"] = show,
         };
         if (JsonNode.Parse(Native.Call(req.ToJsonString())) is not JsonObject names) return;
+        var orange = new SolidColorBrush(ParseColor("#FF9800"));
         foreach (var row in rows)
-            if (!row.IsSection) row.Subtitle = (string?)names[row.Symbol]?["subtitle"] ?? "";
+        {
+            if (row.IsSection) continue;
+            row.Subtitle = (string?)names[row.Symbol]?["subtitle"] ?? "";
+            var d = names[row.Symbol]?["delay"];
+            row.Delay = (string?)d?["badge"] ?? "";
+            row.DelayTip = (string?)d?["tooltip"] ?? "";
+            row.DelayBrush = (string?)d?["kind"] == "delayed" ? orange : Secondary;
+        }
     }
 
     // MARK: Debug hooks (CI screenshots)
@@ -313,6 +420,20 @@ public sealed partial class MainWindow
     /// <summary>CHARTIZER_FLASH=SYMBOL: once the watchlist shows, flash that row up and keep it lit.</summary>
     private void FlashDebug()
     {
+        // CHARTIZER_EXT=SYMBOL:price:label: a pre / post-market price on that row (the stream's next poll shows it).
+        if (Environment.GetEnvironmentVariable("CHARTIZER_EXT") is { Length: > 0 } ext && ext.Split(':') is { Length: 3 } e
+            && double.TryParse(e[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var px))
+        {
+            // Again every second for a while: the row's quote must have arrived, and a live refresh would clear it.
+            var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            var n = 0;
+            t.Tick += (_, _) =>
+            {
+                Native.Call(new JsonObject { ["fn"] = "streamInject", ["symbol"] = e[0], ["ext"] = px, ["extLabel"] = e[2] }.ToJsonString());
+                if (++n >= 30) t.Stop();
+            };
+            t.Start();
+        }
         if (Environment.GetEnvironmentVariable("CHARTIZER_FLASH") is not { Length: > 0 } sym) return;
         sym = sym.Trim();
         flashHold = sym;
@@ -344,6 +465,7 @@ public sealed partial class MainWindow
             case "compare": CompareButton.Flyout?.ShowAt(CompareButton); break;
             case "grid": GridFlyout().ShowAt(GridButton); break;
             case "prefs": _ = OpenPrefs(); break;
+            case "style": _ = OpenChartStyle(); break;
             case "sync": syncScrollIntoView = true; _ = OpenPrefs(); break;
             case "data-sources": _ = OpenDataSources(); break;
             case "theme-edit": _ = OpenThemeEditorHook(); break;
@@ -353,6 +475,14 @@ public sealed partial class MainWindow
             case "financials": _ = OpenFinancials(Environment.GetEnvironmentVariable("CHARTIZER_FIN_TAB"), Environment.GetEnvironmentVariable("CHARTIZER_FIN_ANNUAL") is { Length: > 0 }); break;
             case "layouts": LayoutMenu().ShowAt(LayoutButton); break;
             case "timeframes": IntervalMore.Flyout?.ShowAt(IntervalMore); break;
+            case "feed": _ = ShowFeedMenu(); break;
+            // An agent's build_strategy (CHARTIZER_OPTIONS_PRESET), saved as CHARTIZER_OPTIONS_SAVE when set: the
+            // Options dialog opens showing it.
+            case "options-agent":
+                RunSession("build_strategy", new JsonObject { ["preset"] = Environment.GetEnvironmentVariable("CHARTIZER_OPTIONS_PRESET") ?? "Iron condor" }, toast: true);
+                if (Environment.GetEnvironmentVariable("CHARTIZER_OPTIONS_SAVE") is { Length: > 0 } save)
+                    RunSession("save_strategy", new JsonObject { ["name"] = save }, toast: false);
+                break;
             case string r when r.StartsWith("row:") && int.TryParse(r[4..], out var i) && i < rows.Count:
                 if (Watchlist.ContainerFromIndex(i) is FrameworkElement c) RowMenu(rows[i]).ShowAt(c, new Windows.Foundation.Point(120, 20));
                 break;
