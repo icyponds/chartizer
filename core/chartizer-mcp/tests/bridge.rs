@@ -156,3 +156,54 @@ fn core_commands_through_bridge() {
     assert!(text(4).contains("\"settable\":false"), "{}", text(4));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The Mac app's socket: `$CHARTIZER_DATA_DIR/control.sock` for a test copy (CHARTIZER_SOCKET still wins), else the
+/// settings folder; the answer's keys come back sorted, as the Swift bridge wrote them.
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_socket_discovery() {
+    let dir = std::env::temp_dir().join(format!("czmcp-mac-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let sock = dir.join("control.sock");
+    let _ = std::fs::remove_file(&sock);
+    let listener = UnixListener::bind(&sock).unwrap();
+    let app = std::thread::spawn(move || {
+        let stream = listener.incoming().next().unwrap().unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        let mut w = &stream;
+        writeln!(w, r#"{{"ok":true,"result":{{"zeta":1,"alpha":"a/b","mid":[0.5,2]}}}}"#).unwrap();
+    });
+    let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_state"}});
+    let mut child = Command::new(env!("CARGO_BIN_EXE_chartizer-mcp"))
+        .env_remove("CHARTIZER_SOCKET")
+        .env("CHARTIZER_DATA_DIR", &dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    writeln!(child.stdin.take().unwrap(), "{call}").unwrap();
+    let out = child.wait_with_output().unwrap();
+    app.join().unwrap();
+    let v: Value = serde_json::from_str(String::from_utf8(out.stdout).unwrap().trim()).unwrap();
+    assert_eq!(v["result"]["content"][0]["text"], r#"{"alpha":"a/b","mid":[0.5,2],"zeta":1}"#);
+    // Without either variable: the settings folder (nothing listens there in the test: unreachable).
+    let mut child = Command::new(env!("CARGO_BIN_EXE_chartizer-mcp"))
+        .env_remove("CHARTIZER_SOCKET")
+        .env_remove("CHARTIZER_DATA_DIR")
+        .env("HOME", &dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    writeln!(child.stdin.take().unwrap(), "{call}").unwrap();
+    let out = child.wait_with_output().unwrap();
+    let v: Value = serde_json::from_str(String::from_utf8(out.stdout).unwrap().trim()).unwrap();
+    assert!(v["result"]["content"][0]["text"].as_str().unwrap().contains("Allow AI control"));
+    let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}});
+    let out = run_bridge(&sock, &[init]);
+    assert!(out[0]["result"]["instructions"].as_str().unwrap().contains("on this Mac"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

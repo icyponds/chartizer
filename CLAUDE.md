@@ -11,7 +11,8 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
   where practical: Foundation only, no AppKit/UIKit/SwiftUI in that logic, so a later port stays cheap.
 - `Sources/Chartizer`: the Mac app's shell (windows, menus, settings) and the MCP server (Control.swift,
   OptionsCommands.swift). SwiftPM builds it as one module together with ChartizerCore, so nothing needs `public`.
-- `Sources/ChartizerMCP`: the stdio bridge for MCP clients.
+- `core/chartizer-mcp`: the stdio bridge for MCP clients (Rust; `./build.sh` puts it in the app bundle as
+  `Contents/MacOS/chartizer-mcp`; the Linux and Windows builds ship the same binary).
 - `Sources/ChartizerMobile`: the iOS app's shell (tab bar: watchlists, chart, search, settings). Project in
   `ios/project.yml` (XcodeGen); `./build-ios.sh` builds an unsigned .ipa, `./build-ios.sh sim` a simulator app.
   Debug hooks: `CHARTIZER_TAB=chart|search|settings`, `CHARTIZER_SHEET=options|financials|curve|indicators|style|portfolio|ma|study`, `CHARTIZER_SETTINGS_PAGE=<section>`, `CHARTIZER_OPTIONS_PAGE=strategy`, `CHARTIZER_SCROLL=bottom`, `CHARTIZER_UITEST=<file>` (state probe for UI tests), `CHARTIZER_FAKE_TICKS=1` (pass them with
@@ -35,6 +36,9 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
   `scripts/chart-compare.sh <old app> <new app>` runs the same chart steps in two test copies and compares the pixels
   after each (exit 1 on a difference), then the frame times on live BTC-USD ticks: run it for every chart change of the
   port (old app built from the commit before).
+- AI-control answers: `scripts/control-compare.py both <socket a> <socket b> <dir>` drives two test copies (old and new
+  build, started at the same time) through the same ~270 calls (every command, bad and missing arguments, errors) and
+  compares the answers (numbers within 2 % for live data; run-to-run ids masked); `record` / `compare` keep one run.
 - Linked against the macOS 26+ SDK (build.sh records it with vtool), a copy launched in the background (`open -g`)
   opens no window until it gets a reopen event: `osascript -e 'tell application id "<bundle id>" to reopen'`.
 - Test copies go through `scripts/test-copy.sh` only: `start <name> [app] [-- KEY=VALUE …]` copies the built app

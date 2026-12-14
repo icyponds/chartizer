@@ -304,8 +304,8 @@ Every tool (129); a parameter a tool doesn't take is an error that lists the one
 
 ### Linux and Windows
 
-The desktop ports serve the same protocol through `chartizer-mcp` (a Rust build of the bridge, `core/chartizer-mcp`),
-shipped next to the app: in the Linux tarball (and inside the AppImage, `--appimage-extract usr/bin/chartizer-mcp`) and in
+The bridge is the same Rust program (`core/chartizer-mcp`) on every platform. The desktop ports ship it next to the
+app: in the Linux tarball (and inside the AppImage, `--appimage-extract usr/bin/chartizer-mcp`) and in
 the Windows zip. It's off by default here too: turn on Settings > **Allow AI control (MCP)** (saved as `aiControl` in
 prefs.json; Reset to defaults turns it off).
 

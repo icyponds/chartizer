@@ -19,7 +19,7 @@ The SwiftUI apps stay as they are. They switch to the Rust core only once it rep
 | `Sources/ChartizerCore` | ~20,400 | Shared by Mac and iOS. 34 files import SwiftUI/AppKit/UIKit; the other ~6,750 lines are Foundation-only logic |
 | `Sources/Chartizer` | ~3,700 | Mac shell, MCP server (129 tools) |
 | `Sources/ChartizerMobile` | ~780 | iOS shell |
-| `Sources/ChartizerMCP` | ~120 | stdio bridge |
+| `Sources/ChartizerMCP` | gone | stdio bridge: core/chartizer-mcp on every platform |
 | Tests | 64 unit tests, 8 iOS UI tests | |
 
 Foundation-only logic that ports directly: data providers (Yahoo, Coinbase, Hyperliquid, Deribit, brokers), symbol
