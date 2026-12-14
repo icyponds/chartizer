@@ -54,6 +54,8 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
             None => json!({}),
         }),
         // Logos (logos.rs): what the disk holds, a fetch or background check, keeping the downsampled image.
+        // Which logo a symbol gets (chartizer_core::logo): `{"symbol"}` → `{"kind", …}`.
+        "logoKind" => Ok(chartizer_core::logo::kind(st(&v["symbol"]), chartizer_core::names::now()).to_json()),
         "logoLookup" => {
             let l = chartizer_data::logos::lookup(st(&v["key"]), net::now());
             Ok(json!({ "png": l.png.map(|p| p.display().to_string()), "miss": l.miss, "due": l.due }))
