@@ -30,7 +30,6 @@ int32_t cz_chart_events_apply(CzChart *h);
 void cz_chart_set_type(CzChart *h, uint32_t index);
 void cz_chart_set_studies(CzChart *h, const char *shorts);
 void cz_chart_toggle_study(CzChart *h, const char *short_name, int32_t on);
-void cz_chart_set_scale(CzChart *h, int32_t log, int32_t percent);
 void cz_chart_pan(CzChart *h, double dx);
 void cz_chart_zoom(CzChart *h, double factor);
 void cz_chart_reset_view(CzChart *h);
@@ -154,9 +153,6 @@ void cz_broker_set_http(CzHttpCallback cb);
 typedef void (*CzHttp)(void *slot, const char *request);
 void cz_set_http(CzHttp handler);
 void cz_http_reply(void *slot, int32_t status, const uint8_t *body, size_t len, const char *error);
-/* A symbol's Yahoo bars for a timeframe ("5m", "D" ...), fetched through the transport above (blocks: call it off the
-   main thread). As cz_yahoo_bars: 1 bars in *out and the currency (or NULL) in *msg; 0 the error in *msg; -1 failed. */
-int32_t cz_yahoo_fetch_bars(const char *symbol, const char *interval_name, int32_t extended, double off, CzF64s *out, char **msg);
 
 char *cz_search(const char *query, const char *watchlist, int32_t online);
 char *cz_catalog(void);

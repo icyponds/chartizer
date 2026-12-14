@@ -18,17 +18,12 @@ pub const DEFAULT_LIMIT: u64 = 200 * 1024 * 1024;
 /// lists, EIA's WTI table.
 pub const ENTRIES: [&str; 7] = ["logos", "sec", "fin", "events", "cryptocap", "eia-rclc2.json", "crypto-markets.json"];
 
-static LIMIT: AtomicU64 = AtomicU64::new(DEFAULT_LIMIT);
 static WRITTEN: AtomicU64 = AtomicU64::new(0);
 static LAST_SWEEP: Mutex<f64> = Mutex::new(0.0);
 
-/// The cap in bytes (0: the default).
-pub fn set_limit(bytes: u64) {
-    LIMIT.store(if bytes == 0 { DEFAULT_LIMIT } else { bytes }, Ordering::Relaxed);
-}
-
+/// The cap in bytes (fixed: there is no setting).
 pub fn limit() -> u64 {
-    LIMIT.load(Ordering::Relaxed)
+    DEFAULT_LIMIT
 }
 
 fn walk(p: &Path, out: &mut Vec<(PathBuf, u64, SystemTime)>) {

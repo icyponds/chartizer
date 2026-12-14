@@ -435,32 +435,3 @@ pub fn line_values(bars: &[Bar], interval: Interval, tz: Tz, source: Source, ser
         (_, None) => vec![f64::NAN; bars.len()],
     }
 }
-
-/// A line of the indicator as the Mac and iPhone draw it: name, values, color, histogram, per-bar colors.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SwiftLine {
-    pub name: String,
-    pub values: Vec<f64>,
-    pub color: String,
-    pub histogram: bool,
-    pub colors: Option<Vec<String>>,
-}
-
-/// NetVolumeService.output's lines with their values and per-bar colors.
-pub fn swift_lines(opts: &NetVolumeOptions, color: &str, data: Option<&NetVolumeData>, bars: &[Bar], interval: Interval, tz: Tz, symbol: &str) -> Vec<SwiftLine> {
-    let names: Option<Vec<String>> = data.map(|d| d.holdings.iter().map(|h| h.0.clone()).collect());
-    line_specs(opts, color, names.as_deref(), data.is_some(), symbol)
-        .into_iter()
-        .map(|l| {
-            let series = data.and_then(|d| match l.source {
-                Source::Net => Some(&d.net),
-                Source::Gross => Some(&d.gross),
-                Source::Holding(i) => d.holdings.get(i).map(|h| &h.1),
-                _ => None,
-            });
-            let values = line_values(bars, interval, tz, l.source, series);
-            let colors = l.histogram.then(|| values.iter().map(|x| if *x < 0.0 { crate::theme::palette::DOWN.to_string() } else { l.color.clone() }).collect());
-            SwiftLine { name: l.name, values, color: l.color, histogram: l.histogram, colors }
-        })
-        .collect()
-}

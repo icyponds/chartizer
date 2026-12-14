@@ -24,24 +24,9 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
         "cnbcBars" => bars(chartizer_data::cnbc::bars(st(&v["symbol"]), interval(&v["interval"]).ok()?)),
         "capBars" => bars(chartizer_data::cap::bars(st(&v["symbol"]), interval(&v["interval"]).ok()?)),
         "capQuotes" => Ok(quotes(v, |s| chartizer_data::cap::quote(s).ok())),
-        "hlMarkets" => Ok(json!({ "markets": chartizer_data::hyperliquid::markets() })),
-        "hlBars" => bars(chartizer_data::hyperliquid::bars(&hl_pair(v), interval(&v["interval"]).ok()?)),
-        "hlQuote" => Ok(match chartizer_data::hyperliquid::quote(&hl_pair(v)) {
-            Ok(q) => json!({ "quote": [hex(q.price), hex(q.previous_close)] }),
-            Err(_) => json!({}),
-        }),
-        "hlPerpStats" => Ok(match chartizer_data::hyperliquid::context(&hl_pair(v)) {
-            Some(c) => {
-                let s = chartizer_data::hyperliquid::stats_from(&c);
-                let h = |k: &str| hex(s[k].as_f64().unwrap_or(0.0));
-                json!({ "stats": { "funding_rate": h("funding_rate"), "open_interest_usd": h("open_interest_usd"), "mark": h("mark") } })
-            }
-            None => json!({}),
-        }),
         "events" => Ok(events(&chartizer_data::events(st(&v["symbol"]), st(&v["contact"])))),
         "yahooEvents" => Ok(events(&chartizer_data::yahoo_events(st(&v["symbol"])))),
         "splits" => Ok(json!({ "splits": chartizer_data::splits(st(&v["symbol"])).iter().map(|s| json!([hex(s.date), hex(s.factor), s.ratio])).collect::<Vec<_>>() })),
-        "yahooQuotes" => Ok(yahoo_quotes(&symbols(v))),
         "cnbcQuotes" => Ok(batch(chartizer_data::cnbc::quotes(&symbols(v)))),
         // A company's financials: Yahoo (crumb session), SEC filings and Nasdaq forecasts fetched and merged.
         "finLoad" => Ok(match chartizer_data::financials(st(&v["symbol"]), st(&v["contact"])) {
@@ -129,34 +114,10 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
     })
 }
 
-/// Yahoo quotes fetched side by side: `{"quotes": {symbol: {"price", "prev", "ext"?, "extLabel"?, "name"?, "exchange"?,
-/// "currency"?}}}` (numbers as bit patterns); symbols that fail are left out.
-fn yahoo_quotes(syms: &[String]) -> Value {
-    let handles: Vec<_> = syms.iter().cloned().map(|s| std::thread::spawn(move || (chartizer_data::yahoo_quote_meta(&s).ok(), s))).collect();
-    let mut out = Map::new();
-    for h in handles {
-        let Ok((Some((q, m)), s)) = h.join() else { continue };
-        out.insert(s, json!({ "price": hex(q.price), "prev": hex(q.previous_close), "ext": q.ext.map(hex), "extLabel": q.ext_label,
-                              "name": m.name, "exchange": m.exchange, "currency": m.currency }));
-    }
-    json!({ "quotes": out })
-}
-
 /// `{"events": [[kind, time, value, estimate]]}` (numbers as bit patterns, null when missing).
 fn events(e: &[chartizer_core::events::ChartEvent]) -> Value {
     let kind = |k| if k == chartizer_core::events::EventKind::Dividend { "dividend" } else { "earnings" };
     json!({ "events": e.iter().map(|e| json!([kind(e.kind), hex(e.time), e.value.map(hex), e.estimate.map(hex)])).collect::<Vec<_>>() })
-}
-
-/// A Hyperliquid market as Swift's CryptoPair sends it: `{"coin", "base", "quote", "perp"}`.
-fn hl_pair(v: &Value) -> chartizer_core::crypto::Pair {
-    chartizer_core::crypto::Pair {
-        venue: chartizer_core::crypto::Venue::Hyperliquid,
-        base: st(&v["base"]).to_string(),
-        quote: st(&v["quote"]).to_string(),
-        rest: st(&v["coin"]).to_string(),
-        perp: v["perp"].as_bool().unwrap_or(false),
-    }
 }
 
 /// `{"bars"}`, or `{"failed": message}` for the source's own error (Swift throws it as DataError.badResponse).

@@ -15,7 +15,7 @@ use chartizer_core::options::{self as om, LegKind, OptionLeg, OptionModel, Optio
 use chartizer_core::portfolio::{self as pf, Dividend, Holding, Input, Portfolio, PortfolioResult, Rebalance, State};
 use chartizer_core::{bars, expr, financials, symbols as sm, ta, theme, volume_profile as vp, vwap, Bar, Interval};
 use chrono_tz::Tz;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::HashMap;
 
 pub(crate) type R = Result<Value, String>;
@@ -45,14 +45,6 @@ fn dispatch(f: &str, v: &Value) -> R {
             Ok(json!({ "bars": enc_bars(&bars::resample(&dec_bars(&v["bars"])?, iv, zone(&v["tz"])?)) }))
         }
         "aggregate" => Ok(json!({ "bars": enc_bars(&bars::aggregate(&dec_bars(&v["bars"])?, usize_of(&v["size"])?)) })),
-        "fromSamples" => {
-            let (t, x) = (dec(&v["t"])?, dec(&v["v"])?);
-            if t.len() != x.len() {
-                return Err("lengths".into());
-            }
-            let pts: Vec<(f64, f64)> = t.into_iter().zip(x).collect();
-            Ok(json!({ "bars": enc_bars(&bars::candles_from_samples(&pts)) }))
-        }
         "heikinAshi" => Ok(json!({ "bars": enc_bars(&theme::heikin_ashi(&dec_bars(&v["bars"])?)) })),
         "exprParse" => Ok(json!({ "tree": expr::Expr::parse(st(&v["text"])).map(|e| tree_json(&e)).unwrap_or(Value::Null) })),
         "exprCombine" => expr_combine(v),
@@ -92,7 +84,6 @@ fn dispatch(f: &str, v: &Value) -> R {
         }
         "finKey" => Ok(json!({ "r": financials::key(num(&v["t"])?) })),
         "quarterLabel" => Ok(json!({ "r": financials::quarter_label(num(&v["t"])?) })),
-        "yahooBars" => yahoo_bars(v),
         other => crate::swift_pure::dispatch(other, v).or_else(|| crate::swift_files::dispatch(other, v)).or_else(|| crate::swift_prefs::dispatch(other, v)).or_else(|| crate::swift_search::dispatch(other, v)).or_else(|| crate::swift_fin::dispatch(other, v)).or_else(|| crate::swift_data::dispatch(other, v)).or_else(|| crate::swift_feeds::dispatch(other, v)).or_else(|| crate::swift_options::dispatch(other, v)).or_else(|| crate::swift_curve::dispatch(other, v)).or_else(|| crate::swift_nv::dispatch(other, v)).unwrap_or_else(|| Err(format!("unknown fn swift.{other}"))),
     }
 }
@@ -492,28 +483,6 @@ pub(crate) fn data_num(v: &Value) -> Option<f64> {
         Value::String(s) => s.parse().ok(),
         _ => None,
     }
-}
-
-/// A Yahoo v8 chart response as it came (`body`, the text): `{"bars","currency"?}` or `{"error"}` (Yahoo's own
-/// description, else "No data for SYMBOL"). `fxFix`: daily FX bars, which carry the open as their close.
-fn yahoo_bars(v: &Value) -> R {
-    let body: Value = serde_json::from_str(st(&v["body"])).map_err(|_| "Unexpected response".to_string())?;
-    if !body.is_object() {
-        return Err("Unexpected response".into());
-    }
-    let result = &body["chart"]["result"][0];
-    if !result.is_object() {
-        let msg = body["chart"]["error"]["description"].as_str().map(String::from);
-        return Err(msg.unwrap_or_else(|| format!("No data for {}", st(&v["symbol"]))));
-    }
-    let mut out = chartizer_data::parse_yahoo_bars(result);
-    if flag(&v["fxFix"]) {
-        out = chartizer_data::fix_fx_daily_closes(&out, data_num(&result["meta"]["regularMarketPrice"]));
-    }
-    let mut m = Map::new();
-    m.insert("bars".into(), enc_bars(&out));
-    m.insert("currency".into(), result["meta"]["currency"].as_str().map(|s| Value::String(s.into())).unwrap_or(Value::Null));
-    Ok(Value::Object(m))
 }
 
 #[cfg(test)]

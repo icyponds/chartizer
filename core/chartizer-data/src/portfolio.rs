@@ -134,16 +134,6 @@ pub fn result_by_id(id: &str) -> Option<PortfolioResult> {
     result(&p)
 }
 
-/// Forgets every cached series (tests; a shell's "reload").
-pub fn clear_cache() {
-    if let Ok(mut c) = cache().lock() {
-        c.clear();
-    }
-    if let Ok(mut d) = latest().lock() {
-        d.clear();
-    }
-}
-
 /// The bars of "PF:NAME" (value) or "PFGEO:NAME" (geometric-mean index) at `interval`.
 pub fn bars(symbol: &str, interval: Interval, extended: bool) -> Result<Vec<Bar>, DataError> {
     let p = portfolio(symbol).ok_or_else(|| DataError::BadResponse(format!("No portfolio called {}", chartizer_core::symbols::display(symbol))))?;

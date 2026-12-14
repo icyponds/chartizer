@@ -4,7 +4,7 @@
 
 use chartizer_core::session::{demo_bars, Session};
 use chartizer_core::Interval;
-use chartizer_ffi::control::{self, event_card, pane_intervals, registry, run, shell_supports, single_window, unavailable, SHELL_SUPPORT};
+use chartizer_ffi::control::{self, event_card, pane_intervals, registry, run, shell_supports, single_window, SHELL_SUPPORT};
 use serde_json::{json, Value};
 
 /// The tests here share the process-wide agent undo stack and edit history (control.rs `UNDO`, more.rs `HISTORY`):

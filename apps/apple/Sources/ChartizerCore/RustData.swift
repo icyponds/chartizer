@@ -132,28 +132,6 @@ enum RustData {
         return obj
     }
 
-    /// A symbol's Yahoo bars as Yahoo sent them (daily FX closes repaired) and its currency, fetched and read by
-    /// chartizer-data (cz_yahoo_fetch_bars, on the data queue). nil: Rust couldn't take the request.
-    static func yahooBars(_ symbol: String, interval: Interval, extended: Bool) async -> Result<(bars: [Bar], currency: String?), DataError>? {
-        _ = ready
-        return await withCheckedContinuation { (c: CheckedContinuation<Result<(bars: [Bar], currency: String?), DataError>?, Never>) in
-            queue.async {
-                var out = CzF64s(ptr: nil, len: 0, cap: 0)
-                var msg: UnsafeMutablePointer<CChar>?
-                let rc = symbol.withCString { sp in
-                    interval.rawValue.withCString { cz_yahoo_fetch_bars(sp, $0, extended ? 1 : 0, RustCore.refOffset, &out, &msg) }
-                }
-                let text = msg.map { String(cString: $0) }
-                if let msg { cz_free(msg) }
-                switch rc {
-                case 1: c.resume(returning: .success((RustCore.bars(out), text)))
-                case 0: c.resume(returning: .failure(.badResponse(text ?? "Unexpected response")))
-                default: cz_f64s_free(out); c.resume(returning: nil)
-                }
-            }
-        }
-    }
-
     /// A source's bars for a symbol and timeframe.
     static func bars(_ fn: String, symbol: String, interval: Interval) async throws -> [Bar] {
         let r = try await call(fn, ["symbol": symbol, "interval": interval.rawValue])

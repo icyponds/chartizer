@@ -223,11 +223,6 @@ pub extern "C" fn cz_chart_toggle_study(h: *mut Session, short: *const c_char, o
 }
 
 #[no_mangle]
-pub extern "C" fn cz_chart_set_scale(h: *mut Session, log: i32, percent: i32) {
-    with(h, |c| c.set_scale(log != 0, percent != 0));
-}
-
-#[no_mangle]
 pub extern "C" fn cz_chart_pan(h: *mut Session, dx: f64) {
     with(h, |c| {
         let pw = c.size.0 - chartizer_core::chart::AXIS_WIDTH;
@@ -397,16 +392,6 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
             }
             Err(e) => json!({"error": e.to_string()}),
         },
-        // The financials last loaded, from the disk copy (instant): the window shows them while "financials"
-        // refreshes. `Financials::to_json` with "age" (seconds since fetched), or null.
-        "financialsCached" => match chartizer_data::financials_cached(v["symbol"].as_str().unwrap_or("").trim()) {
-            Some((f, age)) => {
-                let mut j = f.to_json();
-                j["age"] = json!(age);
-                j
-            }
-            None => Value::Null,
-        },
         // The cache folder (Settings): {"bytes","files","limit","text"}; "Clear cache" → {"files","bytes"} removed.
         "cacheStatus" => chartizer_data::cache::status().to_json(),
         "cacheClear" => {
@@ -520,7 +505,6 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
         // Portfolios: see `portfolio_call`.
         "setPortfolios" | "portfolioView" | "portfolioEdit" => portfolio_call(v),
         // AI control: the MCP tools, and how a shell routes a command (`control::info`).
-        "controlTools" => control::tools(),
         "controlInfo" => control::info(v["command"].as_str().unwrap_or("")),
         // Shell commands' shared logic: a grid's shared / own timeframes, the bubble show_event_card means.
         // How many agent steps the core can undo (a shell keeping its own window steps orders them by it).

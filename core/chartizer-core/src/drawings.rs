@@ -368,14 +368,6 @@ pub fn drag_edit(bars: &[Bar], pts: (ChartPoint, ChartPoint, Option<ChartPoint>)
     (a, b, c)
 }
 
-/// Distance from a point to a segment.
-pub fn seg_dist(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let l2 = dx * dx + dy * dy;
-    let t = if l2 == 0.0 { 0.0 } else { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) };
-    ((p.0 - a.0 - t * dx).powi(2) + (p.1 - a.1 - t * dy).powi(2)).sqrt()
-}
-
 // MARK: Icons
 
 /// Tool icons as filled polygons in a 16 × 16 box, so every shell draws the same glyphs with its own 2D API

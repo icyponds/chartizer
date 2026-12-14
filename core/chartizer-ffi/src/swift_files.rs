@@ -18,7 +18,7 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
 }
 
 const FNS: &[&str] = &[
-    "wlLoad", "wlSave", "wlDefaults", "wlApply", "wlSections", "syncPlan", "syncMerge", "syncEqual", "syncExport", "syncImport", "syncFiles",
+    "wlLoad", "wlSave", "wlDefaults", "wlApply", "wlSections", "syncPlan", "syncMerge", "syncExport", "syncImport", "syncFiles",
     "layoutsText", "layoutsApply", "sameSetup", "gridNormalized", "gridMoved", "gridEqual", "gridPresets", "gridName",
     "strategiesLoad", "strategiesText", "strategySave", "strategyDelete", "portfoliosLoad", "portfoliosText", "portfolioName",
     "themesText", "themeUniqueName", "themeNormalize", "themeExport", "themeBuiltins", "themeApply", "themeColors",
@@ -58,11 +58,6 @@ fn run(f: &str, v: &Value) -> R {
             sync::merge_json(v["base"].as_str(), st(&v["local"]), st(&v["remote"]), v["localNewer"].as_bool().unwrap_or(true), &lo)
                 .map(|t| json!({"text": t}))
                 .map_err(|e| e.to_string())
-        }
-        "syncEqual" => {
-            let lo = strings(&v["ignoring"]);
-            let lo: Vec<&str> = lo.iter().map(String::as_str).collect();
-            Ok(json!({"r": sync::same_shared(v["a"].as_str(), v["b"].as_str(), &lo)}))
         }
         "syncExport" => {
             let files: Vec<(String, String)> = v["files"].as_array().map(|a| a.iter().filter_map(|f| Some((f[0].as_str()?.to_string(), f[1].as_str()?.to_string()))).collect()).unwrap_or_default();
