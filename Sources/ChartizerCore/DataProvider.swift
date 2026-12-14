@@ -430,7 +430,7 @@ enum RustRoute {
     /// Whether the core routes (the data feeds run there and no test asked for the Swift routing).
     static var on: Bool { RustCore.enabled && RustCore.dataFeeds && !off }
 
-    private static func args(brokers: Bool) -> [String: Any] {
+    static func args(brokers: Bool) -> [String: Any] {
         if brokers { BrokerHub.shared.prepare() }
         FREDKey.ensureLoaded()
         let prefs: [String: Any] = ["crypto.feeds": LocalPrefs.shared.stringMap("crypto.feeds"),
@@ -439,7 +439,7 @@ enum RustRoute {
     }
 
     /// The currencies SymbolNames knows for the holdings of the portfolios among `symbols` (what the Swift engine read).
-    private static func currencies(_ symbols: [String]) -> [String: String] {
+    static func currencies(_ symbols: [String]) -> [String: String] {
         var out: [String: String] = [:]
         for s in symbols where Portfolio.isPortfolio(s) {
             for h in PortfolioBook.shared.portfolio(s)?.holdings ?? [] {
@@ -449,7 +449,7 @@ enum RustRoute {
         return out
     }
 
-    private static func apply(_ r: [String: Any], brokers: Bool) {
+    static func apply(_ r: [String: Any], brokers: Bool) {
         let n = r["notes"] as? [String: Any] ?? [:]
         for (s, c) in (n["currencies"] as? [String: String]) ?? [:] { SymbolNames.shared.noteCurrency(s, c) }
         for (s, a) in (n["names"] as? [String: [Any]]) ?? [:] where a.count == 3 {

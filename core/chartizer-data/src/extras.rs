@@ -76,7 +76,24 @@ fn legs(symbol: &str) -> Vec<Leg> {
 
 /// Net dollar volume of a symbol or portfolio at a timeframe.
 pub fn net_volume(symbol: &str, interval: Interval, o: &NetVolumeOptions) -> NetVolumeData {
-    let tz = chrono_tz::America::New_York;
+    compute(symbol, interval, o, &|s, iv| crate::bars(s, iv, false), false, chrono_tz::America::New_York)
+}
+
+/// Every leg's and venue's bars through `bars` (a shell's routing: brokers, extended hours, each venue's market as its
+/// charts get it), bucketed in `tz`.
+pub fn net_volume_with(
+    symbol: &str,
+    interval: Interval,
+    o: &NetVolumeOptions,
+    bars: &(dyn Fn(&str, Interval) -> Result<Vec<Bar>, crate::DataError> + Sync),
+    tz: chrono_tz::Tz,
+) -> NetVolumeData {
+    compute(symbol, interval, o, bars, true, tz)
+}
+
+type BarsFn<'a> = &'a (dyn Fn(&str, Interval) -> Result<Vec<Bar>, crate::DataError> + Sync);
+
+fn compute(symbol: &str, interval: Interval, o: &NetVolumeOptions, bars: BarsFn, venue_bars: bool, tz: chrono_tz::Tz) -> NetVolumeData {
     let legs = legs(symbol);
     let per_leg: Vec<(Series, Option<VenueReport>)> = std::thread::scope(|s| {
         let hs: Vec<_> = legs
@@ -87,19 +104,19 @@ pub fn net_volume(symbol: &str, interval: Interval, o: &NetVolumeOptions) -> Net
                     let mut report = None;
                     if o.all_venues && !symbols::is_perp(&leg.symbol) {
                         if let Some((_, base, _)) = symbols::crypto_parts(&leg.symbol) {
-                            let (d, r) = venues(&base, interval, o);
+                            let (d, r) = venues(&base, interval, o, venue_bars.then_some(bars), tz);
                             dv = d;
                             report = Some(r);
                         }
                     }
                     if dv.is_empty() {
-                        for b in crate::bars(&leg.symbol, interval, false).unwrap_or_default() {
+                        for b in bars(&leg.symbol, interval).unwrap_or_default() {
                             *dv.entry(bucket(b.time, interval, tz).to_bits()).or_insert(0.0) += nv::dollars(&b);
                         }
                     }
                     if let Some(fx) = &leg.fx {
                         let fiv = if interval.is_intraday() { interval } else { Interval::D1 };
-                        if let Ok(f) = crate::bars(fx, fiv, false) {
+                        if let Ok(f) = bars(fx, fiv) {
                             dv = nv::convert(&dv, &f, interval, tz);
                         }
                     }
@@ -120,8 +137,7 @@ pub fn net_volume(symbol: &str, interval: Interval, o: &NetVolumeOptions) -> Net
 }
 
 /// A coin's dollar volume summed across venues (USD and dollar-stablecoin markets), with the wash-trade filter.
-fn venues(base: &str, interval: Interval, o: &NetVolumeOptions) -> (Series, VenueReport) {
-    let tz = chrono_tz::America::New_York;
+fn venues(base: &str, interval: Interval, o: &NetVolumeOptions, bars: Option<BarsFn>, tz: chrono_tz::Tz) -> (Series, VenueReport) {
     let dir = crate::crypto::directory();
     let mut report = VenueReport { coin: base.to_string(), ..Default::default() };
     let pairs: Vec<chartizer_core::crypto::Pair> =
@@ -136,7 +152,13 @@ fn venues(base: &str, interval: Interval, o: &NetVolumeOptions) -> (Series, Venu
         wanted.push((name, p));
     }
     let fetched: Vec<(String, Vec<Bar>)> = std::thread::scope(|s| {
-        let hs: Vec<_> = wanted.iter().map(|(n, p)| s.spawn(move || (n.clone(), crate::crypto::market_bars(p, interval).unwrap_or_default()))).collect();
+        let hs: Vec<_> = wanted.iter().map(|(n, p)| s.spawn(move || {
+            let b = match bars {
+                Some(f) => f(&p.symbol(), interval),
+                None => crate::crypto::market_bars(p, interval),
+            };
+            (n.clone(), b.unwrap_or_default())
+        })).collect();
         hs.into_iter().filter_map(|h| h.join().ok()).collect()
     });
     let mut data: BTreeMap<String, HashMap<u64, (f64, f64)>> = BTreeMap::new();

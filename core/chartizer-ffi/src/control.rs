@@ -33,6 +33,7 @@ use std::sync::Mutex;
 
 mod cells;
 mod lists;
+mod mac_data;
 mod mac_layouts;
 mod mac_themes;
 mod mac_portfolios;
@@ -530,6 +531,10 @@ pub fn run(s: Option<&mut Session>, req: &Value) -> Value {
     if name == "history" {
         return more::history(&Args(args));
     }
+    if name == "snapshot" {
+        // The chart as the session holds it (a shell's undo puts it back through the same path as a command's change).
+        return json!({"ok": true, "result": s.map(|s| snapshot(s)).unwrap_or(Value::Null)});
+    }
     if name == "note_edit" {
         let mut ctx = Ctx { s, state, changes: Map::new(), demo: false };
         return more::note_edit(&mut ctx);
@@ -555,7 +560,18 @@ pub fn run(s: Option<&mut Session>, req: &Value) -> Value {
     if let Err(e) = more::check_args(&c, args, &req["state"]) {
         return json!({"ok": false, "error": e, "mutates": false, "changes": {}});
     }
-    if c.kind == Kind::Session && s.is_none() && !lists::handles(&name) && !mac_layouts::handles(&name, state) && !mac_themes::handles(&name, state) && !mac_portfolios::handles(&name, state) && !mac_settings::handles(&name, state) {
+    if matches!(name.as_str(), "undo" | "undo_edit" | "redo_edit") && state["shellHistory"].as_bool() == Some(true) {
+        // The shell's own history (the Mac's Store): the core keeps its snapshots and hands back the one to restore.
+        let mut ctx = Ctx { s, state, changes: Map::new(), demo: false };
+        let mut out = match more::shell_step(&mut ctx, &name) {
+            Ok(v) => json!({"ok": true, "result": v}),
+            Err(e) => json!({"ok": false, "error": e}),
+        };
+        out["mutates"] = json!(false);
+        out["changes"] = Value::Object(ctx.changes);
+        return out;
+    }
+    if c.kind == Kind::Session && s.is_none() && !lists::handles(&name) && !mac_layouts::handles(&name, state) && !mac_themes::handles(&name, state) && !mac_portfolios::handles(&name, state) && !mac_settings::handles(&name, state) && !mac_data::handles(&name, state) {
         return json!({"ok": false, "error": format!("{name} needs the chart")});
     }
     if let (Kind::Data, Some(p)) = (c.kind, state["prefsFile"].as_str()) {
@@ -673,6 +689,9 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
         return r;
     }
     if let Some(r) = mac_layouts::run(ctx, name, a) {
+        return r;
+    }
+    if let Some(r) = mac_data::run(ctx, name, a) {
         return r;
     }
     if let Some(r) = mac_themes::run(ctx, name, a) {
@@ -1264,8 +1283,17 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             Ok(describe(&sym))
         }
         "get_net_volume" => {
-            let sym = ctx.symbol(a);
+            // A shell routing through the core (the Mac) gets its own answer's shape and checks (mac_data.rs).
+            let mac = ctx.state["route"].is_object();
+            if mac {
+                mac_data::check_nv_options(a)?;
+            }
+            let mut sym = ctx.symbol(a);
+            if mac {
+                sym = mac_data::portfolio_symbol(ctx, &sym).unwrap_or(sym);
+            }
             let iv = match a.str("timeframe") {
+                Some(t) if mac => Interval::from_name(&t).unwrap_or_else(|| ctx.interval()),
                 Some(t) => parse_interval(&t).ok_or_else(|| format!("Unknown timeframe {t}"))?,
                 None => ctx.interval(),
             };
@@ -1287,6 +1315,10 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
                     d.gross.insert(t, x);
                 }
                 d
+            } else if let Some(r) = mac_data::routed(ctx) {
+                let d = chartizer_data::extras::net_volume_with(&sym, iv, &o, &|s, i| r.bars(s, i), r.tz);
+                r.finish(ctx);
+                d
             } else {
                 chartizer_data::extras::net_volume(&sym, iv, &o)
             };
@@ -1296,6 +1328,9 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             let times = &times[times.len().saturating_sub(n)..];
             let r1 = |v: f64| (v * 10.0).round() / 10.0;
             let note = d.note();
+            if mac {
+                return Ok(mac_data::net_volume_answer(&sym, iv, &d, times));
+            }
             Ok(json!({
                 "symbol": sym,
                 "timeframe": iv.name(),
@@ -1621,7 +1656,7 @@ fn data(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             Ok(Value::Array(hits.iter().take(25).map(|h| json!({"symbol": h.symbol, "name": h.name, "exchange": h.exchange, "type": h.kind})).collect()))
         }
         "get_quotes" => {
-            let syms: Vec<String> = a.0["symbols"].as_array().ok_or("symbols: a list")?.iter().filter_map(|s| s.as_str().map(|s| s.trim().to_uppercase())).collect();
+            let syms: Vec<String> = a.0["symbols"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(|s| s.trim().to_uppercase())).collect();
             let mut m = Map::new();
             if demo {
                 for (k, s) in syms.iter().enumerate() {
@@ -1629,6 +1664,13 @@ fn data(ctx: &mut Ctx, name: &str, a: &Args) -> R {
                     let (p, c) = (b[1].close, b[0].close);
                     m.insert(s.clone(), json!({"price": p, "previous_close": c, "change": p - c, "change_percent": (p / c - 1.0) * 100.0}));
                 }
+            } else if let Some(r) = mac_data::routed(ctx) {
+                // The shell's routing (the Mac): its symbols as given, as its quotes answer them.
+                let given: Vec<String> = a.0["symbols"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect();
+                for (k, q) in r.quotes(&given) {
+                    m.insert(k, json!({"price": q.price, "previous_close": q.previous_close, "change": q.change(), "change_percent": q.change_percent()}));
+                }
+                r.finish(ctx);
             } else {
                 for (k, q) in chartizer_data::quotes(&syms) {
                     m.insert(k, json!({"price": q.price, "previous_close": q.previous_close, "change": q.change(), "change_percent": q.change_percent()}));
@@ -1642,7 +1684,15 @@ fn data(ctx: &mut Ctx, name: &str, a: &Args) -> R {
                 None => ctx.interval(),
             };
             let n = a.f64("count").unwrap_or(200.0).clamp(1.0, 5000.0) as usize;
-            let bars = if demo { session::demo_bars(600, 42, iv) } else { chartizer_data::bars(&sym, iv, true).map_err(|e| e.to_string())? };
+            let bars = if demo {
+                session::demo_bars(600, 42, iv)
+            } else if let Some(r) = mac_data::routed(ctx) {
+                let b = r.bars(&sym, iv);
+                r.finish(ctx);
+                b.map_err(|e| e.to_string())?
+            } else {
+                chartizer_data::bars(&sym, iv, true).map_err(|e| e.to_string())?
+            };
             let b = &bars[bars.len().saturating_sub(n)..];
             Ok(json!({"symbol": sym, "timeframe": iv.name(), "t": b.iter().map(|x| x.time as i64).collect::<Vec<_>>(),
                 "o": b.iter().map(|x| x.open).collect::<Vec<_>>(), "h": b.iter().map(|x| x.high).collect::<Vec<_>>(),

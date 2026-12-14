@@ -11,49 +11,48 @@ struct EventCardRequest: Equatable { var date: Date; var kind: EventDetailView.K
 struct PanRequest: Equatable { var bars: Double; var latest = false; let id = UUID() }
 struct AgentToast: Equatable { let text: String; let id = UUID() }
 
-/// Chart state saved before each agent change, so the toast's Undo (and the `undo` tool) can put it back.
-struct AgentSnapshot {
-    let layout: ChartLayout
-    let symbol: String?
-    let compares: [String]
-    let drawings: [String: [Drawing]]
-    let watchlists: [Watchlist]
-    let selectedList: UUID?
-    let windows: [ChartWindowState]
-    let strategy: OptionStrategy
-    let savedStrategies: [OptionStrategy]
-    let zoomBars: [String: Double]
-    /// Options chain view: columns, strikes each side, all strikes.
-    var chainView: ([OptionColumn], Int, Bool)? = nil
-    /// Crypto data source picked per symbol (Feed menu).
-    var cryptoFeeds: [String: String]? = nil
-    var indexFeeds: [String: String]? = nil
-    var customThemes: [CustomTheme]? = nil
-    var magnetMode: Bool? = nil
-    /// Brokerage data sources: order and the ones switched off.
-    var dataSources: ([BrokerID], Set<BrokerID>)? = nil
-    /// Appearance, light theme, dark theme.
-    var theme: (AppearanceMode, String, String)? = nil
-    var extHours: (String, Double)? = nil
-    var timeZone: String? = nil
-    var showLocalTime: Bool? = nil
-    var rightMargin: Int? = nil
-    var portfolios: [Portfolio]? = nil
+/// What an undo snapshot holds beside the chart (the chart goes back through `take`, as an AI command's change does).
+/// The core's edit history keeps the snapshots (`EditHistory`), as JSON.
+struct ShellSnapshot: Codable {
+    var drawings: [String: [Drawing]]
+    var watchlists: [Watchlist]
+    var selectedList: UUID?
+    var windows: [ChartWindowState]
+    var layers: [String]
+    var strategy: OptionStrategy
+    var savedStrategies: [OptionStrategy]
+    var zoomBars: [String: Double]
+    /// The options chain's columns, strikes each side and all strikes.
+    var columns: [OptionColumn]
+    var strikeCount: Int
+    var allStrikes: Bool
+    var cryptoFeeds: [String: String]
+    var indexFeeds: [String: String]
+    var customThemes: [CustomTheme]
+    /// Settings → Data Sources: the brokers' order and the ones turned off.
+    var brokerOrder: [BrokerID]
+    var brokersOff: [BrokerID]
+    var appearance: AppearanceMode
+    var lightTheme: String
+    var darkTheme: String
+    var extHoursColor: String
+    var extHoursOpacity: Double
+    var portfolios: [Portfolio]
     /// Saved layouts and which one is current (save / rename / delete layout).
-    var savedLayouts: ([ChartLayout], UUID)? = nil
+    var layouts: [ChartLayout]
+    var currentLayout: UUID
     /// Settings → General and Sync: flash prices, futures names, iCloud sync.
-    var general: (flash: Bool, futuresNames: Bool, sync: Bool)? = nil
+    var flash: Bool
+    var futuresNames: Bool
+    var sync: Bool
 }
 
-/// The core's edit history (core/chartizer-ffi/src/control/more.rs, `history`): it holds a token per snapshot and
-/// decides the steps (a burst of changes within a second is one), what undo and redo put back, and how many are kept
-/// (50 of the person's changes, 30 of an agent's); the snapshots themselves stay in the Store.
+/// The core's edit history (core/chartizer-ffi/src/control/more.rs, `history`): it keeps the snapshots (the chart as
+/// the core's session takes it, `chartState`, and the rest as `ShellSnapshot`), decides the steps (a burst of changes
+/// within a second is one), what undo and redo put back, and how many are kept (50 of the person's changes, 30 of an
+/// agent's). The undo tools run there too (`undo`, `undo_edit`, `redo_edit`, CoreControl.runOnHistory).
 enum EditHistory {
-    nonisolated(unsafe) private static var next: UInt64 = 1
-    private static let lock = NSLock()
-
-    static func token() -> UInt64 { lock.withLock { defer { next += 1 }; return next } }
-
+    @discardableResult
     static func call(_ args: [String: Any]) -> [String: Any] {
         let req: [String: Any] = ["command": "history", "args": args]
         guard let d = try? JSONSerialization.data(withJSONObject: req), let text = String(data: d, encoding: .utf8),
@@ -65,48 +64,116 @@ enum EditHistory {
 }
 
 extension Store {
-    /// One history step: `token` stands for `snap` (taken and kept only when the core keeps the token); returns the
-    /// snapshot to put back.
-    @discardableResult
-    private func history(_ op: String, token: UInt64? = nil, snap: @autoclosure () -> AgentSnapshot? = nil) -> AgentSnapshot? {
-        var args: [String: Any] = ["op": op]
-        if let token { args["token"] = token }
-        let r = EditHistory.call(args)
-        let kept = r["pushed"] as? Bool ?? (r["restore"] is NSNumber || op == "agent")
-        if let token, kept, let s = snap() { undoSnapshots[token] = s }
-        if op == "note", kept { undoVersion += 1 }
-        let back = (r["restore"] as? NSNumber).flatMap { undoSnapshots[$0.uint64Value] }
-        for d in r["dropped"] as? [NSNumber] ?? [] { undoSnapshots[d.uint64Value] = nil }
+    /// The chart as the core's session takes it (cz_mirror_state): what an AI command runs on and an undo puts back.
+    func chartState() -> String {
+        let sym: String = selectedSymbol ?? ""
+        var t: String = "{\"symbol\":\(CoreChart.json(sym)),\"interval\":\(CoreChart.json(interval.rawValue)),"
+        t += "\"prefs\":\(LocalPrefs.shared.fileText() ?? "{}"),"
+        t += "\"settings\":{\"studies\":\(CoreChart.json(studies)),\"movingAverages\":\(CoreChart.json(movingAverages)),"
+        t += "\"drawings\":\(CoreChart.json(drawings[sym] ?? [])),\"compareSymbols\":\(CoreChart.json(compareSymbols)),"
+        let magnet: Bool = MagnetState.shared.mode, log: Bool = logScale, pct: Bool = percentScale
+        t += "\"magnet\":\(magnet),\"logScale\":\(log),\"percentScale\":\(pct),"
+        let inv: Bool = inverted, auto: Bool = autoScale
+        t += "\"inverted\":\(inv),\"autoScale\":\(auto)},"
+        t += "\"style\":\(CoreChart.json(chartStyle)),\"layers\":\(CoreChart.json(layerOrder)),"
+        let hidden: String = CoreChart.json(hiddenSeries.sorted())
+        let lock: Bool = locked, fromCompare: Bool = percentFromCompare
+        t += "\"hidden\":\(hidden),\"locked\":\(lock),\"percentFromCompare\":\(fromCompare)}"
+        return t
+    }
+
+    /// Takes what changed on a core session (`before` → `after`, its snapshots) into the Store's setters: an AI
+    /// command's change, an undo, a reset.
+    func take(_ before: [String: Any], _ after: [String: Any], changes: [String: Any]) {
+        func at(_ v: [String: Any], _ path: [String]) -> Any? {
+            var x: Any? = v
+            for k in path { x = (x as? [String: Any])?[k] }
+            return x
+        }
+        func changed(_ path: String...) -> Any? {
+            guard let b = at(after, path) else { return nil }
+            if let a = at(before, path), NSDictionary(dictionary: ["v": a]).isEqual(to: ["v": b]) { return nil }
+            return b
+        }
+        func decode<T: Decodable>(_ v: Any, as _: T.Type) -> T? {
+            guard let d = try? JSONSerialization.data(withJSONObject: v, options: .fragmentsAllowed) else { return nil }
+            return try? JSONDecoder().decode(T.self, from: d)
+        }
+        if let v = changed("symbol") as? String { selectedSymbol = v }
+        if let v = changed("interval") as? String, let i = Interval(rawValue: v) { interval = i }
+        if let v = changed("settings", "studies"), let x = decode(v, as: [Study].self) { studies = x }
+        if let v = changed("settings", "movingAverages"), let x = decode(v, as: [MovingAverage].self) { movingAverages = x }
+        if let v = changed("settings", "compareSymbols") as? [String] { compareSymbols = v }
+        if let v = changed("settings", "drawings") as? [String: Any], let sym = selectedSymbol {
+            let x: [Drawing] = decode(v[sym] ?? [Any](), as: [Drawing].self) ?? []
+            drawings[sym] = x.isEmpty ? nil : x
+        }
+        if let v = changed("settings", "magnet") as? Bool { MagnetState.shared.mode = v }
+        if let v = changed("settings", "logScale") as? Bool { logScale = v }
+        if let v = changed("settings", "percentScale") as? Bool { percentScale = v }
+        if let v = changed("settings", "inverted") as? Bool { inverted = v }
+        if let v = changed("settings", "autoScale") as? Bool { autoScale = v }
+        if let v = changed("style"), let x = decode(v, as: ChartStyle.self) { chartStyle = x }
+        if let v = changed("options", "locked") as? Bool { locked = v }
+        if let v = changed("prefs", "chart.eth") as? Bool { extendedHours = v }
+        if let v = changed("prefs", "chart.hidden") as? [String] { hiddenSeries = Set(v) }
+        if let v = changed("prefs", "chart.timeZoneRecents") as? [String] { LocalPrefs.shared.set(v, forKey: "chart.timeZoneRecents") }
+        if let v = changed("prefs", "chart.timeZone") as? String { chartTimeZone = v }
+        if let v = changed("prefs", "chart.showLocalTime") as? Bool { showLocalTime = v }
+        if let v = changed("prefs", "chart.rightMargin") as? Int { rightMargin = v }
+        // What the core wrote into prefs.json beside the session's own settings (the visual order).
+        if let text = changes["prefsFile"] as? String, let d = text.data(using: .utf8),
+           let m = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {
+            let layers: [String] = m["chart.layers"] as? [String] ?? []
+            if layers != layerOrder { layerOrder = layers }
+            // Saved indicator and moving-average defaults (IndicatorDefaults), set or forgotten.
+            let defaults: [String: String]? = m["indicator.defaults"] as? [String: String]
+            if (defaults ?? [:]) != LocalPrefs.shared.stringMap("indicator.defaults") {
+                LocalPrefs.shared.set(defaults, forKey: "indicator.defaults")
+            }
+            let averages: String? = m["indicator.movingAverages"] as? String
+            if averages != LocalPrefs.shared.optionalString("indicator.movingAverages") {
+                LocalPrefs.shared.set(averages, forKey: "indicator.movingAverages")
+            }
+        }
+        // The grid's saved zoom and price scales; the live chart drops a dragged range, or scrolls to the latest bar.
+        if let z = changes["zoomBars"] as? [String: Double], z != zoomBars { zoomBars = z }
+        if changes["priceScale"] as? Bool == true { priceScaleVersion += 1 }
+        if changes["panLatest"] as? Bool == true { panRequest = PanRequest(bars: 0, latest: true) }
+        // Last: setting the % scale clears the Store's "comparing switched it" flag.
+        if let v = at(after, ["options", "fromCompare"]) as? Bool { percentFromCompare = v }
+    }
+
+    /// The Store's state for the edit history: the chart (`chartState`) and the rest.
+    func undoSnapshot() -> [String: Any] {
+        captureLiveCell()
+        let shell = ShellSnapshot(drawings: drawings, watchlists: watchlists, selectedList: selectedListID, windows: chartWindows,
+                                  layers: layerOrder, strategy: options.strategy, savedStrategies: options.saved, zoomBars: zoomBars,
+                                  columns: options.columns, strikeCount: options.strikeCount, allStrikes: options.allStrikes,
+                                  cryptoFeeds: LocalPrefs.shared.stringMap("crypto.feeds"), indexFeeds: LocalPrefs.shared.stringMap("index.feeds"),
+                                  customThemes: CustomThemes.shared.families,
+                                  brokerOrder: BrokerHub.shared.order, brokersOff: BrokerHub.shared.disabled.sorted { $0.rawValue < $1.rawValue },
+                                  appearance: appearance, lightTheme: lightTheme, darkTheme: darkTheme,
+                                  extHoursColor: extHoursColor, extHoursOpacity: extHoursOpacity, portfolios: portfolios,
+                                  layouts: layouts, currentLayout: currentLayoutID,
+                                  flash: LocalPrefs.shared.bool("flashTicks"), futuresNames: showFuturesNames, sync: CloudSync.shared.enabled)
+        let obj: Any = (try? JSONEncoder().encode(shell)).flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? NSNull()
+        return ["chart": chartState(), "shell": obj]
+    }
+
+    private func noteHistory(_ r: [String: Any]) {
         undoState = (r["can_undo"] as? Bool ?? false, r["can_redo"] as? Bool ?? false)
-        return back
     }
 
     func snapshotForAgent() {
-        history("agent", token: EditHistory.token(), snap: makeSnapshot())
-    }
-
-    func makeSnapshot() -> AgentSnapshot {
-        var snap = AgentSnapshot(layout: captureLayout(name: "", includeSymbol: false), symbol: selectedSymbol, compares: compareSymbols,
-                                       drawings: drawings, watchlists: watchlists, selectedList: selectedListID,
-                                       windows: { captureLiveCell(); return chartWindows }(),
-                                       strategy: options.strategy, savedStrategies: options.saved, zoomBars: zoomBars,
-                                       chainView: (options.columns, options.strikeCount, options.allStrikes),
-                                       cryptoFeeds: LocalPrefs.shared.stringMap("crypto.feeds"),
-                                       magnetMode: MagnetState.shared.mode,
-                                       dataSources: (BrokerHub.shared.order, BrokerHub.shared.disabled), theme: (appearance, lightTheme, darkTheme),
-                                       extHours: (extHoursColor, extHoursOpacity), timeZone: chartTimeZone, showLocalTime: showLocalTime, rightMargin: rightMargin,
-                                       portfolios: portfolios,
-                                       general: (LocalPrefs.shared.bool("flashTicks"), showFuturesNames, CloudSync.shared.enabled))
-        snap.indexFeeds = LocalPrefs.shared.stringMap("index.feeds")
-        snap.customThemes = CustomThemes.shared.families
-        snap.savedLayouts = (layouts, currentLayoutID)
-        return snap
+        noteHistory(EditHistory.call(["op": "agent", "snap": undoSnapshot()]))
     }
 
     @discardableResult func undoAgentChange() -> Bool {
-        guard let s = history("agent_undo") else { return false }
-        restore(s)
-        agentToast = nil
+        let r = EditHistory.call(["op": "agent_undo"])
+        noteHistory(r)
+        guard let s = r["restore"] as? [String: Any] else { return false }
+        restoreStep(s, agent: true)
         return true
     }
 
@@ -115,31 +182,43 @@ extension Store {
     /// Before a change: keep the state as it was, once per burst (a drag or a typed value is one step).
     func noteUserChange() {
         guard loadedForUndo, !restoringUndo else { return }
-        // The snapshot is taken only when the core starts a new step with it.
-        history("note", token: EditHistory.token(), snap: makeSnapshot())
+        let r = EditHistory.call(["op": "note"])
+        // The snapshot is taken only when the core starts a new step.
+        if r["pushed"] as? Bool == true {
+            EditHistory.call(["op": "keep", "snap": undoSnapshot()])
+            undoVersion += 1
+        }
+        noteHistory(r)
     }
 
     var canUndo: Bool { _ = undoVersion; return undoState.canUndo }
     var canRedo: Bool { _ = undoVersion; return undoState.canRedo }
 
-    func undoUserChange() {
-        guard undoState.canUndo, let s = history("undo", token: EditHistory.token(), snap: makeSnapshot()) else { return }
-        restoring { restore(s) }
+    func undoUserChange() { userStep("undo") }
+    func redoUserChange() { userStep("redo") }
+
+    private func userStep(_ op: String) {
+        guard op == "undo" ? undoState.canUndo : undoState.canRedo else { return }
+        let r = EditHistory.call(["op": op, "snap": undoSnapshot()])
+        noteHistory(r)
+        if let s = r["restore"] as? [String: Any] { restoreStep(s, agent: false) }
     }
 
-    func redoUserChange() {
-        guard undoState.canRedo, let s = history("redo", token: EditHistory.token(), snap: makeSnapshot()) else { return }
-        restoring { restore(s) }
-    }
-
-    private func restoring(_ f: () -> Void) {
+    /// Puts back a snapshot the core's history handed back (an undo or redo, the toast's Undo, the undo tools).
+    func restoreStep(_ s: [String: Any], agent: Bool) {
         restoringUndo = true
-        f()
+        restore(s)
         restoringUndo = false
+        if agent { agentToast = nil }
+        noteHistory(EditHistory.call(["op": "state"]))
         undoVersion += 1
     }
 
-    func restore(_ s: AgentSnapshot) {
+    /// The chart through `take` (a core session holding the state now and one holding the snapshot's), the rest
+    /// through the Store's setters.
+    private func restore(_ snap: [String: Any]) {
+        guard let text = snap["chart"] as? String, let o = snap["shell"],
+              let d = try? JSONSerialization.data(withJSONObject: o), let s = try? JSONDecoder().decode(ShellSnapshot.self, from: d) else { return }
         // Grids first (window frames stay where they are now), then the live chart's own setup.
         for w in s.windows {
             guard let i = windowIndex(w.id) else { continue }
@@ -147,22 +226,22 @@ extension Store {
             chartWindows[i] = restored
         }
         if let w = windowIndex(liveWindow), !chartWindows[w].cells.indices.contains(chartWindows[w].active) { chartWindows[w].active = 0 }
-        var layout = s.layout; layout.symbol = s.symbol; layout.compares = s.compares
-        applyCell(layout)
-        extendedHours = s.layout.extendedHours
+        let c = CoreChart(dark: false)
+        let before: [String: Any] = c.sessionSnapshot(chartState()), after: [String: Any] = c.sessionSnapshot(text)
+        take(before, after, changes: [:])
+        if layerOrder != s.layers { layerOrder = s.layers }
         scheduleGridSave()
-        if selectedSymbol != s.symbol { selectedSymbol = s.symbol }
-        if compareSymbols != s.compares { compareSymbols = s.compares }
-        drawings = s.drawings
+        if drawings != s.drawings { drawings = s.drawings }
         if watchlists != s.watchlists { watchlists = s.watchlists }
         selectedListID = s.selectedList
         options.strategy = s.strategy
         if zoomBars != s.zoomBars { zoomBars = s.zoomBars; priceScaleVersion += 1 }
-        if let t = s.customThemes, t != CustomThemes.shared.families {
-            CustomThemes.shared.set(t)
+        if s.customThemes != CustomThemes.shared.families {
+            CustomThemes.shared.set(s.customThemes)
             dropMissingCustomThemes()
         }
-        if let f = s.indexFeeds, f != LocalPrefs.shared.stringMap("index.feeds") {
+        if s.indexFeeds != LocalPrefs.shared.stringMap("index.feeds") {
+            let f = s.indexFeeds
             LocalPrefs.shared.set(f.isEmpty ? nil : f, forKey: "index.feeds")
             for sym in Set(f.keys).union(Set(watchlists.flatMap(\.symbols).map { $0.uppercased() })) where IndexCFD.family(sym) != nil {
                 BarCache.shared.remove(symbol: sym)
@@ -170,7 +249,8 @@ extension Store {
             cryptoFeedVersion += 1
             updateCryptoSubscriptions()
         }
-        if let f = s.cryptoFeeds, f != (LocalPrefs.shared.stringMap("crypto.feeds")) {
+        if s.cryptoFeeds != LocalPrefs.shared.stringMap("crypto.feeds") {
+            let f = s.cryptoFeeds
             LocalPrefs.shared.set(f.isEmpty ? nil : f, forKey: "crypto.feeds")
             for sym in Set(f.keys).union(Set(watchlists.flatMap(\.symbols).map { $0.uppercased() })) where SymbolMap.cryptoProduct(sym) != nil {
                 BarCache.shared.remove(symbol: sym)
@@ -179,33 +259,24 @@ extension Store {
             updateCryptoSubscriptions()
             Task { await reloadAll() }
         }
-        if let m = s.magnetMode, MagnetState.shared.mode != m { MagnetState.shared.mode = m }
-        if let (o, off) = s.dataSources, BrokerHub.shared.order != o || BrokerHub.shared.disabled != off {
-            BrokerHub.shared.order = o; BrokerHub.shared.disabled = off
+        let off = Set(s.brokersOff)
+        if BrokerHub.shared.order != s.brokerOrder || BrokerHub.shared.disabled != off {
+            BrokerHub.shared.order = s.brokerOrder; BrokerHub.shared.disabled = off
         }
-        if let z = s.timeZone, chartTimeZone != z { chartTimeZone = z }
-        if let v = s.showLocalTime, showLocalTime != v { showLocalTime = v }
-        if let v = s.rightMargin, rightMargin != v { rightMargin = v }
-        if let g = s.general {
-            if LocalPrefs.shared.bool("flashTicks") != g.flash { LocalPrefs.shared.set(g.flash, forKey: "flashTicks") }
-            if showFuturesNames != g.futuresNames { showFuturesNames = g.futuresNames }
-            if CloudSync.shared.enabled != g.sync { CloudSync.shared.setEnabled(g.sync) }
+        if LocalPrefs.shared.bool("flashTicks") != s.flash { LocalPrefs.shared.set(s.flash, forKey: "flashTicks") }
+        if showFuturesNames != s.futuresNames { showFuturesNames = s.futuresNames }
+        if CloudSync.shared.enabled != s.sync { CloudSync.shared.setEnabled(s.sync) }
+        if portfolios != s.portfolios { portfolios = s.portfolios }
+        if layouts != s.layouts || currentLayoutID != s.currentLayout {
+            layouts = s.layouts; currentLayoutID = s.currentLayout; saveLayouts()
         }
-        if let v = s.portfolios, portfolios != v { portfolios = v }
-        if let (ls, cur) = s.savedLayouts, layouts != ls || currentLayoutID != cur {
-            layouts = ls; currentLayoutID = cur; saveLayouts()
-        }
-        if let (m, l, d) = s.theme {
-            if lightTheme != l { lightTheme = l }
-            if darkTheme != d { darkTheme = d }
-            if appearance != m { appearance = m }
-        }
-        if let e = s.extHours, e.0 != extHoursColor || e.1 != extHoursOpacity { extHoursColor = e.0; extHoursOpacity = e.1 }
-        if let (c, n, all) = s.chainView {
-            if options.columns != c { options.columns = c }
-            if options.strikeCount != n { options.strikeCount = n }
-            if options.allStrikes != all { options.allStrikes = all }
-        }
+        if lightTheme != s.lightTheme { lightTheme = s.lightTheme }
+        if darkTheme != s.darkTheme { darkTheme = s.darkTheme }
+        if appearance != s.appearance { appearance = s.appearance }
+        if s.extHoursColor != extHoursColor || s.extHoursOpacity != extHoursOpacity { extHoursColor = s.extHoursColor; extHoursOpacity = s.extHoursOpacity }
+        if options.columns != s.columns { options.columns = s.columns }
+        if options.strikeCount != s.strikeCount { options.strikeCount = s.strikeCount }
+        if options.allStrikes != s.allStrikes { options.allStrikes = s.allStrikes }
         if options.saved != s.savedStrategies { options.saved = s.savedStrategies; options.persist() }
     }
 }

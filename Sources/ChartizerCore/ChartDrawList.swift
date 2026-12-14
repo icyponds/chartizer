@@ -39,6 +39,14 @@ final class CoreChart {
         return String(cString: p)
     }
 
+    /// The session's state after mirroring `state` (a Store's `chartState`), as `take` reads it.
+    func sessionSnapshot(_ state: String) -> [String: Any] {
+        mirrorState(state)
+        guard let t = control("{\"command\":\"snapshot\"}"), let r = (try? JSONSerialization.jsonObject(with: Data(t.utf8))) as? [String: Any]
+        else { return [:] }
+        return r["result"] as? [String: Any] ?? [:]
+    }
+
     /// The chart's input, mirrored when it changed: bars, compare bars, and the rest as the Mac's JSON shapes.
     struct Input {
         var symbol: String

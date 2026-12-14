@@ -113,9 +113,8 @@ final class Store {
     var lastUpdate: Date?
 
     @ObservationIgnored private var loaded = false
-    // Undo / redo of the person's and agents' changes (AgentState.swift): the steps are the core's edit history, the
-    // snapshots its tokens stand for are kept here.
-    @ObservationIgnored var undoSnapshots: [UInt64: AgentSnapshot] = [:]
+    // Undo / redo of the person's and agents' changes (AgentState.swift): the steps and their snapshots are the core's
+    // edit history; what it said last about undo and redo.
     @ObservationIgnored var undoState = (canUndo: false, canRedo: false)
     @ObservationIgnored var restoringUndo = false
     var undoVersion = 0
@@ -788,15 +787,21 @@ final class Store {
 
     /// Everything back to the shipped defaults (Defaults.swift). Watchlists, drawings and layouts are kept.
     func resetToDefaults() {
-        locked = Defaults.locked; logScale = Defaults.logScale; percentScale = Defaults.percentScale
-        inverted = Defaults.inverted; autoScale = Defaults.autoScale
-        movingAverages = Defaults.movingAverages; studies = Defaults.studies; interval = Defaults.interval
+        // The chart's options, indicators, moving averages, timeframe and preferences: the core resets a session that
+        // holds the Store's chart (control.rs reset_to_defaults), and what it changed comes back through `take`.
+        let c = CoreChart(dark: false)
+        c.mirrorState(chartState())
+        let req: String = "{\"command\":\"reset_to_defaults\",\"args\":{},\"state\":{\"withSnapshot\":true,\"shellUndo\":true}}"
+        if let t = c.control(req), let r = (try? JSONSerialization.jsonObject(with: Data(t.utf8))) as? [String: Any],
+           let b = r["before"] as? [String: Any], let a = r["snapshot"] as? [String: Any] {
+            take(b, a, changes: r["changes"] as? [String: Any] ?? [:])
+        }
+        locked = Defaults.locked
         IndicatorDefaults.clearAll()
-        chartStyle = Defaults.chartStyle
         appearance = Defaults.appearance; lightTheme = Defaults.lightTheme; darkTheme = Defaults.darkTheme
         extHoursColor = Defaults.extHoursColor; extHoursOpacity = Defaults.extHoursOpacity
         zoomBars = [:]
-        compareSymbols = []; compareBars = [:]
+        compareBars = [:]
         if let w = windowIndex(liveWindow) {
             chartWindows[w].sync = GridSync(); chartWindows[w].showWatchlist = Defaults.showWatchlist
         }
@@ -804,9 +809,8 @@ final class Store {
         LocalPrefs.shared.reset()
         MagnetState.shared.mode = Defaults.magnetMode
         CloudSync.shared.setEnabled(Defaults.iCloudSync)
-        hiddenSeries = []; collapsedSections = []; layerOrder = Defaults.layerOrder
-        chartTimeZone = Defaults.chartTimeZone; showLocalTime = Defaults.showLocalTime; rightMargin = Defaults.rightMargin; LocalPrefs.shared.set(nil, forKey: "chart.timeZoneRecents")
-        extendedHours = Defaults.extendedHours
+        collapsedSections = []; layerOrder = Defaults.layerOrder
+        LocalPrefs.shared.set(nil, forKey: "chart.timeZoneRecents")
         favoriteIntervals = Defaults.favoriteIntervals
         savedWatchlistWidth = nil
         colWidths = Store.defaultColWidths

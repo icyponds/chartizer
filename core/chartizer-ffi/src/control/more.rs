@@ -563,29 +563,43 @@ pub(super) fn note_edit(ctx: &mut Ctx) -> Value {
     json!({"ok": true, "result": edit_state(), "mutates": false, "changes": {}})
 }
 
-/// The edit history for a shell that keeps its own state (the Mac until its chart runs on the core's session): the
-/// stacks hold the shell's tokens, one per snapshot it took and keeps; the core decides what is a step (a burst within a
-/// second is one), what an undo or redo puts back, and when a snapshot is forgotten. The hidden command `history`:
-/// `{"op":"note","token"}` before the person's change (`pushed`: keep the snapshot under that token), `{"op":"undo" |
-/// "redo","token"}` with a token for the state now (`restore`: the token to put back, null when there is nothing),
-/// `{"op":"agent","token"}` before an agent's change and `{"op":"agent_undo"}` (the toast's Undo and the undo tool),
-/// `{"op":"state"}`, `{"op":"clear"}`. Every answer has `dropped` (tokens no stack holds any more), `can_undo`,
-/// `can_redo` and `agent_depth`.
+/// The edit history for a shell that keeps its own state (the Mac's and the iPhone's Store): the core keeps the
+/// snapshots the shell hands it (JSON, the shell's own encoding of what it puts back), decides what is a step (a burst
+/// within a second is one), what an undo or redo puts back, and when a snapshot is forgotten. The hidden command
+/// `history`: `{"op":"note","snap"}` before the person's change (`pushed`: it started a step and kept `snap`),
+/// `{"op":"undo" | "redo","snap"}` with the state now (`restore`: the snapshot to put back, null when there is
+/// nothing), `{"op":"agent","snap"}` before an agent's change and `{"op":"agent_undo"}` (the toast's Undo and the undo
+/// tool), `{"op":"state"}`, `{"op":"clear"}`. `snap` may be left out of note: then `pushed` asks for it, sent with
+/// `{"op":"keep","snap"}` (a snapshot is only built when a step starts). Every answer has `can_undo`, `can_redo` and
+/// `agent_depth`.
 struct Tokens {
     undo: Vec<u64>,
     redo: Vec<u64>,
     agent: Vec<u64>,
     last_note: f64,
+    next: u64,
+    /// The snapshot behind each token a stack holds; `pending`: a note's token waiting for its snapshot.
+    snaps: std::collections::BTreeMap<u64, Value>,
+    pending: Option<u64>,
 }
 
-static TOKENS: Mutex<Tokens> = Mutex::new(Tokens { undo: vec![], redo: vec![], agent: vec![], last_note: 0.0 });
+static TOKENS: Mutex<Tokens> =
+    Mutex::new(Tokens { undo: vec![], redo: vec![], agent: vec![], last_note: 0.0, next: 1, snaps: std::collections::BTreeMap::new(), pending: None });
 /// The Mac's depths: 50 steps of the person's changes, 30 of an agent's.
 const TOKEN_DEPTH: usize = 50;
 const AGENT_TOKEN_DEPTH: usize = 30;
 
 pub(super) fn history(a: &Args) -> Value {
-    let Ok(mut t) = TOKENS.lock() else { return json!({"ok": false, "error": "Busy"}) };
-    let token = a.f64("token").map(|x| x as u64);
+    match history_op(a.str("op").as_deref().unwrap_or(""), a.0.get("snap").filter(|v| !v.is_null()).cloned()) {
+        Ok(m) => json!({"ok": true, "result": m}),
+        Err(e) => json!({"ok": false, "error": e}),
+    }
+}
+
+/// One step of the history (see `history`).
+pub(super) fn history_op(op: &str, snap: Option<Value>) -> Result<Map<String, Value>, String> {
+    let Ok(mut guard) = TOKENS.lock() else { return Err("Busy".into()) };
+    let t = &mut *guard;
     let mut dropped: Vec<u64> = vec![];
     let mut out = Map::new();
     let trim = |v: &mut Vec<u64>, depth: usize, dropped: &mut Vec<u64>| {
@@ -594,45 +608,55 @@ pub(super) fn history(a: &Args) -> Value {
             dropped.extend(v.drain(..n - depth));
         }
     };
-    match a.str("op").as_deref().unwrap_or("") {
+    let fresh = |t: &mut Tokens, snap: Option<Value>| {
+        let tok = t.next;
+        t.next += 1;
+        if let Some(v) = snap {
+            t.snaps.insert(tok, v);
+        }
+        tok
+    };
+    match op {
         "note" => {
-            let Some(tok) = token else { return json!({"ok": false, "error": "token is required"}) };
             let n = now();
-            let fresh = n - t.last_note > 1.0;
-            if fresh {
+            let start = n - t.last_note > 1.0;
+            if start {
+                let has = snap.is_some();
+                let tok = fresh(t, snap);
+                if !has {
+                    t.pending = Some(tok);
+                }
                 t.undo.push(tok);
                 trim(&mut t.undo, TOKEN_DEPTH, &mut dropped);
                 dropped.append(&mut t.redo);
             }
             t.last_note = n;
-            out.insert("pushed".into(), json!(fresh));
+            out.insert("pushed".into(), json!(start));
         }
-        op @ ("undo" | "redo") => {
-            let Some(tok) = token else { return json!({"ok": false, "error": "token is required"}) };
+        "keep" => {
+            if let (Some(tok), Some(v)) = (t.pending.take(), snap) {
+                t.snaps.insert(tok, v);
+            }
+        }
+        "undo" | "redo" => {
             let redo = op == "redo";
             let popped = if redo { t.redo.pop() } else { t.undo.pop() };
-            match popped {
-                Some(p) => {
-                    if redo { t.undo.push(tok) } else { t.redo.push(tok) }
-                    dropped.push(p); // the shell restores it and forgets it
-                    out.insert("restore".into(), json!(p));
-                }
-                None => {
-                    dropped.push(tok);
-                    out.insert("restore".into(), Value::Null);
-                }
+            let back = popped.map(|p| t.snaps.remove(&p).unwrap_or(Value::Null));
+            if back.is_some() {
+                let tok = fresh(t, snap);
+                if redo { t.undo.push(tok) } else { t.redo.push(tok) }
             }
+            out.insert("restore".into(), back.unwrap_or(Value::Null));
             t.last_note = 0.0; // the next change is a new step
         }
         "agent" => {
-            let Some(tok) = token else { return json!({"ok": false, "error": "token is required"}) };
+            let tok = fresh(t, snap);
             t.agent.push(tok);
             trim(&mut t.agent, AGENT_TOKEN_DEPTH, &mut dropped);
         }
         "agent_undo" => {
-            let p = t.agent.pop();
-            dropped.extend(p);
-            out.insert("restore".into(), json!(p));
+            let back = t.agent.pop().map(|p| t.snaps.remove(&p).unwrap_or(Value::Null));
+            out.insert("restore".into(), back.unwrap_or(Value::Null));
         }
         "state" => {}
         "clear" => {
@@ -641,15 +665,36 @@ pub(super) fn history(a: &Args) -> Value {
             dropped.append(&mut t.agent);
             t.last_note = 0.0;
         }
-        other => return json!({"ok": false, "error": format!("Unknown history op {other}")}),
+        other => return Err(format!("Unknown history op {other}")),
     }
-    // A token another stack still holds stays (the shell keeps its snapshot).
-    dropped.retain(|d| !t.undo.contains(d) && !t.redo.contains(d) && !t.agent.contains(d));
-    out.insert("dropped".into(), json!(dropped));
+    for d in dropped {
+        t.snaps.remove(&d);
+        if t.pending == Some(d) {
+            t.pending = None;
+        }
+    }
     out.insert("can_undo".into(), json!(!t.undo.is_empty()));
     out.insert("can_redo".into(), json!(!t.redo.is_empty()));
     out.insert("agent_depth".into(), json!(t.agent.len()));
-    json!({"ok": true, "result": out})
+    Ok(out)
+}
+
+/// undo, undo_edit and redo_edit for a shell whose history is the token one (`state.shellSnap`: the state now, for
+/// the redo / undo stack): the snapshot to put back comes back as `changes.restore`.
+pub(super) fn shell_step(ctx: &mut Ctx, name: &str) -> R {
+    let op = match name {
+        "undo" => "agent_undo",
+        "redo_edit" => "redo",
+        _ => "undo",
+    };
+    let snap = if op == "agent_undo" { None } else { Some(ctx.state["shellSnap"].clone()) };
+    let m = history_op(op, snap)?;
+    let back = m.get("restore").cloned().unwrap_or(Value::Null);
+    if back.is_null() {
+        return Err(if op == "redo" { "Nothing to redo" } else { "Nothing to undo" }.into());
+    }
+    ctx.changes.insert("restore".into(), back);
+    Ok(if op == "agent_undo" { json!("undone") } else { json!({"can_undo": m["can_undo"], "can_redo": m["can_redo"]}) })
 }
 
 /// Forgets the edit history and the builder (tests).
@@ -1209,17 +1254,24 @@ fn portfolio_series(ctx: &mut Ctx, a: &Args) -> R {
         .iter()
         .find(|p| p.name.eq_ignore_ascii_case(n.trim()) || p.symbol().eq_ignore_ascii_case(n.trim()) || p.id.eq_ignore_ascii_case(n.trim()))
         .cloned()
-        .ok_or_else(|| format!("No portfolio {n}"))?;
+        .ok_or_else(|| format!("No portfolio {n}; there are: {}", file.portfolios.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")))?;
     let iv = a.str("timeframe").and_then(|t| Interval::from_name(&t)).unwrap_or(Interval::D1);
     let res = if ctx.demo {
         chartizer_data::portfolio::series(&p, iv, &DemoLeaf)
+    } else if let Some(r) = super::mac_data::routed(ctx) {
+        // The shell's routing (the Mac's charts: brokers first, its extended-hours setting).
+        let leaf = chartizer_data::router::RouteLeaf::new(r.r, r.tz);
+        let res = chartizer_data::portfolio::series(&p, iv, &leaf);
+        r.note(leaf.take_notes());
+        r.finish(ctx);
+        res
     } else {
         chartizer_data::portfolio::series(&p, iv, &chartizer_data::portfolio::Net { extended: false })
     }
     .map_err(|e| e.to_string())?;
     let count = a.f64("count").unwrap_or(30.0).max(1.0) as usize;
     let nv = if a.bool("net_volume") == Some(true) || a.str("mode").is_some() {
-        let q = json!({"command": "get_net_volume", "args": {"symbol": p.symbol(), "timeframe": iv.name(), "count": count}, "state": {"demo": ctx.demo, "portfolios": ctx.portfolios_text()}});
+        let q = json!({"command": "get_net_volume", "args": {"symbol": p.symbol(), "timeframe": iv.name(), "count": count}, "state": {"demo": ctx.demo, "portfolios": ctx.portfolios_text(), "route": ctx.state["route"]}});
         let mut q = q;
         if let Value::Object(m) = &a.0 {
             for k in ["mode", "all_venues", "perps", "filter_outliers", "exclude_venues"] {

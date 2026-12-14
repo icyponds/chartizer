@@ -11,11 +11,13 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
   where practical: Foundation only, no AppKit/UIKit/SwiftUI in that logic, so a later port stays cheap.
 - `Sources/Chartizer`: the Mac app's shell (windows, menus, settings) and the MCP server (Control.swift and the
   *Commands.swift files run the commands that act on the app's own state; CoreControl.swift serves the core's tool
-  list, has the core check every call's parameters and run the data commands, and runs the live chart's commands
-  that have moved on its session, `runOnChart`: the Store's settings go in with the request (`chartState`), what
-  the command changed comes back through the Store's setters (`take`), so undo and saving stay the Store's; the
-  watchlist, layout, theme, portfolio and settings commands go the same way, without a chart too: `runOnFiles`,
-  `takeFiles`). SwiftPM builds it as one module together with ChartizerCore, so nothing needs `public`.
+  list, has the core check every call's parameters and run the data commands (bars, quotes, net volume, portfolio
+  series and volume profiles through the core's router with the Store's routing, `state.route`), and runs the live
+  chart's commands that have moved on its session, `runOnChart`: the Store's settings go in with the request
+  (`Store.chartState`), what the command changed comes back through the Store's setters (`Store.take`), so saving
+  stays the Store's; the watchlist, layout, theme, portfolio and settings commands go the same way, without a chart
+  too: `runOnFiles`, `takeFiles`; the undo tools run on the core's edit history, `runOnHistory`). SwiftPM builds it
+  as one module together with ChartizerCore, so nothing needs `public`.
 - `core/chartizer-mcp`: the stdio bridge for MCP clients (Rust; `./build.sh` puts it in the app bundle as
   `Contents/MacOS/chartizer-mcp`; the Linux and Windows builds ship the same binary).
 - `Sources/ChartizerMobile`: the iOS app's shell (tab bar: watchlists, chart, search, settings). Project in
@@ -90,11 +92,12 @@ Native SwiftUI macOS charting app. Build with `./build.sh` (produces `dist/Chart
 - Each new feature ships with matching `chartizer-mcp` tools, in the same commit or the next one: anything a user can
   do or read in the app, an agent can too. The tool (name, description, parameters, `mutates`) goes in the core's
   registry (core/chartizer-ffi/src/control.rs or control/shared.rs; every platform serves it); on the Mac the command
-  runs in `AppCommands.all` (Control.swift) unless the core runs it (`CoreControl.runByCore`, `runOnChart`). ControlToolsTests checks
+  runs in `AppCommands.all` (Control.swift) unless the core runs it (`CoreControl.runByCore`, `runOnChart`, `runOnHistory`). ControlToolsTests checks
   the Mac serves the recorded list and that every tool has a runner.
-- Commands that change state go through the undo snapshot (`mutates: true`); extend `AgentSnapshot` when a feature
-  adds state it doesn't cover yet. The steps (bursts, redo, depths) are the core's edit history (`history`, tokens for
-  the Store's snapshots).
+- Commands that change state go through the undo snapshot (`mutates: true`); extend `ShellSnapshot` (AgentState.swift)
+  when a feature adds state that neither it nor the chart's `chartState` covers. The steps (bursts, redo, depths) and
+  the snapshots are the core's edit history (`history`); a snapshot goes back through `Store.take` like a command's
+  change.
 - Document new tools in the README's "AI control (MCP)" section.
 
 ## Definition of done

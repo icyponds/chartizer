@@ -42,12 +42,6 @@ func parseInterval(_ s: String) -> Interval? {
     return Interval.allCases.first { $0.rawValue.lowercased() == s.lowercased() }
 }
 
-private func studyKind(_ s: String) -> StudyKind? {
-    let l = s.lowercased()
-    return StudyKind.allCases.first { $0.rawValue.lowercased() == l || $0.short.lowercased() == l }
-        ?? StudyKind.allCases.first { $0.rawValue.lowercased().contains(l) || $0.keywords.contains(l) }
-}
-
 @MainActor
 enum AppCommands {
     static func find(_ name: String) -> AppCommand? { all.first { $0.name == name } }
@@ -60,14 +54,6 @@ enum AppCommands {
             return d
          },
          "custom": !s.layerOrder.isEmpty]
-    }
-
-    /// The study an `id` names: its id, else the first of that kind.
-    private static func study(_ store: Store, _ a: CommandArgs) throws -> Int {
-        let key = try a.string("id")
-        if let i = store.studies.firstIndex(where: { $0.id.uuidString == key.uppercased() }) { return i }
-        if let k = studyKind(key), let i = store.studies.firstIndex(where: { $0.kind == k }) { return i }
-        throw ControlError("No indicator \(key) on the chart")
     }
 
     static func gridInfo(_ s: Store, _ id: UUID) -> Any {
@@ -227,55 +213,9 @@ enum AppCommands {
             return gridInfo(s, id)
         })
         // State and data
-        c.append(AppCommand(name: "get_quotes") { (s: Store, a: CommandArgs) async throws -> Any in
-            let syms = (a.array("symbols") as? [String]) ?? []
-            let q = try await s.dataProvider.quotes(symbols: syms)
-            return Dictionary(uniqueKeysWithValues: q.map { ($0.key, ["price": $0.value.price, "previous_close": $0.value.previousClose,
-                                                                   "change": $0.value.change, "change_percent": $0.value.changePercent] as [String: Any]) })
-        })
-        c.append(AppCommand(name: "get_bars") { (s: Store, a: CommandArgs) async throws -> Any in
-            let sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
-            var iv = s.interval
-            if let t = a.optString("timeframe") { guard let p = parseInterval(t) else { throw ControlError("Unknown timeframe \(t)") }; iv = p }
-            let b = Array(try await s.dataProvider.bars(symbol: sym, interval: iv).suffix(min(max(a.int("count") ?? 200, 1), 5000)))
-            return ["symbol": sym, "timeframe": iv.rawValue, "t": b.map { Int($0.time.timeIntervalSince1970) }, "o": b.map(\.open), "h": b.map(\.high),
-                    "l": b.map(\.low), "c": b.map(\.close), "v": b.map(\.volume)]
-        })
         c.append(AppCommand(name: "screenshot") { (_: Store, _: CommandArgs) async throws -> Any in
             guard let png = windowPNG() else { throw ControlError("No window to capture") }
             return ["image_png_base64": png.base64EncodedString()]
-        })
-
-        // Indicators
-        c.append(AppCommand(name: "get_volume_profile") { (s: Store, a: CommandArgs) async throws -> Any in
-            let st = s.studies[try study(s, a)]
-            guard st.kind == .vpFixed || st.kind == .vpVisible else { throw ControlError("\(st.kind.rawValue) is not a volume profile") }
-            let bars = s.bars, iv = s.interval, sym = s.barsSymbol ?? ""
-            guard !bars.isEmpty else { throw ControlError("No bars on the chart yet") }
-            let utc = SymbolMap.cryptoProduct(sym) != nil
-            func date(_ k: String) -> Date? { a.optString(k).flatMap { ISO8601DateFormatter().date(from: $0) ?? { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f.date(from: $0) }($0) } }
-            let srcPeriod = st.kind == .vpFixed ? st.profilePeriod(chart: iv) : (VolumeProfile.periods.last { VolumeProfile.span($0) <= VolumeProfile.span(iv) * 150 } ?? .d1)
-            let srcIv = VolumeProfile.source(period: srcPeriod, chart: iv)
-            let fine = srcIv == nil ? nil : try? await BarCache.shared.bars(sym, srcIv!, maxAge: 300, provider: s.dataProvider)
-            var profiles: [VPProfile] = []
-            if st.kind == .vpFixed {
-                profiles = Array(VolumeProfile.fixed(chart: bars, fine: fine, chartInterval: iv, period: st.profilePeriod(chart: iv),
-                                                     rows: st.n(0), valueArea: st.p(1), utc: utc).suffix(max(1, a.int("count") ?? 1)))
-            } else {
-                let from = date("from") ?? bars[max(0, bars.count - 150)].time, to = date("to")
-                let src: [Bar] = fine.flatMap { f in f.first.map { $0.time <= from } == true ? f : nil } ?? bars
-                if let p = VolumeProfile.build(ArraySlice(src), rows: st.n(0), valueArea: st.p(1), from: from, to: to) { profiles = [p] }
-            }
-            let iso = ISO8601DateFormatter()
-            return ["source": srcIv.map { fine == nil ? "chart bars (\($0.rawValue) not available)" : "\($0.rawValue) bars" } ?? "chart bars (\(iv.rawValue))",
-                    "profiles": profiles.map { p -> [String: Any] in
-                        var d: [String: Any] = ["start": iso.string(from: p.start), "end": iso.string(from: p.end), "poc": p.pocPrice,
-                                                "value_area_high": p.vah, "value_area_low": p.val, "total_volume": p.total]
-                        if a.bool("rows") != false {
-                            d["rows"] = p.rows.enumerated().map { k, r in ["low": p.price(row: Double(k)), "high": p.price(row: Double(k + 1)), "up": r.up, "down": r.down] }
-                        }
-                        return d
-                    }]
         })
 
         // Panels and settings
@@ -305,23 +245,8 @@ enum AppCommands {
         c.append(AppCommand(name: "reset_to_defaults") { (s: Store, _: CommandArgs) async throws -> Any in
             s.resetToDefaults(); return "reset"
         })
-        c.append(AppCommand(name: "undo") { (s: Store, _: CommandArgs) async throws -> Any in
-            guard s.undoAgentChange() else { throw ControlError("Nothing to undo") }
-            return "undone"
-        })
         OptionsCommands.add(&c)
-        PortfolioCommands.add(&c)
         SettingsCommands.add(&c)
-        c.append(AppCommand(name: "undo_edit") { (s: Store, _: CommandArgs) async throws -> Any in
-            guard s.canUndo else { throw ControlError("Nothing to undo") }
-            s.undoUserChange()
-            return ["can_undo": s.canUndo, "can_redo": s.canRedo]
-        })
-        c.append(AppCommand(name: "redo_edit") { (s: Store, _: CommandArgs) async throws -> Any in
-            guard s.canRedo else { throw ControlError("Nothing to redo") }
-            s.redoUserChange()
-            return ["can_undo": s.canUndo, "can_redo": s.canRedo]
-        })
         c.append(AppCommand(name: "list_data_sources") { (s: Store, a: CommandArgs) async throws -> Any in
             let hub = BrokerHub.shared, sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
             let list: [[String: Any]] = hub.order.enumerated().map { i, b in
@@ -394,6 +319,7 @@ enum AppCommands {
     /// Runs a command for an agent: the core checks the arguments (or runs it), then toast and undo snapshot for changes.
     static func run(_ name: String, _ args: [String: Any], store: Store) async throws -> Any {
         if CoreControl.runByCore.contains(name) { return try await CoreControl.run(name, args, store: store) }
+        if CoreControl.runOnHistory.contains(name) { return try CoreControl.runHistory(name, args, store: store) }
         let checked = try CoreControl.check(name, args)
         let onChart: Bool = CoreControl.runOnChart.contains(name)
         let c: AppCommand? = find(name)

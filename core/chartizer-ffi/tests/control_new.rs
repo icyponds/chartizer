@@ -142,41 +142,55 @@ fn mac_arguments() {
     assert!(l["error"].as_str().unwrap_or("").contains("Default"), "{l}");
 }
 
-/// The edit history for a shell that keeps its own snapshots (the Mac): tokens, bursts, redo, the agent's stack.
+/// The edit history for a shell that keeps its own state (the Mac): the core keeps its snapshots, makes bursts one
+/// step, keeps redo and the agent's stack, and hands back the snapshot to restore.
 #[test]
 fn token_history() {
     let h = |args: Value| run(None, &json!({"command": "history", "args": args}))["result"].clone();
     h(json!({"op": "clear"}));
-    assert_eq!(h(json!({"op": "note", "token": 1}))["pushed"], true);
+    assert_eq!(h(json!({"op": "note", "snap": {"n": 1}}))["pushed"], true);
     // Within a second: the same step.
-    let r = h(json!({"op": "note", "token": 2}));
+    let r = h(json!({"op": "note", "snap": {"n": 2}}));
     assert_eq!(r["pushed"], false);
     assert_eq!(r["can_undo"], true);
-    // Undo puts token 1 back and keeps 3 (the state now) for redo.
-    let r = h(json!({"op": "undo", "token": 3}));
-    assert_eq!(r["restore"], 1);
-    assert_eq!(r["dropped"], json!([1]));
+    // Undo puts snapshot 1 back and keeps the state now for redo.
+    let r = h(json!({"op": "undo", "snap": {"n": 3}}));
+    assert_eq!(r["restore"], json!({"n": 1}));
     assert_eq!((r["can_undo"].clone(), r["can_redo"].clone()), (json!(false), json!(true)));
-    let r = h(json!({"op": "undo", "token": 4}));
+    let r = h(json!({"op": "undo", "snap": {"n": 4}}));
     assert_eq!(r["restore"], Value::Null);
-    assert_eq!(r["dropped"], json!([4]));
-    let r = h(json!({"op": "redo", "token": 5}));
-    assert_eq!(r["restore"], 3);
+    let r = h(json!({"op": "redo", "snap": {"n": 5}}));
+    assert_eq!(r["restore"], json!({"n": 3}));
     assert_eq!(r["can_undo"], true);
     // A new change after an undo starts a step at once and forgets the redo side.
-    h(json!({"op": "undo", "token": 6}));
-    let r = h(json!({"op": "note", "token": 7}));
+    h(json!({"op": "undo", "snap": {"n": 6}}));
+    let r = h(json!({"op": "note"}));
     assert_eq!(r["pushed"], true);
-    assert_eq!(r["dropped"], json!([6]));
     assert_eq!(r["can_redo"], false);
+    // A note without its snapshot asks for it (built only when a step starts).
+    h(json!({"op": "keep", "snap": {"n": 7}}));
+    assert_eq!(h(json!({"op": "undo", "snap": {"n": 8}}))["restore"], json!({"n": 7}));
     // The agent's stack: 30 deep.
     for t in 100..135 {
-        h(json!({"op": "agent", "token": t}));
+        h(json!({"op": "agent", "snap": {"n": t}}));
     }
     let r = h(json!({"op": "state"}));
     assert_eq!(r["agent_depth"], 30);
-    assert_eq!(h(json!({"op": "agent_undo"}))["restore"], 134);
+    assert_eq!(h(json!({"op": "agent_undo"}))["restore"], json!({"n": 134}));
     assert_eq!(h(json!({"op": "bogus"})), Value::Null);
+    // The undo tools on that history.
+    h(json!({"op": "note", "snap": {"n": 1}}));
+    let st = json!({"shellHistory": true, "shellSnap": {"n": 9}});
+    let r = run(None, &json!({"command": "undo", "args": {}, "state": st}));
+    assert_eq!((r["result"].clone(), r["changes"]["restore"].clone()), (json!("undone"), json!({"n": 133})));
+    let r = run(None, &json!({"command": "undo_edit", "args": {}, "state": st}));
+    assert_eq!(r["changes"]["restore"], json!({"n": 1}), "{r}");
+    assert_eq!(r["result"], json!({"can_undo": false, "can_redo": true}));
+    let r = run(None, &json!({"command": "redo_edit", "args": {}, "state": st}));
+    assert_eq!(r["changes"]["restore"], json!({"n": 9}));
     h(json!({"op": "clear"}));
     assert_eq!(h(json!({"op": "agent_undo"}))["restore"], Value::Null);
+    let r = run(None, &json!({"command": "undo", "args": {}, "state": st}));
+    assert_eq!(r["error"], "Nothing to undo");
+    assert_eq!(run(None, &json!({"command": "redo_edit", "args": {}, "state": st}))["error"], "Nothing to redo");
 }

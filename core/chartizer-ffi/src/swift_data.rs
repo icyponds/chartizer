@@ -223,7 +223,7 @@ pub extern "C" fn cz_http_reply(slot: *mut c_void, status: i32, body: *const u8,
 
 /// A routed call's settings: the feed picks from prefs.json (as the shell holds them) loaded, the chart's ETH setting,
 /// brokers first or not.
-fn route_setup(v: &Value) -> (chartizer_data::router::Route, chartizer_data::router::Notes) {
+pub(crate) fn route_setup(v: &Value) -> (chartizer_data::router::Route, chartizer_data::router::Notes) {
     let brokers = v["brokers"].as_bool().unwrap_or(false);
     if let Some(p) = v.get("prefs").filter(|p| p.is_object()) {
         chartizer_data::crypto::load_feeds(&p.to_string());
@@ -239,12 +239,12 @@ fn route_setup(v: &Value) -> (chartizer_data::router::Route, chartizer_data::rou
 }
 
 /// The device's zone the shell passed (`tz`), else the system's.
-fn route_tz(v: &Value) -> chrono_tz::Tz {
+pub(crate) fn route_tz(v: &Value) -> chrono_tz::Tz {
     v["tz"].as_str().and_then(|z| z.parse::<chrono_tz::Tz>().ok()).unwrap_or_else(chartizer_core::timezones::local_zone)
 }
 
 /// The notes (names, currencies, crypto sources) and, when brokers were asked, the hub's state.
-fn route_reply(mut out: Value, n: chartizer_data::router::Notes, r: chartizer_data::router::Route) -> Value {
+pub(crate) fn route_reply(mut out: Value, n: chartizer_data::router::Notes, r: chartizer_data::router::Route) -> Value {
     out["notes"] = json!({
         "currencies": n.currencies.iter().map(|(s, c)| (s.clone(), json!(c))).collect::<Map<_, _>>(),
         "names": n.names.iter().map(|(s, a, b, c)| (s.clone(), json!([a, b, c]))).collect::<Map<_, _>>(),

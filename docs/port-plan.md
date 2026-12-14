@@ -513,6 +513,25 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
       what only its windows know in `state.macShell`: grid, event card, windows, the active chart's saved width, the
       Options panel). The Swift runners, Study.info and AppCommands.state are gone. control-compare against (e2c):
       0 of 320 differ (30 new portfolio and settings calls).
+    - [x] (e4) Data commands and undo on the core: get_bars, get_quotes, get_net_volume and get_portfolio_series run
+      on cz_control through the core's router with the Store's routing (`state.route`: what RustRoute hands
+      routeBars / routeQuotes, so brokers first, the feed picks and extended hours as on the charts; what the router
+      learnt comes back as `changes.route` and is noted as after a chart's fetch; control/mac_data.rs, extras.rs
+      `net_volume_with`: each leg's and venue's bars through that routing, bucketed in the device's zone);
+      get_volume_profile builds the profiles in the core from the dates asked and the finer bars it fetches
+      (`state.macProfile`: the Store's studies and chart bars). The Mac's answer shapes and messages (get_net_volume's
+      whole-dollar rows and venue report, "mode: net, gross or holdings", "Unknown venue …", a portfolio named by its
+      name). undo, undo_edit and redo_edit run in the core on its edit history, which now keeps the snapshots too
+      (the Store's `undoSnapshots` and AgentSnapshot are gone: a snapshot is the Store's `chartState` plus a
+      Codable `ShellSnapshot`, handed to `history`; a step is built only when the core starts one, `keep`); putting
+      one back goes through `take` like a command's change (a throwaway session takes the state now and the
+      snapshot's, `snapshot` answers each, `Store.take` applies the difference), the rest through the Store's
+      setters. reset_to_defaults (the AI tool and the Settings button, Mac and iPhone): the core resets a session
+      holding the Store's chart (studies, compares, averages, style, scales, timeframe, preferences) and `take`
+      applies it; the shell's own parts (themes, grid, columns, iCloud) stay in Store.resetToDefaults. `take` and
+      `chartState` moved to ChartizerCore (Store). PortfolioCommands.swift and the Swift get_quotes / get_bars /
+      get_volume_profile / undo runners are gone. control-compare against (e3b): 0 of 347 differ apart from live
+      data (27 new data, volume profile and undo calls).
 
 ### 8. AI control
 - [x] The 46 Swift-only commands in the core (control/more.rs: same names, parameters, descriptions; window / tab
@@ -534,15 +553,16 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
   of the app's state (describe_symbol, get_estimates, get_events, get_financials, get_futures_curve, get_greeks,
   get_perp_stats, list_crypto_feeds, list_strategy_presets, search; their Swift copies are gone); Sources/ChartizerMCP
   replaced by core/chartizer-mcp in the bundle (same socket discovery and answers); the Mac's undo and redo (agent's
-  and the person's) on the core's edit history (`history`: the core keeps tokens, bursts, redo and depths, the Store
-  keeps the snapshots); the 62 older tools read as the Mac's (control/shared.rs, `swift_parity`: no differences) and
+  and the person's) on the core's edit history (`history`: the core keeps tokens, bursts, redo and depths, and since
+  (e4) the snapshots); the 62 older tools read as the Mac's (control/shared.rs, `swift_parity`: no differences) and
   take its parameters where the core has the state. `scripts/control-compare.py both` old vs new app: 271 of 272
   answers identical, the tool list being the one difference (get_timeframes). Keys, sign-ins, broker credentials, the
   FRED key and the AI-control switch stay unchangeable and unreadable via MCP.
 - [x] The Mac's session commands on cz_control (step 7 (e): (e1) the live chart's reads, (e2a)–(e2c) its changing
-  commands, (e3a) watchlists, layouts and themes, (e3b) portfolios, settings and get_state): the chart, indicator,
-  drawing, zoom / scale / pane, layout, watchlist, theme, portfolio and settings commands and get_state run in the
-  core with the Mac's answers (control-compare 0 of 320 differ); their Swift runners are gone. The Store stays the
+  commands, (e3a) watchlists, layouts and themes, (e3b) portfolios, settings and get_state, (e4) data, volume
+  profiles, undo and reset): the chart, indicator, drawing, zoom / scale / pane, layout, watchlist, theme, portfolio,
+  settings, data and undo commands and get_state run in the core with the Mac's answers (control-compare 0 of 347
+  differ apart from live data); their Swift runners are gone. The Store stays the
   owner of what they change (CoreControl `take` / `takeFiles`), so undo, redo and saving are unchanged. Done on the
   Mac only: set_theme `reset_colors` (the Store resets the colors), `set_price_scale indicator`, set_toggles `locked`.
 - [ ] Left in Swift on the Mac, each for a reason the core can't take over yet (everything they compute is already
@@ -553,11 +573,6 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
     panels. The core defines and checks them and keeps their shared rules (`pane_intervals`, `event_card`); the shell
     answers, as on Linux and Windows (`ShellHost`). The core's `validate` messages still differ from the Mac's (the
     Mac checks the window first, e.g. "No window 0; there are 1").
-  - Data through the Mac's broker routing (get_bars, get_quotes, get_net_volume, get_portfolio_series,
-    get_volume_profile): Swift fetches through RoutedProvider / BrokerHub (the data agent's chartizer-data routing
-    work). get_volume_profile also needs dates and finer bars the Mac fetches, where the core's profiles come from
-    the bars in view, and VolumeProfile.build is still a Swift fallback (`CHARTIZER_RUST_CORE_OFF`). They move when
-    the Mac's data goes through the core's router.
   - The Options panel (get_option_expiries, get_option_chain, build_strategy, apply_preset, add / remove_option_leg,
     get_payoff, set_payoff_range, set_option_columns, set_option_strikes, save / list / load / delete_strategy): they
     drive the panel's live state (the chain the Mac's routing loaded, the strategy being edited); the builder,
@@ -566,8 +581,6 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
   - Brokers, feeds and sync (list_data_sources, set_data_sources, disconnect_broker, set_crypto_feed,
     list_index_feeds, set_index_feed, sync_status, sync_now, set_sync_enabled, export_settings, import_settings): the
     Keychain, iCloud Drive and the Mac's routing; list_index_feeds isn't in the core yet.
-  - undo, undo_edit, redo_edit, reset_to_defaults: the Store's snapshots and its own reset (the core keeps the edit
-    history and the shipped defaults).
   - Other shells: set_theme `reset_colors` and `chart` / `window` on any chart of any window (the core answers for
     the active one), open_panel `search` / `none` on Linux and Windows. Android stays without AI control, like the
     iPhone (owner's decision).
