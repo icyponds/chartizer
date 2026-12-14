@@ -190,6 +190,8 @@ jobs:
           run futures-names CHARTIZER_DEMO=1 CHARTIZER_LIST_SYMBOLS='ZC1!,ZCZ26,CL2!,ES1!,GC1!,SPY'
           # The scale capsule (inverted, axis stretched), volume profiles and net dollar volume (venue sums load after
           # the bars: a longer wait).
+          # An indicator pane squeezed on its own axis (RSI's 30 / 70 lines closer together), the price chart untouched.
+          run pane-stretch CHARTIZER_DEMO=1 CHARTIZER_STUDIES=RSI,MACD CHARTIZER_SCALE=pane
           run scale-inverted CHARTIZER_DEMO=1 CHARTIZER_SCALE=invert,stretch
           run volume-profile CHARTIZER_SYMBOL=SPY CHARTIZER_INTERVAL=D CHARTIZER_STUDIES=VPVR,VP CHARTIZER_SCREENSHOT_DELAY=6000
           run net-volume CHARTIZER_SYMBOL=COINBASE:BTCUSD CHARTIZER_INTERVAL=D CHARTIZER_STUDIES='Net $ Vol' CHARTIZER_SCREENSHOT_DELAY=12000

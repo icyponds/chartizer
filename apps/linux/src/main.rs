@@ -55,6 +55,8 @@ pub(crate) struct State {
     drag_drawing: bool,
     /// A drag on the price axis is stretching the scale (and whether it has moved yet).
     drag_scale: Option<bool>,
+    /// A drag on an indicator pane's axis is stretching that pane.
+    drag_pane: bool,
     s: Session,
     lists: WatchlistFile,
     quotes: HashMap<String, Quote>,
@@ -319,7 +321,7 @@ fn build(app: &adw::Application) {
     if let Some(i) = env("CHARTIZER_INTERVAL").and_then(|s| Interval::from_name(&s)) {
         s.interval = i;
     }
-    let state: Shared = Rc::new(RefCell::new(State { s, lists: load_lists(), quotes: HashMap::new(), loading: 0, drag_last: 0.0, drag_drawing: false, drag_scale: None, grid: grid::Grid::default() }));
+    let state: Shared = Rc::new(RefCell::new(State { s, lists: load_lists(), quotes: HashMap::new(), loading: 0, drag_last: 0.0, drag_drawing: false, drag_scale: None, drag_pane: false, grid: grid::Grid::default() }));
     settings::load(&state);
     prefs::load(&state);
     portfolios::init();
@@ -542,6 +544,13 @@ fn build(app: &adw::Application) {
             let mut st = state.borrow_mut();
             let (x, y) = grid::local(&st, x, y);
             st.drag_last = 0.0;
+            // On an indicator pane's axis: the drag stretches that pane.
+            st.drag_pane = st.s.chart.active_tool.is_none() && st.s.command(&json!({"cmd":"paneAxisBegin","x":x,"y":y}))["pane"].is_u64();
+            if st.drag_pane {
+                st.drag_scale = None;
+                st.drag_drawing = false;
+                return;
+            }
             // On the price axis: the drag stretches the scale instead of panning.
             if st.s.chart.active_tool.is_none() && st.s.command(&json!({"cmd":"scaleDragBegin","x":x,"y":y}))["axis"] == true {
                 st.drag_scale = Some(false);
@@ -559,6 +568,12 @@ fn build(app: &adw::Application) {
                 return;
             }
             let mut st = state.borrow_mut();
+            if st.drag_pane {
+                st.s.command(&json!({"cmd":"paneAxisTo","dy":dy}));
+                drop(st);
+                ui.area.queue_draw();
+                return;
+            }
             if let Some(moved) = st.drag_scale {
                 // A few points of travel first, so a click on the axis doesn't turn auto-fit off.
                 if moved || dy.abs() > 3.0 {
@@ -588,6 +603,14 @@ fn build(app: &adw::Application) {
         let (state, ui) = (state.clone(), ui.clone());
         drag.connect_drag_end(move |_, _, _| {
             if grid::divider_end(&state) {
+                return;
+            }
+            if std::mem::take(&mut state.borrow_mut().drag_pane) {
+                let r = state.borrow_mut().s.command(&json!({"cmd":"paneAxisEnd"}));
+                if !r["stretch"].is_null() {
+                    settings::save(&state);
+                }
+                ui.area.queue_draw();
                 return;
             }
             let scaled = state.borrow_mut().drag_scale.take();
@@ -684,6 +707,19 @@ fn build(app: &adw::Application) {
         click.connect_pressed(move |_, n, x, y| {
             if n == 2 && grid::divider_even(&state, &ui, x, y) {
                 return;
+            }
+            // A double-click on an indicator pane's axis: that pane fitted again.
+            if n == 2 {
+                let hit = {
+                    let mut st = state.borrow_mut();
+                    let (lx, ly) = grid::local(&st, x, y);
+                    st.s.command(&json!({"cmd":"paneAxisReset","x":lx,"y":ly}))["pane"].is_u64()
+                };
+                if hit {
+                    settings::save(&state);
+                    ui.area.queue_draw();
+                    return;
+                }
             }
             // A double-click on the price axis: auto-fit back on.
             if n == 2 && scale::on_axis(&state.borrow(), x, y) {
