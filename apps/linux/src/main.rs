@@ -349,6 +349,7 @@ fn build(app: &adw::Application) {
     let legend_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).halign(gtk::Align::Start).valign(gtk::Align::Start).build();
     legend_box.append(&legend);
     legend_box.append(&compare_chips);
+    legend_box.append(&feeds::perp_label(&state));
     overlay.add_overlay(&legend_box);
 
     // Sidebar: the watchlist.
@@ -410,7 +411,8 @@ fn build(app: &adw::Application) {
     header.pack_start(&style_btn);
     let compare_btn = compare::button(&state, &ui);
     header.pack_start(&compare_btn);
-    header.pack_start(&feeds::button(&state, &ui));
+    let feed_btn = feeds::button(&state, &ui);
+    header.pack_start(&feed_btn);
     let layout_btn = grid::layout_button(&state, &ui);
     let grid_btn = grid::grid_button(&state, &ui);
     // The primary menu: Settings (Ctrl+,).
@@ -771,13 +773,14 @@ fn build(app: &adw::Application) {
     window.present();
     // Debug hook: CHARTIZER_POPUP=lists | add | compare | studies | averages | row:N opens that menu (CI screenshots).
     if let Some(p) = env("CHARTIZER_POPUP") {
-        let (state, ui, add_button, compare_btn, grid_btn, layout_btn, style_btn) = (state.clone(), ui.clone(), add_button.clone(), compare_btn.clone(), grid_btn.clone(), layout_btn.clone(), style_btn.clone());
+        let (state, ui, add_button, compare_btn, grid_btn, layout_btn, style_btn, feed_btn) = (state.clone(), ui.clone(), add_button.clone(), compare_btn.clone(), grid_btn.clone(), layout_btn.clone(), style_btn.clone(), feed_btn.clone());
         glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || match p.as_str() {
             "lists" => ui.list_button.popup(),
             "studies" | "averages" => settings::open(&state, &ui, &p),
             "add" => add_button.popup(),
             "compare" => compare_btn.popup(),
             "style" => style_btn.popup(),
+            "feed" => feed_btn.popup(),
             "grid" => grid_btn.popup(),
             "timeframes" => ui.tf.picker.popup(),
             "layouts" => layout_btn.popup(),

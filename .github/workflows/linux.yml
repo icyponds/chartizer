@@ -59,7 +59,9 @@ jobs:
             call 32 set_preferences '{"extended_hours_color":"#2962FF","extended_hours_opacity":25}'
             call 33 show_watchlist '{"shown":true}'; call 34 collapse_section '{"name":"stocks","collapsed":true}'; call 35 screenshot '{}'
             call 36 export_settings "{\"path\":\"$RUNNER_TEMP/cz-export.json\"}"; call 37 import_settings "{\"path\":\"$RUNNER_TEMP/cz-export.json\"}"
-            call 38 set_chart_style '{"style":{"thickness":0.3,"upBody":"#26A69A"}}'; } | ../../core/target/release/chartizer-mcp > mcp.out
+            call 38 set_chart_style '{"style":{"thickness":0.3,"upBody":"#26A69A"}}'
+            call 39 list_index_feeds '{"symbol":"NAS100"}'; call 40 set_index_feed '{"symbol":"NAS100","feed":"cash"}'
+            call 41 get_perp_stats '{"symbol":"HYPERLIQUID:BTCUSD.P"}'; call 42 set_index_feed '{"symbol":"NAS100","feed":"automatic"}'; } | ../../core/target/release/chartizer-mcp > mcp.out
           python3 - <<'PY'
           import json
           r = {m["id"]: m for m in map(json.loads, open("mcp.out"))}
@@ -128,6 +130,13 @@ jobs:
           assert abs(cs["thickness"] - 0.3) < 1e-9 and cs["upBody"] == "#26A69A", cs
           saved = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/chart.json"))
           assert abs(saved["chartStyle"]["thickness"] - 0.3) < 1e-9, saved.get("chartStyle")
+          # Index sources and perpetual stats (items 1, 2).
+          ix = text(39)
+          assert ix["index"] == "Nasdaq 100" and [f["feed"] for f in ix["feeds"]] == ["perp", "futures", "cash"], ix
+          assert text(40) == {"symbol": "NAS100", "feed": "cash", "shows": "NDX"}, text(40)
+          ps = text(41)
+          assert ps["funding_period"] == "1h" and ps["line"].startswith("funding "), ps
+          assert text(42)["feed"] == "automatic"
           print("MCP OK")
           PY
           pkill -f target/release/chartizer || true
@@ -168,6 +177,9 @@ jobs:
           run tick-flash CHARTIZER_DEMO=1 CHARTIZER_FLASH=AAPL
           # Logos, the post-market line under the price, D (delayed) / EOD badges.
           run watchlist-badges CHARTIZER_DEMO=1 CHARTIZER_EXT=AAPL,SPY CHARTIZER_LIST_SYMBOLS='AAPL,SPY,CL1!,GC1!,ZCZ26,FRED:SOFR,US10Y,DE10Y,COINBASE:BTCUSD,NVDA/AMD'
+          # A Hyperliquid perpetual: funding and open interest under the legend; an index name's source on its Feed button.
+          run hl-perp CHARTIZER_SYMBOL=HYPERLIQUID:BTCUSD.P CHARTIZER_INTERVAL=1h CHARTIZER_SCREENSHOT_DELAY=6000
+          run index-nas100 CHARTIZER_SYMBOL=NAS100 CHARTIZER_INTERVAL=1h CHARTIZER_SCREENSHOT_DELAY=5000
           run futures-names CHARTIZER_DEMO=1 CHARTIZER_LIST_SYMBOLS='ZC1!,ZCZ26,CL2!,ES1!,GC1!,SPY'
           # The scale capsule (inverted, axis stretched), volume profiles and net dollar volume (venue sums load after
           # the bars: a longer wait).
@@ -212,6 +224,7 @@ jobs:
           screen options-condor-dark CHARTIZER_DEMO=1 CHARTIZER_POPUP=options CHARTIZER_OPTIONS_PRESET="Iron condor" CHARTIZER_DARK=1
           screen portfolios CHARTIZER_DEMO=1 CHARTIZER_POPUP=portfolios
           run style-area CHARTIZER_DEMO=1 CHARTIZER_SETTINGS='{"chartStyle":{"type":"Area","areaOpacity":0.5,"lineColor":"#E91E63","lineWidth":3}}'
+          screen index-feed-menu CHARTIZER_DEMO=1 CHARTIZER_SYMBOL=NAS100 CHARTIZER_POPUP=feed
           screen style-popover CHARTIZER_DEMO=1 CHARTIZER_PREFS='{"chart.extHoursColor":"#2962FF","chart.extHoursOpacity":30}' CHARTIZER_POPUP=style
           screen compare-popover CHARTIZER_DEMO=1 CHARTIZER_COMPARE=QQQ,AAPL/MSFT CHARTIZER_POPUP=compare
           # Settings sync through a folder: on for this run (not saved), synced once with a temp folder.
