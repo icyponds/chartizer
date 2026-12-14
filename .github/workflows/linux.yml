@@ -62,7 +62,9 @@ jobs:
             call 38 set_chart_style '{"style":{"thickness":0.3,"upBody":"#26A69A"}}'
             call 39 list_index_feeds '{"symbol":"NAS100"}'; call 40 set_index_feed '{"symbol":"NAS100","feed":"cash"}'
             call 41 get_perp_stats '{"symbol":"HYPERLIQUID:BTCUSD.P"}'; call 42 set_index_feed '{"symbol":"NAS100","feed":"automatic"}'
-            call 43 set_zoom '{"width":12}'; sleep 1; call 44 set_timeframe '{"timeframe":"1h"}'; sleep 3; call 45 get_zoom '{}'; } | ../../core/target/release/chartizer-mcp > mcp.out
+            call 43 set_zoom '{"width":12}'; sleep 1; call 44 set_timeframe '{"timeframe":"1h"}'; sleep 3; call 45 get_zoom '{}'
+            call 46 set_preferences '{"drawing_tools_folded":true}'; sleep 1; call 47 screenshot '{}'
+            call 48 set_preferences '{"drawing_tools_folded":false}'; } | ../../core/target/release/chartizer-mcp > mcp.out
           python3 - <<'PY'
           import json
           r = {m["id"]: m for m in map(json.loads, open("mcp.out"))}
@@ -144,6 +146,11 @@ jobs:
           assert abs(text(45)["candle_width"] - 12) < 1.2, text(45)
           z = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/zoom.json"))
           assert abs(z["*"] - 12) < 1.2, z
+          # The drawing-tools strip folds and unfolds through AI control, remembered in prefs.json (item 10).
+          ok(46); ok(48)
+          open("shots/mcp-tools-folded.png", "wb").write(base64.b64decode(ok(47)["data"]))
+          p = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/prefs.json"))
+          assert "draw.railCollapsed" not in p, p
           print("MCP OK")
           PY
           pkill -f target/release/chartizer || true
@@ -191,6 +198,7 @@ jobs:
           # The scale capsule (inverted, axis stretched), volume profiles and net dollar volume (venue sums load after
           # the bars: a longer wait).
           # An indicator pane squeezed on its own axis (RSI's 30 / 70 lines closer together), the price chart untouched.
+          run tools-folded CHARTIZER_DEMO=1 CHARTIZER_TOOLS_FOLDED=1
           run pane-stretch CHARTIZER_DEMO=1 CHARTIZER_STUDIES=RSI,MACD CHARTIZER_SCALE=pane
           run scale-inverted CHARTIZER_DEMO=1 CHARTIZER_SCALE=invert,stretch
           run volume-profile CHARTIZER_SYMBOL=SPY CHARTIZER_INTERVAL=D CHARTIZER_STUDIES=VPVR,VP CHARTIZER_SCREENSHOT_DELAY=6000

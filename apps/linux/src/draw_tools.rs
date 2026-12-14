@@ -40,6 +40,37 @@ fn glyph(path: &str) -> gtk::DrawingArea {
     a
 }
 
+/// prefs.json's key for the folded strip (the Mac's).
+const FOLDED_KEY: &str = "draw.railCollapsed";
+
+thread_local! {
+    static SET_FOLDED: std::cell::RefCell<Option<Rc<dyn Fn(bool)>>> = const { std::cell::RefCell::new(None) };
+}
+
+fn prefs_map() -> serde_json::Map<String, Value> {
+    std::fs::read_to_string(crate::config_dir().join("prefs.json")).ok().and_then(|t| chartizer_core::prefs::parse_file(&t)).unwrap_or_default()
+}
+
+/// Whether the strip is folded to one button (prefs.json; CHARTIZER_TOOLS_FOLDED=1 for screenshots).
+fn folded() -> bool {
+    crate::env("CHARTIZER_TOOLS_FOLDED").is_some() || prefs_map().get(FOLDED_KEY).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Folds or unfolds the strip and remembers it (the button, or AI control's set_preferences drawing_tools_folded).
+pub fn set_folded(on: bool) {
+    let mut m = prefs_map();
+    if on {
+        m.insert(FOLDED_KEY.into(), json!(true));
+    } else {
+        m.remove(FOLDED_KEY);
+    }
+    let _ = std::fs::create_dir_all(crate::config_dir());
+    let _ = std::fs::write(crate::config_dir().join("prefs.json"), chartizer_core::prefs::file_text(&m));
+    if let Some(f) = SET_FOLDED.with(|f| f.borrow().clone()) {
+        f(on);
+    }
+}
+
 pub struct Tools {
     pub widget: gtk::Box,
     pub refresh: Rc<dyn Fn()>,
@@ -51,7 +82,25 @@ pub fn build(state: &Shared, ui: &Rc<Ui>) -> Tools {
         (st.s.command(&json!({"cmd":"tools"})), st.s.command(&json!({"cmd":"icons"})))
     };
     let tools = tools.as_array().cloned().unwrap_or_default();
-    let bar = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).css_classes(["toolbar", "card", "drawing-tools"]).halign(gtk::Align::Start).valign(gtk::Align::Center).margin_start(8).build();
+    let outer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).halign(gtk::Align::Start).valign(gtk::Align::Center).margin_start(8).build();
+    let bar = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).css_classes(["toolbar", "card", "drawing-tools"]).build();
+    // Folded: one button that brings the strip back (the Mac's); unfolded, a chevron at its top folds it.
+    let show = gtk::Button::builder().icon_name("document-edit-symbolic").tooltip_text("Show drawing tools").css_classes(["circular", "card"]).build();
+    let hide = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text("Hide drawing tools").css_classes(["flat"]).build();
+    show.connect_clicked(|_| set_folded(false));
+    hide.connect_clicked(|_| set_folded(true));
+    bar.append(&hide);
+    outer.append(&show);
+    outer.append(&bar);
+    let apply_folded: Rc<dyn Fn(bool)> = {
+        let (show, bar) = (show.clone(), bar.clone());
+        Rc::new(move |on| {
+            show.set_visible(on);
+            bar.set_visible(!on);
+        })
+    };
+    apply_folded(folded());
+    SET_FOLDED.with(|f| *f.borrow_mut() = Some(apply_folded));
     let buttons: Rc<Vec<(String, gtk::ToggleButton)>> = Rc::new(
         tools
             .iter()
@@ -163,5 +212,5 @@ pub fn build(state: &Shared, ui: &Rc<Ui>) -> Tools {
         });
     }
     refresh();
-    Tools { widget: bar, refresh }
+    Tools { widget: outer, refresh }
 }

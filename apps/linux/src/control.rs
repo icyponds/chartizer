@@ -291,6 +291,9 @@ fn apply(state: &Shared, ui: &Rc<Ui>, ch: &Value) {
         let _ = std::fs::write(config_dir().join("themes.json"), text);
     }
     // A prefs.json edit by a command (collapse_section and the others the core writes itself).
+    if let Some(on) = ch["toolRailCollapsed"].as_bool() {
+        crate::draw_tools::set_folded(on);
+    }
     if ch["prefsFile"].is_string() {
         crate::fill_list(state, ui);
     }
