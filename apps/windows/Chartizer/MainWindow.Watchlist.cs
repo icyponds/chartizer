@@ -413,6 +413,20 @@ public sealed partial class MainWindow
     /// <summary>CHARTIZER_FLASH=SYMBOL: once the watchlist shows, flash that row up and keep it lit.</summary>
     private void FlashDebug()
     {
+        // CHARTIZER_EXT=SYMBOL:price:label: a pre / post-market price on that row (the stream's next poll shows it).
+        if (Environment.GetEnvironmentVariable("CHARTIZER_EXT") is { Length: > 0 } ext && ext.Split(':') is { Length: 3 } e
+            && double.TryParse(e[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var px))
+        {
+            // Again every second for a while: the row's quote must have arrived, and a live refresh would clear it.
+            var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            var n = 0;
+            t.Tick += (_, _) =>
+            {
+                Native.Call(new JsonObject { ["fn"] = "streamInject", ["symbol"] = e[0], ["ext"] = px, ["extLabel"] = e[2] }.ToJsonString());
+                if (++n >= 30) t.Stop();
+            };
+            t.Start();
+        }
         if (Environment.GetEnvironmentVariable("CHARTIZER_FLASH") is not { Length: > 0 } sym) return;
         sym = sym.Trim();
         flashHold = sym;
