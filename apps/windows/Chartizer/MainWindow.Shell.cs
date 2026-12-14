@@ -132,7 +132,7 @@ public sealed partial class MainWindow
             case "list_tabs":
                 return ShellOk(new JsonArray(new JsonObject
                 {
-                    ["tabs"] = new JsonArray(new JsonObject { ["window"] = 1, ["title"] = Title, ["key"] = true }),
+                    ["tabs"] = new JsonArray(new JsonObject { ["window"] = 1, ["title"] = base.Title, ["key"] = true }),
                     ["showing"] = 1,
                 }));
             case "select_tab":
