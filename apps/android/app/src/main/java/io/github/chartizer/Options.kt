@@ -100,7 +100,10 @@ fun OptionsSheet(model: ChartModel, demo: Boolean, startPreset: String?, onDismi
             }
             val m = v
             val c = m?.optJSONObject("chain")
-            Text(c?.optString("title") ?: "Options", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                TickerLogo(symbol, 28.dp)
+                Text(c?.optString("title") ?: "Options", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            }
             if (c != null) Text("${c.optString("underlyingText")}  ·  ${c.optString("atmIvText")}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             Spacer(Modifier.height(8.dp))
             when {

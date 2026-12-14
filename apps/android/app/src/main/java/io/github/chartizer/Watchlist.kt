@@ -157,6 +157,7 @@ private fun QuoteRow(model: ChartModel, r: Row, onClick: () -> Unit, onLongClick
     val lit = level.value > 0f
     val sub = model.subtitles[r.symbol]
     ListItem(
+        leadingContent = { TickerLogo(r.symbol, 28.dp) },
         headlineContent = { Text(r.name, fontWeight = FontWeight.SemiBold) },
         supportingContent = if (sub != null) {
             { Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }

@@ -1,0 +1,190 @@
+package io.github.chartizer
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import android.util.LruCache
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+
+// Ticker logos (Logos.swift): which logo a symbol shows is the core's rule (chartizer_core::logo, "logoKind");
+// the web ones are fetched, re-checked after a week and kept on disk by the core (chartizer-data logos.rs,
+// "logoLookup" / "logoFetch" / "logoStore" / "logoMiss"); this downsamples them to 36 px and draws them.
+
+private fun logoCall(o: JSONObject): JSONObject? = call(o)?.let { runCatching { JSONObject(it) }.getOrNull() }
+
+private object LogoStore {
+    val memory = LruCache<String, Bitmap>(600)
+    /** Whether a logo is dark ink on transparency (it then gets a light disc on dark themes). */
+    val ink = HashMap<String, Boolean>()
+    val misses = HashSet<String>()
+    val kinds = LruCache<String, JSONObject>(2000)
+    /** At most 4 downloads at a time. */
+    val gate = Semaphore(4)
+    /** Bumped when a background check replaced a logo, so rows showing it redraw. */
+    val changed = mutableIntStateOf(0)
+
+    fun kind(symbol: String): JSONObject = kinds.get(symbol) ?: (logoCall(JSONObject().put("fn", "logoKind").put("symbol", symbol)) ?: JSONObject().put("kind", "letter").put("text", symbol.take(1))).also { kinds.put(symbol, it) }
+
+    /** Downsamples to `px` on the long side and re-encodes as PNG. */
+    fun downsample(raw: ByteArray, px: Int = 36): ByteArray? {
+        val src = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return null
+        val s = px.toFloat() / maxOf(src.width, src.height)
+        val small = if (s < 1f) Bitmap.createScaledBitmap(src, maxOf(1, (src.width * s).toInt()), maxOf(1, (src.height * s).toInt()), true) else src
+        return ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+
+    /** The core fetches (from `start`, the next source when an image doesn't decode) and decides; this downsamples
+     *  and hands the image back to keep. */
+    fun fetch(key: String, urls: org.json.JSONArray, check: Boolean): Bitmap? {
+        var start = 0
+        while (start < urls.length()) {
+            val r = logoCall(JSONObject().put("fn", "logoFetch").put("key", key).put("urls", urls).put("start", start).put("check", check)) ?: return null
+            if (r.has("unchanged") || !r.has("new")) return null
+            val i = r.optInt("index", urls.length())
+            val raw = Base64.decode(r.getString("new"), Base64.DEFAULT)
+            val small = downsample(raw)
+            val bmp = small?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+            if (bmp != null) {
+                logoCall(JSONObject().put("fn", "logoStore").put("key", key).put("png", Base64.encodeToString(small, Base64.NO_WRAP))
+                    .put("hash", r.optString("hash")).put("url", urls.optString(i)))
+                return bmp
+            }
+            start = i + 1
+        }
+        if (!check) logoCall(JSONObject().put("fn", "logoMiss").put("key", key))
+        return null
+    }
+
+    suspend fun load(key: String, urls: org.json.JSONArray): Bitmap? {
+        memory.get(key)?.let { return it }
+        if (key in misses) return null
+        val l = withContext(Dispatchers.IO) { logoCall(JSONObject().put("fn", "logoLookup").put("key", key)) } ?: JSONObject()
+        val path = l.optString("png").takeIf { !l.isNull("png") && it.isNotEmpty() }
+        path?.let { p -> withContext(Dispatchers.IO) { BitmapFactory.decodeFile(p) } }?.let { bmp ->
+            memory.put(key, bmp)
+            if (l.optBoolean("due")) withContext(Dispatchers.IO) {
+                gate.withPermit { fetch(key, urls, check = true) }?.let { fresh -> memory.put(key, fresh); ink.remove(key); changed.intValue++ }
+            }
+            return memory.get(key)
+        }
+        if (l.optBoolean("miss")) { misses.add(key); return null }
+        val bmp = withContext(Dispatchers.IO) { gate.withPermit { fetch(key, urls, check = false) } }
+        if (bmp != null) memory.put(key, bmp) else misses.add(key)
+        return bmp
+    }
+
+    fun isDarkInk(key: String, bmp: Bitmap): Boolean = ink.getOrPut(key) {
+        val n = 24
+        val s = Bitmap.createScaledBitmap(bmp, n, n, true)
+        var lum = 0.0; var weight = 0.0; var transparent = 0
+        for (y in 0 until n) for (x in 0 until n) {
+            val c = s.getPixel(x, y)
+            val a = (c ushr 24 and 0xFF) / 255.0
+            if (a < 0.1) { transparent++; continue }
+            val r = (c shr 16 and 0xFF) / 255.0; val g = (c shr 8 and 0xFF) / 255.0; val b = (c and 0xFF) / 255.0
+            lum += (0.2126 * r + 0.7152 * g + 0.0722 * b) * a; weight += a
+        }
+        // An opaque logo (its own background) looks fine on any disc; keep the light one for it too.
+        if (transparent < n * n / 10) true else weight > 0 && lum / weight < 0.4
+    }
+}
+
+/** Forgets the logos no source had ("Clear cache"). */
+fun forgetLogoMisses() = LogoStore.misses.clear()
+
+private val ICONS: Map<String, ImageVector> = mapOf(
+    "volatility" to Icons.Filled.MonitorHeart, "globe" to Icons.Filled.Public, "oil" to Icons.Filled.WaterDrop,
+    "gas" to Icons.Filled.LocalFireDepartment, "grain" to Icons.Filled.Eco, "coffee" to Icons.Filled.Coffee,
+    "cocoa" to Icons.Filled.EmojiFoodBeverage, "sugar" to Icons.Filled.ViewInAr, "cotton" to Icons.Filled.Cloud,
+    "livestock" to Icons.Filled.Pets, "commodity" to Icons.Filled.Inventory2,
+)
+
+/** A symbol's logo on a circle of `size` (formulas: their first two legs overlapped in the same space). */
+@Composable
+fun TickerLogo(symbol: String, size: Dp = 28.dp, modifier: Modifier = Modifier) {
+    val kind = remember(symbol) { LogoStore.kind(symbol) }
+    Box(modifier.size(size)) { LogoView(kind, size) }
+}
+
+@Composable
+private fun LogoView(k: JSONObject, size: Dp) {
+    val fontScale = LocalDensity.current.fontScale
+    fun sp(d: Dp) = (d.value / fontScale).sp
+    when (k.optString("kind")) {
+        "pair" -> Box(Modifier.size(size)) {
+            Box(Modifier.size(size * 0.68f).clip(CircleShape)) { LogoView(k.optJSONObject("a") ?: JSONObject(), size * 0.68f) }
+            Box(Modifier.offset(size * 0.32f, size * 0.32f).size(size * 0.68f).clip(CircleShape).border(1.dp, MaterialTheme.colorScheme.surface, CircleShape)) {
+                LogoView(k.optJSONObject("b") ?: JSONObject(), size * 0.68f)
+            }
+        }
+        "remote" -> RemoteLogo(k, size)
+        "flag" -> Box(Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+            Text(k.optString("text"), fontSize = sp(size * 0.95f), softWrap = false, maxLines = 1)
+        }
+        "symbol" -> Box(Modifier.size(size).clip(CircleShape).background(hexColor(k.optString("color"))), contentAlignment = Alignment.Center) {
+            Icon(ICONS[k.optString("icon")] ?: Icons.Filled.Inventory2, null, tint = Color.White, modifier = Modifier.size(size * 0.55f))
+        }
+        "metal" -> {
+            val t = hexColor(k.optString("color"))
+            Box(Modifier.size(size).clip(CircleShape).background(Brush.linearGradient(listOf(t.copy(alpha = 0.75f), t))), contentAlignment = Alignment.Center) {
+                Text(k.optString("text"), color = Color.White, fontWeight = FontWeight.Bold, fontSize = sp(size * 0.42f))
+            }
+        }
+        else -> LetterLogo(k.optString("text", "?"), size)
+    }
+}
+
+@Composable
+private fun LetterLogo(letter: String, size: Dp) {
+    val fontScale = LocalDensity.current.fontScale
+    Box(Modifier.size(size).clip(CircleShape).background(Color.Gray.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+        Text(letter.uppercase(), color = Color.White, fontWeight = FontWeight.SemiBold,
+            fontSize = (size.value * 0.5f / fontScale).sp)
+    }
+}
+
+@Composable
+private fun RemoteLogo(k: JSONObject, size: Dp) {
+    val key = k.optString("key")
+    val urls = k.optJSONArray("urls") ?: org.json.JSONArray()
+    val changed = LogoStore.changed.intValue
+    var img by remember(key) { mutableStateOf(LogoStore.memory.get(key)) }
+    LaunchedEffect(key, changed) { LogoStore.load(key, urls)?.let { img = it } }
+    val bmp = img
+    if (bmp == null) { LetterLogo(key.removePrefix("coin-").take(1), size); return }
+    // Dark themes: no white disc, unless the logo itself is dark ink on transparency, which would vanish.
+    val dark = MaterialTheme.colorScheme.surface.let { (it.red + it.green + it.blue) / 3 < 0.5f }
+    val disc = if (!dark) Color.White else if (LogoStore.isDarkInk(key, bmp)) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.08f)
+    Box(Modifier.size(size).clip(CircleShape).background(disc), contentAlignment = Alignment.Center) {
+        Image(bmp.asImageBitmap(), null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+    }
+}
