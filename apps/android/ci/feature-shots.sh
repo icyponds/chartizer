@@ -119,7 +119,9 @@ shot select-pane --es studies RSI --es select_series pane
 shot arrange-all --es studies "$(q 'BB,VWAP')" --es popup arrange
 # Undo / redo of your own changes: an indicator removed, the menu with Undo; and undone (the indicator back, Redo on).
 shot undo-menu --es studies "$(q 'RSI,MACD')" --es popup undo
-WAIT=10 shot undone --es studies "$(q 'RSI,MACD')" --es popup undone
+adb logcat -c
+WAIT=18 shot undone --es studies "$(q 'RSI,MACD')" --es popup undone
+adb logcat -d -s Chartizer > "$OUT/logcat-undone.txt" || true
 # Menus mark the current choice with a checkmark: the chart type, a crypto Feed menu, the layouts.
 shot menu-type-check --es popup type-menu
 shot menu-layouts-check --es popup layouts

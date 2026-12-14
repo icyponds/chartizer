@@ -439,12 +439,14 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
             model.cmd("studies")?.let { runCatching { org.json.JSONArray(it) }.getOrNull() }?.optJSONObject(0)?.optString("id")?.let { first = it }
             if (first != null && model.lastSnap != null && !model.loading) break
         }
+        android.util.Log.i("Chartizer", "undo hook: first study $first, snapshot ${model.lastSnap != null}")
         val id = first ?: return@LaunchedEffect
         if (model.lastSnap == null) model.lastSnap = model.snapNow()
         model.cmd("removeStudy", "id" to id)
         model.afterSettingsChange()
         delay(1200)
         if (popup == "undone") model.undoRedo("undo", demo)
+        android.util.Log.i("Chartizer", "undo hook: removed $id, can undo ${model.canUndo}, can redo ${model.canRedo}")
         undoHook = true
     }
     LaunchedEffect(selectHook, model.version) {
