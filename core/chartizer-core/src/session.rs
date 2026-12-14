@@ -91,6 +91,14 @@ pub struct Session {
     /// The shell's own rule for 24-hour VWAP sessions, when it mirrors one (the Mac's counts perpetual-backed index
     /// names too); else `utc_sessions`.
     pub utc_override: Option<bool>,
+    /// From the last recompute, for a shell's legend and hit tests: the hidden averages' values by id and hidden
+    /// compare lines (lined up with the bars) by symbol (the shown ones are the chart's), and each event marker's bar
+    /// and place in `events`.
+    pub ma_values: Vec<(String, Vec<f64>)>,
+    pub compare_values: Vec<(String, Vec<f64>)>,
+    pub event_slots: Vec<(usize, usize)>,
+    /// `event_slots` as numbers, for the C ABI.
+    pub event_flat: Vec<f64>,
     pub symbol: String,
     pub interval: Interval,
     pub studies: Vec<StudyRecord>,
@@ -167,6 +175,10 @@ impl Session {
             prefs: Default::default(),
             study_outputs: vec![],
             utc_override: None,
+            ma_values: vec![],
+            compare_values: vec![],
+            event_slots: vec![],
+            event_flat: vec![],
             system_dark: dark,
             fine_bars: HashMap::new(),
             extras_for: String::new(),
@@ -933,7 +945,12 @@ impl Session {
 
     pub fn recompute(&mut self) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(f64::MAX);
-        self.chart.event_index = crate::events::index_events(&self.chart.bars, &self.events, now.max(self.chart.bars.last().map(|b| b.time).unwrap_or(0.0)));
+        // Each event's position rides through index_events in its estimate's place (index_events doesn't read it).
+        let tagged: Vec<crate::events::ChartEvent> =
+            self.events.iter().enumerate().map(|(i, e)| crate::events::ChartEvent { estimate: Some(i as f64), ..e.clone() }).collect();
+        let placed = crate::events::index_events(&self.chart.bars, &tagged, now.max(self.chart.bars.last().map(|b| b.time).unwrap_or(0.0)));
+        self.event_slots = placed.iter().map(|(b, e)| (*b, e.estimate.unwrap_or(0.0) as usize)).collect();
+        self.chart.event_index = self.event_slots.iter().filter_map(|&(b, j)| Some((b, self.events.get(j)?.clone()))).collect();
         let intraday = self.interval.is_intraday();
         // (New York for `now`: the zone only matters for futures' years, and asking the system for this device's costs a
         // CFTimeZone call a frame on Apple.)
@@ -961,22 +978,25 @@ impl Session {
         let hidden = self.prefs.hidden.clone();
         let is_hidden = |k: String| hidden.iter().any(|h| *h == k);
         self.chart.show_volume = !is_hidden("volume".into());
-        self.chart.compares.retain(|c| !is_hidden(format!("cmp:{}", c.name)));
+        // Hidden compare lines leave the chart but stay here for the legend.
+        let (shown, hid): (Vec<SeriesLine>, Vec<SeriesLine>) = std::mem::take(&mut self.chart.compares).into_iter().partition(|c| !is_hidden(format!("cmp:{}", c.name)));
+        self.chart.compares = shown;
+        self.compare_values = hid.into_iter().map(|c| (c.name, c.values)).collect();
         let bars = &self.chart.bars;
         let all_ma_hidden = is_hidden("ma".into());
         self.chart.average_keys = self.averages.iter().filter(|m| !all_ma_hidden && !is_hidden(format!("ma:{}", m.id))).map(|m| format!("ma:{}", m.id)).collect();
-        self.chart.averages = self
-            .averages
-            .iter()
-            .filter(|m| !all_ma_hidden && !is_hidden(format!("ma:{}", m.id)))
-            .map(|m| SeriesLine {
-                name: m.label(),
-                values: moving_average(bars, m.kind, m.length, m.source.unwrap_or(PriceSource::Close), m.offset.unwrap_or(0)),
-                color: m.color.clone(),
-                width: m.width.unwrap_or(1.2),
-                dashed: m.dashed.unwrap_or(false),
-            })
-            .collect();
+        // The chart draws the shown averages; the hidden ones' values stay here for the legend.
+        self.ma_values.clear();
+        let mut shown = vec![];
+        for m in &self.averages {
+            let values = moving_average(bars, m.kind, m.length, m.source.unwrap_or(PriceSource::Close), m.offset.unwrap_or(0));
+            if all_ma_hidden || is_hidden(format!("ma:{}", m.id)) {
+                self.ma_values.push((m.id.clone(), values));
+            } else {
+                shown.push(SeriesLine { name: m.label(), values, color: m.color.clone(), width: m.width.unwrap_or(1.2), dashed: m.dashed.unwrap_or(false) });
+            }
+        }
+        self.chart.averages = shown;
         // 24-hour markets start VWAP sessions at 00:00 UTC (as ChartView asks for them).
         let utc = self.utc_override.unwrap_or_else(|| self.utc_sessions());
         let mut study_outputs = vec![];

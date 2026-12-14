@@ -684,7 +684,6 @@ struct ChartView: View {
     private func recompute() { ChartCaptures.shared.timedData { recomputeData() } }
 
     private func recomputeData() {
-        maLines = averages.map { $0.values(bars) }
         var so: [UUID: StudyOutput] = [:]
         // The studies as the core session computed them for its draw list (once a tick); those it didn't (hidden ones)
         // here. Volume profiles have no lines (ChartView builds them: recomputeProfiles).
@@ -692,6 +691,8 @@ struct ChartView: View {
         for s in studies where s.kind == .vpVisible || s.kind == .vpFixed { so[s.id] = s.styled(StudyOutput()) }
         let c: CoreChart = core
         c.mirror(coreInput)
+        // The averages' values as the session computed them (each still computed here if it has none).
+        maLines = averages.map { (m: MovingAverage) -> [Double] in c.maValues(m.id) ?? m.values(bars) }
         let fromCore: [StudyOutput?] = c.studies(ids: computed.map(\.id)) ?? Array(repeating: nil, count: computed.count)
         let missing: [Study] = zip(computed, fromCore).filter { $0.1 == nil }.map(\.0)
         let own: [StudyOutput] = missing.isEmpty ? [] : Study.computeAll(missing, bars, intraday: interval.isIntraday, utcSessions: utcSessions)
@@ -704,8 +705,9 @@ struct ChartView: View {
         recomputeProfiles()
         // Each compare series lined up with the main bars, and the bar each event marks (the core's rules).
         let intraday = interval.isIntraday
-        compareLines = compares.map { (c: CompareSeries) -> [Double] in ChartSeries.align(c.bars, to: bars, intraday: intraday) }
-        eventIdx = ChartSeries.eventIndex(events, bars: bars, now: Date())
+        let cc: CoreChart = core
+        compareLines = compares.map { (c: CompareSeries) -> [Double] in cc.compareValues(c.symbol) ?? ChartSeries.align(c.bars, to: bars, intraday: intraday) }
+        eventIdx = cc.eventIndex(events)
     }
 
     // MARK: Time <-> index

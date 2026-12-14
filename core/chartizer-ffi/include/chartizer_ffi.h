@@ -102,6 +102,9 @@ int32_t cz_mirror_view(CzChart *h, const double *v, size_t n);
 /* The studies the session computed last, for a JSON array of study ids, as a cz_studies handle (null meta entries:
    none for that id). */
 CzStudies *cz_mirror_studies(CzChart *h, const char *ids);
+/* An average's values (kind 0, key: its id), a compare line (1, key: its symbol) or the event markers' (bar, event)
+   pairs (2) from the session's last recompute; *len numbers, owned by the session. */
+const double *cz_mirror_series(CzChart *h, int32_t kind, const char *key, size_t *len);
 CzDrawList *cz_mirror_render(CzChart *h);
 const double *cz_drawlist_nums(const CzDrawList *d, size_t *n);
 const uint8_t *cz_drawlist_text(const CzDrawList *d, size_t *n);

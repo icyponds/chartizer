@@ -158,3 +158,29 @@ extension ChartPanes {
         }
     }
 }
+
+extension ChartSeries {
+    /// The bar each event marks (the last bar at or before it; events before the first bar or after `now` have none),
+    /// one per kind per bar (the latest).
+    static func eventIndex(_ events: [ChartEvent], bars: [Bar], now: Date) -> [Int: [ChartEvent]] {
+        guard !bars.isEmpty, !events.isEmpty else { return [:] }
+        var ev: [Double] = []
+        ev.reserveCapacity(events.count * 4)
+        for e in events {
+            ev += [e.kind == .dividend ? 0 : 1, e.time.timeIntervalSinceReferenceDate, e.value ?? .nan, e.estimate ?? .nan]
+        }
+        var out = [Double](repeating: 0, count: 2 * events.count)
+        var count = 0
+        let rc: Int32 = RustCore.withBars(bars) { (b: UnsafePointer<Double>?) -> Int32 in
+            ev.withUnsafeBufferPointer { (e: UnsafeBufferPointer<Double>) -> Int32 in
+                out.withUnsafeMutableBufferPointer { (o: inout UnsafeMutableBufferPointer<Double>) -> Int32 in
+                    cz_event_index(b, bars.count, e.baseAddress, events.count, now.timeIntervalSinceReferenceDate, o.baseAddress, &count)
+                }
+            }
+        }
+        guard rc == 1 else { return [:] }
+        var idx: [Int: [ChartEvent]] = [:]
+        for p in 0..<count { idx[Int(out[p * 2]), default: []].append(events[Int(out[p * 2 + 1])]) }
+        return idx
+    }
+}

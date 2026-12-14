@@ -416,6 +416,13 @@ and thin wrappers (plus the Swift copies as the CHARTIZER_RUST_CORE_OFF fallback
     10,241,360 bytes (−134,368). Frame times (live BTC-USD 1m, BB + RSI, ChartView's recompute counted in): draw
     0.58 vs 0.64 ms, on screen 3.97 vs 4.01 ms (means of 10 old / new rounds on a quiet machine).
   - [ ] (d) Gestures and view state to the Session.
+    - [x] (d1) The legend's series: the session keeps each recompute's hidden averages and compare lines and the
+      event markers' bars (`cz_mirror_series`; the shown ones are the chart's own lines), and ChartView reads them
+      instead of computing the averages, compare alignment and event index again (`ChartSeries.eventIndex` is a test
+      wrapper now). chart-compare against (c): 0 differences on the chart canvas, plain and with the crosshair (±1
+      antialiasing noise in drawings); AI control: 0 of 272 answers differ. Frame times: on screen 3.73 vs 4.15 ms
+      (means of 5 rounds), draw equal (the second copy's slot reads 0.012–0.019 ms higher with the same build in
+      both); the core's recompute alone 0.150 vs 0.149 ms. Mac stripped binary 10,257,808 bytes.
   - [ ] (e) The session commands to cz_control.
 
 ### 8. AI control

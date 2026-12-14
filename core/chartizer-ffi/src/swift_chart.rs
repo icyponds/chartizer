@@ -59,6 +59,40 @@ pub extern "C" fn cz_mirror_studies(h: *mut Session, ids: *const c_char) -> *mut
     .unwrap_or(std::ptr::null_mut())
 }
 
+/// What the session computed in its last recompute for a shell's legend and hit tests (`*len` numbers, owned by the
+/// session until its next recompute): `kind` 0 an average's values (`key`: its id), 1 a compare line lined up with the
+/// bars (`key`: its symbol), 2 the event markers as (bar, place in the mirrored events) pairs. NULL when there is none.
+#[no_mangle]
+pub extern "C" fn cz_mirror_series(h: *mut Session, kind: i32, key: *const c_char, len: *mut usize) -> *const f64 {
+    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let s = session(h)?;
+        let k = text(key);
+        let v: &[f64] = match kind {
+            0 => match s.chart.average_keys.iter().position(|a| *a == format!("ma:{k}")) {
+                Some(i) => &s.chart.averages.get(i)?.values,
+                None => &s.ma_values.iter().find(|e| e.0 == k)?.1,
+            },
+            1 => match s.chart.compares.iter().position(|c| c.name == k) {
+                Some(i) => &s.chart.compares[i].values,
+                None => &s.compare_values.iter().find(|e| e.0 == k)?.1,
+            },
+            2 => {
+                s.event_flat = s.event_slots.iter().flat_map(|&(b, j)| [b as f64, j as f64]).collect();
+                &s.event_flat
+            }
+            _ => return None,
+        };
+        Some((v.as_ptr(), v.len()))
+    }))
+    .ok()
+    .flatten();
+    let Some((p, n)) = out else { return std::ptr::null() };
+    if !len.is_null() {
+        unsafe { *len = n };
+    }
+    p
+}
+
 /// The view (`v`, `n` ≥ 9 numbers): width, height, right offset, bars across, manual range low and high, crosshair x
 /// and y, another chart's crosshair time (unix seconds); NaN for none. Then (n ≥ 13) the pane being resized and its
 /// height, the pane being stretched and its stretch (NaN for none), then x, y, w, h of each box drawing labels keep

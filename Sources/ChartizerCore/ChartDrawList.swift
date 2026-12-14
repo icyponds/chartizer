@@ -146,6 +146,27 @@ final class CoreChart {
         return RustCore.studyOutputs(h, count: ids.count)
     }
 
+    /// From the state last mirrored: an average's values (by id), a compare line lined up with the bars (by symbol);
+    /// nil when the session has none.
+    func maValues(_ id: UUID) -> [Double]? { series(0, id.uuidString) }
+    func compareValues(_ symbol: String) -> [Double]? { series(1, symbol) }
+
+    /// The event markers: each bar with a marker and the events (of those mirrored) it shows.
+    func eventIndex(_ events: [ChartEvent]) -> [Int: [ChartEvent]] {
+        guard let flat = series(2, "") else { return [:] }
+        var idx: [Int: [ChartEvent]] = [:]
+        for p in stride(from: 0, to: flat.count - 1, by: 2) where Int(flat[p + 1]) < events.count {
+            idx[Int(flat[p]), default: []].append(events[Int(flat[p + 1])])
+        }
+        return idx
+    }
+
+    private func series(_ kind: Int32, _ key: String) -> [Double]? {
+        var n = 0
+        guard let p = key.withCString({ (k: UnsafePointer<CChar>) -> UnsafePointer<Double>? in cz_mirror_series(handle, kind, k, &n) }) else { return nil }
+        return Array(UnsafeBufferPointer(start: p, count: n))
+    }
+
     private static func json<T: Encodable>(_ v: T) -> String {
         (try? JSONEncoder().encode(v)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
     }
