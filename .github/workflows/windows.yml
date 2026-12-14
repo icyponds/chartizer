@@ -96,6 +96,20 @@ jobs:
           Remove-Item "$env:APPDATA\Chartizer\watchlists.json", "$env:APPDATA\Chartizer\prefs.json" -ErrorAction SilentlyContinue
           # A Hyperliquid perpetual's funding and open interest beside its feed; an index name's sources (live data).
           Shot "perp-funding" @{ CHARTIZER_SYMBOL = "HYPERLIQUID:BTCUSD.P"; CHARTIZER_INTERVAL = "1h" }
+          # Menus and flyouts are popups outside a XAML capture: take those from the desktop.
+          function Desktop($name, $vars) {
+            Remove-Item env:CHARTIZER_SCREENSHOT -ErrorAction SilentlyContinue
+            foreach ($k in $vars.Keys) { Set-Item "env:$k" $vars[$k] }
+            $p = Start-Process $exe.FullName -PassThru
+            Start-Sleep 12
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save("$PWD\shots\$name.png")
+            $p.Kill()
+            foreach ($k in $vars.Keys) { Remove-Item "env:$k" }
+          }
           Desktop "index-feed-menu" @{ CHARTIZER_SYMBOL = "NAS100"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_POPUP = "feed" }
           # The volume selected (drawn stronger); the chart's menu with Visual order and Arrange all.
           Shot "series-selected" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SELECT_SERIES = "volume" }
@@ -126,20 +140,6 @@ jobs:
           Shot "zoom-weekly-restored" @{ CHARTIZER_DEMO = "1"; CHARTIZER_INTERVAL = "W" }
           if (-not (Get-Content "$env:APPDATA\Chartizer\chart.json" -Raw | ConvertFrom-Json).zoom.'*|w') { Write-Host "::error::zoom not saved"; $script:failed = $true }
           Remove-Item "$env:APPDATA\Chartizer\chart.json" -ErrorAction SilentlyContinue
-          # Menus and flyouts are popups outside a XAML capture: take those from the desktop.
-          function Desktop($name, $vars) {
-            Remove-Item env:CHARTIZER_SCREENSHOT -ErrorAction SilentlyContinue
-            foreach ($k in $vars.Keys) { Set-Item "env:$k" $vars[$k] }
-            $p = Start-Process $exe.FullName -PassThru
-            Start-Sleep 12
-            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-            [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-            $bmp.Save("$PWD\shots\$name.png")
-            $p.Kill()
-            foreach ($k in $vars.Keys) { Remove-Item "env:$k" }
-          }
           $ops = '[{"op":"newList","name":"Swing trades","id":"B0000000-0000-4000-8000-000000000001"},{"op":"addSection","name":"Semis"},{"op":"add","symbol":"NVDA","section":"SEMIS"},{"op":"add","symbol":"AMD"},{"op":"add","symbol":"TSM"},{"op":"addSection","name":"Energy"},{"op":"add","symbol":"XOM"},{"op":"add","symbol":"USOIL"}]'
           Desktop "watchlist-lists" @{ CHARTIZER_DEMO = "1"; CHARTIZER_WATCHLIST_OPS = $ops; CHARTIZER_POPUP = "lists" }
           Desktop "watchlist-row-menu" @{ CHARTIZER_DEMO = "1"; CHARTIZER_WATCHLIST_OPS = $ops; CHARTIZER_POPUP = "row:3" }
