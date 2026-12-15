@@ -29,7 +29,9 @@ enum UserFile {
     }
 }
 
-/// Shows `UserFile.notices` in an alert as they come (checked every two seconds).
+/// Shows `UserFile.notices` as they come (checked every two seconds), in a banner over the top of the window that
+/// stays until closed. A banner rather than an alert: nothing is presented (no presentation modifier on the root
+/// view, whose menus and sheets stay as they were) until there is something to say.
 struct UserFileNotices: ViewModifier {
     @StateVar private var shown: [String] = []
 
@@ -42,10 +44,26 @@ struct UserFileNotices: ViewModifier {
                     try? await Task.sleep(for: .seconds(2))
                 }
             }
-            .alert("Your files", isPresented: Binding(get: { !shown.isEmpty }, set: { if !$0 { shown = [] } })) {
-                Button("OK") { shown = [] }
-            } message: {
-                Text(shown.joined(separator: "\n\n"))
+            .overlay(alignment: .top) {
+                if !shown.isEmpty {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Your files").font(.headline)
+                            Text(shown.joined(separator: "\n\n")).font(.callout).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        Button { shown = [] } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Close")
+                    }
+                    .padding(12)
+                    .frame(maxWidth: 520)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .shadow(radius: 6)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                }
             }
     }
 }
