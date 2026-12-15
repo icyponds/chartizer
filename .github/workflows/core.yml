@@ -1,7 +1,7 @@
 name: Rust core
 on:
   push:
-    branches: [main, port/rust-core]
+    branches: [main, "work/**"]
     paths: ["core/**", ".github/workflows/core.yml"]
   workflow_dispatch:
 permissions:

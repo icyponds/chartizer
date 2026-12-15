@@ -4,7 +4,7 @@ name: Mac and iOS
 # No signing, no secrets.
 on:
   push:
-    branches: [main, port/rust-core]
+    branches: [main, "work/**"]
     paths: ["apps/apple/**", "core/**", "build.sh", "build-ios.sh", "scripts/**", ".github/workflows/apple.yml"]
   workflow_dispatch:
 permissions:
