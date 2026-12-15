@@ -61,6 +61,26 @@
       "n" : 600
     }
   },
+  "changed" : {
+    "view.pnlRange" : {
+      "commit" : "9989273",
+      "h" : "667987af4a548982",
+      "n" : 232,
+      "why" : "Options presets keep all their legs on an overnight chain (9989273): the delta pick also counts contracts with a last trade, and strikes stay distinct"
+    },
+    "view.readout" : {
+      "commit" : "9989273",
+      "h" : "321c2dd7af9d0729",
+      "n" : 456,
+      "why" : "Options presets keep all their legs on an overnight chain (9989273): the delta pick also counts contracts with a last trade, and strikes stay distinct"
+    },
+    "view.ticks" : {
+      "commit" : "9989273",
+      "h" : "6c69ed62e690dcaf",
+      "n" : 458,
+      "why" : "Options presets keep all their legs on an overnight chain (9989273): the delta pick also counts contracts with a last trade, and strikes stay distinct"
+    }
+  },
   "now" : 1797201874,
   "zone" : "America\/New_York"
 }

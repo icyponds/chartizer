@@ -61,6 +61,14 @@
       "n" : 1160
     }
   },
+  "changed" : {
+    "strat.preset.legs" : {
+      "commit" : "9989273",
+      "h" : "58d0c359e8c68dab",
+      "n" : 8120,
+      "why" : "Options presets keep all their legs on an overnight chain (9989273): the delta pick also counts contracts with a last trade, and strikes stay distinct"
+    }
+  },
   "now" : 1797200267,
   "zone" : "America\/New_York"
 }

@@ -172,10 +172,18 @@ final class RustCoreTests: XCTestCase {
             if refZone != TimeZone.current.identifier {
                 print("RustCoreTests: recorded in \(refZone), running in \(TimeZone.current.identifier): recorded Swift results skipped")
             } else {
+                // Deliberate changes since the recording: the fixture's "changed" holds, per area, the answers' digest
+                // after the change, with why and the commit. Those answers are then pinned as exactly as the recorded
+                // ones; an area listed there that matches the recording again is a difference too.
+                let changed = (fixture?["changed"] as? [String: [String: Any]]) ?? [:]
                 for (area, d) in areas.sorted(by: { $0.key < $1.key }) {
                     guard let r = ref[area] else { failures.append("\(area): no recorded Swift results"); continue }
-                    if (r["n"] as? Int) != d["n"] as? Int || (r["h"] as? String) != d["h"] as? String {
-                        failures.append("\(area): differs from the recorded Swift results (\(d["n"]!) results, \(r["n"] ?? 0) recorded)")
+                    let same = { (x: [String: Any]) in (x["n"] as? Int) == d["n"] as? Int && (x["h"] as? String) == d["h"] as? String }
+                    if let c = changed[area] {
+                        if same(r) { failures.append("\(area): listed as changed (\(c["why"] ?? "")) but matches the recorded Swift results") }
+                        else if !same(c) { failures.append("\(area): differs from its declared change (\(d["n"]!) results, digest \(d["h"]!))") }
+                    } else if !same(r) {
+                        failures.append("\(area): differs from the recorded Swift results (\(d["n"]!) results, \(r["n"] ?? 0) recorded; digest \(d["h"]!))")
                     }
                 }
                 for area in ref.keys where areas[area] == nil { failures.append("\(area): recorded but no longer checked") }
