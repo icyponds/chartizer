@@ -603,7 +603,8 @@ struct RustBrokerClient: BrokerAdapter {
         var out: [String: Quote] = [:]
         for (s, v) in (r?["quotes"] as? [String: [String: Any]]) ?? [:] {
             guard let p = RustCore.num(v["p"]), let c = RustCore.num(v["c"]) else { continue }
-            out[s] = Quote(price: p, previousClose: c, ext: RustCore.num(v["x"]), extLabel: v["xl"] as? String)
+            out[s] = Quote(price: p, previousClose: c, ext: RustCore.num(v["x"]), extLabel: v["xl"] as? String,
+                           time: RustCore.num(v["t"]), extTime: RustCore.num(v["xt"]), session: v["s"] as? String)
         }
         return out
     }

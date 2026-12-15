@@ -76,12 +76,13 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
             };
             Ok(route_reply(out, notes, r))
         }
-        // `{"symbols", "brokers", "prefs"}` → `{"quotes": {symbol: {price, prev, ext, extLabel}}}`.
+        // `{"symbols", "brokers", "prefs"}` → `{"quotes": {symbol: {price, prev, ext, extLabel, time, extTime, session}}}`.
         "routeQuotes" => {
             let (r, mut notes) = route_setup(&v);
             let q = chartizer_data::router::quotes(&symbols(&v), r, route_tz(&v), &mut notes);
             let out = json!({ "quotes": q.iter().map(|(s, q)| (s.clone(), json!({ "price": hex(q.price), "prev": hex(q.previous_close),
-                "ext": q.ext.map(hex), "extLabel": q.ext_label }))).collect::<Map<_, _>>() });
+                "ext": q.ext.map(hex), "extLabel": q.ext_label, "time": q.time.map(hex), "extTime": q.ext_time.map(hex),
+                "session": q.session }))).collect::<Map<_, _>>() });
             Ok(route_reply(out, notes, r))
         }
         // Symbol search's requests (searchSymbols): `{"continuous": b64 | null, "yahoo": b64 | null}`.

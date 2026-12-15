@@ -15,6 +15,11 @@ public sealed partial class MainWindow
 {
     private readonly Button feedButton = new() { Content = "Feed", Visibility = Visibility.Collapsed };
     private readonly TextBlock perpText = new() { VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7, Visibility = Visibility.Collapsed };
+    /// <summary>"E*TRADE quotes · after hours · Yahoo history" while a broker is in play for the chart's symbol (the
+    /// Mac's BrokerSourceLabel): the quote's source (the freshest, chartizer_data::fresh) and that source's session, from
+    /// the core's broker::label; refreshed every 5 seconds with no network.</summary>
+    private readonly TextBlock brokerText = new() { VerticalAlignment = VerticalAlignment.Center, Opacity = 0.7, Visibility = Visibility.Collapsed };
+    private DispatcherTimer? brokerTimer;
     private DispatcherTimer? perpTimer;
     private int perpToken;
 
@@ -31,7 +36,11 @@ public sealed partial class MainWindow
         {
             p.Children.Insert(p.Children.IndexOf(CompareButton) + 1, feedButton);
             p.Children.Insert(p.Children.IndexOf(feedButton) + 1, perpText);
+            p.Children.Insert(p.Children.IndexOf(perpText) + 1, brokerText);
         }
+        brokerTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        brokerTimer.Tick += (_, _) => SyncBrokerLabel();
+        brokerTimer.Start();
         perpTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
         perpTimer.Tick += (_, _) => _ = RefreshPerpLine();
         perpTimer.Start();
@@ -72,6 +81,14 @@ public sealed partial class MainWindow
             : "Where the prices come from. Pick an exchange, spot or perpetual; Default joins older daily history from the exchange that goes back furthest.");
         perpText.Visibility = Visibility.Collapsed;
         _ = RefreshPerpLine();
+        SyncBrokerLabel();
+    }
+
+    private void SyncBrokerLabel()
+    {
+        var label = (string?)Call(new { fn = "brokerLabel", symbol = Native.Symbol(chart) })?["label"];
+        brokerText.Text = label ?? "";
+        brokerText.Visibility = string.IsNullOrEmpty(label) ? Visibility.Collapsed : Visibility.Visible;
     }
 
     /// <summary>Crypto: what the core calls a crypto symbol (symbols::crypto_product), with no network.</summary>

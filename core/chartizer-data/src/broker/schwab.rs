@@ -8,7 +8,7 @@
 
 use super::http::{json, Req, Transport};
 use super::oauth::{basic, encode, form_body, query_param, sorted_query};
-use super::{base_minutes, list, num, pick_expiry, str_of, BrokerError, Ctx};
+use super::{base_minutes, list, num, pick_expiry, str_of, time_of, BrokerError, Ctx};
 use crate::Quote;
 use chartizer_core::option_chain::{self as oc, OptionChain};
 use chartizer_core::options::OptionRight;
@@ -148,7 +148,8 @@ pub fn parse_quotes(v: &Value) -> HashMap<String, Quote> {
         for (s, d) in o {
             let q = &d["quote"];
             let Some(last) = num(&q["lastPrice"]).or_else(|| num(&q["mark"])) else { continue };
-            out.insert(s.to_uppercase(), Quote { price: last, previous_close: num(&q["closePrice"]).unwrap_or(last), ..Default::default() });
+            let time = time_of(&q["tradeTime"]).or_else(|| time_of(&q["quoteTime"]));
+            out.insert(s.to_uppercase(), Quote { price: last, previous_close: num(&q["closePrice"]).unwrap_or(last), time, ..Default::default() });
         }
     }
     out

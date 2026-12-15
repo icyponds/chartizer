@@ -25,6 +25,11 @@ struct Quote: Sendable, Equatable {
     /// Pre-market / after-hours price (stocks), and which session it's from ("pre" / "post").
     var ext: Double? = nil
     var extLabel: String? = nil
+    /// When `price` and `ext` were traded (seconds since 1970), and the session of the source's newest price, as the
+    /// source says (the core's Quote: E*TRADE's quoteStatus, Yahoo's trading periods); nil when it doesn't say.
+    var time: Double? = nil
+    var extTime: Double? = nil
+    var session: String? = nil
     var extChangePercent: Double? { ext.map { price == 0 ? 0 : ($0 - price) / price * 100 } }
 }
 

@@ -9,7 +9,7 @@
 
 use super::http::{json, Req};
 use super::oauth::sorted_query;
-use super::{base_minutes, list, num, BrokerError, Ctx};
+use super::{base_minutes, list, num, time_of, BrokerError, Ctx};
 use crate::Quote;
 use chartizer_core::instrument::{IbkrTranslator, Instrument};
 use chartizer_core::{Bar, Interval};
@@ -137,7 +137,7 @@ pub fn parse_snapshot(v: &Value, by_conid: &HashMap<String, String>) -> HashMap<
             _ => continue,
         };
         let (Some(s), Some(last)) = (by_conid.get(&c), field(&d["31"])) else { continue };
-        out.insert(s.clone(), Quote { price: last, previous_close: field(&d["7741"]).unwrap_or(last), ..Default::default() });
+        out.insert(s.clone(), Quote { price: last, previous_close: field(&d["7741"]).unwrap_or(last), time: time_of(&d["_updated"]), ..Default::default() });
     }
     out
 }

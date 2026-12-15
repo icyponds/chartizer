@@ -249,7 +249,7 @@ fn hub_call(f: &str, v: &Value) -> Option<Result<Value, String>> {
                 let syms = ids(&v["symbols"]);
                 let q = broker::route_quotes(&syms);
                 hub_state(json!({"quotes": q.iter().map(|(k, q)| (k.clone(), json!({"p": hex(q.price), "c": hex(q.previous_close),
-                    "x": opt_hex(q.ext), "xl": q.ext_label}))).collect::<serde_json::Map<_, _>>()}))
+                    "x": opt_hex(q.ext), "xl": q.ext_label, "t": q.time.map(hex), "xt": q.ext_time.map(hex), "s": q.session}))).collect::<serde_json::Map<_, _>>()}))
             }
             "brokerHubBars" => {
                 let i = Interval::from_name(&s("interval")).ok_or("interval")?;
@@ -338,7 +338,7 @@ pub fn call_with(f: &str, v: &Value, http: Arc<dyn Transport>) -> Result<Value, 
             let syms: Vec<String> = v["symbols"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
             match broker::quotes(b()?, &c, &syms) {
                 Ok(q) => with_saved(&c, json!({"quotes": q.iter().map(|(k, q)| (k.clone(), json!({"p": hex(q.price), "c": hex(q.previous_close),
-                    "x": opt_hex(q.ext), "xl": q.ext_label}))).collect::<serde_json::Map<_, _>>()})),
+                    "x": opt_hex(q.ext), "xl": q.ext_label, "t": q.time.map(hex), "xt": q.ext_time.map(hex), "s": q.session}))).collect::<serde_json::Map<_, _>>()})),
                 Err(e) => with_saved(&c, err(&e)),
             }
         }

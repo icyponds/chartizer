@@ -1,0 +1,17 @@
+{"QuoteResponse": {"QuoteData": [
+  {"dateTime": "19:58:31 EST 12-11-2026", "dateTimeUTC": 1797037111, "quoteStatus": "EH_REALTIME", "ahFlag": "true",
+   "Product": {"symbol": "AAPL", "securityType": "EQ"},
+   "All": {"lastTrade": 251.25, "previousClose": 248.5, "timeOfLastTrade": 1797022799,
+           "ehQuote": {"lastPrice": 252.1, "change": 0.85, "timeOfLastTrade": 1797037110, "timeZone": "EST", "quoteStatus": "EH_REALTIME"}}},
+  {"dateTimeUTC": 1797250502, "quoteStatus": "EH_BEFORE_OPEN", "ahFlag": "true",
+   "Product": {"symbol": "MSFT", "securityType": "EQ"},
+   "All": {"lastTrade": 430.1, "previousClose": 428.0, "timeOfLastTrade": 1797022799,
+           "ehQuote": {"lastPrice": 431.0, "timeOfLastTrade": 1797250500, "quoteStatus": "EH_BEFORE_OPEN"}}},
+  {"ahFlag": true, "Product": {"symbol": "NVDA", "securityType": "EQ"},
+   "All": {"lastTrade": 180.0, "previousClose": 179.0, "timeOfLastTrade": "1797022799",
+           "ExtendedHourQuoteDetail": {"lastPrice": 181.5, "timeOfLastTrade": 1797250502000}}},
+  {"dateTimeUTC": 1797022799, "quoteStatus": "EH_CLOSED", "ahFlag": "false",
+   "Product": {"symbol": "AMD", "securityType": "EQ"},
+   "All": {"lastTrade": 140.0, "previousClose": 139.0, "timeOfLastTrade": 1797022799,
+           "ehQuote": {"lastPrice": 141.0, "timeOfLastTrade": 1797037110}}}
+]}}

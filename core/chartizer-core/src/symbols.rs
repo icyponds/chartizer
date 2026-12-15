@@ -349,19 +349,21 @@ pub enum UsSession {
     Overnight,
 }
 
-/// The price that moves the chart's newest bar between reloads (Store.patchLastBar). On an intraday chart whose newest
-/// bar is a pre- or post-market bar (extended hours shown), the quote's price for that session (`ext`, labelled
-/// `ext_label` "pre" / "post"), when it has one; otherwise the regular price. Without it the regular close was
-/// written over the after-hours candle, and the chart flipped between the two at every reload.
-pub fn live_close(bar_time: f64, intraday: bool, price: f64, ext: Option<f64>, ext_label: Option<&str>) -> f64 {
+/// The price that moves the chart's newest bar between reloads (Store.patchLastBar). On an intraday chart (`bar_secs`:
+/// the bar's length; 0 on daily and longer) the quote's extended-hours price (`ext`, traded at `ext_time`) when that
+/// trade falls inside the newest bar and the regular price (traded at `price_time`) came before the bar: the bar is
+/// an extended-hours one. Otherwise the regular price. Decided from the quote's own times, not from hours of the day:
+/// without them, the regular price. (Without this the regular close was written over the after-hours candle, and the
+/// chart flipped between the two at every reload.)
+pub fn live_close(bar_time: f64, bar_secs: f64, price: f64, price_time: Option<f64>, ext: Option<f64>, ext_time: Option<f64>) -> f64 {
     let Some(e) = ext.filter(|e| e.is_finite() && *e > 0.0) else { return price };
-    if !intraday || !bar_time.is_finite() {
+    let Some(et) = ext_time.filter(|t| t.is_finite()) else { return price };
+    if !(bar_secs > 0.0) || !bar_time.is_finite() {
         return price;
     }
-    match (UsSession::of(bar_time), ext_label) {
-        (UsSession::Pre, Some("pre")) | (UsSession::Post, Some("post")) => e,
-        _ => price,
-    }
+    let in_bar = et >= bar_time && et < bar_time + bar_secs;
+    let regular_before = price_time.is_none_or(|t| t < bar_time);
+    if in_bar && regular_before { e } else { price }
 }
 
 impl UsSession {

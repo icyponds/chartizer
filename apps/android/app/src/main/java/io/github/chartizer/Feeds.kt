@@ -170,3 +170,25 @@ fun IndexFeedChip(model: ChartModel, demo: Boolean, openAtStart: Boolean = false
         }
     }
 }
+
+/** "E*TRADE quotes · after hours · Yahoo history" under the legend while a broker is in play for the chart's symbol
+ *  (the Mac's BrokerSourceLabel): the quote's source (the freshest, chartizer_data::fresh) and that source's session,
+ *  from the core's broker::label; refreshed every 5 seconds with no network. Nothing otherwise. */
+@Composable
+fun BrokerSourceLine(model: ChartModel) {
+    val sym = remember(model.version, model.active) { Core.take(Core.lib.cz_chart_symbol(model.handle)) ?: "" }
+    var label by remember(sym) { mutableStateOf<String?>(null) }
+    LaunchedEffect(sym) {
+        while (true) {
+            label = withContext(Dispatchers.IO) {
+                call(JSONObject().put("fn", "brokerLabel").put("symbol", sym))?.let { runCatching { JSONObject(it) }.getOrNull() }
+                    ?.let { if (it.isNull("label")) null else it.optString("label") }
+            }
+            delay(5_000)
+        }
+    }
+    label?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+            modifier = Modifier.padding(horizontal = 14.dp))
+    }
+}

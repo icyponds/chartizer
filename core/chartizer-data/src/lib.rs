@@ -21,6 +21,7 @@ pub mod crypto;
 pub mod dvol;
 pub mod extras;
 pub mod fred;
+pub mod fresh;
 pub mod hyperliquid;
 pub mod index;
 pub mod logos;
@@ -52,13 +53,27 @@ impl std::error::Error for DataError {}
 pub struct Quote {
     pub price: f64,
     pub previous_close: f64,
-    /// Pre-market / after-hours price (stocks) and its session, "pre" or "post" (Quote.ext / extLabel in Models.swift);
-    /// only E*TRADE's quotes carry one so far.
+    /// Pre-market / after-hours price (stocks) and its session, "pre" or "post" (Quote.ext / extLabel in Models.swift):
+    /// E*TRADE's extended-hours quote, Yahoo's latest pre- or post-market trade.
     pub ext: Option<f64>,
     pub ext_label: Option<&'static str>,
+    /// When `price` was traded or quoted (seconds since 1970), as the source says; None when it doesn't say.
+    pub time: Option<f64>,
+    /// When `ext` was traded (seconds since 1970).
+    pub ext_time: Option<f64>,
+    /// The session of the source's newest price, from the source's own fields ("pre", "regular", "post",
+    /// "overnight", "closed"; E*TRADE's quoteStatus, Yahoo's trading periods); None when it doesn't say.
+    pub session: Option<&'static str>,
 }
 
 impl Quote {
+    /// The time of the newest price this quote holds (the extended-hours trade's when it is later).
+    pub fn newest(&self) -> Option<f64> {
+        match (self.time, self.ext_time.filter(|_| self.ext.is_some())) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        }
+    }
     pub fn change(&self) -> f64 {
         self.price - self.previous_close
     }
@@ -272,20 +287,73 @@ pub fn parse_yahoo_quote(r: &Value, ext: bool) -> Option<(Quote, QuoteMeta)> {
     let s = |k: &str| meta.get(k).and_then(Value::as_str).map(String::from);
     let price = n("regularMarketPrice")?;
     let prev = n("chartPreviousClose").or_else(|| n("previousClose")).unwrap_or(price);
-    let mut q = Quote { price, previous_close: prev, ..Default::default() };
+    let mut q = Quote { price, previous_close: prev, time: n("regularMarketTime"), ..Default::default() };
+    q.session = q.time.and_then(|t| yahoo_regular_session(meta, t));
     if ext {
         let last_t = r["timestamp"].as_array().and_then(|a| a.last()).and_then(net::swift_num);
         let closes = r["indicators"]["quote"].as_array().and_then(|a| net::objects(&Value::Array(a.clone())).and_then(|o| o.first().and_then(|q| q.get("close").cloned())));
         let last_c = closes.as_ref().and_then(Value::as_array).and_then(|c| c.iter().rev().find_map(net::swift_num));
         if let (Some(t), Some(c)) = (last_t, last_c) {
-            match symbols::UsSession::of(t) {
-                symbols::UsSession::Pre => (q.ext, q.ext_label) = (Some(c), Some("pre")),
-                symbols::UsSession::Post => (q.ext, q.ext_label) = (Some(c), Some("post")),
+            // The session is Yahoo's own: the trading periods its answer gives for the day, not a table of hours.
+            match yahoo_session(meta, t) {
+                Some(l @ ("pre" | "post")) => {
+                    (q.ext, q.ext_label, q.ext_time) = (Some(c), Some(l), Some(t));
+                    q.session = Some(l);
+                }
+                Some(l) if q.time.is_none_or(|rt| t > rt) => q.session = Some(l),
                 _ => {}
             }
         }
     }
     Some((q, QuoteMeta { name: s("longName").or_else(|| s("shortName")), exchange: s("fullExchangeName"), currency: s("currency") }))
+}
+
+/// Yahoo's trading periods in a chart answer (`meta.tradingPeriods`, per day, and `meta.currentTradingPeriod`), as
+/// (kind, start, end); none for a symbol Yahoo says has no pre- / post-market (`hasPrePostMarketData: false`).
+fn yahoo_periods(meta: &serde_json::Map<String, Value>) -> Vec<(&'static str, f64, f64)> {
+    if meta.get("hasPrePostMarketData").and_then(Value::as_bool) == Some(false) {
+        return vec![];
+    }
+    let mut out = vec![];
+    let mut add = |k: &'static str, p: &Value| {
+        if let (Some(a), Some(b)) = (net::swift_num(&p["start"]), net::swift_num(&p["end"])) {
+            if b > a {
+                out.push((k, a, b));
+            }
+        }
+    };
+    for k in ["pre", "regular", "post"] {
+        if let Some(days) = meta.get("tradingPeriods").and_then(|t| t[k].as_array()) {
+            for p in days.iter().flat_map(|d| d.as_array().cloned().unwrap_or_else(|| vec![d.clone()])) {
+                add(k, &p);
+            }
+        }
+        if let Some(p) = meta.get("currentTradingPeriod").map(|c| &c[k]) {
+            add(k, p);
+        }
+    }
+    out
+}
+
+/// The session a trade at `t` belongs to by the trading periods Yahoo's answer gives: "pre", "regular", "post", or
+/// "overnight" outside them all. None when the answer gives no periods (or says the symbol has no pre/post-market).
+pub fn yahoo_session(meta: &serde_json::Map<String, Value>, t: f64) -> Option<&'static str> {
+    let p = yahoo_periods(meta);
+    if p.is_empty() {
+        return None;
+    }
+    Some(p.iter().find(|(_, a, b)| t >= *a && t < *b).map_or("overnight", |x| x.0))
+}
+
+/// The session of Yahoo's regular price traded at `t`: "regular" while its regular period runs, "closed" once the
+/// trade is at (or past) that period's end. None without periods.
+fn yahoo_regular_session(meta: &serde_json::Map<String, Value>, t: f64) -> Option<&'static str> {
+    let p = yahoo_periods(meta);
+    let reg: Vec<&(&str, f64, f64)> = p.iter().filter(|x| x.0 == "regular").collect();
+    if reg.is_empty() {
+        return None;
+    }
+    Some(if reg.iter().any(|(_, a, b)| t >= *a && t < *b) { "regular" } else { "closed" })
 }
 
 /// A symbol's Yahoo quote (with its pre/post-market trade for US stocks and ETFs) and what the answer says about it.

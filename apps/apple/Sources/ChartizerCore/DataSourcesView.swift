@@ -215,7 +215,8 @@ private struct BrokerSetup: View {
     }
 }
 
-/// "E*TRADE quotes · Yahoo history" under the chart when a broker serves this symbol (nothing otherwise).
+/// "E*TRADE quotes · after hours · Yahoo history" under the chart when a broker is in play for this symbol (nothing
+/// otherwise): the quote's source (the freshest, chartizer_data::fresh), the session it reports, the history's source.
 struct BrokerSourceLabel: View {
     let symbol: String
     @StateVar private var text: String?

@@ -133,6 +133,24 @@ fn etrade_parsers() {
     assert_eq!(q["AAPL"].price, 251.25);
     assert_eq!(q["AAPL"].previous_close, 248.5);
     assert_eq!(q["MSFT"].price, 430.10);
+    assert_eq!((q["AAPL"].session, q["AAPL"].ext), (Some("regular"), None), "quoteStatus REALTIME");
+
+    // Extended hours, as E*TRADE's reference names the fields: `ehQuote` inside All, the session from quoteStatus,
+    // pre / post from the quote's own fields and trade times (no hours of the day; `now` plays no part).
+    for now in [NOW, 0.0] {
+        let q = etrade::parse_quotes(&fx("etrade_quote_eh.json"), now);
+        let a = q["AAPL"];
+        assert_eq!((a.price, a.ext, a.ext_label, a.session), (251.25, Some(252.1), Some("post"), Some("post")));
+        assert_eq!((a.time, a.ext_time, a.newest()), (Some(1_797_022_799.0), Some(1_797_037_110.0), Some(1_797_037_110.0)));
+        let m = q["MSFT"];
+        assert_eq!((m.ext, m.ext_label, m.session), (Some(431.0), Some("pre"), Some("pre")), "EH_BEFORE_OPEN");
+        // The older field name still reads; a trade on a later day than the regular one is pre-market (ms times too).
+        let n = q["NVDA"];
+        assert_eq!((n.ext, n.ext_label, n.session, n.ext_time), (Some(181.5), Some("pre"), None, Some(1_797_250_502.0)));
+        // EH_CLOSED, no after-hours flag: the regular price only, the session closed.
+        let d = q["AMD"];
+        assert_eq!((d.ext, d.session, d.time), (None, Some("closed"), Some(1_797_022_799.0)));
+    }
     let e = etrade::parse_expiries(&fx("etrade_expiries.json"));
     assert_eq!(e.len(), 2);
     assert!(e[0] < e[1]);
@@ -720,4 +738,40 @@ fn broker_modules_name_no_order_or_account_endpoints() {
         checked += 1;
     }
     assert!(checked >= 12, "every broker module and shell file was read");
+}
+
+/// Broker times in the forms their APIs give them: seconds, milliseconds, numeric text, RFC 3339.
+#[test]
+fn broker_times() {
+    use chartizer_data::broker::time_of;
+    use serde_json::json;
+    assert_eq!(time_of(&json!(1_797_022_799)), Some(1_797_022_799.0));
+    assert_eq!(time_of(&json!(1_797_022_799_500i64)), Some(1_797_022_799.5));
+    assert_eq!(time_of(&json!("1797022799")), Some(1_797_022_799.0));
+    assert_eq!(time_of(&json!("2026-12-11T20:59:59Z")), Some(1_797_022_799.0));
+    assert_eq!(time_of(&json!("2026-12-11T15:59:59.250-05:00")), Some(1_797_022_799.25));
+    assert_eq!(time_of(&json!(0)), None);
+    assert_eq!(time_of(&json!(null)), None);
+    assert_eq!(time_of(&json!("soon")), None);
+}
+
+/// The source label says the quote's source and the session that source gave (fresh.rs picks the source).
+#[test]
+fn label_says_source_and_session() {
+    let _serial = serial();
+    fresh_hub();
+    let fake = Arc::new(Fake::new().on("api.tradier.com/v1/markets/quotes", 200, &fixture("tradier_quotes.json")));
+    broker::set_transport(Some(fake));
+    set_credential(BrokerId::Tradier, Some(Creds::parse(r#"{"token": "dummy-tradier-token"}"#)));
+    note_quote("ZZLBL", "Tradier", Some("post"));
+    assert_eq!(label("ZZLBL").as_deref(), Some("Tradier quotes · after hours · Yahoo history"));
+    note_quote("ZZLBL", "Yahoo", Some("overnight"));
+    assert_eq!(label("ZZLBL").as_deref(), Some("Yahoo · overnight"));
+    note_quote("ZZLBL", "Yahoo", None);
+    assert_eq!(label("ZZLBL").as_deref(), Some("Yahoo"), "no session given: none shown");
+    note_quote("ZZLBL", "Tradier", Some("pre"));
+    assert_eq!(label("ZZLBL").as_deref(), Some("Tradier quotes · pre-market · Yahoo history"));
+    disconnect(BrokerId::Tradier);
+    assert_eq!(label("ZZLBL"), None);
+    broker::set_transport(None);
 }

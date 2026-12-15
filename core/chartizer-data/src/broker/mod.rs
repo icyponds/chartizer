@@ -531,6 +531,16 @@ pub fn list(v: &Value) -> Vec<&Value> {
     }
 }
 
+/// A time a broker gives, as seconds since 1970: seconds or milliseconds (a number or a numeric string), or an
+/// RFC 3339 / ISO 8601 text ("2026-12-11T20:59:59.123Z").
+pub fn time_of(v: &Value) -> Option<f64> {
+    let t = num(v).or_else(|| v.as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s.trim()).ok()).map(|d| d.timestamp_millis() as f64 / 1000.0))?;
+    if !t.is_finite() || t <= 0.0 {
+        return None;
+    }
+    Some(if t > 1e11 { t / 1000.0 } else { t })
+}
+
 pub fn str_of(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| !s.is_empty())
 }
@@ -1084,18 +1094,34 @@ pub fn sources(symbol: &str) -> HashMap<&'static str, String> {
     with_hub(|h| h.served.get(&symbol.to_uppercase()).cloned().unwrap_or_default())
 }
 
-/// "Schwab" or "E*TRADE quotes · Yahoo history", for the chart's source label; None when no broker is involved.
+/// "Schwab · after hours" or "E*TRADE quotes · pre-market · Yahoo history", for the chart's source label: the
+/// quotes' source and the session of its newest price as that source gives it (none when it doesn't say), and the
+/// history's source when it differs. None when no broker is involved.
 pub fn label(symbol: &str) -> Option<String> {
     let s = sources(symbol);
     let q = s.get("quotes").or_else(|| s.get("bars"))?.clone();
     let h = s.get("bars").cloned().unwrap_or_else(|| "Yahoo".into());
-    Some(if q == h { q } else { format!("{q} quotes · {h} history") })
+    let session = s.get(SESSION).filter(|_| s.contains_key("quotes")).map(|x| format!(" · {}", session_text(x))).unwrap_or_default();
+    Some(if q == h { format!("{q}{session}") } else { format!("{q} quotes{session} · {h} history") })
 }
 
 /// Quotes from the brokers, in order, for the symbols they carry (chart symbol → quote). Symbols left out go to the
-/// free feeds.
+/// free feeds. (The router picks between these and Yahoo by freshness, `route_quotes_by` and fresh.rs.)
 pub fn route_quotes(symbols: &[String]) -> HashMap<String, Quote> {
-    let mut out: HashMap<String, Quote> = HashMap::new();
+    route_quotes_by(symbols)
+        .into_iter()
+        .map(|(s, (b, q))| {
+            record(&s, Capability::Quotes, b.title());
+            (s, q)
+        })
+        .collect()
+}
+
+/// Quotes from the brokers, in order, with the broker that gave each: for each symbol the first broker that carries
+/// it and answers. A broker backing off for a symbol whose timestamp has stopped moving (fresh.rs) isn't asked and
+/// its last quote stands in; one that fails gives way to the next broker, then Yahoo.
+pub fn route_quotes_by(symbols: &[String]) -> HashMap<String, (BrokerId, Quote)> {
+    let mut out: HashMap<String, (BrokerId, Quote)> = HashMap::new();
     let act = active(Capability::Quotes);
     if act.is_empty() {
         return out;
@@ -1108,8 +1134,19 @@ pub fn route_quotes(symbols: &[String]) -> HashMap<String, Quote> {
         }
         let mut map: HashMap<String, String> = HashMap::new();
         for s in left {
-            if let Some(bs) = broker_symbol(s, b, now) {
-                map.insert(bs.to_uppercase(), s.clone());
+            if broker_symbol(s, b, now).is_none() {
+                continue;
+            }
+            let held = crate::fresh::with(|t| if t.due(s, b.title()) { None } else { t.cached(s, b.title()) });
+            match held {
+                Some(q) => {
+                    out.insert(s.clone(), (b, q));
+                }
+                None => {
+                    if let Some(bs) = broker_symbol(s, b, now) {
+                        map.insert(bs.to_uppercase(), s.clone());
+                    }
+                }
             }
         }
         if map.is_empty() {
@@ -1118,6 +1155,7 @@ pub fn route_quotes(symbols: &[String]) -> HashMap<String, Quote> {
         let keys: Vec<String> = map.keys().cloned().collect();
         let r = quotes(b, &ctx, &keys);
         note_saves(b, &ctx);
+        let mut got: HashMap<String, Quote> = HashMap::new();
         match r {
             Ok(q) => {
                 if !q.is_empty() {
@@ -1125,15 +1163,55 @@ pub fn route_quotes(symbols: &[String]) -> HashMap<String, Quote> {
                 }
                 for (k, v) in q {
                     if let Some(s) = map.get(&k.to_uppercase()) {
-                        out.insert(s.clone(), v);
-                        record(s, Capability::Quotes, b.title());
+                        got.insert(s.clone(), v);
                     }
                 }
             }
             Err(e) => failed(b, &e),
         }
+        crate::fresh::with(|t| {
+            for s in map.values() {
+                t.observe(s, b.title(), got.get(s).copied());
+            }
+        });
+        out.extend(got.into_iter().map(|(s, q)| (s, (b, q))));
     }
     out
+}
+
+/// The source that served `symbol`'s quote and the session of its newest price (from the source's own fields), for
+/// the label; noted only while a broker is in play.
+pub fn note_quote(symbol: &str, source: &str, session: Option<&str>) {
+    if !any_active(Capability::Quotes) {
+        return;
+    }
+    record(symbol, Capability::Quotes, source);
+    with_hub(|h| {
+        let e = h.served.entry(symbol.to_uppercase()).or_default();
+        let now = session.map(str::to_string);
+        if e.get(SESSION).cloned() != now {
+            match now {
+                Some(x) => e.insert(SESSION, x),
+                None => e.remove(SESSION),
+            };
+            h.version += 1;
+        }
+    });
+}
+
+/// The key the quote's session is kept under in `sources`.
+pub const SESSION: &str = "session";
+
+/// Words for a quote's session in the label.
+pub fn session_text(s: &str) -> &str {
+    match s {
+        "pre" => "pre-market",
+        "regular" => "market hours",
+        "post" => "after hours",
+        "overnight" => "overnight",
+        "closed" => "market closed",
+        x => x,
+    }
 }
 
 /// Bars from the first broker that has them for this symbol (resampled to the timeframe, not yet cleaned).

@@ -307,6 +307,20 @@ sign-ins are kept in this device's secure store (Keychain, libsecret, Windows Cr
 never in settings files, sync or the repository. None of them has
 been tried with a live account yet; each is built from its API reference and tested against recorded responses.
 
+**Freshest quote wins.** For a symbol a broker carries, Yahoo's quote is fetched as well, and the one whose newest
+trade or quote is latest is shown, judged from each source's own timestamp (E*TRADE's `timeOfLastTrade` /
+`ehQuote.timeOfLastTrade` / `dateTimeUTC`, Yahoo's `regularMarketTime` and newest bar, the other brokers' trade or
+quote times). Nothing uses a clock time or a table of market hours: when the broker's prices stop at 8 pm and Yahoo's
+keep moving, Yahoo's are shown; when the broker's move ahead again, it's back. Within 60 seconds of each other the
+broker wins, so two live sources don't take turns; a broker that fails, has expired or has nothing just loses until
+its timestamp moves ahead again (a quote with no timestamp keeps its place by order). A source whose timestamp hasn't
+moved for 3 polls is asked less often (every 2nd, 4th, up to 9th poll) until it moves, so a broker never gets more
+requests than before. The chart's label says the source and the session that source reports ("E*TRADE quotes ·
+after hours · Yahoo history", "Yahoo · overnight"): E*TRADE's `quoteStatus`, Yahoo's trading periods in its answer.
+Chart history is never spliced from two sources: a series comes whole from the first broker that serves bars (or
+Yahoo), and only its newest bar moves with the shown quote between reloads (on the Mac and iPhone, the extended-hours
+price on the bar its trade falls in, by the trade's own time).
+
 | Broker | Quotes | Chart history | Options | Sign-in |
 | --- | --- | --- | --- | --- |
 | E*TRADE | real-time once the market data agreement is accepted, else delayed | — (Yahoo) | chains with greeks | your consumer key and secret, then a code from E*TRADE's page; ends at midnight Eastern each day |

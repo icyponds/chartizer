@@ -8,12 +8,14 @@ extension RustCore {
     // MARK: Per bar, per frame
 
     static func usSession(_ t: Date) -> Int32 { cz_us_session(t.timeIntervalSince1970) }
-    /// The price for the chart's newest bar between reloads (symbols.rs `live_close`): the quote's pre- / post-market
-    /// price on a pre- / post-market intraday bar, else its regular price.
-    static func liveClose(barTime: Date, intraday: Bool, quote q: Quote) -> Double {
-        var a: [String: Any] = ["time": hex(barTime.timeIntervalSince1970), "intraday": intraday, "price": hex(q.price)]
+    /// The price for the chart's newest bar between reloads (symbols.rs `live_close`): the quote's extended-hours
+    /// price on the intraday bar its trade falls in (after the regular trade), else its regular price; from the
+    /// quote's own trade times. `barMinutes`: the bar's length (nil on daily and longer charts).
+    static func liveClose(barTime: Date, barMinutes: Int?, quote q: Quote) -> Double {
+        var a: [String: Any] = ["time": hex(barTime.timeIntervalSince1970), "barSecs": hex(Double((barMinutes ?? 0) * 60)), "price": hex(q.price)]
         if let e = q.ext { a["ext"] = hex(e) }
-        if let l = q.extLabel { a["extLabel"] = l }
+        if let t = q.time { a["priceTime"] = hex(t) }
+        if let t = q.extTime { a["extTime"] = hex(t) }
         return num(call("liveClose", a)?["r"]) ?? q.price
     }
 

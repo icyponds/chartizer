@@ -4,7 +4,7 @@
 //! What the Mac and iPhone keep for themselves comes back in `Notes`: the names and currencies Yahoo answered (their
 //! SymbolNames) and where each crypto chart's bars came from (describe_symbol's bar_sources).
 
-use crate::{broker, cap, cnbc, crypto, dvol, fred, index, wti, yahoo_quote_meta, yahoo_raw, DataError, Quote};
+use crate::{broker, cap, cnbc, crypto, dvol, fred, fresh, index, wti, yahoo_quote_meta, yahoo_raw, DataError, Quote};
 use chartizer_core::bars::{clean, resample};
 use chartizer_core::{symbols, Bar, Interval};
 use serde_json::Value;
@@ -202,18 +202,40 @@ fn stocks_quotes(syms: &[String], r: Route) -> (HashMap<String, Quote>, Notes) {
     if syms.is_empty() {
         return (HashMap::new(), notes);
     }
-    let mut out = if r.brokers { broker::route_quotes(syms) } else { HashMap::new() };
-    let left: Vec<String> = syms.iter().filter(|s| !out.contains_key(*s)).cloned().collect();
-    let got = spawn_map(left, |s| yahoo_quote_meta(s).ok());
-    for (s, (q, m)) in got {
+    // The brokers' quotes, then Yahoo's for the rest and, where a broker answered, Yahoo's too (unless Yahoo is
+    // backing off for that symbol): the freshest wins (fresh.rs).
+    let brokered = if r.brokers { broker::route_quotes_by(syms) } else { HashMap::new() };
+    let ask: Vec<String> = syms.iter().filter(|s| !brokered.contains_key(*s) || fresh::with(|t| t.due(s, YAHOO))).cloned().collect();
+    let asked: std::collections::HashSet<String> = ask.iter().cloned().collect();
+    let mut yahoo: HashMap<String, Quote> = HashMap::new();
+    for (s, (q, m)) in spawn_map(ask, |s| yahoo_quote_meta(s).ok()) {
         notes.names.push((s.clone(), m.name, m.exchange, m.currency));
-        if r.brokers {
-            broker::note_fallback(&s, broker::Capability::Quotes);
-        }
-        out.insert(s, q);
+        yahoo.insert(s, q);
+    }
+    let mut out = HashMap::new();
+    for s in syms {
+        let Some((b, bq)) = brokered.get(s) else {
+            if let Some(q) = yahoo.remove(s) {
+                if r.brokers {
+                    broker::note_quote(s, YAHOO, q.session);
+                }
+                out.insert(s.clone(), q);
+            }
+            continue;
+        };
+        // The broker's answer was noted when it was asked (broker::route_quotes_by); Yahoo's is noted here.
+        let y = asked.contains(s).then(|| yahoo.get(s).copied());
+        let (source, q) = match fresh::with(|t| fresh::decide(t, s, &[(b.title(), None), (YAHOO, y)])) {
+            Some((1, q)) => (YAHOO, q),
+            _ => (b.title(), *bq),
+        };
+        broker::note_quote(s, source, q.session);
+        out.insert(s.clone(), q);
     }
     (out, notes)
 }
+
+const YAHOO: &str = "Yahoo";
 
 /// A plain symbol's, a formula's ("AAPL/COST", "(NVDA+AMD)/2") or a portfolio's ("PF:NAME", "PFGEO:NAME") bars.
 /// `tz`: the device's zone, which daily and longer bars from different markets are matched by date in.

@@ -645,7 +645,7 @@ final class Store {
     /// price when that bar is a pre- / post-market one (the core's rule, symbols.rs `live_close`).
     private func patchLastBar() {
         guard let sym = barsSymbol, sym == selectedSymbol, let q = quotes[sym], let last = bars.last else { return }
-        let p = RustCore.liveClose(barTime: last.time, intraday: interval.isIntraday, quote: q)
+        let p = RustCore.liveClose(barTime: last.time, barMinutes: interval.minutes, quote: q)
         bars[bars.count - 1] = Bar(time: last.time, open: last.open, high: max(last.high, p),
                                    low: min(last.low, p), close: p, volume: last.volume)
     }

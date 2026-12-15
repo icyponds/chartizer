@@ -545,6 +545,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
         CompareChips(model)
         FeedChip(model, demo)
         IndexFeedChip(model, demo, popup == "index-feed", indexFeedHook)
+        BrokerSourceLine(model)
         if (compareDialog) CompareDialog(model, demo) { compareDialog = false }
         eventCard?.let { EventCard(it) { eventCard = null } }
         Box(Modifier.fillMaxSize().padding(horizontal = 8.dp).padding(bottom = 8.dp)) {

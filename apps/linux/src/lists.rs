@@ -693,7 +693,7 @@ fn poll(state: &Shared, ui: &Rc<Ui>) {
             };
             let same = st.quotes.get(sym).is_some_and(|o| o.price == price && o.previous_close == prev && o.ext == ext && o.ext_label == ext_label);
             if !same {
-                st.quotes.insert(sym.clone(), Quote { price, previous_close: prev, ext, ext_label });
+                st.quotes.insert(sym.clone(), Quote { price, previous_close: prev, ext, ext_label, ..Default::default() });
                 changed.push(sym.clone());
             }
         }

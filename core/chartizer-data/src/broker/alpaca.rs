@@ -5,7 +5,7 @@
 
 use super::http::{json, Req};
 use super::oauth::{encode, sorted_query};
-use super::{base_minutes, list, num, str_of, BrokerError, Ctx};
+use super::{base_minutes, list, num, str_of, time_of, BrokerError, Ctx};
 use crate::Quote;
 use chartizer_core::{Bar, Interval};
 use serde_json::Value;
@@ -34,7 +34,8 @@ pub fn parse_snapshots(v: &Value) -> HashMap<String, Quote> {
     if let Some(o) = v.as_object() {
         for (s, d) in o {
             let Some(last) = num(&d["latestTrade"]["p"]).or_else(|| num(&d["dailyBar"]["c"])) else { continue };
-            out.insert(s.to_uppercase(), Quote { price: last, previous_close: num(&d["prevDailyBar"]["c"]).unwrap_or(last), ..Default::default() });
+            let time = time_of(&d["latestTrade"]["t"]).or_else(|| time_of(&d["dailyBar"]["t"]));
+            out.insert(s.to_uppercase(), Quote { price: last, previous_close: num(&d["prevDailyBar"]["c"]).unwrap_or(last), time, ..Default::default() });
         }
     }
     out

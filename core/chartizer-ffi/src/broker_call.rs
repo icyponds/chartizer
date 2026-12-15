@@ -25,7 +25,8 @@
 //!   "delta","mobile"?}`, `{"fn":"brokerResetOrder","localDir","mobile"?}` → list (saved to prefs.json). Switching on
 //!   a broker that isn't connected is refused (the list with an "error"); Reset: the shipped order, every broker off.
 //! - `{"fn":"brokerRoute","symbol"}` → which connected brokers would serve it, per capability, and what served it.
-//! - `{"fn":"brokerLabel","symbol"}` → `{"label"}`: "Schwab" or "E*TRADE quotes · Yahoo history", or null.
+//! - `{"fn":"brokerLabel","symbol"}` → `{"label"}`: "Schwab · after hours" or "E*TRADE quotes · pre-market · Yahoo history"
+//!   (the quote's source, the session it reports, the history's source), or null.
 //! - `{"fn":"brokerStoreKey","broker"}` → `{"service","account"}`: the secure-store item's names.
 
 use chartizer_data::broker::{self, BrokerId, Creds};

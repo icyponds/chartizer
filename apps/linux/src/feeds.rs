@@ -95,6 +95,27 @@ fn refresh_perp(key: usize, label: gtk::Label, perp: Option<String>) {
     });
 }
 
+/// "E*TRADE quotes · after hours · Yahoo history" under the legend while a broker is in play for the chart's symbol
+/// (BrokerSourceLabel on the Mac): where the quote comes from (the freshest source, chartizer_data::fresh) and the
+/// session that source gives, from the core's `broker::label`; hidden otherwise. Refreshed every 5 seconds (no
+/// network: the core keeps what served the last poll).
+pub fn broker_label(state: &Shared) -> gtk::Label {
+    let l = gtk::Label::builder().xalign(0.0).halign(gtk::Align::Start).margin_start(10).visible(false).css_classes(["caption", "dim-label"]).build();
+    l.set_can_target(false);
+    let (w, st) = (l.downgrade(), Rc::downgrade(state));
+    let show = move || {
+        let (Some(l), Some(st)) = (w.upgrade(), st.upgrade()) else { return glib::ControlFlow::Break };
+        let Ok(s) = st.try_borrow() else { return glib::ControlFlow::Continue };
+        let text = chartizer_data::broker::label(&s.s.symbol);
+        l.set_label(text.as_deref().unwrap_or(""));
+        l.set_visible(text.is_some());
+        glib::ControlFlow::Continue
+    };
+    show();
+    glib::timeout_add_seconds_local(5, show);
+    l
+}
+
 /// The line under the legend; refreshed every 30 seconds while a perpetual is shown.
 pub fn perp_label(state: &Shared) -> gtk::Label {
     let l = gtk::Label::builder().xalign(0.0).halign(gtk::Align::Start).margin_start(10).visible(false).css_classes(["caption", "dim-label", "numeric"]).build();

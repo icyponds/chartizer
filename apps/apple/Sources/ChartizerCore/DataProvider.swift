@@ -150,6 +150,7 @@ enum RustRoute {
             var q = Quote(price: price, previousClose: prev)
             q.ext = RustCore.num(o["ext"])
             q.extLabel = o["extLabel"] as? String
+            q.time = RustCore.num(o["time"]); q.extTime = RustCore.num(o["extTime"]); q.session = o["session"] as? String
             out[s] = q
         }
         return out

@@ -8,12 +8,12 @@
 
 use super::http::{json, text, Req, Transport};
 use super::oauth::{encode, form_get, new_nonce, OAuth1};
-use super::{list, num, pick_expiry, str_of, BrokerError, Ctx, Tokens};
+use super::{list, num, pick_expiry, str_of, time_of, BrokerError, Ctx, Tokens};
 use crate::Quote;
 use chartizer_core::option_chain::{self as oc, OptionChain};
 use chartizer_core::options::OptionRight;
 use chartizer_core::search::SearchHit;
-use chrono::{Datelike, TimeZone, Timelike};
+use chrono::{Datelike, TimeZone};
 use chrono_tz::America::New_York;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -139,23 +139,53 @@ pub fn quotes(ctx: &Ctx, syms: &[String]) -> Result<HashMap<String, Quote>, Brok
 
 /// QuoteResponse.QuoteData[]: Product.symbol, All.lastTrade / previousClose.
 /// With the after-hours price when E*TRADE flags the quote as extended hours ("pre" before noon New York, else "post").
-pub fn parse_quotes(v: &Value, now: f64) -> HashMap<String, Quote> {
+pub fn parse_quotes(v: &Value, _now: f64) -> HashMap<String, Quote> {
     let mut out = HashMap::new();
     for d in list(&v["QuoteResponse"]["QuoteData"]) {
-        let (Some(sym), Some(last)) = (str_of(&d["Product"]["symbol"]), num(&d["All"]["lastTrade"])) else { continue };
+        let all = &d["All"];
+        let (Some(sym), Some(last)) = (str_of(&d["Product"]["symbol"]), num(&all["lastTrade"])) else { continue };
         if last <= 0.0 {
             continue;
         }
-        let mut q = Quote { price: last, previous_close: num(&d["All"]["previousClose"]).unwrap_or(last), ..Default::default() };
-        let ah = d["ahFlag"].as_str() == Some("true") || d["ahFlag"].as_bool() == Some(true);
-        if let Some(ext) = num(&d["All"]["ExtendedHourQuoteDetail"]["lastPrice"]).filter(|x| ah && *x > 0.0) {
-            q.ext = Some(ext);
-            let hour = New_York.timestamp_opt(now as i64, 0).single().map(|t| t.hour()).unwrap_or(12);
-            q.ext_label = Some(if hour < 12 { "pre" } else { "post" });
+        let status = d["quoteStatus"].as_str().unwrap_or("");
+        let mut q = Quote { price: last, previous_close: num(&all["previousClose"]).unwrap_or(last), ..Default::default() };
+        q.time = time_of(&all["timeOfLastTrade"]).or_else(|| time_of(&d["dateTimeUTC"]));
+        // The extended-hours quote: "ehQuote" in E*TRADE's reference (inside All), "ExtendedHourQuoteDetail" in its
+        // model's name; both are read.
+        let eh = [&all["ehQuote"], &all["ExtendedHourQuoteDetail"]].into_iter().find(|x| x.is_object());
+        let ah = d["ahFlag"].as_str() == Some("true") || d["ahFlag"].as_bool() == Some(true) || matches!(status, "EH_REALTIME" | "EH_BEFORE_OPEN");
+        if let Some(eh) = eh.filter(|_| ah) {
+            if let Some(ext) = num(&eh["lastPrice"]).filter(|x| *x > 0.0) {
+                q.ext = Some(ext);
+                q.ext_time = time_of(&eh["timeOfLastTrade"]).or_else(|| time_of(&d["dateTimeUTC"]));
+                q.ext_label = ext_session(status, q.time, q.ext_time);
+            }
         }
+        q.session = match status {
+            "REALTIME" | "DELAYED" | "INDICATIVE_REALTIME" => Some("regular"),
+            "EH_BEFORE_OPEN" => Some("pre"),
+            "EH_REALTIME" => q.ext_label.or(Some("post")),
+            "CLOSING" | "EH_CLOSED" => Some("closed"),
+            _ => None,
+        };
         out.insert(sym.to_uppercase(), q);
     }
     out
+}
+
+/// Pre- or post-market for E*TRADE's extended-hours trade, from what the quote says: its quoteStatus
+/// (EH_BEFORE_OPEN: before the open), else the trades' own times: on the regular trade's day it is after the close,
+/// on a later day before the next open. No hours of the day are assumed.
+fn ext_session(status: &str, regular: Option<f64>, ext: Option<f64>) -> Option<&'static str> {
+    if status == "EH_BEFORE_OPEN" {
+        return Some("pre");
+    }
+    let day = |t: f64| New_York.timestamp_opt(t as i64, 0).single().map(|d| d.date_naive());
+    match (regular.and_then(day), ext.and_then(day)) {
+        (Some(r), Some(e)) if e > r => Some("pre"),
+        (Some(_), Some(_)) => Some("post"),
+        _ => None,
+    }
 }
 
 // MARK: Options

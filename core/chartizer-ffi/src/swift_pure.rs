@@ -14,9 +14,11 @@ use serde_json::{json, Map, Value};
 pub fn dispatch(f: &str, v: &Value) -> Option<R> {
     Some(match f {
         "intervalBase" => interval_base(v),
-        // The price for the chart's newest bar between reloads (symbols.rs `live_close`): {"time","intraday","price","ext"?,"extLabel"?}.
+        // The price for the chart's newest bar between reloads (symbols.rs `live_close`):
+        // {"time","barSecs","price","priceTime"?,"ext"?,"extTime"?}.
         "liveClose" => (|| {
-            let r = chartizer_core::symbols::live_close(num(&v["time"])?, v["intraday"].as_bool().unwrap_or(false), num(&v["price"])?, opt_num(&v["ext"])?, v["extLabel"].as_str());
+            let r = chartizer_core::symbols::live_close(num(&v["time"])?, num(&v["barSecs"]).unwrap_or(0.0), num(&v["price"])?, opt_num(&v["priceTime"])?,
+                opt_num(&v["ext"])?, opt_num(&v["extTime"])?);
             Ok(json!({ "r": hex(r) }))
         })(),
         "tzZone" => tz_zone(v),
