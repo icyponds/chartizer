@@ -9,6 +9,12 @@ use chartizer_data::broker::{self, label, set_credential, BrokerId, Creds};
 use chartizer_data::{net, router};
 use std::sync::Arc;
 
+/// Both tests change the broker hub, its transport and the freshness tracker: they take turns.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn tradier(trade_ms: i64) -> String {
     format!(r#"{{"quotes": {{"quote": {{"symbol": "AAPL", "last": 251.0, "prevclose": 248.5, "trade_date": {trade_ms}}}}}}}"#)
 }
@@ -20,6 +26,7 @@ fn quotes(brokers: bool) -> chartizer_data::Quote {
 
 #[test]
 fn the_freshest_source_serves_the_quote() {
+    let _serial = serial();
     let yahoo = common::fixture("yahoo-quotes", "aapl-15m.json");
     net::set_transport(Some(Box::new(move |r: &net::Request| {
         if r.url.contains("finance.yahoo.com/v8/finance/chart/AAPL") { Ok((200, yahoo.clone())) } else { Err(format!("offline: {}", r.url)) }
@@ -61,4 +68,29 @@ fn the_freshest_source_serves_the_quote() {
     broker::disconnect(BrokerId::Tradier);
     broker::set_transport(None);
     net::set_transport(None);
+}
+
+/// A broker backing off (its timestamp stopped) is asked again from the first poll once its credential changes or it
+/// is disconnected: what it answered before doesn't stand in for the new connection.
+#[test]
+fn a_new_credential_ends_the_back_off() {
+    let _serial = serial();
+    let creds = || Some(Creds::parse(r#"{"token": "dummy-tradier-token-2"}"#));
+    set_credential(BrokerId::Tradier, creds());
+    let syms = ["MSFT".to_string()];
+    let ask = || broker::route_quotes_by(&syms);
+    let f2 = Arc::new(Fake::new().on("api.tradier.com/v1/markets/quotes", 200, &tradier(1_797_022_799_000).replace("AAPL", "MSFT")));
+    broker::set_transport(Some(f2.clone()));
+    for _ in 0..6 {
+        assert_eq!(ask().len(), 1);
+    }
+    assert!(f2.requests().len() < 6, "backing off: {} requests in 6 polls", f2.requests().len());
+    // Connected again (a new credential), and the broker now fails: it is asked, and its old quote doesn't stand in.
+    set_credential(BrokerId::Tradier, creds());
+    let bad = Arc::new(Fake::new().on("api.tradier.com", 500, "busy"));
+    broker::set_transport(Some(bad.clone()));
+    assert!(ask().is_empty());
+    assert_eq!(bad.requests().len(), 1);
+    broker::disconnect(BrokerId::Tradier);
+    broker::set_transport(None);
 }

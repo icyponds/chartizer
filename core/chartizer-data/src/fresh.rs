@@ -79,6 +79,11 @@ impl Tracker {
         s.quote = Some(q);
     }
 
+    /// Forgets everything `source` answered (its credential changed or it was disconnected).
+    pub fn forget(&mut self, source: &str) {
+        self.seen.retain(|(_, s), _| s != source);
+    }
+
     /// Polls in a row `source` hasn't advanced for `symbol`.
     pub fn stale_polls(&self, symbol: &str, source: &str) -> u32 {
         self.seen.get(&key(symbol, source)).map_or(0, |s| s.still)

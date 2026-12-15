@@ -124,3 +124,18 @@ fn a_failure_does_not_back_off_and_untimed_quotes_keep_their_place() {
     let b = Quote { ext: Some(101.0), ext_time: Some(T0 + 600.0), ..q(100.0, T0, "post") };
     assert_eq!(pick(&[Some(q(100.0, T0 + 300.0, "post")), Some(b)]), Some(1));
 }
+
+#[test]
+fn forgetting_a_source_drops_its_back_off_and_last_quote() {
+    let mut t = Tracker::default();
+    for _ in 0..6 {
+        if t.due("AAPL", BROKER) {
+            t.observe("AAPL", BROKER, Some(q(100.0, T0, "closed")));
+        }
+    }
+    assert!(!t.due("AAPL", BROKER) || t.stale_polls("AAPL", BROKER) >= STALE_POLLS);
+    t.forget(BROKER);
+    assert!(t.due("AAPL", BROKER));
+    assert_eq!(t.cached("AAPL", BROKER), None);
+    assert_eq!(t.stale_polls("AAPL", BROKER), 0);
+}

@@ -852,6 +852,8 @@ pub fn set_credential(b: BrokerId, c: Option<Creds>) {
         h.statuses.remove(&b);
         h.version += 1;
     });
+    // A new (or no) credential: what the broker answered before says nothing about it (no back-off carried over).
+    crate::fresh::with(|t| t.forget(b.title()));
     tokens().clear_prefix(&format!("{}:", b.id()));
 }
 
