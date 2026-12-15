@@ -3,13 +3,24 @@
 set -u
 APP=io.github.chartizer
 OUT=apps/android/shots
-shot() { # name, extras…: captured once the app says it has settled (Ci.kt, wait-ready.sh; 60 s at most)
+launch() { # tag, extras…: a fresh start (settings cleared)
+  local tag=$1; shift
+  timeout 30 adb shell pm clear $APP >/dev/null
+  timeout 40 adb shell am start -n $APP/.MainActivity --es demo 1 --es ci_ready "$tag" "$@" >/dev/null || echo "  start timed out"
+}
+shot() { # name, extras…: captured once the app says it has settled (Ci.kt, wait-ready.sh). A launch that stalls on
+  # the emulator (now and then the app never gets past its splash screen) is tried once more.
   local name=$1; shift
   local tag="$name-$RANDOM"
   echo "shot $name"
-  timeout 30 adb shell pm clear $APP >/dev/null
-  timeout 40 adb shell am start -n $APP/.MainActivity --es demo 1 --es ci_ready "$tag" "$@" >/dev/null || echo "  start timed out"
-  bash apps/android/ci/wait-ready.sh "$tag" 60
+  launch "$tag" "$@"
+  if ! bash apps/android/ci/wait-ready.sh "$tag" 30; then
+    echo "  launching again"
+    timeout 30 adb shell am force-stop $APP
+    tag="$name-$RANDOM"
+    launch "$tag" "$@"
+    bash apps/android/ci/wait-ready.sh "$tag" 45
+  fi
   timeout 30 adb exec-out screencap -p > "$OUT/$name.png" || echo "  screencap timed out"
   timeout 30 adb shell am force-stop $APP
 }
