@@ -49,7 +49,12 @@ import javax.crypto.spec.GCMParameterSpec
 // folder, logs or MCP. Sign-ins open the broker's page in the browser (an ACTION_VIEW intent); no web view.
 // The optional FRED API key (FRED's series need it here: FRED's free download doesn't answer this app) is one more
 // item, "fred.key", encrypted the same way and handed to the core (cz_call fredSetKey, chartizer-ffi/src/fred_call.rs).
-// Debug hook: popup=data-sources (with tab=settings). With demo on, nothing is read from the store.
+// Sign-ins that end (chartizer-data broker/reconnect.rs decides; this renders): a keep-alive loop (brokerTick), a
+// "Reconnect <broker>" bar over the top of the chart while the core has a prompt (ReconnectBar), and Reconnect in the
+// broker's card. Credentials the core changes (a renewal's last use, an ended sign-in, a dismissed prompt) come back as
+// "saves" and go to the store. IBKR never prompts here (desktop only).
+// Debug hook: popup=data-sources (with tab=settings). With demo on, nothing is read from the store;
+// fake_ended=<broker id> with demo hands the core a dummy credential (never stored) whose sign-in the broker ended.
 
 /** Opens the Data sources dialog (the Settings entry, or the debug hook). */
 val dataSourcesOpen = mutableStateOf(false)
@@ -116,7 +121,7 @@ fun ChartModel.resetDataSources() {
 
 /** At start: the order from prefs.json and the stored credentials into the core. */
 @Composable
-fun DataSourcesEffect(model: ChartModel, demo: Boolean, openNow: Boolean) {
+fun DataSourcesEffect(model: ChartModel, demo: Boolean, openNow: Boolean, fakeEnded: String? = null) {
     val ctx = LocalContext.current
     LaunchedEffect(Unit) {
         val creds = JSONObject()
@@ -125,13 +130,106 @@ fun DataSourcesEffect(model: ChartModel, demo: Boolean, openNow: Boolean) {
             for (id in BROKER_IDS) brokerStoreGet(ctx, id)?.let { creds.put(id, it) }
             fred = storeGet(ctx, FRED_ITEM)?.takeIf { it.isNotEmpty() }
         }
+        if (demo && fakeEnded in BROKER_IDS) {
+            val dummy = JSONObject()
+            for (k in listOf("consumerKey", "consumerSecret", "token", "tokenSecret", "appKey", "appSecret", "refreshToken", "clientSecret", "keyID", "secret")) dummy.put(k, "dummy")
+            creds.put(fakeEnded!!, dummy.put("gateway", "https://localhost:5000").put("signInEnded", "1").toString())
+        }
         model.brokerCall(JSONObject().put("fn", "brokerLoad").put("credentials", creds))
         fred?.let { model.brokerCall(JSONObject().put("fn", "fredSetKey").put("key", it)) }
         dataSourcesRevision.intValue++
         if (openNow) dataSourcesOpen.value = true
+        // The keep-alive (E*TRADE's renewal; a gateway reconnect noticed): at start, then as often as the core says.
+        if (!demo) withContext(Dispatchers.IO) {
+            while (true) {
+                val r = model.brokerCall(JSONObject().put("fn", "brokerTick"))
+                storeSaves(ctx, r)
+                withContext(Dispatchers.Main) { reconnectPrompt.value = r.optJSONObject("prompt") }
+                kotlinx.coroutines.delay((r.optDouble("nextTick", 60.0).coerceIn(1.0, 600.0) * 1000).toLong())
+            }
+        }
     }
     // Drawn here (always composed) rather than in the Settings list, whose rows exist only while scrolled into view.
     if (dataSourcesOpen.value) DataSourcesDialog(model) { dataSourcesOpen.value = false }
+}
+
+/** The one "Reconnect <broker>" prompt (the core's; null when none), refreshed by the keep-alive and the bar. */
+private val reconnectPrompt = mutableStateOf<JSONObject?>(null)
+
+/** The credentials the core changed ("saves"), into the store. */
+private fun storeSaves(ctx: Context, r: JSONObject) {
+    val a = r.optJSONArray("saves") ?: return
+    for (i in 0 until a.length()) {
+        val s = a.optJSONObject(i) ?: continue
+        runCatching { brokerStoreSet(ctx, s.optString("broker"), s.optString("credential")) }
+    }
+}
+
+/** "Reconnect <broker>" over the top of the chart while a broker has ended a sign-in (closed: until its next end).
+ *  Reconnect opens the broker's page in the browser, then one paste field (E*TRADE's code, Schwab's address), or the
+ *  Data sources dialog for a new key. */
+@Composable
+fun ReconnectBar(model: ChartModel, demo: Boolean, modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var p by reconnectPrompt
+    var step by remember { mutableStateOf<JSONObject?>(null) }
+    var code by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    fun poll() {
+        val r = model.brokerCall(JSONObject().put("fn", "brokerPrompt"))
+        if (!demo) scope.launch(Dispatchers.IO) { storeSaves(ctx, r) }
+        val np = r.optJSONObject("prompt")
+        if (np?.optString("broker") != p?.optString("broker")) { step = null; code = ""; message = "" }
+        p = np
+    }
+    LaunchedEffect(Unit) { while (true) { poll(); kotlinx.coroutines.delay(3000) } }
+    val cur = p ?: return
+    val id = cur.optString("broker")
+    ElevatedCard(modifier.padding(horizontal = 12.dp, vertical = 8.dp).widthIn(max = 520.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Text(cur.optString("text"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    val r = model.brokerCall(JSONObject().put("fn", "brokerDismissPrompt").put("broker", id))
+                    if (!demo) scope.launch(Dispatchers.IO) { storeSaves(ctx, r) }
+                    poll()
+                }) { Text("Close") }
+            }
+            if (step?.optString("finish") == "paste") {
+                OutlinedTextField(code, { code = it }, label = { Text(step?.optString("codeLabel").orEmpty().ifEmpty { "Code" }) }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false), modifier = Modifier.fillMaxWidth())
+                Button(enabled = !busy && code.isNotBlank(), onClick = {
+                    busy = true
+                    scope.launch {
+                        val v = Ci.io { model.brokerCall(JSONObject().put("fn", "brokerFinishOAuth").put("broker", id).put("code", code)) }
+                        busy = false
+                        if (v.has("error")) { message = v.optString("error"); return@launch }
+                        val c = v.optString("credential")
+                        if (c.isNotEmpty() && !demo) runCatching { brokerStoreSet(ctx, id, c) }
+                        dataSourcesRevision.intValue++
+                        poll()
+                    }
+                }) { Text("Finish") }
+            } else {
+                Button(enabled = !busy, onClick = {
+                    busy = true
+                    message = "Working…"
+                    scope.launch {
+                        val v = Ci.io { model.brokerCall(JSONObject().put("fn", "brokerReconnect").put("broker", id)) }
+                        busy = false
+                        if (v.has("error")) { message = v.optString("error"); return@launch }
+                        v.optString("authorizeUrl").takeIf { it.isNotEmpty() }?.let { u -> runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } }
+                        message = v.optString("prompt")
+                        if (v.optString("finish") == "form") dataSourcesOpen.value = true
+                        step = v
+                    }
+                }) { Text(cur.optString("button", "Reconnect")) }
+            }
+            if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }
 
 /** The Settings tab's way in: one row that opens the dialog (drawn by DataSourcesEffect). */
@@ -361,6 +459,18 @@ private fun BrokerCard(model: ChartModel, r: JSONObject, list: JSONObject, count
                         }
                     }
                     val oauth = r.optString("flow") == "oauth1" || r.optString("flow") == "oauth2"
+                    // Connected before, the broker ended the sign-in: Reconnect with the keys already saved.
+                    if (r.optString("signIn") == "needsReconnect") {
+                        Button(enabled = !busy, onClick = {
+                            message = "Working…"
+                            blocking(JSONObject().put("fn", "brokerReconnect").put("broker", id)) { v ->
+                                if (v.has("error")) { message = v.optString("error"); return@blocking }
+                                v.optString("authorizeUrl").takeIf { it.isNotEmpty() }?.let { u -> runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } }
+                                if (v.optString("finish") == "paste") signingIn = true
+                                message = v.optString("prompt")
+                            }
+                        }) { Text(r.optString("reconnectLabel", "Reconnect")) }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(enabled = !busy, onClick = {
                             message = "Working…"

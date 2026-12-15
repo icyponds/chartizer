@@ -8,7 +8,13 @@
 //! Sign-ins open the broker's page in the system browser; nothing here shows a web view.
 //! The optional FRED API key (FRED's series need it here: FRED's free download doesn't answer this app) is one more item,
 //! account "fred.key", handed to the core (cz_call `fredSetKey`, chartizer-ffi/src/fred_call.rs) the same way.
-//! Debug hook: CHARTIZER_POPUP=data-sources. With CHARTIZER_DEMO the keyring is not read (nothing connected).
+//! Sign-ins that end (chartizer-data broker/reconnect.rs decides; this renders): a keep-alive thread (`brokerTick`), a
+//! "Reconnect <broker>" bar at the top of each window while the core has a prompt (`reconnect_bar`), and Reconnect in
+//! the broker's row. Credentials the core changes (a renewal's last use, an ended sign-in, a dismissed prompt) come
+//! back as `saves` and go to the keyring.
+//! Debug hook: CHARTIZER_POPUP=data-sources. With CHARTIZER_DEMO the keyring is not read (nothing connected);
+//! CHARTIZER_FAKE_ENDED=<broker id> with CHARTIZER_DEMO hands the core a dummy credential (never stored) whose sign-in
+//! the broker ended, for a capture of the bar.
 
 use crate::{config_dir, env, Shared, Ui};
 use adw::prelude::*;
@@ -52,7 +58,14 @@ pub(crate) fn store_delete(id: &str) {
 /// Service may ask to unlock the keyring).
 pub fn init() {
     if env("CHARTIZER_DEMO").is_some() {
-        call(json!({"fn": "brokerLoad", "credentials": {}}));
+        let mut m = Map::new();
+        if let Some(id) = env("CHARTIZER_FAKE_ENDED").filter(|id| BROKERS.contains(&id.as_str())) {
+            let dummy = json!({"consumerKey": "dummy", "consumerSecret": "dummy", "token": "dummy", "tokenSecret": "dummy", "appKey": "dummy",
+                "appSecret": "dummy", "refreshToken": "dummy", "clientSecret": "dummy", "keyID": "dummy", "secret": "dummy",
+                "gateway": "https://localhost:5000", "signInEnded": "1"});
+            m.insert(id, Value::String(dummy.to_string()));
+        }
+        call(json!({"fn": "brokerLoad", "credentials": m}));
         return;
     }
     std::thread::spawn(|| {
@@ -66,7 +79,146 @@ pub fn init() {
         if let Some(k) = fred_entry().and_then(|e| e.get_password().ok()).filter(|k| !k.is_empty()) {
             chartizer_ffi::call(&json!({"fn": "fredSetKey", "key": k}));
         }
+        // The keep-alive, on this thread: at start, then as often as the core says (it may wait for the network).
+        loop {
+            let r = call(json!({"fn": "brokerTick"}));
+            store_saves(&r);
+            let next = r["nextTick"].as_f64().unwrap_or(60.0).clamp(1.0, 600.0);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs_f64(next);
+            while std::time::Instant::now() < until && !TICK_NOW.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        }
     });
+}
+
+/// Set to run the keep-alive's next tick at once (a gateway reconnect just started).
+static TICK_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The credentials the core changed (`saves`), into the keyring. Called off the UI thread or spawns one.
+fn store_saves(r: &Value) {
+    for s in r["saves"].as_array().into_iter().flatten() {
+        if let (Some(id), Some(c)) = (s["broker"].as_str(), s["credential"].as_str()) {
+            if env("CHARTIZER_DEMO").is_some() {
+                continue;
+            }
+            if let Err(e) = store_set(id, c) {
+                eprintln!("chartizer: {e}");
+            }
+        }
+    }
+}
+
+/// The "Reconnect <broker>" bar for the top of a window: shown while the core has a prompt (a broker ended a sign-in
+/// and the person hasn't closed it for that end), with Reconnect (the broker's page in the browser, then one paste
+/// field, a wait for the IBKR gateway, or Settings for a new key) and Close.
+pub fn reconnect_bar(open_settings: Rc<dyn Fn()>) -> gtk::Revealer {
+    let rev = gtk::Revealer::builder().transition_type(gtk::RevealerTransitionType::SlideDown).build();
+    let bar = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(10).margin_start(12).margin_end(12).margin_top(6).margin_bottom(6).css_classes(["toolbar"]).build();
+    let icon = gtk::Image::from_icon_name("dialog-warning-symbolic");
+    let text = gtk::Label::builder().wrap(true).xalign(0.0).hexpand(true).build();
+    let reconnect = gtk::Button::builder().css_classes(["suggested-action"]).valign(gtk::Align::Center).build();
+    let code = gtk::Entry::builder().visible(false).width_chars(24).valign(gtk::Align::Center).build();
+    let finish = gtk::Button::builder().label("Finish").visible(false).valign(gtk::Align::Center).build();
+    let close = gtk::Button::builder().icon_name("window-close-symbolic").css_classes(["flat"]).valign(gtk::Align::Center).tooltip_text("Close until this broker ends a later sign-in (Settings → Data sources still has Reconnect)").build();
+    for w in [icon.upcast_ref::<gtk::Widget>(), text.upcast_ref(), code.upcast_ref(), finish.upcast_ref(), reconnect.upcast_ref(), close.upcast_ref()] {
+        bar.append(w);
+    }
+    rev.set_child(Some(&bar));
+    let broker: Rc<RefCell<String>> = Rc::default();
+    let show = {
+        let (rev, text, reconnect, code, finish, broker) = (rev.clone(), text.clone(), reconnect.clone(), code.clone(), finish.clone(), broker.clone());
+        move |p: &Value| {
+            let id = p["broker"].as_str().unwrap_or("").to_string();
+            if id.is_empty() {
+                rev.set_reveal_child(false);
+                broker.borrow_mut().clear();
+                return;
+            }
+            if *broker.borrow() != id {
+                *broker.borrow_mut() = id;
+                text.set_label(p["text"].as_str().unwrap_or(""));
+                reconnect.set_label(p["button"].as_str().unwrap_or("Reconnect"));
+                reconnect.set_visible(true);
+                code.set_visible(false);
+                finish.set_visible(false);
+            }
+            rev.set_reveal_child(true);
+        }
+    };
+    let poll = {
+        let show = show.clone();
+        move || {
+            let r = call(json!({"fn": "brokerPrompt"}));
+            if r["saves"].as_array().is_some_and(|a| !a.is_empty()) {
+                std::thread::spawn(move || store_saves(&r));
+                return;
+            }
+            show(&r["prompt"]);
+        }
+    };
+    poll();
+    {
+        let poll = poll.clone();
+        glib::timeout_add_seconds_local(3, move || {
+            poll();
+            glib::ControlFlow::Continue
+        });
+    }
+    {
+        let (broker, poll) = (broker.clone(), poll.clone());
+        close.connect_clicked(move |_| {
+            let r = call(json!({"fn": "brokerDismissPrompt", "broker": broker.borrow().clone()}));
+            std::thread::spawn(move || store_saves(&r));
+            poll();
+        });
+    }
+    {
+        let (broker, text, code, finish, rev2) = (broker.clone(), text.clone(), code.clone(), finish.clone(), rev.clone());
+        reconnect.connect_clicked(move |b| {
+            b.set_sensitive(false);
+            let (b, text, code, finish, rev2, open_settings) = (b.clone(), text.clone(), code.clone(), finish.clone(), rev2.clone(), open_settings.clone());
+            run(json!({"fn": "brokerReconnect", "broker": broker.borrow().clone()}), move |v| {
+                b.set_sensitive(true);
+                if let Some(e) = v["error"].as_str() {
+                    return text.set_label(e);
+                }
+                if let Some(u) = v["authorizeUrl"].as_str() {
+                    let parent = rev2.root().and_downcast::<gtk::Window>();
+                    gtk::UriLauncher::new(u).launch(parent.as_ref(), gio::Cancellable::NONE, |_| {});
+                }
+                text.set_label(v["prompt"].as_str().unwrap_or(""));
+                match v["finish"].as_str() {
+                    Some("paste") => {
+                        b.set_visible(false);
+                        code.set_placeholder_text(v["codeLabel"].as_str());
+                        code.set_visible(true);
+                        finish.set_visible(true);
+                        code.grab_focus();
+                    }
+                    Some("auto") => TICK_NOW.store(true, std::sync::atomic::Ordering::Relaxed),
+                    _ => open_settings(),
+                }
+            });
+        });
+    }
+    {
+        let (broker, text, code2) = (broker.clone(), text.clone(), code.clone());
+        finish.connect_clicked(move |f| {
+            f.set_sensitive(false);
+            let (f, text, poll) = (f.clone(), text.clone(), poll.clone());
+            let id = broker.borrow().clone();
+            run(json!({"fn": "brokerFinishOAuth", "broker": id.clone(), "code": code2.text().to_string()}), move |v| {
+                f.set_sensitive(true);
+                if let Some(e) = v["error"].as_str() {
+                    return text.set_label(e);
+                }
+                saved(&id, &v, &|s: &str| text.set_label(s));
+                poll();
+            });
+        });
+    }
+    rev
 }
 
 /// "Reset to defaults": the shipped order, every broker off (connections are kept).
@@ -364,6 +516,33 @@ fn broker_row(r: &Value, l: &Value, ui: &Rc<Ui>, open: &Rc<RefCell<Option<String
     let disconnect = gtk::Button::builder().label(format!("Disconnect {title}")).css_classes(["destructive-action"]).visible(connected).build();
     buttons.append(&disconnect);
 
+    // Connected before, the broker ended the sign-in: Reconnect with the keys already saved (no form to fill).
+    let again = gtk::Button::builder().label(r["reconnectLabel"].as_str().unwrap_or("Reconnect")).css_classes(["suggested-action"]).visible(r["signIn"] == "needsReconnect").build();
+    buttons.prepend(&again);
+    {
+        let (id, ui, say, code) = (id.clone(), ui.clone(), say.clone(), code.clone());
+        again.connect_clicked(move |b| {
+            b.set_sensitive(false);
+            say("Working…");
+            let (b, ui, say, code) = (b.clone(), ui.clone(), say.clone(), code.clone());
+            run(json!({"fn": "brokerReconnect", "broker": id}), move |v| {
+                b.set_sensitive(true);
+                if let Some(e) = v["error"].as_str() {
+                    return say(e);
+                }
+                if let Some(u) = v["authorizeUrl"].as_str() {
+                    open_url(&ui, u);
+                }
+                if v["finish"] == "paste" {
+                    code.set_visible(true);
+                }
+                if v["finish"] == "auto" {
+                    TICK_NOW.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                say(v["prompt"].as_str().unwrap_or(""));
+            });
+        });
+    }
     let oauth = matches!(r["flow"].as_str(), Some("oauth1" | "oauth2"));
     {
         let (id, ui, say, code, reload, values, connect2) = (id.clone(), ui.clone(), say.clone(), code.clone(), reload.clone(), values.clone(), connect.clone());

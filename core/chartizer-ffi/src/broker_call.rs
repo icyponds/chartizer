@@ -28,6 +28,19 @@
 //! - `{"fn":"sourceLabel","symbol"}` → `{"label"}`: the chart's source label (chartizer_data::source), "Yahoo ·
 //!   pre-market", "E*TRADE · after hours · Yahoo history", "Coinbase · BTC/USD · spot · live", or null (a formula).
 //! - `{"fn":"brokerStoreKey","broker"}` → `{"service","account"}`: the secure-store item's names.
+//! - `{"fn":"brokerTick","localDir","mobile"?}` → `{"nextTick": seconds,"prompt","saves":[{"broker","credential",
+//!   "store"}],"version"}`: the keep-alive (broker/reconnect.rs: E*TRADE's renewal, IBKR's tickle, a gateway reconnect
+//!   noticed). Blocks: call it off the UI thread, at start (after brokerLoad) and again after `nextTick` seconds. Write
+//!   each of `saves` to the secure store (a renewal's last use, a sign-in the broker ended, a dismissed prompt).
+//! - `{"fn":"brokerPrompt","mobile"?}` → `{"prompt": null | {"broker","title","text","detail","button","finish"
+//!   ("paste"|"auto"|"form"),"codeLabel","waiting"},"saves":[…]}`: the one "Reconnect <broker>" prompt to show now
+//!   (a sign-in the broker ended, not dismissed). No network.
+//! - `{"fn":"brokerDismissPrompt","broker","mobile"?}` → like brokerPrompt: closed until the broker ends a later sign-in.
+//! - `{"fn":"brokerReconnect","broker"}` → `{"finish","authorizeUrl"?,"prompt","codeLabel"?}` or `{"error"}`: open
+//!   `authorizeUrl` in the system browser; "paste": then brokerFinishOAuth with what the page gave back; "auto": the
+//!   keep-alive finishes it (call brokerTick after `nextTick`); "form": open Settings → Data Sources. E*TRADE blocks.
+//!   Rows in brokerList carry `signIn` ("connected"|"needsReconnect"|"neverConnected"), `reconnectLabel` and
+//!   `reconnectFinish`.
 
 use chartizer_data::broker::{self, BrokerId, Creds};
 use serde_json::{json, Map, Value};
@@ -74,6 +87,20 @@ fn connected(v: &Value, b: BrokerId, r: Result<broker::Connected, broker::Broker
         }
         Err(e) => json!({"error": e.to_string(), "status": status(b)}),
     }
+}
+
+/// The credentials the core changed since the last call, for the shell's secure store.
+fn saves() -> Value {
+    Value::Array(
+        broker::take_saves()
+            .into_iter()
+            .map(|(b, c)| json!({"broker": b.id(), "credential": c.to_json_string(), "store": {"service": STORE_SERVICE, "account": store_account(b)}}))
+            .collect(),
+    )
+}
+
+fn prompt(v: &Value) -> Value {
+    json!({"prompt": broker::reconnect_prompt(v["mobile"].as_bool().unwrap_or(false)), "saves": saves(), "version": broker::version()})
 }
 
 pub fn call(v: &Value) -> Value {
@@ -149,6 +176,24 @@ pub fn call(v: &Value) -> Value {
         "brokerRoute" => broker::route_info(v["symbol"].as_str().unwrap_or("").trim()),
         // The chart's source label (chartizer_data::source): every symbol, broker or not.
         "sourceLabel" => json!({"label": chartizer_data::source::label(v["symbol"].as_str().unwrap_or("").trim())}),
+        "brokerTick" => {
+            let next = broker::tick();
+            // A gateway reconnect switched the broker on again: saved with the order.
+            if !broker::take_switched_on().is_empty() {
+                if let Some(d) = dir {
+                    let _ = broker::save_order(Path::new(d));
+                }
+            }
+            let mut out = prompt(v);
+            out["nextTick"] = json!(next);
+            out
+        }
+        "brokerPrompt" => prompt(v),
+        "brokerDismissPrompt" => need(&|b| {
+            broker::dismiss_prompt(b);
+            prompt(v)
+        }),
+        "brokerReconnect" => need(&|b| broker::begin_reconnect(b).unwrap_or_else(|e| json!({"error": e.to_string()}))),
         "brokerStoreKey" => need(&|b| json!({"service": STORE_SERVICE, "account": store_account(b)})),
         other => json!({"error": format!("unknown fn {other}")}),
     }

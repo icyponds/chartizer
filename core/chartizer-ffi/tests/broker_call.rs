@@ -62,5 +62,32 @@ fn data_sources_page() {
     assert!(call(&json!({"fn": "sourceLabel", "symbol": "AAPL"}))["label"].as_str().unwrap().starts_with("Yahoo"));
     assert_eq!(call(&json!({"fn": "sourceLabel", "symbol": "AAPL/MSFT"}))["label"], serde_json::Value::Null, "a formula has no one source");
     assert!(call(&json!({"fn": "brokerRoute", "symbol": "AAPL"}))["routes"]["quotes"].as_array().unwrap().is_empty());
+
+    // A sign-in the broker ended (kept in the stored credential): one prompt, dismissed until the next end (saved back
+    // for the secure store), the keep-alive asks nothing of it, Reconnect for a key broker is Settings' form.
+    let ended = r#"{"token":"dummy-token","signInEnded":"1"}"#;
+    // (Reset above switched every broker off, and a broker switched off gets no prompt: start from the shipped prefs.)
+    std::fs::write(dir.join("prefs.json"), "{}").unwrap();
+    let l = call(&json!({"fn": "brokerLoad", "localDir": d, "credentials": {"tradier": ended}}));
+    let row = l["sources"].as_array().unwrap().iter().find(|r| r["id"] == "tradier").unwrap().clone();
+    assert_eq!((row["signIn"].as_str(), row["enabled"].as_bool()), (Some("needsReconnect"), Some(false)));
+    let p = call(&json!({"fn": "brokerPrompt"}));
+    assert_eq!(p["prompt"]["broker"], "tradier", "{p}");
+    assert_eq!(p["prompt"]["finish"], "form");
+    let t = call(&json!({"fn": "brokerTick", "localDir": d}));
+    assert_eq!(t["nextTick"], 60.0);
+    assert_eq!(t["prompt"]["broker"], "tradier");
+    assert_eq!(call(&json!({"fn": "brokerReconnect", "broker": "tradier"}))["finish"], "form");
+    let p = call(&json!({"fn": "brokerDismissPrompt", "broker": "tradier"}));
+    assert!(p["prompt"].is_null(), "{p}");
+    let saved = &p["saves"][0];
+    assert_eq!(saved["broker"], "tradier");
+    assert_eq!(saved["store"]["account"], "broker.tradier");
+    let c: serde_json::Value = serde_json::from_str(saved["credential"].as_str().unwrap()).unwrap();
+    assert_eq!((c["signInEnded"].as_str(), c["reconnectDismissed"].as_str()), (Some("1"), Some("1")));
+    assert!(call(&json!({"fn": "brokerPrompt"}))["prompt"].is_null());
+    assert!(call(&json!({"fn": "brokerTest", "broker": "tradier"}))["error"].as_str().unwrap().contains("reconnect Tradier"));
+    call(&json!({"fn": "brokerDisconnect", "broker": "tradier"}));
+    assert!(call(&json!({"fn": "brokerReconnect", "broker": "tradier"}))["error"].as_str().unwrap().contains("Not connected"));
     let _ = std::fs::remove_dir_all(&dir);
 }

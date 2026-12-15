@@ -19,12 +19,21 @@
 //! change: a broker it left on but that isn't connected is off. Reset to defaults switches every broker off.
 //! A broker that isn't connected makes no request at all: routing, the source label, the Settings list and the test
 //! call all check the connection first (tests/broker.rs `unconnected_brokers_make_no_requests`).
+//!
+//! Sign-ins that end (reconnect.rs): never connected, connected, or connected before and ended ("needs reconnect").
+//! The end is known from the broker's own answer (a refused token: 401, oauth_problem=token_expired…; a refused refresh
+//! token; the IBKR gateway's `authenticated: false`), never from a clock; it is kept in the credential ("signInEnded",
+//! in the secure store with the rest), so a restart knows it without asking the broker. While a sign-in has ended the
+//! broker is off and makes no request (Yahoo serves, the label says so); the app shows one "Reconnect <broker>" prompt
+//! per end (dismissed: "reconnectDismissed", until the next end); reconnecting switches it back on. While the app
+//! runs, `tick` keeps sign-ins alive where the broker allows it (E*TRADE's renewal, IBKR's tickle).
 
 pub mod alpaca;
 pub mod etrade;
 pub mod http;
 pub mod ibkr;
 pub mod oauth;
+pub mod reconnect;
 pub mod schwab;
 pub mod tastytrade;
 pub mod tradier;
@@ -39,6 +48,7 @@ use chartizer_core::option_chain::OptionChain;
 use chartizer_core::search::SearchHit;
 use chartizer_core::{Bar, Interval};
 use http::Transport;
+pub use reconnect::{begin_reconnect, dismiss_prompt, reconnect_prompt, sign_in_state, tick, SignIn};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -223,9 +233,9 @@ impl BrokerId {
     /// One line for Settings: what the person needs and what they get.
     pub fn blurb(self) -> &'static str {
         match self {
-            BrokerId::Etrade => "Real-time quotes and option chains with greeks (accept E*TRADE's real-time market data agreement; otherwise quotes are delayed). No chart history: charts stay on Yahoo. Sign in again each day.",
+            BrokerId::Etrade => "Real-time quotes and option chains with greeks (accept E*TRADE's real-time market data agreement; otherwise quotes are delayed). No chart history: charts stay on Yahoo. E*TRADE ends sign-ins at midnight Eastern: Chartizer then asks you to reconnect.",
             BrokerId::Tastytrade => "Quotes, chart history, options, futures. Needs a funded account and a personal OAuth client (read scope).",
-            BrokerId::Schwab => "Real-time quotes, long chart history, options. Schwab asks you to sign in again every 7 days.",
+            BrokerId::Schwab => "Real-time quotes, long chart history, options. Schwab ends the sign-in about every 7 days: Chartizer then asks you to reconnect.",
             BrokerId::Tradier => "Real-time quotes, chart history and options with a Tradier brokerage account's API token.",
             BrokerId::Alpaca => "Free account: IEX real-time quotes (about 2–3 % of volume) and history; full market data is a paid plan.",
             BrokerId::Ibkr => "Quotes and chart history through IBKR's Client Portal Gateway, running on this computer (IBKR Pro, with your market-data subscriptions).",
@@ -239,7 +249,7 @@ impl BrokerId {
                 "Sign in at E*TRADE's developer site and request a consumer key and secret (a sandbox key comes first; ask for a production key to see real data).",
                 "On etrade.com, accept the real-time market data agreement (otherwise quotes are delayed).",
                 "Paste the key and secret here (tick Sandbox for sandbox keys), click Sign in, approve on E*TRADE's page and paste the code it shows.",
-                "Sign in again each day: E*TRADE ends the session at midnight Eastern.",
+                "E*TRADE ends the sign-in at midnight Eastern (Chartizer keeps it alive until then). When it has, Chartizer offers Reconnect E*TRADE: one click opens E*TRADE's page, and you paste the code it shows (E*TRADE gives no way to hand it back by itself). Yahoo fills in meanwhile.",
             ],
             BrokerId::Tastytrade => &[
                 "On my.tastytrade.com, open your profile's API page and turn on API access (needs a funded account).",
@@ -251,7 +261,7 @@ impl BrokerId {
                 "Register at Schwab's developer portal with your Schwab login and create an app with the Market Data product; set its callback URL to https://127.0.0.1.",
                 "Wait until the app's status is Ready For Use (Schwab reviews it, usually within a few days).",
                 "Paste the app key and secret here, click Sign in, approve in Schwab's page, then copy the address the browser ends on (it fails to load; that's expected) and paste it.",
-                "Sign in again every 7 days: Schwab's refresh token lasts a week.",
+                "Schwab's sign-in lasts about a week and can't be extended. When it ends, Chartizer offers Reconnect Schwab: one click opens Schwab's page, and you paste the address it ends on. Yahoo fills in meanwhile.",
             ],
             BrokerId::Tradier => &[
                 "Open a Tradier brokerage account (the free sandbox has delayed data only).",
@@ -267,7 +277,7 @@ impl BrokerId {
                 "Have an IBKR Pro account with the market-data subscriptions you want (data follows your IBKR subscriptions).",
                 "Download IBKR's Client Portal Gateway (needs Java), unzip it and start it: bin/run.sh root/conf.yaml (Windows: bin\\run.bat root\\conf.yaml).",
                 "Open https://localhost:5000 in your browser, accept the certificate warning, and sign in with your IBKR login (and two-factor).",
-                "Click Connect here. If the gateway signs out (after IBKR's nightly reset or a sign-in elsewhere), sign in again in the browser.",
+                "Click Connect here. Chartizer keeps the gateway's session alive; if it signs out (IBKR's nightly reset or a sign-in elsewhere), Chartizer offers Reconnect, opens the gateway's page, and switches IBKR back on by itself once you have signed in there.",
             ],
         }
     }
@@ -411,8 +421,10 @@ impl Status {
         match self {
             Status::NotSetUp => "Not connected".into(),
             Status::Connected { until: None } => "Connected".into(),
+            // A broker's estimate that has passed (Schwab's 7 days): still connected until the broker says otherwise.
+            Status::Connected { until: Some(u) } if *u <= now => "Connected".into(),
             Status::Connected { until: Some(u) } => {
-                let left = (u - now).max(0.0);
+                let left = u - now;
                 if left >= 2.0 * 86400.0 {
                     format!("Connected for {} more days", (left / 86400.0).floor() as i64)
                 } else if left >= 2.0 * 3600.0 {
@@ -784,25 +796,18 @@ pub fn usable(b: BrokerId, c: &Creds) -> bool {
     b.required().iter().all(|k| c.get(k).is_some())
 }
 
-/// The status a credential implies when nothing has happened yet this session.
-fn implied_status(b: BrokerId, c: Option<&Creds>, now: f64) -> Status {
+/// The status a credential implies when nothing has happened yet this session: not set up, connected, or (the broker
+/// said so earlier, `reconnect::ENDED`) needing a reconnect. No clock decides it; Schwab's "until" is only the shown
+/// estimate of its refresh token's week.
+fn implied_status(b: BrokerId, c: Option<&Creds>, _now: f64) -> Status {
     let Some(c) = c.filter(|c| usable(b, c)) else { return Status::NotSetUp };
+    if c.get(reconnect::ENDED).is_some() {
+        return Status::NeedsSignIn(reconnect::ended_text(b).into());
+    }
     match b {
-        BrokerId::Etrade => {
-            if c.get("tokenDay") == Some(etrade::et_day(now).as_str()) {
-                Status::Connected { until: Some(etrade::next_midnight_et(now)) }
-            } else {
-                Status::NeedsSignIn("E*TRADE ends each sign-in at midnight Eastern time".into())
-            }
-        }
         BrokerId::Schwab => {
-            let issued = c.get("refreshIssued").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
-            let until = issued + schwab::REFRESH_LIFETIME;
-            if until - 60.0 > now {
-                Status::Connected { until: Some(until) }
-            } else {
-                Status::NeedsSignIn("Schwab's sign-in lasts 7 days".into())
-            }
+            let issued = c.get("refreshIssued").and_then(|s| s.parse::<f64>().ok());
+            Status::Connected { until: issued.map(|i| i + schwab::REFRESH_LIFETIME) }
         }
         _ => Status::Connected { until: None },
     }
@@ -918,6 +923,9 @@ pub fn set_enabled(b: BrokerId, on: bool) -> Result<(), String> {
 
 /// Why a broker can't be switched on.
 pub fn not_connected_text(b: BrokerId) -> String {
+    if sign_in_state(b) == SignIn::NeedsReconnect {
+        return format!("{} needs reconnecting ({}): the person reconnects it from the app's prompt or Settings → Data Sources", b.title(), reconnect::ended_text(b));
+    }
     format!("{} isn't connected: connect it in Settings → Data Sources first", b.title())
 }
 
@@ -1070,10 +1078,11 @@ pub fn take_saves() -> Vec<(BrokerId, Creds)> {
     with_hub(|h| std::mem::take(&mut h.saves))
 }
 
-/// A failed request: a refused sign-in asks for a new one; anything else is shown and the next source is tried.
+/// A failed request: a refused sign-in has ended (reconnect.rs: kept, prompted once, no more requests); anything else
+/// is shown and the next source is tried.
 fn failed(b: BrokerId, e: &BrokerError) {
     match e {
-        BrokerError::Auth(why) => set_status(b, Status::NeedsSignIn(why.clone())),
+        BrokerError::Auth(_) => reconnect::ended(b),
         BrokerError::Unsupported => {}
         e => set_status(b, Status::Failed(e.to_string())),
     }
@@ -1431,7 +1440,7 @@ pub fn finish_oauth(b: BrokerId, code: &str) -> Result<Connected, BrokerError> {
                 .with("tokenSecret", sec)
                 .with("tokenDay", etrade::et_day(now))
                 .with("lastUse", (now as i64).to_string());
-            (c, "Connected until midnight Eastern.".to_string())
+            (c, "Connected. E*TRADE ends sign-ins at midnight Eastern; Chartizer asks you to reconnect when it has.".to_string())
         }
         BrokerId::Schwab => {
             let code = schwab::code_from(code, Some(&p.state))?;
@@ -1443,7 +1452,7 @@ pub fn finish_oauth(b: BrokerId, code: &str) -> Result<Connected, BrokerError> {
                 .with("refreshToken", tok.refresh)
                 .with("refreshIssued", (now as i64).to_string());
             access = Some((tok.access, tok.expires_in));
-            (c, "Connected for 7 days.".to_string())
+            (c, "Connected for about 7 days; Chartizer asks you to reconnect when Schwab ends the sign-in.".to_string())
         }
         _ => return Err(BrokerError::Bad(format!("{} connects with a key, not a browser sign-in", b.title()))),
     };
@@ -1467,6 +1476,10 @@ pub fn finish_oauth(b: BrokerId, code: &str) -> Result<Connected, BrokerError> {
 pub fn test(b: BrokerId) -> Result<String, BrokerError> {
     let now = crate::now();
     let creds = with_hub(|h| h.creds.get(&b).cloned()).filter(|c| usable(b, c)).ok_or(BrokerError::NotConnected)?;
+    // An ended sign-in makes no request: reconnect first.
+    if creds.get(reconnect::ENDED).is_some() {
+        return Err(BrokerError::Auth(format!("{}: reconnect {} first", reconnect::ended_text(b), b.title())));
+    }
     let ctx = ctx_for(b, creds, now.t);
     if b == BrokerId::Ibkr {
         ibkr::check_sign_in(&ctx).inspect_err(|e| failed(b, e))?;
@@ -1542,6 +1555,10 @@ fn row(b: BrokerId, st: &Status, now: f64, position: Option<usize>, enabled: boo
         "codeLabel": b.code_label(),
         "signingIn": signing_in,
         "status": st.to_json(now),
+        // "connected", "needsReconnect" (connected before, the broker ended the sign-in) or "neverConnected".
+        "signIn": SignIn::of(st).id(),
+        "reconnectLabel": format!("Reconnect {}", b.title()),
+        "reconnectFinish": reconnect::finish_kind(b),
         "enabled": enabled,
         "switchable": switchable,
         "available": available,

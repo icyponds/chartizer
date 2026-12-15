@@ -241,7 +241,8 @@ enum AppCommands {
             let hub = BrokerHub.shared, sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
             let list: [[String: Any]] = hub.order.enumerated().map { i, b in
                 ["broker": b.rawValue, "name": b.title, "position": i + 1, "on": hub.isOn(b), "status": hub.status(b).label,
-                 "connected": hub.status(b).isConnected, "offers": b.capabilities.map(\.title).sorted(), "tested_with_live_account": b.testedLive,
+                 "connected": hub.status(b).isConnected,
+                 "sign_in": ["connected": "connected", "needsReconnect": "needs_reconnect"][hub.signIn(b)] ?? "never_connected", "offers": b.capabilities.map(\.title).sorted(), "tested_with_live_account": b.testedLive,
                  "symbol_here": BrokerHub.brokerSymbol(sym, b) ?? NSNull()]
             }
             let used = hub.sources(sym)

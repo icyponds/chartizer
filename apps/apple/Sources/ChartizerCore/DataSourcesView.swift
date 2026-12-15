@@ -68,6 +68,11 @@ private struct BrokerRow: View {
                 .accessibilityAddTraits(expanded ? .isSelected : [])
             }
             .buttonStyle(.borderless)
+            // Connected before, the broker ended the sign-in: Reconnect with the keys already saved (the core's
+            // broker/reconnect.rs; the same controls as the bar at the top of the window).
+            if case .needsSignIn = status {
+                ReconnectControls(broker: broker).padding(.leading, 30)
+            }
             if expanded {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(broker.blurb).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

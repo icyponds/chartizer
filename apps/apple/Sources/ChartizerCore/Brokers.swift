@@ -220,6 +220,7 @@ final class BrokerHub: @unchecked Sendable {
     private var synced = false
     /// The transport of the hub's own requests (tests swap the network).
     var transport: any HTTPTransport = URLSessionTransport()
+    let keepAlive = KeepAliveClock()
 
     // Order and on / off: prefs.json "data.sources" (synced with the other preferences), default Defaults.dataSources.
     var order: [BrokerID] {
@@ -266,7 +267,7 @@ final class BrokerHub: @unchecked Sendable {
 
     /// A hub call (no network: answered at once).
     @discardableResult
-    private func core(_ fn: String, _ args: [String: Any] = [:]) -> [String: Any]? {
+    fileprivate func core(_ fn: String, _ args: [String: Any] = [:]) -> [String: Any]? {
         ensureSynced()
         let r = RustCore.call(fn, args)
         if let r { apply(r) }
@@ -274,7 +275,7 @@ final class BrokerHub: @unchecked Sendable {
     }
 
     /// A routed call: it waits for the brokers, so it runs on the broker queue.
-    private func routed(_ fn: String, _ args: [String: Any]) async -> [String: Any]? {
+    fileprivate func routed(_ fn: String, _ args: [String: Any]) async -> [String: Any]? {
         ensureSynced()
         syncOrder()
         let r = await RustBroker.call(fn, args, transport: transport)
@@ -399,7 +400,7 @@ final class BrokerHub: @unchecked Sendable {
         notify(config: true)
     }
 
-    private func notify(config: Bool = false) {
+    fileprivate func notify(config: Bool = false) {
         Task { @MainActor in
             NotificationCenter.default.post(name: Self.changed, object: nil)
             if config { NotificationCenter.default.post(name: Self.configChanged, object: nil) }
@@ -412,6 +413,78 @@ final class BrokerHub: @unchecked Sendable {
         RustCore.call("brokerSymbol", ["broker": b.rawValue, "symbol": s, "now": Date().timeIntervalSince1970])?["symbol"] as? String
     }
 
+}
+
+// MARK: - Sign-ins that end (the core's broker/reconnect.rs; this keeps the loop, the Keychain writes and the browser)
+
+extension BrokerHub {
+    /// The phones leave out IBKR (its gateway runs on a computer).
+    static var mobile: Bool { !Platform.isMac }
+
+    /// The one "Reconnect <broker>" prompt to show now (a sign-in the broker ended, not dismissed), else nil:
+    /// {"broker","title","text","detail","button","finish" ("paste"|"auto"|"form"),"codeLabel","waiting"}.
+    func reconnectPrompt() -> [String: Any]? {
+        core("brokerHubPrompt", ["mobile": Self.mobile])?["prompt"] as? [String: Any]
+    }
+
+    /// Closed until the broker ends a later sign-in (kept in the Keychain item by the core).
+    func dismissPrompt(_ b: BrokerID) {
+        core("brokerHubDismissPrompt", ["broker": b.rawValue, "mobile": Self.mobile])
+        notify()
+    }
+
+    /// "connected", "needsReconnect" or "neverConnected" (Settings and AI control, read-only).
+    func signIn(_ b: BrokerID) -> String {
+        switch status(b) {
+        case .notSetUp: return "neverConnected"
+        case .needsSignIn: return "needsReconnect"
+        default: return "connected"
+        }
+    }
+
+    /// Reconnect, step 1, with the keys already saved: {"finish","authorizeUrl"?,"prompt","codeLabel"?} or {"error"}.
+    func beginReconnect(_ b: BrokerID) async -> [String: Any] {
+        let r = await routed("brokerHubReconnect", ["broker": b.rawValue]) ?? ["error": "The broker call failed"]
+        if r["finish"] as? String == "auto" { kickKeepAlive() }
+        return r
+    }
+
+    /// Reconnect, step 2: what the broker's page gave back. The new credential goes to the Keychain; the core has it,
+    /// connected and switched on. nil, or the error's text.
+    func finishReconnect(_ b: BrokerID, code: String) async -> String? {
+        let r = await routed("brokerHubFinishOAuth", ["broker": b.rawValue, "code": code])
+        if let c = r?["credential"] as? [String: String] { BrokerCredentials(values: c).save(b, push: false) }
+        notify(config: true)
+        return r?["ok"] as? Bool == true ? nil : (r?["error"] as? String ?? "The broker call failed")
+    }
+
+    /// The keep-alive (E*TRADE's renewal, IBKR's tickle, a gateway reconnect noticed): once at start, then as often as
+    /// the core says (a minute, a few seconds while a gateway reconnect waits). Started once per app.
+    func startKeepAlive() {
+        guard keepAlive.start() else { return }
+        Task.detached(priority: .utility) {
+            while !Task.isCancelled {
+                if self.keepAlive.due() {
+                    let r = await self.routed("brokerHubTick", ["mobile": BrokerHub.mobile])
+                    self.keepAlive.next((r?["nextTick"] as? NSNumber)?.doubleValue ?? 60)
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    /// Runs the keep-alive's next tick now.
+    func kickKeepAlive() { keepAlive.next(0) }
+}
+
+/// When the keep-alive runs next.
+final class KeepAliveClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var started = false
+    private var at = Date.distantPast
+    func start() -> Bool { lock.withLock { let first = !started; started = true; return first } }
+    func due() -> Bool { lock.withLock { Date() >= at } }
+    func next(_ seconds: Double) { lock.withLock { at = Date().addingTimeInterval(max(0, seconds)) } }
 }
 
 extension BrokerHub {

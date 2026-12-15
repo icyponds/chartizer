@@ -30,6 +30,7 @@ struct ChartizerApp: App {
                 .frame(minWidth: 900, minHeight: 560)
                 .overlay(alignment: .bottom) { AgentToastView().environment(store) }
                 .modifier(UserFileNotices())
+                .modifier(BrokerReconnectPrompt(store: store))
                 .onAppear {
                     // Test copies (another bundle id) open in the background and never take the keyboard from you.
                     // The data check (CHARTIZER_VALIDATE) only prints: no AI-control socket (it would take over the running
@@ -1152,8 +1153,9 @@ struct DetailView: View {
             Spacer(minLength: 0)
             ScaleControls()
         }
-        // Just above the date axis (24 pt), so its labels are never covered.
-        .padding(.leading, 60).padding(.trailing, 10).padding(.bottom, 30)
+        // Above the date axis (24 pt) and the lowest row of dividend / earnings bubbles (the core's events.rs
+        // LABEL_CLEARANCE), so neither is covered.
+        .padding(.leading, 60).padding(.trailing, 10).padding(.bottom, 46)
     }
 }
 

@@ -47,6 +47,21 @@ pub fn check_sign_in(ctx: &Ctx) -> Result<(), BrokerError> {
     Err(BrokerError::Auth(format!("sign in to the gateway at {g} in your browser first")))
 }
 
+/// The gateway's own page, where the person signs in (opened in the system browser; Chartizer never fills it in).
+pub fn sign_in_page(ctx: &Ctx) -> String {
+    ctx.creds.get("gateway").unwrap_or(DEFAULT_GATEWAY).trim().trim_end_matches('/').to_string()
+}
+
+/// The hub's keep-alive while the app runs (`broker::tick`): /tickle (IBKR ends an idle session after about 5 minutes),
+/// then the sign-in check; `authenticated: false` is the end of the session (BrokerError::Auth). Chartizer never starts
+/// a brokerage session itself (/iserver/auth/ssodh/init): IBKR allows one per username, so that could end the
+/// person's session in TWS or on their phone. Signing in again at the gateway's page is theirs to do.
+pub fn keep_session(ctx: &Ctx) -> Result<(), BrokerError> {
+    ctx.tokens.set("ibkr:alive", "1", 55.0, ctx.now);
+    let _ = post(ctx, "/tickle");
+    check_sign_in(ctx)
+}
+
 /// Keeps the gateway session alive (IBKR ends it after a few minutes without requests) and makes the account-list call
 /// IBKR requires before snapshots. At most once every 55 seconds.
 fn keep_alive(ctx: &Ctx) {

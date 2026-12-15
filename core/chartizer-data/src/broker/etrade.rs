@@ -2,8 +2,13 @@
 //!
 //! OAuth 1.0a with the person's own consumer key and secret. Sign-in: a request token, E*TRADE's authorize page in
 //! the system browser (the person signs in there and gets a short verifier code), the code pasted back, exchanged for
-//! an access token. E*TRADE ends the token at midnight New York time and after two hours idle; it is renewed after
-//! 90 idle minutes and a new sign-in is asked for the next day. No candle history: charts stay on Yahoo.
+//! an access token. E*TRADE's documented rules (developer docs, authorization/renew_access_token and get_access_token):
+//! the token is inactivated after two hours without a request, which `renew_access_token` undoes, and it ends at
+//! midnight US Eastern, after which only a new sign-in works. Here the token is renewed after 90 idle minutes (on use,
+//! and by the hub's keep-alive while the app runs, `broker::tick`), and once more on a refused request; an ended
+//! sign-in is known from E*TRADE's own answer (401 / oauth_problem=token_expired…), never from the clock.
+//! callback "oob": E*TRADE shows the code to paste (a callback address works only once E*TRADE's customer service has
+//! tied it to the consumer key, and `oauth_callback` must still say "oob"). No candle history: charts stay on Yahoo.
 //! Untested with a live account: written against E*TRADE's API reference and recorded responses (dummy values).
 
 use super::http::{json, text, Req, Transport};
@@ -64,25 +69,59 @@ fn signed(ctx: &Ctx, path: &str, query: &[(&str, String)]) -> Result<Req, Broker
     Ok(Req::get(url).header("Authorization", auth).header("Accept", "application/json"))
 }
 
-/// A market request: refuses a token from an earlier day, renews one idle for over 90 minutes, notes the use.
-fn get(ctx: &Ctx, path: &str, query: &[(&str, String)]) -> Result<Value, BrokerError> {
-    if ctx.creds.get("tokenDay") != Some(et_day(ctx.now).as_str()) {
-        return Err(BrokerError::Auth("E*TRADE ends each sign-in at midnight Eastern time".into()));
-    }
-    // The last use: the credential's (saved by the shell, as the Mac keeps it in the Keychain) or a later one noted in
-    // memory. Renewed after 90 idle minutes; noted again (and saved) when over 5 minutes old.
-    let token = ctx.need("token")?;
+/// Renewed after this long without a request (E*TRADE inactivates the token after two hours).
+pub const RENEW_IDLE: f64 = 90.0 * 60.0;
+
+/// The token's last use: the credential's (saved by the shell, as the Mac keeps it in the Keychain) or a later one
+/// noted in memory (0 when none).
+pub fn last_use(ctx: &Ctx) -> f64 {
+    let Some(token) = ctx.creds.get("token") else { return 0.0 };
     let saved = ctx.creds.get("lastUse").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
     let noted = ctx.tokens.get(&last_use_key(token), ctx.now).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
-    let last = saved.max(noted);
-    if ctx.now - last > 90.0 * 60.0 {
-        text(ctx.http.as_ref(), &signed(ctx, "/oauth/renew_access_token", &[])?)?;
-    }
+    saved.max(noted)
+}
+
+/// Due for a renewal: no request for `RENEW_IDLE` (the hub's keep-alive and every market request ask this).
+pub fn renew_due(last_use: f64, now: f64) -> bool {
+    now - last_use >= RENEW_IDLE
+}
+
+/// Notes a use now, and asks the shell to save it in the credential when the saved one is over 5 minutes old.
+fn used(ctx: &Ctx, last: f64) {
     if ctx.now - last > 5.0 * 60.0 {
-        note_use(&ctx.tokens, token, ctx.now);
-        ctx.tokens.set(SAVE_LAST_USE, &(ctx.now as i64).to_string(), 60.0, ctx.now);
+        if let Some(token) = ctx.creds.get("token") {
+            note_use(&ctx.tokens, token, ctx.now);
+            ctx.tokens.set(SAVE_LAST_USE, &(ctx.now as i64).to_string(), 60.0, ctx.now);
+        }
     }
-    json(ctx.http.as_ref(), &signed(ctx, path, query)?)
+}
+
+/// `renew_access_token`: reactivates a token idle for two hours or more (E*TRADE answers "Access Token has been
+/// renewed"); a token that has ended (midnight Eastern, revoked) is refused, which is how the end is known.
+pub fn renew(ctx: &Ctx) -> Result<(), BrokerError> {
+    text(ctx.http.as_ref(), &signed(ctx, "/oauth/renew_access_token", &[])?)?;
+    used(ctx, 0.0);
+    Ok(())
+}
+
+/// A market request: renews a token idle for 90 minutes or more first, notes the use, and on a refused answer renews
+/// once and asks again (an inactivated token); a refused renewal is the end of the sign-in (`BrokerError::Auth`).
+fn get(ctx: &Ctx, path: &str, query: &[(&str, String)]) -> Result<Value, BrokerError> {
+    ctx.need("token")?;
+    let last = last_use(ctx);
+    let mut renewed = false;
+    if renew_due(last, ctx.now) {
+        renew(ctx)?;
+        renewed = true;
+    }
+    used(ctx, last);
+    match json(ctx.http.as_ref(), &signed(ctx, path, query)?) {
+        Err(BrokerError::Auth(_)) if !renewed => {
+            renew(ctx)?;
+            json(ctx.http.as_ref(), &signed(ctx, path, query)?)
+        }
+        r => r,
+    }
 }
 
 // MARK: Sign-in

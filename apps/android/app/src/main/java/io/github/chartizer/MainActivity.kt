@@ -402,7 +402,8 @@ fun App(model: ChartModel, extra: (String) -> String?) {
     // Settings sync through a picked folder (Sync.kt). Debug hook: sync_demo=1.
     SyncEffect(model, extra("sync_demo") != null)
     // Broker market-data sources (Sources.kt): stored credentials into the core. Debug hook: popup=data-sources.
-    DataSourcesEffect(model, demo, extra("popup") == "data-sources")
+    // Debug hook: fake_ended=<broker id> (with demo) shows the Reconnect bar for a dummy ended sign-in.
+    DataSourcesEffect(model, demo, extra("popup") == "data-sources", extra("fake_ended"))
     Scaffold(
         bottomBar = {
             NavigationBar {
@@ -628,8 +629,9 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                     }
                 }
             }
-            // The data source, bottom left of the chart above the time axis, right of the drawing tools' edge.
-            SourceLabel(model, Modifier.align(Alignment.BottomStart).padding(start = 14.dp, end = 96.dp, bottom = 34.dp))
+            // The data source, bottom left of the chart above the time axis and the lowest row of event bubbles (the 24 dp
+            // axis + events.rs LABEL_CLEARANCE), right of the drawing tools' edge.
+            SourceLabel(model, Modifier.align(Alignment.BottomStart).padding(start = 14.dp, end = 96.dp, bottom = 46.dp))
             SelectionBar(model, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp))
             if (drawing) DrawingTools(model, Modifier.align(Alignment.CenterStart).padding(start = 6.dp))
             if (query.isNotBlank()) SearchResults(model, query, demo, Modifier.align(Alignment.TopCenter), onFirst = { firstHit = it }) { sym ->
@@ -641,6 +643,8 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                 Snackbar(Modifier.align(Alignment.BottomCenter).padding(12.dp)) { Text(e) }
             }
             FileNotices()
+            // "Reconnect <broker>" when a broker has ended a sign-in (Sources.kt; the core decides when and which).
+            ReconnectBar(model, demo, Modifier.align(Alignment.TopCenter))
         }
     }
     if (arrange) ArrangeAllSheet(model) { arrange = false }

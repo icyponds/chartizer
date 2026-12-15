@@ -16,7 +16,13 @@ namespace Chartizer;
 /// broker's page in the default browser; nothing here shows a web view.
 /// The optional FRED API key (FRED's series need it here: FRED's free download doesn't answer this app) is one more
 /// item, user "fred.key", handed to the core (cz_call fredSetKey, chartizer-ffi/src/fred_call.rs) the same way.
-/// Debug hook: CHARTIZER_POPUP=data-sources. With CHARTIZER_DEMO the Credential Manager is not read.</summary>
+/// Sign-ins that end (chartizer-data broker/reconnect.rs decides; this renders): a keep-alive loop (brokerTick), a
+/// "Reconnect &lt;broker&gt;" bar at the top of the main window while the core has a prompt, and Reconnect in the
+/// broker's row. Credentials the core changes (a renewal's last use, an ended sign-in, a dismissed prompt) come back as
+/// "saves" and go to the Credential Manager.
+/// Debug hook: CHARTIZER_POPUP=data-sources. With CHARTIZER_DEMO the Credential Manager is not read;
+/// CHARTIZER_FAKE_ENDED=&lt;broker id&gt; with CHARTIZER_DEMO hands the core a dummy credential (never stored) whose
+/// sign-in the broker ended, for a capture of the bar.</summary>
 public sealed partial class MainWindow
 {
     private const string VaultResource = "Chartizer";
@@ -124,14 +130,150 @@ public sealed partial class MainWindow
     /// <summary>At start: the order from prefs.json, and each broker's credential from the Credential Manager.</summary>
     private void InitDataSources()
     {
-        if (demo) { BrokerCall(new JsonObject { ["fn"] = "brokerLoad", ["credentials"] = new JsonObject() }); return; }
+        InitReconnectBar();
+        if (demo)
+        {
+            var fake = new JsonObject();
+            if (Environment.GetEnvironmentVariable("CHARTIZER_FAKE_ENDED") is { } id && BrokerIds.Contains(id))
+                fake[id] = new JsonObject
+                {
+                    ["consumerKey"] = "dummy", ["consumerSecret"] = "dummy", ["token"] = "dummy", ["tokenSecret"] = "dummy", ["appKey"] = "dummy",
+                    ["appSecret"] = "dummy", ["refreshToken"] = "dummy", ["clientSecret"] = "dummy", ["keyID"] = "dummy", ["secret"] = "dummy",
+                    ["gateway"] = "https://localhost:5000", ["signInEnded"] = "1",
+                }.ToJsonString();
+            BrokerCall(new JsonObject { ["fn"] = "brokerLoad", ["credentials"] = fake });
+            return;
+        }
         _ = Ci.Run(() =>
         {
             var creds = new JsonObject();
             foreach (var id in BrokerIds) if (VaultGet(id) is { } s) creds[id] = s;
             BrokerCall(new JsonObject { ["fn"] = "brokerLoad", ["credentials"] = creds });
             if (FredVaultGet() is { } k) BrokerCall(new JsonObject { ["fn"] = "fredSetKey", ["key"] = k });
-        });
+        }).ContinueWith(_ => Task.Run(KeepAlive));
+    }
+
+    /// <summary>Set to run the keep-alive's next tick at once (a gateway reconnect just started).</summary>
+    private static volatile bool tickNow;
+
+    /// <summary>The keep-alive (E*TRADE's renewal, IBKR's tickle, a gateway reconnect noticed): at start, then as often
+    /// as the core says. Off the UI thread: it may wait for the network.</summary>
+    private static async Task KeepAlive()
+    {
+        while (true)
+        {
+            var r = BrokerCall(new JsonObject { ["fn"] = "brokerTick" });
+            StoreSaves(r);
+            var until = DateTime.UtcNow.AddSeconds(Math.Clamp((double?)r?["nextTick"] ?? 60, 1, 600));
+            while (DateTime.UtcNow < until && !tickNow) await Task.Delay(500);
+            tickNow = false;
+        }
+    }
+
+    /// <summary>The credentials the core changed ("saves"), into the Credential Manager.</summary>
+    private void StoreSavesHere(JsonNode? r) { if (!demo) StoreSaves(r); }
+
+    private static void StoreSaves(JsonNode? r)
+    {
+        foreach (var s in r?["saves"]?.AsArray() ?? new JsonArray())
+        {
+            if ((string?)s?["broker"] is { } id && (string?)s?["credential"] is { } c)
+            {
+                try { VaultSet(id, c); } catch (Exception) { } // the next save tries again
+            }
+        }
+    }
+
+    private InfoBar? reconnectBar;
+    private string reconnectBroker = "";
+
+    /// <summary>The "Reconnect &lt;broker&gt;" bar: shown while the core has a prompt (a broker ended a sign-in and
+    /// the person hasn't closed it for that end). Reconnect opens the broker's page in the browser, then one paste field,
+    /// a wait for the IBKR gateway, or Data sources for a new key. Closing it is the core's dismissal.</summary>
+    private void InitReconnectBar()
+    {
+        var code = new TextBox { MinWidth = 220, Visibility = Visibility.Collapsed };
+        var finish = new Button { Content = "Finish", Visibility = Visibility.Collapsed };
+        var go = new Button { Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        row.Children.Add(code); row.Children.Add(finish);
+        var bar = new InfoBar
+        {
+            Severity = InfoBarSeverity.Warning, IsClosable = true, ActionButton = go, Content = row,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 56, 0, 0),
+        };
+        Grid.SetRowSpan(bar, Root.RowDefinitions.Count);
+        Grid.SetColumnSpan(bar, 2);
+        Root.Children.Add(bar);
+        reconnectBar = bar;
+        void Poll()
+        {
+            var r = BrokerCall(new JsonObject { ["fn"] = "brokerPrompt" });
+            if (r?["saves"]?.AsArray().Count > 0) { var copy = r; _ = Ci.Run(() => StoreSavesHere(copy)); }
+            var p = r?["prompt"];
+            var id = (string?)p?["broker"] ?? "";
+            if (id.Length == 0) { bar.IsOpen = false; reconnectBroker = ""; return; }
+            if (id != reconnectBroker)
+            {
+                reconnectBroker = id;
+                bar.Message = (string?)p?["text"] ?? "";
+                go.Content = (string?)p?["button"] ?? "Reconnect";
+                go.Visibility = Visibility.Visible;
+                code.Visibility = finish.Visibility = Visibility.Collapsed;
+            }
+            bar.IsOpen = true;
+        }
+        bar.CloseButtonClick += (_, _) =>
+        {
+            var r = BrokerCall(new JsonObject { ["fn"] = "brokerDismissPrompt", ["broker"] = reconnectBroker });
+            _ = Ci.Run(() => StoreSavesHere(r));
+            reconnectBroker = "";
+        };
+        go.Click += (_, _) =>
+        {
+            go.IsEnabled = false;
+            var json = new JsonObject { ["fn"] = "brokerReconnect", ["broker"] = reconnectBroker, ["localDir"] = ConfigDir }.ToJsonString();
+            _ = Ci.Run(() => Native.Call(json)).ContinueWith(t => DispatcherQueue.TryEnqueue(async () =>
+            {
+                go.IsEnabled = true;
+                JsonNode? v = null;
+                try { v = JsonNode.Parse(t.Result); } catch (Exception) { }
+                if ((string?)v?["error"] is { } e) { bar.Message = e; return; }
+                if ((string?)v?["authorizeUrl"] is { } u) await Windows.System.Launcher.LaunchUriAsync(new Uri(u));
+                bar.Message = (string?)v?["prompt"] ?? "";
+                switch ((string?)v?["finish"])
+                {
+                    case "paste":
+                        go.Visibility = Visibility.Collapsed;
+                        code.PlaceholderText = (string?)v?["codeLabel"] ?? "Code";
+                        code.Visibility = finish.Visibility = Visibility.Visible;
+                        code.Focus(FocusState.Programmatic);
+                        break;
+                    case "auto": tickNow = true; break;
+                    default: _ = OpenDataSources(); break;
+                }
+            }));
+        };
+        finish.Click += (_, _) =>
+        {
+            finish.IsEnabled = false;
+            var id = reconnectBroker;
+            var json = new JsonObject { ["fn"] = "brokerFinishOAuth", ["broker"] = id, ["code"] = code.Text, ["localDir"] = ConfigDir }.ToJsonString();
+            _ = Ci.Run(() => Native.Call(json)).ContinueWith(t => DispatcherQueue.TryEnqueue(() =>
+            {
+                finish.IsEnabled = true;
+                JsonNode? v = null;
+                try { v = JsonNode.Parse(t.Result); } catch (Exception) { }
+                if ((string?)v?["error"] is { } e) { bar.Message = e; return; }
+                if ((string?)v?["credential"] is { } c && !demo) { try { VaultSet(id, c); } catch (Exception ex) { bar.Message = "Couldn't save to the Credential Manager: " + ex.Message; return; } }
+                code.Text = "";
+                Poll();
+            }));
+        };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        timer.Tick += (_, _) => Poll();
+        timer.Start();
+        Poll();
     }
 
     /// <summary>Reset to defaults: the shipped order, every broker off (connections are kept).</summary>
@@ -328,6 +470,13 @@ public sealed partial class MainWindow
         var disconnect = new Button { Content = $"Disconnect {title}", Visibility = test.Visibility };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         buttons.Children.Add(connect); buttons.Children.Add(test); buttons.Children.Add(disconnect);
+        // Connected before, the broker ended the sign-in: Reconnect with the keys already saved (no form to fill).
+        var again = new Button
+        {
+            Content = (string?)r["reconnectLabel"] ?? "Reconnect", Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+            Visibility = (string?)r["signIn"] == "needsReconnect" ? Visibility.Visible : Visibility.Collapsed,
+        };
+        buttons.Children.Insert(0, again);
         var oauth = (string?)r["flow"] is "oauth1" or "oauth2";
 
         // A blocking core call off the UI thread, then the answer back on it.
@@ -365,6 +514,20 @@ public sealed partial class MainWindow
                 if ((string?)v?["authorizeUrl"] is { } u) await Windows.System.Launcher.LaunchUriAsync(new Uri(u));
                 code.Visibility = Visibility.Visible;
                 finish.Visibility = Visibility.Visible;
+                Say((string?)v?["prompt"] ?? "");
+            });
+        };
+        again.Click += (_, _) =>
+        {
+            again.IsEnabled = false;
+            Say("Working…");
+            Run(new JsonObject { ["fn"] = "brokerReconnect", ["broker"] = id }, async v =>
+            {
+                again.IsEnabled = true;
+                if ((string?)v?["error"] is { } e) { Say(e); return; }
+                if ((string?)v?["authorizeUrl"] is { } u) await Windows.System.Launcher.LaunchUriAsync(new Uri(u));
+                if ((string?)v?["finish"] == "paste") { code.Visibility = Visibility.Visible; finish.Visibility = Visibility.Visible; }
+                if ((string?)v?["finish"] == "auto") tickNow = true;
                 Say((string?)v?["prompt"] ?? "");
             });
         };

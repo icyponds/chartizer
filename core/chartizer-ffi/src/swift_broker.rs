@@ -268,6 +268,22 @@ fn hub_call(f: &str, v: &Value) -> Option<Result<Value, String>> {
                 Some(c) => json!({"chain": chain_json(&c)}),
                 None => json!({}),
             }),
+            // Sign-ins that end (broker/reconnect.rs). Tick and Reconnect may wait for the network (the broker queue).
+            "brokerHubTick" => {
+                let next = broker::tick();
+                hub_state(json!({"nextTick": next, "prompt": broker::reconnect_prompt(v["mobile"].as_bool().unwrap_or(false))}))
+            }
+            "brokerHubPrompt" => hub_state(json!({"prompt": broker::reconnect_prompt(v["mobile"].as_bool().unwrap_or(false))})),
+            "brokerHubDismissPrompt" => {
+                broker::dismiss_prompt(b()?);
+                hub_state(json!({"prompt": broker::reconnect_prompt(v["mobile"].as_bool().unwrap_or(false))}))
+            }
+            "brokerHubReconnect" => hub_state(broker::begin_reconnect(b()?).unwrap_or_else(|e| json!({"error": e.to_string()}))),
+            // The pasted code: the new credential for the Keychain ("credential"), connected and switched on.
+            "brokerHubFinishOAuth" => hub_state(match broker::finish_oauth(b()?, &s("code")) {
+                Ok(c) => json!({"ok": true, "credential": c.creds.0, "message": c.message}),
+                Err(e) => json!({"error": e.to_string()}),
+            }),
             "brokerHubSearch" => {
                 let h = broker::route_search(&s("query"));
                 hub_state(json!({"hits": h.iter().map(|x| json!([x.symbol, x.name, x.exchange, x.kind])).collect::<Vec<_>>()}))
@@ -302,8 +318,8 @@ fn sign_in(f: &str, v: &Value, c: &Ctx) -> Result<Value, BrokerError> {
             };
             let verifier = s("verifier");
             let (t, sec) = etrade::access_token(http, &ck, &cs, c.creds.get("sandbox") == Some("1"), &rt, &rs, verifier.trim(), c.now)?;
-            json!({"token": t, "tokenSecret": sec, "tokenDay": etrade::et_day(c.now), "lastUse": (c.now as i64).to_string(),
-                   "until": etrade::next_midnight_et(c.now)})
+            // No "until": E*TRADE's answers say when the sign-in has ended (broker/reconnect.rs), not a clock.
+            json!({"token": t, "tokenSecret": sec, "tokenDay": etrade::et_day(c.now), "lastUse": (c.now as i64).to_string()})
         }
         "brokerSchwabFinish" => {
             let Some(code) = broker::schwab::pasted_code(&s("pasted")) else {

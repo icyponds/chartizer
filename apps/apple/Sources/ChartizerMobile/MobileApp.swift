@@ -15,6 +15,7 @@ struct ChartizerMobileApp: App {
                 // Match system leaves the scheme to the system (SystemAppearanceReader reads it); otherwise the theme's.
                 .modifier(SystemAppearanceReader(store: store))
                 .modifier(UserFileNotices())
+                .modifier(BrokerReconnectPrompt(store: store))
                 .preferredColorScheme(ThemeState.shared.followsSystem ? nil : ThemeState.shared.current.dark ? .dark : .light)
                 .onAppear { store.ensureWindow(Store.mainWindowID); CloudSync.shared.start(store: store); store.writeSelfTestIfAsked(); UITestProbe.start(store) }
                 .onChange(of: phase) { _, p in if p == .active, CloudSync.shared.enabled { CloudSync.shared.syncNow() } }
@@ -47,6 +48,8 @@ struct MobileRoot: View {
                 .tabItem { Label("Settings", systemImage: "gearshape") }.tag(MobileTab.settings)
         }
         .minimizingTabBarOnScroll()
+        // "Open Settings → Data Sources" from the Reconnect bar (a broker whose new token or keys go in Settings).
+        .onChange(of: store.settingsOpenRequest) { _, _ in tab = .settings }
     }
 }
 
@@ -369,7 +372,9 @@ struct ChartTab: View {
                             Spacer(minLength: 0)
                             ScaleControls(compact: true).fixedSize()
                         }
-                        .padding(10).padding(.bottom, 30)
+                        // 46 pt off the bottom: the 24 pt axis and the lowest row of dividend / earnings bubbles
+                        // (the core's events.rs LABEL_CLEARANCE) stay uncovered.
+                        .padding(10).padding(.bottom, 36)
                     }
                     .overlay(alignment: .top) { if drawing { MobileDrawingBar(close: { drawing = false }).padding(.top, 6) } }
             }

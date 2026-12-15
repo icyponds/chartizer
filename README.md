@@ -323,12 +323,31 @@ price on the bar its trade falls in, by the trade's own time).
 
 | Broker | Quotes | Chart history | Options | Sign-in |
 | --- | --- | --- | --- | --- |
-| E*TRADE | real-time once the market data agreement is accepted, else delayed | — (Yahoo) | chains with greeks | your consumer key and secret, then a code from E*TRADE's page; ends at midnight Eastern each day |
+| E*TRADE | real-time once the market data agreement is accepted, else delayed | — (Yahoo) | chains with greeks | your consumer key and secret, then a code from E*TRADE's page; ends at midnight Eastern each day (Reconnect) |
 | tastytrade | yes | yes (DXLink candles) | chains | personal OAuth client secret + refresh token (read scope); doesn't expire |
-| Schwab | real-time | yes, 20 years daily | chains | your app key and secret, then a browser sign-in; again every 7 days |
+| Schwab | real-time | yes, 20 years daily | chains | your app key and secret, then a browser sign-in; about every 7 days (Reconnect) |
 | Tradier | real-time | yes | chains with greeks | API access token |
 | Alpaca | IEX on the free plan (SIP if you pay) | yes | — | API key ID and secret |
 | Interactive Brokers (Mac, Linux, Windows) | your IBKR subscriptions | yes | — (Yahoo) | IBKR's Client Portal Gateway running on the Mac, signed in at https://localhost:5000 in the browser |
+
+**When a sign-in ends.** Chartizer never stores or types your broker password, and never automates a broker's login
+page: you sign in on the broker's own page, in your browser. What it does instead: while the app runs it keeps sign-ins
+alive where the broker allows (E*TRADE's token is renewed before its two idle hours run out, IBKR's gateway is
+tickled every minute, Schwab's and tastytrade's short access tokens are refreshed when needed). When a broker ends a
+sign-in anyway (it says so in its answer: a refused token), that broker stops being asked, Yahoo fills in and the
+chart's label says so, and a single **Reconnect <broker>** bar appears at the top of the window (at start, or when it
+happens while the app runs). Close it and it stays closed until that broker ends a later sign-in; Settings → Data
+Sources still has **Reconnect**. Reconnecting switches the broker back on by itself. AI control can see that a broker
+needs reconnecting (`list_data_sources`, `sign_in`) but can't reconnect it.
+
+| Broker | What ends | How often | Renewed silently | What you do |
+| --- | --- | --- | --- | --- |
+| E*TRADE | access token | after 2 idle hours (renewable), and at midnight US Eastern | yes, the idle limit (`renew_access_token`) | Reconnect: approve on E*TRADE's page, paste its code (E*TRADE shows a code unless its customer service ties a callback address to your key; Chartizer uses the code) |
+| Schwab | refresh token | about every 7 days (Schwab's rule; can't be extended) | the 30-minute access token | Reconnect: approve on Schwab's page, paste the address it ends on (Schwab requires an https callback, which an app can't receive on 127.0.0.1 without a certificate warning) |
+| Interactive Brokers | gateway session | after ~5 idle minutes, and IBKR's daily reset | yes, the idle limit (`/tickle`) | Reconnect: sign in at the gateway's page; Chartizer notices and switches it back on by itself (it never starts an IBKR session itself: IBKR allows one per username) |
+| tastytrade | nothing on a schedule (refresh tokens don't expire) | only if you delete the grant or regenerate the secret | the 15-minute access token | paste a new refresh token (Create Grant) |
+| Tradier | nothing (token lasts until regenerated) | — | — | paste the new token |
+| Alpaca | nothing (keys last until regenerated) | — | — | paste the new keys |
 
 **Connecting E*TRADE**
 
@@ -341,10 +360,9 @@ price on the bar its trade falls in, by the trade's own time).
 3. In Chartizer: Settings → Data Sources → E*TRADE's gear. Paste the consumer key and consumer secret (tick *Sandbox*
    only for sandbox keys, which return test data), then **Sign in at E*TRADE…**.
 4. Your browser opens E*TRADE's page: sign in there (Chartizer never sees your password), press **Accept**, and copy the
-   short code it shows. Paste it into *Code from E*TRADE* and press **Finish**. The row turns green: "Connected until
-   12:00 AM".
-5. E*TRADE ends every sign-in at midnight Eastern time. The next day the row says "Sign in again" and prices come from
-   Yahoo until you repeat steps 3–4 (the key and secret are remembered; just press Sign in).
+   short code it shows. Paste it into *Code from E*TRADE* and press **Finish**. The row turns green: "Connected".
+5. E*TRADE ends every sign-in at midnight Eastern time (see *When a sign-in ends* below): the next time you open
+   Chartizer it shows **Reconnect E*TRADE**; one click opens E*TRADE's page, and you paste the code it shows.
 
 **Others:** tastytrade: my.tastytrade.com → Manage → My Profile → API → OAuth Applications → New, scope *read* only,
 then *Create Grant* for a refresh token. Schwab: developer.schwab.com → create an app (Market Data Production) with
@@ -399,10 +417,11 @@ The agent gets one tool for each feature:
 - **Settings:** `open_settings` (open the Settings window on a section: general, appearance, chart, data, sync, ai;
   or close it), `get_settings` (every setting by section, with its value and whether it can be set), `set_setting`
   (section, key, value; undoable). Keys, sign-ins and AI control itself stay with the person.
-- **Data sources:** `list_data_sources` (brokers, their order and status, which source served a symbol's quotes,
+- **Data sources:** `list_data_sources` (brokers, their order and status, `sign_in`: connected, needs_reconnect or
+  never_connected (read-only: reconnecting is the person's, from the app's prompt or Settings), which source served a symbol's quotes,
   history and options, and `source_label`: the chart's source label as the app shows it bottom left of the chart,
   e.g. "Yahoo · pre-market", "E*TRADE · after hours · Yahoo history", "Coinbase · BTC/USD · spot · live"), `set_data_sources` (order, on / off: only a connected broker can be switched on),
-  `disconnect_broker`. Connecting needs your keys and sign-in, in Settings only.
+  `disconnect_broker`. Connecting and reconnecting need your keys and sign-in, in the app only.
 - **Portfolios:** `list_portfolios`, `create_portfolio`, `update_portfolio`, `delete_portfolio`,
   `get_portfolio_series` (value, drifted weights, P&L, rebalances, the geometric index, optionally net dollar volume);
   `get_net_volume` for any symbol or portfolio (venues counted and filtered); `add_indicator` / `update_indicator` take

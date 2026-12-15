@@ -545,6 +545,16 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
             glib::ControlFlow::Continue
         });
     }
+    // "Reconnect <broker>" when a broker has ended a sign-in (sources.rs; the core decides when and which).
+    {
+        let (state, weak) = (state.clone(), Rc::downgrade(&ui));
+        let open: Rc<dyn Fn()> = Rc::new(move || {
+            if let Some(ui) = weak.upgrade() {
+                prefs::open_dialog(&state, &ui).set_visible_page_name("data-sources");
+            }
+        });
+        content.add_top_bar(&sources::reconnect_bar(open));
+    }
     timeframes::install(&state, &ui);
     scale::install(&state, &ui);
     let style_btn = style::button(&state, &ui);

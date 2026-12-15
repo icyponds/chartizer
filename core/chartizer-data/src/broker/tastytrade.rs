@@ -30,20 +30,32 @@ pub fn access_token(ctx: &Ctx) -> Result<String, BrokerError> {
     let r = Req::post(format!("{BASE}/oauth/token"), Some(body)).header("Content-Type", "application/x-www-form-urlencoded");
     let refused = || BrokerError::Auth("tastytrade refused the client secret or refresh token".into());
     // A refusal is the HTTP error itself (401: the usual sign-in error), as on the Mac.
-    let o = json(ctx.http.as_ref(), &r)?;
+    // 400 (invalid_grant: the grant was deleted or the client secret regenerated) ends the sign-in too.
+    let o = json(ctx.http.as_ref(), &r).map_err(|e| match e {
+        BrokerError::Http(400, _) => refused(),
+        e => e,
+    })?;
     let at = str_of(&o["access_token"]).ok_or_else(refused)?;
     ctx.tokens.set_token(ACCESS_KEY, at, num(&o["expires_in"]).unwrap_or(900.0), ctx.now);
     Ok(at.to_string())
 }
 
+/// A market request; a refused access token (it lasts 15 minutes) is dropped and the request made once more with a
+/// fresh one, so only a refused refresh token ends the sign-in.
 fn get(ctx: &Ctx, path: &str, q: &[(String, String)]) -> Result<Value, BrokerError> {
-    let url = format!("{BASE}{path}{}", query_string(q));
-    let r = Req::get(url).header("Authorization", format!("Bearer {}", access_token(ctx)?)).header("Accept", "application/json");
-    json(ctx.http.as_ref(), &r).inspect_err(|e| {
-        if matches!(e, BrokerError::Auth(_)) {
+    let send = || {
+        let url = format!("{BASE}{path}{}", query_string(q));
+        let r = Req::get(url).header("Authorization", format!("Bearer {}", access_token(ctx)?)).header("Accept", "application/json");
+        json(ctx.http.as_ref(), &r)
+    };
+    let cached = ctx.tokens.get(ACCESS_KEY, ctx.now).is_some();
+    match send() {
+        Err(BrokerError::Auth(_)) if cached => {
             ctx.tokens.clear_prefix(ACCESS_KEY);
+            send()
         }
-    })
+        r => r,
+    }
 }
 
 /// The market-data type of a tastytrade symbol: "/ESZ6" future, OCC option, "BTC/USD" crypto, else equity.
@@ -125,7 +137,8 @@ pub fn bars(ctx: &Ctx, sym: &str, interval: Interval) -> Result<Vec<Bar>, Broker
             .send(&super::http::Req { method: "WEBSOCKET", url: url.to_string(), headers: vec![], body: Some(serde_json::to_string(&msgs).unwrap_or_default()) })
             .map_err(BrokerError::Network)?;
         if r.status == 401 {
-            return Err(BrokerError::Auth(if r.body.is_empty() { "DXLink refused the quote token".into() } else { r.body }));
+            // The quote token (24 hours), not the sign-in: the next request gets a new one.
+            return Err(BrokerError::Bad(if r.body.is_empty() { "DXLink refused the quote token".into() } else { r.body }));
         }
         let texts: Vec<String> = serde_json::from_str(&r.body).unwrap_or_default();
         Ok(dxlink_rows(&texts))
@@ -343,7 +356,7 @@ pub mod dxlink {
                 Ok(Message::Text(t)) => {
                     let Ok(o) = serde_json::from_str::<Value>(t.as_str()) else { continue };
                     if o["type"] == "AUTH_STATE" && o["state"] == "UNAUTHORIZED" && rows.is_empty() && start.elapsed() > Duration::from_secs(5) {
-                        return Err(BrokerError::Auth("DXLink refused the quote token".into()));
+                        return Err(BrokerError::Bad("DXLink refused the quote token".into()));
                     }
                     if o["type"] != "FEED_DATA" {
                         continue;

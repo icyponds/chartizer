@@ -53,6 +53,10 @@ impl ChartEvent {
 
 /// Bubble radius.
 pub const MARKER_R: f64 = 8.0;
+/// How far above the price plot's bottom the shells' floating chart labels (the source capsule, the scale switches)
+/// sit, so they clear the lowest row of event bubbles (3 px off the bottom, 2 × MARKER_R tall) with 3 px to spare:
+/// 22. With the 24 px time axis, 46 above the chart's bottom edge.
+pub const LABEL_CLEARANCE: f64 = 3.0 + 2.0 * MARKER_R + 3.0;
 
 /// A bubble on screen.
 #[derive(Clone, Debug, PartialEq)]

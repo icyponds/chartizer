@@ -2,8 +2,9 @@
 //! developer.schwab.com with the callback https://127.0.0.1 and enters its key and secret; signing in opens Schwab's
 //! page in the system browser, which ends on an address starting https://127.0.0.1/?code=… that the browser can't
 //! open: the person pastes that address back (a loopback listener can't serve Schwab's required https callback
-//! without a certificate warning). The `state` sent is checked against the pasted address. The refresh token lasts 7
-//! days; access tokens (30 minutes) stay in memory.
+//! without a certificate warning). The `state` sent is checked against the pasted address. The refresh token lasts about
+//! 7 days and can't be extended; access tokens (30 minutes) are refreshed silently and stay in memory. The end of the
+//! sign-in is Schwab's own refusal of the refresh token, not a clock.
 //! Untested with a live account: written against Schwab's API reference and recorded responses (dummy values).
 
 use super::http::{json, Req, Transport};
@@ -114,10 +115,8 @@ fn access_token(ctx: &Ctx) -> Result<String, BrokerError> {
     if let Some(t) = ctx.tokens.get(ACCESS_KEY, ctx.now) {
         return Ok(t);
     }
-    let issued = ctx.creds.get("refreshIssued").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
-    if ctx.now - issued >= REFRESH_LIFETIME - 60.0 {
-        return Err(BrokerError::Auth("Schwab's sign-in lasts 7 days".into()));
-    }
+    // No clock check: Schwab says when the refresh token has ended (about 7 days, "sooner or later" by its own account)
+    // by refusing it (400 invalid_client / invalid_grant, or 401), which ends the sign-in.
     let r = token_request(ctx.need("appKey")?, ctx.need("appSecret")?, &[("grant_type", "refresh_token"), ("refresh_token", ctx.need("refreshToken")?)]);
     let o = json(ctx.http.as_ref(), &r).map_err(|e| match e {
         BrokerError::Http(400, _) => BrokerError::Auth("Schwab refused the saved sign-in".into()),
@@ -128,13 +127,21 @@ fn access_token(ctx: &Ctx) -> Result<String, BrokerError> {
     Ok(at.to_string())
 }
 
+/// A market request; a refused access token (it lasts 30 minutes) is dropped and the request made once more with a
+/// fresh one, so only a refused refresh token ends the sign-in.
 fn get(ctx: &Ctx, path: &str, q: &[(&str, String)]) -> Result<Value, BrokerError> {
-    let r = Req::get(format!("{BASE}{path}{}", sorted_query(q))).header("Authorization", format!("Bearer {}", access_token(ctx)?)).header("Accept", "application/json");
-    json(ctx.http.as_ref(), &r).inspect_err(|e| {
-        if matches!(e, BrokerError::Auth(_)) {
+    let send = || {
+        let r = Req::get(format!("{BASE}{path}{}", sorted_query(q))).header("Authorization", format!("Bearer {}", access_token(ctx)?)).header("Accept", "application/json");
+        json(ctx.http.as_ref(), &r)
+    };
+    let cached = ctx.tokens.get(ACCESS_KEY, ctx.now).is_some();
+    match send() {
+        Err(BrokerError::Auth(_)) if cached => {
             ctx.tokens.clear_prefix(ACCESS_KEY);
+            send()
         }
-    })
+        r => r,
+    }
 }
 
 pub fn quotes(ctx: &Ctx, syms: &[String]) -> Result<HashMap<String, Quote>, BrokerError> {

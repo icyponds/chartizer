@@ -124,7 +124,8 @@ pub fn chart_source_label(state: &Shared) -> gtk::Label {
             _ => (0.0, 0.0),
         };
         l.set_margin_start(if left < 1.0 { 60 } else { left as i32 + 10 });
-        l.set_margin_bottom((bottom + s.s.chart.time_axis_height() + 6.0) as i32);
+        // Clear of the axis and the lowest row of event bubbles (dividends, earnings).
+        l.set_margin_bottom((bottom + s.s.chart.time_axis_height() + chartizer_core::events::LABEL_CLEARANCE) as i32);
         if l.label().as_str() != text.as_deref().unwrap_or("") {
             l.set_label(text.as_deref().unwrap_or(""));
         }

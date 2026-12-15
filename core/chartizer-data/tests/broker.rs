@@ -230,9 +230,17 @@ fn schwab_code_exchange_and_refresh() {
     let reqs = f.requests();
     assert_eq!(reqs.iter().filter(|r| r.url.contains("/oauth/token")).count(), 2, "one exchange, one refresh");
     assert_eq!(reqs.last().unwrap().header_value("Authorization"), Some("Bearer dummy-access-0000"));
-    // A week later: sign in again, without a request.
-    let old = Ctx { creds: c.creds.clone().with("refreshIssued", ((NOW - 8.0 * 86400.0) as i64).to_string()), tokens: Default::default(), ..c };
+    // A week later: Schwab refuses the refresh token (its answer, not the clock), which ends the sign-in, after one
+    // request; a refused access token alone is refreshed and the request made again.
+    let refused = Fake::new().on("/v1/oauth/token", 400, r#"{"error":"invalid_client","error_description":"refresh token invalid"}"#);
+    let (old, f2) = ctx(refused, c.creds.clone().with("refreshIssued", ((NOW - 8.0 * 86400.0) as i64).to_string()));
     assert!(matches!(schwab::quotes(&old, &["AAPL".into()]), Err(BrokerError::Auth(_))));
+    assert_eq!(f2.requests().len(), 1, "one refresh, no market request");
+    let (stale, f3) = ctx(Fake::new().on("/v1/oauth/token", 200, &fixture("schwab_token.json")).on("/marketdata/v1/quotes", 401, ""), c.creds.clone());
+    stale.tokens.set_token(schwab::ACCESS_KEY, "dummy-stale-access", 1800.0, NOW);
+    assert!(matches!(schwab::quotes(&stale, &["AAPL".into()]), Err(BrokerError::Auth(_))));
+    let urls: Vec<String> = f3.requests().iter().map(|r| r.url.clone()).collect();
+    assert_eq!(urls.len(), 3, "quote refused, a fresh access token, the quote again: {urls:?}");
 }
 
 #[test]
@@ -343,7 +351,8 @@ fn tastytrade_access_token_is_cached() {
     let tok = &reqs[0];
     assert!(tok.body.as_deref().unwrap().contains("grant_type=refresh_token"));
     let (c, _) = ctx(Fake::new().on("/oauth/token", 400, r#"{"error": "invalid_grant"}"#), Creds::default().with("clientSecret", "x").with("refreshToken", "y"));
-    assert!(matches!(tastytrade::access_token(&c), Err(BrokerError::Http(400, _))), "the HTTP error itself, as on the Mac");
+    // A deleted grant or a regenerated secret (400 invalid_grant): the sign-in has ended.
+    assert!(matches!(tastytrade::access_token(&c), Err(BrokerError::Auth(_))));
 }
 
 #[test]
@@ -404,9 +413,17 @@ fn etrade_sign_in_and_renewal() {
     let reqs = f.requests();
     assert_eq!(reqs.iter().filter(|r| r.url.contains("renew_access_token")).count(), 1);
     assert_eq!(reqs[3].url, "https://apisb.etrade.com/v1/market/quote/AAPL,MSFT.json?detailFlag=ALL&overrideSymbolCount=true");
-    // Yesterday's token: a new sign-in, no request.
-    let old = Ctx { creds: creds.with("tokenDay", "2026-12-12"), ..c };
-    assert!(matches!(etrade::quotes(&old, &["AAPL".into()]), Err(BrokerError::Auth(_))));
+    // An ended token (E*TRADE's own answer, not the clock: yesterday's tokenDay still asks): the quote is refused, the
+    // renewal too, and that is the end of the sign-in.
+    let ended = Fake::new().on("/oauth/renew_access_token", 401, "oauth_problem=token_expired").on("/v1/market/quote/", 401, "oauth_problem=token_expired");
+    let (c2, f2) = ctx(ended, creds.with("tokenDay", "2026-12-12").with("lastUse", (NOW as i64).to_string()));
+    match etrade::quotes(&c2, &["AAPL".into()]) {
+        Err(BrokerError::Auth(why)) => assert!(why.contains("token_expired"), "{why}"),
+        r => panic!("{r:?}"),
+    }
+    let urls: Vec<String> = f2.requests().iter().map(|r| r.url.clone()).collect();
+    assert_eq!(urls.len(), 2, "the quote, then one renewal: {urls:?}");
+    assert!(urls[1].contains("renew_access_token"));
 }
 
 #[test]
@@ -582,13 +599,20 @@ fn unconnected_brokers_make_no_requests() {
     for b in BrokerId::ALL {
         assert_eq!(broker::test(b), Err(BrokerError::NotConnected), "{b:?}");
     }
-    // Credentials that need a new sign-in (E*TRADE's from another day, Schwab's refresh token past its 7 days) and an
-    // incomplete one (keys saved, no sign-in finished).
-    set_credential(BrokerId::Etrade, Some(Creds::default().with("consumerKey", "k").with("consumerSecret", "s").with("token", "t").with("tokenSecret", "x").with("tokenDay", "2001-01-01")));
-    set_credential(BrokerId::Schwab, Some(Creds::default().with("appKey", "k").with("appSecret", "s").with("refreshToken", "r").with("refreshIssued", "0")));
+    // Credentials whose sign-in the broker ended (kept in the secure store, `reconnect::ENDED`) and an incomplete one
+    // (keys saved, no sign-in finished).
+    set_credential(BrokerId::Etrade, Some(Creds::default().with("consumerKey", "k").with("consumerSecret", "s").with("token", "t").with("tokenSecret", "x").with(reconnect::ENDED, "1")));
+    set_credential(BrokerId::Schwab, Some(Creds::default().with("appKey", "k").with("appSecret", "s").with("refreshToken", "r").with("refreshIssued", "0").with(reconnect::ENDED, "1")));
+    set_credential(BrokerId::Ibkr, Some(Creds::default().with("gateway", "https://localhost:5000").with(reconnect::ENDED, "1")));
     set_credential(BrokerId::Tastytrade, Some(Creds::default().with("clientSecret", "s")));
     set_credential(BrokerId::Alpaca, Some(Creds::default().with("keyID", "k")));
     exercise();
+    // The keep-alive asks nothing of them either, and their test call says to reconnect without a request.
+    assert_eq!(tick(), reconnect::TICK);
+    for b in [BrokerId::Etrade, BrokerId::Schwab, BrokerId::Ibkr] {
+        assert!(matches!(broker::test(b), Err(BrokerError::Auth(_))), "{b:?}");
+        assert_eq!(sign_in_state(b), SignIn::NeedsReconnect);
+    }
     assert!(set_enabled(BrokerId::Schwab, true).is_err(), "a broker that needs a sign-in can't be switched on");
     assert!(set_enabled(BrokerId::Tradier, true).is_err());
     assert!(!is_on(BrokerId::Tradier));
@@ -684,6 +708,7 @@ fn status_labels() {
     assert_eq!(Status::Connected { until: None }.label(0.0), "Connected");
     assert_eq!(Status::Connected { until: Some(6.5 * 86400.0) }.label(0.0), "Connected for 6 more days");
     assert_eq!(Status::Connected { until: Some(5.0 * 3600.0) }.label(0.0), "Connected for 5 more hours");
+    assert_eq!(Status::Connected { until: Some(100.0) }.label(200.0), "Connected", "an estimate that has passed isn't a countdown");
     assert_eq!(Status::NeedsSignIn("x".into()).label(0.0), "Sign in again: x");
     assert_eq!(BrokerId::from_id("IBKR"), Some(BrokerId::Ibkr));
     assert_eq!(base_minutes(Interval::M45, &[1, 5, 15, 30]), 15);
@@ -711,7 +736,8 @@ fn broker_modules_name_no_order_or_account_endpoints() {
     for f in ["core/chartizer-ffi/src/swift_broker.rs", "core/chartizer-ffi/src/broker_call.rs", "apps/apple/Sources/ChartizerCore/Brokers.swift",
               "apps/apple/Sources/ChartizerCore/TokenBrokers.swift", "apps/apple/Tests/ChartizerTests/BrokerRecordTests.swift",
               "apps/apple/Sources/ChartizerCore/OAuthBrokers.swift", "apps/apple/Sources/ChartizerCore/ETrade.swift",
-              "apps/apple/Sources/ChartizerCore/IBKRBroker.swift", "apps/apple/Sources/ChartizerCore/DataSourcesView.swift"] {
+              "apps/apple/Sources/ChartizerCore/IBKRBroker.swift", "apps/apple/Sources/ChartizerCore/DataSourcesView.swift",
+              "apps/apple/Sources/ChartizerCore/BrokerReconnect.swift"] {
         let p = repo.join(f);
         if p.exists() {
             files.push(p);

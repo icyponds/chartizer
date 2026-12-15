@@ -257,3 +257,43 @@ impl ErrorOrNone for Value {
         self["error"].as_str().map(String::from)
     }
 }
+
+/// AI control sees whether a broker needs reconnecting (list_data_sources, read-only) but has no way to connect or
+/// reconnect one: no such tool, and the cz_call reconnect functions aren't commands.
+#[test]
+fn ai_control_cannot_reconnect_a_broker() {
+    let _serial = serial();
+    use chartizer_data::broker::{self, BrokerId, Creds};
+    let names: Vec<&str> = registry().iter().map(|c| c.name).collect();
+    for n in &names {
+        let n = n.to_lowercase();
+        assert!(!(n.contains("connect") && n != "disconnect_broker") && !n.contains("sign_in") && !n.contains("oauth"), "{n}");
+    }
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ai-reconnect-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for b in BrokerId::ALL {
+        broker::disconnect(b);
+    }
+    broker::set_credential(BrokerId::Tradier, Some(Creds::default().with("token", "dummy").with(broker::reconnect::ENDED, "1")));
+    broker::set_credential(BrokerId::Alpaca, Some(Creds::default().with("keyID", "k").with("secret", "dummy")));
+    let st = json!({"demo": true, "symbol": "SPY", "interval": "D", "localDir": dir.display().to_string(), "strategies": "",
+                    "grid": {"preset": {"groups": [1], "columns": false}, "active": 0}});
+    let go = |cmd: &str, args: Value| run(None, &json!({"command": cmd, "args": args, "state": st}));
+    let r = go("list_data_sources", json!({}));
+    let sign_in = |id: &str| r["result"]["sources"].as_array().unwrap().iter().find(|s| s["broker"] == id).unwrap()["sign_in"].clone();
+    assert_eq!(sign_in("tradier"), "needs_reconnect", "{r}");
+    assert_eq!(sign_in("alpaca"), "connected");
+    assert_eq!(sign_in("schwab"), "never_connected");
+    assert!(!r.to_string().contains("dummy"), "no secret in the answer");
+    for cmd in ["reconnect_broker", "connect_broker", "brokerReconnect", "brokerFinishOAuth", "brokerDismissPrompt"] {
+        assert!(go(cmd, json!({"broker": "tradier"}))["error"].is_string(), "{cmd}");
+    }
+    // Switching it on is refused while its sign-in has ended.
+    assert!(go("set_data_sources", json!({"on": ["tradier"]}))["error"].as_str().unwrap().contains("needs reconnecting"));
+    assert_eq!(broker::sign_in_state(BrokerId::Tradier), broker::SignIn::NeedsReconnect);
+    for b in BrokerId::ALL {
+        broker::disconnect(b);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

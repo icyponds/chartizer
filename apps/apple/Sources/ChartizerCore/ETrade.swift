@@ -6,7 +6,7 @@ import Foundation
 // request token, opens E*TRADE's authorize page in the browser, where the person signs in and gets a short verifier
 // code, which they paste back; that is exchanged for an access token. E*TRADE ends the access token at midnight US
 // Eastern time and after two hours without a request; the core renews it before that (the last use is saved in the
-// Keychain) and asks for a new sign-in the next day. The API has no candle history, so charts stay on Yahoo.
+// Keychain) and, when E*TRADE answers that the sign-in has ended, shows one Reconnect prompt (BrokerReconnect.swift). The API has no candle history, so charts stay on Yahoo.
 // The core signs and builds the requests and reads the answers (swift_broker.rs); this file keeps the Keychain writes.
 // Untested with a live account: written against E*TRADE's API reference and recorded responses (BrokerRecordTests).
 
@@ -34,7 +34,7 @@ enum ETradeClient {
         for k in ["token", "tokenSecret", "tokenDay", "lastUse"] { c[k] = r[k] as? String }
         c["requestToken"] = nil; c["requestSecret"] = nil
         c.save(.etrade)
-        let until = (r["until"] as? NSNumber)?.doubleValue ?? Date().addingTimeInterval(86400).timeIntervalSince1970
-        BrokerHub.shared.setStatus(.etrade, .connected(until: Date(timeIntervalSince1970: until)))
+        // No end time: E*TRADE's own answers say when the sign-in has ended (the core's broker/reconnect.rs).
+        BrokerHub.shared.setStatus(.etrade, .connected(until: nil))
     }
 }

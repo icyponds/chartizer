@@ -220,14 +220,30 @@ pub fn json(http: &dyn Transport, r: &Req) -> Result<Value, BrokerError> {
 /// The body of a 2xx response as text.
 pub fn text(http: &dyn Transport, r: &Req) -> Result<String, BrokerError> {
     let resp = http.send(r).map_err(BrokerError::Network)?;
-    if resp.status == 401 {
-        return Err(BrokerError::Auth("the broker refused the sign-in (401)".into()));
+    if let Some(why) = sign_in_refused(resp.status, &resp.body) {
+        return Err(BrokerError::Auth(why));
     }
     if !(200..300).contains(&resp.status) {
         let snippet: String = resp.body.chars().take(200).collect();
         return Err(BrokerError::Http(resp.status, snippet));
     }
     Ok(resp.body)
+}
+
+/// The broker's own answer that the sign-in has ended or was refused: HTTP 401, or an OAuth 1 `oauth_problem` about the
+/// token (E*TRADE: token_expired, token_rejected, token_revoked…) whatever the status. The reason is the broker's
+/// problem code when it gives one (never the body itself: it could echo a token).
+pub fn sign_in_refused(status: u16, body: &str) -> Option<String> {
+    let problem = body.split(['&', '?', '\n', ' ', '"', ',']).find_map(|p| p.trim().strip_prefix("oauth_problem=")).map(|p| {
+        p.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect::<String>()
+    });
+    let token_problem = problem.as_deref().is_some_and(|p| p.starts_with("token_") || p.starts_with("consumer_key_") || p == "permission_denied");
+    match (status, problem) {
+        (401, Some(p)) if !p.is_empty() => Some(format!("the broker ended the sign-in ({p})")),
+        (401, _) => Some("the broker refused the sign-in (401)".into()),
+        (_, Some(p)) if token_problem => Some(format!("the broker ended the sign-in ({p})")),
+        _ => None,
+    }
 }
 
 /// Replays canned responses by URL prefix, and records the requests (offline tests; dummy values only).
