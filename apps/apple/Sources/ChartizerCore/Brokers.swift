@@ -230,9 +230,38 @@ final class BrokerHub: @unchecked Sendable {
         }
         set { LocalPrefs.shared.set(newValue.map(\.rawValue), forKey: "data.sources"); syncOrder(); notify(config: true) }
     }
+    /// The brokers switched off, as saved ("data.sources.off"). A broker that isn't connected is off whatever this
+    /// says: `isOn` is the core's rule (connected and not switched off).
     var disabled: Set<BrokerID> {
         get { Set(LocalPrefs.shared.strings("data.sources.off").compactMap(BrokerID.init(rawValue:))) }
         set { LocalPrefs.shared.set(newValue.isEmpty ? nil : newValue.map(\.rawValue).sorted(), forKey: "data.sources.off"); syncOrder(); notify(config: true) }
+    }
+
+    /// On: connected and not switched off (the core's rule; every broker ships off, as none is connected).
+    func isOn(_ b: BrokerID) -> Bool { Self.ids(core("brokerHubStatus"), "on").contains(b) }
+
+    /// Connected: only then can its switch be used (Connect or Sign in is how one that isn't switches on).
+    func isConnected(_ b: BrokerID) -> Bool { Self.ids(core("brokerHubStatus"), "connected").contains(b) }
+
+    /// The person's switch; the core refuses on for a broker that isn't connected (the error's text, else nil).
+    @discardableResult
+    func setOn(_ b: BrokerID, _ on: Bool) -> String? {
+        let r = core("brokerHubSetEnabled", ["broker": b.rawValue, "on": on])
+        if let off = r?["off"] as? [String] {
+            let d = Set(off.compactMap(BrokerID.init(rawValue:)))
+            if d != disabled { disabled = d }
+        }
+        return r?["error"] as? String
+    }
+
+    /// Reset to defaults: the shipped order and every broker switched off (connections are kept).
+    func resetSwitches() {
+        order = Defaults.dataSources.compactMap(BrokerID.init(rawValue:))
+        disabled = Set(BrokerID.allCases)
+    }
+
+    private static func ids(_ r: [String: Any]?, _ k: String) -> Set<BrokerID> {
+        Set((((r?["hub"] as? [String: Any])?[k] as? [String]) ?? []).compactMap(BrokerID.init(rawValue:)))
     }
 
     /// A hub call (no network: answered at once).
@@ -293,6 +322,9 @@ final class BrokerHub: @unchecked Sendable {
         for (id, v) in (h["saves"] as? [String: [String: String]]) ?? [:] {
             if let b = BrokerID(rawValue: id) { BrokerCredentials(values: v).save(b, push: false) }
         }
+        // A connection or sign-in switched these on in the core: saved with the other preferences.
+        let on = Set(((h["switchedOn"] as? [String]) ?? []).compactMap(BrokerID.init(rawValue:)))
+        if !on.isEmpty, !disabled.isDisjoint(with: on) { disabled = disabled.subtracting(on) }
         let v = (h["version"] as? NSNumber)?.uint64Value ?? 0
         let now = Set(((h["status"] as? [String: [String: Any]]) ?? [:]).compactMap { (k: String, s: [String: Any]) -> BrokerID? in
             s["kind"] as? String == "connected" ? BrokerID(rawValue: k) : nil

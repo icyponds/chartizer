@@ -148,6 +148,12 @@ fn cap_of(v: &Value) -> Result<broker::Capability, String> {
         .ok_or_else(|| "cap".to_string())
 }
 
+fn ids_of(s: std::collections::HashSet<BrokerId>) -> Vec<&'static str> {
+    let mut v: Vec<&str> = s.iter().map(|b| b.id()).collect();
+    v.sort();
+    v
+}
+
 fn ids(v: &Value) -> Vec<String> {
     v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
 }
@@ -157,10 +163,16 @@ fn ids(v: &Value) -> Vec<String> {
 pub(crate) fn hub_state(mut out: Value) -> Value {
     let saves: serde_json::Map<String, Value> =
         broker::take_saves().into_iter().map(|(b, c)| (b.id().to_string(), json!(c.0))).collect();
+    let ids = |v: Vec<BrokerId>| v.iter().map(|b| b.id()).collect::<Vec<_>>();
     out["hub"] = json!({
         "version": broker::version(),
         "status": BrokerId::ALL.iter().map(|b| (b.id().to_string(), status_json(&broker::status(*b)))).collect::<serde_json::Map<_, _>>(),
         "saves": saves,
+        // On (connected and not switched off), connected (the switch can be used), and what a connection switched on
+        // since the last call (for LocalPrefs' "data.sources.off").
+        "on": ids(BrokerId::ALL.into_iter().filter(|b| broker::is_on(*b)).collect()),
+        "connected": ids(BrokerId::ALL.into_iter().filter(|b| broker::is_connected(*b)).collect()),
+        "switchedOn": ids(broker::take_switched_on()),
     });
     out
 }
@@ -195,10 +207,12 @@ fn hub_call(f: &str, v: &Value) -> Option<Result<Value, String>> {
                 hub_state(json!({}))
             }
             "brokerHubStatus" => hub_state(json!({})),
-            // {"broker", "status": {"kind", "until"?, "text"?}}
+            // {"broker", "status": {"kind", "until"?, "text"?}}: "connected" is a connection or sign-in the shell just
+            // finished, which switches the broker on.
             "brokerHubSetStatus" => {
                 let st = &v["status"];
                 let text = st["text"].as_str().unwrap_or("").to_string();
+                let connected = st["kind"].as_str() == Some("connected");
                 broker::set_status(
                     b()?,
                     match st["kind"].as_str().unwrap_or("") {
@@ -208,7 +222,18 @@ fn hub_call(f: &str, v: &Value) -> Option<Result<Value, String>> {
                         _ => broker::Status::NotSetUp,
                     },
                 );
+                if connected && broker::is_connected(b()?) {
+                    broker::switch_on(b()?);
+                }
                 hub_state(json!({}))
+            }
+            // {"broker", "on"}: the person's switch; switching on one that isn't connected is refused.
+            "brokerHubSetEnabled" => {
+                let on = v["on"].as_bool().unwrap_or(false);
+                match broker::set_enabled(b()?, on) {
+                    Ok(()) => hub_state(json!({"off": ids_of(broker::disabled())})),
+                    Err(e) => hub_state(json!({"error": e, "off": ids_of(broker::disabled())})),
+                }
             }
             "brokerHubDisconnect" => {
                 broker::disconnect(b()?);

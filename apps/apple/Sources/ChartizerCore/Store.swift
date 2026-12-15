@@ -794,6 +794,8 @@ final class Store {
         }
         setPreset(.single)
         LocalPrefs.shared.reset()
+        // Every broker off (the shipped state; connections are kept, and a connected one is switched on again by hand).
+        BrokerHub.shared.resetSwitches()
         MagnetState.shared.mode = Defaults.magnetMode
         CloudSync.shared.setEnabled(Defaults.iCloudSync)
         collapsedSections = []; layerOrder = Defaults.layerOrder

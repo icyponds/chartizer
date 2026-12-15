@@ -69,7 +69,7 @@ pub fn init() {
     });
 }
 
-/// "Reset to defaults": the shipped order, every broker on (connections are kept).
+/// "Reset to defaults": the shipped order, every broker off (connections are kept).
 pub fn reset() {
     call(json!({"fn": "brokerResetOrder"}));
 }
@@ -239,7 +239,10 @@ fn broker_row(r: &Value, l: &Value, ui: &Rc<Ui>, open: &Rc<RefCell<Option<String
         });
     }
 
-    let on = gtk::Switch::builder().active(r["enabled"] == true).valign(gtk::Align::Center).tooltip_text(format!("Use {title} when it's connected")).build();
+    // Off and disabled until the broker is connected (Connect / Sign in below switches it on).
+    let switchable = r["switchable"] == true;
+    let tip = if switchable { format!("Use {title}") } else { format!("Connect {title} to switch it on") };
+    let on = gtk::Switch::builder().active(r["enabled"] == true).sensitive(switchable).valign(gtk::Align::Center).tooltip_text(tip).build();
     {
         let (id, reload) = (id.clone(), reload.clone());
         on.connect_state_set(move |_, v| {

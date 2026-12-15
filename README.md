@@ -298,7 +298,10 @@ Connect the brokerage accounts you have in **Settings → Data Sources**, on eve
 first by default (Mac, Linux and Windows: its gateway runs on a computer), then Schwab, E*TRADE, tastytrade, Tradier and Alpaca; move them in any order. For stocks, ETFs and indices,
 each kind of data (quotes, chart history, option chains, symbol search) comes from the first connected broker, in the
 order you set, that offers it and carries the symbol; Yahoo fills in the rest, and the chart says which source served
-what ("E*TRADE quotes · Yahoo history"). Market data only: Chartizer never calls an order or account endpoint. Keys and
+what ("E*TRADE quotes · Yahoo history"). Every broker is off until it is connected: its switch stays off and can't be
+used until you connect it with your keys or sign-in (the gear), which switches it on; disconnecting turns it off, and
+Reset to defaults switches every broker off (connections are kept). A broker that isn't connected makes no network
+request at all. Market data only: Chartizer never calls an order or account endpoint. Keys and
 sign-ins are kept in this device's secure store (Keychain, libsecret, Windows Credential Manager, Android Keystore),
 never in settings files, sync or the repository. None of them has
 been tried with a live account yet; each is built from its API reference and tested against recorded responses.
@@ -381,8 +384,8 @@ The agent gets one tool for each feature:
   or close it), `get_settings` (every setting by section, with its value and whether it can be set), `set_setting`
   (section, key, value; undoable). Keys, sign-ins and AI control itself stay with the person.
 - **Data sources:** `list_data_sources` (brokers, their order and status, and which source served a symbol's quotes,
-  history and options), `set_data_sources` (order, on / off), `disconnect_broker`. Connecting needs your keys and
-  sign-in, in Settings only.
+  history and options), `set_data_sources` (order, on / off: only a connected broker can be switched on),
+  `disconnect_broker`. Connecting needs your keys and sign-in, in Settings only.
 - **Portfolios:** `list_portfolios`, `create_portfolio`, `update_portfolio`, `delete_portfolio`,
   `get_portfolio_series` (value, drifted weights, P&L, rebalances, the geometric index, optionally net dollar volume);
   `get_net_volume` for any symbol or portfolio (venues counted and filtered); `add_indicator` / `update_indicator` take

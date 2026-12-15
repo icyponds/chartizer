@@ -9,10 +9,12 @@
 //! - `{"fn":"brokerList","localDir"?,"mobile"?}` → `{"sources":[row…],"footer","helpFooter","untested","issuesUrl",
 //!   "version"}`. A row: `{"id","title","position","blurb","steps","setupUrl","capabilities","capabilityText","flow"
 //!   ("key"|"oauth1"|"oauth2"|"gateway"),"fields":[{"key","label","kind" ("text"|"secret"|"toggle"),"placeholder"}],
-//!   "connectLabel","codeLabel","signingIn","status":{"state","label","until","connected"},"enabled","available",
-//!   "unavailableReason","testedLive"}`. `mobile`: desktop-only brokers come last, unavailable, with the reason.
-//! - `{"fn":"brokerConnect","broker","values":{key: string|bool}}` → `{"ok":true,"credential","message","status"}` or
-//!   `{"error","status"}`. Key and gateway brokers; blocks (tastytrade and IBKR are checked over the network).
+//!   "connectLabel","codeLabel","signingIn","status":{"state","label","until","connected"},"enabled","switchable",
+//!   "available","unavailableReason","testedLive"}`. `enabled`: on (connected and not switched off); `switchable`:
+//!   connected. A broker that isn't connected is shown off with its switch disabled. `mobile`: desktop-only brokers come last, unavailable, with the reason.
+//! - `{"fn":"brokerConnect","broker","values":{key: string|bool},"localDir"?}` → `{"ok":true,"credential","message",
+//!   "status"}` or `{"error","status"}`. Key and gateway brokers; blocks (tastytrade and IBKR are checked over the
+//!   network). A connection switches the broker on (saved to prefs.json in `localDir`).
 //! - `{"fn":"brokerBeginOAuth","broker","values"}` → `{"authorizeUrl","state","pkce","prompt","codeLabel"}` or
 //!   `{"error"}`: open `authorizeUrl` in the system browser. E*TRADE blocks (request token).
 //! - `{"fn":"brokerFinishOAuth","broker","code"}` → like brokerConnect. `code`: E*TRADE's code, or the address
@@ -20,7 +22,8 @@
 //! - `{"fn":"brokerDisconnect","broker"}` → `{"status","deleteCredential":true}`: delete the secure-store item.
 //! - `{"fn":"brokerTest","broker"}` → `{"ok","message","status"}` or `{"error","status"}`. Blocks.
 //! - `{"fn":"brokerSetEnabled","localDir","broker","enabled","mobile"?}`, `{"fn":"brokerMove","localDir","broker",
-//!   "delta","mobile"?}`, `{"fn":"brokerResetOrder","localDir","mobile"?}` → list (saved to prefs.json).
+//!   "delta","mobile"?}`, `{"fn":"brokerResetOrder","localDir","mobile"?}` → list (saved to prefs.json). Switching on
+//!   a broker that isn't connected is refused (the list with an "error"); Reset: the shipped order, every broker off.
 //! - `{"fn":"brokerRoute","symbol"}` → which connected brokers would serve it, per capability, and what served it.
 //! - `{"fn":"brokerLabel","symbol"}` → `{"label"}`: "Schwab" or "E*TRADE quotes · Yahoo history", or null.
 //! - `{"fn":"brokerStoreKey","broker"}` → `{"service","account"}`: the secure-store item's names.
@@ -57,10 +60,17 @@ fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
-fn connected(b: BrokerId, r: Result<broker::Connected, broker::BrokerError>) -> Value {
+fn connected(v: &Value, b: BrokerId, r: Result<broker::Connected, broker::BrokerError>) -> Value {
     match r {
-        Ok(c) => json!({"ok": true, "credential": c.creds.to_json_string(), "message": c.message, "status": status(b),
-                        "store": {"service": STORE_SERVICE, "account": store_account(b)}}),
+        Ok(c) => {
+            // The connection switched the broker on: saved with the order.
+            broker::take_switched_on();
+            if let Some(d) = v["localDir"].as_str().filter(|d| !d.is_empty()) {
+                let _ = broker::save_order(Path::new(d));
+            }
+            json!({"ok": true, "credential": c.creds.to_json_string(), "message": c.message, "status": status(b),
+                        "store": {"service": STORE_SERVICE, "account": store_account(b)}})
+        }
         Err(e) => json!({"error": e.to_string(), "status": status(b)}),
     }
 }
@@ -95,9 +105,9 @@ pub fn call(v: &Value) -> Value {
             }
             list(v)
         }
-        "brokerConnect" => need(&|b| connected(b, broker::connect(b, values))),
+        "brokerConnect" => need(&|b| connected(v, b, broker::connect(b, values))),
         "brokerBeginOAuth" => need(&|b| broker::begin_oauth(b, values).unwrap_or_else(|e| json!({"error": e.to_string()}))),
-        "brokerFinishOAuth" => need(&|b| connected(b, broker::finish_oauth(b, v["code"].as_str().unwrap_or("")))),
+        "brokerFinishOAuth" => need(&|b| connected(v, b, broker::finish_oauth(b, v["code"].as_str().unwrap_or("")))),
         "brokerDisconnect" => need(&|b| {
             broker::disconnect(b);
             json!({"status": status(b), "deleteCredential": true, "store": {"service": STORE_SERVICE, "account": store_account(b)}})
@@ -106,15 +116,13 @@ pub fn call(v: &Value) -> Value {
             Ok(m) => json!({"ok": true, "message": m, "status": status(b)}),
             Err(e) => json!({"error": e.to_string(), "status": status(b)}),
         }),
-        "brokerSetEnabled" => need(&|b| {
-            let mut off = broker::disabled();
-            if v["enabled"].as_bool().unwrap_or(true) {
-                off.remove(&b);
-            } else {
-                off.insert(b);
+        "brokerSetEnabled" => need(&|b| match broker::set_enabled(b, v["enabled"].as_bool().unwrap_or(true)) {
+            Ok(()) => save(v),
+            Err(e) => {
+                let mut out = list(v);
+                out["error"] = json!(e);
+                out
             }
-            broker::set_order(broker::order(), off);
-            save(v)
         }),
         "brokerMove" => need(&|b| {
             let mobile = v["mobile"].as_bool().unwrap_or(false);
@@ -134,7 +142,7 @@ pub fn call(v: &Value) -> Value {
             save(v)
         }),
         "brokerResetOrder" => {
-            broker::set_order(broker::DEFAULT_ORDER.to_vec(), Default::default());
+            broker::reset_order();
             save(v)
         }
         "brokerRoute" => broker::route_info(v["symbol"].as_str().unwrap_or("").trim()),

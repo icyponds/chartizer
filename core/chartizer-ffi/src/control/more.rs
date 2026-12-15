@@ -958,7 +958,7 @@ pub(super) fn entries() -> Vec<(&'static str, &'static str, String, bool)> {
         ("chart", "show_local_time", "Also show this device's time zone on the time axis (true/false)".into(), true),
         ("chart", "right_margin", "Empty bars between the last candle and the price axis (0–50)".into(), true),
         ("data", "broker_order", "Brokers first to last (list); missing ones go last".into(), true),
-        ("data", "brokers_off", "Brokers switched off (list; empty = all on)".into(), true),
+        ("data", "brokers_off", "Brokers that are off (list); one that isn't connected is always off".into(), true),
         ("data", "broker_status", "Each broker's connection (read-only: connecting needs the person's own keys, in Settings)".into(), false),
         ("data", "sec_contact_set", "Whether an email for SEC is filled in (read-only; the person types it)".into(), false),
         ("data", "fred_key_set", "Whether a FRED API key is set (read-only; only the person adds it, in Settings)".into(), false),
@@ -982,11 +982,7 @@ fn setting_value(ctx: &Ctx, key: &str) -> Value {
         "show_local_time" => json!(p.show_local_time),
         "right_margin" => json!(p.right_margin),
         "broker_order" => json!(broker::order().iter().map(|b| b.id()).collect::<Vec<_>>()),
-        "brokers_off" => {
-            let mut v: Vec<&str> = broker::disabled().iter().map(|b| b.id()).collect();
-            v.sort();
-            json!(v)
-        }
+        "brokers_off" => json!(broker::off_now().iter().map(|b| b.id()).collect::<Vec<_>>()),
         "broker_status" => Value::Object(broker::BrokerId::ALL.iter().map(|b| (b.id().to_string(), json!(broker::status(*b).label(now())))).collect()),
         "sec_contact_set" => json!(!p.sec_contact.is_empty()),
         "fred_key_set" => json!(chartizer_data::fred::has_key()),
@@ -1128,7 +1124,6 @@ fn brokers(ctx: &mut Ctx, name: &str, a: &Args) -> R {
         "list_data_sources" => {
             let sym = ctx.symbol(a);
             let route = broker::route_info(&sym);
-            let off = broker::disabled();
             let t = now();
             let list: Vec<Value> = broker::order()
                 .iter()
@@ -1138,7 +1133,7 @@ fn brokers(ctx: &mut Ctx, name: &str, a: &Args) -> R {
                     let here = route["routes"].as_object().and_then(|r| r.values().flat_map(|l| l.as_array().cloned().unwrap_or_default()).find(|x| x["broker"] == b.id())).map(|x| x["brokerSymbol"].clone());
                     let mut offers: Vec<&str> = b.capabilities().iter().map(|c| c.title()).collect();
                     offers.sort();
-                    json!({"broker": b.id(), "name": b.title(), "position": i + 1, "on": !off.contains(b), "status": st.label(t), "connected": st.is_connected(),
+                    json!({"broker": b.id(), "name": b.title(), "position": i + 1, "on": broker::is_on(*b), "status": st.label(t), "connected": st.is_connected(),
                            "offers": offers, "tested_with_live_account": b.tested_live(), "symbol_here": here.unwrap_or(Value::Null)})
                 })
                 .collect();
@@ -1161,7 +1156,11 @@ fn brokers(ctx: &mut Ctx, name: &str, a: &Args) -> R {
                 order.extend(BrokerId::ALL.iter().filter(|b| !o.contains(b)));
             }
             let mut d = broker::disabled();
+            // Only a connected broker can be switched on: connecting needs the person's keys or sign-in, in Settings.
             for b in ids("on")? {
+                if !broker::is_connected(b) {
+                    return Err(broker::not_connected_text(b));
+                }
                 d.remove(&b);
             }
             for b in ids("off")? {
@@ -1169,8 +1168,7 @@ fn brokers(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             }
             broker::set_order(order, d);
             save_broker_order(ctx);
-            let mut off: Vec<&str> = broker::disabled().iter().map(|b| b.id()).collect();
-            off.sort();
+            let off: Vec<&str> = broker::off_now().iter().map(|b| b.id()).collect();
             Ok(json!({"order": broker::order().iter().map(|b| b.id()).collect::<Vec<_>>(), "off": off}))
         }
         _ => {

@@ -517,6 +517,148 @@ fn hub_routing_status_and_order() {
     broker::set_transport(None);
 }
 
+/// A clean hub: nothing connected, the shipped order, nothing switched off.
+fn fresh_hub() {
+    for b in BrokerId::ALL {
+        disconnect(b);
+    }
+    set_order(DEFAULT_ORDER.to_vec(), Default::default());
+    take_switched_on();
+}
+
+/// Brokers that aren't connected make no request at all: routing, the free feeds' fallback notes, the source label,
+/// the Settings rows, the route info and the test call, with no credential, with one that needs a new sign-in, and
+/// with an empty off list (every broker "on" as earlier versions saved it).
+#[test]
+fn unconnected_brokers_make_no_requests() {
+    let _serial = serial();
+    fresh_hub();
+    let fake = Arc::new(Fake::new());
+    broker::set_transport(Some(fake.clone()));
+    let syms: Vec<String> = ["AAPL", "SPY", "MSFT", "^SPX", "TSX:SHOP"].iter().map(|s| s.to_string()).collect();
+    let exercise = || {
+        assert!(route_quotes(&syms).is_empty());
+        assert!(route_bars("AAPL", Interval::D1).is_none());
+        assert!(route_bars("SPY", Interval::M5).is_none());
+        assert!(route_option_chain("AAPL", None, 0.04).is_none());
+        assert!(route_search("apple").is_empty());
+        note_fallback("AAPL", Capability::Quotes);
+        assert_eq!(label("AAPL"), None);
+        let info = route_info("AAPL");
+        for c in ["quotes", "bars", "options", "search"] {
+            assert_eq!(info["routes"][c], json!([]), "{c}");
+        }
+        for mobile in [false, true] {
+            for r in sources_json(mobile)["sources"].as_array().unwrap() {
+                assert_eq!(r["enabled"], false, "{} is off", r["id"]);
+                assert_eq!(r["switchable"], false, "{}'s switch can't be used", r["id"]);
+            }
+        }
+        for b in BrokerId::ALL {
+            assert!(!is_on(b) && !is_connected(b));
+            assert!(!any_active(Capability::Quotes));
+        }
+    };
+    // Nothing stored.
+    exercise();
+    for b in BrokerId::ALL {
+        assert_eq!(broker::test(b), Err(BrokerError::NotConnected), "{b:?}");
+    }
+    // Credentials that need a new sign-in (E*TRADE's from another day, Schwab's refresh token past its 7 days) and an
+    // incomplete one (keys saved, no sign-in finished).
+    set_credential(BrokerId::Etrade, Some(Creds::default().with("consumerKey", "k").with("consumerSecret", "s").with("token", "t").with("tokenSecret", "x").with("tokenDay", "2001-01-01")));
+    set_credential(BrokerId::Schwab, Some(Creds::default().with("appKey", "k").with("appSecret", "s").with("refreshToken", "r").with("refreshIssued", "0")));
+    set_credential(BrokerId::Tastytrade, Some(Creds::default().with("clientSecret", "s")));
+    set_credential(BrokerId::Alpaca, Some(Creds::default().with("keyID", "k")));
+    exercise();
+    assert!(set_enabled(BrokerId::Schwab, true).is_err(), "a broker that needs a sign-in can't be switched on");
+    assert!(set_enabled(BrokerId::Tradier, true).is_err());
+    assert!(!is_on(BrokerId::Tradier));
+    assert!(fake.requests().is_empty(), "requests: {:?}", fake.requests().iter().map(|r| r.url.clone()).collect::<Vec<_>>());
+    fresh_hub();
+    broker::set_transport(None);
+}
+
+/// On / off: off until connected; a connection switches it on; only a connected broker can be switched on; earlier
+/// versions' prefs.json (an off list where an unconnected broker is "on") reads as off; Reset switches every broker off;
+/// prefs.json is written whole and one that doesn't read is moved aside, not written over.
+#[test]
+fn switches_follow_the_connection() {
+    let _serial = serial();
+    fresh_hub();
+    let fake = Arc::new(Fake::new().on("api.tradier.com/v1/markets/quotes", 200, &fixture("tradier_quotes.json")));
+    broker::set_transport(Some(fake.clone()));
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("broker-switch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // An earlier version's prefs.json: Alpaca switched off, everything else "on" but nothing connected.
+    std::fs::write(dir.join("prefs.json"), r#"{"chart.eth": false, "data.sources.off": ["alpaca"]}"#).unwrap();
+    load_order(&dir);
+    assert!(BrokerId::ALL.iter().all(|b| !is_on(*b)), "not connected: off");
+    assert_eq!(off_now().len(), 6);
+
+    // Connecting switches it on (and says so once, for the shell that keeps prefs.json).
+    let c = connect(BrokerId::Tradier, json!({"token": "dummy-tradier-token"}).as_object().unwrap()).unwrap();
+    assert!(!c.creds.is_empty());
+    assert!(is_on(BrokerId::Tradier) && is_connected(BrokerId::Tradier));
+    assert_eq!(take_switched_on(), vec![BrokerId::Tradier]);
+    assert!(take_switched_on().is_empty());
+    let row = |id: &str| sources_json(false)["sources"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap().clone();
+    assert_eq!((row("tradier")["enabled"].clone(), row("tradier")["switchable"].clone()), (json!(true), json!(true)));
+    assert_eq!((row("alpaca")["enabled"].clone(), row("alpaca")["switchable"].clone()), (json!(false), json!(false)));
+    assert_eq!(route_quotes(&["AAPL".into()]).len(), 1);
+
+    // A connected broker can be switched off and on again; one that isn't connected can't be switched on.
+    set_enabled(BrokerId::Tradier, false).unwrap();
+    assert!(!is_on(BrokerId::Tradier) && is_connected(BrokerId::Tradier));
+    let n = fake.requests().len();
+    assert!(route_quotes(&["AAPL".into()]).is_empty());
+    assert_eq!(fake.requests().len(), n, "switched off: no request");
+    set_enabled(BrokerId::Tradier, true).unwrap();
+    let e = set_enabled(BrokerId::Alpaca, true).unwrap_err();
+    assert!(e.contains("isn't connected"), "{e}");
+    assert!(!is_on(BrokerId::Alpaca));
+
+    // Saved whole, other keys kept; only the switched-off list ("data.sources.off") is written, as before.
+    save_order(&dir).unwrap();
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("prefs.json")).unwrap()).unwrap();
+    assert_eq!(saved["chart.eth"], false);
+    assert_eq!(saved["data.sources.off"], json!(["alpaca"]));
+    let names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names, vec!["prefs.json".to_string()], "no temporary file left");
+
+    // Disconnecting turns it off (nothing to switch: it isn't connected any more); connecting again turns it on.
+    disconnect(BrokerId::Tradier);
+    assert!(!is_on(BrokerId::Tradier));
+    assert!(set_enabled(BrokerId::Tradier, true).is_err());
+    connect(BrokerId::Tradier, json!({"token": "dummy-tradier-token"}).as_object().unwrap()).unwrap();
+    assert!(is_on(BrokerId::Tradier));
+
+    // Reset to defaults: the shipped order, every broker off, connected ones included.
+    set_order(normalize_order(&["alpaca".into()]), Default::default());
+    reset_order();
+    assert_eq!(order(), DEFAULT_ORDER.to_vec());
+    assert!(BrokerId::ALL.iter().all(|b| !is_on(*b)));
+    assert!(is_connected(BrokerId::Tradier), "the connection is kept");
+    save_order(&dir).unwrap();
+    load_order(&dir);
+    assert!(!is_on(BrokerId::Tradier), "still off after a restart");
+
+    // A prefs.json that doesn't read is moved aside, never written over.
+    std::fs::write(dir.join("prefs.json"), "{\"chart.eth\": fal").unwrap();
+    save_order(&dir).unwrap();
+    let names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    let aside: Vec<&String> = names.iter().filter(|n| n.starts_with("prefs-damaged-")).collect();
+    assert_eq!(aside.len(), 1, "{names:?}");
+    assert_eq!(std::fs::read_to_string(dir.join(aside[0])).unwrap(), "{\"chart.eth\": fal");
+    let _ = chartizer_core::userfile::take_notices();
+
+    let _ = std::fs::remove_dir_all(&dir);
+    fresh_hub();
+    broker::set_transport(None);
+}
+
 #[test]
 fn status_labels() {
     let _serial = serial();

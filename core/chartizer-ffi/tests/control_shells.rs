@@ -208,6 +208,46 @@ fn shell_settings_path_keeps_the_switch_and_secrets_private() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// AI control can't switch on a broker that isn't connected (connecting needs the person's keys or sign-in, in
+/// Settings): set_data_sources refuses it, the off list it can set changes nothing for one, and the answers say it's off.
+#[test]
+fn ai_control_cannot_switch_on_an_unconnected_broker() {
+    use chartizer_data::broker::{self, BrokerId};
+    let _serial = serial();
+    let dir = std::env::temp_dir().join(format!("cz-shell-brokers-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("prefs.json"), r#"{"data.sources.off":["alpaca"]}"#).unwrap();
+    for b in BrokerId::ALL {
+        broker::disconnect(b);
+    }
+    let st = json!({"demo": true, "symbol": "SPY", "interval": "D", "localDir": dir.display().to_string(), "strategies": "",
+                    "grid": {"preset": {"groups": [1], "columns": false}, "active": 0}});
+    let go = |cmd: &str, args: Value| run(None, &json!({"command": cmd, "args": args, "state": st}));
+    let r = go("set_data_sources", json!({"on": ["tradier"]}));
+    assert_eq!(r["error"], "Tradier isn't connected: connect it in Settings → Data Sources first", "{r}");
+    let r = go("list_data_sources", json!({}));
+    for s in r["result"]["sources"].as_array().unwrap() {
+        assert_eq!(s["on"], false, "{s}");
+    }
+    let mut s = Session::new(false);
+    let r = run(Some(&mut s), &json!({"command": "set_setting", "args": {"section": "data", "key": "brokers_off", "value": []}, "state": st}));
+    assert!(r["error"].is_null(), "{r}");
+    assert!(BrokerId::ALL.iter().all(|b| !broker::is_on(*b)), "an empty off list switches nothing on");
+    let r = run(Some(&mut s), &json!({"command": "get_settings", "args": {"section": "data"}, "state": st}));
+    assert_eq!(r["result"]["data"]["settings"]["brokers_off"]["value"].as_array().map(|a| a.len()), Some(6), "{r}");
+    // A connected broker can be switched off and on.
+    broker::set_credential(BrokerId::Tradier, Some(broker::Creds::default().with("token", "dummy")));
+    assert!(go("set_data_sources", json!({"off": ["tradier"]}))["error"].is_null());
+    assert!(!broker::is_on(BrokerId::Tradier));
+    let r = go("set_data_sources", json!({"on": ["tradier"]}));
+    assert!(r["error"].is_null(), "{r}");
+    assert!(broker::is_on(BrokerId::Tradier));
+    broker::disconnect(BrokerId::Tradier);
+    broker::set_order(broker::DEFAULT_ORDER.to_vec(), Default::default());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 trait ErrorOrNone {
     fn error_or_none(&self) -> Option<String>;
 }

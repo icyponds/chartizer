@@ -108,7 +108,7 @@ private fun storeDelete(ctx: Context, item: String) {
 
 private const val FRED_ITEM = "fred.key"
 
-/** Reset to defaults: the shipped order, every broker on (connections are kept). */
+/** Reset to defaults: the shipped order, every broker off (connections are kept). */
 fun ChartModel.resetDataSources() {
     brokerCall(JSONObject().put("fn", "brokerResetOrder"))
     dataSourcesRevision.intValue++
@@ -282,9 +282,10 @@ private fun BrokerCard(model: ChartModel, r: JSONObject, list: JSONObject, count
     ElevatedCard(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
         Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // Off and disabled until the broker is connected (Connect / Sign in below switches it on).
                 Switch(r.optBoolean("enabled"), { v ->
                     model.brokerCall(JSONObject().put("fn", "brokerSetEnabled").put("broker", id).put("enabled", v)); reload()
-                }, enabled = available)
+                }, enabled = available && r.optBoolean("switchable"))
                 Column(Modifier.weight(1f).padding(start = 8.dp).clickable(enabled = available) { toggle() }) {
                     Text(if (pos > 0) "$pos. $title" else title, fontWeight = FontWeight.Medium)
                     Text(

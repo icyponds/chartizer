@@ -134,7 +134,7 @@ public sealed partial class MainWindow
         });
     }
 
-    /// <summary>Reset to defaults: the shipped order, every broker on (connections are kept).</summary>
+    /// <summary>Reset to defaults: the shipped order, every broker off (connections are kept).</summary>
     private void ResetDataSources() => BrokerCall(new JsonObject { ["fn"] = "brokerResetOrder" });
 
     /// <summary>The Settings dialog's way in: closes it, then opens Data sources (one dialog at a time).</summary>
@@ -220,8 +220,10 @@ public sealed partial class MainWindow
         var header = new Grid { ColumnSpacing = 8, HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto })
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
-        var on = new ToggleSwitch { IsOn = (bool?)r["enabled"] == true, OnContent = "", OffContent = "", MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
-        ToolTipService.SetToolTip(on, $"Use {title} when it's connected");
+        // Off and disabled until the broker is connected (Connect / Sign in below switches it on).
+        var switchable = (bool?)r["switchable"] == true;
+        var on = new ToggleSwitch { IsOn = (bool?)r["enabled"] == true, IsEnabled = switchable, OnContent = "", OffContent = "", MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
+        ToolTipService.SetToolTip(on, switchable ? $"Use {title}" : $"Connect {title} to switch it on");
         on.Toggled += (_, _) => fill(BrokerCall(new JsonObject { ["fn"] = "brokerSetEnabled", ["broker"] = id, ["enabled"] = on.IsOn }));
         var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         names.Children.Add(new TextBlock { Text = $"{pos}. {title}", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });

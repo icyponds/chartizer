@@ -222,7 +222,7 @@ enum CoreControl {
         return ["flash_ticks": LocalPrefs.shared.bool("flashTicks"), "show_futures_names": s.showFuturesNames,
                 "mode": s.appearance.rawValue, "light_theme": s.lightTheme, "dark_theme": s.darkTheme,
                 "time_zone": s.chartTimeZone, "show_local_time": s.showLocalTime, "right_margin": s.rightMargin,
-                "broker_order": hub.order.map(\.rawValue), "brokers_off": hub.disabled.map(\.rawValue).sorted(),
+                "broker_order": hub.order.map(\.rawValue), "brokers_off": BrokerID.allCases.filter { !hub.isOn($0) }.map(\.rawValue).sorted(),
                 "broker_status": status, "sec_contact_set": !LocalPrefs.shared.string("secContact").isEmpty,
                 "fred_key_set": FREDKey.isSet, "icloud_sync": CloudSync.shared.enabled,
                 "ai_control": LocalPrefs.shared.bool("aiControl"), "favorite_timeframes": favorites,

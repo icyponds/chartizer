@@ -240,7 +240,7 @@ enum AppCommands {
         c.append(AppCommand(name: "list_data_sources") { (s: Store, a: CommandArgs) async throws -> Any in
             let hub = BrokerHub.shared, sym = a.optString("symbol") ?? s.selectedSymbol ?? ""
             let list: [[String: Any]] = hub.order.enumerated().map { i, b in
-                ["broker": b.rawValue, "name": b.title, "position": i + 1, "on": !hub.disabled.contains(b), "status": hub.status(b).label,
+                ["broker": b.rawValue, "name": b.title, "position": i + 1, "on": hub.isOn(b), "status": hub.status(b).label,
                  "connected": hub.status(b).isConnected, "offers": b.capabilities.map(\.title).sorted(), "tested_with_live_account": b.testedLive,
                  "symbol_here": BrokerHub.brokerSymbol(sym, b) ?? NSNull()]
             }
@@ -260,10 +260,14 @@ enum AppCommands {
             let o = try ids("order")
             if !o.isEmpty { hub.order = o + BrokerID.allCases.filter { !o.contains($0) } }
             var d = hub.disabled
-            for b in try ids("on") { d.remove(b) }
+            // Only a connected broker can be switched on: connecting needs the person's keys or sign-in, in Settings.
+            for b in try ids("on") {
+                guard hub.isConnected(b) else { throw ControlError("\(b.title) isn't connected: connect it in Settings → Data Sources first") }
+                d.remove(b)
+            }
             for b in try ids("off") { d.insert(b) }
             if d != hub.disabled { hub.disabled = d }
-            return ["order": hub.order.map(\.rawValue), "off": hub.disabled.map(\.rawValue).sorted()]
+            return ["order": hub.order.map(\.rawValue), "off": BrokerID.allCases.filter { !hub.isOn($0) }.map(\.rawValue).sorted()]
         })
         c.append(AppCommand(name: "disconnect_broker") { (_: Store, a: CommandArgs) async throws -> Any in
             guard let b = BrokerID(rawValue: try a.string("broker").lowercased().replacingOccurrences(of: "*", with: "")) else { throw ControlError("Unknown broker") }

@@ -11,6 +11,14 @@
 //!
 //! Routing: for each capability, the first connected, switched-on broker (in the person's order) that has it and
 //! carries the symbol serves it; when none does, or a request fails, the free feeds do (Yahoo, Coinbase).
+//!
+//! On / off: a broker is on only while it is connected (a usable credential, no sign-in needed) and the person hasn't
+//! switched it off (`is_on`). Every broker ships off, as none is connected; connecting or finishing a sign-in switches
+//! it on (`switch_on`), and one that isn't connected can't be switched on (`set_enabled`). prefs.json keeps only the
+//! brokers switched off ("data.sources.off", as earlier versions did), so a file from an earlier version needs no
+//! change: a broker it left on but that isn't connected is off. Reset to defaults switches every broker off.
+//! A broker that isn't connected makes no request at all: routing, the source label, the Settings list and the test
+//! call all check the connection first (tests/broker.rs `unconnected_brokers_make_no_requests`).
 
 pub mod alpaca;
 pub mod etrade;
@@ -709,6 +717,8 @@ struct Hub {
     pending: HashMap<BrokerId, Pending>,
     /// Credentials changed by a request (E*TRADE's last use) for the shell to put back in its secure store.
     saves: Vec<(BrokerId, Creds)>,
+    /// Brokers a connection switched on since the shell last asked (the Mac and iPhone keep prefs.json themselves).
+    switched_on: Vec<BrokerId>,
     /// Bumped on every change the Settings page or the chart's source label should show.
     version: u64,
 }
@@ -788,6 +798,11 @@ fn implied_status(b: BrokerId, c: Option<&Creds>, now: f64) -> Status {
     }
 }
 
+/// Connected: a usable credential and no sign-in needed (a failed request still counts: the next one may work).
+fn connected_in(h: &Hub, b: BrokerId, now: f64) -> bool {
+    h.creds.get(&b).is_some_and(|c| usable(b, c)) && !matches!(status_in(h, b, now), Status::NeedsSignIn(_) | Status::NotSetUp)
+}
+
 fn status_in(h: &Hub, b: BrokerId, now: f64) -> Status {
     let implied = implied_status(b, h.creds.get(&b), now);
     match h.statuses.get(&b) {
@@ -850,8 +865,74 @@ pub fn order() -> Vec<BrokerId> {
     with_hub(|h| h.order.clone())
 }
 
+/// The brokers the person switched off (as saved; a broker that isn't connected is off whatever this says).
 pub fn disabled() -> HashSet<BrokerId> {
     with_hub(|h| h.off.clone())
+}
+
+/// Connected (see `connected_in`): only then can the broker be switched on.
+pub fn is_connected(b: BrokerId) -> bool {
+    let now = now_t();
+    with_hub(|h| connected_in(h, b, now))
+}
+
+/// On: connected and not switched off. The one rule for every switch, the routing and AI control.
+pub fn is_on(b: BrokerId) -> bool {
+    let now = now_t();
+    with_hub(|h| connected_in(h, b, now) && !h.off.contains(&b))
+}
+
+/// The brokers that are off now (switched off, or not connected), sorted by id.
+pub fn off_now() -> Vec<BrokerId> {
+    let mut v: Vec<BrokerId> = BrokerId::ALL.into_iter().filter(|b| !is_on(*b)).collect();
+    v.sort_by_key(|b| b.id());
+    v
+}
+
+/// The person's switch. Switching on a broker that isn't connected is refused (nothing changes).
+pub fn set_enabled(b: BrokerId, on: bool) -> Result<(), String> {
+    if on && !is_connected(b) {
+        return Err(not_connected_text(b));
+    }
+    let mut off = disabled();
+    if on {
+        off.remove(&b);
+    } else {
+        off.insert(b);
+    }
+    set_order(order(), off);
+    Ok(())
+}
+
+/// Why a broker can't be switched on.
+pub fn not_connected_text(b: BrokerId) -> String {
+    format!("{} isn't connected: connect it in Settings → Data Sources first", b.title())
+}
+
+/// A connection or a finished sign-in switches the broker on (and tells the shell, `take_switched_on`).
+pub fn switch_on(b: BrokerId) {
+    with_hub(|h| {
+        h.off.remove(&b);
+        if !h.switched_on.contains(&b) {
+            h.switched_on.push(b);
+        }
+        h.version += 1;
+    });
+}
+
+/// The brokers a connection switched on since the last call, for a shell that saves prefs.json itself.
+pub fn take_switched_on() -> Vec<BrokerId> {
+    with_hub(|h| std::mem::take(&mut h.switched_on))
+}
+
+/// Every broker off (the shipped state, which no connection has changed yet).
+pub fn default_off() -> HashSet<BrokerId> {
+    BrokerId::ALL.into_iter().collect()
+}
+
+/// Reset to defaults: the shipped order, every broker off (connections are kept; switch one on to use it).
+pub fn reset_order() {
+    set_order(DEFAULT_ORDER.to_vec(), default_off());
 }
 
 /// Order from a list of ids: unknown ids dropped, missing brokers appended in their shipped place.
@@ -895,11 +976,16 @@ pub fn load_order(dir: &Path) {
     set_order(normalize_order(&ids), off);
 }
 
-/// Writes the order and on / off to prefs.json in `dir` (the shipped values remove the keys).
+/// Writes the order and on / off to prefs.json in `dir` (the shipped order and nothing switched off remove the keys),
+/// whole (`userfile::save`). A prefs.json that doesn't read is moved aside first, never written over.
 pub fn save_order(dir: &Path) -> std::io::Result<()> {
+    use chartizer_core::userfile;
     let path = dir.join("prefs.json");
-    let mut m: Map<String, Value> =
-        std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    let mut m: Map<String, Value> = match userfile::load(&path) {
+        userfile::Loaded::Text(t) => serde_json::from_str::<Value>(&t).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default(),
+        userfile::Loaded::Missing | userfile::Loaded::Damaged(Some(_)) => Map::new(),
+        userfile::Loaded::Damaged(None) => return Err(std::io::Error::other("prefs.json didn't read, so it is left as it is")),
+    };
     let (o, off) = (order(), disabled());
     if o == DEFAULT_ORDER.to_vec() {
         m.remove(ORDER_KEY);
@@ -913,8 +999,7 @@ pub fn save_order(dir: &Path) -> std::io::Result<()> {
         ids.sort();
         m.insert(OFF_KEY.into(), json!(ids));
     }
-    std::fs::create_dir_all(dir)?;
-    std::fs::write(path, serde_json::to_string_pretty(&Value::Object(m)).unwrap_or_default())
+    userfile::save(&path, &serde_json::to_string_pretty(&Value::Object(m)).unwrap_or_default())
 }
 
 /// Connected, switched-on brokers offering `cap`, in the person's order, each with its call context.
@@ -924,9 +1009,8 @@ pub fn active(cap: Capability) -> Vec<(BrokerId, Ctx)> {
         h.order
             .iter()
             .copied()
-            .filter(|b| !h.off.contains(b) && b.has(cap))
-            .filter(|b| !matches!(status_in(h, *b, now), Status::NeedsSignIn(_) | Status::NotSetUp))
-            .filter_map(|b| h.creds.get(&b).filter(|c| usable(b, c)).map(|c| (b, c.clone())))
+            .filter(|b| !h.off.contains(b) && b.has(cap) && connected_in(h, *b, now))
+            .filter_map(|b| h.creds.get(&b).map(|c| (b, c.clone())))
             .collect()
     });
     picks.into_iter().map(|(b, c)| (b, ctx_for(b, c, now))).collect()
@@ -1186,6 +1270,7 @@ pub fn connect(b: BrokerId, values: &Map<String, Value>) -> Result<Connected, Br
     };
     set_credential(b, Some(creds.clone()));
     set_status(b, Status::Connected { until: None });
+    switch_on(b);
     Ok(Connected { creds, message })
 }
 
@@ -1294,6 +1379,7 @@ pub fn finish_oauth(b: BrokerId, code: &str) -> Result<Connected, BrokerError> {
     }
     let until = implied_status(b, Some(&creds), now);
     set_status(b, until);
+    switch_on(b);
     Ok(Connected { creds, message })
 }
 
@@ -1326,9 +1412,11 @@ pub fn test(b: BrokerId) -> Result<String, BrokerError> {
 /// desktop-only ones unavailable.
 pub fn sources_json(mobile: bool) -> Value {
     let now = now_t();
-    let (order, off, statuses, pending) = with_hub(|h| {
+    let (order, on, statuses, pending) = with_hub(|h| {
         let st: Vec<(BrokerId, Status)> = BrokerId::ALL.iter().map(|b| (*b, status_in(h, *b, now))).collect();
-        (h.order.clone(), h.off.clone(), st, h.pending.keys().copied().collect::<HashSet<_>>())
+        let on: HashMap<BrokerId, (bool, bool)> =
+            BrokerId::ALL.iter().map(|b| (*b, (connected_in(h, *b, now), connected_in(h, *b, now) && !h.off.contains(b)))).collect();
+        (h.order.clone(), on, st, h.pending.keys().copied().collect::<HashSet<_>>())
     });
     let shown: Vec<BrokerId> = order.into_iter().filter(|b| !mobile || b.desktop_only().is_none()).collect();
     let mut rows: Vec<Value> = shown
@@ -1336,12 +1424,13 @@ pub fn sources_json(mobile: bool) -> Value {
         .enumerate()
         .map(|(i, b)| {
             let st = statuses.iter().find(|(x, _)| x == b).map(|(_, s)| s.clone()).unwrap_or(Status::NotSetUp);
-            row(*b, &st, now, Some(i + 1), !off.contains(b), true, pending.contains(b))
+            let (connected, enabled) = on.get(b).copied().unwrap_or_default();
+            row(*b, &st, now, Some(i + 1), enabled, connected, true, pending.contains(b))
         })
         .collect();
     if mobile {
         for b in BrokerId::ALL.iter().filter(|b| b.desktop_only().is_some()) {
-            rows.push(row(*b, &Status::NotSetUp, now, None, false, false, false));
+            rows.push(row(*b, &Status::NotSetUp, now, None, false, false, false, false));
         }
     }
     json!({
@@ -1354,7 +1443,10 @@ pub fn sources_json(mobile: bool) -> Value {
     })
 }
 
-fn row(b: BrokerId, st: &Status, now: f64, position: Option<usize>, enabled: bool, available: bool, signing_in: bool) -> Value {
+/// `enabled`: the switch is on (`is_on`); `switchable`: connected, so the switch can be used (otherwise it is shown off
+/// and can't be changed: the setup's Connect or Sign in is the way to switch it on).
+#[allow(clippy::too_many_arguments)]
+fn row(b: BrokerId, st: &Status, now: f64, position: Option<usize>, enabled: bool, switchable: bool, available: bool, signing_in: bool) -> Value {
     json!({
         "id": b.id(),
         "title": b.title(),
@@ -1371,6 +1463,7 @@ fn row(b: BrokerId, st: &Status, now: f64, position: Option<usize>, enabled: boo
         "signingIn": signing_in,
         "status": st.to_json(now),
         "enabled": enabled,
+        "switchable": switchable,
         "available": available,
         "unavailableReason": if available { None } else { b.desktop_only() },
         "testedLive": b.tested_live(),

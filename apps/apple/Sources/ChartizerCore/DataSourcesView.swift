@@ -19,9 +19,7 @@ struct DataSourcesSettings: View {
             HStack {
                 Text("Brokers")
                 Spacer()
-                Button("Reset order") {
-                    hub.order = Defaults.dataSources.compactMap(BrokerID.init(rawValue:)); hub.disabled = []
-                }
+                Button("Reset order") { hub.resetSwitches() }
                 .buttonStyle(.borderless).font(.caption).textCase(nil)
             }
         } footer: {
@@ -45,10 +43,11 @@ private struct BrokerRow: View {
         let status = hub.status(broker)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Toggle("", isOn: Binding(get: { !hub.disabled.contains(broker) }, set: { on in
-                    var d = hub.disabled; if on { d.remove(broker) } else { d.insert(broker) }; hub.disabled = d
-                })).labelsHidden()
-                    .tip("Use \(broker.title) when it's connected")
+                // Off and disabled until the broker is connected (the gear's Connect or Sign in switches it on).
+                let connected = hub.isConnected(broker)
+                Toggle("", isOn: Binding(get: { hub.isOn(broker) }, set: { on in hub.setOn(broker, on) })).labelsHidden()
+                    .disabled(!connected)
+                    .tip(connected ? "Use \(broker.title)" : "Connect \(broker.title) to switch it on")
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(index + 1). \(broker.title)").fontWeight(.medium)
                     Text(status.label).font(.caption)
