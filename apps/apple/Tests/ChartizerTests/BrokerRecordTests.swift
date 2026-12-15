@@ -255,6 +255,31 @@ final class BrokerRecordTests: XCTestCase {
 
     /// Differences between two JSON values: numbers as doubles; Schwab's startDate / endDate within 5 s and saved
     /// times within 2 s (Swift read the clock at request time, the core takes the call's).
+    /// Deliberate changes since the recording (the start of the difference, why); the same list as the core's
+    /// broker_swift.rs and swift_broker.rs tests. Each must still differ, so a stale entry fails too.
+    static let changed: [(String, String)] = [
+        // No clock gate (owner: "don't hard code any times"): E*TRADE's answer says when a sign-in has ended.
+        ("etrade.quotes.staleDay.", "the end of a sign-in comes from E*TRADE's answer, not the clock"),
+        // A refused sign-in says why, so the Reconnect prompt can tell an ended sign-in from other failures.
+        ("etrade.start.refused.error:", "clearer sign-in error"),
+        ("tastytrade.connect.400.error:", "clearer sign-in error"),
+        // The setup texts describe the keep-alive and the Reconnect prompt.
+        ("blurbs etrade.blurb:", "Reconnect prompt"),
+        ("blurbs etrade.steps[3]:", "Reconnect prompt"),
+        ("blurbs ibkr.steps[3]:", "keep-alive and Reconnect"),
+        ("blurbs schwab.blurb:", "Reconnect prompt"),
+        ("blurbs schwab.steps[3]:", "Reconnect prompt"),
+    ]
+
+    /// `diffs` without those starting with a `changed` entry; an entry that no longer differs is itself a difference.
+    static func withoutChanges(_ diffs: [String], _ changed: [(String, String)], matches: (String, String) -> Bool = { $0.hasPrefix($1) }) -> [String] {
+        var out = diffs.filter { d in !changed.contains { matches(d, $0.0) } }
+        for (p, why) in changed where !diffs.contains(where: { matches($0, p) }) {
+            out.append("\(p) is listed as changed (\(why)) but matches the recording")
+        }
+        return out
+    }
+
     static func diff(_ path: String, _ a: Any?, _ b: Any?, _ out: inout [String]) {
         switch (a, b) {
         case (let x as NSNumber, let y as NSNumber) where !(x is NSString):
@@ -361,6 +386,7 @@ final class BrokerRecordTests: XCTestCase {
         }
         let statuses: [BrokerStatus] = [.notSetUp, .connected(until: nil), .needsSignIn("why"), .failed("boom")]
         Self.diff("statusLabels", pure["statusLabels"], statuses.map(\.label), &diffs)
+        diffs = Self.withoutChanges(diffs, Self.changed)
         for d in diffs.prefix(40) { print("broker difference: " + d) }
         XCTAssertEqual(diffs.count, 0, "differences from the recorded Swift adapters: \(diffs.prefix(10))")
     }

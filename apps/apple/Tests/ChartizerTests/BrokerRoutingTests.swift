@@ -230,6 +230,9 @@ final class BrokerRoutingTests: XCTestCase {
         var diffs: [String] = []
         BrokerRecordTests.diff("routing", Self.normalized(Self.withoutFreeFeed(Self.withoutLeaks(try XCTUnwrap(recorded), got: got), got: got)),
                                Self.normalized(Self.withoutFreeFeed(got)), &diffs)
+        // Deliberate change since the recording: Tradier's refused token says so in its own words (reconnect.rs).
+        diffs = BrokerRecordTests.withoutChanges(diffs, [(".status.tradier: Sign in again: the broker refused the sign-in (401) | Sign in again: Tradier refused the saved token", "clearer sign-in error")],
+                                                 matches: { $0.hasSuffix($1) })
         diffs += Self.labelRule(got)
         if !diffs.isEmpty { try? diffs.joined(separator: "\n").write(toFile: (ProcessInfo.processInfo.environment["ROUTING_DIFFS"] ?? "/dev/null"), atomically: true, encoding: .utf8) }
         XCTAssertEqual(diffs.count, 0, diffs.prefix(30).joined(separator: "\n"))
