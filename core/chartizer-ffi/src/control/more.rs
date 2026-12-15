@@ -42,7 +42,7 @@ pub(super) fn registry_more() -> Vec<Command> {
         cmd("get_visual_order", Session, false, "What's drawn on the price chart, back to front: price, volume, moving averages, overlay indicators, compares, drawings.", vec![]),
         cmd("import_settings", Data, true, "Merge a file from export_settings into this Mac's settings (item by item; nothing here is dropped).", vec![req("path", "string", "File to read")]),
         cmd("list_crypto_feeds", Data, false, "Every market a crypto symbol trades on (spot USD/USDC/USDT and perpetuals on Coinbase, Kraken, Binance, OKX, Hyperliquid), and which one the chart uses.", vec![opt("symbol", "string", "Symbol (default: the chart's)")]),
-        cmd("list_data_sources", Data, false, "Brokerage accounts used for stock, ETF and index data (Interactive Brokers, Schwab, E*TRADE, tastytrade, Tradier, Alpaca): their order, whether each is on and connected, what each offers, and for a symbol which source served its quotes, chart history and options (Yahoo when no broker did). Connecting a broker needs the person's own keys and sign-in, in Settings → Data Sources; it can't be done here.", vec![opt("symbol", "string", "Symbol (default: the chart's)")]),
+        cmd("list_data_sources", Data, false, "Brokerage accounts used for stock, ETF and index data (Interactive Brokers, Schwab, E*TRADE, tastytrade, Tradier, Alpaca): their order, whether each is on and connected, what each offers, and for a symbol which source served its quotes, chart history and options (Yahoo when no broker did), with the chart's source label (source_label: the live quote's source and the session it reports, e.g. \"Yahoo · pre-market\" or \"E*TRADE · after hours · Yahoo history\"; a crypto or index name's market). Connecting a broker needs the person's own keys and sign-in, in Settings → Data Sources; it can't be done here.", vec![opt("symbol", "string", "Symbol (default: the chart's)")]),
         cmd("list_index_feeds", Data, false, "For a CFD-style index name (NAS100, US100, US500, SPX500, US30, US2000; any broker prefix such as CAPITALCOM:), the markets it can show (Hyperliquid perpetual, CME futures, cash index) with their symbols and freshness, and which one the chart uses.", vec![opt("symbol", "string", "Symbol (default: the chart's)")]),
         cmd("list_panes", Session, false, "The chart's panes top to bottom, the price chart included (id \"price\").", vec![]),
         cmd("list_strategies", Data, false, "Saved strategies.", vec![]),
@@ -1142,7 +1142,7 @@ fn brokers(ctx: &mut Ctx, name: &str, a: &Args) -> R {
                 let v = route["served"][id].as_str().map(String::from).unwrap_or_else(|| "Yahoo".into());
                 served.insert(title.into(), json!(v));
             }
-            Ok(json!({"sources": list, "symbol": sym, "served": served, "fallback": "Yahoo"}))
+            Ok(json!({"sources": list, "symbol": sym, "served": served, "fallback": "Yahoo", "source_label": chartizer_data::source::label(&sym)}))
         }
         "set_data_sources" => {
             let ids = |k: &str| -> Result<Vec<BrokerId>, String> {

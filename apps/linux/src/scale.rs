@@ -23,6 +23,7 @@ pub struct Capsule {
 
 const CSS: &str = "
 .scale-capsule { border-radius: 999px; padding: 2px; background-color: alpha(@window_bg_color, 0.85); box-shadow: 0 1px 3px alpha(black, 0.18); }
+.source-label { padding: 3px 10px; }
 .scale-capsule button { min-height: 20px; min-width: 22px; padding: 0 7px; border-radius: 999px; font-size: 0.82em; }
 ";
 

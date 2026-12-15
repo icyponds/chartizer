@@ -28,6 +28,7 @@ pub mod logos;
 pub mod net;
 pub mod portfolio;
 pub mod router;
+pub mod source;
 pub mod stream;
 pub mod wti;
 pub use portfolio::set_portfolios;

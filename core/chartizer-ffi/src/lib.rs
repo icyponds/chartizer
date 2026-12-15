@@ -518,7 +518,7 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
         // Settings sync through a picked folder: see `sync_call`.
         f if f.starts_with("sync") => sync_call::call(v),
         // Settings > Data sources (broker market data; secrets stay in the shell's secure store): see `broker_call`.
-        f if f.starts_with("broker") => broker_call::call(v),
+        f if f.starts_with("broker") || f == "sourceLabel" => broker_call::call(v),
         // Settings > Data sources' FRED API key (kept in the shell's secure store): see `fred_call`.
         f @ ("fredSetKey" | "fredStatus") => fred_call::call(f, v),
         // Custom themes: see `themes_call`.

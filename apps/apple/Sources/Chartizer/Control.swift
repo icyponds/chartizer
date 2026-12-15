@@ -247,7 +247,7 @@ enum AppCommands {
             let used = hub.sources(sym)
             return ["sources": list, "symbol": sym,
                     "served": Dictionary(uniqueKeysWithValues: BrokerCapability.allCases.map { ($0.title, used[$0] ?? "Yahoo") }),
-                    "fallback": "Yahoo"]
+                    "fallback": "Yahoo", "source_label": hub.label(sym) ?? NSNull()]
         })
         c.append(AppCommand(name: "set_data_sources") { (_: Store, a: CommandArgs) async throws -> Any in
             let hub = BrokerHub.shared

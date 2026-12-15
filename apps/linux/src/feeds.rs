@@ -95,24 +95,44 @@ fn refresh_perp(key: usize, label: gtk::Label, perp: Option<String>) {
     });
 }
 
-/// "E*TRADE quotes · after hours · Yahoo history" under the legend while a broker is in play for the chart's symbol
-/// (BrokerSourceLabel on the Mac): where the quote comes from (the freshest source, chartizer_data::fresh) and the
-/// session that source gives, from the core's `broker::label`; hidden otherwise. Refreshed every 5 seconds (no
-/// network: the core keeps what served the last poll).
-pub fn broker_label(state: &Shared) -> gtk::Label {
-    let l = gtk::Label::builder().xalign(0.0).halign(gtk::Align::Start).margin_start(10).visible(false).css_classes(["caption", "dim-label"]).build();
+/// The chart's source label, bottom left of the active chart, always shown (SourceLabel on the Mac): one rule for every
+/// symbol, the core's `source::label`: "Yahoo · pre-market", "E*TRADE · after hours · Yahoo history" (the live quote's
+/// source, the freshest, and the session that source reports; the history's source when it differs), a crypto
+/// symbol's exchange market, an index name's market in use. Hidden only for a formula or a portfolio. Above the time
+/// axis and right of the drawing strip; refreshed every second with no network (the core keeps what served the last
+/// poll).
+pub fn chart_source_label(state: &Shared) -> gtk::Label {
+    let l = gtk::Label::builder()
+        .xalign(0.0)
+        .halign(gtk::Align::Start)
+        .valign(gtk::Align::End)
+        .visible(false)
+        .ellipsize(gtk::pango::EllipsizeMode::Middle)
+        .max_width_chars(56)
+        .css_classes(["scale-capsule", "source-label", "caption", "dim-label"])
+        .build();
     l.set_can_target(false);
     let (w, st) = (l.downgrade(), Rc::downgrade(state));
     let show = move || {
         let (Some(l), Some(st)) = (w.upgrade(), st.upgrade()) else { return glib::ControlFlow::Break };
         let Ok(s) = st.try_borrow() else { return glib::ControlFlow::Continue };
-        let text = chartizer_data::broker::label(&s.s.symbol);
-        l.set_label(text.as_deref().unwrap_or(""));
+        let text = chartizer_data::source::label(&s.s.symbol);
+        // The active chart's bottom left (a grid's active cell); clear of the drawing strip at the area's left edge.
+        let h = s.grid.size.1;
+        let (left, bottom) = match s.grid.frames.get(s.grid.active) {
+            Some(f) if s.grid.frames.len() > 1 => (f.0.max(0.0), (h - f.1 - f.3).max(0.0)),
+            _ => (0.0, 0.0),
+        };
+        l.set_margin_start(if left < 1.0 { 60 } else { left as i32 + 10 });
+        l.set_margin_bottom((bottom + s.s.chart.time_axis_height() + 6.0) as i32);
+        if l.label().as_str() != text.as_deref().unwrap_or("") {
+            l.set_label(text.as_deref().unwrap_or(""));
+        }
         l.set_visible(text.is_some());
         glib::ControlFlow::Continue
     };
     show();
-    glib::timeout_add_seconds_local(5, show);
+    glib::timeout_add_seconds_local(1, show);
     l
 }
 

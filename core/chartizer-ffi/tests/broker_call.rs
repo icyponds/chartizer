@@ -58,7 +58,9 @@ fn data_sources_page() {
     assert!(call(&json!({"fn": "brokerConnect", "broker": "schwab", "values": {}}))["error"].is_string());
     let d2 = call(&json!({"fn": "brokerDisconnect", "broker": "tradier"}));
     assert_eq!(d2["deleteCredential"], true);
-    assert_eq!(call(&json!({"fn": "brokerLabel", "symbol": "AAPL"}))["label"], serde_json::Value::Null);
+    // No broker: the chart's source label still says where the prices come from.
+    assert!(call(&json!({"fn": "sourceLabel", "symbol": "AAPL"}))["label"].as_str().unwrap().starts_with("Yahoo"));
+    assert_eq!(call(&json!({"fn": "sourceLabel", "symbol": "AAPL/MSFT"}))["label"], serde_json::Value::Null, "a formula has no one source");
     assert!(call(&json!({"fn": "brokerRoute", "symbol": "AAPL"}))["routes"]["quotes"].as_array().unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }

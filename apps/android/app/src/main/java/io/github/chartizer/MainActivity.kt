@@ -549,7 +549,6 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
         CompareChips(model)
         FeedChip(model, demo)
         IndexFeedChip(model, demo, popup == "index-feed", indexFeedHook)
-        BrokerSourceLine(model)
         if (compareDialog) CompareDialog(model, demo) { compareDialog = false }
         eventCard?.let { EventCard(it) { eventCard = null } }
         Box(Modifier.fillMaxSize().padding(horizontal = 8.dp).padding(bottom = 8.dp)) {
@@ -629,6 +628,8 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                     }
                 }
             }
+            // The data source, bottom left of the chart above the time axis, right of the drawing tools' edge.
+            SourceLabel(model, Modifier.align(Alignment.BottomStart).padding(start = 14.dp, end = 96.dp, bottom = 34.dp))
             SelectionBar(model, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp))
             if (drawing) DrawingTools(model, Modifier.align(Alignment.CenterStart).padding(start = 6.dp))
             if (query.isNotBlank()) SearchResults(model, query, demo, Modifier.align(Alignment.TopCenter), onFirst = { firstHit = it }) { sym ->

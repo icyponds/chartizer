@@ -1043,11 +1043,9 @@ fn record(symbol: &str, cap: Capability, source: &str) {
     });
 }
 
-/// The free feed served `symbol` for `cap`: noted only while a broker is in play (for the source label).
+/// The free feed served `symbol` for `cap` (for the source label, which shows whether or not a broker is in play).
 pub fn note_fallback(symbol: &str, cap: Capability) {
-    if any_active(Capability::Quotes) || any_active(cap) {
-        record(symbol, cap, "Yahoo");
-    }
+    record(symbol, cap, "Yahoo");
 }
 
 /// After a broker call: a credential value the call wants saved (E*TRADE's last use, kept in the credential as the
@@ -1096,15 +1094,20 @@ pub fn sources(symbol: &str) -> HashMap<&'static str, String> {
     with_hub(|h| h.served.get(&symbol.to_uppercase()).cloned().unwrap_or_default())
 }
 
-/// "Schwab · after hours" or "E*TRADE quotes · pre-market · Yahoo history", for the chart's source label: the
-/// quotes' source and the session of its newest price as that source gives it (none when it doesn't say), and the
-/// history's source when it differs. None when no broker is involved.
-pub fn label(symbol: &str) -> Option<String> {
+/// "Yahoo · pre-market", "Schwab · after hours" or "E*TRADE · after hours · Yahoo history", for the chart's source
+/// label of a stock, ETF, index or future (the routed symbols; `crate::source::label` covers every symbol): the live
+/// quote's source (the freshest, fresh.rs) and the session of its newest price as that source gives it (none when it
+/// doesn't say), and the history's source when it differs. Yahoo for what nothing has served yet.
+pub fn label(symbol: &str) -> String {
     let s = sources(symbol);
-    let q = s.get("quotes").or_else(|| s.get("bars"))?.clone();
+    let q = s.get("quotes").or_else(|| s.get("bars")).cloned().unwrap_or_else(|| "Yahoo".into());
     let h = s.get("bars").cloned().unwrap_or_else(|| "Yahoo".into());
     let session = s.get(SESSION).filter(|_| s.contains_key("quotes")).map(|x| format!(" · {}", session_text(x))).unwrap_or_default();
-    Some(if q == h { format!("{q}{session}") } else { format!("{q} quotes{session} · {h} history") })
+    if q == h {
+        format!("{q}{session}")
+    } else {
+        format!("{q}{session} · {h} history")
+    }
 }
 
 /// Quotes from the brokers, in order, for the symbols they carry (chart symbol → quote). Symbols left out go to the
@@ -1182,11 +1185,8 @@ pub fn route_quotes_by(symbols: &[String]) -> HashMap<String, (BrokerId, Quote)>
 }
 
 /// The source that served `symbol`'s quote and the session of its newest price (from the source's own fields), for
-/// the label; noted only while a broker is in play.
+/// the label (noted whether or not a broker is in play: with none, the label says Yahoo and Yahoo's session).
 pub fn note_quote(symbol: &str, source: &str, session: Option<&str>) {
-    if !any_active(Capability::Quotes) {
-        return;
-    }
     record(symbol, Capability::Quotes, source);
     with_hub(|h| {
         let e = h.served.entry(symbol.to_uppercase()).or_default();
@@ -1286,7 +1286,7 @@ pub fn route_info(symbol: &str) -> Value {
             .collect();
         out.insert(c.id().into(), Value::Array(list));
     }
-    json!({"symbol": symbol, "routes": out, "fallback": "Yahoo", "served": sources(symbol), "label": label(symbol)})
+    json!({"symbol": symbol, "routes": out, "fallback": "Yahoo", "served": sources(symbol), "label": crate::source::label(symbol)})
 }
 
 // MARK: - Connecting

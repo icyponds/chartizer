@@ -1,0 +1,69 @@
+//! The chart's source label, bottom left of the chart on every platform: where the chart's live prices come from, for
+//! any symbol, whether or not a broker is connected. One rule for every kind of symbol:
+//!
+//! - an index name (NAS100, US500 …): the market in use and how fresh it is, "Hyperliquid perp (trade.xyz XYZ100) ·
+//!   live" (index.rs, as the index Feed menu shows it);
+//! - a crypto symbol: the exchange market it reads, "Coinbase · BTC/USD · spot · live" (the Feed pick, else its own
+//!   exchange; crypto.rs);
+//! - FRED, CNBC, Deribit's DVOL and the market-cap series: that feed's name;
+//! - everything else (stocks, ETFs, indices, futures, FX: Yahoo or a connected broker): the source of the live quote
+//!   (the freshest, fresh.rs) with the session that source's own answer gives, and the history's source when it
+//!   differs: "Yahoo · pre-market", "E*TRADE · after hours · Yahoo history" (broker::label). No session text when the
+//!   source doesn't say; no clock times or session schedules.
+//!
+//! None for a formula, a portfolio or a symbol nothing serves. No network: what the last polls served.
+use chartizer_core::crypto::Directory;
+use chartizer_core::symbols;
+use serde_json::Value;
+
+/// The chart's source label for `symbol` (see the module's rule).
+pub fn label(symbol: &str) -> Option<String> {
+    let s = symbol.trim();
+    if s.is_empty() || chartizer_core::portfolio::Portfolio::is_portfolio(s) || chartizer_core::expr::Expr::parse(s).is_some() {
+        return None;
+    }
+    if let Some(i) = crate::index::info(s) {
+        return index_text(&i);
+    }
+    if symbols::cap_series(s).is_some() {
+        return Some(FEED_CAP.into());
+    }
+    if symbols::crypto_product(s).is_some() {
+        let d = crate::crypto::directory_cached().unwrap_or_default();
+        return Some(crypto_text(s, &d, crate::crypto::feed(s).as_deref()));
+    }
+    if symbols::cnbc_symbol(s).is_some() {
+        return Some("CNBC".into());
+    }
+    if symbols::fred_series(s).is_some() {
+        return Some("FRED".into());
+    }
+    if symbols::dvol_currency(s).is_some() {
+        return Some("Deribit".into());
+    }
+    if symbols::unsupported(s) {
+        return None;
+    }
+    Some(crate::broker::label(s))
+}
+
+/// The market-cap series' feeds (cap.rs).
+pub const FEED_CAP: &str = "CoinMarketCap · CoinGecko · DefiLlama";
+
+/// "Coinbase · BTC/USD · spot · live": the market a crypto symbol reads (the Feed pick `feed`, else its own exchange),
+/// or "No exchange lists …" when none does.
+pub fn crypto_text(symbol: &str, d: &Directory, feed: Option<&str>) -> String {
+    match d.resolve(feed.unwrap_or(symbol)) {
+        Some(p) => format!("{} · live", p.label()),
+        None => format!("No exchange lists {}", symbols::display(symbol)),
+    }
+}
+
+/// "Hyperliquid perp (trade.xyz XYZ100) · live" from an index name's `index::info`.
+pub fn index_text(info: &Value) -> Option<String> {
+    let src = info["in_use_source"].as_str().filter(|x| !x.is_empty())?;
+    Some(match info["in_use_freshness"].as_str().filter(|x| !x.is_empty()) {
+        Some(f) => format!("{src} · {f}"),
+        None => src.to_string(),
+    })
+}

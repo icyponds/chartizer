@@ -39,7 +39,8 @@ struct CryptoFeedItems: View {
     }
 }
 
-/// "Coinbase BTC/USD · live", or the perpetual's funding and open interest; a menu to pick the source.
+/// "Coinbase · BTC/USD · spot · live" (the core's source label, SourceLabel's rule), with a perpetual's funding and open
+/// interest; a menu to pick the source.
 struct CryptoFeedLabel: View {
     @Environment(Store.self) private var store
     let symbol: String
@@ -54,13 +55,13 @@ struct CryptoFeedLabel: View {
             #if os(iOS)
             // The phone header is narrow: funding and open interest go on their own line, and nothing widens the header.
             VStack(alignment: .leading, spacing: 1) {
-                Text(p.map { "\($0.label) · live" } ?? "No exchange lists \(SymbolMap.display(symbol))").lineLimit(1)
+                Text(SourceLabel.text(symbol) ?? "").lineLimit(1)
                 if let perpLine { Text(perpLine).lineLimit(1) }
             }
             .multilineTextAlignment(.leading)
             #else
             HStack(spacing: 4) {
-                Text(p.map { "\($0.label) · live" } ?? "No exchange lists \(SymbolMap.display(symbol))")
+                Text(SourceLabel.text(symbol) ?? "")
                 if let perpLine { Text("· " + perpLine) }
             }
             #endif

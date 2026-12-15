@@ -43,18 +43,19 @@ fn the_freshest_source_serves_the_quote() {
     let q = quotes(true);
     assert_eq!(f.requests().len(), 1, "the broker is asked as before");
     assert_eq!((q.price, q.ext.is_some(), q.ext_label), (338.65, true, Some("post")));
-    assert_eq!(label("AAPL").as_deref(), Some("Yahoo · after hours"));
+    assert_eq!(label("AAPL"), "Yahoo · after hours");
 
     // The broker's trade is 30 s newer than Yahoo's: within the tolerance either way, the broker (higher priority).
     at(1_797_037_203_000);
     let q = quotes(true);
     assert_eq!(q.price, 251.0);
-    assert_eq!(label("AAPL").as_deref(), Some("Tradier quotes · Yahoo history"), "Tradier's quote says no session");
+    assert_eq!(label("AAPL"), "Tradier · Yahoo history", "Tradier's quote says no session");
+    assert_eq!(chartizer_data::source::label("AAPL").as_deref(), Some("Tradier · Yahoo history"), "the chart's label is the same rule");
 
     // The broker fails: Yahoo, at once.
     broker::set_transport(Some(Arc::new(Fake::new().on("api.tradier.com", 500, "busy"))));
     assert_eq!(quotes(true).price, 338.65);
-    assert_eq!(label("AAPL").as_deref(), Some("Yahoo · after hours"));
+    assert_eq!(label("AAPL"), "Yahoo · after hours");
 
     // Its timestamp moves ahead again: back to the broker.
     at(1_797_040_000_000);
@@ -93,4 +94,22 @@ fn a_new_credential_ends_the_back_off() {
     assert_eq!(bad.requests().len(), 1);
     broker::disconnect(BrokerId::Tradier);
     broker::set_transport(None);
+}
+
+/// No broker connected (E*TRADE signed out at the end of its day, or none set up): the chart's source label still
+/// shows, saying Yahoo and the session Yahoo's own answer gives.
+#[test]
+fn without_a_broker_the_label_says_yahoo_and_its_session() {
+    let _serial = serial();
+    for b in BrokerId::ALL {
+        broker::disconnect(b);
+    }
+    let yahoo = common::fixture("yahoo-quotes", "aapl-15m.json");
+    net::set_transport(Some(Box::new(move |r: &net::Request| {
+        if r.url.contains("finance.yahoo.com/v8/finance/chart/AAPL") { Ok((200, yahoo.clone())) } else { Err(format!("offline: {}", r.url)) }
+    })));
+    assert!(!broker::any_active(broker::Capability::Quotes));
+    assert_eq!(quotes(true).price, 338.65);
+    assert_eq!(chartizer_data::source::label("AAPL").as_deref(), Some("Yahoo · after hours"));
+    net::set_transport(None);
 }

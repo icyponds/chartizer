@@ -25,8 +25,8 @@
 //!   "delta","mobile"?}`, `{"fn":"brokerResetOrder","localDir","mobile"?}` → list (saved to prefs.json). Switching on
 //!   a broker that isn't connected is refused (the list with an "error"); Reset: the shipped order, every broker off.
 //! - `{"fn":"brokerRoute","symbol"}` → which connected brokers would serve it, per capability, and what served it.
-//! - `{"fn":"brokerLabel","symbol"}` → `{"label"}`: "Schwab · after hours" or "E*TRADE quotes · pre-market · Yahoo history"
-//!   (the quote's source, the session it reports, the history's source), or null.
+//! - `{"fn":"sourceLabel","symbol"}` → `{"label"}`: the chart's source label (chartizer_data::source), "Yahoo ·
+//!   pre-market", "E*TRADE · after hours · Yahoo history", "Coinbase · BTC/USD · spot · live", or null (a formula).
 //! - `{"fn":"brokerStoreKey","broker"}` → `{"service","account"}`: the secure-store item's names.
 
 use chartizer_data::broker::{self, BrokerId, Creds};
@@ -147,7 +147,8 @@ pub fn call(v: &Value) -> Value {
             save(v)
         }
         "brokerRoute" => broker::route_info(v["symbol"].as_str().unwrap_or("").trim()),
-        "brokerLabel" => json!({"label": broker::label(v["symbol"].as_str().unwrap_or("").trim())}),
+        // The chart's source label (chartizer_data::source): every symbol, broker or not.
+        "sourceLabel" => json!({"label": chartizer_data::source::label(v["symbol"].as_str().unwrap_or("").trim())}),
         "brokerStoreKey" => need(&|b| json!({"service": STORE_SERVICE, "account": store_account(b)})),
         other => json!({"error": format!("unknown fn {other}")}),
     }

@@ -1135,18 +1135,16 @@ struct DetailView: View {
             .tip("More: charts in this window, watchlist")
     }
 
-    /// Floating over the chart's bottom edge: the data source or an error on the left; the scale buttons
-    /// (% log invert ETH auto) on the right as glass capsules that blend into each other.
+    /// Floating over the chart's bottom edge: the data source (always: SourceLabel, the core's one rule for every
+    /// symbol) and any error on the left; the scale buttons (% log invert ETH auto) on the right as glass capsules
+    /// that blend into each other.
     private var floatingControls: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            let crypto = store.selectedSymbol.flatMap { SymbolMap.cryptoProduct($0) }
-            let index = store.selectedSymbol.flatMap { IndexCFD.family($0) } != nil
-            let broker = crypto == nil && !index && store.selectedSymbol.map(BrokerSourceLabel.has) == true
-            if crypto != nil || index || broker || (store.error != nil && !store.bars.isEmpty) {
+            let sym = store.selectedSymbol
+            let source = sym.flatMap(SourceLabel.text) != nil
+            if source || (store.error != nil && !store.bars.isEmpty) {
                 HStack(spacing: 6) {
-                    if crypto != nil, let sym = store.selectedSymbol { CryptoFeedLabel(symbol: sym).foregroundStyle(.secondary) }
-                    if index, let sym = store.selectedSymbol { IndexFeedLabel(symbol: sym).foregroundStyle(.secondary) }
-                    if broker, let sym = store.selectedSymbol { BrokerSourceLabel(symbol: sym).foregroundStyle(.secondary) }
+                    if source, let sym { SourceLabel(symbol: sym).foregroundStyle(.secondary) }
                     if let e = store.error, !store.bars.isEmpty { Text(e).foregroundStyle(.red).lineLimit(1) }
                 }
                 .font(.caption).padding(.horizontal, 10).padding(.vertical, 4).glassCapsule()

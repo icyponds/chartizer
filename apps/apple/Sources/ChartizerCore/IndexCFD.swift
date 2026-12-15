@@ -143,7 +143,8 @@ struct IndexFeedLabel: View {
     var body: some View {
         let _ = store.cryptoFeedVersion
         if let f = IndexCFD.family(symbol), let k = IndexCFD.kind(symbol) {
-            let text = "\(IndexCFD.sourceTitle(f, k)) · \(IndexCFD.freshness(f, k))"
+            // The core's source label (SourceLabel's rule): the market in use and how fresh it is.
+            let text = SourceLabel.text(symbol) ?? "\(IndexCFD.sourceTitle(f, k)) · \(IndexCFD.freshness(f, k))"
             Menu {
                 MenuChoice("Automatic: \(IndexCFD.sourceTitle(f, IndexCFD.automatic(f)))", selected: IndexCFD.choice(symbol) == nil) {
                     store.setIndexFeed(nil, for: symbol)

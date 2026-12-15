@@ -356,8 +356,21 @@ struct ChartTab: View {
                 }
                 Divider()
                 ChartGridView(windowID: Store.mainWindowID)
-                    // The scale switches float over the chart's bottom-right corner on glass.
-                    .overlay(alignment: .bottomTrailing) { ScaleControls(compact: true).padding(10).padding(.bottom, 30) }   // above the time axis and its time zone corner
+                    // Over the chart's bottom edge, above the time axis and its time zone corner: the data source on
+                    // the left (always: SourceLabel, the core's rule; it gives way to the scale switches when narrow),
+                    // the scale switches on the right, on glass.
+                    .overlay(alignment: .bottom) {
+                        HStack(alignment: .bottom, spacing: 8) {
+                            if let sym = store.selectedSymbol, SourceLabel.text(sym) != nil {
+                                SourceLabel(symbol: sym).font(.caption2).foregroundStyle(.secondary)
+                                    .padding(.horizontal, 8).padding(.vertical, 3).glassCapsule()
+                                    .accessibilityIdentifier("sourceLabel")
+                            }
+                            Spacer(minLength: 0)
+                            ScaleControls(compact: true).fixedSize()
+                        }
+                        .padding(10).padding(.bottom, 30)
+                    }
                     .overlay(alignment: .top) { if drawing { MobileDrawingBar(close: { drawing = false }).padding(.top, 6) } }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -430,9 +443,6 @@ struct ChartTab: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(SymbolMap.display(sym)).font(.headline).lineLimit(1)
                 TopQuote(cell: store.cell(sym)).font(.caption)
-                if SymbolMap.cryptoProduct(sym) != nil { CryptoFeedLabel(symbol: sym).font(.caption2).foregroundStyle(.secondary) }
-                else if IndexCFD.family(sym) != nil { IndexFeedLabel(symbol: sym).font(.caption2).foregroundStyle(.secondary) }
-                else { BrokerSourceLabel(symbol: sym).font(.caption2).foregroundStyle(.secondary) }
             }
             Spacer()
             // The panels and the chart menu share one glass capsule, like a toolbar group.

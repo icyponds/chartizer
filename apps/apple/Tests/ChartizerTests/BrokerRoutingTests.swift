@@ -140,20 +140,56 @@ final class BrokerRoutingTests: XCTestCase {
                     for (cap, v) in caps where now[sym]?[cap] == nil && prev[sym]?[cap] == v { served[sym]?[cap] = nil }
                 }
                 st["served"] = served
-                var labels: [String: Any] = [:]
-                for (sym, caps) in served {
-                    if let q = caps["quotes"] ?? caps["bars"] {
-                        let h = caps["bars"] ?? "Yahoo"
-                        labels[sym] = q == h ? q : "\(q) quotes · \(h) history"
-                    } else { labels[sym] = NSNull() }
-                }
-                st["label"] = labels
                 return st
             }
             for (sym, caps) in (steps.last?["served"] as? [String: [String: String]]) ?? [:] { prev[sym, default: [:]].merge(caps) { _, b in b } }
             sc["steps"] = steps
             return sc
         }
+    }
+
+    /// The free feed's records and the labels set aside for the comparison: the Swift hub noted Yahoo only while a
+    /// broker was in play and showed no label without one; the core notes it always, and the chart's source label
+    /// (chartizer_data::source) always names the source. The labels are checked against that rule on their own
+    /// (`labelRule`). With `got` (for the recording): where the free feed served a capability now, the recording's
+    /// older record for it (a broker that had stopped serving, kept because the Swift hub noted nothing then) goes too.
+    static func withoutFreeFeed(_ v: Any, got: [Any]? = nil) -> Any {
+        guard let list = v as? [Any] else { return v }
+        return list.enumerated().map { (k: Int, sc: Any) -> Any in
+            guard var o = sc as? [String: Any] else { return sc }
+            let gotSteps = (((got.flatMap { $0.indices.contains(k) ? $0[k] : nil }) as? [String: Any])?["steps"] as? [[String: Any]]) ?? []
+            o["steps"] = ((o["steps"] as? [[String: Any]]) ?? []).enumerated().map { (i: Int, st: [String: Any]) -> [String: Any] in
+                var st = st
+                let now = (gotSteps.indices.contains(i) ? gotSteps[i]["served"] as? [String: [String: String]] : nil) ?? [:]
+                let served = (st["served"] as? [String: [String: String]]) ?? [:]
+                st["served"] = Dictionary(uniqueKeysWithValues: served.map { (sym: String, caps: [String: String]) -> (String, [String: String]) in
+                    (sym, caps.filter { $0.value != "Yahoo" && now[sym]?[$0.key] != "Yahoo" })
+                }).filter { !$0.value.isEmpty }
+                st["label"] = nil
+                return st
+            }
+            return o
+        }
+    }
+
+    /// Each step's labels follow from what served each symbol: the quote's source, then the history's when it
+    /// differs (Yahoo where nothing is noted); no session in these recordings.
+    static func labelRule(_ got: [Any]) -> [String] {
+        var bad: [String] = []
+        for sc in got {
+            for st in (((sc as? [String: Any])?["steps"] as? [[String: Any]]) ?? []) {
+                let served = (st["served"] as? [String: [String: String]]) ?? [:]
+                for (sym, l) in (st["label"] as? [String: Any]) ?? [:] {
+                    let caps = served[sym] ?? [:]
+                    let q = caps["quotes"] ?? caps["bars"] ?? "Yahoo", h = caps["bars"] ?? "Yahoo"
+                    let want = q == h ? q : "\(q) · \(h) history"
+                    if l as? String != want, !(SymbolMap.cryptoProduct(sym) != nil || IndexCFD.family(sym) != nil) {
+                        bad.append("\(sym): \(l) ≠ \(want)")
+                    }
+                }
+            }
+        }
+        return bad
     }
 
     /// Request times (from the clock) and the order of symbols in a batch (Swift took them from a dictionary) set aside.
@@ -192,7 +228,9 @@ final class BrokerRoutingTests: XCTestCase {
         }
         let recorded = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])["scenarios"] as? [[String: Any]]
         var diffs: [String] = []
-        BrokerRecordTests.diff("routing", Self.normalized(Self.withoutLeaks(try XCTUnwrap(recorded), got: got)), Self.normalized(got), &diffs)
+        BrokerRecordTests.diff("routing", Self.normalized(Self.withoutFreeFeed(Self.withoutLeaks(try XCTUnwrap(recorded), got: got), got: got)),
+                               Self.normalized(Self.withoutFreeFeed(got)), &diffs)
+        diffs += Self.labelRule(got)
         if !diffs.isEmpty { try? diffs.joined(separator: "\n").write(toFile: (ProcessInfo.processInfo.environment["ROUTING_DIFFS"] ?? "/dev/null"), atomically: true, encoding: .utf8) }
         XCTAssertEqual(diffs.count, 0, diffs.prefix(30).joined(separator: "\n"))
     }

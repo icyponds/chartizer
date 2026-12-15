@@ -387,7 +387,7 @@ final class BrokerHub: @unchecked Sendable {
         return Dictionary(uniqueKeysWithValues: m.compactMap { (k: String, v: String) -> (BrokerCapability, String)? in BrokerCapability(rawValue: k).map { ($0, v) } })
     }
 
-    /// The free feed served `symbol` for `cap` (noted only while a broker is in play).
+    /// The free feed served `symbol` for `cap` (for the source label).
     func noteFallback(_ symbol: String, _ cap: BrokerCapability) {
         core("brokerHubNoteFallback", ["symbol": symbol, "cap": cap.rawValue])
     }
@@ -415,9 +415,11 @@ final class BrokerHub: @unchecked Sendable {
 }
 
 extension BrokerHub {
-    /// "Quotes: E*TRADE · chart history: Yahoo", for the chart's source label; nil when no broker is involved.
+    /// The chart's source label (chartizer_data::source): "Yahoo · pre-market", "E*TRADE · after hours · Yahoo
+    /// history", "Coinbase · BTC/USD · spot · live"; nil for a formula or a portfolio.
     func label(_ symbol: String) -> String? {
-        core("brokerHubSources", ["symbol": symbol])?["label"] as? String
+        let prefs: [String: Any] = ["crypto.feeds": LocalPrefs.shared.stringMap("crypto.feeds"), "index.feeds": LocalPrefs.shared.stringMap("index.feeds")]
+        return core("brokerHubSources", ["symbol": symbol, "prefs": prefs])?["label"] as? String
     }
 
     /// The option chain from the first connected broker that has one for this symbol, priced.

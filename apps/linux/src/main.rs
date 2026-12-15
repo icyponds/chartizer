@@ -460,8 +460,8 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
     legend_box.append(&legend);
     legend_box.append(&compare_chips);
     legend_box.append(&feeds::perp_label(&state));
-    legend_box.append(&feeds::broker_label(&state));
     overlay.add_overlay(&legend_box);
+    overlay.add_overlay(&feeds::chart_source_label(&state));
 
     // Sidebar: the watchlist.
     let list = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).build();

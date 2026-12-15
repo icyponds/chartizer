@@ -240,7 +240,13 @@ fn hub_call(f: &str, v: &Value) -> Option<Result<Value, String>> {
                 hub_state(json!({}))
             }
             "brokerHubActive" => json!({"brokers": broker::active(cap_of(v)?).iter().map(|(b, _)| b.id()).collect::<Vec<_>>()}),
-            "brokerHubSources" => json!({"sources": broker::sources(&s("symbol")), "label": broker::label(&s("symbol"))}),
+            "brokerHubSources" => {
+                // The shell's crypto and index feed picks as it holds them now (the label names the picked market).
+                if let Some(p) = v.get("prefs").filter(|p| p.is_object()) {
+                    chartizer_data::crypto::load_feeds(&p.to_string());
+                }
+                json!({"sources": broker::sources(&s("symbol")), "label": chartizer_data::source::label(&s("symbol"))})
+            }
             "brokerHubNoteFallback" => {
                 broker::note_fallback(&s("symbol"), cap_of(v)?);
                 hub_state(json!({}))

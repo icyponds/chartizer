@@ -399,8 +399,9 @@ The agent gets one tool for each feature:
 - **Settings:** `open_settings` (open the Settings window on a section: general, appearance, chart, data, sync, ai;
   or close it), `get_settings` (every setting by section, with its value and whether it can be set), `set_setting`
   (section, key, value; undoable). Keys, sign-ins and AI control itself stay with the person.
-- **Data sources:** `list_data_sources` (brokers, their order and status, and which source served a symbol's quotes,
-  history and options), `set_data_sources` (order, on / off: only a connected broker can be switched on),
+- **Data sources:** `list_data_sources` (brokers, their order and status, which source served a symbol's quotes,
+  history and options, and `source_label`: the chart's source label as the app shows it bottom left of the chart,
+  e.g. "Yahoo · pre-market", "E*TRADE · after hours · Yahoo history", "Coinbase · BTC/USD · spot · live"), `set_data_sources` (order, on / off: only a connected broker can be switched on),
   `disconnect_broker`. Connecting needs your keys and sign-in, in Settings only.
 - **Portfolios:** `list_portfolios`, `create_portfolio`, `update_portfolio`, `delete_portfolio`,
   `get_portfolio_series` (value, drifted weights, P&L, rebalances, the geometric index, optionally net dollar volume);
