@@ -159,6 +159,42 @@ public sealed partial class MainWindow
         row.Children.Add(size);
         row.Children.Add(clear);
         panel.Children.Add(row);
+        AddDamagedFilesRow(panel);
+    }
+
+    /// <summary>Damaged copies of the user's files kept aside in the settings folder (chartizer_core::userfile: only the
+    /// newest per file, gone after 30 days): a line while any is left, and Remove after a confirmation (a flyout: the
+    /// Settings dialog is already a ContentDialog). "Clear cache" doesn't touch them; AI control can't remove them.</summary>
+    private static void AddDamagedFilesRow(StackPanel panel)
+    {
+        string Ask(string fn) => (string?)JsonNode.Parse(Native.Call(new JsonObject { ["fn"] = fn, ["dir"] = ConfigDir }.ToJsonString()))?["text"] ?? "";
+        var text = new TextBlock { Text = Ask("swift.userFilesAside"), Foreground = Res("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Center };
+        var confirm = new Button { Content = "Remove" };
+        var flyout = new Flyout
+        {
+            Content = new StackPanel
+            {
+                Spacing = 8,
+                MaxWidth = 320,
+                Children =
+                {
+                    new TextBlock { Text = "Remove the damaged files kept aside? They are copies of files that couldn't be read. This can't be undone.", TextWrapping = TextWrapping.Wrap },
+                    confirm,
+                },
+            },
+        };
+        var remove = new Button { Content = "Remove…", Flyout = flyout };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Margin = new Thickness(0, 8, 0, 0) };
+        row.Children.Add(text);
+        row.Children.Add(remove);
+        row.Visibility = text.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        confirm.Click += (_, _) =>
+        {
+            flyout.Hide();
+            text.Text = Ask("swift.userFilesAsideRemove");
+            row.Visibility = text.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        };
+        panel.Children.Add(row);
     }
 
     private async Task<bool> RunPendingDataSources()

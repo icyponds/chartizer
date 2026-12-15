@@ -20,6 +20,25 @@ final class UserFileTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent(kept[0]), encoding: .utf8), "{\"layouts\":[{\"na")
     }
 
+    /// Only the newest damaged copy of a file is kept, and Settings' line and Remove (DamagedFiles) list and delete them.
+    func testOnlyTheNewestDamagedCopyIsKeptAndRemoveDeletesThem() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cz-userfile-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let u = dir.appendingPathComponent("layouts.json")
+        for k in 0..<3 {
+            try Data("{\"layouts\":[\(k)".utf8).write(to: u)
+            XCTAssertNil(UserFile.read(u))
+        }
+        _ = UserFile.notices()
+        let kept = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasPrefix("layouts-damaged-") }
+        XCTAssertEqual(kept.count, 1)
+        XCTAssertEqual(try String(contentsOf: dir.appendingPathComponent(kept[0]), encoding: .utf8), "{\"layouts\":[2")
+        XCTAssertEqual(RustCore.call("userFilesAside", ["dir": dir.path])?["text"] as? String, "1 damaged file kept aside")
+        XCTAssertEqual(RustCore.call("userFilesAsideRemove", ["dir": dir.path])?["text"] as? String, "")
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.contains("-damaged-") }.isEmpty)
+    }
+
     /// The Apple apps read iCloud Drive themselves: a damaged synced file asks for the folder's copy, and the core
     /// restores from it (what UserFile.read does with CloudSync.folderCopy) and gives the notice.
     func testDamagedSyncedFileIsRestoredFromTheCopyHandedIn() throws {

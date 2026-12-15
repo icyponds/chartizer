@@ -90,6 +90,10 @@ has the logic; each app is a native shell over it. What each platform has: `docs
   `finView` with `"cached": true` give the last copy at once for the window to show while it refreshes. Logos: the
   core fetches and re-checks (a week, If-Modified-Since or hash), the shell downsamples. Settings → Data Sources → Cache
   ("cacheStatus", "cacheClear") on every platform; not in AI control (clearing is destructive, the size isn't app state).
+- Damaged user files kept aside (userfile.rs): only the newest per file, deleted after 30 days and crash-left
+  `.<name>.tmp` files cleaned at start (the first read in a folder); Settings → Data Sources → Cache shows "N damaged
+  files kept aside" with Remove (confirmed) on every platform (`userFilesAside`, `userFilesAsideRemove`); not in AI
+  control (removing is destructive), not touched by Clear cache, never synced.
 - Options (Options.swift, OptionsView.swift, OptionsCommands.swift): `OptionsProvider` gets chains (a connected
   broker's first, else Yahoo v7 with crumb or Deribit's book summary, parsed by the core's option_chain.rs);
   `OptionMath` (Black-Scholes-Merton, Black-76 for futures and Deribit, bisection IV solver), the strategy builder and

@@ -456,6 +456,7 @@ pub fn sync_folder(local_dir: &Path, folder: Option<&Path>, remote: Option<&Hash
                     return Err(std::io::Error::new(std::io::ErrorKind::NotFound, format!("{} isn't reachable", f.display())));
                 }
                 std::fs::create_dir_all(f)?;
+                clean_folder_once(f);
             }
         }
         Ok(())
@@ -516,6 +517,15 @@ pub fn sync_folder(local_dir: &Path, folder: Option<&Path>, remote: Option<&Hash
         }
     }
     (rep, remote_writes, bases)
+}
+
+/// The sync folder's temporary files a crash left (`.<name>.tmp`), once per folder per run: only `FILES` and their
+/// `.bak` are ever written there, and nothing else in it is read.
+fn clean_folder_once(f: &Path) {
+    static DONE: std::sync::Mutex<Option<std::collections::HashSet<PathBuf>>> = std::sync::Mutex::new(None);
+    if DONE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(f.to_path_buf()) {
+        crate::userfile::clean_temp(f);
+    }
 }
 
 /// Saves the bases a `sync_folder` pass with `remote` returned.

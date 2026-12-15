@@ -137,7 +137,39 @@ fn cache_group() -> adw::PreferencesGroup {
         show();
     });
     group.add(&row);
+    group.add(&damaged_row());
     group
+}
+
+/// Damaged copies of the user's files kept aside in the settings folder (chartizer_core::userfile: only the newest per
+/// file, gone after 30 days): a line while any is left, and Remove after a confirmation. "Clear cache" doesn't touch
+/// them; AI control can't remove them.
+fn damaged_row() -> adw::ActionRow {
+    let ask = |f: &str| chartizer_ffi::call(&json!({"fn": f, "dir": config_dir().display().to_string()}))["text"].as_str().unwrap_or("").to_string();
+    let text = ask("swift.userFilesAside");
+    let row = adw::ActionRow::builder().title(&text).visible(!text.is_empty()).build();
+    let remove = gtk::Button::builder().label("Remove…").valign(gtk::Align::Center).css_classes(["flat", "destructive-action"]).build();
+    row.add_suffix(&remove);
+    let weak = row.downgrade();
+    remove.connect_clicked(move |b| {
+        let d = adw::AlertDialog::new(Some("Remove the damaged files kept aside?"), Some("They are copies of files that couldn't be read. This can't be undone."));
+        d.add_responses(&[("cancel", "Cancel"), ("remove", "Remove")]);
+        d.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+        d.set_default_response(Some("cancel"));
+        d.set_close_response("cancel");
+        let weak = weak.clone();
+        d.connect_response(None, move |_, r| {
+            if r == "remove" {
+                let text = ask("swift.userFilesAsideRemove");
+                if let Some(row) = weak.upgrade() {
+                    row.set_title(&text);
+                    row.set_visible(!text.is_empty());
+                }
+            }
+        });
+        d.present(Some(b));
+    });
+    row
 }
 
 /// FRED: the API key (masked, never shown again once saved), Remove, and FRED's page for a free key.

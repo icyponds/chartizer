@@ -14,6 +14,12 @@
 //!   taking it as this device having deleted everything.
 //! - Saving writes a temporary file next to the target and renames it over, so the file is always whole; a save that
 //!   fails leaves a notice too. Each app shows the notices (`take_notices`, `userFileNotices` over the C ABI).
+//! - Nothing piles up: only the newest damaged copy of each file is kept (an older one goes when a new one is set
+//!   aside), and at start (the first read in a folder) set-asides older than `ASIDE_DAYS` days, by the date in their
+//!   name, are deleted, as are temporary files a crash left between write and rename (`.<name>.tmp`, untouched for a
+//!   minute). Settings shows a line while any set-aside is left, with a Remove action (`set_asides`,
+//!   `remove_set_asides`); "Clear cache" doesn't touch them, AI control can't remove them (destructive), and the sync
+//!   never takes or sends them (only `sync::FILES` by name).
 
 use std::collections::HashSet;
 use std::io::ErrorKind;
@@ -61,6 +67,111 @@ pub fn valid(name: &str, text: &str) -> bool {
     }
 }
 
+/// Damaged files kept aside are deleted at start once they are this many days old.
+pub const ASIDE_DAYS: i64 = 30;
+
+/// A temporary file older than this (seconds) is a crash's leftover, not a save under way.
+const TEMP_AGE: u64 = 60;
+
+/// For a set-aside's file name (`<stem>-damaged-<YYYY-MM-DD-HHMMSS>[-n].<ext>`): the name of the file it was and the
+/// date it was set aside. None for any other name.
+pub fn aside_parts(name: &str) -> Option<(String, chrono::NaiveDate)> {
+    let i = name.rfind("-damaged-")?;
+    let (stem, rest) = (&name[..i], &name[i + "-damaged-".len()..]);
+    let stamp = rest.get(..17)?;
+    let when = chrono::NaiveDateTime::parse_from_str(stamp, "%Y-%m-%d-%H%M%S").ok()?;
+    let mut tail = &rest[17..];
+    if let Some(t) = tail.strip_prefix('-') {
+        let n = t.find('.').unwrap_or(t.len());
+        if n == 0 || !t[..n].bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        tail = &t[n..];
+    }
+    if stem.is_empty() || !(tail.is_empty() || tail.starts_with('.')) {
+        return None;
+    }
+    Some((format!("{stem}{tail}"), when.date()))
+}
+
+/// The damaged files kept aside in `dir`, by name.
+pub fn set_asides(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter(|e| aside_parts(&e.file_name().to_string_lossy()).is_some())
+        .map(|e| e.path())
+        .collect();
+    v.sort();
+    v
+}
+
+/// Deletes every damaged file kept aside in `dir` (Settings' Remove, after the person confirms); how many went.
+pub fn remove_set_asides(dir: &Path) -> usize {
+    set_asides(dir).iter().filter(|p| std::fs::remove_file(p).is_ok()).count()
+}
+
+/// "1 damaged file kept aside", "2 damaged files kept aside"; empty for none.
+pub fn set_asides_text(n: usize) -> String {
+    match n {
+        0 => String::new(),
+        1 => "1 damaged file kept aside".into(),
+        n => format!("{n} damaged files kept aside"),
+    }
+}
+
+/// Removes the set-asides of the file `path` other than `keep` (only the newest damaged copy is kept).
+fn remove_older_asides(path: &Path, keep: &Path) {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else { return };
+    for p in set_asides(dir) {
+        let same = p.file_name().and_then(|n| n.to_str()).and_then(aside_parts).is_some_and(|(of, _)| of == name);
+        if same && p != keep {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// Deletes the temporary files a crash left in `dir` (`.<name>.tmp` not written to for a minute).
+pub fn clean_temp(dir: &Path) {
+    let now = std::time::SystemTime::now();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !(name.starts_with('.') && name.ends_with(".tmp") && name.len() >= ".x.tmp".len()) || !e.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|m| now.duration_since(m).ok()).is_some_and(|d| d.as_secs() >= TEMP_AGE);
+        if old {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// At start in a folder of user files: set-asides older than `ASIDE_DAYS` and crash-left temporary files go (also
+/// in its `.sync-base`). `today`: the local date.
+pub fn clean_folder(dir: &Path, today: chrono::NaiveDate) {
+    for p in set_asides(dir) {
+        let date = p.file_name().and_then(|n| n.to_str()).and_then(aside_parts).map(|(_, d)| d);
+        if date.is_some_and(|d| (today - d).num_days() > ASIDE_DAYS) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    clean_temp(dir);
+    clean_temp(&crate::sync::base_dir(dir));
+}
+
+/// Folders cleaned since the app started (once each).
+static CLEANED: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+
+/// `clean_folder` once per folder per run, before its first read.
+fn clean_once(dir: &Path) {
+    let first = CLEANED.lock().unwrap().get_or_insert_with(HashSet::new).insert(dir.to_path_buf());
+    if first {
+        clean_folder(dir, local_now().date());
+    }
+}
+
 /// Reads a user file. See the module notes for what happens to one that doesn't read.
 pub fn load(path: &Path) -> Loaded {
     load_for_shell(path, false).0
@@ -71,6 +182,9 @@ pub fn load(path: &Path) -> Loaded {
 /// read and hand to `restore`, which gives the notice. Without `shell_restore` the notice is given here.
 pub fn load_for_shell(path: &Path, shell_restore: bool) -> (Loaded, Option<&'static str>) {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if let Some(d) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        clean_once(d);
+    }
     let text = match std::fs::read(path) {
         Ok(b) => String::from_utf8(b).ok(),
         Err(e) if e.kind() == ErrorKind::NotFound => return (Loaded::Missing, None),
@@ -194,14 +308,19 @@ pub fn aside_path(path: &Path, stamp: &str) -> PathBuf {
     }
 }
 
-fn stamp() -> String {
+/// The local date and time now (the system's zone; UTC when it can't be told).
+fn local_now() -> chrono::NaiveDateTime {
     use chrono::TimeZone;
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-    let Some(now) = chrono::DateTime::from_timestamp(secs, 0) else { return secs.to_string() };
+    let now = chrono::DateTime::from_timestamp(secs, 0).unwrap_or_default();
     match iana_time_zone::get_timezone().ok().and_then(|z| z.parse::<chrono_tz::Tz>().ok()) {
-        Some(tz) => tz.from_utc_datetime(&now.naive_utc()).format("%Y-%m-%d-%H%M%S").to_string(),
-        None => now.format("%Y-%m-%d-%H%M%S").to_string(),
+        Some(tz) => tz.from_utc_datetime(&now.naive_utc()).naive_local(),
+        None => now.naive_utc(),
     }
+}
+
+fn stamp() -> String {
+    local_now().format("%Y-%m-%d-%H%M%S").to_string()
 }
 
 /// Damaged files whose sync copy the app was asked for (`load_for_shell`), and where each was moved.
@@ -224,6 +343,7 @@ fn damaged(path: &Path, shell_restore: bool) -> (Loaded, Option<&'static str>) {
         }
         return (Loaded::Damaged(None), None);
     }
+    remove_older_asides(path, &to);
     if let Some(t) = folder_copy(path).and_then(|c| restored_text(path, &c)) {
         if save(path, &t).is_ok() {
             notice_restored(path, &to);

@@ -143,3 +143,24 @@ fn export_and_import_settings_files() {
     assert_eq!(c(json!({"fn":"syncImport","localDir": b.to_str().unwrap(), "text": text}))["changed"], json!([]));
     assert!(call(&json!({"fn":"syncImport","localDir": b.to_str().unwrap(), "text": "{}"}))["error"].is_string());
 }
+
+/// Settings' "damaged files kept aside" line and its Remove, over cz_call (every shell: `swift.userFilesAside`,
+/// `swift.userFilesAsideRemove`; the Mac and iPhone through cz_swift_call). Not an AI-control tool.
+#[test]
+fn damaged_files_kept_aside_line_and_remove() {
+    let d = temp("aside");
+    let dir = d.display().to_string();
+    let r = c(json!({"fn": "swift.userFilesAside", "dir": dir}));
+    assert_eq!((r["count"].clone(), r["text"].clone()), (json!(0), json!("")));
+    std::fs::write(d.join("layouts.json"), "{}").unwrap();
+    std::fs::write(d.join("layouts-damaged-2026-12-14-101010.json"), "x").unwrap();
+    std::fs::write(d.join("prefs-damaged-2026-12-13-101010-2.json"), "x").unwrap();
+    let r = c(json!({"fn": "swift.userFilesAside", "dir": dir}));
+    assert_eq!(r["text"], "2 damaged files kept aside");
+    assert_eq!(r["files"], json!(["layouts-damaged-2026-12-14-101010.json", "prefs-damaged-2026-12-13-101010-2.json"]));
+    let r = c(json!({"fn": "swift.userFilesAsideRemove", "dir": dir}));
+    assert_eq!((r["removed"].clone(), r["count"].clone()), (json!(2), json!(0)));
+    assert!(d.join("layouts.json").exists());
+    let tools = chartizer_ffi::control::tools().to_string();
+    assert!(!tools.contains("damaged") && !tools.contains("set_aside"), "not in AI control");
+}

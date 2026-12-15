@@ -190,7 +190,8 @@ copy when that copy reads; your device's own keys (the selected watchlist and la
 timeframe, column widths) are not taken from it. You are told ("restored from your sync folder"), and the damaged file
 is still kept next to the original (see [Settings and files](#settings-and-files)). On the Mac and iPhone, `prefs.json`
 holds the sync switch itself, so it isn't restored this way: turn sync back on and the next pass merges the
-folder's copy back in (nothing in the folder is deleted).
+folder's copy back in (nothing in the folder is deleted). Only the synced files themselves go to and from the folder:
+never a damaged copy kept aside, a temporary file or a `.bak`.
 
 ## Build
 
@@ -366,7 +367,8 @@ no new way into the phone).
    `{ "mcpServers": { "chartizer": { "command": "/path/to/chartizer-mcp" } } }`.
 
 What an agent can't do: read or change API keys, broker sign-ins, the FRED key or the AI-control switch itself; those
-stay with you in Settings (connecting a broker needs your keys and sign-in). It can't clear the cache either.
+stay with you in Settings (connecting a broker needs your keys and sign-in). It can't clear the cache or remove the
+damaged files kept aside either (both destructive).
 
 The agent gets one tool for each feature:
 
@@ -453,6 +455,13 @@ in the same folder, tells you, and starts from the defaults for that file (or fr
 [Sync between devices](#sync-between-devices)). Every file is saved whole (written to a temporary file, then renamed
 over the old one), so a crash mid-save leaves the previous version. The same rule runs on all five apps
 (`core/chartizer-core/src/userfile.rs`).
+
+Nothing piles up: only the newest damaged copy of each file is kept (an older one is deleted when a new one is set
+aside), damaged copies older than 30 days are deleted when the app starts, and so are temporary files a crash left
+between writing and renaming (`.<name>.tmp`, in the settings folder, its `.sync-base` and a sync folder the app writes
+itself). While any damaged copy is left, Settings → Data Sources (Cache) shows a line such as "1 damaged file kept
+aside" with **Remove…**, which deletes them after you confirm. **Clear cache** doesn't touch them, and AI control
+can't remove them.
 
 The cache (downloads only) is separate: see [Cache](#cache).
 

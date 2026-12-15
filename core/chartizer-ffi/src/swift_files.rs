@@ -23,7 +23,7 @@ const FNS: &[&str] = &[
     "strategiesLoad", "strategiesText", "strategySave", "strategyDelete", "portfoliosLoad", "portfoliosText", "portfolioName",
     "themesText", "themeUniqueName", "themeNormalize", "themeExport", "themeBuiltins", "themeApply", "themeColors",
     "pfEditor", "pfNormalize", "pfLookup", "pfRows", "pfValue", "pfBook", "pfSymbolName",
-    "userFileRead", "userFileRestore", "userFileSave", "userFileNotices",
+    "userFileRead", "userFileRestore", "userFileSave", "userFileNotices", "userFilesAside", "userFilesAsideRemove",
 ];
 
 fn known(f: &str) -> bool {
@@ -52,6 +52,14 @@ fn run(f: &str, v: &Value) -> R {
             Err(e) => json!({ "error": e.to_string() }),
         }),
         "userFileNotices" => Ok(json!({ "notices": userfile::take_notices() })),
+        // Damaged files kept aside in the app's folder ("dir"): Settings' line ("1 damaged file kept aside") and its
+        // Remove (after the person confirms). Not in AI control: removing them is destructive, like clearing the cache.
+        "userFilesAside" | "userFilesAsideRemove" => {
+            let dir = std::path::Path::new(st(&v["dir"]));
+            let removed = if f == "userFilesAsideRemove" { userfile::remove_set_asides(dir) } else { 0 };
+            let files: Vec<String> = userfile::set_asides(dir).iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
+            Ok(json!({ "count": files.len(), "text": userfile::set_asides_text(files.len()), "files": files, "removed": removed }))
+        }
         "wlLoad" => Ok(match wl::parse_swift(st(&v["text"])) {
             Some((lists, selected)) => Lists { lists, selected }.to_json(),
             None => json!({"lists": null}),

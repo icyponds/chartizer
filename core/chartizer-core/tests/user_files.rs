@@ -62,12 +62,109 @@ fn a_damaged_file_is_moved_aside_with_a_notice_and_never_written_over() {
     // The app saves its defaults: the damaged copy stays.
     userfile::save(&p, "{\"version\":1,\"watchlists\":[]}").unwrap();
     assert_eq!(std::fs::read_to_string(&kept).unwrap(), cut);
-    // A second damage the same second gets its own name.
+    // A second damage (the same second: its own name) keeps only the newest damaged copy.
     std::fs::write(&p, "not json").unwrap();
     let Loaded::Damaged(Some(k2)) = userfile::load(&p) else { panic!() };
     assert_ne!(k2, kept);
-    assert_eq!(std::fs::read_to_string(&kept).unwrap(), cut);
+    assert!(!kept.exists(), "the older damaged copy goes");
+    assert_eq!(std::fs::read_to_string(&k2).unwrap(), "not json");
+    assert_eq!(aside(&d, "watchlists"), vec![k2]);
+    let _ = userfile::take_notices();
     let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn set_aside_names() {
+    let d = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+    assert_eq!(userfile::aside_parts("watchlists-damaged-2026-12-14-093000.json"), Some(("watchlists.json".into(), d("2026-12-14"))));
+    assert_eq!(userfile::aside_parts("prefs-damaged-2026-01-02-000000-3.json"), Some(("prefs.json".into(), d("2026-01-02"))));
+    assert_eq!(userfile::aside_parts("curve-overlays-damaged-2026-01-02-000000"), Some(("curve-overlays".into(), d("2026-01-02"))));
+    for n in ["watchlists.json", "watchlists-damaged-.json", "watchlists-damaged-2026-13-01-000000.json", "x-damaged-2026-01-02-000000-a.json",
+              "-damaged-2026-01-02-000000.json", "x-damaged-2026-01-02-000000junk", "watchlists.json.bak", ".watchlists.json.tmp"] {
+        assert_eq!(userfile::aside_parts(n), None, "{n}");
+    }
+    assert_eq!(userfile::set_asides_text(0), "");
+    assert_eq!(userfile::set_asides_text(1), "1 damaged file kept aside");
+    assert_eq!(userfile::set_asides_text(3), "3 damaged files kept aside");
+}
+
+fn touch(p: &std::path::Path, text: &str, age_secs: u64) {
+    std::fs::write(p, text).unwrap();
+    let t = SystemTime::now() - std::time::Duration::from_secs(age_secs);
+    std::fs::File::options().write(true).open(p).unwrap().set_modified(t).unwrap();
+}
+
+/// At start: set-asides past 30 days (by the date in their name) and crash-left temporary files go; the rest stays.
+/// Settings' list and Remove; "Clear cache" never looks here (the cache is its own folder).
+#[test]
+fn old_set_asides_and_crash_leftovers_are_cleaned_at_start() {
+    let _turn = turn();
+    let dir = temp("clean");
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+    std::fs::create_dir_all(dir.join(".sync-base")).unwrap();
+    touch(&dir.join("watchlists.json"), "{\"watchlists\":[]}", 0);
+    touch(&dir.join("watchlists-damaged-2026-11-01-120000.json"), "x", 0); // 43 days: goes
+    touch(&dir.join("layouts-damaged-2026-11-14-120000.json"), "x", 90 * 86400); // 30 days (old modification time): stays
+    touch(&dir.join("prefs-damaged-2026-12-10-080000.json"), "x", 0); // 4 days: stays
+    touch(&dir.join(".watchlists.json.tmp"), "half", 3600); // a crash's leftover: goes
+    touch(&dir.join(".layouts.json.tmp"), "now", 0); // a save under way: stays
+    touch(&dir.join(".sync-base").join(".prefs.json.tmp"), "half", 3600);
+    touch(&dir.join("notes.tmp"), "not ours", 3600);
+    userfile::clean_folder(&dir, today);
+    assert_eq!(names(&dir), vec![".layouts.json.tmp", ".sync-base", "layouts-damaged-2026-11-14-120000.json", "notes.tmp",
+                                 "prefs-damaged-2026-12-10-080000.json", "watchlists.json"]);
+    assert!(names(&dir.join(".sync-base")).is_empty());
+    let left = userfile::set_asides(&dir);
+    assert_eq!(left.len(), 2);
+    assert_eq!(userfile::remove_set_asides(&dir), 2);
+    assert!(userfile::set_asides(&dir).is_empty());
+    assert!(dir.join("watchlists.json").exists(), "Remove takes only the set-asides");
+
+    // The first read in a folder cleans it (once per run): a set-aside from long ago goes before anything is read.
+    let fresh = temp("clean-first");
+    touch(&fresh.join("themes-damaged-2001-01-01-000000.json"), "x", 0);
+    touch(&fresh.join(".themes.json.tmp"), "half", 3600);
+    assert_eq!(userfile::load(&fresh.join("themes.json")), Loaded::Missing);
+    assert!(names(&fresh).is_empty(), "{:?}", names(&fresh));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&fresh);
+}
+
+/// The sync never takes or sends a set-aside, a temporary file or a `.bak`: only `sync::FILES` by name. A restore leaves
+/// nothing but the restored file and its one damaged copy, and saves leave no temporary file.
+#[test]
+fn the_sync_carries_only_the_users_files() {
+    let _turn = turn();
+    let (local, folder) = synced("strays", true);
+    std::fs::write(local.join("layouts.json"), r#"{"layouts":[]}"#).unwrap();
+    std::fs::write(local.join("layouts-damaged-2026-12-14-100000.json"), "x").unwrap();
+    std::fs::write(local.join(".layouts.json.tmp"), "half").unwrap();
+    std::fs::write(folder.join("watchlists.json"), LISTS).unwrap();
+    std::fs::write(folder.join("watchlists.json.bak"), LISTS).unwrap();
+    std::fs::write(folder.join("watchlists-damaged-2026-12-14-100000.json"), "x").unwrap();
+    std::fs::write(folder.join(".prefs.json.tmp"), "half").unwrap();
+    touch(&folder.join(".themes.json.tmp"), "a crash's leftover", 3600);
+    let (rep, _, _) = chartizer_core::sync::sync_folder(&local, Some(&folder), None);
+    assert!(rep.error.is_none(), "{:?}", rep.error);
+    // The folder gets layouts.json only; nothing of the folder's strays comes here.
+    assert_eq!(names(&folder), vec![".prefs.json.tmp", "layouts.json", "watchlists-damaged-2026-12-14-100000.json", "watchlists.json", "watchlists.json.bak"]);
+    assert_eq!(names(&local), vec![".layouts.json.tmp", ".sync-base", "layouts-damaged-2026-12-14-100000.json", "layouts.json", "sync.json", "watchlists.json"]);
+    // A second pass overwrites the folder's layouts.json: one .bak for it, no temporary file.
+    std::fs::write(local.join("layouts.json"), r#"{"layouts":[],"x":1}"#).unwrap();
+    let _ = chartizer_core::sync::sync_folder(&local, Some(&folder), None);
+    assert!(names(&folder).iter().all(|n| !n.ends_with(".tmp") || n == ".prefs.json.tmp"));
+    assert!(names(&folder).contains(&"layouts.json.bak".to_string()));
+
+    // A restore: the restored file and its one damaged copy, nothing else new.
+    let before = names(&local);
+    let p = local.join("watchlists.json");
+    std::fs::write(&p, r#"{"version":1,"watchl"#).unwrap();
+    assert!(matches!(userfile::load(&p), Loaded::Text(_)));
+    let after: Vec<String> = names(&local).into_iter().filter(|n| !before.contains(n)).collect();
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert!(after[0].starts_with("watchlists-damaged-"));
+    let _ = userfile::take_notices();
+    let _ = std::fs::remove_dir_all(local.parent().unwrap());
 }
 
 #[test]

@@ -160,6 +160,32 @@ fun CacheEntry() {
     )
 }
 
+/** Damaged copies of the user's files kept aside in the app's folder (chartizer_core::userfile: only the newest per
+ *  file, gone after 30 days): a line while any is left, and Remove after a confirmation. "Clear cache" doesn't touch
+ *  them. */
+@Composable
+fun DamagedFilesEntry(model: ChartModel) {
+    fun ask(fn: String) = call(JSONObject().put("fn", fn).put("dir", model.filesDir.absolutePath))?.let { runCatching { JSONObject(it).optString("text") }.getOrNull() } ?: ""
+    var text by remember { mutableStateOf(ask("swift.userFilesAside")) }
+    var confirm by remember { mutableStateOf(false) }
+    if (text.isEmpty()) return
+    ListItem(
+        headlineContent = { Text(text) },
+        trailingContent = { TextButton(onClick = { confirm = true }) { Text("Remove…") } },
+    )
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("Remove the damaged files kept aside?") },
+            text = { Text("They are copies of files that couldn't be read. This can't be undone.") },
+            confirmButton = {
+                TextButton(onClick = { confirm = false; text = ask("swift.userFilesAsideRemove") }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DataSourcesDialog(model: ChartModel, onDismiss: () -> Unit) {
