@@ -1,13 +1,32 @@
 #!/bin/bash
 # Builds the Mac app (the Swift package in apps/apple) into ./dist/Chartizer.app, or into $CHARTIZER_DIST/Chartizer.app
-# when that is set (a scratch folder, so a test build doesn't replace an installed copy). Needs Xcode Command Line Tools (xcode-select --install) and, for the Rust core
+# when that is set (a scratch folder, so a test build doesn't replace an installed copy).
+#   ./build.sh --install   builds in a temporary folder and moves the app to /Applications/Chartizer.app (replacing
+#                          the one there; refused while it is running), leaving no copy in the project.
+# Needs Xcode Command Line Tools (xcode-select --install) and, for the Rust core
 # (required: the platform-neutral logic, core/), rustup with the macOS targets (scripts/build-rust-core.sh says
 # which are missing).
 set -euo pipefail
 cd "$(dirname "$0")"
 PKG=apps/apple
 BUILD=$PKG/.build
-DIST=${CHARTIZER_DIST:-dist}
+INSTALL=0
+case "${1:-}" in
+  --install) INSTALL=1 ;;
+  "") ;;
+  *) echo "usage: ./build.sh [--install]" >&2; exit 2 ;;
+esac
+DEST=/Applications/Chartizer.app
+if [[ $INSTALL == 1 ]]; then
+  if pgrep -qf "^$DEST/Contents/MacOS/Chartizer( |$)"; then
+    echo "error: $DEST is running: quit Chartizer, then run ./build.sh --install again." >&2
+    exit 1
+  fi
+  DIST=$(mktemp -d "${TMPDIR:-/tmp}/chartizer-install.XXXXXX")
+  trap 'rm -rf "$DIST"' EXIT
+else
+  DIST=${CHARTIZER_DIST:-dist}
+fi
 if [[ "${CHARTIZER_RUST_CORE:-}" == "0" ]]; then
   echo "error: CHARTIZER_RUST_CORE=0 (the Swift-only app) is gone: the app needs the Rust core." >&2
   exit 1
@@ -46,4 +65,14 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 codesign --force -s - "$APP"
 du -sh "$APP"
-echo "Built $APP"
+if [[ $INSTALL == 1 ]]; then
+  if pgrep -qf "^$DEST/Contents/MacOS/Chartizer( |$)"; then
+    echo "error: Chartizer was opened during the build: quit it, then run ./build.sh --install again." >&2
+    exit 1
+  fi
+  rm -rf "$DEST"
+  ditto "$APP" "$DEST"
+  echo "Installed $DEST"
+else
+  echo "Built $APP"
+fi

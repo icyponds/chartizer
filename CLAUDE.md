@@ -3,8 +3,10 @@
 A charting app on one Rust core (`core/`) with five native apps: Mac and iPhone (SwiftUI, `apps/apple`), Linux
 (GTK 4 / libadwaita, `apps/linux`), Windows (WinUI 3, `apps/windows`) and Android (Compose, `apps/android`). The core
 has the logic; each app is a native shell over it. What each platform has: `docs/parity.md`. Build the Mac app with
-`./build.sh` (produces `dist/Chartizer.app`, the owner's installed copy: for a test build set
-`CHARTIZER_DIST=<scratch dir>`, which `./build-ios.sh` takes too); the Swift package is `apps/apple`
+`./build.sh` (produces `dist/Chartizer.app`; for a test build set `CHARTIZER_DIST=<scratch dir>`, which
+`./build-ios.sh` takes too). The owner's installed copy is `/Applications/Chartizer.app`, put there by
+`./build.sh --install` (builds in a temporary folder, refused while it runs, leaves no copy in the project): only on the
+owner's say, never as a test step; the Swift package is `apps/apple`
 (`swift test --package-path apps/apple`).
 
 ## Layout
@@ -57,7 +59,7 @@ has the logic; each app is a native shell over it. What each platform has: `docs
 - Linked against the macOS 26+ SDK (build.sh records it with vtool), a copy launched in the background (`open -g`)
   opens no window until it gets a reopen event: `osascript -e 'tell application id "<bundle id>" to reopen'`.
 - Test copies go through `scripts/test-copy.sh` only: `start <name> [app] [-- KEY=VALUE …]` copies the built app
-  (default `dist/Chartizer.app`; it builds nothing) to `.test-copies/<name>/` (gitignored) with bundle id
+  (default `dist/Chartizer.app`, never the installed one; it builds nothing) to `.test-copies/<name>/` (gitignored) with bundle id
   `local.chartizer.tc-<name>`, launches it hidden and prints its pid and control socket (drive it with
   `CHARTIZER_SOCKET=<socket> …/chartizer-mcp`); `run <name> [app] [-- KEY=VALUE …]` runs one in the foreground (for
   output such as `CHARTIZER_VALIDATE`) and cleans up; `stop <name>` quits it and removes its folder and everything

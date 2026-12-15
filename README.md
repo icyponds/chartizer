@@ -211,8 +211,9 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aar
 
 ```sh
 ./build.sh          # builds dist/Chartizer.app (builds the Rust core first: scripts/build-rust-core.sh)
-CHARTIZER_DIST=/tmp/out ./build.sh   # the same, into /tmp/out/Chartizer.app (./build-ios.sh takes it too)
-./clean.sh          # removes apps/apple/.build, apps/apple/build, the generated iOS project and dist except dist/Chartizer.app (never deleted)
+./build.sh --install   # builds and moves it to /Applications/Chartizer.app (refused while Chartizer runs); no copy left in dist
+CHARTIZER_DIST=/tmp/out ./build.sh   # the same as the first, into /tmp/out/Chartizer.app (./build-ios.sh takes it too)
+./clean.sh          # removes apps/apple/.build, apps/apple/build, the generated iOS project and dist (not /Applications)
 open dist/Chartizer.app
 ```
 
