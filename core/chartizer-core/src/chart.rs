@@ -1222,8 +1222,14 @@ fn line_path_xy(x0: f64, x1: f64, y: f64) -> Vec<Seg> {
 
 /// A moving average's values on the bars (IndicatorStyle.swift `MovingAverage.values`).
 pub fn moving_average(bars: &[Bar], kind: crate::indicators::MaKind, length: usize, source: crate::indicators::PriceSource, offset: i64) -> Vec<f64> {
-    let v = kind.compute(&source.values(bars), length, &bars.iter().map(|b| b.volume).collect::<Vec<_>>());
-    shifted(&v, offset)
+    // Volumes only for the one kind that reads them; no copy when nothing shifts.
+    let volume: Vec<f64> = if kind == crate::indicators::MaKind::Vwma { bars.iter().map(|b| b.volume).collect() } else { vec![] };
+    let v = kind.compute(&source.values(bars), length, &volume);
+    if offset == 0 {
+        v
+    } else {
+        shifted(&v, offset)
+    }
 }
 
 /// Values moved `k` bars to the right (left when negative), NaN where nothing moved in.

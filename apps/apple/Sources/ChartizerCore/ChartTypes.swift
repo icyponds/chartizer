@@ -17,8 +17,6 @@ enum ChartType: String, Codable, CaseIterable, Identifiable {
         case .columns: "chart.bar"; case .highLow: "arrow.up.and.down"
         }
     }
-    /// Types drawn from candle bodies (whose colors the candle settings control).
-    var usesCandles: Bool { [.candles, .hollow, .heikinAshi, .volumeCandles].contains(self) }
     var usesLine: Bool { [.line, .lineMarkers, .step, .area, .hlcArea, .baseline].contains(self) }
 }
 

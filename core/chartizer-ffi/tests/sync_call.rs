@@ -4,10 +4,31 @@ use chartizer_ffi::call;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
-fn temp(tag: &str) -> PathBuf {
+/// They share the pending folder pass (sync_call.rs PENDING).
+/// Run in parallel they would change it under each other, so the tests here take turns.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A fresh temp folder for one test, removed when the test ends (also when it fails).
+struct Temp(PathBuf);
+impl std::ops::Deref for Temp {
+    type Target = std::path::Path;
+    fn deref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn temp(tag: &str) -> Temp {
     let d = std::env::temp_dir().join(format!("cz-synccall-{tag}-{}-{:?}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
     std::fs::create_dir_all(&d).unwrap();
-    d
+    Temp(d)
 }
 
 fn c(v: Value) -> Value {
@@ -18,6 +39,7 @@ fn c(v: Value) -> Value {
 
 #[test]
 fn switch_folder_pass_and_reset() {
+    let _serial = serial();
     let (dev, folder) = (temp("dev"), temp("folder"));
     let d = dev.to_str().unwrap();
     std::fs::write(dev.join("watchlists.json"), r#"{"version":1,"watchlists":[{"id":"A","name":"Watchlist","symbols":["SPY"]}]}"#).unwrap();
@@ -60,6 +82,7 @@ fn switch_folder_pass_and_reset() {
 
 #[test]
 fn remote_flow() {
+    let _serial = serial();
     let dev = temp("saf");
     let d = dev.to_str().unwrap();
     std::fs::write(dev.join("prefs.json"), r#"{"chart.rightMargin": 6}"#).unwrap();
@@ -83,6 +106,7 @@ fn remote_flow() {
 
 #[test]
 fn overlay() {
+    let _serial = serial();
     let r = c(json!({"fn":"syncOverlay","file": r#"{"chartStyle":{"x":1},"studies":[1]}"#, "value": {"studies": []}}));
     let v: Value = serde_json::from_str(r["text"].as_str().unwrap()).unwrap();
     // Another device's keys are kept, and the keys the Mac's settings.json needs are added.
@@ -94,6 +118,7 @@ fn overlay() {
 
 #[test]
 fn export_and_import_settings_files() {
+    let _serial = serial();
     let (a, b) = (temp("exp-a"), temp("exp-b"));
     std::fs::write(a.join("watchlists.json"), r#"{"version":1,"watchlists":[{"id":"A","name":"Watchlist","symbols":["SPY","QQQ"]}],"selectedListID":"A"}"#).unwrap();
     std::fs::write(a.join("chart.json"), r#"{"magnet":true,"symbol":"AAPL"}"#).unwrap();

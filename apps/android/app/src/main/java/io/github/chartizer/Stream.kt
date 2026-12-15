@@ -74,9 +74,16 @@ fun StreamEffect(model: ChartModel, demo: Boolean, flashHook: String?, extHook: 
             call(JSONObject().put("fn", "streamSet").put("symbols", JSONArray(symbols)).put("active", active).put("demo", demo).put("flash", flashOn))
         }
     }
-    LaunchedEffect(Unit) {
-        while (true) {
-            withContext(Dispatchers.IO) { streamCall(JSONObject().put("fn", "streamPoll")) }?.let { model.applyStream(it) }
+    // Read only while the app is in front: the core keeps the latest quotes, so the first read on return has them
+    // all; the ticks seen while away don't flash then.
+    LaunchedEffect(active) {
+        var first = true
+        while (active) {
+            withContext(Dispatchers.IO) { streamCall(JSONObject().put("fn", "streamPoll")) }?.let {
+                if (first) it.remove("flash")
+                first = false
+                model.applyStream(it)
+            }
             delay(250)
         }
     }

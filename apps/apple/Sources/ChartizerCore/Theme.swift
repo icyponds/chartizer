@@ -194,7 +194,7 @@ struct CustomTheme: Codable, Identifiable, Equatable, Sendable {
     private init() { families = Self.load() }
 
     static func load() -> [CustomTheme] {
-        guard let d = try? Data(contentsOf: url) else { return [] }
+        guard let d = UserFile.read(url) else { return [] }
         return (try? JSONDecoder().decode([CustomTheme].self, from: d)) ?? []
     }
     func reload() { let f = Self.load(); if f != families { families = f; ThemeState.shared.revision += 1 } }
@@ -203,7 +203,7 @@ struct CustomTheme: Codable, Identifiable, Equatable, Sendable {
         ThemeState.shared.revision += 1
         guard let t = Self.text(f) else { return }
         try? FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data(t.utf8).write(to: Self.url, options: .atomic)
+        UserFile.write(Data(t.utf8), to: Self.url)
     }
 
     /// themes.json's text (the Rust core writes it as Swift's encoder did).
@@ -486,20 +486,6 @@ struct ThemePicker: View {
                 store.pickFamily(t.id)
             } catch { importError = error.localizedDescription }
         }
-    }
-}
-
-extension Color {
-    /// Light enough that black text reads better on it than white.
-    var isLight: Bool {
-        #if os(macOS)
-        guard let c = NSColor(self).usingColorSpace(.sRGB) else { return false }
-        let (r, g, b) = (c.redComponent, c.greenComponent, c.blueComponent)
-        #else
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
-        #endif
-        return 0.299 * r + 0.587 * g + 0.114 * b > 0.62
     }
 }
 

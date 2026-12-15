@@ -18,7 +18,7 @@ fn path() -> std::path::PathBuf {
 }
 
 fn read() -> Value {
-    std::fs::read_to_string(path()).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}))
+    crate::user_read(path()).and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}))
 }
 
 /// The saved candle width of chart `i` (else the last one saved for any chart).
@@ -50,7 +50,7 @@ pub fn save_now(state: &Shared) {
     v[i.to_string()] = json!(w);
     v["*"] = json!(w);
     let _ = std::fs::create_dir_all(config_dir());
-    let _ = std::fs::write(path(), v.to_string());
+    crate::user_write(path(), v.to_string());
 }
 
 /// Saves the zoom once the person has stopped zooming for a moment.

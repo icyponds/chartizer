@@ -124,7 +124,7 @@ final class LocalPrefs: @unchecked Sendable {
 
     private init() {
         file = Self.url
-        if let d = try? Data(contentsOf: Self.url), load(String(decoding: d, as: UTF8.self)) { return }
+        if let d = UserFile.read(Self.url), load(String(decoding: d, as: UTF8.self)) { return }
         // First run with this file: bring over what earlier versions kept in the app's preferences.
         for k in ["chart.eth", "tf.favorites", "chart.hidden", "watchlist.collapsed", "watchlist.colWidths",
                   "flashTicks", "aiControl", "secContact", "fin.tab", "curve.overlays"] {
@@ -167,7 +167,7 @@ final class LocalPrefs: @unchecked Sendable {
 
     /// Re-reads prefs.json (after a sync brought in another device's changes).
     func reload() {
-        guard let f = file, let d = try? Data(contentsOf: f) else { return }
+        guard let f = file, let d = UserFile.read(f) else { return }
         load(String(decoding: d, as: UTF8.self))
     }
 
@@ -199,7 +199,7 @@ final class LocalPrefs: @unchecked Sendable {
         lock.lock(); resolved = s.resolved; lock.unlock()
         guard let f = file else { return }
         try? FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data(s.text.utf8).write(to: f, options: .atomic)
+        UserFile.write(Data(s.text.utf8), to: f)
     }
 }
 

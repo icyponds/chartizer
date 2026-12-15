@@ -17,8 +17,9 @@ use std::rc::Rc;
 thread_local! {
     /// Each window's Feed button, by its state (crate::windows::key).
     static BUTTON: RefCell<HashMap<usize, gtk::MenuButton>> = RefCell::new(HashMap::new());
-    /// Each window's funding / open interest line under the legend, and which symbol it is for.
-    static PERP: RefCell<HashMap<usize, (gtk::Label, String)>> = RefCell::new(HashMap::new());
+    /// Each window's funding / open interest line under the legend (weak, so a closed tab's line goes and its timer
+    /// stops), and which symbol it is for.
+    static PERP: RefCell<HashMap<usize, (glib::WeakRef<gtk::Label>, String)>> = RefCell::new(HashMap::new());
 }
 
 fn prefs_path() -> std::path::PathBuf {
@@ -63,6 +64,7 @@ pub fn sync(state: &Shared) {
     let hit = PERP.with(|p| {
         let mut p = p.borrow_mut();
         let (l, cur) = p.get_mut(&key)?;
+        let l = l.upgrade()?;
         let next = perp.clone().unwrap_or_default();
         (*cur != next).then(|| {
             *cur = next;
@@ -98,14 +100,24 @@ pub fn perp_label(state: &Shared) -> gtk::Label {
     let l = gtk::Label::builder().xalign(0.0).halign(gtk::Align::Start).margin_start(10).visible(false).css_classes(["caption", "dim-label", "numeric"]).build();
     l.set_can_target(false);
     let key = crate::windows::key(state);
-    PERP.with(|p| p.borrow_mut().insert(key, (l.clone(), String::new())));
+    PERP.with(|p| p.borrow_mut().insert(key, (l.downgrade(), String::new())));
     sync(state);
     let l2 = l.downgrade();
     glib::timeout_add_seconds_local(30, move || {
         // Until the window closes.
         let Some(l2) = l2.upgrade() else {
-            PERP.with(|p| p.borrow_mut().remove(&key));
-            BUTTON.with(|b| b.borrow_mut().remove(&key));
+            // Unless a newer tab took over the key (the state's address) and has its own line.
+            let gone = PERP.with(|p| {
+                let mut p = p.borrow_mut();
+                let dead = p.get(&key).is_some_and(|(w, _)| w.upgrade().is_none());
+                if dead {
+                    p.remove(&key);
+                }
+                dead
+            });
+            if gone {
+                BUTTON.with(|b| b.borrow_mut().remove(&key));
+            }
             return glib::ControlFlow::Break;
         };
         let perp = PERP.with(|p| p.borrow().get(&key).map(|(_, s)| s.clone())).filter(|s| !s.is_empty());
@@ -117,11 +129,11 @@ pub fn perp_label(state: &Shared) -> gtk::Label {
 
 /// An index name's source picked (None: automatic), saved in prefs.json.
 fn choose_index(state: &Shared, ui: &Rc<Ui>, symbol: &str, feed: Option<&str>) {
-    let old = std::fs::read_to_string(prefs_path()).unwrap_or_default();
+    let old = crate::user_read(prefs_path()).unwrap_or_default();
     let r = chartizer_ffi::call(&serde_json::json!({"fn": "indexFeedSet", "prefs": old, "symbol": symbol, "feed": feed.unwrap_or("automatic")}));
     let Some(next) = r["prefs"].as_str() else { return };
     let _ = std::fs::create_dir_all(config_dir());
-    let _ = std::fs::write(prefs_path(), next);
+    crate::user_write(prefs_path(), next);
     crate::undo::changed();
     chartizer_data::crypto::load_feeds(next);
     sync(state);
@@ -177,10 +189,10 @@ fn index_menu(body: &gtk::Box, pop: &gtk::Popover, state: &Shared, ui: &Rc<Ui>, 
 }
 
 fn choose(state: &Shared, ui: &Rc<Ui>, symbol: &str, feed: Option<&str>) {
-    let old = std::fs::read_to_string(prefs_path()).unwrap_or_default();
+    let old = crate::user_read(prefs_path()).unwrap_or_default();
     let next = chartizer_core::crypto::set_feed_in_prefs(&old, symbol, feed);
     let _ = std::fs::create_dir_all(config_dir());
-    let _ = std::fs::write(prefs_path(), &next);
+    crate::user_write(prefs_path(), &next);
     crate::undo::changed();
     chartizer_data::crypto::load_feeds(&next);
     sync(state);
@@ -189,7 +201,7 @@ fn choose(state: &Shared, ui: &Rc<Ui>, symbol: &str, feed: Option<&str>) {
 
 /// The header button; reads the saved choices.
 pub fn button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
-    chartizer_data::crypto::load_feeds(&std::fs::read_to_string(prefs_path()).unwrap_or_default());
+    chartizer_data::crypto::load_feeds(&crate::user_read(prefs_path()).unwrap_or_default());
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).margin_top(8).margin_bottom(8).margin_start(8).margin_end(8).build();
     let scroll = gtk::ScrolledWindow::builder().child(&body).propagate_natural_height(true).max_content_height(520).hscrollbar_policy(gtk::PolicyType::Never).build();
     let pop = gtk::Popover::builder().child(&scroll).build();

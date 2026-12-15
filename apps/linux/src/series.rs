@@ -51,14 +51,14 @@ fn remove(state: &Shared, ui: &Rc<Ui>, key: &str) {
 /// it to every chart of the grid.
 fn save_layers(state: &Shared, layers: &Value) {
     let p = config_dir().join("prefs.json");
-    let mut m = std::fs::read_to_string(&p).ok().and_then(|t| chartizer_core::prefs::parse_file(&t)).unwrap_or_default();
+    let mut m = crate::user_read(&p).and_then(|t| chartizer_core::prefs::parse_file(&t)).unwrap_or_default();
     if layers.as_array().is_some_and(|a| !a.is_empty()) {
         m.insert("chart.layers".into(), layers.clone());
     } else {
         m.remove("chart.layers");
     }
     let _ = std::fs::create_dir_all(config_dir());
-    let _ = std::fs::write(&p, chartizer_core::prefs::file_text(&m));
+    crate::user_write(&p, chartizer_core::prefs::file_text(&m));
     crate::undo::changed();
     crate::prefs::apply_all(state, &json!({"chart.layers": layers}));
 }

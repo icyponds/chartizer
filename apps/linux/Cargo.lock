@@ -317,7 +317,6 @@ dependencies = [
  "chartizer-core",
  "chartizer-data",
  "chartizer-ffi",
- "chrono-tz",
  "gtk4",
  "keyring",
  "libadwaita",

@@ -6,8 +6,16 @@ use chartizer_data::logos::{self, Fetch};
 use chartizer_data::{cache, net};
 use std::sync::{Arc, Mutex};
 
+/// They share the cache folder (net.rs set_cache_dir).
+/// Run in parallel they would change it under each other, so the tests here take turns.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 fn cache_rules() {
+    let _serial = serial();
     let dir = std::env::temp_dir().join(format!("cz-cache-rules-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

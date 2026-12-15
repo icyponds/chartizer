@@ -58,7 +58,7 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
 
 fn content(cs: Rc<Vec<CurveContract>>, dark: bool) -> gtk::ScrolledWindow {
     let t = now();
-    let saved = env("CHARTIZER_CURVE_OVERLAYS").or_else(|| std::fs::read_to_string(overlays_path()).ok()).unwrap_or_else(|| "1M".into());
+    let saved = env("CHARTIZER_CURVE_OVERLAYS").or_else(|| crate::user_read(overlays_path())).unwrap_or_else(|| "1M".into());
     let overlays = Rc::new(RefCell::new(curve_view::parse_overlays(&saved)));
     let hover = Rc::new(Cell::new(None::<usize>));
     let root = gtk::Box::new(gtk::Orientation::Vertical, 14);
@@ -103,7 +103,7 @@ fn content(cs: Rc<Vec<CurveContract>>, dark: bool) -> gtk::ScrolledWindow {
             let ordered: Vec<Overlay> = Overlay::ALL.into_iter().filter(|x| v.contains(x)).collect();
             *v = ordered;
             let _ = std::fs::create_dir_all(crate::config_dir());
-            let _ = std::fs::write(overlays_path(), v.iter().map(|x| x.id()).collect::<Vec<_>>().join(","));
+            crate::user_write(overlays_path(), v.iter().map(|x| x.id()).collect::<Vec<_>>().join(","));
             area.queue_draw();
         });
         row.append(&c);

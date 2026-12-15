@@ -90,6 +90,24 @@ pub(crate) fn config_dir() -> PathBuf {
     glib::user_config_dir().join("chartizer")
 }
 
+/// Reads one of the user's files (chartizer_core::userfile): one that doesn't read is moved aside next to itself and
+/// the user told (`show_file_notices`), never written over; None when it is missing or was moved aside.
+pub(crate) fn user_read(p: impl AsRef<std::path::Path>) -> Option<String> {
+    chartizer_core::userfile::read(p.as_ref())
+}
+
+/// Saves one of the user's files whole (temporary file + rename); a failure is told through the same notices.
+pub(crate) fn user_write(p: impl AsRef<std::path::Path>, text: impl AsRef<str>) {
+    let _ = chartizer_core::userfile::save(p.as_ref(), text.as_ref());
+}
+
+/// Shows the user-file notices (a damaged file moved aside, a save that failed) as toasts that stay until closed.
+fn show_file_notices(ui: &Ui) {
+    for n in chartizer_core::userfile::take_notices() {
+        ui.toast.add_toast(adw::Toast::builder().title(glib::markup_escape_text(&n)).timeout(0).build());
+    }
+}
+
 pub(crate) fn random_bytes() -> [u8; 16] {
     use std::hash::{BuildHasher, Hasher};
     let mut out = [0u8; 16];
@@ -103,7 +121,7 @@ pub(crate) fn random_bytes() -> [u8; 16] {
 
 fn load_lists() -> WatchlistFile {
     let p = config_dir().join("watchlists.json");
-    std::fs::read_to_string(&p).ok().and_then(|s| WatchlistFile::parse(&s)).unwrap_or_else(|| {
+    crate::user_read(&p).and_then(|s| WatchlistFile::parse(&s)).unwrap_or_else(|| {
         let id = watchlist::uuid_from(random_bytes());
         WatchlistFile { version: 1, watchlists: watchlist::defaults(id.clone()), selected_list_id: Some(id) }
     })
@@ -112,7 +130,7 @@ fn load_lists() -> WatchlistFile {
 pub(crate) fn save_lists(f: &WatchlistFile) {
     let d = config_dir();
     let _ = std::fs::create_dir_all(&d);
-    let _ = std::fs::write(d.join("watchlists.json"), f.to_json());
+    crate::user_write(d.join("watchlists.json"), f.to_json());
     undo::changed();
 }
 
@@ -507,6 +525,13 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
     page.set_title("Chartizer");
 
     let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone(), list_tabs, legend_box: legend_box.clone(), tf, scale: scale_capsule, type_drop: type_drop.clone(), syncing: Default::default(), refresh_studies: RefCell::new(None), compare_chips: compare_chips.clone(), compare_list: gtk::Box::new(gtk::Orientation::Vertical, 2), refresh_tools: RefCell::new(None), split: split.clone(), search: search.clone(), actions: actions.clone(), shortcuts, tabs: tabs.clone(), breakpoint: bp });
+    {
+        let ui = ui.clone();
+        glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
+            show_file_notices(&ui);
+            glib::ControlFlow::Continue
+        });
+    }
     timeframes::install(&state, &ui);
     scale::install(&state, &ui);
     let style_btn = style::button(&state, &ui);
@@ -962,15 +987,21 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
         }
     }
     // Debug hook: CHARTIZER_WATCHLIST_OPS, a JSON array of watchlist edits applied at start (CI screenshots).
+    // The first run writes the default lists; a file that doesn't read (half-written, a sync conflict) is left as
+    // it is rather than replaced by the defaults.
+    let mut save = crate::user_read(config_dir().join("watchlists.json")).is_none();
     if let Some(ops) = env("CHARTIZER_WATCHLIST_OPS").and_then(|j| serde_json::from_str::<Vec<serde_json::Value>>(&j).ok()) {
         // Once per config folder: a list it makes (by id) that is already there means the edits ran before.
         let done = ops.iter().any(|op| op["op"] == "newList" && op["id"].as_str().is_some_and(|id| state.borrow().lists.watchlists.iter().any(|w| w.id == id)));
         for op in ops.into_iter().filter(|_| !done) {
             state.borrow_mut().lists.apply(&op);
+            save = true;
         }
         lists::rebuild_menu(&state, &ui);
     }
-    save_lists(&state.borrow().lists);
+    if save {
+        save_lists(&state.borrow().lists);
+    }
     lists::collapse_hook(&state);
     lists::list_symbols_hook(&state);
     fill_list(&state, &ui);

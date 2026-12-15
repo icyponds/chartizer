@@ -22,93 +22,25 @@ enum LogoKind: Equatable {
     indirect case pair(LogoKind, LogoKind)    // formulas: first leg, half-overlapped by the second
 }
 
+/// Which logo a symbol gets: the core's rule (chartizer_core::logo, "logoKind"), as every shell draws it.
 enum LogoResolver {
-    private static func flag(_ cc: String) -> String {
-        String(String.UnicodeScalarView(cc.uppercased().unicodeScalars.compactMap { UnicodeScalar(127397 + $0.value) }))
-    }
-
-    private static let usIndices: Set<String> = ["SPX", "NDX", "DJI", "RUT", "IXIC", "SPX500", "NAS100", "US30", "ES1!", "NQ1!",
-                                                  "YM1!", "RTY1!", "DXY", "ZT1!", "ZF1!", "ZN1!", "ZB1!", "UB1!", "TNX"]
-    private static let countryIndices: [String: String] = ["NIKKEI": "JP", "NI225": "JP", "KOSPI": "KR", "DAX": "DE", "UKX": "GB",
-                                                            "CAC40": "FR", "HSI": "HK", "SX5E": "EU", "STOXX50E": "EU"]
-    private static let bondPrefix: [String: String] = ["US": "US", "DE": "DE", "JP": "JP", "GB": "GB", "IT": "IT", "FR": "FR",
-                                                       "CN": "CN", "ES": "ES", "CA": "CA", "AU": "AU", "KR": "KR", "IN": "IN", "BR": "BR", "CH": "CH"]
-
     static func kind(_ raw: String) -> LogoKind {
-        let u = raw.uppercased().trimmingCharacters(in: .whitespaces)
-        if let e = Expr.parse(u) {
-            let legs = e.orderedSymbols
-            let a = legs.first.map(kind) ?? .letter("?")
-            return legs.count > 1 ? .pair(a, kind(legs[1])) : a
-        }
-        let parts = u.split(separator: ":").map(String.init)
-        let exch = parts.count > 1 ? parts[0] : ""
-        let sym = parts.last ?? u
-
-        // Volatility indices
-        if ["VIX", "VX1!", "MOVE"].contains(sym) || SymbolMap.dvolCurrency(u) != nil {
-            return .symbol("waveform.path.ecg", Color(hex: "#7E57C2"))
-        }
-        // Crypto
-        if let c = CapSeries.of(u) {
-            switch c {
-            case .total, .total2, .total3, .others, .othersD: return .symbol("globe", Color(hex: "#2962FF"))
-            default: return coin(String(c.rawValue.split(separator: ".")[0]))
-            }
-        }
-        if let p = SymbolMap.cryptoProduct(u), let base = p.split(separator: "-").first { return coin(String(base)) }
-
-        // Bonds, yields, rates, US economic series
-        if let series = SymbolMap.fredSeries(u) {
-            if series.hasPrefix("IRLTLT01"), series.count >= 10 {
-                let cc = String(series.dropFirst(8).prefix(2))
-                return .flag(flag(cc == "EA" ? "EU" : cc))
-            }
-            return .flag(flag("US"))
-        }
-        if sym.range(of: "^[A-Z]{2}[0-9]{2}M?Y$", options: .regularExpression) != nil, let cc = bondPrefix[String(sym.prefix(2))] {
-            return .flag(flag(cc))
-        }
-        if usIndices.contains(sym) || IndexCFD.family(u) != nil { return .flag(flag("US")) }
-        if let cc = countryIndices[sym] { return .flag(flag(cc)) }
-        if (exch == "SSE" || exch == "SZSE") && sym.hasPrefix("000") && exch == "SSE" { return .flag(flag("CN")) }
-        if exch == "SZSE" && sym.hasPrefix("399") { return .flag(flag("CN")) }
-
-        // Commodities (by Yahoo futures root)
-        let y = SymbolMap.yahoo(u)
-        if y.hasSuffix("=F") || FuturesInfo.of(u) != nil {
-            // Any contract of a root (ZC1!, ZC2!, ZCZ6) gets the root's icon.
-            let root = FuturesInfo.of(u)?.root ?? String(y.dropLast(2))
-            switch root {
-            case "CL", "BZ", "RB", "HO": return .symbol("drop.fill", Color(hex: "#3E2723"))
-            case "NG": return .symbol("flame.fill", Color(hex: "#FF6D00"))
-            case "GC", "MGC": return .metal("Au", Color(hex: "#D4AF37"))
-            case "SI", "SIL": return .metal("Ag", Color(hex: "#A8A9AD"))
-            case "HG": return .metal("Cu", Color(hex: "#B87333"))
-            case "PL": return .metal("Pt", Color(hex: "#8E9AA6"))
-            case "PA": return .metal("Pd", Color(hex: "#9FA8B3"))
-            case "ZC", "ZW", "ZS", "ZM", "ZL", "ZO", "KE": return .symbol("leaf.fill", Color(hex: "#7CB342"))
-            case "KC": return .symbol("cup.and.saucer.fill", Color(hex: "#6D4C41"))
-            case "CC": return .symbol("takeoutbag.and.cup.and.straw.fill", Color(hex: "#5D4037"))
-            case "SB": return .symbol("cube.fill", Color(hex: "#90A4AE"))
-            case "CT": return .symbol("cloud.fill", Color(hex: "#B0BEC5"))
-            case "LE", "GF", "HE": return .symbol("pawprint.fill", Color(hex: "#8D6E63"))
-            default: return .symbol("shippingbox.fill", Color(hex: "#78909C"))
-            }
-        }
-        if y.hasPrefix("^") { return .letter(String(sym.prefix(1))) }
-        if SymbolMap.unsupported(u) { return .letter(String(sym.prefix(1))) }
-
-        // Stocks / ETFs
-        let enc = y.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? y
-        var urls = [URL(string: "https://financialmodelingprep.com/image-stock/\(enc).png")!]
-        if !y.contains(".") { urls.append(URL(string: "https://assets.parqet.com/logos/symbol/\(enc)?format=png")!) }
-        return .remote(key: y, urls: urls)
+        RustCore.call("logoKind", ["symbol": raw]).flatMap(decode) ?? .letter(String(raw.trimmingCharacters(in: .whitespaces).uppercased().prefix(1)))
     }
 
-    private static func coin(_ base: String) -> LogoKind {
-        let b = base.lowercased()
-        return .remote(key: "coin-" + b, urls: [URL(string: "https://assets.coincap.io/assets/icons/\(b)@2x.png")!])
+    private static func decode(_ d: [String: Any]) -> LogoKind? {
+        let text = d["text"] as? String ?? ""
+        switch d["kind"] as? String {
+        case "remote": return .remote(key: d["key"] as? String ?? "", urls: (d["urls"] as? [String] ?? []).compactMap(URL.init(string:)))
+        case "flag": return .flag(text)
+        case "symbol": return .symbol(d["sf"] as? String ?? "", Color(hex: d["color"] as? String ?? ""))
+        case "metal": return .metal(text, Color(hex: d["color"] as? String ?? ""))
+        case "letter": return .letter(text)
+        case "pair":
+            guard let a = (d["a"] as? [String: Any]).flatMap(decode), let b = (d["b"] as? [String: Any]).flatMap(decode) else { return nil }
+            return .pair(a, b)
+        default: return nil
+        }
     }
 }
 

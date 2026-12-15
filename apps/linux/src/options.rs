@@ -39,7 +39,7 @@ impl St {
 
 /// prefs.json, where the chain's columns and the two-sided filter are kept (the Mac's keys).
 fn prefs_map() -> serde_json::Map<String, Value> {
-    std::fs::read_to_string(crate::config_dir().join("prefs.json")).ok().and_then(|t| chartizer_core::prefs::parse_file(&t)).unwrap_or_default()
+    crate::user_read(crate::config_dir().join("prefs.json")).and_then(|t| chartizer_core::prefs::parse_file(&t)).unwrap_or_default()
 }
 
 fn set_pref(key: &str, v: Option<Value>) {
@@ -49,7 +49,7 @@ fn set_pref(key: &str, v: Option<Value>) {
         None => m.remove(key),
     };
     let _ = std::fs::create_dir_all(crate::config_dir());
-    let _ = std::fs::write(crate::config_dir().join("prefs.json"), chartizer_core::prefs::file_text(&m));
+    crate::user_write(crate::config_dir().join("prefs.json"), chartizer_core::prefs::file_text(&m));
     crate::undo::changed();
 }
 
@@ -200,10 +200,10 @@ pub fn show_builder(ui: &Rc<Ui>) {
 /// Mac's), or loads / deletes a saved one.
 fn strategies(command: &str, name: &str) -> Value {
     let path = crate::config_dir().join("strategies.json");
-    let r = chartizer_ffi::control::run(None, &json!({"command": command, "args": {"name": name}, "state": {"localDir": crate::config_dir(), "strategies": std::fs::read_to_string(&path).unwrap_or_default(), "shellUndo": true}}));
+    let r = chartizer_ffi::control::run(None, &json!({"command": command, "args": {"name": name}, "state": {"localDir": crate::config_dir(), "strategies": crate::user_read(&path).unwrap_or_default(), "shellUndo": true}}));
     if let Some(text) = r["changes"]["strategies"].as_str() {
         let _ = std::fs::create_dir_all(crate::config_dir());
-        let _ = std::fs::write(&path, text);
+        crate::user_write(&path, text);
         crate::undo::changed();
     }
     r
@@ -219,7 +219,7 @@ fn saved_button(sh: &Shared2) -> gtk::MenuButton {
             while let Some(c) = body.first_child() {
                 body.remove(&c);
             }
-            let text = std::fs::read_to_string(crate::config_dir().join("strategies.json")).unwrap_or_default();
+            let text = crate::user_read(crate::config_dir().join("strategies.json")).unwrap_or_default();
             let list = chartizer_core::strategies::parse(&text).unwrap_or_default();
             if list.is_empty() {
                 body.append(&gtk::Label::builder().label("No saved strategies").css_classes(["dim-label"]).build());

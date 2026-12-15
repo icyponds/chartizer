@@ -18,11 +18,12 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
 }
 
 const FNS: &[&str] = &[
-    "wlLoad", "wlSave", "wlDefaults", "wlApply", "wlSections", "syncPlan", "syncMerge", "syncEqual", "syncExport", "syncImport", "syncFiles",
+    "wlLoad", "wlSave", "wlDefaults", "wlApply", "wlSections", "syncPlan", "syncMerge", "syncExport", "syncImport", "syncFiles",
     "layoutsText", "layoutsApply", "sameSetup", "gridNormalized", "gridMoved", "gridEqual", "gridPresets", "gridName",
     "strategiesLoad", "strategiesText", "strategySave", "strategyDelete", "portfoliosLoad", "portfoliosText", "portfolioName",
     "themesText", "themeUniqueName", "themeNormalize", "themeExport", "themeBuiltins", "themeApply", "themeColors",
     "pfEditor", "pfNormalize", "pfLookup", "pfRows", "pfValue", "pfBook", "pfSymbolName",
+    "userFileRead", "userFileRestore", "userFileSave", "userFileNotices",
 ];
 
 fn known(f: &str) -> bool {
@@ -30,7 +31,27 @@ fn known(f: &str) -> bool {
 }
 
 fn run(f: &str, v: &Value) -> R {
+    use chartizer_core::userfile;
     match f {
+        // Every app's own files go through these (userfile.rs): a file that doesn't read is moved aside, never
+        // written over, and a notice is kept for `userFileNotices`; saves are whole (temp file + rename).
+        // With "shellRestore": the app reads its sync folder itself (iCloud Drive, Android's picked folder): a damaged
+        // synced file answers {"restore": <the folder's file name>}, for the app to read and hand to userFileRestore.
+        "userFileRead" => Ok(match userfile::load_for_shell(std::path::Path::new(st(&v["path"])), v["shellRestore"].as_bool().unwrap_or(false)) {
+            (userfile::Loaded::Text(t), _) => json!({ "text": t }),
+            (_, Some(name)) => json!({ "restore": name }),
+            _ => json!({}),
+        }),
+        // The sync folder's copy (null: none, sync off or unreadable) for a file userFileRead asked about.
+        "userFileRestore" => Ok(match userfile::restore(std::path::Path::new(st(&v["path"])), v["text"].as_str()) {
+            userfile::Loaded::Text(t) => json!({ "text": t }),
+            _ => json!({}),
+        }),
+        "userFileSave" => Ok(match userfile::save(std::path::Path::new(st(&v["path"])), st(&v["text"])) {
+            Ok(()) => json!({}),
+            Err(e) => json!({ "error": e.to_string() }),
+        }),
+        "userFileNotices" => Ok(json!({ "notices": userfile::take_notices() })),
         "wlLoad" => Ok(match wl::parse_swift(st(&v["text"])) {
             Some((lists, selected)) => Lists { lists, selected }.to_json(),
             None => json!({"lists": null}),
@@ -58,11 +79,6 @@ fn run(f: &str, v: &Value) -> R {
             sync::merge_json(v["base"].as_str(), st(&v["local"]), st(&v["remote"]), v["localNewer"].as_bool().unwrap_or(true), &lo)
                 .map(|t| json!({"text": t}))
                 .map_err(|e| e.to_string())
-        }
-        "syncEqual" => {
-            let lo = strings(&v["ignoring"]);
-            let lo: Vec<&str> = lo.iter().map(String::as_str).collect();
-            Ok(json!({"r": sync::same_shared(v["a"].as_str(), v["b"].as_str(), &lo)}))
         }
         "syncExport" => {
             let files: Vec<(String, String)> = v["files"].as_array().map(|a| a.iter().filter_map(|f| Some((f[0].as_str()?.to_string(), f[1].as_str()?.to_string()))).collect()).unwrap_or_default();

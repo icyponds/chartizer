@@ -388,7 +388,7 @@ pub(super) fn prefs_text(ctx: &Ctx) -> String {
         return t.to_string();
     }
     if let Some(d) = local_dir(ctx) {
-        return std::fs::read_to_string(d.join("prefs.json")).unwrap_or_default();
+        return chartizer_core::userfile::read(&d.join("prefs.json")).unwrap_or_default();
     }
     PREFS_MEM.lock().map(|m| m.clone()).unwrap_or_default()
 }
@@ -400,8 +400,7 @@ pub(super) fn prefs_map(ctx: &Ctx) -> Map<String, Value> {
 pub(super) fn set_prefs_text(ctx: &mut Ctx, text: String) {
     if !ctx.state["prefsFile"].is_string() {
         if let Some(d) = local_dir(ctx) {
-            let _ = std::fs::create_dir_all(&d);
-            let _ = chartizer_core::sync::write_atomic(&d.join("prefs.json"), &text);
+            let _ = chartizer_core::userfile::save(&d.join("prefs.json"), &text);
         }
     }
     if let Ok(mut m) = PREFS_MEM.lock() {
@@ -1371,7 +1370,7 @@ fn bundle(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             .iter()
             .filter_map(|(f, _)| {
                 let local = dir.join(sync::local_name(f));
-                std::fs::read_to_string(local).ok().map(|t| (f.to_string(), t))
+                chartizer_core::userfile::read(&local).map(|t| (f.to_string(), t))
             })
             .collect();
         sync::write_atomic(&path, &sync::export_bundle(&files)).map_err(|e| e.to_string())?;
@@ -1382,10 +1381,10 @@ fn bundle(ctx: &mut Ctx, name: &str, a: &Args) -> R {
     let mut changed = vec![];
     for (f, remote) in files {
         let local_path = dir.join(sync::local_name(&f));
-        let local = std::fs::read_to_string(&local_path).unwrap_or_default();
+        let local = chartizer_core::userfile::read(&local_path).unwrap_or_default();
         let merged = if local.trim().is_empty() { remote.clone() } else { sync::merge_json(None, &local, &remote, true, sync::local_only(&f)).map_err(|e| e.to_string())? };
         if !sync::equal_text(Some(&merged), Some(&local)) {
-            sync::write_atomic(&local_path, &merged).map_err(|e| e.to_string())?;
+            chartizer_core::userfile::save(&local_path, &merged).map_err(|e| e.to_string())?;
             changed.push(f);
         }
     }

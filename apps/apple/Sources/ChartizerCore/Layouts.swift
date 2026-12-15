@@ -40,7 +40,7 @@ struct ChartLayout: Codable, Identifiable, Equatable {
 enum LayoutFile {
     struct Contents: Codable { var layouts: [ChartLayout]; var current: UUID?; var includeSymbol: Bool? }
     static var url: URL { LocalWatchlists.url.deletingLastPathComponent().appendingPathComponent("layouts.json") }
-    static func load() -> Contents? { (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(Contents.self, from: $0) } }
+    static func load() -> Contents? { UserFile.read(url).flatMap { try? JSONDecoder().decode(Contents.self, from: $0) } }
     /// The file's text (layouts.rs `swift_layouts_text`).
     static func text(_ c: Contents) -> String? {
         RustCore.encoded(c).flatMap { RustCore.call("layoutsText", ["contents": $0])?["text"] as? String }
@@ -48,7 +48,7 @@ enum LayoutFile {
     static func save(_ c: Contents) {
         guard let t = text(c) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data(t.utf8).write(to: url, options: .atomic)
+        UserFile.write(Data(t.utf8), to: url)
     }
 }
 

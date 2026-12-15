@@ -184,6 +184,14 @@ merged item by item (a symbol added on one device and another removed on the oth
 previous version is kept as `<file>.bak` in the folder. What a screen shows (symbol, timeframe, window sizes, tabs)
 stays per device. **Export settings…** / **Import…** (Mac and iPhone) do the same through a single file.
 
+A copy that doesn't read (cut short by a crash or a full disk, half synced) is never taken from the folder or sent to
+it. If one of your own files doesn't read when Chartizer opens it and sync is on, it is restored from the folder's
+copy when that copy reads; your device's own keys (the selected watchlist and layout, the screen's symbol and
+timeframe, column widths) are not taken from it. You are told ("restored from your sync folder"), and the damaged file
+is still kept next to the original (see [Settings and files](#settings-and-files)). On the Mac and iPhone, `prefs.json`
+holds the sync switch itself, so it isn't restored this way: turn sync back on and the next pass merges the
+folder's copy back in (nothing in the folder is deleted).
+
 ## Build
 
 Every app needs Rust ([rustup](https://rustup.rs)): the core is compiled into each of them. CI builds all five
@@ -420,6 +428,7 @@ control (MCP)" drives the Linux and Windows apps through them.
 - Market data only: Chartizer never calls an order or account endpoint of a broker.
 - AI control is off by default and local to your user account; nothing listens on the network.
 - Settings, watchlists and layouts stay on the device unless you turn on sync (your own iCloud Drive or folder).
+- A damaged settings file is restored only from your own sync folder, and only while sync is on.
 
 ## Settings and files
 
@@ -435,6 +444,12 @@ everywhere (Linux, Windows and Android keep `settings.json` as `chart.json`):
 - `watchlists.json`: your watchlists
 - `strategies.json`: saved option strategies
 - `portfolios.json`, `themes.json`: portfolios and custom themes
+
+A file that can't be read is never written over: Chartizer moves it aside as `<name>-damaged-<date and time>.json`
+in the same folder, tells you, and starts from the defaults for that file (or from your sync folder's copy, see
+[Sync between devices](#sync-between-devices)). Every file is saved whole (written to a temporary file, then renamed
+over the old one), so a crash mid-save leaves the previous version. The same rule runs on all five apps
+(`core/chartizer-core/src/userfile.rs`).
 
 The cache (downloads only) is separate: see [Cache](#cache).
 

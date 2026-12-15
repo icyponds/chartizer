@@ -48,7 +48,7 @@ thread_local! {
 }
 
 fn prefs_map() -> serde_json::Map<String, Value> {
-    std::fs::read_to_string(crate::config_dir().join("prefs.json")).ok().and_then(|t| chartizer_core::prefs::parse_file(&t)).unwrap_or_default()
+    crate::user_read(crate::config_dir().join("prefs.json")).and_then(|t| chartizer_core::prefs::parse_file(&t)).unwrap_or_default()
 }
 
 /// Whether the strip is folded to one button (prefs.json; CHARTIZER_TOOLS_FOLDED=1 for screenshots).
@@ -65,7 +65,7 @@ pub fn set_folded(on: bool) {
         m.remove(FOLDED_KEY);
     }
     let _ = std::fs::create_dir_all(crate::config_dir());
-    let _ = std::fs::write(crate::config_dir().join("prefs.json"), chartizer_core::prefs::file_text(&m));
+    crate::user_write(crate::config_dir().join("prefs.json"), chartizer_core::prefs::file_text(&m));
     crate::undo::changed();
     if let Some(f) = SET_FOLDED.with(|f| f.borrow().clone()) {
         f(on);

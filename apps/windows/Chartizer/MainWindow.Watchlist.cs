@@ -103,7 +103,7 @@ public sealed partial class MainWindow
     {
         try
         {
-            if (File.Exists(PrefsPath) && JsonNode.Parse(File.ReadAllText(PrefsPath))?["watchlist.collapsed"] is JsonArray a)
+            if (File.Exists(PrefsPath) && JsonNode.Parse(ReadUser(PrefsPath) ?? "null")?["watchlist.collapsed"] is JsonArray a)
                 return a.Select(x => (string?)x ?? "").ToHashSet();
         }
         catch (Exception ex) when (ex is JsonException or IOException) { }
@@ -116,12 +116,12 @@ public sealed partial class MainWindow
         var k = $"{CurrentListId}|{section}";
         if (!set.Remove(k)) set.Add(k);
         JsonObject file;
-        try { file = File.Exists(PrefsPath) ? JsonNode.Parse(File.ReadAllText(PrefsPath)) as JsonObject ?? new() : new(); }
+        try { file = File.Exists(PrefsPath) ? JsonNode.Parse(ReadUser(PrefsPath) ?? "null") as JsonObject ?? new() : new(); }
         catch (JsonException) { file = new(); }
         if (set.Count == 0) file.Remove("watchlist.collapsed");
         else file["watchlist.collapsed"] = new JsonArray(set.OrderBy(x => x).Select(x => (JsonNode?)x).ToArray());
         Directory.CreateDirectory(ConfigDir);
-        File.WriteAllText(PrefsPath, file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        WriteUser(PrefsPath, file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         ShowWatchlist();
         RefreshQuotes();
     }

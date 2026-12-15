@@ -254,13 +254,6 @@ pub fn refresh() -> Arc<Directory> {
     g.dir.clone().unwrap_or_default()
 }
 
-/// Sets the lists directly (tests and offline demos).
-pub fn set_directory(d: Directory) {
-    let mut g = dir_state().lock().unwrap_or_else(|e| e.into_inner());
-    g.dir = Some(Arc::new(d));
-    g.fetched = now();
-}
-
 // MARK: Feed choice per symbol (prefs.json "crypto.feeds")
 
 fn feeds() -> &'static Mutex<Value> {

@@ -314,7 +314,7 @@ pub struct Plan {
 }
 
 /// Takes the folder's version but keeps this device's own keys.
-fn keep_local_only(remote: &str, local: Option<&str>, keys: &[&str]) -> serde_json::Result<String> {
+pub(crate) fn keep_local_only(remote: &str, local: Option<&str>, keys: &[&str]) -> serde_json::Result<String> {
     let Some(local) = local else { return Ok(remote.to_string()) };
     if keys.is_empty() {
         return Ok(remote.to_string());
@@ -340,7 +340,17 @@ fn keep_local_only(remote: &str, local: Option<&str>, keys: &[&str]) -> serde_js
 /// both (merged, the newer file winning where both changed the same item).
 pub fn plan(name: &str, v: &Versions) -> Result<Plan, String> {
     let keys = local_only(name);
-    let (l, r, b) = (v.local.as_deref(), v.remote.as_deref(), v.base.as_deref());
+    // A copy that doesn't read (half written, cut short) is never taken, sent or merged: nothing is written until it
+    // is whole again, so neither side's good copy is replaced by it. A damaged base only loses the merge's memory.
+    let json = |t: &str| serde_json::from_str::<Value>(t).is_ok();
+    if v.local.as_deref().is_some_and(|t| !json(t)) {
+        return Err(format!("{name}: this device's copy doesn't read, so it isn't synced"));
+    }
+    if v.remote.as_deref().is_some_and(|t| !json(t)) {
+        return Err(format!("{name}: the sync folder's copy doesn't read, so it isn't taken"));
+    }
+    let (l, r) = (v.local.as_deref(), v.remote.as_deref());
+    let b = v.base.as_deref().filter(|t| json(t));
     let (lr, lb, rb) = (same_shared(l, r, keys), same_shared(l, b, keys), same_shared(r, b, keys));
     let mut p = Plan::default();
     if lr {

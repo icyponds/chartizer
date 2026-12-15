@@ -8,13 +8,13 @@ enum LocalWatchlists {
     static var url: URL { Platform.supportDir.appendingPathComponent("watchlists.json") }
 
     static func load() -> (lists: [Watchlist], selected: UUID?)? {
-        (try? Data(contentsOf: url)).flatMap(decode)
+        UserFile.read(url).flatMap(decode)
     }
 
     static func save(_ lists: [Watchlist], selected: UUID?) {
         guard let t = text(lists, selected: selected) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data(t.utf8).write(to: url, options: .atomic)
+        UserFile.write(Data(t.utf8), to: url)
     }
 
     /// First-run default when there is no saved watchlist (watchlist.rs `defaults`).

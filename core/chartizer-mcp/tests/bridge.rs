@@ -6,6 +6,13 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::process::{Command, Stdio};
 
+/// They share the process-wide agent undo stack, edit history and prefs (control.rs UNDO, more.rs HISTORY, PREFS_MEM).
+/// Run in parallel they would change it under each other, so the tests here take turns.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn fake_app(path: std::path::PathBuf) -> std::thread::JoinHandle<Vec<Value>> {
     let listener = UnixListener::bind(&path).unwrap();
     std::thread::spawn(move || {
@@ -35,6 +42,7 @@ fn fake_app(path: std::path::PathBuf) -> std::thread::JoinHandle<Vec<Value>> {
 
 #[test]
 fn initialize_list_call() {
+    let _serial = serial();
     let dir = std::env::temp_dir().join(format!("czmcp-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let sock = dir.join("c.sock");
@@ -72,6 +80,7 @@ fn initialize_list_call() {
 
 #[test]
 fn app_closed() {
+    let _serial = serial();
     let sock = std::env::temp_dir().join(format!("czmcp-none-{}.sock", std::process::id()));
     let out = run_bridge(&sock, &[
         json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
@@ -107,6 +116,7 @@ fn run_bridge(sock: &std::path::Path, input: &[Value]) -> Vec<Value> {
 /// that the app runs them).
 #[test]
 fn core_commands_through_bridge() {
+    let _serial = serial();
     use chartizer_core::session::{demo_bars, Session};
     let dir = std::env::temp_dir().join(format!("czmcp-core-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
@@ -162,6 +172,7 @@ fn core_commands_through_bridge() {
 #[cfg(target_os = "macos")]
 #[test]
 fn mac_socket_discovery() {
+    let _serial = serial();
     let dir = std::env::temp_dir().join(format!("czmcp-mac-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let sock = dir.join("control.sock");

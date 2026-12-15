@@ -305,11 +305,6 @@ func utcDay(_ d: Date) -> String {
     return d.formatted(s)
 }
 
-func utcYear(_ d: Date) -> Int {
-    var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
-    return cal.component(.year, from: d)
-}
-
 func eps(_ v: Double) -> String { String(format: abs(v) < 10 ? "%.2f" : "%.1f", v) }
 
 /// Period label: "Q3 '26" or "FY 2025" ("FY'25" on a phone).

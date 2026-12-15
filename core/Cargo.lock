@@ -161,7 +161,6 @@ version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "chartizer-core",
- "png",
  "serde_json",
  "tiny-skia",
 ]

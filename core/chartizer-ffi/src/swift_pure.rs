@@ -3,7 +3,7 @@
 //! zones, futures names, option days, indicator metadata, moving averages, formulas and option strategies. The ones
 //! called on every frame or bar have direct calls in swift_fast.rs instead.
 
-use crate::swift_call::{dec, flag, hex, int, interval, num, opt_hex, output_json, st, strategy_from, tree_from, zone, R};
+use crate::swift_call::{dec, flag, hex, int, interval, num, opt_hex, opt_num, output_json, st, strategy_from, tree_from, zone, R};
 use chartizer_core::futures::{self, FuturesInfo, Now};
 use chartizer_core::indicators::{self as ind, LineOverride, LineStyle, MaKind, Study, StudyKind, StudyLine, StudyOutput, StudyStyle};
 use chartizer_core::instrument::{self as ins, AssetClass, Instrument};
@@ -14,6 +14,11 @@ use serde_json::{json, Map, Value};
 pub fn dispatch(f: &str, v: &Value) -> Option<R> {
     Some(match f {
         "intervalBase" => interval_base(v),
+        // The price for the chart's newest bar between reloads (symbols.rs `live_close`): {"time","intraday","price","ext"?,"extLabel"?}.
+        "liveClose" => (|| {
+            let r = chartizer_core::symbols::live_close(num(&v["time"])?, v["intraday"].as_bool().unwrap_or(false), num(&v["price"])?, opt_num(&v["ext"])?, v["extLabel"].as_str());
+            Ok(json!({ "r": hex(r) }))
+        })(),
         "tzZone" => tz_zone(v),
         "tzValid" => Ok(json!({ "r": tzs::is_valid(st(&v["setting"])) })),
         "tzOffset" => Ok(json!({ "r": tzs::offset_label(int(&v["secs"]).unwrap_or(0)) })),

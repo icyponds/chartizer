@@ -17,14 +17,12 @@ interface CoreLib : Library {
     fun cz_chart_set_type(h: Pointer, index: Int)
     fun cz_chart_set_studies(h: Pointer, shorts: String)
     fun cz_chart_toggle_study(h: Pointer, short: String, on: Int)
-    fun cz_chart_set_scale(h: Pointer, log: Int, percent: Int)
     fun cz_chart_pan(h: Pointer, dx: Double)
     fun cz_chart_zoom(h: Pointer, factor: Double)
     fun cz_chart_reset_view(h: Pointer)
     fun cz_chart_hover(h: Pointer, x: Double, y: Double)
     fun cz_chart_legend(h: Pointer): Pointer?
     fun cz_chart_symbol(h: Pointer): Pointer?
-    fun cz_chart_interval(h: Pointer): Pointer?
     fun cz_chart_render(h: Pointer, width: Double, height: Double): Pointer?
     fun cz_catalog(): Pointer?
     fun cz_quotes(symbols: String): Pointer?

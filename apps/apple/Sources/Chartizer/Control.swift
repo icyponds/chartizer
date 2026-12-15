@@ -46,16 +46,6 @@ func parseInterval(_ s: String) -> Interval? {
 enum AppCommands {
     static func find(_ name: String) -> AppCommand? { all.first { $0.name == name } }
 
-    static func layerList(_ s: Store) -> [String: Any] {
-        ["back_to_front": s.resolvedLayers.map { k -> [String: Any] in
-            var d: [String: Any] = ["item": k, "name": Layers.title(k, studies: s.studies)]
-            if k.hasPrefix("st:") { d["item"] = String(k.dropFirst(3)) }
-            if k.hasPrefix("cmp:") { d["item"] = String(k.dropFirst(4)) }
-            return d
-         },
-         "custom": !s.layerOrder.isEmpty]
-    }
-
     static func gridInfo(_ s: Store, _ id: UUID) -> Any {
         s.captureLiveCell()
         guard let w = s.chartWindows.first(where: { $0.id == id }), let wi = s.chartWindows.firstIndex(where: { $0.id == id }) else { return NSNull() }

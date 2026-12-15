@@ -24,7 +24,7 @@ public sealed partial class MainWindow
     {
         get
         {
-            try { return File.Exists(PrefsPath) && (bool?)JsonNode.Parse(File.ReadAllText(PrefsPath))?["draw.railCollapsed"] == true; }
+            try { return File.Exists(PrefsPath) && (bool?)JsonNode.Parse(ReadUser(PrefsPath) ?? "null")?["draw.railCollapsed"] == true; }
             catch (System.Text.Json.JsonException) { return false; }
         }
     }
@@ -39,11 +39,11 @@ public sealed partial class MainWindow
         if (save)
         {
             JsonObject file;
-            try { file = File.Exists(PrefsPath) ? JsonNode.Parse(File.ReadAllText(PrefsPath)) as JsonObject ?? new() : new(); }
+            try { file = File.Exists(PrefsPath) ? JsonNode.Parse(ReadUser(PrefsPath) ?? "null") as JsonObject ?? new() : new(); }
             catch (System.Text.Json.JsonException) { file = new(); }
             if (folded) file["draw.railCollapsed"] = true; else file.Remove("draw.railCollapsed");
             Directory.CreateDirectory(ConfigDir);
-            File.WriteAllText(PrefsPath, file.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            WriteUser(PrefsPath, file.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
         }
         if (toolRailHost == null || toolRail == null) return;
         if (folded)

@@ -235,18 +235,9 @@ final class Store {
 
     // MARK: Data
 
-    @ObservationIgnored private var tokenCache: String?
-    var tradierToken: String {
-        get {
-            if tokenCache == nil { tokenCache = Keychain.read("tradier") ?? "" }
-            return tokenCache!
-        }
-        set { Keychain.write("tradier", newValue); tokenCache = newValue; Task { await reloadAll() } }
-    }
-
     var dataProvider: DataProvider {
-        // Crypto -> Coinbase, "AAPL/COST"-style expressions, stocks -> Yahoo (or Tradier when chosen).
-        // Stocks, ETFs, indices: connected brokers first (Settings → Data sources), Yahoo for the rest.
+        // Every symbol goes through the core's router: crypto venues, "AAPL/COST"-style expressions, and stocks,
+        // ETFs and indices from connected brokers first (Settings → Data sources), Yahoo for the rest.
         RoutedProvider()
     }
 
@@ -431,12 +422,6 @@ final class Store {
         guard zoomBars["\(cell)|w"] != v || zoomBars["*|w"] != v else { return }
         zoomBars["\(cell)|w"] = v
         zoomBars["*|w"] = v
-    }
-    func setZoom(_ bars: Double, cell: UUID, _ iv: Interval) {
-        let v = (bars * 10).rounded() / 10
-        guard zoomBars["\(cell)|\(iv.rawValue)"] != v || zoomBars["*|\(iv.rawValue)"] != v else { return }
-        zoomBars["\(cell)|\(iv.rawValue)"] = v
-        zoomBars["*|\(iv.rawValue)"] = v
     }
     /// The active chart of the live window, which the top bar and agents act on.
     var activeCellID: UUID? {
@@ -656,11 +641,13 @@ final class Store {
         return g.ok
     }
 
-    /// Moves the newest bar with the latest quote so the chart ticks between full reloads.
+    /// Moves the newest bar with the latest quote so the chart ticks between full reloads: with the pre- / post-market
+    /// price when that bar is a pre- / post-market one (the core's rule, symbols.rs `live_close`).
     private func patchLastBar() {
         guard let sym = barsSymbol, sym == selectedSymbol, let q = quotes[sym], let last = bars.last else { return }
-        bars[bars.count - 1] = Bar(time: last.time, open: last.open, high: max(last.high, q.price),
-                                   low: min(last.low, q.price), close: q.price, volume: last.volume)
+        let p = RustCore.liveClose(barTime: last.time, intraday: interval.isIntraday, quote: q)
+        bars[bars.count - 1] = Bar(time: last.time, open: last.open, high: max(last.high, p),
+                                   low: min(last.low, p), close: p, volume: last.volume)
     }
 
     private func startTimer() {
@@ -717,7 +704,7 @@ final class Store {
 
     private func loadUIState() {
         // Missing or unreadable file: keep the defaults.
-        if let d = try? Data(contentsOf: Self.settingsURL), let u = Self.decodeUIState(d) {
+        if let d = UserFile.read(Self.settingsURL), let u = Self.decodeUIState(d) {
             locked = u.locked; logScale = u.logScale; inverted = u.inverted; autoScale = u.autoScale
             drawings = u.drawings
             compareSymbols = u.compareSymbols
@@ -739,7 +726,7 @@ final class Store {
     /// settings.json without what is per device (symbol, timeframe, compares, panel width), after a sync.
     func reloadSharedUIState() {
         MagnetState.shared.reload()
-        guard let d = try? Data(contentsOf: Self.settingsURL), let u = Self.decodeUIState(d) else { return }
+        guard let d = UserFile.read(Self.settingsURL), let u = Self.decodeUIState(d) else { return }
         if locked != u.locked { locked = u.locked }
         if logScale != u.logScale { logScale = u.logScale }
         if inverted != u.inverted { inverted = u.inverted }
@@ -826,7 +813,7 @@ final class Store {
                         appearance: appearance, lightTheme: lightTheme, darkTheme: darkTheme, zoom: zoomBars.isEmpty ? nil : zoomBars)
         guard let t = Self.settingsText(u) else { return }
         try? FileManager.default.createDirectory(at: Self.settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data(t.utf8).write(to: Self.settingsURL, options: .atomic)
+        UserFile.write(Data(t.utf8), to: Self.settingsURL)
         LocalWatchlists.save(watchlists, selected: selectedListID)
     }
 

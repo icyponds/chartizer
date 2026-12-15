@@ -428,7 +428,7 @@ enum StrategyPreset: String, CaseIterable, Identifiable {
 /// The file's model is strategies.rs in the Rust core: it reads the file as Swift's decoder did and writes the text.
 enum StrategiesFile {
     static var url: URL { LocalWatchlists.url.deletingLastPathComponent().appendingPathComponent("strategies.json") }
-    static func load() -> [OptionStrategy] { (try? Data(contentsOf: url)).map(decode) ?? [] }
+    static func load() -> [OptionStrategy] { UserFile.read(url).map(decode) ?? [] }
 
     /// The strategies in a file's contents (none when it can't be read).
     static func decode(_ d: Data) -> [OptionStrategy] {
@@ -453,7 +453,7 @@ enum StrategiesFile {
     static func save(_ s: [OptionStrategy]) {
         guard let t = text(s) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data(t.utf8).write(to: url, options: .atomic)
+        UserFile.write(Data(t.utf8), to: url)
     }
 
     /// Store.saveStrategy's change to `saved` (strategies.rs `save_as`): replaces the one with that name and symbol

@@ -20,7 +20,7 @@ fn call(v: Value) -> Value {
 
 /// themes.json at start.
 pub fn load() {
-    let file = std::fs::read_to_string(path()).unwrap_or_else(|_| "[]".into());
+    let file = crate::user_read(path()).unwrap_or_else(|| "[]".into());
     call(json!({"fn":"themesLoad","file": file}));
 }
 
@@ -43,7 +43,7 @@ fn edit(state: &Shared, ui: &Rc<Ui>, dialog: &adw::PreferencesDialog, req: Value
     }
     if let Some(f) = r["file"].as_str() {
         let _ = std::fs::create_dir_all(config_dir());
-        let _ = std::fs::write(path(), f);
+        crate::user_write(path(), f);
         crate::undo::changed();
     }
     prefs::apply_all(state, &json!({}));

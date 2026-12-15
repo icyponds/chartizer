@@ -25,7 +25,7 @@ pub fn apply_all(state: &Shared, v: &Value) {
 pub fn load(state: &Shared) {
     // Custom themes first, so prefs naming one of them keep it.
     crate::themes::load();
-    if let Some(v) = std::fs::read_to_string(path()).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
+    if let Some(v) = crate::user_read(path()).and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
         apply_all(state, &v);
     }
     // Debug hook: CHARTIZER_PREFS, a prefs object applied at start (CI screenshots; not saved).
@@ -39,8 +39,8 @@ pub fn load(state: &Shared) {
 pub fn save(state: &Shared) {
     let d = config_dir();
     let _ = std::fs::create_dir_all(&d);
-    let old = std::fs::read_to_string(path()).unwrap_or_default();
-    let _ = std::fs::write(path(), state.borrow().s.prefs.merge_into(&old));
+    let old = crate::user_read(path()).unwrap_or_default();
+    crate::user_write(path(), state.borrow().s.prefs.merge_into(&old));
     crate::undo::changed();
 }
 

@@ -404,17 +404,6 @@ struct FormStack<Content: View>: View {
     }
 }
 
-extension View {
-    /// A fixed width on the Mac only (phone forms size their rows).
-    @ViewBuilder func macWidth(_ w: CGFloat) -> some View {
-        #if os(macOS)
-        frame(width: w)
-        #else
-        self
-        #endif
-    }
-}
-
 extension Array where Element == Study {
     /// An indicator by id, safe when it has just been removed: reads give a stand-in, writes do nothing. Settings
     /// panels bind through this, so a field that ends editing after Remove can't index past the end of the array

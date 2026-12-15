@@ -20,7 +20,7 @@ public sealed partial class MainWindow
         var symbol = forSymbol ?? Native.Symbol(chart);
         var demo = Environment.GetEnvironmentVariable("CHARTIZER_DEMO") is { Length: > 0 };
         var overlays = Environment.GetEnvironmentVariable("CHARTIZER_CURVE_OVERLAYS")
-            ?? (File.Exists(CurveOverlaysPath) ? File.ReadAllText(CurveOverlaysPath).Trim() : "1M");
+            ?? (ReadUser(CurveOverlaysPath)?.Trim() ?? "1M");
         double? hoverX = null;
         double width = 820;
         var dark = IsDark;
@@ -103,7 +103,7 @@ public sealed partial class MainWindow
                 var set = overlays.Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
                 if (cb.IsChecked == true) set.Add(id); else set.Remove(id);
                 overlays = string.Join(",", set);
-                try { Directory.CreateDirectory(ConfigDir); File.WriteAllText(CurveOverlaysPath, overlays); } catch (IOException) { }
+                try { Directory.CreateDirectory(ConfigDir); WriteUser(CurveOverlaysPath, overlays); } catch (IOException) { }
                 Redraw();
             };
             toggles.Children.Add(cb);

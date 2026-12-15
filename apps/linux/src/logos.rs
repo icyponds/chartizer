@@ -61,7 +61,13 @@ fn request(kind: &LogoKind, area: &gtk::DrawingArea) {
             request(b, area);
         }
         LogoKind::Remote { key, urls } => {
-            AREAS.with(|a| a.borrow_mut().entry(key.clone()).or_default().push(area.downgrade()));
+            AREAS.with(|a| {
+                // Rows rebuilt since leave dead entries: drop them so the list doesn't grow with every rebuild.
+                let mut a = a.borrow_mut();
+                let list = a.entry(key.clone()).or_default();
+                list.retain(|w| w.upgrade().is_some());
+                list.push(area.downgrade());
+            });
             let start = MEMORY.with(|m| {
                 let mut m = m.borrow_mut();
                 if m.contains_key(key) {

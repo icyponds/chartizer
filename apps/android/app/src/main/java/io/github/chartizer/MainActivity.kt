@@ -119,9 +119,9 @@ class ChartModel(dark: Boolean, val filesDir: File) {
         intervals = cat.getJSONArray("intervals").let { a -> List(a.length()) { a.getString(it) } }
         types = cat.getJSONArray("types").let { a -> List(a.length()) { a.getString(it) } }
         studyList = cat.getJSONArray("studies").let { a -> List(a.length()) { a.getJSONArray(it).let { p -> p.getString(0) to p.getString(1) } } }
-        val stored = if (watchlistFile.exists()) watchlistFile.readText() else ""
+        val stored = readUser(watchlistFile) ?: ""
         watchlistJson = Core.take(Core.lib.cz_watchlists(stored, UUID.randomUUID().toString().replace("-", ""))) ?: ""
-        if (stored.isEmpty()) watchlistFile.writeText(watchlistJson)
+        if (stored.isEmpty()) writeUser(watchlistFile, watchlistJson)
         showWatchlist()
     }
 
@@ -162,7 +162,7 @@ class ChartModel(dark: Boolean, val filesDir: File) {
     fun editList(op: JSONObject): Boolean {
         val next = Core.take(Core.lib.cz_watchlist_apply(watchlistJson, op.toString())) ?: return false
         watchlistJson = next
-        watchlistFile.writeText(next)
+        writeUser(watchlistFile, next)
         showWatchlist()
         noteEdit()
         return true
@@ -171,7 +171,7 @@ class ChartModel(dark: Boolean, val filesDir: File) {
     /** The watchlists after a portfolio edit kept the Portfolios list in step. */
     fun replaceWatchlists(json: String) {
         watchlistJson = json
-        watchlistFile.writeText(json)
+        writeUser(watchlistFile, json)
         showWatchlist()
     }
 
@@ -276,9 +276,9 @@ class ChartModel(dark: Boolean, val filesDir: File) {
     fun afterSettingsChange() {
         // Written over the old file: keys another device synced (the Mac's settings.json) are kept.
         cmd("settings")?.let { v ->
-            val old = if (settingsFile.exists()) settingsFile.readText() else ""
+            val old = readUser(settingsFile) ?: ""
             val value = JSONObject(v).apply { if (zoom.length() > 0) put("zoom", zoom) }
-            call(JSONObject().put("fn", "syncOverlay").put("file", old).put("value", value))?.let { settingsFile.writeText(JSONObject(it).optString("text", v)) }
+            call(JSONObject().put("fn", "syncOverlay").put("file", old).put("value", value))?.let { writeUser(settingsFile, JSONObject(it).optString("text", v)) }
         }
         cmd("studies")?.let { studyInfo = org.json.JSONArray(it) }
         cmd("averages")?.let { averages = org.json.JSONArray(it) }
@@ -291,7 +291,7 @@ class ChartModel(dark: Boolean, val filesDir: File) {
 
     fun loadSettings(extra: String?) {
         maKinds = cmd("maKinds")?.let { org.json.JSONArray(it) }?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList()
-        val saved = if (settingsFile.exists()) settingsFile.readText() else null
+        val saved = readUser(settingsFile)
         listOfNotNull(saved, extra).forEach { t -> runCatching { JSONObject(t) }.getOrNull()?.optJSONObject("zoom")?.let { zoom = it } }
         listOfNotNull(saved, extra).forEach { s -> runCatching { JSONObject(s) }.getOrNull()?.let { cmd("applySettings", "settings" to it) } }
         afterSettingsChange()
@@ -309,12 +309,13 @@ class MainActivity : ComponentActivity() {
             // symbol switcher.
             panelSearchAtStart = extra("panel_search") != null
             val model = remember {
+                appContext = ctx.applicationContext
                 ChartModel(false, ctx.filesDir).also { m ->
                     extra("raw_prefs")?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { o -> o.keys().forEach { k -> m.setRawPref(k, o.get(k)) } }
                     m.loadPrefs(extra("prefs"), extra("popup")); m.initPortfolios(); m.loadCryptoFeeds(ctx.cacheDir)
                 }
             }
-            val system = extra("dark") != null || isSystemInDarkTheme()
+            val system = isSystemInDarkTheme()
             val dark = when (model.appearance) { "light" -> false; "dark" -> true; else -> system }
             val scheme = when {
                 Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
@@ -633,6 +634,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
             model.error?.let { e ->
                 Snackbar(Modifier.align(Alignment.BottomCenter).padding(12.dp)) { Text(e) }
             }
+            FileNotices()
         }
     }
     if (arrange) ArrangeAllSheet(model) { arrange = false }

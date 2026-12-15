@@ -11,7 +11,6 @@
 //!   ("key"|"oauth1"|"oauth2"|"gateway"),"fields":[{"key","label","kind" ("text"|"secret"|"toggle"),"placeholder"}],
 //!   "connectLabel","codeLabel","signingIn","status":{"state","label","until","connected"},"enabled","available",
 //!   "unavailableReason","testedLive"}`. `mobile`: desktop-only brokers come last, unavailable, with the reason.
-//! - `{"fn":"brokerSetCredential","broker","credential"}` → `{"status"}` (null or "" forgets it).
 //! - `{"fn":"brokerConnect","broker","values":{key: string|bool}}` → `{"ok":true,"credential","message","status"}` or
 //!   `{"error","status"}`. Key and gateway brokers; blocks (tastytrade and IBKR are checked over the network).
 //! - `{"fn":"brokerBeginOAuth","broker","values"}` → `{"authorizeUrl","state","pkce","prompt","codeLabel"}` or
@@ -24,7 +23,6 @@
 //!   "delta","mobile"?}`, `{"fn":"brokerResetOrder","localDir","mobile"?}` → list (saved to prefs.json).
 //! - `{"fn":"brokerRoute","symbol"}` → which connected brokers would serve it, per capability, and what served it.
 //! - `{"fn":"brokerLabel","symbol"}` → `{"label"}`: "Schwab" or "E*TRADE quotes · Yahoo history", or null.
-//! - `{"fn":"brokerVersion"}` → `{"version"}`: changes whenever a status, the order or a source label changes.
 //! - `{"fn":"brokerStoreKey","broker"}` → `{"service","account"}`: the secure-store item's names.
 
 use chartizer_data::broker::{self, BrokerId, Creds};
@@ -97,10 +95,6 @@ pub fn call(v: &Value) -> Value {
             }
             list(v)
         }
-        "brokerSetCredential" => need(&|b| {
-            broker::set_credential(b, v["credential"].as_str().map(Creds::parse));
-            json!({"status": status(b)})
-        }),
         "brokerConnect" => need(&|b| connected(b, broker::connect(b, values))),
         "brokerBeginOAuth" => need(&|b| broker::begin_oauth(b, values).unwrap_or_else(|e| json!({"error": e.to_string()}))),
         "brokerFinishOAuth" => need(&|b| connected(b, broker::finish_oauth(b, v["code"].as_str().unwrap_or("")))),
@@ -145,7 +139,6 @@ pub fn call(v: &Value) -> Value {
         }
         "brokerRoute" => broker::route_info(v["symbol"].as_str().unwrap_or("").trim()),
         "brokerLabel" => json!({"label": broker::label(v["symbol"].as_str().unwrap_or("").trim())}),
-        "brokerVersion" => json!({"version": broker::version()}),
         "brokerStoreKey" => need(&|b| json!({"service": STORE_SERVICE, "account": store_account(b)})),
         other => json!({"error": format!("unknown fn {other}")}),
     }

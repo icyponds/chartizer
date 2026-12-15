@@ -34,6 +34,15 @@ import SwiftUI
     /// Test copies (another bundle id) use "Chartizer (test copy)" so they never touch the real files; with
     /// CHARTIZER_DATA_DIR, <dir>/SyncFolder.
     var folder: URL? {
+        #if os(macOS)
+        return Self.fixedFolder
+        #else
+        return Self.fixedFolder ?? scopedURL ?? resolveBookmark()
+        #endif
+    }
+
+    /// The folder when it isn't a picked one: CHARTIZER_SYNC_DIR, a test copy's, the Mac's iCloud Drive/Chartizer.
+    nonisolated private static var fixedFolder: URL? {
         if let p = ProcessInfo.processInfo.environment["CHARTIZER_SYNC_DIR"] { return URL(fileURLWithPath: p, isDirectory: true) }
         // A test copy with its own data folder never writes into iCloud Drive.
         if let d = Platform.dataDir { return d.appendingPathComponent("SyncFolder", isDirectory: true) }
@@ -43,9 +52,31 @@ import SwiftUI
             .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
             .appendingPathComponent(name, isDirectory: true)
         #else
-        return scopedURL ?? resolveBookmark()
+        return nil
         #endif
     }
+
+    /// The sync folder's copy of `name` when sync is on (UserFile restores a damaged local file from it; the core
+    /// checks it). Not for prefs.json, which holds the sync switch itself.
+    nonisolated static func folderCopy(_ name: String) -> String? {
+        guard LocalPrefs.shared.bool("sync.enabled") else { return nil }
+        #if os(macOS)
+        guard let dir = fixedFolder else { return nil }
+        #else
+        guard let dir = fixedFolder ?? bookmarkedFolder() else { return nil }
+        #endif
+        return coordinatedRead(dir.appendingPathComponent(name)).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    #if os(iOS)
+    nonisolated private static func bookmarkedFolder() -> URL? {
+        guard let s = LocalPrefs.shared.optionalString("sync.bookmark"), let d = Data(base64Encoded: s) else { return nil }
+        var stale = false
+        guard let u = try? URL(resolvingBookmarkData: d, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
+        _ = u.startAccessingSecurityScopedResource()
+        return u
+    }
+    #endif
 
     private var localDir: URL { LocalWatchlists.url.deletingLastPathComponent() }
     private var baseDir: URL { localDir.appendingPathComponent(".sync-base", isDirectory: true) }
@@ -163,7 +194,7 @@ import SwiftUI
 
     // MARK: File coordination (iCloud Drive may be writing the same file)
 
-    private static func coordinatedRead(_ u: URL) -> Data? {
+    nonisolated private static func coordinatedRead(_ u: URL) -> Data? {
         #if os(macOS) || os(iOS)
         try? FileManager.default.startDownloadingUbiquitousItem(at: u)
         #endif

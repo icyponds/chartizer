@@ -1826,6 +1826,7 @@ mod tests {
 
     #[test]
     fn registry_is_well_formed() {
+        let _state = crate::test_state();
         let r = registry();
         let mut names: Vec<&str> = r.iter().map(|c| c.name).collect();
         let n = names.len();
@@ -1868,6 +1869,7 @@ mod tests {
 
     #[test]
     fn helpers() {
+        let _state = crate::test_state();
         assert_eq!(parse_interval("daily"), Some(Interval::D1));
         assert_eq!(parse_interval("1W"), Some(Interval::W1));
         assert_eq!(parse_interval("15m"), Some(Interval::M15));
@@ -1881,7 +1883,7 @@ mod tests {
     /// shared by the process.
     #[test]
     fn round_trip() {
-        let _book = crate::TEST_BOOK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _state = crate::test_state();
         clear_undo();
         let mut s = Session::new(false);
         s.set_bars(session::demo_bars(600, 42, s.interval));

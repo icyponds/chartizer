@@ -30,7 +30,9 @@ public sealed class Row : INotifyPropertyChanged
     private Brush? changeBrush, flashBrush;
     public string Price { get => price; set { if (price == value) return; price = value; Changed(nameof(Price)); } }
     public string Change { get => change; set { if (change == value) return; change = value; Changed(nameof(Change)); } }
-    public Brush? ChangeBrush { get => changeBrush; set { changeBrush = value; Changed(nameof(ChangeBrush)); } }
+    public Brush? ChangeBrush { get => changeBrush; set { if (ReferenceEquals(changeBrush, value)) return; changeBrush = value; Changed(nameof(ChangeBrush)); } }
+    /// <summary>The quote (and theme) the row last showed, so an unchanged one isn't formatted again on each tick.</summary>
+    internal string? ShownQuote;
     /// <summary>The second line under the symbol: the name ("Corn · Dec 2026" for futures), from the core's symbolNames.</summary>
     public string Subtitle
     {
@@ -194,7 +196,7 @@ public sealed partial class MainWindow : Window
 
     private void LoadWatchlist()
     {
-        var stored = File.Exists(WatchlistPath) ? File.ReadAllText(WatchlistPath) : "";
+        var stored = ReadUser(WatchlistPath) ?? "";
         watchlistJson = Native.Watchlists(stored, Convert.ToHexString(Guid.NewGuid().ToByteArray()));
         if (stored.Length == 0) SaveWatchlist();
         ShowWatchlist();
@@ -203,7 +205,7 @@ public sealed partial class MainWindow : Window
     private void SaveWatchlist()
     {
         Directory.CreateDirectory(ConfigDir);
-        File.WriteAllText(WatchlistPath, watchlistJson);
+        WriteUser(WatchlistPath, watchlistJson);
         NoteEdit();
         // The other windows show the same lists.
         foreach (var w in OpenWindows.Where(w => w != this))
@@ -248,6 +250,12 @@ public sealed partial class MainWindow : Window
     }
 
     private string? lastQuotes;
+    private static (Brush Up, Brush Down)? lightChange, darkChange;
+
+    /// <summary>The change column's up / down brushes for the theme, made once.</summary>
+    private static (Brush Up, Brush Down) ChangeBrushes(bool dark) => dark
+        ? darkChange ??= (new SolidColorBrush(ColorHelper.FromArgb(255, 0x4C, 0xC2, 0xA8)), new SolidColorBrush(ColorHelper.FromArgb(255, 0xF7, 0x70, 0x7B)))
+        : lightChange ??= (new SolidColorBrush(ColorHelper.FromArgb(255, 0x08, 0x99, 0x81)), new SolidColorBrush(ColorHelper.FromArgb(255, 0xF2, 0x36, 0x45)));
 
     private void FillQuotes(string? json)
     {
@@ -255,12 +263,16 @@ public sealed partial class MainWindow : Window
         if (json == null) return;
         lastQuotes = json;
         using var doc = JsonDocument.Parse(json);
-        var up = new SolidColorBrush(IsDark ? ColorHelper.FromArgb(255, 0x4C, 0xC2, 0xA8) : ColorHelper.FromArgb(255, 0x08, 0x99, 0x81));
-        var down = new SolidColorBrush(IsDark ? ColorHelper.FromArgb(255, 0xF7, 0x70, 0x7B) : ColorHelper.FromArgb(255, 0xF2, 0x36, 0x45));
+        var dark = IsDark;
+        var (up, down) = ChangeBrushes(dark);
         foreach (var r in rows)
         {
             if (r.IsSection || !doc.RootElement.TryGetProperty(r.Symbol, out var q)) continue;
-            // (rows are rebuilt on every edit; quotes are filled in again from the last fetch)
+            // (rows are rebuilt on every edit; quotes are filled in again from the last fetch). A tick changes a few
+            // quotes: the rows of the others are left as they are.
+            var shown = (dark ? "d" : "l") + q.GetRawText();
+            if (r.ShownQuote == shown) continue;
+            r.ShownQuote = shown;
             double price = q[0].GetDouble(), prev = q[1].GetDouble();
             var pc = prev != 0 ? (price - prev) / prev * 100 : 0;
             r.Price = Native.FormatPrice(price);

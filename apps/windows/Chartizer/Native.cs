@@ -22,8 +22,6 @@ internal static partial class Native
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)] internal static partial void cz_chart_set_studies(IntPtr h, string shorts);
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial void cz_chart_toggle_study(IntPtr h, string shortName, int on);
-    [LibraryImport(Lib)]
-    internal static partial void cz_chart_set_scale(IntPtr h, int log, int percent);
     [LibraryImport(Lib)] internal static partial void cz_chart_pan(IntPtr h, double dx);
     [LibraryImport(Lib)] internal static partial void cz_chart_zoom(IntPtr h, double factor);
     [LibraryImport(Lib)] internal static partial void cz_chart_reset_view(IntPtr h);
@@ -34,7 +32,6 @@ internal static partial class Native
     [LibraryImport(Lib)] private static partial IntPtr cz_chart_interval(IntPtr h);
     [LibraryImport(Lib)] private static partial IntPtr cz_chart_render(IntPtr h, double width, double height);
     [LibraryImport(Lib)] private static partial IntPtr cz_catalog();
-    [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)] private static partial IntPtr cz_quotes(string symbols);
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)] private static partial IntPtr cz_display(string symbol);
     [LibraryImport(Lib)] private static partial IntPtr cz_format_price(double v);
     [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)] private static partial IntPtr cz_watchlists(string json, string seed);
@@ -61,17 +58,16 @@ internal static partial class Native
     internal static string Interval(IntPtr h) => Take(cz_chart_interval(h)) ?? "";
     internal static string Render(IntPtr h, double w, double hgt) => Take(cz_chart_render(h, w, hgt)) ?? "[]";
     internal static string Catalog() => Take(cz_catalog()) ?? "{}";
-    internal static string Quotes(string symbols) => Take(cz_quotes(symbols)) ?? "{}";
     internal static string Display(string symbol) => Take(cz_display(symbol)) ?? symbol;
     internal static string FormatPrice(double v) => Take(cz_format_price(v)) ?? v.ToString("0.00");
     internal static string Watchlists(string json, string seed) => Take(cz_watchlists(json, seed)) ?? "";
-    /// <summary>The edited watchlists.json, or null when the edit changed nothing.</summary>
     /// <summary>Stateless core helpers, JSON in and out (grid presets and frames, layouts.json edits).</summary>
     internal static string Call(string json) => Take(cz_call(json)) ?? "null";
     /// <summary>AI control (core control module): a command on the chart h, or IntPtr.Zero for data commands run off the UI thread.</summary>
     internal static string Control(IntPtr h, string json) => Take(cz_control(h, json)) ?? "{\"ok\":false}";
     /// <summary>Symbol search hits as JSON; online false is the instant offline part (built-ins, the watchlists).</summary>
     internal static string Search(string query, string watchlistSymbols, bool online) => Take(cz_search(query, watchlistSymbols, online ? 1 : 0)) ?? "[]";
+    /// <summary>The edited watchlists.json, or null when the edit changed nothing.</summary>
     internal static string? WatchlistApply(string json, string op) => Take(cz_watchlist_apply(json, op));
     internal static string NewId() => Take(cz_uuid(Convert.ToHexString(Guid.NewGuid().ToByteArray()))) ?? Guid.NewGuid().ToString().ToUpperInvariant();
 }

@@ -376,13 +376,13 @@ private fun ChartModel.strategiesFile() = java.io.File(filesDir, "strategies.jso
 private fun ChartModel.savedStrategies(): JSONArray {
     val f = strategiesFile()
     if (!f.exists()) return JSONArray()
-    val r = call(JSONObject().put("fn", "swift.strategiesLoad").put("text", f.readText()))?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return JSONArray()
+    val r = call(JSONObject().put("fn", "swift.strategiesLoad").put("text", readUser(f) ?: ""))?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return JSONArray()
     return r.optString("text").takeIf { it.isNotEmpty() && it != "null" }?.let { runCatching { JSONArray(it) }.getOrNull() } ?: JSONArray()
 }
 
 private fun ChartModel.writeStrategies(list: JSONArray) {
     val r = call(JSONObject().put("fn", "swift.strategiesText").put("list", list))?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
-    r.optString("text").takeIf { it.isNotEmpty() }?.let { strategiesFile().writeText(it) }
+    r.optString("text").takeIf { it.isNotEmpty() }?.let { writeUser(strategiesFile(), it) }
 }
 
 private fun isoNow(t: Long = System.currentTimeMillis() / 1000): String = java.time.Instant.ofEpochSecond(t).toString()

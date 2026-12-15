@@ -131,7 +131,7 @@ enum PortfolioEngine {
 /// The file's model is portfolios.rs in the Rust core: it reads the file as Swift's decoder did and writes the text.
 enum PortfoliosFile {
     static var url: URL { LocalWatchlists.url.deletingLastPathComponent().appendingPathComponent("portfolios.json") }
-    static func load() -> [Portfolio] { (try? Data(contentsOf: url)).map(decode) ?? [] }
+    static func load() -> [Portfolio] { UserFile.read(url).map(decode) ?? [] }
 
     /// The portfolios in a file's contents (none when it can't be read).
     static func decode(_ d: Data) -> [Portfolio] {
@@ -149,7 +149,7 @@ enum PortfoliosFile {
     static func save(_ p: [Portfolio]) {
         guard let t = text(p) else { return }
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data(t.utf8).write(to: url, options: .atomic)
+        UserFile.write(Data(t.utf8), to: url)
     }
 
     /// A unique name ("Portfolio", "Portfolio 2"…), or with `copyOf` a copy's ("NAME copy", "NAME copy 2"…).
