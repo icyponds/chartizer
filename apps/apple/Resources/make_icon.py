@@ -1,305 +1,297 @@
-"""Chartizer app icon v3: photoreal-ish exploding bank, mushroom cloud, dangling BANK sign.
-Usage: python make_icon.py OUT.png   (needs pillow + numpy)"""
-import math, random, sys, os
+"""Chartizer app icon: a stylized exploding bank under a mushroom cloud, with a dangling BANK sign.
+Usage: python make_icon.py OUT.png [STYLE]   one 1024px icon with the macOS rounded shape
+       python make_icon.py --install [STYLE]  write every platform's icon files in this repo
+STYLE is one of: ink (the default), poster, silhouette, candles.   Needs pillow + numpy."""
+import math, os, random, sys
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
-S = 1024
-random.seed(7)
-R = np.random.default_rng(7)
-Y, X = np.mgrid[0:S, 0:S].astype(np.float32)
-FIRE = (512.0, 330.0)  # light source: fireball inside the cap
+S = 1024          # logical canvas
+SS = 2            # supersampling
+W = S * SS
+FIRE = (512.0, 300.0)
+
+BASE = dict(
+    sky=[(0, "#140f2e"), (0.40, "#3a1440"), (0.62, "#a3243b"), (0.765, "#f07a2a")],
+    glow="#ff8a30", ground="#1c1116", ground_glow="#5a2a1c",
+    cloud=["#4a3038", "#7a4a44", "#f08a2c", "#ffc64a", "#fff1c0"],
+    lite="#e8dcc8", mid="#b9a98f", dark="#6e5f52", rim="#ff9a3c",
+    sign="#d9b45a", sign_dark="#5a3d1c", text="#3a2612",
+    line="#1a0d12", outline=0, candles=False,
+)
+STYLES = {
+    "poster": {},
+    "ink": dict(
+        sky=[(0, "#0f1638"), (0.45, "#4a1a5c"), (0.66, "#d2364a"), (0.765, "#ffa02e")],
+        cloud=["#5a3344", "#93504a", "#ff8f26", "#ffd04a", "#fff4c8"],
+        lite="#f3e8d2", mid="#c4b08e", outline=5),
+    "silhouette": dict(
+        sky=[(0, "#0b0b1e"), (0.50, "#5a1436"), (0.70, "#e8502a"), (0.765, "#ffb03a")],
+        ground="#2a141c", ground_glow="#5a2218",
+        cloud=["#2a1620", "#5c2030", "#f0702a", "#ffc040", "#fff0b8"],
+        lite="#170c12", mid="#120a0f", dark="#0d070b", rim="#ff8a2a",
+        sign="#170c12", sign_dark="#ff8a2a", text="#ffc65a"),
+    "candles": dict(
+        sky=[(0, "#0c1230"), (0.45, "#2a1848"), (0.66, "#b02c40"), (0.765, "#f58a30")],
+        candles=True),
+}
 
 
-def fbm(w, h, octaves=6, seed=0, base=4):
-    r = np.random.default_rng(seed)
-    out = np.zeros((h, w), np.float32); amp = 1.0; tot = 0
-    for o in range(octaves):
-        n = base * 2 ** o
-        g = (r.random((n + 1, n + 1)) * 255).astype(np.uint8)
-        out += np.asarray(Image.fromarray(g).resize((w, h), Image.BICUBIC), np.float32) / 255 * amp
-        tot += amp; amp *= 0.5
-    return out / tot
+def rgb(h):
+    h = h.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
 
 
 def font(size):
     for p in ["/System/Library/Fonts/Supplemental/Times New Roman Bold.ttf",
               "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
               "/Library/Fonts/Times New Roman Bold.ttf",
+              "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
               "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"]:
         if os.path.exists(p):
             return ImageFont.truetype(p, size)
     return ImageFont.load_default()
 
 
-# ---------------- sky ----------------
-t = Y / S
-img = np.zeros((S, S, 3), np.float32)
-for c, (a, b, d, e) in enumerate([(10, 40, 150, 235), (10, 18, 50, 120), (16, 20, 30, 40)]):
-    img[..., c] = np.interp(t, [0, 0.45, 0.66, 0.78], [a, b, d, e])
-haze = fbm(S, S, 6, 2)
-img *= (0.85 + 0.3 * haze)[..., None]
+def build(style, bleed=False):
+    """The icon at 1024px: the macOS rounded shape on transparency, or with bleed the full square art."""
+    P = dict(BASE, **STYLES[style])
+    rnd = random.Random(7)
+    C = lambda k: rgb(P[k])
+    ow = P["outline"] * SS
 
-# ---------------- mushroom cloud from lit spherical puffs ----------------
-puffs = []
-def ring(cx, cy, rx, ry, n, rmin, rmax, z):
-    for _ in range(n):
-        a = random.uniform(0, 2 * math.pi); k = math.sqrt(random.random())
-        puffs.append((cx + math.cos(a) * rx * k, cy + math.sin(a) * ry * k, random.uniform(rmin, rmax), z + random.random()))
-ring(512, 250, 250, 95, 700, 14, 40, 0)      # cap
-ring(512, 330, 300, 55, 400, 12, 32, 1)      # rolled underside / torus
-ring(512, 190, 170, 65, 300, 14, 36, -1)     # crown
-for i in range(450):                          # stem
-    yy = random.uniform(360, 770); w = 44 + (yy - 360) * 0.07
-    puffs.append((512 + random.uniform(-w, w) + 10 * math.sin(yy / 50), yy, random.uniform(10, 26), 2 + random.random()))
-ring(512, 775, 440, 40, 700, 10, 30, 3)      # base surge
-puffs.sort(key=lambda p: p[3])
+    # ---------------- sky, glow, ground ----------------
+    t = np.linspace(0, 1, W)
+    stops = [s for s, _ in P["sky"]]
+    col = np.stack([np.interp(t, stops, [rgb(c)[i] for _, c in P["sky"]]) for i in range(3)], -1)
+    img = Image.fromarray(np.repeat(col[:, None, :], W, 1).astype(np.uint8), "RGB")
 
-grain = fbm(S, S, 8, 5, base=16)
-for (px, py, pr, pz) in puffs:
-    x0, x1 = int(max(px - pr, 0)), int(min(px + pr + 1, S)); y0, y1 = int(max(py - pr, 0)), int(min(py + pr + 1, S))
-    xs, ys = X[y0:y1, x0:x1], Y[y0:y1, x0:x1]
-    dx, dy = (xs - px) / pr, (ys - py) / pr
-    d2 = dx * dx + dy * dy
-    rough = grain[y0:y1, x0:x1]
-    inside = d2 < (0.6 + 0.8 * rough)
-    if not inside.any():
-        continue
-    nz = np.sqrt(np.clip(1 - d2, 0, 1))
-    # light from fireball (toward it) and from the sky (up)
-    lx, ly = FIRE[0] - px, FIRE[1] - py; ll = math.hypot(lx, ly) + 1e-3; lx, ly = lx / ll, ly / ll
-    dist = math.hypot(px - FIRE[0], py - FIRE[1])
-    fire_k = max(0.0, 1 - dist / 470) ** 1.2
-    diff = np.clip(dx * lx + dy * ly + 0.35 * nz, 0, 1)
-    sky = np.clip(-dy * 0.6 + 0.4 * nz, 0, 1)
-    smoke = np.array([110, 88, 78]) * (0.3 + 0.55 * sky[..., None]) * (0.6 + 0.8 * rough[..., None])
-    hot = np.array([255, 170, 70]) * (diff[..., None] ** 1.4) * fire_k * 1.6
-    core = np.array([255, 235, 170]) * (fire_k ** 3) * nz[..., None] * 0.9
-    col = smoke + hot + core
-    a = np.clip((1 - d2 / (0.6 + 0.8 * rough)) * 3, 0, 1)[..., None] * 0.9
-    img[y0:y1, x0:x1] = img[y0:y1, x0:x1] * (1 - a) + col * a
+    def new():
+        return Image.new("L", (W, W), 0)
 
-detail = fbm(S, S, 8, 31, base=32)
-img *= (0.88 + 0.24 * detail)[..., None]
-img = np.asarray(Image.fromarray(np.clip(img,0,255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.7)), np.float32)
-# bloom around fireball
-g = np.clip(1 - np.hypot((X - 512) / 360, (Y - 330) / 300), 0, 1) ** 2.2
-img += np.stack([255 * g, 140 * g, 50 * g], -1) * 0.55
+    def poly(m, pts, v=255):
+        ImageDraw.Draw(m).polygon([(x * SS, y * SS) for x, y in pts], fill=v)
 
-# ground: dark rubble plain with perspective noise, lit near the blast
-gm = Y > 780
-gn = fbm(S, S, 7, 13, base=6)
-gl = np.clip(1 - np.abs(X - 512) / 600, 0, 1) * np.clip(1 - (Y - 780) / 260, 0, 1)
-groundc = np.stack([40 + 90 * gl, 28 + 45 * gl, 22 + 20 * gl], -1) * (0.6 + 0.8 * gn[..., None])
-img[gm] = groundc[gm]
-im = Image.fromarray(np.clip(img, 0, 255).astype(np.uint8)).convert("RGBA")
+    def disc(m, x, y, r, v=255):
+        ImageDraw.Draw(m).ellipse([(x - r) * SS, (y - r) * SS, (x + r) * SS, (y + r) * SS], fill=v)
+
+    def put(mask, color, outline=True):
+        if ow and outline:
+            fat = mask.filter(ImageFilter.GaussianBlur(ow * 0.6)).point(lambda v: 255 if v > 24 else 0)
+            img.paste(C("line"), mask=fat)
+        img.paste(color, mask=mask)
+
+    for r, a in [(470, 12), (360, 18), (255, 26)]:      # halo rings around the fireball
+        m = new(); disc(m, FIRE[0], FIRE[1], r, a); img.paste(C("glow"), mask=m)
+
+    # ---------------- mushroom cloud: scalloped shape, stepped tones toward the fireball ----------------
+    base, stem, cap = [], [], []
+    for x in range(70, 960, 46):
+        k = 1 - abs(x - 512) / 470
+        base.append((x + rnd.uniform(-8, 8), 786 - 10 * k, 26 + 30 * k + rnd.uniform(-4, 4)))
+    for i, y in enumerate(range(395, 790, 44)):
+        w = 30 + (y - 395) * 0.09
+        stem.append((512 + (w if i % 2 else -w), y, 40 + (y - 395) * 0.035))
+        stem.append((512, y, 42 + (y - 395) * 0.05))
+    for i in range(16):
+        a = 2 * math.pi * i / 16 + 0.2
+        cap.append((512 + math.cos(a) * 218, 258 + math.sin(a) * 80, rnd.uniform(58, 80)))
+    cap += [(512, 258, 150), (415, 252, 112), (609, 252, 112), (512, 172, 92), (446, 190, 72), (578, 190, 72)]
+    for i in range(-4, 5):
+        cap.append((512 + i * 70, 348 - abs(i) * 4, 46 - abs(i) * 3))
+
+    def tones(bumps, reach, outline=True):
+        for k, tone in enumerate(P["cloud"]):
+            m = new()
+            for (x, y, r) in bumps:
+                d = math.hypot(x - FIRE[0], y - FIRE[1])
+                if d > reach[k]:
+                    continue
+                f = 0.11 * k
+                disc(m, x + (FIRE[0] - x) * f, y + (FIRE[1] - y) * f, r * (1 - 0.2 * k))
+            put(m, rgb(tone), outline and k == 0)
+
+    INF = 1e9
+    tones(base, [INF, INF, 0, 0, 0])
+    gm = new(); poly(gm, [(0, 786), (S, 786), (S, S), (0, S)]); img.paste(C("ground"), mask=gm)
+    gg = new(); ImageDraw.Draw(gg).ellipse([150 * SS, 770 * SS, 874 * SS, 850 * SS], fill=255)
+    img.paste(C("ground_glow"), mask=ImageChops.multiply(gg, gm))
+    tones(stem, [INF, INF, 250, 150, 0])
+    tones(cap, [INF, INF, 300, 215, 0])
+    core = new(); disc(core, 512, 262, 62); disc(core, 468, 272, 40); disc(core, 556, 272, 40)
+    img.paste(rgb(P["cloud"][4]), mask=core)
+
+    # ---------------- building pieces ----------------
+    def piece(shapes, cx, cy, deg, outline=True):
+        """shapes: [(points around the piece's own centre, palette key)]; the first is the silhouette."""
+        a = math.radians(deg); ca, sa = math.cos(a), math.sin(a)
+        tr = lambda pts: [(cx + x * ca + y * sa, cy - x * sa + y * ca) for x, y in pts]
+        sil = new(); poly(sil, tr(shapes[0][0])); put(sil, C(shapes[0][1]), outline)
+        for pts, key in shapes[1:]:
+            m = new(); poly(m, tr(pts)); img.paste(C(key), mask=ImageChops.multiply(m, sil))
+
+    def rect(x0, y0, x1, y1):
+        return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+    def jagged(n, lo, hi):
+        return [rnd.uniform(lo, hi) for _ in range(n)]
+
+    def block(w, h, cx, cy, deg, jag=None):
+        sil = rect(-w / 2, -h / 2, w / 2, h / 2)
+        if jag:  # broken end
+            xs = jagged(6, 0, w * 0.09)
+            ys = [-h / 2 + h * i / 5 for i in range(6)]
+            if jag == "r":
+                sil = [(-w / 2, -h / 2)] + [(w / 2 - x, y) for x, y in zip(xs, ys)] + [(-w / 2, h / 2)]
+            else:
+                sil = [(w / 2, -h / 2)] + [(-w / 2 + x, y) for x, y in zip(xs, ys)][::1] + [(w / 2, h / 2)]
+        side = 1 if FIRE[0] > cx else -1
+        piece([(sil, "lite"),
+               (rect(-w / 2, h * 0.12, w / 2, h / 2), "mid"),
+               (rect(-w / 2, -h * 0.26, w / 2, -h * 0.18), "mid"),
+               (rect(-w / 2, -h / 2, w / 2, -h / 2 + max(3, h * 0.1)), "rim")], cx, cy, deg)
+
+    def column(w, h, cx, cy, deg, broken):
+        side = 1 if FIRE[0] > cx else -1
+        sil = rect(-w / 2, -h / 2, w / 2, h / 2)
+        if broken:
+            ys = jagged(7, 0, h * 0.14)
+            sil = [(-w / 2, h / 2)] + [(-w / 2 + w * i / 6, -h / 2 + y) for i, y in enumerate(ys)] + [(w / 2, h / 2)]
+        shade = rect(-w / 2, -h / 2, -w * 0.12, h / 2) if side > 0 else rect(w * 0.12, -h / 2, w / 2, h / 2)
+        rim = rect(w / 2 - 7, -h / 2, w / 2, h / 2) if side > 0 else rect(-w / 2, -h / 2, -w / 2 + 7, h / 2)
+        flutes = [(rect(x - 2, -h / 2, x + 2, h / 2), "dark") for x in (-w * 0.2, w * 0.14)]
+        piece([(sil, "lite"), (shade, "mid")] + flutes + [(rim, "rim")], cx, cy, deg)
+
+    def candle(w, h, cx, cy, deg, broken, up):
+        if not broken:  # wick up to the entablature
+            piece([(rect(-4, -h / 2 - 52, 4, -h / 2 + 4), "lite")], cx, cy, deg)
+        sil = rect(-w / 2, -h / 2, w / 2, h / 2)
+        if broken:
+            ys = jagged(7, 0, h * 0.14)
+            sil = [(-w / 2, h / 2)] + [(-w / 2 + w * i / 6, -h / 2 + y) for i, y in enumerate(ys)] + [(w / 2, h / 2)]
+        side = 1 if FIRE[0] > cx else -1
+        rim = rect(w / 2 - 7, -h, w / 2, h) if side > 0 else rect(-w / 2, -h, -w / 2 + 7, h)
+        if up:
+            shade = rect(-w / 2, -h, -w * 0.12, h) if side > 0 else rect(w * 0.12, -h, w / 2, h)
+            piece([(sil, "lite"), (shade, "mid"), (rim, "rim")], cx, cy, deg)
+        else:   # a down candle: black body with a light edge so it reads against the dark sky
+            inner = [(x * (1 - 12 / w), y * (1 - 12 / h) + 0) for x, y in sil]
+            piece([(sil, "lite"), (inner, "line"), (rim, "rim")], cx, cy, deg)
+
+    sh = Image.new("L", (W // 4, W // 4), 0)                     # ground shadow under the building
+    ImageDraw.Draw(sh).ellipse([170 * SS // 4, 860 * SS // 4, 854 * SS // 4, 960 * SS // 4], fill=120)
+    img.paste((0, 0, 0), mask=sh.filter(ImageFilter.GaussianBlur(8)).resize((W, W), Image.BILINEAR))
+
+    for k, w in enumerate([680, 630, 580]):                       # steps
+        block(w, 28, 512, 906 - k * 26, 0)
+
+    cols = [(-235, 280, 3, False), (-85, 200, 7, True), (90, 185, -9, True), (238, 280, -4, False)]
+    for k, (dx, h, deg, br) in enumerate(cols):
+        cx, cy = 512 + dx - deg * 1.6, 866 - h / 2
+        if P["candles"]:
+            hh = h - (60 if not br else 0)
+            candle(62, hh, 512 + dx - deg * 1.2, 866 - hh / 2, deg, br, up=k in (0, 2))
+        else:
+            column(56, h, cx, cy, deg, br)
+            if not br:
+                block(82, 24, 512 + dx - deg * 4.5, 866 - h - 8, deg)
+
+    block(290, 60, 372, 560, 5, "r")                              # entablature, split in two
+    block(290, 60, 662, 536, -14, "l")
+
+    def pediment(w, h, cx, cy, deg, left):
+        sx = 1 if left else -1
+        sil = [(-sx * w / 2, h / 2), (sx * w / 2, h / 2), (sx * w / 2, -h / 2)]
+        inner = [(-sx * w * 0.22, h / 2 - 14), (sx * w / 2 - sx * 14, h / 2 - 14), (sx * w / 2 - sx * 14, -h * 0.16)]
+        top = [(-sx * w / 2, h / 2), (sx * w / 2, -h / 2), (sx * w / 2, -h / 2 + 9), (-sx * w / 2 + sx * 20, h / 2)]
+        piece([(sil, "lite"), (inner, "mid"), (top, "rim")], cx, cy, deg)
+    pediment(270, 105, 362, 474, 9, True)
+    pediment(270, 105, 690, 436, -22, False)
+
+    # ---------------- BANK sign, hanging by one chain with the K snapped off ----------------
+    SW, SH = 300, 92
+    sp = Image.new("RGBA", (SW * SS, SH * SS), C("sign") + (255,))
+    sd = ImageDraw.Draw(sp)
+    sd.rectangle([5 * SS, 5 * SS, (SW - 5) * SS - 1, (SH - 5) * SS - 1], outline=C("sign_dark") + (255,), width=4 * SS)
+    f = font(70 * SS)
+    box = sd.textbbox((0, 0), "BANK", font=f)
+    tx, ty = (SW * SS - (box[2] - box[0])) / 2 - box[0], (SH * SS - (box[3] - box[1])) / 2 - box[1]
+    sd.text((tx, ty), "BANK", font=f, fill=C("text") + (255,))
+    kx = (tx + sd.textlength("BAN", font=f)) / SS + 1
+    brk = [(kx + 6, 0), (kx - 5, SH * 0.3), (kx + 8, SH * 0.55), (kx - 1, SH)]
+    cut = Image.new("L", sp.size, 0)
+    ImageDraw.Draw(cut).polygon([(x * SS, y * SS) for x, y in [(0, 0)] + brk + [(0, SH)]], fill=255)
+    main = sp.copy(); main.putalpha(cut)
+    chunk = sp.copy(); chunk.putalpha(ImageChops.invert(cut))
+    chunk = chunk.crop((int((kx - 8) * SS), 0, SW * SS, SH * SS))
+
+    def paste_rot(p, cx, cy, deg):
+        p = p.rotate(deg, expand=True, resample=Image.BICUBIC)
+        m = new(); m.paste(p.split()[3], (int(cx * SS - p.width / 2), int(cy * SS - p.height / 2)))
+        if ow:
+            img.paste(C("line"), mask=m.filter(ImageFilter.GaussianBlur(ow * 0.6)).point(lambda v: 255 if v > 24 else 0))
+        img.paste(p.convert("RGB"), (int(cx * SS - p.width / 2), int(cy * SS - p.height / 2)), p.split()[3])
+
+    scx, scy, sdeg = 412, 668, -28
+    a = math.radians(sdeg)
+    lx = scx + (-SW / 2) * math.cos(a) + (-SH / 2) * math.sin(a)
+    ly = scy - (-SW / 2) * math.sin(a) + (-SH / 2) * math.cos(a)
+    d = ImageDraw.Draw(img)
+    link = C("rim") if style == "silhouette" else C("line")
+    for i in range(8):                                             # chain
+        tt = i / 7; px = 300 + (lx + 16 - 300) * tt; py = 590 + (ly + 8 - 590) * tt
+        d.ellipse([(px - 7) * SS, (py - 5) * SS, (px + 7) * SS, (py + 5) * SS], outline=link, width=3 * SS)
+    for i in range(4):                                             # snapped chain on the other side
+        px, py = 470 + i * 2, 582 + i * 10
+        d.ellipse([(px - 6) * SS, (py - 5) * SS, (px + 6) * SS, (py + 5) * SS], outline=link, width=3 * SS)
+    paste_rot(main, scx, scy, sdeg)
+    paste_rot(chunk, 588, 748, -38)
+
+    # ---------------- debris and embers ----------------
+    for _ in range(16):
+        ang = rnd.uniform(math.pi * 1.08, math.pi * 1.92); r = rnd.uniform(230, 450)
+        px, py = 512 + math.cos(ang) * r, 730 + math.sin(ang) * r * 0.85
+        s = rnd.uniform(9, 20); n = rnd.choice([3, 4])
+        pts = [(math.cos(k * 2 * math.pi / n) * s * rnd.uniform(0.6, 1.1),
+                math.sin(k * 2 * math.pi / n) * s * rnd.uniform(0.6, 1.1)) for k in range(n)]
+        piece([(pts, "mid" if style != "silhouette" else "lite"), ([pts[0], pts[1], (0, 0)], "rim")],
+              px, py, rnd.uniform(0, 360))
+    em = new()
+    for _ in range(26):
+        disc(em, rnd.gauss(512, 240), rnd.uniform(120, 760), rnd.uniform(2, 4.5))
+    img.paste(rgb(P["cloud"][3]), mask=em)
+
+    # ---------------- squircle and drop shadow ----------------
+    if bleed:
+        return img.resize((S, S), Image.LANCZOS)
+    m = 100
+    art = img.resize((S - 2 * m, S - 2 * m), Image.LANCZOS).convert("RGBA")
+    mask = Image.new("L", (W, W), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([m * SS, m * SS, (S - m) * SS, (S - m) * SS], radius=185 * SS, fill=255)
+    mask = mask.resize((S, S), Image.LANCZOS)
+    out = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    out.paste(art, (m, m)); out.putalpha(ImageChops.multiply(out.split()[3], mask))
+    shd = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    ImageDraw.Draw(shd).rounded_rectangle([m, m + 14, S - m, S - m + 14], radius=185, fill=(0, 0, 0, 110))
+    return Image.alpha_composite(shd.filter(ImageFilter.GaussianBlur(18)), out)
 
 
-# ---------------- stone pieces ----------------
-def stone_tex(w, h, seed, tint=(205, 192, 172)):
-    n = fbm(w, h, 6, seed, base=3)
-    n2 = fbm(w, h, 4, seed + 1, base=12)
-    v = 0.7 + 0.45 * n + 0.15 * (n2 - 0.5)
-    rgb = np.stack([tint[0] * v, tint[1] * v, tint[2] * v], -1)
-    # soot from bottom
-    soot = np.clip(np.linspace(-0.2, 0.6, h)[:, None] + (n2 - 0.5), 0, 1) * 0.55
-    rgb *= (1 - soot[..., None])
-    return rgb
+def install(style):
+    root = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+    full, mac = build(style, bleed=True), build(style)
+    at = lambda *p: os.path.join(root, "apps", *p)
+    mac.save(at("apple", "Resources", "AppIcon.icns"))
+    full.save(at("apple", "ios", "Assets.xcassets", "AppIcon.appiconset", "icon-1024.png"))
+    for n in (256, 512):
+        full.resize((n, n), Image.LANCZOS).save(at("shared", f"icon-{n}.png"))
+    full.save(at("windows", "Chartizer", "chartizer.ico"), sizes=[(n, n) for n in (16, 24, 32, 48, 64, 128, 256)])
+    for name, n in [("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)]:
+        full.resize((n, n), Image.LANCZOS).save(at("android", "app", "src", "main", "res", f"mipmap-{name}", "ic_launcher.png"))
 
 
-def cracks(rgb, seed, k=3):
-    im_ = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8)); d = ImageDraw.Draw(im_)
-    r = random.Random(seed); h, w = rgb.shape[:2]
-    for _ in range(k):
-        x, y = r.uniform(0, w), r.uniform(0, h); pts = [(x, y)]
-        for _ in range(r.randint(4, 9)):
-            x += r.uniform(-w * 0.15, w * 0.15); y += r.uniform(-h * 0.2, h * 0.2); pts.append((x, y))
-        d.line(pts, fill=(25, 20, 18), width=max(1, int(min(w, h) / 40)))
-    return np.asarray(im_, np.float32)
-
-
-def column(w, h, seed, broken=False):
-    rgb = stone_tex(w, h, seed)
-    u = np.linspace(-1, 1, w)[None, :]
-    cyl = np.sqrt(np.clip(1 - u ** 2, 0, 1))
-    flutes = 0.82 + 0.18 * np.cos(u * math.pi * 5) ** 2
-    rgb *= (0.35 + 0.75 * cyl * flutes)[..., None]
-    rgb = cracks(rgb, seed, 2)
-    a = np.full((h, w), 255, np.uint8)
-    pil = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8)).convert("RGBA")
-    m = Image.new("L", (w, h), 255)
-    if broken:  # jagged top
-        r = random.Random(seed); pts = [(0, h)]
-        for i in range(9):
-            pts.append((w * i / 8, r.uniform(0, h * 0.12)))
-        pts += [(w, h)]
-        m = Image.new("L", (w, h), 0); ImageDraw.Draw(m).polygon(pts, fill=255)
-    pil.putalpha(m)
-    return pil
-
-
-def block(w, h, seed, shade_top=True):
-    rgb = stone_tex(w, h, seed)
-    v = np.linspace(1.15, 0.55, h)[:, None] if shade_top else 1
-    rgb *= np.broadcast_to(np.asarray(v, np.float32), (h, w))[..., None] if shade_top else 1
-    # moulding lines
-    for f in (0.18, 0.3, 0.82):
-        yy = int(h * f); rgb[yy:yy + 2] *= 0.45
-    rgb = cracks(rgb, seed, 2)
-    p = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8)).convert("RGBA")
-    return p
-
-
-def jag(p, side, seed):
-    """break one end of a piece with a jagged edge"""
-    w, h = p.size; r = random.Random(seed)
-    m = Image.new("L", (w, h), 0)
-    xs = [w - r.uniform(0, w * 0.1) for _ in range(7)] if side == "r" else [r.uniform(0, w * 0.1) for _ in range(7)]
-    if side == "r":
-        pts = [(0, 0)] + [(xs[i], h * i / 6) for i in range(7)] + [(0, h)]
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if args and args[0] == "--install":
+        install(args[1] if len(args) > 1 else "ink")
     else:
-        pts = [(w, 0)] + [(xs[i], h * i / 6) for i in range(7)] + [(w, h)]
-    ImageDraw.Draw(m).polygon(pts, fill=255)
-    a = np.minimum(np.asarray(p.split()[3]), np.asarray(m)); p.putalpha(Image.fromarray(a)); return p
-
-
-def place(piece, cx, cy, rot):
-    """rotate, add warm rim light facing the fireball, ambient occlusion shadow, composite"""
-    piece = piece.rotate(rot, expand=True, resample=Image.BICUBIC)
-    w, h = piece.size; x0, y0 = int(cx - w / 2), int(cy - h / 2)
-    a = np.asarray(piece.split()[3], np.float32) / 255
-    lx, ly = FIRE[0] - cx, FIRE[1] - cy; ll = math.hypot(lx, ly) + 1e-3
-    ox, oy = int(round(lx / ll * 7)), int(round(ly / ll * 7))
-    sh = np.roll(np.roll(a, -oy, 0), -ox, 1)
-    rim = np.clip(a - sh, 0, 1)
-    rim = np.asarray(Image.fromarray((rim * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(2.5)), np.float32) / 255 * a
-    arr = np.asarray(piece, np.float32)
-    k = max(0.25, 1 - math.hypot(cx - FIRE[0], cy - FIRE[1]) / 900)
-    # backlit: darken the front face a bit, then add rim
-    arr[..., :3] *= 0.78
-    arr[..., :3] += np.stack([255 * rim, 150 * rim, 70 * rim], -1) * 1.3 * k
-    piece = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
-    # soft contact shadow
-    shadow = Image.new("RGBA", piece.size, (0, 0, 0, 0)); shadow.putalpha(piece.split()[3].point(lambda v: v * 0.45))
-    im.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(8)), (x0 + 6, y0 + 10))
-    im.alpha_composite(piece, (x0, y0))
-
-
-# ground shadow under the building
-shd = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-ImageDraw.Draw(shd).ellipse([170, 850, 854, 960], fill=(0, 0, 0, 150))
-im.alpha_composite(shd.filter(ImageFilter.GaussianBlur(20)))
-
-# steps (stylobate)
-for k, (w, h) in enumerate([(660, 26), (620, 24), (580, 22)]):
-    place(block(w, h, 40 + k), 512, 902 - k * 24, 0)
-
-# columns: outer intact but leaning, inner broken
-for k, (dx, h, rot, br) in enumerate([(-235, 280, 3, False), (-85, 200, 7, True), (90, 185, -9, True), (238, 280, -4, False)]):
-    cy = 866 - h / 2 - (0 if not br else 0)
-    place(column(54, h, 60 + k, br), 512 + dx + (rot * -1.6), cy, rot)
-    if not br:  # capital block on top of each intact column
-        place(block(78, 22, 70 + k), 512 + dx + rot * -4.5, 866 - h - 8, rot)
-
-# entablature split in two, right half lifting away
-left = jag(block(290, 58, 81), "r", 1)
-right = jag(block(290, 58, 82), "l", 2)
-place(left, 372, 560, 5)
-place(right, 662, 536, -14)
-# pediment halves
-def pediment(w, h, seed, side):
-    p = block(w, h, seed, shade_top=False)
-    m = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(m).polygon([(0, h), (w, h), (w, 0)] if side == "l" else [(0, h), (w, h), (0, 0)], fill=255)
-    p.putalpha(m); return p
-place(pediment(270, 105, 91, "l"), 362, 478, 9)
-place(pediment(270, 105, 92, "r"), 690, 440, -22)
-
-# ---------------- BANK sign: hanging by one chain, snapped on the other side ----------------
-SW, SH = 300, 92
-sign = stone_tex(SW, SH, 120, tint=(190, 170, 120))  # bronze-ish plaque
-u = np.linspace(0, 1, SH)[:, None]
-sign *= (1.15 - 0.5 * u)[..., None]
-sign = cracks(sign, 121, 1)
-sp = Image.fromarray(np.clip(sign, 0, 255).astype(np.uint8)).convert("RGBA")
-sd = ImageDraw.Draw(sp)
-sd.rectangle([5, 5, SW - 6, SH - 6], outline=(70, 55, 35, 255), width=4)
-f = font(70)
-tw = sd.textlength("BANK", font=f)
-tx, ty = (SW - tw) / 2, (SH - 70) / 2 - 8
-sd.text((tx + 2, ty + 3), "BANK", font=f, fill=(255, 225, 160, 255))   # bevel highlight
-sd.text((tx, ty), "BANK", font=f, fill=(35, 26, 18, 255))              # engraved
-# crack through the sign and the right corner snapping off
-m = Image.new("L", (SW, SH), 255)
-kx = tx + sd.textlength('BAN', font=f) + 2
-brk = [(kx + 6, 0), (kx - 4, SH * 0.3), (kx + 8, SH * 0.55), (kx, SH)]
-ImageDraw.Draw(m).polygon([(SW, 0)] + brk[::-1][::-1] + [(SW, SH)], fill=0)
-ImageDraw.Draw(m).polygon([brk[0], brk[1], brk[2], brk[3], (SW, SH), (SW, 0)], fill=0)
-main = sp.copy(); main.putalpha(Image.fromarray(np.minimum(np.asarray(sp.split()[3]), np.asarray(m))))
-chunk = sp.copy(); chunk.putalpha(Image.fromarray(np.minimum(np.asarray(sp.split()[3]), 255 - np.asarray(m))))
-chunk = chunk.crop((int(kx - 10), 0, SW, SH))
-
-# chain from left entablature down to sign's left end
-d = ImageDraw.Draw(im)
-anchor = (300, 588)
-sign_rot = -28
-scx, scy = 412, 668
-# left-top corner of the rotated sign (approx) for the chain end
-ang = math.radians(-sign_rot)
-lx = scx - SW / 2 * math.cos(ang) + SH / 2 * math.sin(ang)
-ly = scy - SW / 2 * math.sin(ang) - SH / 2 * math.cos(ang)
-for i in range(9):
-    tt = i / 8; px = anchor[0] + (lx + 14 - anchor[0]) * tt; py = anchor[1] + (ly + 6 - anchor[1]) * tt
-    d.ellipse([px - 6, py - 4, px + 6, py + 4], outline=(60, 50, 45, 255), width=3)
-    d.arc([px - 6, py - 4, px + 6, py + 4], 200, 330, fill=(255, 170, 90, 255), width=2)
-# broken chain dangling from the right side
-for i in range(4):
-    px, py = 470 + i * 2, 578 + i * 9
-    d.ellipse([px - 5, py - 4, px + 5, py + 4], outline=(60, 50, 45, 255), width=3)
-place(main, scx, scy, sign_rot)
-place(chunk, 585, 745, -38)
-
-# ---------------- debris, embers, dust ----------------
-deb = Image.new("RGBA", (S, S), (0, 0, 0, 0)); dd = ImageDraw.Draw(deb)
-for _ in range(40):
-    a = random.uniform(math.pi * 1.05, math.pi * 1.95); r = random.uniform(150, 440)
-    px, py = 512 + math.cos(a) * r, 720 + math.sin(a) * r * 0.85
-    s = random.uniform(4, 15); n = random.randint(4, 7)
-    pts = [(px + math.cos(k * 2 * math.pi / n + a) * s * random.uniform(0.5, 1.1),
-            py + math.sin(k * 2 * math.pi / n + a) * s * random.uniform(0.5, 1.1)) for k in range(n)]
-    v = random.randint(40, 120); dd.polygon(pts, fill=(v + 20, v, v - 15, 255))
-    dd.line([pts[0], pts[1]], fill=(255, 160, 80, 255), width=2)
-im.alpha_composite(deb)
-emb = Image.new("RGBA", (S, S), (0, 0, 0, 0)); ed = ImageDraw.Draw(emb)
-for _ in range(90):
-    px, py = random.gauss(512, 230), random.uniform(250, 820); r = random.uniform(1, 3)
-    ed.ellipse([px - r, py - r, px + r, py + r], fill=(255, random.randint(150, 220), 90, random.randint(120, 230)))
-im.alpha_composite(emb.filter(ImageFilter.GaussianBlur(0.8)))
-dust = Image.new("RGBA", (S, S), (0, 0, 0, 0)); ud = ImageDraw.Draw(dust)
-for _ in range(70):
-    px = random.uniform(120, 904); py = random.uniform(870, 960); r = random.uniform(30, 80); gg = random.randint(55, 100)
-    ud.ellipse([px - r, py - r * 0.5, px + r, py + r * 0.5], fill=(gg + 45, gg + 15, gg - 5, 150))
-im.alpha_composite(dust.filter(ImageFilter.GaussianBlur(12)))
-
-# ---------------- grade: bloom, vignette, grain ----------------
-arr = np.asarray(im, np.float32)[..., :3]
-bright = np.clip(arr - 170, 0, 255)
-bloom = np.asarray(Image.fromarray(bright.astype(np.uint8)).filter(ImageFilter.GaussianBlur(22)), np.float32)
-arr += bloom * 0.8
-v = np.clip(1 - (((X - 512) / (S * 0.72)) ** 2 + ((Y - 540) / (S * 0.72)) ** 2), 0, 1) ** 0.6
-arr *= (0.45 + 0.55 * v)[..., None]
-arr += R.normal(0, 4, (S, S, 1))
-arr = 255 * (1 - np.exp(-arr / 200))  # filmic tone curve
-im = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).convert("RGBA")
-
-# ---------------- macOS squircle ----------------
-m = 100
-mask = Image.new("L", (S, S), 0)
-ImageDraw.Draw(mask).rounded_rectangle([m, m, S - m, S - m], radius=185, fill=255)
-scaled = im.resize((S - 2 * m, S - 2 * m), Image.LANCZOS)
-tmp = Image.new("RGBA", (S, S), (0, 0, 0, 0)); tmp.paste(scaled, (m, m))
-out = Image.new("RGBA", (S, S), (0, 0, 0, 0)); out.paste(tmp, (0, 0), mask)
-sh = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-ImageDraw.Draw(sh).rounded_rectangle([m, m + 14, S - m, S - m + 14], radius=185, fill=(0, 0, 0, 110))
-final = Image.alpha_composite(sh.filter(ImageFilter.GaussianBlur(18)), out)
-final.save(sys.argv[1] if len(sys.argv) > 1 else "/tmp/chartizer_icon_1024.png")
+        build(args[1] if len(args) > 1 else "ink").save(args[0] if args else "/tmp/chartizer_icon_1024.png")
