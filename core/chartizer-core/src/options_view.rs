@@ -381,16 +381,18 @@ pub fn preset_legs(p: &Preset, s0: &OptionStrategy, chain: Option<&OptionChain>,
     }
     let atm_idx = (0..strikes.len()).reduce(|a, b| if (strikes[b] - spot).abs() < (strikes[a] - spot).abs() { b } else { a }).unwrap_or(0) as i64;
     let first_expiry = chain.map(|c| c.expiry).unwrap_or(now + 30.0 * 86400.0);
-    for &(kind, q, off, later, target) in p.legs {
+    let mut ks: Vec<f64> = vec![];
+    for &(kind, _, off, _, target) in p.legs {
         let mut k = strikes[(atm_idx + off * width).clamp(0, strikes.len() as i64 - 1) as usize];
         // By delta when the chain has greeks (e.g. the 20-delta short strikes of a strangle), on the side the offset
-        // points to, keeping the leg off the money.
+        // points to, keeping the leg off the money. A contract counts when it has a price: a two-sided quote, or
+        // overnight (no bid or ask) its last trade, which its IV and greeks come from.
         if let (1, Some(target), Some(r), Some(c)) = (width, target, kind.right(), chain) {
             let side = if r == OptionRight::Call { &c.calls } else { &c.puts };
             let best = side
                 .iter()
                 .filter(|c| if off > 0 { c.strike > spot } else { c.strike < spot })
-                .filter(|c| c.greeks.is_some() && c.bid.unwrap_or(0.0) + c.ask.unwrap_or(0.0) > 0.0)
+                .filter(|c| c.greeks.is_some() && (c.bid.unwrap_or(0.0) + c.ask.unwrap_or(0.0) > 0.0 || c.last.unwrap_or(0.0) > 0.0))
                 .reduce(|a, b| {
                     let d = |c: &OptionContract| (c.greeks.unwrap().delta.abs() - target).abs();
                     if d(b) < d(a) { b } else { a }
@@ -399,6 +401,11 @@ pub fn preset_legs(p: &Preset, s0: &OptionStrategy, chain: Option<&OptionChain>,
                 k = b.strike;
             }
         }
+        ks.push(k);
+    }
+    order_strikes(p, &strikes, &mut ks);
+    for (i, &(kind, q, _, later, _)) in p.legs.iter().enumerate() {
+        let k = ks[i];
         if kind == LegKind::Underlying {
             let mult = q * (crate::ta::max2(s.multiplier, 1.0) as i64) / 100;
             add_theoretical_leg(&mut s, chain, kind, mult, spot, first_expiry, None, spot, default_iv, now);
@@ -419,6 +426,37 @@ pub fn preset_legs(p: &Preset, s0: &OptionStrategy, chain: Option<&OptionChain>,
         }
     }
     s.legs
+}
+
+/// Keeps a preset's strikes in the order of its offsets, one right at a time: a leg with a larger offset gets a
+/// strictly higher strike than one with a smaller offset (equal offsets may share one). Delta picks and the ends of
+/// the strike list could otherwise put two legs on one strike, where a long and a short cancel out (an "iron condor"
+/// of two legs) or the wings cross. Working out from the leg nearest the money, a leg that isn't beyond its inner
+/// neighbour moves to the next listed strike beyond it (it stays put when the list has none).
+fn order_strikes(p: &Preset, strikes: &[f64], ks: &mut [f64]) {
+    for right in [OptionRight::Call, OptionRight::Put] {
+        let mut idx: Vec<usize> = (0..p.legs.len()).filter(|i| p.legs[*i].0.right() == Some(right)).collect();
+        idx.sort_by_key(|i| p.legs[*i].2);
+        let Some(anchor) = (0..idx.len()).min_by_key(|j| p.legs[idx[*j]].2.abs()) else { continue };
+        // Upward from the anchor: larger offsets, higher strikes.
+        for j in anchor + 1..idx.len() {
+            let (inner, outer) = (idx[j - 1], idx[j]);
+            if p.legs[outer].2 > p.legs[inner].2 && ks[outer] <= ks[inner] {
+                if let Some(k) = strikes.iter().copied().find(|k| *k > ks[inner]) {
+                    ks[outer] = k;
+                }
+            }
+        }
+        // Downward: smaller offsets, lower strikes.
+        for j in (0..anchor).rev() {
+            let (inner, outer) = (idx[j + 1], idx[j]);
+            if p.legs[outer].2 < p.legs[inner].2 && ks[outer] >= ks[inner] {
+                if let Some(k) = strikes.iter().rev().copied().find(|k| *k < ks[inner]) {
+                    ks[outer] = k;
+                }
+            }
+        }
+    }
 }
 
 /// Annualized volatility of the last 30 daily closes (positive ones), over 1% (Store.realizedVol: the volatility

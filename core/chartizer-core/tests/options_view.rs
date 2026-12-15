@@ -362,3 +362,31 @@ fn same_expiry_is_the_new_york_day() {
     assert_ne!(moved.price, c.call(k2).unwrap().fill_price(1));
     assert_eq!(moved.iv, 0.2);
 }
+
+/// AAPL's Yahoo chain fetched overnight (tests/fixtures/options/aapl-overnight.json, 2026-12-15 05:35 UTC, the
+/// expiry nearest a month out): every bid and ask is 0, a few far-out puts have a stale quote. Before, the delta pick
+/// only looked at two-sided quotes, so both iron-condor puts landed on the one quoted 20 strike and cancelled out: a
+/// two-leg "iron condor". Every preset now gets all its legs, on strikes in the order of its offsets.
+#[test]
+fn every_preset_builds_from_an_overnight_chain() {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/options/aapl-overnight.json")).unwrap()).unwrap();
+    let now = 1_797_316_545.0;
+    let mut c = oc::parse_yahoo(&v, "AAPL", 0.04, now).unwrap();
+    c.price(now);
+    assert!(c.calls.iter().chain(&c.puts).filter(|x| (x.strike - c.underlying).abs() < 40.0).all(|x| x.bid.unwrap_or(0.0) + x.ask.unwrap_or(0.0) == 0.0), "no quotes near the money overnight");
+    for p in presets::PRESETS {
+        let s = ov::build_preset(p, &c, None, 1, now);
+        assert_eq!(s.legs.len(), p.legs.len(), "{}: {:?}", p.name, s.legs.iter().map(|l| (l.kind, l.quantity, l.strike)).collect::<Vec<_>>());
+        for (i, a) in p.legs.iter().enumerate() {
+            for (j, b) in p.legs.iter().enumerate() {
+                if a.0 == b.0 && a.0 != LegKind::Underlying && a.2 < b.2 && !a.3 && !b.3 {
+                    assert!(s.legs[i].strike < s.legs[j].strike, "{}: offset {} below offset {}", p.name, a.2, b.2);
+                }
+            }
+        }
+    }
+    let ic = ov::build_preset(presets::named("iron condor").unwrap(), &c, None, 1, now);
+    let k: Vec<f64> = ic.legs.iter().map(|l| l.strike).collect();
+    assert!(k[0] < k[1] && k[1] < c.underlying && c.underlying < k[2] && k[2] < k[3], "long put < short put < spot < short call < long call: {k:?}");
+    assert_eq!(ic.legs.iter().map(|l| (l.kind, l.quantity)).collect::<Vec<_>>(), vec![(LegKind::Put, 1), (LegKind::Put, -1), (LegKind::Call, -1), (LegKind::Call, 1)]);
+}
