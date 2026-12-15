@@ -187,7 +187,9 @@ public sealed partial class MainWindow : Window
             Load(null, null);
             InitOtherWindow();
         }
-        Closed += (_, _) => { WindowClosed(); foreach (var h in cells) Native.cz_chart_free(h); };
+        // Freed under the chart lock: a background load or event apply holding it finishes first, and any that comes
+        // later finds the handle gone (the core ignores calls on freed charts).
+        Closed += (_, _) => { WindowClosed(); lock (chartLock) foreach (var h in cells) Native.cz_chart_free(h); };
     }
 
     private bool IsDark => Root.ActualTheme == ElementTheme.Dark

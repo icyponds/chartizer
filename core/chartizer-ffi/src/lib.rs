@@ -45,8 +45,17 @@ fn out(v: String) -> *mut c_char {
     CString::new(v.replace('\0', "")).map(CString::into_raw).unwrap_or(std::ptr::null_mut())
 }
 
+/// The chart handles `cz_chart_new` gave out and `cz_chart_free` hasn't taken back. A call on any other handle (null, or
+/// one freed while a shell's background load still held it) does nothing instead of reading freed memory; freeing a
+/// handle twice does nothing too. The shells still serialize the calls on one handle (and free it under that lock).
+static LIVE: std::sync::Mutex<std::collections::BTreeSet<usize>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+pub(crate) fn live(h: *mut Session) -> bool {
+    !h.is_null() && LIVE.lock().map(|l| l.contains(&(h as usize))).unwrap_or(false)
+}
+
 fn with<R>(h: *mut Session, f: impl FnOnce(&mut Session) -> R) -> Option<R> {
-    if h.is_null() {
+    if !live(h) {
         return None;
     }
     Some(f(unsafe { &mut *h }))
@@ -66,12 +75,17 @@ pub extern "C" fn cz_version() -> *mut c_char {
 
 #[no_mangle]
 pub extern "C" fn cz_chart_new(dark: i32) -> *mut Session {
-    Box::into_raw(Box::new(Session::new(dark != 0)))
+    let h = Box::into_raw(Box::new(Session::new(dark != 0)));
+    if let Ok(mut l) = LIVE.lock() {
+        l.insert(h as usize);
+    }
+    h
 }
 
 #[no_mangle]
 pub extern "C" fn cz_chart_free(h: *mut Session) {
-    if !h.is_null() {
+    let was_live = !h.is_null() && LIVE.lock().map(|mut l| l.remove(&(h as usize))).unwrap_or(false);
+    if was_live {
         drop(unsafe { Box::from_raw(h) });
     }
 }
@@ -283,7 +297,7 @@ pub extern "C" fn cz_chart_command(h: *mut Session, json: *const c_char) -> *mut
 #[no_mangle]
 pub extern "C" fn cz_control(h: *mut Session, json: *const c_char) -> *mut c_char {
     let v = serde_json::from_str::<serde_json::Value>(&s(json)).unwrap_or_default();
-    let session = if h.is_null() { None } else { Some(unsafe { &mut *h }) };
+    let session = if live(h) { Some(unsafe { &mut *h }) } else { None };
     out(control::run(session, &v).to_string())
 }
 

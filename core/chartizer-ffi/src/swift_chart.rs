@@ -8,7 +8,7 @@ use chartizer_core::Bar;
 use std::ffi::{c_char, CStr};
 
 fn session<'a>(h: *mut Session) -> Option<&'a mut Session> {
-    if h.is_null() { None } else { Some(unsafe { &mut *h }) }
+    if crate::live(h) { Some(unsafe { &mut *h }) } else { None }
 }
 
 fn text<'a>(p: *const c_char) -> &'a str {
@@ -358,7 +358,7 @@ mod tests {
 
     #[test]
     fn mirrors_a_chart() {
-        let h = Box::into_raw(Box::new(Session::new(false)));
+        let h = crate::cz_chart_new(0);
         let bars: Vec<f64> = (0..50).flat_map(|i| [i as f64 * 86_400.0, 100.0, 101.0, 99.0, 100.5, 1000.0]).collect();
         assert_eq!(cz_mirror_bars(h, bars.as_ptr(), 50, std::ptr::null()), 1);
         let state = std::ffi::CString::new(r#"{"symbol":"AAPL","interval":"D","settings":{"studies":[],"movingAverages":[],"drawings":[],"compareSymbols":[],"logScale":false,"percentScale":false,"inverted":false,"autoScale":true}}"#).unwrap();
@@ -379,7 +379,7 @@ mod tests {
     #[test]
     fn moves_the_view() {
         use chartizer_core::viewport::{drag_pan, pinch_zoom, scroll_pan};
-        let h = Box::into_raw(Box::new(Session::new(false)));
+        let h = crate::cz_chart_new(0);
         let bars: Vec<f64> = (0..500).flat_map(|i| [i as f64 * 86_400.0, 100.0, 101.0, 99.0, 100.5, 1000.0]).collect();
         assert_eq!(cz_mirror_bars(h, bars.as_ptr(), 500, std::ptr::null()), 1);
         let mut o = [0.0; 2];
@@ -412,7 +412,7 @@ mod tests {
     #[test]
     fn moves_the_price_range() {
         use chartizer_core::viewport::{axis_stretch, drag_price, pinch_price};
-        let h = Box::into_raw(Box::new(Session::new(false)));
+        let h = crate::cz_chart_new(0);
         let mut o = [0.0; 2];
         assert_eq!(cz_price(h, 0, 10.0, 20.0, f64::NAN, 0.0, 0.0, o.as_mut_ptr()), 1);
         assert_eq!(o, [10.0, 20.0]);
@@ -438,7 +438,7 @@ mod tests {
 
     #[test]
     fn moves_panes() {
-        let h = Box::into_raw(Box::new(Session::new(false)));
+        let h = crate::cz_chart_new(0);
         // A stretch measures from the stretch it began with until it ends, within 0.05 and 20.
         assert_eq!(cz_pane(h, 0, 1, 2.0, 1.5), 0.75);
         assert_eq!(cz_pane(h, 0, 1, 4.0, 9.0), 0.375);
@@ -463,6 +463,23 @@ mod tests {
     }
 
     fn cz_chart_free_for_test(h: *mut Session) {
-        drop(unsafe { Box::from_raw(h) });
+        crate::cz_chart_free(h);
+    }
+
+    /// A shell's background load may still hold a handle its window freed (Windows closing a window, or quitting,
+    /// while a load runs): calls on it do nothing, and a second free is harmless.
+    #[test]
+    fn a_freed_chart_is_left_alone() {
+        let h = crate::cz_chart_new(0);
+        assert!(crate::live(h));
+        let state = std::ffi::CString::new(r#"{"symbol":"AAPL","interval":"D"}"#).unwrap();
+        crate::cz_chart_free(h);
+        assert!(!crate::live(h));
+        assert_eq!(cz_mirror_state(h, state.as_ptr()), -1);
+        let sym = crate::cz_chart_symbol(h);
+        assert!(unsafe { std::ffi::CStr::from_ptr(sym) }.to_bytes().is_empty());
+        crate::cz_free(sym);
+        crate::cz_chart_free(h);
+        assert!(!crate::live(std::ptr::null_mut()));
     }
 }
