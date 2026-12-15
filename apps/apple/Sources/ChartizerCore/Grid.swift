@@ -160,6 +160,9 @@ enum WindowsFile {
     var events: [ChartEvent] = []
     var compareBars: [String: [Bar]] = [:]
     var symbol = ""
+    /// The timeframe of `bars`, and the next earnings date known when the symbol opened (FirstPaint).
+    var interval: Interval?
+    var nextEarnings: Date?
     var error: String?
     var loading = false
     @ObservationIgnored var key = ""
@@ -167,28 +170,62 @@ enum WindowsFile {
 
     func load(_ c: ChartLayout, provider: DataProvider, force: Bool = false) async {
         guard let sym = c.symbol, !sym.isEmpty else { bars = []; return }
-        let k = "\(sym)|\(c.interval.rawValue)|\((c.compares ?? []).joined(separator: ","))"
-        let fresh = Date().timeIntervalSince(loadedAt) < (c.interval.isIntraday ? 55 : 600)
+        let iv = c.interval
+        let k = "\(sym)|\(iv.rawValue)|\((c.compares ?? []).joined(separator: ","))"
+        let fresh = Date().timeIntervalSince(loadedAt) < (iv.isIntraday ? 55 : 600)
         if k == key && fresh && !force { return }
+        let newSymbol = sym != symbol
+        let newView = newSymbol || iv != interval || bars.isEmpty
         if k != key {
             key = k
-            if let b = BarCache.shared.peek(sym, c.interval) { bars = b; symbol = sym } else { bars = []; loading = true }
-            if sym != symbol { events = [] }
+            if bars.isEmpty { loading = true }
             compareBars = compareBars.filter { (c.compares ?? []).contains($0.key) }
         }
         loadedAt = Date()
         defer { loading = false }
+        var ev: [ChartEvent]? = nil
+        // One paint for a new symbol or timeframe, as the live chart (FirstPaint).
+        let evTask: Task<[ChartEvent]?, Never>? = newSymbol ? Task { await BarCache.shared.events(sym, provider: provider) } : nil
+        let earnTask: Task<Date?, Never>? = newView ? FirstPaint.nextEarnings(sym, events: evTask ?? Task { [cur = events] in cur }) : nil
+        let early: Task<Void, Never>? = newView ? Task { [weak self] in
+            try? await Task.sleep(for: FirstPaint.holdLimit)
+            guard !Task.isCancelled, let cached = BarCache.shared.peek(sym, iv) else { return }
+            let known = await FinancialsProvider.shared.knownNextEarnings(sym)
+            guard !Task.isCancelled, let self, self.key == k, sym != self.symbol || iv != self.interval else { return }
+            self.show(cached, sym, iv, nextEarnings: known, events: newSymbol ? [] : nil)
+        } : nil
         do {
-            let b = try await BarCache.shared.bars(sym, c.interval, maxAge: force ? 0 : 50, provider: provider)
+            let b = try await BarCache.shared.bars(sym, iv, maxAge: force ? 0 : 50, provider: provider)
+            early?.cancel()
             guard key == k else { return }
-            bars = b; symbol = sym; error = nil
-        } catch { if key == k { self.error = error.localizedDescription } }
-        let ev = await BarCache.shared.events(sym, provider: provider)
-        if key == k { events = ev }
+            var ne = nextEarnings
+            if sym != symbol || iv != interval {
+                let by = ContinuousClock.now + FirstPaint.extrasLimit
+                ne = nil
+                if let earnTask { ne = await FirstPaint.value(of: earnTask, by: by) }
+                if let evTask { ev = await FirstPaint.value(of: evTask, by: by) }
+                guard key == k else { return }
+            }
+            show(b, sym, iv, nextEarnings: ne, events: ev ?? (newSymbol ? [] : nil))
+            error = nil
+        } catch {
+            early?.cancel()
+            if key == k { self.error = error.localizedDescription }
+        }
+        if let evTask, ev == nil {
+            let e = await evTask.value ?? []
+            if key == k, symbol == sym { events = e }
+        }
         for s in c.compares ?? [] {
-            let b = (try? await BarCache.shared.bars(s, c.interval, maxAge: 50, provider: provider)) ?? []
+            let b = (try? await BarCache.shared.bars(s, iv, maxAge: 50, provider: provider)) ?? []
             if key == k { compareBars[s] = b }
         }
+    }
+
+    /// The cell's bars, symbol and opening extras in one change, so the chart draws them once.
+    private func show(_ b: [Bar], _ sym: String, _ iv: Interval, nextEarnings ne: Date?, events ev: [ChartEvent]?) {
+        bars = b; symbol = sym; interval = iv; nextEarnings = ne
+        if let ev { events = ev }
     }
 }
 
@@ -238,7 +275,7 @@ extension Store {
         if let cs = c.compares, cs != compareSymbols { compareSymbols = cs; compareBars = [:] }
         logScale = c.logScale; percentScale = c.percentScale; inverted = c.inverted; autoScale = c.autoScale
         if let s = c.symbol, s != selectedSymbol {
-            if let b = BarCache.shared.peek(s, c.interval) { bars = b; barsSymbol = s; events = [] }
+            if let b = BarCache.shared.peek(s, c.interval) { bars = b; barsSymbol = s; barsInterval = c.interval; events = []; nextEarnings = cellFeeds[c.id]?.nextEarnings }
             selectedSymbol = s
         }
         interval = c.interval
@@ -622,8 +659,8 @@ struct GridCellView: View {
         let cell = store.chartWindows.first(where: { $0.id == windowID }).flatMap { $0.cells.indices.contains(index) ? $0.cells[index] : nil }
         let feed = store.feed(cellID)
         let sym = isLive ? (store.barsSymbol ?? "") : feed.symbol
-        let iv = isLive ? store.interval : (cell?.interval ?? store.interval)
-        let bars = isLive ? store.bars : patched(feed.bars, sym)
+        let iv = isLive ? (store.barsInterval ?? store.interval) : (feed.interval ?? cell?.interval ?? store.interval)
+        let bars = isLive ? store.bars : patched(feed.bars, sym, iv)
         ZStack(alignment: .topLeading) {
             if bars.isEmpty {
                 let err = isLive ? store.error : feed.error, busy = isLive ? store.loading : feed.loading
@@ -672,16 +709,19 @@ struct GridCellView: View {
             }
         }
         .simultaneousGesture(TapGesture().onEnded { store.activate(window: windowID, cell: index) })
-        .task(id: "\(cellID)-\(cell?.symbol ?? "")-\(iv.rawValue)-\(isLive)") {
+        .task(id: "\(cellID)-\(cell?.symbol ?? "")-\((cell?.interval ?? store.interval).rawValue)-\(isLive)") {
             if !isLive, let c = cell { await feed.load(c, provider: store.dataProvider) }
         }
     }
 
-    private func patched(_ b: [Bar], _ sym: String) -> [Bar] {
-        guard let q = store.cell(sym).quote, let last = b.last, last.close != q.price, Expr.parse(sym) == nil else { return b }
+    /// The live price merged into the newest bar by the live chart's rule (RustCore.liveClose).
+    private func patched(_ b: [Bar], _ sym: String, _ iv: Interval) -> [Bar] {
+        guard let q = store.cell(sym).quote, let last = b.last, Expr.parse(sym) == nil else { return b }
+        let p = q.ext == nil ? q.price : RustCore.liveClose(barTime: last.time, barMinutes: iv.minutes, quote: q)
+        guard p != last.close else { return b }
         var out = b
-        out[out.count - 1] = Bar(time: last.time, open: last.open, high: max(last.high, q.price), low: min(last.low, q.price),
-                                 close: q.price, volume: last.volume)
+        out[out.count - 1] = Bar(time: last.time, open: last.open, high: max(last.high, p), low: min(last.low, p),
+                                 close: p, volume: last.volume)
         return out
     }
 
@@ -724,6 +764,7 @@ struct GridCellView: View {
             onViewChange: sync && syncFlags.time ? { s, e in live.view = ChartViewSync(start: s, end: e, source: index) } : nil,
             savedZoom: store.zoomWidth(cellID),
             legacyBars: store.zoom(cellID, iv),
+            openingEarnings: isLive ? store.nextEarnings : feed.nextEarnings,
             onZoomChange: { w in store.setZoomWidth(w, cell: cellID) },
             savedPriceScale: store.priceScale(cellID),
             onPriceScaleChange: { p in store.setPriceScale(p, cell: cellID) },

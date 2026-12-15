@@ -27,6 +27,18 @@ pub fn clamp_offset(o: f64, count: f64, n: usize) -> f64 {
     min2(max2(o, -count * 0.8), max2(n as f64 - 5.0, 0.0))
 }
 
+/// Where a chart opens when its next earnings date is `ahead` bars past the last candle (`home`: the right margin's
+/// offset, `count` bars across): far enough right that the date shows with 3 bars to spare, when it falls within the
+/// first 30 % of a screen past the latest bar; else `home`. Decided once, when the chart opens with that date known,
+/// never after the chart has been shown (a later shift made the chart jump on a symbol switch).
+pub fn earnings_room(home: f64, ahead: f64, count: f64) -> f64 {
+    if ahead > 0.0 && ahead < count * 0.3 {
+        min2(home, -(ahead + 3.0))
+    } else {
+        home
+    }
+}
+
 /// A sideways scroll of `dx` points (positive: back in time).
 pub fn scroll_pan(offset: f64, dx: f64, plot_width: f64, count: f64, n: usize) -> f64 {
     let per_bar = max2(plot_width / count, 0.5);

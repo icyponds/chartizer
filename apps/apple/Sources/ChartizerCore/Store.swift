@@ -108,6 +108,10 @@ final class Store {
     var bars: [Bar] = []
     var events: [ChartEvent] = []
     var barsSymbol: String?
+    /// The timeframe of `bars` (the chart keeps showing the previous one while a new timeframe loads).
+    var barsInterval: Interval?
+    /// The next earnings date known when the shown symbol opened (FirstPaint): the chart opens with room for it.
+    var nextEarnings: Date?
     var error: String?
     var loading = false
     var lastUpdate: Date?
@@ -529,16 +533,38 @@ final class Store {
         guard let sym = selectedSymbol else { bars = []; return }
         loading = true
         defer { loading = false }
+        let iv = interval, dp = dataProvider
+        let newSymbol = sym != barsSymbol
+        let newView = newSymbol || iv != barsInterval || bars.isEmpty
+        // A new symbol or timeframe paints once, from the final data (FirstPaint): the previous chart stays up while
+        // the bars load, and the events, the next earnings date and the live price back by then go in the same paint.
+        let evTask: Task<[ChartEvent]?, Never>? = newSymbol ? Task { try? await dp.events(symbol: sym) } : nil
+        let earnTask: Task<Date?, Never>? = newView ? FirstPaint.nextEarnings(sym, events: evTask ?? Task { [cur = events] in cur }) : nil
+        let quoteTask: Task<Quote?, Never>? = newView && quotes[sym] == nil ? Task { (try? await dp.quotes(symbols: [sym]))?[sym] } : nil
+        // Bars slower than holdLimit: an older copy in memory (another chart's, or this one's) shows meanwhile.
+        let early: Task<Void, Never>? = newView ? Task { [weak self] in
+            try? await Task.sleep(for: FirstPaint.holdLimit)
+            guard !Task.isCancelled, let cached = BarCache.shared.peek(sym, iv) else { return }
+            let known = await FinancialsProvider.shared.knownNextEarnings(sym)
+            guard !Task.isCancelled, let self, sym == self.selectedSymbol, iv == self.interval,
+                  sym != self.barsSymbol || iv != self.barsInterval else { return }
+            self.show(cached, sym, iv, nextEarnings: known, events: newSymbol ? [] : nil)
+        } : nil
         do {
-            let newSymbol = sym != barsSymbol
-            let iv = interval
-            // Another chart may already have this symbol and timeframe: show it at once, then refresh.
-            if newSymbol || bars.isEmpty, let cached = BarCache.shared.peek(sym, iv) { bars = cached; barsSymbol = sym; events = [] }
-            let b = try await BarCache.shared.bars(sym, iv, maxAge: 15, provider: dataProvider)
+            let b = try await BarCache.shared.bars(sym, iv, maxAge: 15, provider: dp)
+            early?.cancel()
             guard sym == selectedSymbol, iv == interval else { return }   // user moved on
-            if newSymbol { events = [] }
-            bars = b
-            barsSymbol = sym
+            var ne = nextEarnings
+            var ev: [ChartEvent]? = nil
+            if sym != barsSymbol || iv != barsInterval {
+                let by = ContinuousClock.now + FirstPaint.extrasLimit
+                if let quoteTask, let q = await FirstPaint.value(of: quoteTask, by: by), acceptPrice(sym, q.price) { quotes[sym] = q }
+                ne = nil
+                if let earnTask { ne = await FirstPaint.value(of: earnTask, by: by) }
+                if let evTask { ev = await FirstPaint.value(of: evTask, by: by) }
+                guard sym == selectedSymbol, iv == interval else { return }
+            }
+            show(b, sym, iv, nextEarnings: ne, events: ev ?? (newSymbol ? [] : nil))
             // Debug: CHARTIZER_DRAW_RANGES=n draws n overlapping date & price ranges on the latest bars (label placement).
             if let n = ProcessInfo.processInfo.environment["CHARTIZER_DRAW_RANGES"].flatMap(Int.init), drawings[sym]?.isEmpty ?? true, b.count > 60 {
                 for k in 0..<n {
@@ -547,18 +573,41 @@ final class Store {
                                        b: ChartPoint(time: b[i1].time, price: b[i1].close * (1.05 + 0.005 * Double(k)))))
                 }
             }
-            if newSymbol {
-                Task { [dataProvider] in
-                    let ev = (try? await dataProvider.events(symbol: sym)) ?? []
-                    if sym == self.selectedSymbol { self.events = ev }
+            // Events that weren't back in time come with their markers when they are (they don't move the view).
+            if ev == nil, let evTask {
+                Task { [weak self] in
+                    let e = await evTask.value ?? []
+                    if let self, sym == self.selectedSymbol { self.events = e }
                 }
             }
             error = nil
             lastFullBarLoad = Date()
             if !compareSymbols.isEmpty { Task { await loadCompares() } }
         } catch {
+            early?.cancel()
             self.error = error.localizedDescription
         }
+    }
+
+    /// Puts a symbol's bars on the chart, the live price merged into the newest (one rule: patchLastBar's), in one
+    /// change so the chart draws them once.
+    private func show(_ b: [Bar], _ sym: String, _ iv: Interval, nextEarnings ne: Date?, events ev: [ChartEvent]?) {
+        bars = livePatched(b, sym, iv)
+        barsSymbol = sym
+        barsInterval = iv
+        nextEarnings = ne
+        if let ev { events = ev }
+    }
+
+    /// The bars with the newest one moved to the live price (RustCore.liveClose: the extended-hours price inside an
+    /// extended-hours bar, else the regular one).
+    private func livePatched(_ b: [Bar], _ sym: String, _ iv: Interval) -> [Bar] {
+        guard let q = quotes[sym], let last = b.last else { return b }
+        let p = q.ext == nil ? q.price : RustCore.liveClose(barTime: last.time, barMinutes: iv.minutes, quote: q)
+        guard p != last.close || p > last.high || p < last.low else { return b }
+        var out = b
+        out[out.count - 1] = Bar(time: last.time, open: last.open, high: max(last.high, p), low: min(last.low, p), close: p, volume: last.volume)
+        return out
     }
 
     func refreshQuotes() async {
@@ -602,7 +651,7 @@ final class Store {
             guard let p = CryptoDirectory.shared.resolveLive(s), let t = ticks[p.key], acceptPrice(s, t.price) else { continue }
             let prev = quotes[s]?.previousClose ?? t.price
             quotes[s] = Quote(price: t.price, previousClose: prev)
-            guard s == selectedSymbol, s == barsSymbol, Expr.parse(s) == nil, let last = bars.last else { continue }
+            guard s == selectedSymbol, s == barsSymbol, barsInterval == interval, Expr.parse(s) == nil, let last = bars.last else { continue }
             let rolls: Bool
             if let m = interval.minutes { rolls = t.time >= last.time.addingTimeInterval(Double(m * 60)) }
             else if interval == .d1 { rolls = !utc.isDate(t.time, inSameDayAs: last.time) }
@@ -644,10 +693,9 @@ final class Store {
     /// Moves the newest bar with the latest quote so the chart ticks between full reloads: with the pre- / post-market
     /// price when that bar is a pre- / post-market one (the core's rule, symbols.rs `live_close`).
     private func patchLastBar() {
-        guard let sym = barsSymbol, sym == selectedSymbol, let q = quotes[sym], let last = bars.last else { return }
-        let p = RustCore.liveClose(barTime: last.time, barMinutes: interval.minutes, quote: q)
-        bars[bars.count - 1] = Bar(time: last.time, open: last.open, high: max(last.high, p),
-                                   low: min(last.low, p), close: p, volume: last.volume)
+        guard let sym = barsSymbol, sym == selectedSymbol, let iv = barsInterval, quotes[sym] != nil, let last = bars.last else { return }
+        let p = livePatched(bars, sym, iv)
+        if let n = p.last, n.close != last.close || n.high != last.high || n.low != last.low { bars = p }
     }
 
     private func startTimer() {

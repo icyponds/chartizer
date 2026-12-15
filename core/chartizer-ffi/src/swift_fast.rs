@@ -704,13 +704,13 @@ pub extern "C" fn cz_chart_frame(bars: *const f64, n: usize, cmp: *const f64, nc
 /// 6 pinch_zoom(start, magnification, plot w, n) → c; 7 apply_zoom(target, count, offset, plot w, n) → c, o (0: no change);
 /// 8 axis_stretch(lo, hi, ty) → lo, hi; 9 pinch_price(lo, hi, magnification) → lo, hi;
 /// 10 drag_price(lo, hi, ty, plot h, inverted) → lo, hi; 11 price_scale_of(lo, hi, auto lo, auto hi) → stretch, shift
-/// (0: none); 12 scale apply(stretch, shift, lo, hi) → lo, hi.
+/// (0: none); 12 scale apply(stretch, shift, lo, hi) → lo, hi; 13 earnings_room(home, ahead, count) → o.
 #[no_mangle]
 pub extern "C" fn cz_viewport(op: i32, a: *const f64, na: usize, out: *mut f64) -> i32 {
     use chartizer_core::viewport as vp;
     guarded(|| {
         let a = slice(a, na);
-        let need = [0usize, 3, 3, 5, 5, 5, 4, 5, 3, 3, 5, 4, 4];
+        let need = [0usize, 3, 3, 5, 5, 5, 4, 5, 3, 3, 5, 4, 4, 3];
         if op < 1 || op as usize >= need.len() || a.len() != need[op as usize] || out.is_null() {
             return -1;
         }
@@ -738,6 +738,7 @@ pub extern "C" fn cz_viewport(op: i32, a: *const f64, na: usize, out: *mut f64) 
                 Some(p) => two(o, (p.stretch, p.shift)),
                 None => return 0,
             },
+            13 => o[0] = vp::earnings_room(a[0], a[1], a[2]),
             _ => two(o, chartizer_core::theme::PriceScale { stretch: a[0], shift: a[1] }.apply(a[2], a[3])),
         }
         1

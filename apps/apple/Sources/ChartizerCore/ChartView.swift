@@ -118,6 +118,10 @@ struct ChartView: View {
     /// until the first width is saved.
     var savedZoom: Double? = nil
     var legacyBars: Double? = nil
+    /// The next earnings date known when the chart opened (Store.nextEarnings, CellFeed.nextEarnings): the view opens
+    /// with room for it (the core's earnings_room) and the E marker shows from the first paint. The financials loaded
+    /// later never move the view.
+    var openingEarnings: Date? = nil
     var onZoomChange: ((Double) -> Void)? = nil
     /// Price scale with auto off, saved per chart: the range's height and middle relative to the auto-fitted range
     /// (stretch 2 = twice the price span, shift 0.1 = middle raised by a tenth of it). Rebuilt from these after a
@@ -814,7 +818,7 @@ struct ChartView: View {
     private var coreInput: CoreChart.Input {
         CoreChart.Input(symbol: symbol, interval: interval, bars: bars, compares: compares, averages: averages, studies: studies,
                         drawings: drawings, options: options, style: style, theme: T, layers: layers, hidden: hidden,
-                        events: events, nextEarnings: fin?.nextEarnings, quarterly: fin?.quarterly ?? [], fine: fineBars,
+                        events: events, nextEarnings: nextEarnings, quarterly: fin?.quarterly ?? [], fine: fineBars,
                         priceScale: savedPriceScale, selectedSeries: selectedSeries, selectedDrawing: selected,
                         zone: chartCalendar.timeZone, secondZone: secondZone, activeTool: activeTool, pending: pending,
                         magnetActive: MagnetState.shared.active, utcSessions: utcSessions)
@@ -971,6 +975,7 @@ struct ChartView: View {
         }
         recompute(); installScrollMonitor(); watchMenus()
         restoreZoom()
+        openWithEarningsRoom()
         // The plot's width is known after the first layout.
         DispatchQueue.main.async { restoreZoom() }
     }
@@ -1024,11 +1029,17 @@ struct ChartView: View {
     private func loadFinancials() async {
         guard fin == nil, !symbol.isEmpty, !events.isEmpty else { return }
         fin = try? await FinancialsProvider.shared.load(symbol)
-        // Leave room past the last candle so the next earnings date shows.
-        if let next = fin?.nextEarnings, rightOffset == homeOffset, !bars.isEmpty {
-            let ahead = index(of: next) - Double(bars.count - 1)
-            if ahead > 0, ahead < visibleCount * 0.3 { setView(offset: min(homeOffset, -(ahead + 3))) }
-        }
+    }
+
+    /// The next earnings date: the financials' once loaded, else the one the chart opened with.
+    private var nextEarnings: Date? { fin.map(\.nextEarnings) ?? openingEarnings }
+
+    /// Leaves room past the last candle so the next earnings date shows: only as the chart opens (a shift once it's on
+    /// screen made the chart jump on a symbol switch).
+    private func openWithEarningsRoom() {
+        guard let next = openingEarnings, rightOffset == homeOffset, !bars.isEmpty else { return }
+        let o = ChartViewport.earningsRoom(home: homeOffset, ahead: index(of: next) - Double(bars.count - 1), count: visibleCount)
+        if o != rightOffset { setView(offset: o) }
     }
 
     /// Screen positions of every E / D marker (past events stacked above the time axis, plus the next earnings date).
@@ -1042,7 +1053,7 @@ struct ChartView: View {
                 items.append(EventMarkers.Item(x: Double(f.x(i)), kind: kind, value: e.value, estimate: e.estimate, time: e.time))
             }
         }
-        if let next = fin?.nextEarnings, let last = bars.last, next > last.time {
+        if let next = nextEarnings, let last = bars.last, next > last.time {
             let x = f.x(index(of: next))
             if x > plot.minX, x < plot.maxX {
                 items.append(EventMarkers.Item(x: Double(x), kind: .upcoming, value: nil, estimate: nil, time: next))

@@ -59,6 +59,8 @@ struct FinPoint: Sendable { let date: Date; let value: Double }
 actor FinancialsProvider {
     static let shared = FinancialsProvider()
     private var cache: [String: (Date, Financials)] = [:]
+    /// Loads under way, by Yahoo symbol: a chart opening and its window asking at once share one.
+    private var inflight: [String: Task<Financials, Error>] = [:]
 
     /// A Yahoo API answer fetched in chartizer-data's crumb session (yahoo_crumb_bytes), as the bytes it came as.
     /// Also used by the options chain.
@@ -84,14 +86,25 @@ actor FinancialsProvider {
     func load(_ raw: String) async throws -> Financials {
         let sym = SymbolMap.yahoo(raw)
         if let (t, f) = cache[sym], Date().timeIntervalSince(t) < 30 * 60 { return f }
+        if let t = inflight[sym] { return try await t.value }
         // Fetched and merged by chartizer-data (financials(): Yahoo in its crumb session, SEC filings kept a day on
         // disk, Nasdaq).
-        let r = try await RustData.call("finLoad", ["symbol": raw, "contact": LocalPrefs.shared.string("secContact")])
-        guard let o = r["r"] as? [String: Any] else { throw DataError.badResponse("No financial data for \(SymbolMap.display(raw))") }
-        let f = RustFinancials.financials(o)
+        let contact = LocalPrefs.shared.string("secContact")
+        let t = Task { () async throws -> Financials in
+            let r = try await RustData.call("finLoad", ["symbol": raw, "contact": contact])
+            guard let o = r["r"] as? [String: Any] else { throw DataError.badResponse("No financial data for \(SymbolMap.display(raw))") }
+            return RustFinancials.financials(o)
+        }
+        inflight[sym] = t
+        defer { inflight[sym] = nil }
+        let f = try await t.value
         cache[sym] = (Date(), f)
         return f
     }
+
+    /// The next earnings date already known for a symbol (the copy in memory, else the core's disk copy), without the
+    /// network: what a chart opens with when its financials aren't fresh yet.
+    func knownNextEarnings(_ raw: String) async -> Date? { await cached(raw)?.nextEarnings }
 
     /// The financials from what was fetched (each nil when its fetch failed): Yahoo's timeseries and quoteSummary
     /// answers, the SEC series (`SECFacts.parse`) and Nasdaq's forecasts. Nil when there is nothing at all.

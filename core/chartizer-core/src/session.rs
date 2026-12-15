@@ -425,11 +425,15 @@ impl Session {
         self.chart.close_only = is_close_only(&bars, crypto_product(&self.symbol).is_some());
         self.chart.bars = bars;
         self.chart.interval = self.interval;
-        let range = self.chart.manual_range;
-        self.reset_view();
+        // Newer bars for the chart already shown (same symbol and timeframe) keep its view: the candle width, the
+        // right edge's place counted from the latest bar, the hand-set price range. A new symbol or timeframe opens at
+        // home.
         let key = self.extras_key();
         if self.bars_for == key {
-            self.chart.manual_range = range;
+            let n = self.chart.bars.len();
+            self.chart.right_offset = crate::viewport::clamp_offset(self.chart.right_offset, self.chart.visible_count, n);
+        } else {
+            self.reset_view();
         }
         self.bars_for = key;
         self.recompute();
