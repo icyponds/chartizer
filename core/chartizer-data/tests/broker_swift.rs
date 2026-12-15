@@ -3,7 +3,8 @@
 //! replayed through a fake transport must give the same requests (method, URL, headers with secrets hashed, body) and
 //! the same parsed results. `BROKER_DIFF=1` prints every difference instead of the count.
 //!
-//! Zero differences. Tolerated only: Schwab's startDate / endDate within 5 s (Swift read the clock at request time).
+//! Zero differences. Tolerated only: Schwab's startDate / endDate within 5 s (Swift read the clock at request time),
+//! and the deliberate changes in `CHANGED` (each must still differ, so a stale entry fails too).
 
 use chartizer_core::option_chain::{OptionChain, OptionContract};
 use chartizer_core::search::SearchHit;
@@ -14,6 +15,31 @@ use chartizer_data::Quote;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
+
+/// Deliberate changes since the recording: (start of the difference, why).
+const CHANGED: &[(&str, &str)] = &[
+    // No clock gate any more (owner: "don't hard code any times"): E*TRADE says itself when a sign-in has ended
+    // (reconnect.rs), so a token from an earlier day is tried rather than refused up front.
+    ("etrade.quotes.staleDay.", "the end of a sign-in comes from E*TRADE's answer, not the clock"),
+    // The setup texts now describe the keep-alive and the Reconnect prompt.
+    ("blurbs etrade.blurb:", "Reconnect prompt"),
+    ("blurbs etrade.steps[3]:", "Reconnect prompt"),
+    ("blurbs ibkr.steps[3]:", "keep-alive and Reconnect"),
+    ("blurbs schwab.blurb:", "Reconnect prompt"),
+    ("blurbs schwab.steps[3]:", "Reconnect prompt"),
+];
+
+/// Drops the deliberate changes from `diffs`; an entry of `CHANGED` for this test that no longer differs is itself a
+/// difference.
+fn without_changes(diffs: Vec<String>, prefixes: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = diffs.iter().filter(|d| !CHANGED.iter().any(|(p, _)| d.starts_with(p))).cloned().collect();
+    for (p, why) in CHANGED.iter().filter(|(p, _)| prefixes.iter().any(|x| p.starts_with(x))) {
+        if !diffs.iter().any(|d| d.starts_with(p)) {
+            out.push(format!("{p} is listed as changed ({why}) but matches the recording"));
+        }
+    }
+    out
+}
 
 fn recording() -> Value {
     let p = format!("{}/../../apps/apple/Tests/ChartizerTests/fixtures/brokers/swift-recorded.json", env!("CARGO_MANIFEST_DIR"));
@@ -222,6 +248,7 @@ fn adapters_match_the_recorded_swift_behaviour() {
         }
     }
     assert!(rec["cases"].as_array().unwrap().len() == 53, "the recording has every case");
+    let diffs = without_changes(diffs, &["etrade.", "schwab.", "tastytrade.", "ibkr.", "tradier.", "alpaca."]);
     assert!(diffs.is_empty(), "{} differences from the Swift adapters; first: {:?}", diffs.len(), diffs.iter().take(10).collect::<Vec<_>>());
 }
 
@@ -280,6 +307,7 @@ fn pure_answers_match_the_recorded_swift_ones() {
         let got = json!({"title": id.title(), "blurb": id.blurb_apple(), "steps": id.setup_steps_apple(), "url": id.setup_url(), "caps": caps});
         diff(&format!("blurbs {b}"), t, &got, &mut diffs);
     }
+    let diffs = without_changes(diffs, &["blurbs "]);
     for d in &diffs {
         println!("{d}");
     }

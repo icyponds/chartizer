@@ -607,6 +607,14 @@ mod tests {
                 }
             }
         }
+        // Deliberate changes since the recording: a refused sign-in now says why (E*TRADE's oauth_problem, tastytrade's
+        // refused secret or refresh token), so the Reconnect prompt can tell an ended sign-in from other failures.
+        // Each must still differ, so a stale entry fails too.
+        const CHANGED: &[&str] = &["etrade.start.refused error:", "tastytrade.connect.400 error:"];
+        let stale: Vec<String> =
+            CHANGED.iter().filter(|p| !diffs.iter().any(|d| d.starts_with(**p))).map(|p| format!("{p} is listed as changed but matches the recording")).collect();
+        diffs.retain(|d| !CHANGED.iter().any(|p| d.starts_with(p)));
+        diffs.extend(stale);
         for d in &diffs {
             println!("{d}");
         }
