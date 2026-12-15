@@ -206,7 +206,7 @@ public sealed partial class MainWindow
         Render();
         // Currencies and the value now need the network: fetch, then show again.
         var f0 = file; var id0 = id;
-        _ = Task.Run(() => Native.Call(new JsonObject { ["fn"] = "portfolioView", ["file"] = f0, ["id"] = id0, ["fetch"] = true }.ToJsonString()))
+        _ = Ci.Run(() => Native.Call(new JsonObject { ["fn"] = "portfolioView", ["file"] = f0, ["id"] = id0, ["fetch"] = true }.ToJsonString()))
             .ContinueWith(_ => DispatcherQueue.TryEnqueue(Render));
         if (await dlg.ShowAsync() == ContentDialogResult.Primary && (string?)view["symbol"] is string s2) Load(s2, null);
     }

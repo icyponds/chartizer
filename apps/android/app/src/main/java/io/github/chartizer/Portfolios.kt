@@ -57,7 +57,7 @@ fun PortfoliosSheet(model: ChartModel, onChart: (String) -> Unit, startEditing: 
     LaunchedEffect(Unit) {
         if (text.isBlank()) edit(JSONObject().put("op", "new").put("name", "Sixty forty"))
         // Currencies and the value now need the network: fetch, then show again.
-        withContext(Dispatchers.IO) { call(JSONObject().put("fn", "portfolioView").put("file", text).put("fetch", true)) }
+        Ci.io { call(JSONObject().put("fn", "portfolioView").put("file", text).put("fetch", true)) }
         tick++
     }
     val v = remember(text, id, tick) { call(JSONObject().put("fn", "portfolioView").put("file", text).apply { id?.let { put("id", it) } })?.let { JSONObject(it) } }

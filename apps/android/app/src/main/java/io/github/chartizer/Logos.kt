@@ -87,17 +87,17 @@ private object LogoStore {
     suspend fun load(key: String, urls: org.json.JSONArray): Bitmap? {
         memory.get(key)?.let { return it }
         if (key in misses) return null
-        val l = withContext(Dispatchers.IO) { logoCall(JSONObject().put("fn", "logoLookup").put("key", key)) } ?: JSONObject()
+        val l = Ci.io { logoCall(JSONObject().put("fn", "logoLookup").put("key", key)) } ?: JSONObject()
         val path = l.optString("png").takeIf { !l.isNull("png") && it.isNotEmpty() }
-        path?.let { p -> withContext(Dispatchers.IO) { BitmapFactory.decodeFile(p) } }?.let { bmp ->
+        path?.let { p -> Ci.io { BitmapFactory.decodeFile(p) } }?.let { bmp ->
             memory.put(key, bmp)
-            if (l.optBoolean("due")) withContext(Dispatchers.IO) {
+            if (l.optBoolean("due")) Ci.io {
                 gate.withPermit { fetch(key, urls, check = true) }?.let { fresh -> memory.put(key, fresh); ink.remove(key); changed.intValue++ }
             }
             return memory.get(key)
         }
         if (l.optBoolean("miss")) { misses.add(key); return null }
-        val bmp = withContext(Dispatchers.IO) { gate.withPermit { fetch(key, urls, check = false) } }
+        val bmp = Ci.io { gate.withPermit { fetch(key, urls, check = false) } }
         if (bmp != null) memory.put(key, bmp) else misses.add(key)
         return bmp
     }

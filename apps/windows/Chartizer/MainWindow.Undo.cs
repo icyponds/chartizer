@@ -83,7 +83,7 @@ public sealed partial class MainWindow
             Canvas.Invalidate();
             var h = chart;
             var isDemo = demo;
-            await Task.Run(() => { lock (chartLock) Native.Command(h, new JsonObject { ["cmd"] = "loadCompares", ["demo"] = isDemo }.ToJsonString()); });
+            await Ci.Run(() => { lock (chartLock) Native.Command(h, new JsonObject { ["cmd"] = "loadCompares", ["demo"] = isDemo }.ToJsonString()); });
             LoadExtras();
             Canvas.Invalidate();
         }
@@ -115,7 +115,7 @@ public sealed partial class MainWindow
         Cmd(new { cmd = "removeStudy", id = (string?)id });
         SaveChartSettings();
         Canvas.Invalidate();
-        await Task.Delay(1200);
+        await Ci.Delay(1200);
         if (mode == "undone") UndoRedo("undo");
         else ChartMenu(new Windows.Foundation.Point(200, 200)).ShowAt(Canvas, new Windows.Foundation.Point(200, 200));
     }

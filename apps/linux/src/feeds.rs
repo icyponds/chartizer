@@ -8,7 +8,7 @@
 use crate::{config_dir, load, Shared, Ui};
 use adw::prelude::*;
 use chartizer_core::symbols::crypto_product;
-use gtk::{gio, glib};
+use gtk::glib;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -83,7 +83,7 @@ fn refresh_perp(key: usize, label: gtk::Label, perp: Option<String>) {
     let demo = crate::env("CHARTIZER_DEMO").is_some();
     glib::spawn_future_local(async move {
         let p2 = perp.clone();
-        let r = gio::spawn_blocking(move || chartizer_ffi::call(&serde_json::json!({"fn": "perpStats", "symbol": p2, "demo": demo}))).await.unwrap_or(Value::Null);
+        let r = crate::ci::blocking(move || chartizer_ffi::call(&serde_json::json!({"fn": "perpStats", "symbol": p2, "demo": demo}))).await.unwrap_or(Value::Null);
         // Still the chart's perpetual?
         if PERP.with(|p| p.borrow().get(&key).map(|(_, s)| s == &perp)) != Some(true) {
             return;
@@ -244,7 +244,7 @@ pub fn button(state: &Shared, ui: &Rc<Ui>) -> gtk::MenuButton {
         let (body, pop, state, ui) = (body.clone(), pop.clone(), state2.clone(), ui2.clone());
         glib::spawn_future_local(async move {
             let s2 = sym.clone();
-            let m: Value = gio::spawn_blocking(move || chartizer_data::crypto::feed_menu(&s2)).await.unwrap_or(Value::Null);
+            let m: Value = crate::ci::blocking(move || chartizer_data::crypto::feed_menu(&s2)).await.unwrap_or(Value::Null);
             while let Some(c) = body.first_child() {
                 body.remove(&c);
             }

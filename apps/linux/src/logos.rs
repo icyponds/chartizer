@@ -95,7 +95,7 @@ fn finish(key: &str, img: Option<Image>) {
 fn load(key: String, urls: Vec<String>) {
     glib::spawn_future_local(async move {
         let k = key.clone();
-        let found = gio::spawn_blocking(move || logos::lookup(&k, chartizer_data::net::now())).await.unwrap_or_default();
+        let found = crate::ci::blocking(move || logos::lookup(&k, chartizer_data::net::now())).await.unwrap_or_default();
         if let Some(img) = found.png.as_ref().and_then(|p| Pixbuf::from_file(p).ok()).map(image) {
             finish(&key, Some(img));
             if found.due {
@@ -121,18 +121,18 @@ async fn fetch(key: &str, urls: &[String], check: bool) -> Option<Image> {
     let mut start = 0;
     while start < urls.len() {
         let (k, u) = (key.to_string(), urls.to_vec());
-        let r = gio::spawn_blocking(move || logos::fetch(&k, &u, start, check, chartizer_data::net::now())).await.ok()?;
+        let r = crate::ci::blocking(move || logos::fetch(&k, &u, start, check, chartizer_data::net::now())).await.ok()?;
         let logos::Fetch::New { bytes, hash, index } = r else { return None };
         if let Some((pixbuf, png)) = downsample(&bytes, 36) {
             let (k, url) = (key.to_string(), urls[index].clone());
-            let _ = gio::spawn_blocking(move || logos::store(&k, &png, &hash, &url, chartizer_data::net::now())).await;
+            let _ = crate::ci::blocking(move || logos::store(&k, &png, &hash, &url, chartizer_data::net::now())).await;
             return Some(image(pixbuf));
         }
         start = index + 1;
     }
     if !check {
         let k = key.to_string();
-        let _ = gio::spawn_blocking(move || logos::note_miss(&k)).await;
+        let _ = crate::ci::blocking(move || logos::note_miss(&k)).await;
     }
     None
 }

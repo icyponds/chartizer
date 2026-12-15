@@ -241,7 +241,7 @@ pub fn editor(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>, id: 
                     d.pop_subpage();
                     let (d, state, ui) = (d.clone(), state.clone(), ui.clone());
                     let nid = r["theme"]["id"].as_str().unwrap_or("").to_string();
-                    glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || editor(&d, &state, &ui, nid));
+                    crate::ci::after(std::time::Duration::from_millis(300), move || editor(&d, &state, &ui, nid));
                 }
             }),
         );

@@ -103,7 +103,7 @@ public sealed partial class MainWindow
             if (busy) { again = true; return; }
             busy = true;
             var req = Request();
-            var r = await Task.Run(() => JsonNode.Parse(Native.Call(req.ToJsonString())) as JsonObject);
+            var r = await Ci.Run(() => JsonNode.Parse(Native.Call(req.ToJsonString())) as JsonObject);
             busy = false;
             if (r != null && r["error"] == null)
             {

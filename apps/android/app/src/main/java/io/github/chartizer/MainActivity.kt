@@ -197,7 +197,7 @@ class ChartModel(dark: Boolean, val filesDir: File) {
         loading = true
         if (symbol != null) selectedSeries = null
         if (iv != null) interval = iv
-        val err = withContext(Dispatchers.IO) { lock.withLock { Core.take(Core.lib.cz_chart_load(handle, symbol ?: "", iv ?: "", if (demo) 1 else 0)) } }
+        val err = Ci.io { lock.withLock { Core.take(Core.lib.cz_chart_load(handle, symbol ?: "", iv ?: "", if (demo) 1 else 0)) } }
         error = err
         loading = false
         restoreZoom(active, handle)
@@ -210,7 +210,7 @@ class ChartModel(dark: Boolean, val filesDir: File) {
     /** A new symbol's earnings and dividends arrive after its bars (they never hold the chart back): waited for off
      *  the lock, shown under it, then redrawn. */
     suspend fun loadEventsAfter(h: com.sun.jna.Pointer) {
-        val changed = withContext(Dispatchers.IO) {
+        val changed = Ci.io {
             Core.lib.cz_chart_events_wait(h) != 0 && lock.withLock { Core.lib.cz_chart_events_apply(h) != 0 }
         }
         if (changed) refresh()
@@ -220,7 +220,7 @@ class ChartModel(dark: Boolean, val filesDir: File) {
     suspend fun refreshQuotes() {
         val syms = rows.filter { !it.section && it.symbol !in quotes }.joinToString(",") { it.symbol }
         if (syms.isEmpty()) return
-        val json = withContext(Dispatchers.IO) { Core.take(Core.lib.cz_quotes(syms)) } ?: return
+        val json = Ci.io { Core.take(Core.lib.cz_quotes(syms)) } ?: return
         val o = JSONObject(json)
         quotes = quotes + o.keys().asSequence().associateWith { k -> o.getJSONArray(k).let { it.getDouble(0) to it.getDouble(1) } }
     }
@@ -246,7 +246,7 @@ class ChartModel(dark: Boolean, val filesDir: File) {
         val demo = demoMode
         val h = handle
         kotlinx.coroutines.MainScope().launch {
-            withContext(Dispatchers.IO) { lock.withLock { Core.take(Core.lib.cz_chart_command(h, JSONObject().put("cmd", "loadExtras").put("demo", demo).toString())) } }
+            Ci.io { lock.withLock { Core.take(Core.lib.cz_chart_command(h, JSONObject().put("cmd", "loadExtras").put("demo", demo).toString())) } }
             afterSettingsChange()
         }
     }
@@ -360,7 +360,7 @@ fun App(model: ChartModel, extra: (String) -> String?) {
         extra("compare")?.split(",")?.forEach { model.cmd("addCompare", "symbol" to it) }
         model.load(extra("symbol") ?: "SPY", extra("interval") ?: "W", demo)
         // Debug hook: draw_demo places one of each favorite drawing tool (CI screenshots).
-        if (extra("draw_demo") != null) { kotlinx.coroutines.delay(600); model.cmd("demoDrawings"); model.afterSettingsChange() }
+        if (extra("draw_demo") != null) { Ci.delay(600); model.cmd("demoDrawings"); model.afterSettingsChange() }
         if (model.error != null && extra("demo_fallback") != null) model.load(null, null, true)
         model.restoreGrid(extra("grid"), demo, this, extra("grid_sizes"))
         // Debug hook: scale=invert,log,percent,noauto,stretch (the price axis dragged 120 points), after the load.
@@ -372,7 +372,7 @@ fun App(model: ChartModel, extra: (String) -> String?) {
             var y: Double? = null
             var x = 0.0
             for (attempt in 0 until 40) {
-                kotlinx.coroutines.delay(500)
+                Ci.delay(500)
                 val f = model.lastFrames.getOrNull(model.active) ?: continue
                 if (model.loading) continue
                 x = f[2] - 20.0
@@ -387,7 +387,11 @@ fun App(model: ChartModel, extra: (String) -> String?) {
             android.util.Log.i("Chartizer", "pane_drag at $x,$yy: $r")
             model.afterSettingsChange()
         }
+        // The chart has its data and the start's debug hooks have acted (Ci.kt).
+        Ci.loaded = true
     }
+    // Debug extra ci_ready=<tag>: "ready <tag>" in the log once settled (CI screenshots wait for it).
+    extra("ci_ready")?.let { tag -> LaunchedEffect(tag) { Ci.announceWhenSettled(tag) } }
     // Live quotes and tick flashes (Stream.kt); the one-shot fetch fills in rows the stream hasn't quoted yet.
     // Debug hook: flash=SYMBOL keeps that watchlist row's flash lit.
     StreamEffect(model, demo, extra("flash"), extra("ext_demo"))
@@ -436,24 +440,24 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
         if (popup != "undo" && popup != "undone") return@LaunchedEffect
         var first: String? = null
         for (attempt in 0 until 30) {
-            delay(500)
+            Ci.delay(500)
             model.cmd("studies")?.let { runCatching { org.json.JSONArray(it) }.getOrNull() }?.optJSONObject(0)?.optString("id")?.let { first = it }
             if (first != null && model.lastSnap != null && !model.loading) break
         }
         android.util.Log.i("Chartizer", "undo hook: first study $first, snapshot ${model.lastSnap != null}")
         val id = first ?: return@LaunchedEffect
         if (model.lastSnap == null) model.lastSnap = model.snapNow()
-        delay(1500) // past the second in which edits are one step: adding the launch's indicators is a step of its own
+        Ci.delay(1500) // past the second in which edits are one step: adding the launch's indicators is a step of its own
         model.cmd("removeStudy", "id" to id)
         model.afterSettingsChange()
-        delay(1200)
+        Ci.delay(1200)
         if (popup == "undone") model.undoRedo("undo", demo)
         android.util.Log.i("Chartizer", "undo hook: removed $id, can undo ${model.canUndo}, can redo ${model.canRedo}")
         undoHook = true
     }
     LaunchedEffect(selectHook, model.version) {
         if (selectHook == null || model.selectedSeries != null || model.loading) return@LaunchedEffect
-        delay(600)
+        Ci.delay(600)
         val key = if (selectHook == "pane") model.cmd("studies")?.let { runCatching { org.json.JSONArray(it) }.getOrNull() }?.let { a ->
             (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { !it.optBoolean("overlay") }?.optString("id")?.let { "st:$it" } } else selectHook
         if (key != null) model.selectSeries(key)
@@ -467,7 +471,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     // Debug hooks: demo (or the events extra) generated events; events=card the latest earnings card.
     LaunchedEffect(model.legend.isNotEmpty()) {
         if (model.legend.isEmpty() || (!demo && eventsHook == null)) return@LaunchedEffect
-        kotlinx.coroutines.delay(500)
+        Ci.delay(500)
         model.cmd("demoEvents")
         model.refresh()
         if (eventsHook == "card") {

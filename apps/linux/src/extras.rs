@@ -4,7 +4,7 @@
 
 use crate::{env, Shared, Ui};
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::glib;
 use std::rc::Rc;
 
 /// Loads what chart `i` of the grid is missing (nothing when it has it all).
@@ -18,7 +18,7 @@ pub fn load(state: &Shared, ui: &Rc<Ui>, i: usize) {
     let demo = env("CHARTIZER_DEMO").is_some();
     let (state, ui) = (state.clone(), ui.clone());
     glib::spawn_future_local(async move {
-        let Ok(e) = gio::spawn_blocking(move || chartizer_data::extras::fetch(&req, demo)).await else { return };
+        let Ok(e) = crate::ci::blocking(move || chartizer_data::extras::fetch(&req, demo)).await else { return };
         {
             let mut st = state.borrow_mut();
             let st = &mut *st;

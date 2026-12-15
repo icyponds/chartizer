@@ -33,7 +33,7 @@ pub fn presets_button(pick: impl Fn(i64) + 'static) -> gtk::MenuButton {
     }
     if crate::env("CHARTIZER_DATE_PRESETS").is_some() && !HOOKED.with(|h| h.replace(true)) {
         let b = button.clone();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(2500), move || b.popup());
+        crate::ci::after(std::time::Duration::from_millis(2500), move || b.popup());
     }
     button
 }

@@ -39,7 +39,7 @@ public sealed partial class MainWindow
         dlg.Resources["ContentDialogMaxWidth"] = 940.0;
         dlg.Resources["ContentDialogMaxHeight"] = 820.0;
         var shown = dlg.ShowAsync();
-        var v = await Task.Run(Fetch);
+        var v = await Ci.Run(Fetch);
         host.Children.Clear();
         if (v == null || v["empty"] is JsonNode empty)
         {

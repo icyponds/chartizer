@@ -60,8 +60,8 @@ fun PanelSymbolSearch(model: ChartModel, current: String, onDismiss: () -> Unit,
         val q = text
         val local = search(q, false)
         if (local.isNotEmpty()) hits = local
-        delay(150)
-        val r = withContext(Dispatchers.IO) { search(q, true) }
+        Ci.delay(150)
+        val r = Ci.io { search(q, true) }
         if (q == text) hits = r
     }
     val rows = if (text.isEmpty()) model.rows.filter { !it.section }.map { it.symbol to it.name } else hits

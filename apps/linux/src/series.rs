@@ -220,7 +220,7 @@ pub fn menu(state: &Shared, ui: &Rc<Ui>, x: f64, y: f64, lx: f64, ly: f64) {
     pop.popup();
     if crate::env("CHARTIZER_CHART_MENU").is_some() {
         let p2 = pop.clone();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || eprintln!("chart menu shown: {}", p2.is_visible()));
+        crate::ci::after(std::time::Duration::from_millis(500), move || eprintln!("chart menu shown: {}", p2.is_visible()));
     }
 }
 
@@ -235,7 +235,7 @@ pub fn debug_hook(state: &Shared, ui: &Rc<Ui>) {
         return;
     }
     let (state, ui) = (state.clone(), ui.clone());
-    glib::timeout_add_local_once(std::time::Duration::from_millis(2500), move || {
+    crate::ci::after(std::time::Duration::from_millis(2500), move || {
         let p = {
             let st = state.borrow();
             let plot = st.s.chart.plot_rect(st.s.size.0, st.s.size.1);

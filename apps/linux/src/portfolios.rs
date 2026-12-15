@@ -111,7 +111,7 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
         let (ed, r) = (ed.clone(), r.clone());
         let (file, id) = (ed.borrow().file.clone(), ed.borrow().id.clone());
         glib::spawn_future_local(async move {
-            let _ = gio::spawn_blocking(move || chartizer_ffi::call(&json!({"fn": "portfolioView", "file": file, "id": id, "fetch": true}))).await;
+            let _ = crate::ci::blocking(move || chartizer_ffi::call(&json!({"fn": "portfolioView", "file": file, "id": id, "fetch": true}))).await;
             r();
         });
     }

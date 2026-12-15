@@ -6,7 +6,7 @@ use crate::{Shared, Ui};
 use adw::prelude::*;
 use chartizer_core::search::SearchHit;
 use chartizer_core::symbols::display;
-use gtk::{gio, glib};
+use gtk::glib;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -94,7 +94,7 @@ pub fn switcher(state: &Shared, ui: &Rc<Ui>, symbol: &str, label: &impl IsA<gtk:
                 if token.get() != t {
                     return;
                 }
-                let r = gio::spawn_blocking(move || chartizer_data::search(&q, &wl, true)).await;
+                let r = crate::ci::blocking(move || chartizer_data::search(&q, &wl, true)).await;
                 if let (true, Ok(list)) = (token.get() == t, r) {
                     show(list);
                 }
@@ -150,7 +150,7 @@ pub fn switcher(state: &Shared, ui: &Rc<Ui>, symbol: &str, label: &impl IsA<gtk:
     // Debug hook CHARTIZER_PANEL_SWITCH=1: the switcher opened (CI screenshots).
     if crate::env("CHARTIZER_PANEL_SWITCH").is_some() {
         let b = button.clone();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(3000), move || b.popup());
+        crate::ci::after(std::time::Duration::from_millis(3000), move || b.popup());
     }
     button
 }

@@ -5,7 +5,7 @@ use crate::{env, paint, Shared, Ui};
 use adw::prelude::*;
 use chartizer_core::curve_view::{self, CurveContract, Overlay};
 use chartizer_core::futures::{CurveSpec, Now};
-use gtk::{gio, glib};
+use gtk::glib;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -47,7 +47,7 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
     let demo = env("CHARTIZER_DEMO").is_some();
     let dark = adw::StyleManager::default().is_dark();
     glib::spawn_future_local(async move {
-        let cs = gio::spawn_blocking(move || if demo { curve_view::demo(&spec, now()) } else { chartizer_data::curve(&spec) }).await.unwrap_or_default();
+        let cs = crate::ci::blocking(move || if demo { curve_view::demo(&spec, now()) } else { chartizer_data::curve(&spec) }).await.unwrap_or_default();
         if cs.len() < 2 {
             tb.set_content(Some(&adw::StatusPage::builder().icon_name("view-continuous-symbolic").title("No contract prices available for this curve right now.").build()));
             return;

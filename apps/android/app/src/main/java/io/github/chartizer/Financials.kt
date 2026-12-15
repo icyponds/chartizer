@@ -36,7 +36,7 @@ private val finTabs = listOf("overview" to "Overview", "earnings" to "EPS", "est
 
 private fun finColor(h: String) = Color(android.graphics.Color.parseColor(h))
 
-private suspend fun finView(base: JSONObject, extra: JSONObject.() -> Unit): JSONObject? = withContext(Dispatchers.IO) {
+private suspend fun finView(base: JSONObject, extra: JSONObject.() -> Unit): JSONObject? = Ci.io {
     val o = JSONObject(base.toString()).apply(extra)
     call(o)?.let { runCatching { JSONObject(it) }.getOrNull() }
 }

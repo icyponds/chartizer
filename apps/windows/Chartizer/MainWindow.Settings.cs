@@ -70,7 +70,7 @@ public sealed partial class MainWindow
         if ((bool?)Cmd(new { cmd = "needsExtras" })?["needs"] != true) return;
         var h = chart;
         var req = new JsonObject { ["cmd"] = "loadExtras", ["demo"] = demo }.ToJsonString();
-        _ = Task.Run(() => { lock (chartLock) Native.Command(h, req); })
+        _ = Ci.Run(() => { lock (chartLock) Native.Command(h, req); })
             .ContinueWith(_ => DispatcherQueue.TryEnqueue(() => { Canvas.Invalidate(); extrasLoaded?.Invoke(); }));
     }
 

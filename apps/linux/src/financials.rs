@@ -10,7 +10,7 @@ use chartizer_core::chart::Op;
 use chartizer_core::events::ChartEvent;
 use chartizer_core::financials::{Financials, Split};
 use chartizer_core::symbols::display;
-use gtk::{gio, glib};
+use gtk::glib;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -58,14 +58,14 @@ pub fn open_on(state: &Shared, ui: &Rc<Ui>, tab: Option<String>) {
     glib::spawn_future_local(async move {
         // The copy kept from the last time, shown at once (no network).
         let s1 = symbol.clone();
-        let cached = if demo { None } else { gio::spawn_blocking(move || chartizer_data::financials_cached(&s1).map(|(f, _)| (f, chartizer_data::dividends_cached(&s1).unwrap_or_default()))).await.ok().flatten() };
+        let cached = if demo { None } else { crate::ci::blocking(move || chartizer_data::financials_cached(&s1).map(|(f, _)| (f, chartizer_data::dividends_cached(&s1).unwrap_or_default()))).await.ok().flatten() };
         let shown = cached.is_some();
         if let Some((f, divs)) = cached {
             fill(&win, &tb, &switcher, f, divs, dark, tab.as_deref());
             refreshing.set_visible(true);
         }
         let s2 = symbol.clone();
-        let res = gio::spawn_blocking(move || {
+        let res = crate::ci::blocking(move || {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
             if demo {
                 Ok((fin_view::demo(now), fin_view::demo_dividends(now)))

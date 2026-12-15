@@ -246,7 +246,7 @@ public sealed partial class MainWindow
     {
         if (i == active) { Load(null, null); return; }
         var h = cells[i];
-        await Task.Run(() => { lock (chartLock) Native.Load(h, "", "", demo || cellDemo); });
+        await Ci.Run(() => { lock (chartLock) Native.Load(h, "", "", demo || cellDemo); });
         RestoreZoom(i);
         Canvas.Invalidate();
         await LoadEventsAfter(h);
@@ -258,7 +258,7 @@ public sealed partial class MainWindow
     /// for them off the lock, shows them under it and redraws.</summary>
     private async Task LoadEventsAfter(IntPtr h)
     {
-        var changed = await Task.Run(() => Native.EventsWait(h) && Lock(() => Native.EventsApply(h)));
+        var changed = await Ci.Run(() => Native.EventsWait(h) && Lock(() => Native.EventsApply(h)));
         if (changed) Canvas.Invalidate();
     }
 

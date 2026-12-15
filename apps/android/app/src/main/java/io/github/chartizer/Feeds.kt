@@ -50,7 +50,7 @@ fun FeedChip(model: ChartModel, demo: Boolean) {
     var open by remember { mutableStateOf(false) }
     var menu by remember(sym) { mutableStateOf<JSONObject?>(null) }
     LaunchedEffect(open, sym) {
-        if (open && menu == null) menu = withContext(Dispatchers.IO) { call(JSONObject().put("fn", "cryptoFeeds").put("symbol", sym))?.let { runCatching { JSONObject(it) }.getOrNull() } }
+        if (open && menu == null) menu = Ci.io { call(JSONObject().put("fn", "cryptoFeeds").put("symbol", sym))?.let { runCatching { JSONObject(it) }.getOrNull() } }
     }
     fun choose(feed: String?) {
         open = false
@@ -99,13 +99,13 @@ fun FeedChip(model: ChartModel, demo: Boolean) {
 private fun perpLine(model: ChartModel, sym: String, demo: Boolean, version: Int): String? {
     var line by remember(sym, version) { mutableStateOf<String?>(null) }
     LaunchedEffect(sym, version) {
-        val target = withContext(Dispatchers.IO) {
+        val target = Ci.io {
             if (!isCryptoSymbol(sym)) sym
             else call(JSONObject().put("fn", "cryptoFeeds").put("symbol", sym))?.let { runCatching { JSONObject(it) }.getOrNull() }
                 ?.let { if (it.isNull("current")) null else it.optString("current") } ?: sym
         }
         while (true) {
-            val r = withContext(Dispatchers.IO) { call(JSONObject().put("fn", "perpStats").put("symbol", target).put("demo", demo))?.let { runCatching { JSONObject(it) }.getOrNull() } }
+            val r = Ci.io { call(JSONObject().put("fn", "perpStats").put("symbol", target).put("demo", demo))?.let { runCatching { JSONObject(it) }.getOrNull() } }
             if (r == null || r.has("error")) { line = null; return@LaunchedEffect }
             line = r.optString("line").ifEmpty { null }
             delay(30_000)
@@ -180,7 +180,7 @@ fun BrokerSourceLine(model: ChartModel) {
     var label by remember(sym) { mutableStateOf<String?>(null) }
     LaunchedEffect(sym) {
         while (true) {
-            label = withContext(Dispatchers.IO) {
+            label = Ci.io {
                 call(JSONObject().put("fn", "brokerLabel").put("symbol", sym))?.let { runCatching { JSONObject(it) }.getOrNull() }
                     ?.let { if (it.isNull("label")) null else it.optString("label") }
             }

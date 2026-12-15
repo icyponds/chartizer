@@ -404,7 +404,7 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
     // opened (CI screenshots).
     if let Some(name) = env("CHARTIZER_OPTIONS_SAVE") {
         let saved = saved.clone();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(4000), move || {
+        crate::ci::after(std::time::Duration::from_millis(4000), move || {
             strategies("save_strategy", &name);
             saved.popup();
         });
@@ -419,7 +419,7 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
     header.pack_end(&cols);
     if env("CHARTIZER_OPTIONS_COLUMNS").is_some() {
         let cols = cols.clone();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(2500), move || cols.popup());
+        crate::ci::after(std::time::Duration::from_millis(2500), move || cols.popup());
     }
 
     // The presets menu, grouped.
@@ -556,7 +556,7 @@ fn load(sh: &Shared2, done: impl Fn(&Shared2, bool) + 'static) {
     let req = sh.0.borrow().request();
     let sh = sh.clone();
     glib::spawn_future_local(async move {
-        let r = gio::spawn_blocking(move || chartizer_ffi::call(&req)).await.unwrap_or(Value::Null);
+        let r = crate::ci::blocking(move || chartizer_ffi::call(&req)).await.unwrap_or(Value::Null);
         BUSY.with(|b| b.set(false));
         let ok = r["error"].is_null() && !r.is_null();
         if ok {
@@ -676,7 +676,7 @@ fn install_payoff_gestures(sh: &Shared2, payoff: &gtk::DrawingArea) {
     // Debug hook CHARTIZER_PAYOFF_ZOOM=<factor>: once loaded, the payoff zoomed by it around the middle (CI).
     if let Some(f) = env("CHARTIZER_PAYOFF_ZOOM").and_then(|f| f.parse::<f64>().ok()) {
         let sh = sh.clone();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(4000), move || {
+        crate::ci::after(std::time::Duration::from_millis(4000), move || {
             let next = {
                 let st = sh.0.borrow();
                 payoff_view(&st).map(|v| ov::payoff_zoomed(&v, f, (v.lo + v.hi) / 2.0, spot(&st)))

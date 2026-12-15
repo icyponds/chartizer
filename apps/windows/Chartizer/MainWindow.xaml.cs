@@ -75,7 +75,7 @@ public sealed partial class MainWindow : Window
     private bool dragging;
     private double dragX;
     private readonly bool demo = Environment.GetEnvironmentVariable("CHARTIZER_DEMO") is { Length: > 0 };
-    /// <summary>CHARTIZER_SCREENSHOT (the main window only): capture there, then quit.</summary>
+    /// <summary>CHARTIZER_SCREENSHOT (the main window only): capture there once settled (Ci.cs), then quit.</summary>
     private readonly string? screenshot;
 
     private static string Env(string k, string fallback) => Environment.GetEnvironmentVariable(k) is { Length: > 0 } v ? v : fallback;
@@ -162,7 +162,11 @@ public sealed partial class MainWindow : Window
             if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op) { op.IsAlwaysOnTop = true; op.Maximize(); }
         }
         if (IsMainWindow && Environment.GetEnvironmentVariable("CHARTIZER_POPUP") is { Length: > 0 })
-            Root.Loaded += async (_, _) => { await Task.Delay(1500); OpenDebugPopup(); };
+        {
+            var popupHold = Ci.Hold();
+            Root.Loaded += async (_, _) => { await Ci.Delay(1500); OpenDebugPopup(); popupHold.Dispose(); };
+        }
+        if (IsMainWindow) Ci.ReadyHook();
 
         var hover = (IsMainWindow ? Env("CHARTIZER_HOVER", "") : "").Split(',');
         if (hover.Length == 2 && double.TryParse(hover[0], out var hx) && double.TryParse(hover[1], out var hy))
@@ -294,12 +298,13 @@ public sealed partial class MainWindow : Window
     // MARK: Chart
 
     private bool drawDemoDone;
+    private bool screenshotScheduled;
 
     private async void Load(string? symbol, string? interval)
     {
         var token = ++loadToken;
         Legend.Text = $"{Native.Display(symbol ?? Native.Symbol(chart))}  ·  {interval ?? Native.Interval(chart)}   loading…";
-        var err = await Task.Run(() =>
+        var err = await Ci.Run(() =>
         {
             lock (chartLock) return Native.Load(chart, symbol ?? "", interval ?? "", demo);
         });
@@ -324,10 +329,13 @@ public sealed partial class MainWindow : Window
         BuildIntervalChips();
         if (symbol != null || interval != null) FollowActive();
         if (!drawDemoDone && !IsMainWindow) { drawDemoDone = true; RestoreStartGrid(); ResetUndoBase(); }
-        if (!drawDemoDone) { drawDemoDone = true; RestoreGrid(); await Task.Delay(300); DrawDemoIfAsked(); EventsDebug(); ScaleDebug(); FlashDebug(); SettingsBundleDebug(); ZoomDebug(); SeriesDebug(); ResetUndoBase(); UndoDebug(); KeysDebug(); }
-        if (screenshot != null)
+        if (!drawDemoDone) { drawDemoDone = true; RestoreGrid(); await Ci.Delay(300); DrawDemoIfAsked(); EventsDebug(); ScaleDebug(); FlashDebug(); SettingsBundleDebug(); ZoomDebug(); SeriesDebug(); ResetUndoBase(); UndoDebug(); KeysDebug(); }
+        if (IsMainWindow) Ci.MarkLoaded();
+        if (screenshot != null && !screenshotScheduled)
         {
-            await Task.Delay(2500);
+            // Once settled (Ci.cs: the loads and debug hooks started by this one done, then a second without any).
+            screenshotScheduled = true;
+            await Ci.Settled(1000, 60000);
             await SaveScreenshot(screenshot);
             Application.Current.Exit();
         }

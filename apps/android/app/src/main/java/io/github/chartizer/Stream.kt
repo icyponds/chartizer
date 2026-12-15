@@ -91,11 +91,11 @@ fun StreamEffect(model: ChartModel, demo: Boolean, flashHook: String?, extHook: 
     LaunchedEffect(symbols, futuresNames, model.quotes.size) { model.refreshNames() }
     // Debug hook ext_demo=SYMBOL: a quote with a post-market price on that row (demo data has no quotes).
     if (extHook != null) LaunchedEffect(extHook) {
-        delay(2000)
+        Ci.delay(2000)
         call(JSONObject().put("fn", "streamInject").put("symbol", extHook).put("price", 187.42).put("previousClose", 185.1).put("ext", 188.05).put("extLabel", "post"))
     }
     if (flashHook != null) LaunchedEffect(flashHook) {
-        delay(1500) // once the watchlist shows
+        Ci.delay(1500) // once the watchlist shows
         // Demo data has no quotes: one tick so the row shows a price beside its flash.
         if (demo && flashHook !in model.quotes) call(JSONObject().put("fn", "streamInject").put("symbol", flashHook).put("price", 101.25).put("previousClose", 100.0))
         while (true) {

@@ -121,7 +121,7 @@ fun DataSourcesEffect(model: ChartModel, demo: Boolean, openNow: Boolean) {
     LaunchedEffect(Unit) {
         val creds = JSONObject()
         var fred: String? = null
-        if (!demo) withContext(Dispatchers.IO) {
+        if (!demo) Ci.io {
             for (id in BROKER_IDS) brokerStoreGet(ctx, id)?.let { creds.put(id, it) }
             fred = storeGet(ctx, FRED_ITEM)?.takeIf { it.isNotEmpty() }
         }
@@ -291,7 +291,7 @@ private fun BrokerCard(model: ChartModel, r: JSONObject, list: JSONObject, count
     fun blocking(req: JSONObject, done: (JSONObject) -> Unit) {
         busy = true
         scope.launch {
-            val v = withContext(Dispatchers.IO) { model.brokerCall(req) }
+            val v = Ci.io { model.brokerCall(req) }
             busy = false
             done(v)
         }

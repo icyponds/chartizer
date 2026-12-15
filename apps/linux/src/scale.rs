@@ -8,7 +8,6 @@
 use crate::{env, Shared, Ui};
 use adw::prelude::*;
 use chartizer_core::chart::{AXIS_WIDTH, TIME_AXIS_HEIGHT};
-use gtk::glib;
 use serde_json::{json, Value};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -146,7 +145,7 @@ pub fn debug_hook(state: &Shared, ui: &Rc<Ui>) {
         return;
     }
     let (state, ui) = (state.clone(), ui.clone());
-    glib::timeout_add_local_once(std::time::Duration::from_millis(700), move || {
+    crate::ci::after(std::time::Duration::from_millis(700), move || {
         for item in spec.split(',').map(str::trim) {
             let mut st = state.borrow_mut();
             match item {

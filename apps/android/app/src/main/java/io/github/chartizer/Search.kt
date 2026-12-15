@@ -37,8 +37,8 @@ fun SearchResults(model: ChartModel, query: String, demo: Boolean, modifier: Mod
         val wl = model.allWatchlistSymbols()
         hits = search(query, wl, false)
         searching = true
-        delay(200)
-        hits = withContext(Dispatchers.IO) { search(query, wl, true) }
+        Ci.delay(200)
+        hits = Ci.io { search(query, wl, true) }
         searching = false
     }
     LaunchedEffect(hits) { onFirst(hits.firstOrNull()?.getString("symbol")) }

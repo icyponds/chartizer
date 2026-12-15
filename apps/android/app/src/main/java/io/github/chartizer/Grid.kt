@@ -125,7 +125,7 @@ fun ChartModel.activate(i: Int) {
 suspend fun ChartModel.loadCell(i: Int, demo: Boolean) {
     if (i == active) { load(null, null, demo); return }
     val h = cells.getOrNull(i) ?: return
-    withContext(Dispatchers.IO) { lock.withLock { Core.take(Core.lib.cz_chart_load(h, "", "", if (demo) 1 else 0)) } }
+    Ci.io { lock.withLock { Core.take(Core.lib.cz_chart_load(h, "", "", if (demo) 1 else 0)) } }
     restoreZoom(i, h)
     refresh()
     loadEventsAfter(h)

@@ -85,7 +85,7 @@ pub fn run(state: &Shared, ui: &Rc<Ui>) {
     let dir = local_dir();
     let (state, ui) = (state.clone(), ui.clone());
     glib::spawn_future_local(async move {
-        let r = gio::spawn_blocking(move || chartizer_ffi::call(&json!({"fn": "syncNow", "localDir": dir}))).await.unwrap_or(Value::Null);
+        let r = crate::ci::blocking(move || chartizer_ffi::call(&json!({"fn": "syncNow", "localDir": dir}))).await.unwrap_or(Value::Null);
         RUNNING.with(|x| x.set(false));
         if let Some(s) = r["stamp"].as_str() {
             STAMP.with(|x| *x.borrow_mut() = (s.to_string(), None));

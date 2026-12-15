@@ -46,7 +46,7 @@ fun CurveSheet(model: ChartModel, demo: Boolean, startOverlays: String?, onDismi
     var v by remember { mutableStateOf<JSONObject?>(null) }
     LaunchedEffect(symbol, overlays, width, hoverX) {
         if (width == 0) return@LaunchedEffect
-        v = withContext(Dispatchers.IO) {
+        v = Ci.io {
             val o = JSONObject().put("fn", "curveView").put("symbol", symbol).put("demo", demo).put("overlays", overlays)
                 .put("w", width).put("h", 260).put("dark", model.dark)
             hoverX?.let { o.put("hover", it.toDouble()) }

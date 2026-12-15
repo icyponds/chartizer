@@ -98,7 +98,7 @@ public sealed partial class MainWindow
             if (q.Length == 0) { box.ItemsSource = null; return; }
             var wl = WatchlistSymbolsJson();
             box.ItemsSource = Hits(Native.Search(q, wl, false)).Select(HitRow).ToList();
-            var online = await Task.Run(() => Native.Search(q, wl, true));
+            var online = await Ci.Run(() => Native.Search(q, wl, true));
             if (token == searchToken) box.ItemsSource = Hits(online).Select(HitRow).ToList();
         };
         // Debug hook: CHARTIZER_SEARCH=text shows the results for it (CI screenshots).
@@ -106,11 +106,11 @@ public sealed partial class MainWindow
         {
             SymbolBox.Loaded += async (_, _) =>
             {
-                await Task.Delay(1500);
+                await Ci.Delay(1500);
                 SymbolBox.Text = q;
                 SymbolBox.Focus(FocusState.Programmatic);
                 var wl = WatchlistSymbolsJson();
-                var online = await Task.Run(() => Native.Search(q, wl, true));
+                var online = await Ci.Run(() => Native.Search(q, wl, true));
                 SymbolBox.ItemsSource = Hits(online).Select(HitRow).ToList();
                 SymbolBox.IsSuggestionListOpen = true;
             };

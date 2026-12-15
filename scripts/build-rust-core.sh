@@ -10,6 +10,8 @@
 # Needs rustup (https://rustup.rs) with the Apple targets:
 #   rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
 # Cargo's output goes to core/target (or $CARGO_TARGET_DIR).
+# CHARTIZER_RUST_TARGETS="<triple> …" builds only those of a slice's targets (CI: a job on an arm64 runner that runs
+# the app there needs no x86_64 code); a slice left with none of its targets is an error.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
@@ -19,7 +21,7 @@ WHAT=${1:-all}
 # break its host builds (build scripts, proc macros). rustup's usual place goes first on PATH (Xcode's PATH lacks it).
 if [ -z "${CHARTIZER_RUST_ENV:-}" ]; then
   keep=(HOME="$HOME" PATH="$HOME/.cargo/bin:$PATH" TMPDIR="${TMPDIR:-/tmp}" CHARTIZER_RUST_ENV=1)
-  for v in USER LANG DEVELOPER_DIR CARGO_HOME RUSTUP_HOME RUSTUP_TOOLCHAIN CARGO_TARGET_DIR; do
+  for v in USER LANG DEVELOPER_DIR CARGO_HOME RUSTUP_HOME RUSTUP_TOOLCHAIN CARGO_TARGET_DIR CHARTIZER_RUST_TARGETS; do
     [ -n "${!v:-}" ] && keep+=("$v=${!v}")
   done
   exec env -i "${keep[@]}" "$ROOT/scripts/build-rust-core.sh" "$@"
@@ -38,12 +40,18 @@ case $WHAT in
   *) echo "usage: $0 [all|macos|ios|ios-device|ios-simulator]" >&2; exit 2 ;;
 esac
 targets_of() {
+  local all t out=()
   case $1 in
-    macos) echo aarch64-apple-darwin x86_64-apple-darwin ;;
-    ios) echo aarch64-apple-ios ;;
-    ios-simulator) echo aarch64-apple-ios-sim x86_64-apple-ios ;;
+    macos) all="aarch64-apple-darwin x86_64-apple-darwin" ;;
+    ios) all="aarch64-apple-ios" ;;
+    ios-simulator) all="aarch64-apple-ios-sim x86_64-apple-ios" ;;
   esac
+  [ -z "${CHARTIZER_RUST_TARGETS:-}" ] && { echo $all; return; }
+  for t in $all; do [[ " $CHARTIZER_RUST_TARGETS " == *" $t "* ]] && out+=("$t"); done
+  [ ${#out[@]} -gt 0 ] || { echo "error: CHARTIZER_RUST_TARGETS ($CHARTIZER_RUST_TARGETS) has none of the $1 slice's targets ($all)" >&2; exit 1; }
+  echo "${out[@]}"
 }
+for name in "${slices[@]}"; do targets_of "$name" >/dev/null; done
 
 # The header is hand-written (no cbindgen needed): every exported function must be declared in it.
 missing=0

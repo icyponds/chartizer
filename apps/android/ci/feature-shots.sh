@@ -3,12 +3,13 @@
 set -u
 APP=io.github.chartizer
 OUT=apps/android/shots
-shot() { # name, extras…; WAIT=<seconds> before the capture (default 8)
+shot() { # name, extras…: captured once the app says it has settled (Ci.kt, wait-ready.sh; 60 s at most)
   local name=$1; shift
+  local tag="$name-$RANDOM"
   echo "shot $name"
   timeout 30 adb shell pm clear $APP >/dev/null
-  timeout 40 adb shell am start -W -n $APP/.MainActivity --es demo 1 "$@" >/dev/null || echo "  start timed out"
-  sleep "${WAIT:-8}"
+  timeout 40 adb shell am start -n $APP/.MainActivity --es demo 1 --es ci_ready "$tag" "$@" >/dev/null || echo "  start timed out"
+  bash apps/android/ci/wait-ready.sh "$tag" 60
   timeout 30 adb exec-out screencap -p > "$OUT/$name.png" || echo "  screencap timed out"
   timeout 30 adb shell am force-stop $APP
 }
@@ -31,9 +32,9 @@ shot grid-2x2 --es grid 2x2 --es interval D
 # Dragged dividers (rows 65/35, the top row's cells 60/40) and the shared crosshair across the charts.
 shot grid-dragged --es grid 2x2 --es grid_sizes "$(q '0.65,0.35;0.6,0.4;0.5,0.5')" --es interval D --es hover "$(q '100,150')"
 # Crypto from Kraken, Binance and OKX (public market data: demo off, generated bars only if the network fails).
-WAIT=20 shot kraken-btc --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'KRAKEN:BTCUSD')" --es interval 4h
-WAIT=20 shot binance-btc --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'BINANCE:BTCUSDT')" --es interval 1h
-WAIT=20 shot okx-btc --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'OKX:BTCUSDT')" --es interval D
+shot kraken-btc --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'KRAKEN:BTCUSD')" --es interval 4h
+shot binance-btc --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'BINANCE:BTCUSDT')" --es interval 1h
+shot okx-btc --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'OKX:BTCUSDT')" --es interval D
 shot search-btc-venues --es search btc
 shot grid-sheet --es popup grid
 shot layouts-menu --es popup layouts
@@ -64,13 +65,13 @@ shot timeframes-custom --es prefs "$(q '{"tf.favorites":["1m","2h","D","W"]}')" 
 # Inverted scale with the price axis stretched.
 shot scale-inverted --es interval D --es scale "$(q 'invert,stretch')"
 # Volume profiles (visible range and fixed period) and net dollar volume (public market data; generated bars on failure).
-WAIT=25 shot volume-profile --es demo "$(q '')" --es demo_fallback 1 --es symbol SPY --es interval D --es studies "$(q 'VPVR,VP')"
-WAIT=25 shot net-volume --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'COINBASE:BTCUSD')" --es interval D --es studies "$(q 'Net $ Vol')"
+shot volume-profile --es demo "$(q '')" --es demo_fallback 1 --es symbol SPY --es interval D --es studies "$(q 'VPVR,VP')"
+shot net-volume --es demo "$(q '')" --es demo_fallback 1 --es symbol "$(q 'COINBASE:BTCUSD')" --es interval D --es studies "$(q 'Net $ Vol')"
 # Ticker logos: company logos and coin icons from the web (cached by the core), flags, commodity icons, metals, a
 # formula's two legs (logo_kind's rule). Network: give the downloads time.
 LOGOS='[{"op":"newList","name":"Logos","id":"B0000000-0000-4000-8000-000000000003"},{"op":"add","symbol":"AAPL"},{"op":"add","symbol":"MSFT"},{"op":"add","symbol":"COINBASE:BTCUSD"},{"op":"add","symbol":"US10Y"},{"op":"add","symbol":"NIKKEI"},{"op":"add","symbol":"GC1!"},{"op":"add","symbol":"CL1!"},{"op":"add","symbol":"ZC1!"},{"op":"add","symbol":"VIX"},{"op":"add","symbol":"NVDA/AMD"}]'
-WAIT=20 shot logos --es tab watchlist --es watchlist_ops "$(q "$LOGOS")"
-WAIT=15 shot financials-logo --es popup financials --es symbol AAPL
+shot logos --es tab watchlist --es watchlist_ops "$(q "$LOGOS")"
+shot financials-logo --es popup financials --es symbol AAPL
 # Chart style settings: extended-hours shading in a set color and opacity, the sheet open.
 shot style-sheet --es popup style --es symbol AAPL --es interval 15m --es prefs "$(q '{"chart.extHoursColor":"#2962FF","chart.extHoursOpacity":30}')"
 shot ext-hours --es symbol AAPL --es interval 15m --es prefs "$(q '{"chart.extHoursColor":"#2962FF","chart.extHoursOpacity":30}')"
@@ -78,7 +79,7 @@ shot ext-hours --es symbol AAPL --es interval 15m --es prefs "$(q '{"chart.extHo
 shot watchlist-collapsed --es tab watchlist --es watchlist_ops "$(q "$OPS")" --es collapse SEMIS
 # Watchlist badges: D (delayed: Tokyo, London) and EOD (FRED) beside the names, a post-market price under AAPL's.
 BADGES='[{"op":"newList","name":"Badges","id":"B0000000-0000-4000-8000-000000000004"},{"op":"add","symbol":"AAPL"},{"op":"add","symbol":"7203.T"},{"op":"add","symbol":"VOD.L"},{"op":"add","symbol":"FRED:SOFR"},{"op":"add","symbol":"US10Y"}]'
-WAIT=12 shot watchlist-badges --es tab watchlist --es watchlist_ops "$(q "$BADGES")" --es ext_demo AAPL
+shot watchlist-badges --es tab watchlist --es watchlist_ops "$(q "$BADGES")" --es ext_demo AAPL
 # Chart style saved with the chart's settings: an area chart with a thick pink line and a heavy fill; thin bars.
 shot style-area --es interval D --es settings "$(q '{"chartStyle":{"type":"Area","areaOpacity":0.5,"lineWidth":3,"lineColor":"#E91E63"}}')"
 shot style-thin-candles --es interval D --es settings "$(q '{"chartStyle":{"type":"Candles","thickness":0.25,"monoBars":false,"upBody":"#2962FF","downBody":"#FF9800"}}')"
@@ -102,7 +103,7 @@ shot portfolio-date --es popup portfolio-edit
 shot drawing-rail-folded --es draw_demo 1 --es rail_folded 1
 # A perpetual's funding and open interest under the Feed chip; an index name's source (and its menu: Automatic,
 # Hyperliquid perpetual, CME futures, cash index); NAS100 picked from the perpetual shows its funding line.
-WAIT=15 shot perp-funding --es symbol "$(q 'HYPERLIQUID:BTCUSD.P')" --es interval 1h
+shot perp-funding --es symbol "$(q 'HYPERLIQUID:BTCUSD.P')" --es interval 1h
 shot index-feed --es symbol NAS100 --es interval 1h
 shot index-feed-menu --es symbol NAS100 --es interval 1h --es popup index-feed
 shot index-feed-perp --es symbol NAS100 --es interval 1h --es index_feed perp
@@ -120,10 +121,10 @@ shot arrange-all --es studies "$(q 'BB,VWAP')" --es popup arrange
 # Undo / redo of your own changes: an indicator removed, the menu with Undo; and undone (the indicator back, Redo on).
 shot undo-menu --es studies "$(q 'RSI,MACD')" --es popup undo
 adb logcat -c
-WAIT=18 shot undone --es studies "$(q 'RSI,MACD')" --es popup undone
+shot undone --es studies "$(q 'RSI,MACD')" --es popup undone
 adb logcat -d -s Chartizer > "$OUT/logcat-undone.txt" || true
 # Menus mark the current choice with a checkmark: the chart type, a crypto Feed menu, the layouts.
 shot menu-type-check --es popup type-menu
 shot menu-layouts-check --es popup layouts
 # The chart style sheet once the app is up (the first shot can catch the launch screen).
-WAIT=14 shot style-sheet-full --es popup style
+shot style-sheet-full --es popup style

@@ -282,7 +282,7 @@ pub fn load_cell(state: &Shared, ui: &Rc<Ui>, i: usize) {
         if !demo && need_events {
             let (state, ui, symbol, s3) = (state.clone(), ui.clone(), symbol.clone(), symbol.clone());
             glib::spawn_future_local(async move {
-                let evs = gio::spawn_blocking(move || chartizer_data::events(&s3, &contact)).await.unwrap_or_default();
+                let evs = crate::ci::blocking(move || chartizer_data::events(&s3, &contact)).await.unwrap_or_default();
                 let mut guard = state.borrow_mut();
                 let st = &mut *guard;
                 let a = st.grid.active;
@@ -294,7 +294,7 @@ pub fn load_cell(state: &Shared, ui: &Rc<Ui>, i: usize) {
                 }
             });
         }
-        let r = gio::spawn_blocking(move || if demo { Ok(demo_bars(600, seed, interval)) } else { chartizer_data::bars(&s2, interval, eth) }).await;
+        let r = crate::ci::blocking(move || if demo { Ok(demo_bars(600, seed, interval)) } else { chartizer_data::bars(&s2, interval, eth) }).await;
         let mut guard = state.borrow_mut();
         let st = &mut *guard;
         let a = st.grid.active;

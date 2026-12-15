@@ -97,7 +97,7 @@ pub fn install(state: &Shared, ui: &Rc<Ui>) {
         ui.accel(&format!("win.{name}"), keys);
     }
     let state = state.clone();
-    glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
+    crate::ci::after(std::time::Duration::from_millis(1500), move || {
         rebase(&state);
         // Debug hook CHARTIZER_UNDO_DEMO=1 (CI): RSI added, then MACD two seconds later, then one undo (RSI stays).
         if first && crate::env("CHARTIZER_UNDO_DEMO").is_some() {
@@ -107,9 +107,9 @@ pub fn install(state: &Shared, ui: &Rc<Ui>) {
             };
             add(&state, "RSI");
             let s2 = state.clone();
-            glib::timeout_add_local_once(std::time::Duration::from_millis(2000), move || {
+            crate::ci::after(std::time::Duration::from_millis(2000), move || {
                 add(&s2, "MACD");
-                glib::timeout_add_local_once(std::time::Duration::from_millis(500), || step(false));
+                crate::ci::after(std::time::Duration::from_millis(500), || step(false));
             });
         }
     });

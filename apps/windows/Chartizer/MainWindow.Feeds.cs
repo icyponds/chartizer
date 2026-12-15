@@ -56,7 +56,7 @@ public sealed partial class MainWindow
         var token = ++perpToken;
         var sym = Native.Symbol(chart);
         var isDemo = demo;
-        var line = await Task.Run(() =>
+        var line = await Ci.Run(() =>
         {
             if (!IsCrypto(sym) && IndexFeeds(sym) == null) return null;
             var r = Call(new { fn = "perpStats", symbol = sym, demo = isDemo });
@@ -98,7 +98,7 @@ public sealed partial class MainWindow
     {
         var sym = Native.Symbol(chart);
         if (IndexFeeds(sym) is { } index) { ShowIndexFeedMenu(sym, index); return; }
-        var menu = await Task.Run(() => Call(new { fn = "cryptoFeeds", symbol = sym }));
+        var menu = await Ci.Run(() => Call(new { fn = "cryptoFeeds", symbol = sym }));
         if (menu is not JsonObject m) return;
         var fly = new MenuFlyout { Placement = FlyoutPlacementMode.Bottom };
         var current = (string?)m["current"];

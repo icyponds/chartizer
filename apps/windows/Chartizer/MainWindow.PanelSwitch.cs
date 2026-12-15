@@ -27,7 +27,7 @@ public sealed partial class MainWindow
         var outer = new StackPanel { Orientation = Orientation.Horizontal };
         outer.Children.Add(button);
         if (Environment.GetEnvironmentVariable("CHARTIZER_PANEL_SWITCH") is { Length: > 0 })
-            button.Loaded += async (_, _) => { await Task.Delay(800); flyout.ShowAt(button); };
+            button.Loaded += async (_, _) => { await Ci.Delay(800); flyout.ShowAt(button); };
         return outer;
     }
 
@@ -79,9 +79,9 @@ public sealed partial class MainWindow
             if (q.Length == 0) { Show(rows.Where(r => !r.IsSection).Select(r => (r.Symbol, r.Subtitle)).ToList()); return; }
             var wl = WatchlistSymbolsJson();
             Show(Hits(Native.Search(q, wl, false)).Select(h => (h.Symbol, h.Name)).ToList());
-            await Task.Delay(150);
+            await Ci.Delay(150);
             if (t != token) return;
-            var online = await Task.Run(() => Native.Search(q, wl, true));
+            var online = await Ci.Run(() => Native.Search(q, wl, true));
             if (t == token) Show(Hits(online).Select(h => (h.Symbol, h.Name)).ToList());
         };
         box.KeyDown += (_, e) =>

@@ -53,7 +53,7 @@ public sealed partial class MainWindow
         if (syncRunning) return;
         syncRunning = true;
         var req = new JsonObject { ["fn"] = "syncNow", ["localDir"] = ConfigDir }.ToJsonString();
-        _ = Task.Run(() => Native.Call(req)).ContinueWith(t => DispatcherQueue.TryEnqueue(() =>
+        _ = Ci.Run(() => Native.Call(req)).ContinueWith(t => DispatcherQueue.TryEnqueue(() =>
         {
             syncRunning = false;
             JsonNode? r = null;

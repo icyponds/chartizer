@@ -118,7 +118,7 @@ fun ScaleChips(model: ChartModel, demo: Boolean) {
 
 /** Debug hook `scale=invert,log,percent,noauto,stretch` (after the load; stretch drags the price axis by 120 points). */
 suspend fun ChartModel.applyScaleHook(spec: String, demo: Boolean, scope: CoroutineScope) {
-    delay(600) // a first draw gives the chart its size
+    Ci.delay(600) // a first draw gives the chart its size
     for (w in spec.split(",").map { it.trim().lowercase() }) {
         when (w) {
             "invert", "inverted" -> setScaleOption("inverted", true, demo, scope)

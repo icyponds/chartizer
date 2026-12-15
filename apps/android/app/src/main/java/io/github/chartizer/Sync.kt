@@ -94,12 +94,12 @@ private class PickedFolder(private val ctx: Context, private val tree: Uri) {
 suspend fun ChartModel.runSync(ctx: Context) {
     if (!folderSyncMutex.tryLock()) return
     try {
-        val r = withContext(Dispatchers.IO) {
+        val r = Ci.io {
             val st = syncCall(JSONObject().put("fn", "syncStatus"))
             val folder = if (st.isNull("folder")) null else st.optString("folder").takeIf { it.isNotEmpty() }
             if (!st.optBoolean("enabled") || folder == null || !folder.startsWith("content://")) {
                 // Off, no folder yet, or a plain path (CHARTIZER_SYNC_DIR, the debug folder): the core does it all.
-                return@withContext syncCall(JSONObject().put("fn", "syncNow"))
+                return@io syncCall(JSONObject().put("fn", "syncNow"))
             }
             try {
                 val pf = PickedFolder(ctx, Uri.parse(folder))

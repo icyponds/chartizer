@@ -36,7 +36,7 @@ public sealed partial class MainWindow
         Grid.SetColumn(b, 1);
         g.Children.Add(b);
         if (Environment.GetEnvironmentVariable("CHARTIZER_DATE_PRESETS") is { Length: > 0 })
-            b.Loaded += async (_, _) => { await Task.Delay(600); menu.ShowAt(b); };
+            b.Loaded += async (_, _) => { await Ci.Delay(600); menu.ShowAt(b); };
         return g;
     }
 }

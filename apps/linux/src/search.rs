@@ -4,7 +4,7 @@
 use crate::{compare, lists, load, Shared, Ui};
 use adw::prelude::*;
 use chartizer_core::search::SearchHit;
-use gtk::{gio, glib};
+use gtk::glib;
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -124,7 +124,7 @@ pub fn install(state: &Shared, ui: &Rc<Ui>, entry: &gtk::SearchEntry) {
             show(chartizer_data::search(&q, &wl, false), false);
             let (show, token, t) = (show.clone(), token.clone(), token.get());
             glib::spawn_future_local(async move {
-                let r = gio::spawn_blocking(move || chartizer_data::search(&q, &wl, true)).await;
+                let r = crate::ci::blocking(move || chartizer_data::search(&q, &wl, true)).await;
                 if token.get() == t {
                     if let Ok(list) = r {
                         show(list, true);

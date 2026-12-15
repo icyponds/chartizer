@@ -81,7 +81,7 @@ fn open_url(ui: &Ui, url: &str) {
 /// A blocking core call on a worker thread, then `done` on the UI thread.
 fn run(req: Value, done: impl FnOnce(Value) + 'static) {
     glib::spawn_future_local(async move {
-        let r = gio::spawn_blocking(move || call(req)).await.unwrap_or(Value::Null);
+        let r = crate::ci::blocking(move || call(req)).await.unwrap_or(Value::Null);
         done(r);
     });
 }
@@ -198,7 +198,7 @@ fn fred_group(ui: &Rc<Ui>) -> adw::PreferencesGroup {
                 show(r["hasKey"].as_bool().unwrap_or(false));
                 // Into the keyring off the UI thread (the Secret Service may ask to unlock it); a failure is shown.
                 glib::spawn_future_local(async move {
-                    let stored = gio::spawn_blocking(move || {
+                    let stored = crate::ci::blocking(move || {
                         let e = fred_entry().ok_or_else(|| "no secret service".to_string())?;
                         match if key.is_empty() { e.delete_credential() } else { e.set_password(&key) } {
                             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),

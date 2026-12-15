@@ -3,10 +3,12 @@
 //!
 //! Debug hooks: CHARTIZER_SYMBOL, CHARTIZER_INTERVAL, CHARTIZER_STUDIES (short names, comma-separated),
 //! CHARTIZER_DEMO=1 (generated bars, no network), CHARTIZER_SCREENSHOT=<file.png> (saves the window once the chart
-//! has loaded, then quits; CHARTIZER_SCREENSHOT_DELAY=ms waits longer), CHARTIZER_HOVER=x,y (a crosshair for screenshots), CHARTIZER_DARK=1, CHARTIZER_MCP=1 (the AI
+//! has loaded and the app has settled, ci.rs, then quits; CHARTIZER_SCREENSHOT_DELAY=ms: at least that long after the
+//! bars), CHARTIZER_READY=<file> (written once settled), CHARTIZER_HOVER=x,y (a crosshair for screenshots), CHARTIZER_DARK=1, CHARTIZER_MCP=1 (the AI
 //! control server on without saving the setting; see control.rs), CHARTIZER_SCALE (scale.rs), CHARTIZER_FLASH and
 //! CHARTIZER_LIST_SYMBOLS (lists.rs), CHARTIZER_POPUP=timeframes (timeframes.rs).
 
+mod ci;
 mod compare;
 mod control;
 mod events;
@@ -206,7 +208,7 @@ pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
         let demo = env("CHARTIZER_DEMO").is_some();
         let s2 = symbol.clone();
         let eth = state.borrow().s.prefs.extended_hours;
-        let res = gio::spawn_blocking(move || if demo { Ok(demo_bars(600, 42, interval)) } else { chartizer_data::bars(&s2, interval, eth) }).await;
+        let res = crate::ci::blocking(move || if demo { Ok(demo_bars(600, 42, interval)) } else { chartizer_data::bars(&s2, interval, eth) }).await;
         let mut st = state.borrow_mut();
         if st.loading != token {
             return; // another symbol or timeframe was picked meanwhile
@@ -243,12 +245,12 @@ pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
         events::fetch(&state, &ui);
         if env("CHARTIZER_EVENTS").as_deref() == Some("card") {
             let (state, ui) = (state.clone(), ui.clone());
-            glib::timeout_add_local_once(std::time::Duration::from_millis(900), move || events::debug_card(&state, &ui));
+            crate::ci::after(std::time::Duration::from_millis(900), move || events::debug_card(&state, &ui));
         }
         // Debug hook: CHARTIZER_DRAW_DEMO places one of each favorite drawing tool (CI screenshots).
         if env("CHARTIZER_DRAW_DEMO").is_some() {
             let (state, ui) = (state.clone(), ui.clone());
-            glib::timeout_add_local_once(std::time::Duration::from_millis(800), move || {
+            crate::ci::after(std::time::Duration::from_millis(800), move || {
                 state.borrow_mut().s.command(&json!({"cmd":"demoDrawings"}));
                 if let Some(f) = ui.refresh_tools.borrow().as_ref() {
                     f();
@@ -256,11 +258,21 @@ pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
                 ui.area.queue_draw();
             });
         }
+        ci::loaded();
         if let Some(path) = env("CHARTIZER_SCREENSHOT") {
-            // CHARTIZER_SCREENSHOT_DELAY=ms: longer for data that comes after the bars (net volume's venue sums).
-            let delay = env("CHARTIZER_SCREENSHOT_DELAY").and_then(|d| d.parse().ok()).unwrap_or(2500);
-            let ui2 = ui.clone();
-            glib::timeout_add_local_once(std::time::Duration::from_millis(delay), move || screenshot(&ui2, &path));
+            // Once settled (ci.rs: the loads and debug hooks started by this one done, then a second without any);
+            // CHARTIZER_SCREENSHOT_DELAY=ms: at least that long after the bars.
+            thread_local! {
+                static SCHEDULED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+            }
+            if !SCHEDULED.with(|s| s.replace(true)) {
+                let min = std::time::Duration::from_millis(env("CHARTIZER_SCREENSHOT_DELAY").and_then(|d| d.parse().ok()).unwrap_or(0));
+                let (ui2, t0) = (ui.clone(), std::time::Instant::now());
+                ci::when_settled(std::time::Duration::from_millis(1000), std::time::Duration::from_secs(60), move || {
+                    let rest = min.saturating_sub(t0.elapsed());
+                    glib::timeout_add_local_once(rest, move || screenshot(&ui2, &path));
+                });
+            }
         }
     });
 }
@@ -376,7 +388,7 @@ fn build(app: &adw::Application) {
     build_window(app, None);
     // Debug hook: CHARTIZER_NEW_WINDOW=1 opens a second window on QQQ (CI screenshots).
     if env("CHARTIZER_NEW_WINDOW").is_some() {
-        glib::timeout_add_local_once(std::time::Duration::from_millis(2500), || {
+        crate::ci::after(std::time::Duration::from_millis(2500), || {
             if let Some((s, u)) = windows::get(1) {
                 let (s2, u2) = if env("CHARTIZER_NEW_WINDOW").as_deref() == Some("tab") { windows::open_tab(&s, &u) } else { windows::open(&s) };
                 s2.borrow_mut().s.symbol = "QQQ".into();
@@ -626,7 +638,7 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
         let (state, ui) = (state.clone(), ui.clone());
         area.connect_resize(move |_, _, _| {
             let (state, ui) = (state.clone(), ui.clone());
-            glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || grid::sync_ui(&state, &ui));
+            crate::ci::after(std::time::Duration::from_millis(60), move || grid::sync_ui(&state, &ui));
         });
     }
     // Debug hook: CHARTIZER_COMPARE=QQQ,AAPL/MSFT adds compares (CI screenshots).
@@ -1016,7 +1028,7 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
     // Debug hook: CHARTIZER_POPUP=lists | add | compare | studies | averages | row:N opens that menu (CI screenshots).
     if let Some(p) = env("CHARTIZER_POPUP") {
         let (state, ui, add_button, compare_btn, grid_btn, layout_btn, style_btn, feed_btn) = (state.clone(), ui.clone(), add_button.clone(), compare_btn.clone(), grid_btn.clone(), layout_btn.clone(), style_btn.clone(), feed_btn.clone());
-        glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || match p.as_str() {
+        crate::ci::after(std::time::Duration::from_millis(1500), move || match p.as_str() {
             "lists" => ui.list_button.popup(),
             "studies" | "averages" => settings::open(&state, &ui, &p),
             "add" => add_button.popup(),
@@ -1048,7 +1060,7 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
     // Debug hook: CHARTIZER_SEARCH=text types into the search field (CI screenshots).
     if let Some(q) = env("CHARTIZER_SEARCH") {
         let search = search.clone();
-        glib::timeout_add_local_once(std::time::Duration::from_millis(1500), move || {
+        crate::ci::after(std::time::Duration::from_millis(1500), move || {
             search.grab_focus();
             search.set_text(&q);
         });
@@ -1060,6 +1072,7 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
     load(&state, &ui);
     windows::add(&state, &ui);
     if first {
+        ci::ready_hook();
         grid::restore(&state, &ui);
         control::init(&state, &ui);
         sync::init(&state, &ui);

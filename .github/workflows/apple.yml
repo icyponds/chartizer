@@ -1,7 +1,10 @@
 name: Mac and iOS
 # Builds the Rust core for macOS and the iOS simulator, runs the Swift test suite (the package in apps/apple),
 # builds the Mac app and the iOS app for the simulator, and runs the smoke and gesture tests on throwaway simulators.
-# No signing, no secrets.
+# No signing, no secrets. Three jobs side by side: the Mac (Swift tests, the app), the iOS app (simulator build, smoke
+# test) and the iOS gesture tests (their own Debug build, the longest). Each builds only the Rust targets it runs
+# (CHARTIZER_RUST_TARGETS, scripts/build-rust-core.sh); the Rust static libraries are cached by a hash of their
+# sources, so a change that leaves core/ alone doesn't rebuild them.
 on:
   push:
     branches: [main, "work/**"]
@@ -13,28 +16,69 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.sha }}
   cancel-in-progress: false
 jobs:
-  build:
+  mac:
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
+    env:
+      CHARTIZER_RUST_TARGETS: aarch64-apple-darwin
     steps:
       - uses: actions/checkout@v4
       - name: Tools
+        id: tools
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
           xcodebuild -version
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
-          brew install xcodegen
+          rustup target add $CHARTIZER_RUST_TARGETS
+          echo "rustc=$(rustc -V | tr -cd '[:alnum:].-')" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
-      - name: Rust core for Apple
-        run: scripts/build-rust-core.sh
+      # The static library from an earlier run with the same Rust sources (and toolchain, and targets): touched so
+      # build-rust-core.sh sees it as newer than the checkout and keeps it.
+      - name: Rust core cache
+        id: rustlib
+        uses: actions/cache@v4
+        with:
+          path: apps/apple/build/rust
+          key: rustlib-mac-${{ steps.tools.outputs.rustc }}-${{ env.CHARTIZER_RUST_TARGETS }}-${{ hashFiles('core/Cargo.toml', 'core/Cargo.lock', 'core/chartizer-core/**', 'core/chartizer-data/**', 'core/chartizer-ffi/**', 'scripts/build-rust-core.sh') }}
+      - name: Rust core for the Mac
+        run: |
+          [ "${{ steps.rustlib.outputs.cache-hit }}" = true ] && find apps/apple/build/rust -type f -exec touch {} + && echo "Rust core from the cache"
+          scripts/build-rust-core.sh macos
       - name: Swift tests (Rust core)
         run: swift test --package-path apps/apple
       - name: Definition of done
         run: scripts/check-dod.sh
       - name: Mac app
         run: ./build.sh && ls -la dist
+
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        id: tools
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcodebuild -version
+          # The simulator app is built for both simulator architectures (Release, generic destination).
+          rustup target add aarch64-apple-ios-sim x86_64-apple-ios
+          brew install xcodegen
+          echo "rustc=$(rustc -V | tr -cd '[:alnum:].-')" >> "$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - name: Rust core cache
+        id: rustlib
+        uses: actions/cache@v4
+        with:
+          path: apps/apple/build/rust
+          key: rustlib-ios-sim-${{ steps.tools.outputs.rustc }}-${{ hashFiles('core/Cargo.toml', 'core/Cargo.lock', 'core/chartizer-core/**', 'core/chartizer-data/**', 'core/chartizer-ffi/**', 'scripts/build-rust-core.sh') }}
+      - name: Rust core for the iOS simulator
+        run: |
+          [ "${{ steps.rustlib.outputs.cache-hit }}" = true ] && find apps/apple/build/rust -type f -exec touch {} + && echo "Rust core from the cache"
+          scripts/build-rust-core.sh ios-simulator
       - name: iOS app (simulator)
         run: ./build-ios.sh sim
       - name: iOS smoke test
@@ -42,15 +86,50 @@ jobs:
           DT=$(xcrun simctl list devicetypes | grep -o '^iPhone [0-9]* Pro (' | tail -1 | sed 's/ ($//')
           echo "Device type: $DT"
           SKIP_BUILD=1 KEEP_SCREENS=ios-screens scripts/ios-smoke.sh "$DT"
-      - name: iOS gesture tests (throwaway simulator)
-        run: |
-          DT=$(xcrun simctl list devicetypes | grep -o '^iPhone [0-9]* Pro (' | tail -1 | sed 's/ ($//')
-          SHOTS=ios-ui-screens scripts/ios-ui-tests.sh "$DT"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ios-screenshots
-          path: |
-            ios-screens
-            ios-ui-screens
+          path: ios-screens
+          if-no-files-found: ignore
+
+  ios-gestures:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      # xcodebuild test builds Debug for the one simulator it runs on (arm64).
+      CHARTIZER_RUST_TARGETS: aarch64-apple-ios-sim
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        id: tools
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcodebuild -version
+          rustup target add $CHARTIZER_RUST_TARGETS
+          brew install xcodegen
+          echo "rustc=$(rustc -V | tr -cd '[:alnum:].-')" >> "$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - name: Rust core cache
+        id: rustlib
+        uses: actions/cache@v4
+        with:
+          path: apps/apple/build/rust
+          key: rustlib-ios-gestures-${{ steps.tools.outputs.rustc }}-${{ env.CHARTIZER_RUST_TARGETS }}-${{ hashFiles('core/Cargo.toml', 'core/Cargo.lock', 'core/chartizer-core/**', 'core/chartizer-data/**', 'core/chartizer-ffi/**', 'scripts/build-rust-core.sh') }}
+      - name: Rust core for the iOS simulator (arm64)
+        run: |
+          [ "${{ steps.rustlib.outputs.cache-hit }}" = true ] && find apps/apple/build/rust -type f -exec touch {} + && echo "Rust core from the cache"
+          scripts/build-rust-core.sh ios-simulator
+      - name: iOS gesture tests (throwaway simulator)
+        run: |
+          DT=$(xcrun simctl list devicetypes | grep -o '^iPhone [0-9]* Pro (' | tail -1 | sed 's/ ($//')
+          echo "Device type: $DT"
+          SHOTS=ios-ui-screens scripts/ios-ui-tests.sh "$DT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-gesture-screenshots
+          path: ios-ui-screens
           if-no-files-found: ignore

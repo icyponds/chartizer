@@ -48,7 +48,7 @@ public sealed partial class MainWindow
         SaveChartSettings();
         RefreshCompares();
         Canvas.Invalidate();
-        _ = Task.Run(() => { lock (chartLock) Native.Command(chart, $$"""{"cmd":"loadCompares","demo":{{(demo ? "true" : "false")}}}"""); })
+        _ = Ci.Run(() => { lock (chartLock) Native.Command(chart, $$"""{"cmd":"loadCompares","demo":{{(demo ? "true" : "false")}}}"""); })
             .ContinueWith(_ => DispatcherQueue.TryEnqueue(() => { RefreshCompares(); Canvas.Invalidate(); }));
         return true;
     }

@@ -79,7 +79,7 @@ private fun OptionsBody(model: ChartModel, demo: Boolean, symbol: String, startS
     val chainOpts = remember(prefsTick, greeks) { chainOptions(model, greeks) }
     LaunchedEffect(expiry, strategy, days, ivShift, hoverX, width, chainOpts.toString()) {
         if (width == 0) return@LaunchedEffect
-        val r = withContext(Dispatchers.IO) {
+        val r = Ci.io {
             val o = JSONObject().put("fn", "optionsView").put("symbol", symbol).put("demo", demo).put("dark", model.dark)
                 .put("w", width).put("h", 240).put("daysForward", days.toDouble()).put("ivShift", ivShift / 100.0)
                 .put("columns", chainOpts.getJSONArray("columns")).put("strikes", chainOpts.getInt("strikes"))

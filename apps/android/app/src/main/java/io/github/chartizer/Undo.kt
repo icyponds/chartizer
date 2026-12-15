@@ -50,7 +50,7 @@ suspend fun ChartModel.undoRedo(op: String, demo: Boolean) {
         }
         selectedSeries = null
         afterSettingsChange()
-        withContext(Dispatchers.IO) { lock.withLock { Core.take(Core.lib.cz_chart_command(handle, JSONObject().put("cmd", "loadCompares").put("demo", demo).toString())) } }
+        Ci.io { lock.withLock { Core.take(Core.lib.cz_chart_command(handle, JSONObject().put("cmd", "loadCompares").put("demo", demo).toString())) } }
         afterSettingsChange()
     } finally {
         restoring = false

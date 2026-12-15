@@ -106,7 +106,7 @@ public sealed partial class MainWindow
         {
             box.Password = "";
             Show(BrokerCall(new JsonObject { ["fn"] = "fredSetKey", ["key"] = key }));
-            _ = Task.Run(() => FredVaultSet(key));
+            _ = Ci.Run(() => FredVaultSet(key));
         }
         save.Click += (_, _) => { var k = box.Password.Trim(); if (k.Length > 0) Set(k); };
         remove.Click += (_, _) => Set("");
@@ -125,7 +125,7 @@ public sealed partial class MainWindow
     private void InitDataSources()
     {
         if (demo) { BrokerCall(new JsonObject { ["fn"] = "brokerLoad", ["credentials"] = new JsonObject() }); return; }
-        _ = Task.Run(() =>
+        _ = Ci.Run(() =>
         {
             var creds = new JsonObject();
             foreach (var id in BrokerIds) if (VaultGet(id) is { } s) creds[id] = s;
@@ -335,7 +335,7 @@ public sealed partial class MainWindow
         {
             req["localDir"] = ConfigDir;
             var json = req.ToJsonString();
-            _ = Task.Run(() => Native.Call(json)).ContinueWith(t => DispatcherQueue.TryEnqueue(() =>
+            _ = Ci.Run(() => Native.Call(json)).ContinueWith(t => DispatcherQueue.TryEnqueue(() =>
             {
                 JsonNode? v = null;
                 try { v = JsonNode.Parse(t.Result); } catch (Exception) { }

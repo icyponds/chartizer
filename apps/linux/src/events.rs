@@ -4,7 +4,7 @@
 use crate::{env, grid, Shared, Ui};
 use adw::prelude::*;
 use chartizer_core::format::fmt;
-use gtk::{gdk, gio, glib};
+use gtk::{gdk, glib};
 use serde_json::{json, Value};
 use std::rc::Rc;
 
@@ -26,7 +26,7 @@ pub fn fetch(state: &Shared, ui: &Rc<Ui>) {
     let (state, ui) = (state.clone(), ui.clone());
     glib::spawn_future_local(async move {
         let s2 = symbol.clone();
-        let evs = gio::spawn_blocking(move || chartizer_data::events(&s2, &contact)).await.unwrap_or_default();
+        let evs = crate::ci::blocking(move || chartizer_data::events(&s2, &contact)).await.unwrap_or_default();
         let mut st = state.borrow_mut();
         if st.s.symbol == symbol {
             st.s.set_events(&symbol, evs, None);

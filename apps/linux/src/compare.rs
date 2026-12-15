@@ -3,7 +3,7 @@
 
 use crate::{settings, Shared, Ui};
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::glib;
 use serde_json::{json, Value};
 use std::rc::Rc;
 
@@ -70,7 +70,7 @@ pub fn fetch(state: &Shared, ui: &Rc<Ui>) {
         let (state, ui) = (state.clone(), ui.clone());
         glib::spawn_future_local(async move {
             let s2 = sym.clone();
-            let res = gio::spawn_blocking(move || {
+            let res = crate::ci::blocking(move || {
                 if demo { Ok(chartizer_core::session::demo_bars(600, 43 + k as u64, interval)) } else { chartizer_data::bars(&s2, interval, eth) }
             })
             .await;

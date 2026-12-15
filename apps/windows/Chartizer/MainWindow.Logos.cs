@@ -108,7 +108,7 @@ public sealed partial class MainWindow
             byte[]? png;
             if (!logoBytes.TryGetValue(key, out png))
             {
-                if (!logoLoads.TryGetValue(key, out var t)) logoLoads[key] = t = Task.Run(() => LoadLogo(key, urls));
+                if (!logoLoads.TryGetValue(key, out var t)) logoLoads[key] = t = Ci.Run(() => LoadLogo(key, urls));
                 png = await t;
                 logoBytes[key] = png;
                 logoLoads.Remove(key);
@@ -178,7 +178,7 @@ public sealed partial class MainWindow
         var l = LogoCall(new JsonObject { ["fn"] = "logoLookup", ["key"] = key });
         if ((string?)l?["png"] is { Length: > 0 } path && File.Exists(path))
         {
-            if ((bool?)l!["due"] == true) _ = Task.Run(() => FetchLogo(key, urls, true));
+            if ((bool?)l!["due"] == true) _ = Ci.Run(() => FetchLogo(key, urls, true));
             return await File.ReadAllBytesAsync(path);
         }
         if ((bool?)l?["miss"] == true) return null;
