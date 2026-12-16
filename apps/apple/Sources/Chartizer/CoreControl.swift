@@ -226,7 +226,7 @@ enum CoreControl {
                 "broker_order": hub.order.map(\.rawValue), "brokers_off": BrokerID.allCases.filter { !hub.isOn($0) }.map(\.rawValue).sorted(),
                 "broker_status": status, "sec_contact_set": !LocalPrefs.shared.string("secContact").isEmpty,
                 "fred_key_set": FREDKey.isSet, "icloud_sync": CloudSync.shared.enabled,
-                "ai_control": LocalPrefs.shared.bool("aiControl"), "favorite_timeframes": favorites,
+                "ai_control": ControlServer.shared.isRunning, "favorite_timeframes": favorites,
                 "extended_hours_color": s.extHoursColor, "extended_hours_opacity": s.extHoursOpacity]
     }
 

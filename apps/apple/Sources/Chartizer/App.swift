@@ -1185,6 +1185,8 @@ struct SettingsView: View {
         .confirmationDialog("Reset all settings to defaults?", isPresented: $confirmReset) {
             Button("Reset", role: .destructive) {
                 store.resetToDefaults()
+                // The person's own Reset: AI control goes back to its default too (off), the switch and the server.
+                LocalPrefs.shared.set(nil, forKey: "aiControl")
                 ControlServer.shared.setEnabled(Defaults.aiControl)
                 store.showFuturesNames = Defaults.showFuturesNames
                 store.toolRailCollapsed = Defaults.toolRailCollapsed

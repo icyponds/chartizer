@@ -955,7 +955,12 @@ final class Store {
             chartWindows[w].sync = GridSync(); chartWindows[w].showWatchlist = Defaults.showWatchlist
         }
         setPreset(.single)
+        // AI control stays as the person set it: only they turn it on or off (Settings → AI Control, which also
+        // turns it off with its own Reset). An agent's reset_to_defaults leaves the server it talks through running,
+        // and the switch must keep saying so.
+        let aiControl = LocalPrefs.shared.bool("aiControl")
         LocalPrefs.shared.reset()
+        if aiControl != Defaults.aiControl { LocalPrefs.shared.set(aiControl, forKey: "aiControl") }
         // Every broker off (the shipped state; connections are kept, and a connected one is switched on again by hand).
         BrokerHub.shared.resetSwitches()
         MagnetState.shared.mode = Defaults.magnetMode
