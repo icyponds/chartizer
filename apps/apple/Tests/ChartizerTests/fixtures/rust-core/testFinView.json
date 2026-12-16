@@ -53,6 +53,20 @@
       "n" : 369
     }
   },
+  "changed" : {
+    "ev.hit" : {
+      "commit" : "c2cf3a0",
+      "h" : "7f77b951e885e72c",
+      "n" : 9000,
+      "why" : "Overlapping event bubbles of a kind merge into the latest (c2cf3a0): merged ones get MERGED_Y and no hit"
+    },
+    "ev.layout" : {
+      "commit" : "c2cf3a0",
+      "h" : "59839eae963a1593",
+      "n" : 1500,
+      "why" : "Overlapping event bubbles of a kind merge into the latest (c2cf3a0): merged ones get MERGED_Y and no hit"
+    }
+  },
   "now" : 1797193751,
   "zone" : "America\/New_York"
 }

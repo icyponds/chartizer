@@ -33,6 +33,32 @@
       "n" : 88
     }
   },
+  "changed" : {
+    "search.assemble" : {
+      "commit" : "e65d115",
+      "h" : "bd4c2794687d90e0",
+      "n" : 3168,
+      "why" : "Economic data in symbol search (e65d115): the curated FRED series are offered as FRED:<ID> hits"
+    },
+    "search.assembleCont" : {
+      "commit" : "e65d115",
+      "h" : "d5fec9afbf497121",
+      "n" : 2376,
+      "why" : "Economic data in symbol search (e65d115): the curated FRED series are offered as FRED:<ID> hits"
+    },
+    "search.local" : {
+      "commit" : "e65d115",
+      "h" : "f2ec7b28e7d954c6",
+      "n" : 88,
+      "why" : "Economic data in symbol search (e65d115): the curated FRED series are offered as FRED:<ID> hits"
+    },
+    "search.localNoNames" : {
+      "commit" : "e65d115",
+      "h" : "ea7bf4847cbf20c4",
+      "n" : 88,
+      "why" : "Economic data in symbol search (e65d115): the curated FRED series are offered as FRED:<ID> hits"
+    }
+  },
   "now" : 1797190358,
   "zone" : "America\/New_York"
 }
