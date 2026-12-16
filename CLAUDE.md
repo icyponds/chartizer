@@ -49,7 +49,7 @@ owner's say, never as a test step; the Swift package is `apps/apple`
   Windows, extra `ext_line` on Android), `CHARTIZER_WINDOW_STATE=shown|minimized|hidden` (a test copy shows itself, minimises its windows or
   hides the app `CHARTIZER_WINDOW_AFTER` seconds after launch, default 20: for checking that nothing is fetched,
   streamed or drawn while no chart can be seen, Platform.chartsShowing; `scripts/idle-wakeups.sh <app> [shown|minimized|hidden]`
-  measures a copy's CPU and wake-ups a second and fails above a budget, not in CI). Test in a copy made by `scripts/test-copy.sh` (below) so the real settings aren't touched.
+  measures a copy's CPU and wake-ups a second and fails above a budget, not in CI; `scripts/resource-check.sh <app> [idle minutes]` measures a copy's launch time to the first chart frame (debug hook `CHARTIZER_PAINT_LOG=<file>`), memory after launch, after 20 symbols and after a wait, requests a minute left alone (debug hook `CHARTIZER_NET_LOG=<file>`: a line per request the core sends, on every platform), the cache written and a live BTC-USD chart's CPU, each against a budget, not in CI; `scripts/size-budget.sh <app>` checks the app's size, in CI too). Test in a copy made by `scripts/test-copy.sh` (below) so the real settings aren't touched.
 - Chart pixels and frame times (ChartCapture.swift): each chart can draw its canvas offscreen with the same `draw`; the MCP
   `screenshot` paints them over the window capture (the layer tree leaves the canvas blank). `CHARTIZER_CHART_PNG=<dir>`
   writes each chart's canvas as `chart-<n>.png` at every capture, `CHARTIZER_FRAME_BENCH=<n>` adds `chart-<n>.txt` (median

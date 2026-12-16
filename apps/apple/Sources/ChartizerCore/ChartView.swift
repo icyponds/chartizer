@@ -1013,6 +1013,7 @@ struct ChartView: View {
     private func chartCanvas(plot: CGRect, panes: [CGFloat]) -> some View {
         Canvas(rendersAsynchronously: false) { (ctx: inout GraphicsContext, _: CGSize) in
             ChartCaptures.shared.timed { draw(ctx, plot: plot, panes: panes) }
+            if !bars.isEmpty { ChartCaptures.shared.notePaint() }
         }
     }
 

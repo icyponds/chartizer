@@ -54,6 +54,8 @@ jobs:
         run: scripts/check-dod.sh
       - name: Mac app
         run: ./build.sh && ls -la dist
+      - name: Mac app size budget
+        run: scripts/size-budget.sh dist/Chartizer.app
 
   ios:
     runs-on: macos-latest

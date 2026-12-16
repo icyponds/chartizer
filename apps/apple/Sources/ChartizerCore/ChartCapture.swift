@@ -37,6 +37,17 @@ import ImageIO
         if offscreen { offscreenTimes.append(ms) } else { screenTimes.append(ms + dataTime); dataTime = 0 }
     }
 
+    /// Debug hook `CHARTIZER_PAINT_LOG=<file>`: the time (seconds since 1970) of the first chart frame drawn on screen
+    /// with bars, written once (scripts/resource-check.sh's launch time).
+    private static let paintLog = ProcessInfo.processInfo.environment["CHARTIZER_PAINT_LOG"]
+    private var painted = false
+
+    func notePaint() {
+        guard let p = Self.paintLog, !painted, !offscreen else { return }
+        painted = true
+        try? String(format: "%.3f\n", Date().timeIntervalSince1970).write(toFile: p, atomically: true, encoding: .utf8)
+    }
+
     /// Data work (ms) since the last frame on screen, counted into that frame.
     private var dataTime = 0.0
 

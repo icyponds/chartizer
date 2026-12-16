@@ -126,13 +126,36 @@ fn send_in_ureq(session: &str, reset: bool, r: &Request) -> Result<(u16, Vec<u8>
     let code = resp.status();
     let mut out = Vec::new();
     std::io::Read::read_to_end(&mut resp.into_reader(), &mut out).map_err(|e| DataError::Network(e.to_string()))?;
-    Ok((code, out))
+    let out = Ok((code, out));
+    log_request(r, &out);
+    out
 }
 
 /// Sends a request (through the shell's transport when one is set) and answers its status and body.
 pub fn send(r: &Request) -> Result<(u16, Vec<u8>), DataError> {
     let via = transport().read().ok().and_then(|g| g.as_ref().map(|t| t(r)));
-    via.unwrap_or_else(|| ureq_send(r)).map_err(DataError::Network)
+    let out = via.unwrap_or_else(|| ureq_send(r)).map_err(DataError::Network);
+    log_request(r, &out);
+    out
+}
+
+/// Debug hook `CHARTIZER_NET_LOG=<file>`: one line per request the core sends (seconds since 1970, method, host and
+/// path without the query, status, body bytes), for counting requests (scripts/resource-check.sh). Off when unset.
+fn log_request(r: &Request, out: &Result<(u16, Vec<u8>), DataError>) {
+    static LOG: OnceLock<Option<Mutex<std::fs::File>>> = OnceLock::new();
+    let log = LOG.get_or_init(|| {
+        let p = std::env::var_os("CHARTIZER_NET_LOG").filter(|p| !p.is_empty())?;
+        std::fs::OpenOptions::new().create(true).append(true).open(p).ok().map(Mutex::new)
+    });
+    let Some(f) = log else { return };
+    let (code, len) = match out {
+        Ok((c, b)) => (i64::from(*c), b.len()),
+        Err(_) => (-1, 0),
+    };
+    let path = r.url.split("://").nth(1).unwrap_or(r.url).split('?').next().unwrap_or("");
+    if let Ok(mut f) = f.lock() {
+        let _ = std::io::Write::write_all(&mut *f, format!("{:.3} {} {path} {code} {len}\n", now(), r.method).as_bytes());
+    }
 }
 
 fn ok(r: &Request) -> Result<Vec<u8>, DataError> {
