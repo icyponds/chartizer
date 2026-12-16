@@ -313,6 +313,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val extra = { k: String -> intent.getStringExtra(k)?.takeIf { it.isNotEmpty() } }
+        // Debug hooks read by the core from the environment (CI captures): offline=1 (CHARTIZER_OFFLINE: no network,
+        // the cache's last copy), fake_fresh=<broker id>[:stale] (CHARTIZER_FAKE_FRESH: a made-up broker quote for the
+        // freshest-quote rule). Set before the core's first request.
+        extra("offline")?.let { runCatching { android.system.Os.setenv("CHARTIZER_OFFLINE", it, true) } }
+        extra("fake_fresh")?.let { runCatching { android.system.Os.setenv("CHARTIZER_FAKE_FRESH", it, true) } }
         setContent {
             val ctx = LocalContext.current
             // Debug hooks: raw_prefs=<json> writes those keys into prefs.json first; panel_search=1 opens a panel's
