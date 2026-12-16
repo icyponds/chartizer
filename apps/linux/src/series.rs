@@ -1,5 +1,5 @@
 //! Lines, volume, profiles and panes on the chart as things to click (ChartView's seriesHit, legend and chart menus):
-//! a click selects what it hits (drawn stronger; Delete removes it, the volume is hidden), and the chart's right-click
+//! a click selects what it hits (drawn stronger; Delete removes it, the volume and the moving averages too), and the chart's right-click
 //! menu has Delete drawing, "Visual order: <item>" (bring to front / forward, send backward / to back, Reset order),
 //! "Arrange all (front to back)", Remove, Reset chart view and Remove all compares. The core does the hit test and the
 //! order (`seriesAt`, `layers`, `moveLayer`, `removeSeries`); the order is saved in prefs.json "chart.layers".
@@ -186,7 +186,7 @@ pub fn menu(state: &Shared, ui: &Rc<Ui>, x: f64, y: f64, lx: f64, ly: f64) {
     let key = state.borrow().s.chart.selected_series.clone();
     if let Some(k) = key.filter(|k| k.starts_with("cmp:") || k.starts_with("st:") || k.starts_with("ma:") || k == "volume") {
         let title = if k == "volume" {
-            "Hide volume".to_string()
+            "Remove volume".to_string()
         } else {
             // A pane's indicator isn't in the price chart's order: its kind names it.
             let pane = k.strip_prefix("st:").and_then(|id| state.borrow().s.studies.iter().find(|r| r.id == id).map(|r| r.study.kind.short().to_string()));

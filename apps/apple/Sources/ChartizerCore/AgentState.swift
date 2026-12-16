@@ -74,7 +74,8 @@ extension Store {
         let magnet: Bool = MagnetState.shared.mode, log: Bool = logScale, pct: Bool = percentScale
         t += "\"magnet\":\(magnet),\"logScale\":\(log),\"percentScale\":\(pct),"
         let inv: Bool = inverted, auto: Bool = autoScale
-        t += "\"inverted\":\(inv),\"autoScale\":\(auto)},"
+        let vol: Bool = volumeOn
+        t += "\"inverted\":\(inv),\"autoScale\":\(auto),\"volume\":\(vol)},"
         t += "\"style\":\(CoreChart.json(chartStyle)),\"layers\":\(CoreChart.json(layerOrder)),"
         let hidden: String = CoreChart.json(hiddenSeries.sorted())
         let lock: Bool = locked, fromCompare: Bool = percentFromCompare
@@ -103,6 +104,7 @@ extension Store {
         if let v = changed("interval") as? String, let i = Interval(rawValue: v) { interval = i }
         if let v = changed("settings", "studies"), let x = decode(v, as: [Study].self) { studies = x }
         if let v = changed("settings", "movingAverages"), let x = decode(v, as: [MovingAverage].self) { movingAverages = x }
+        if let v = changed("settings", "volume") as? Bool { volumeOn = v }
         if let v = changed("settings", "compareSymbols") as? [String] { compareSymbols = v }
         if let v = changed("settings", "drawings") as? [String: Any], let sym = selectedSymbol {
             let x: [Drawing] = decode(v[sym] ?? [Any](), as: [Drawing].self) ?? []

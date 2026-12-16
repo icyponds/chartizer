@@ -86,6 +86,8 @@ struct ChartView: View {
     let bars: [Bar]
     let interval: Interval
     let averages: [MovingAverage]
+    /// The Volume indicator is on (removed, the price takes its band).
+    var volume: Bool = true
     var events: [ChartEvent] = []
     var compares: [CompareSeries] = []
     var options = ChartOptions()
@@ -178,7 +180,7 @@ struct ChartView: View {
     @StateVar private var fin: Financials?
     @StateVar private var legendHover: String?
     @StateVar private var showMASettings = false
-    private var showVolume: Bool { !hidden.contains("volume") }
+    private var showVolume: Bool { volume && !hidden.contains("volume") }
     private func maVisible(_ ma: MovingAverage) -> Bool { !hidden.contains("ma") && !hidden.contains("ma:\(ma.id)") }
     private func compareVisible(_ s: String) -> Bool { !hidden.contains("cmp:\(s)") }
     /// True when most bars have no range (open = high = low = close): the source only publishes closes.
@@ -253,7 +255,7 @@ struct ChartView: View {
                     HStack(spacing: 10) {
                         Text(seriesName(k)).font(.callout.weight(.medium)).lineLimit(1)
                         Button(role: .destructive) { selectedSeries = nil; removeSeries(k) } label: {
-                            Label(k == "volume" ? "Hide" : "Remove", systemImage: k == "volume" ? "eye.slash" : "trash")
+                            Label("Remove", systemImage: "trash")
                         }
                         Button { selectedSeries = nil } label: { Image(systemName: "xmark") }.accessibilityLabel("Deselect")
                     }
@@ -690,7 +692,7 @@ struct ChartView: View {
         if k.hasPrefix("st:"), let id = UUID(uuidString: String(k.dropFirst(3))) { removeStudySafely(id) }
         else if k.hasPrefix("ma:"), let id = UUID(uuidString: String(k.dropFirst(3))) { store.movingAverages.removeAll { $0.id == id } }
         else if k.hasPrefix("cmp:") { onRemoveCompare(String(k.dropFirst(4))) }
-        else if k == "volume", !hidden.contains("volume") { onToggleHidden("volume") }    // volume isn't removed, it's hidden
+        else if k == "volume" || k == "ma" { if k == "ma" { showMASettings = false }; removeAfterEditing { store.removeBuiltin(k) } }
     }
 
     /// What the legend, hit tests and menus read (the core session recomputes what is drawn); timed into the frame bench.
@@ -813,7 +815,7 @@ struct ChartView: View {
     /// What the session is told the chart shows (it recomputes only when this or the bars change).
     private var coreInput: CoreChart.Input {
         CoreChart.Input(symbol: symbol, interval: interval, bars: bars, compares: compares, averages: averages, studies: studies,
-                        drawings: drawings, options: options, style: style, theme: T, layers: layers, hidden: hidden,
+                        drawings: drawings, options: options, style: style, theme: T, layers: layers, hidden: hidden, volume: volume,
                         events: events, nextEarnings: fin?.nextEarnings, quarterly: fin?.quarterly ?? [], fine: fineBars,
                         priceScale: savedPriceScale, selectedSeries: selectedSeries, selectedDrawing: selected,
                         zone: chartCalendar.timeZone, secondZone: secondZone, activeTool: activeTool, pending: pending,
@@ -840,7 +842,7 @@ struct ChartView: View {
 
     /// The price chart's layers back to front.
     private var layerKeys: [String] {
-        Layers.resolve(layers, present: Layers.present(studies: studies, hasAverages: !averages.isEmpty, compares: compares.map(\.symbol)),
+        Layers.resolve(layers, present: Layers.present(studies: studies, hasAverages: !averages.isEmpty, hasVolume: volume, compares: compares.map(\.symbol)),
                        studies: studies)
     }
 
@@ -1140,7 +1142,8 @@ struct ChartView: View {
                 .allowsHitTesting(false)
                 }
                 if !averages.isEmpty {
-                    legendRow("ma", hidden: hidden.contains("ma"), onGear: { showMASettings = true }) {
+                    legendRow("ma", hidden: hidden.contains("ma"), onGear: { showMASettings = true },
+                              onRemove: paneEditable ? { removeSeries("ma") } : nil) {
                         Text(MovingAverage.title(averages, narrow: narrow)).foregroundStyle(.secondary)
                         // Narrow charts: as many values as fit (about 55 points each).
                         ForEach(Array(averages.enumerated().prefix(narrow ? max(Int((plot.width - 110) / 55), 0) : averages.count)), id: \.element.id) { k, ma in
@@ -1164,8 +1167,8 @@ struct ChartView: View {
                     }
                 }
                 ForEach(studies.filter(\.kind.overlay)) { st in studyLegendRow(st, index: i) }
-                if bars.contains(where: { $0.volume > 0 }) {
-                    legendRow("volume", hidden: hidden.contains("volume")) {
+                if volume, bars.contains(where: { $0.volume > 0 }) {
+                    legendRow("volume", hidden: hidden.contains("volume"), onRemove: paneEditable ? { removeSeries("volume") } : nil) {
                         Text(SymbolMap.yahoo(symbol).hasSuffix("=F") ? "Vol (front-month futures) " : "Vol ").foregroundStyle(.secondary) + Text(b.volume > 0 ? compact(b.volume) : "—").foregroundColor(vc)
                     }
                 }
@@ -1256,8 +1259,14 @@ struct ChartView: View {
         }
         // Right-click (long-press on the phone): visual order, for what's drawn on the price chart.
         if paneEditable, layerKeys.contains(key) { m += [visualOrderEntry(key), arrangeEntry(marking: key)] }
-        if paneEditable, key.hasPrefix("cmp:") || key == "volume" {
-            m.append(.action(key == "volume" ? "Hide" : "Remove", icon: key == "volume" ? "eye.slash" : "trash", destructive: true) { removeSeries(key) })
+        if key == "ma" {
+            m += [.action("Settings…") { showMASettings = true },
+                  .action(hidden.contains("ma") ? "Show" : "Hide") { onToggleHidden("ma") }]
+        } else if key == "volume" {
+            m.append(.action(hidden.contains("volume") ? "Show" : "Hide") { onToggleHidden("volume") })
+        }
+        if paneEditable, key.hasPrefix("cmp:") || key == "volume" || key == "ma" {
+            m.append(.action(key == "ma" ? "Remove moving averages" : key == "volume" ? "Remove volume" : "Remove", icon: "trash", destructive: true) { removeSeries(key) })
         }
         return m
     }

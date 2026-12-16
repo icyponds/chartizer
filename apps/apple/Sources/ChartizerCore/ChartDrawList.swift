@@ -61,6 +61,8 @@ final class CoreChart {
         var theme: ChartTheme
         var layers: [String]
         var hidden: Set<String>
+        /// The Volume indicator is on.
+        var volume: Bool = true
         var events: [ChartEvent]
         var nextEarnings: Date?
         var quarterly: [FinPeriod]
@@ -201,7 +203,7 @@ final class CoreChart {
         }
         let settings = "{\"studies\":\(json(i.studies)),\"movingAverages\":\(json(i.averages)),\"drawings\":\(json(i.drawings)),"
             + "\"compareSymbols\":\(json(i.compares.map(\.symbol))),\"logScale\":\(o.log),\"percentScale\":\(o.percent),"
-            + "\"inverted\":\(o.inverted),\"autoScale\":\(o.autoScale)}"
+            + "\"inverted\":\(o.inverted),\"autoScale\":\(o.autoScale),\"volume\":\(i.volume)}"
         var s = "{\"symbol\":\(json(i.symbol)),\"interval\":\(json(i.interval.rawValue)),\"prefs\":\(prefs),"
         s += "\"settings\":\(settings),\"theme\":\(json(i.theme)),\"style\":\(json(i.style)),\"layers\":\(json(i.layers)),"
         s += "\"hidden\":\(json(i.hidden.sorted())),\"events\":[\(events.joined(separator: ","))],"

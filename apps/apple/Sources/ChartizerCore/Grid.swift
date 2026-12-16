@@ -234,7 +234,7 @@ extension Store {
         applyingCell = true
         defer { applyingCell = false }
         chartStyle = c.chartStyle; studies = c.studies; movingAverages = Store.dedupedAverages(c.movingAverages)
-        hiddenSeries = Set(c.hidden); layerOrder = c.layers ?? []
+        hiddenSeries = Set(c.hidden); layerOrder = c.layers ?? []; volumeOn = c.volume ?? true
         if let cs = c.compares, cs != compareSymbols { compareSymbols = cs; compareBars = [:] }
         logScale = c.logScale; percentScale = c.percentScale; inverted = c.inverted; autoScale = c.autoScale
         if let s = c.symbol, s != selectedSymbol {
@@ -692,6 +692,7 @@ struct GridCellView: View {
         return ChartView(
             symbol: sym, bars: bars, interval: iv,
             averages: isLive ? store.movingAverages : (cell?.movingAverages ?? []),
+            volume: isLive ? store.volumeOn : (cell?.volume ?? true),
             events: isLive ? store.events : feed.events,
             compares: compares.enumerated().map { k, s in
                 CompareSeries(symbol: s, bars: cmpBars[s] ?? [], colorHex: compareColors[k % compareColors.count])

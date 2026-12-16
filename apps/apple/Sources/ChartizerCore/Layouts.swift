@@ -20,6 +20,8 @@ struct ChartLayout: Codable, Identifiable, Equatable {
     var grid: GridSnapshot?
     /// Visual order on the price chart, back to front (Layers.swift); nil or empty: the shipped order.
     var layers: [String]? = nil
+    /// The Volume indicator: nil (on; layouts from before it could be removed) or false (removed).
+    var volume: Bool? = nil
 
     static let defaultID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
     static var builtInDefault: ChartLayout {
@@ -62,7 +64,7 @@ extension Store {
                     hidden: Array(hiddenSeries).sorted(), logScale: logScale, percentScale: percentScale, inverted: inverted,
                     autoScale: autoScale, extendedHours: extendedHours,
                     symbol: includeSymbol ? selectedSymbol : nil, compares: includeSymbol ? compareSymbols : nil,
-                    layers: layerOrder.isEmpty ? nil : layerOrder)
+                    layers: layerOrder.isEmpty ? nil : layerOrder, volume: volumeOn ? nil : false)
     }
 
     func applyLayout(_ l: ChartLayout) {
@@ -72,7 +74,7 @@ extension Store {
             // A one-chart layout on a grid: back to one chart, the active one.
             setPreset(.single)
         }
-        chartStyle = l.chartStyle; studies = l.studies; movingAverages = l.movingAverages
+        chartStyle = l.chartStyle; studies = l.studies; movingAverages = l.movingAverages; volumeOn = l.volume ?? true
         hiddenSeries = Set(l.hidden); LocalPrefs.shared.set(l.hidden, forKey: "chart.hidden")
         layerOrder = l.layers ?? []
         logScale = l.logScale; percentScale = l.percentScale; inverted = l.inverted; autoScale = l.autoScale

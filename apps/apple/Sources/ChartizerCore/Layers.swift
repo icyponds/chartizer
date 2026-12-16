@@ -33,19 +33,19 @@ enum Layers {
         var key: K?
         var value: [String] = []
     }
-    private struct PresentKey: Equatable { let ids: [UUID]; let kinds: [StudyKind]; let averages: Bool; let compares: [String] }
+    private struct PresentKey: Equatable { let ids: [UUID]; let kinds: [StudyKind]; let averages: Bool; let volume: Bool; let compares: [String] }
     private struct ResolveKey: Equatable { let order: [String]; let present: [String]; let ids: [UUID]; let kinds: [StudyKind] }
     private static let lock = NSLock()
     nonisolated(unsafe) private static var presentMemo = Memo<PresentKey>()
     nonisolated(unsafe) private static var resolveMemo = Memo<ResolveKey>()
 
     /// The keys present on a chart, in shipped order (volume, volume profiles, price, averages, other overlays,
-    /// compares, drawings).
-    static func present(studies: [Study], hasAverages: Bool, compares: [String]) -> [String] {
-        let k = PresentKey(ids: studies.map(\.id), kinds: studies.map(\.kind), averages: hasAverages, compares: compares)
+    /// compares, drawings); the volume only while the Volume indicator is on.
+    static func present(studies: [Study], hasAverages: Bool, hasVolume: Bool = true, compares: [String]) -> [String] {
+        let k = PresentKey(ids: studies.map(\.id), kinds: studies.map(\.kind), averages: hasAverages, volume: hasVolume, compares: compares)
         lock.lock(); defer { lock.unlock() }
         if presentMemo.key == k { return presentMemo.value }
-        let v = RustCore.layersPresent(studies: studies, hasAverages: hasAverages, compares: compares) ?? []
+        let v = RustCore.layersPresent(studies: studies, hasAverages: hasAverages, hasVolume: hasVolume, compares: compares) ?? []
         presentMemo = Memo(key: k, value: v)
         return v
     }

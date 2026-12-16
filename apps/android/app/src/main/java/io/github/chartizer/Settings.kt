@@ -85,12 +85,31 @@ fun ChartSettingsSheet(model: ChartModel, initialPage: Int, onDismiss: () -> Uni
 @Composable
 private fun StudiesPage(model: ChartModel) {
     val list = model.studyInfo
-    if (list.length() == 0) {
+    // The moving averages and the volume, while on the chart: shown or hidden, and removed, like any indicator.
+    val builtins = (0 until model.builtins.length()).map { model.builtins.getJSONObject(it) }.filter { it.optBoolean("on") }
+    if (list.length() == 0 && builtins.isEmpty()) {
         Text("No indicators on the chart. Add them with the ƒ button; their inputs, colors and sources are set here.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp))
         return
     }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(builtins, key = { "builtin:" + it.getString("key") }) { b ->
+            val key = b.getString("key")
+            ElevatedCard {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(b.optString("title"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { model.removeSeries(key) }) { Icon(Icons.Filled.Delete, "Remove indicator") }
+                    }
+                    Text(if (key == "ma") "Each average is set on the Moving averages tab." else "Volume bars at the bottom of the price chart (removed, the price uses the space).",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Shown", modifier = Modifier.weight(1f))
+                        Switch(checked = !b.optBoolean("hidden"), onCheckedChange = { model.setBuiltinShown(key, it) })
+                    }
+                }
+            }
+        }
         items((0 until list.length()).map { list.getJSONObject(it) }, key = { it.getString("id") }) { st ->
             val id = st.getString("id")
             fun update(vararg kv: Pair<String, Any?>) { model.cmd("updateStudy", "id" to id, *kv); model.afterSettingsChange() }

@@ -425,10 +425,14 @@ struct ChartTab: View {
             }
             .task {
                 // Debug: CHARTIZER_SHEET=options|financials|curve opens that panel for screenshots.
-                // Debug: CHARTIZER_STUDIES=VWAP,RSI adds those indicators (by short name) first.
+                // Debug: CHARTIZER_STUDIES=VWAP,RSI adds those indicators (by short name) first; Vol / MA add the volume /
+                // the moving averages back, -Vol / -MA remove them.
                 if let list = ProcessInfo.processInfo.environment["CHARTIZER_STUDIES"] {
                     for n in list.split(separator: ",") {
-                        if let k = StudyKind.allCases.first(where: { $0.short.lowercased() == n.lowercased() || $0.rawValue.lowercased() == n.lowercased() }) { store.addStudy(k) }
+                        let l = n.lowercased()
+                        if l == "-vol" { store.removeBuiltin("volume") } else if l == "-ma" { store.removeBuiltin("ma") }
+                        else if l == "vol" { store.addBuiltin("volume") } else if l == "ma" { store.addBuiltin("ma") }
+                        else if let k = StudyKind.allCases.first(where: { $0.short.lowercased() == n.lowercased() || $0.rawValue.lowercased() == n.lowercased() }) { store.addStudy(k) }
                     }
                 }
                 // Debug: CHARTIZER_COMPARE=MSFT,QQQ compares those with the chart.

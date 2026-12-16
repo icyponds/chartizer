@@ -160,9 +160,10 @@ extension RustCore {
         ["op": op, "studies": studies.map { [$0.id.uuidString, $0.kind.rawValue] }]
     }
 
-    static func layersPresent(studies: [Study], hasAverages: Bool, compares: [String]) -> [String]? {
+    static func layersPresent(studies: [Study], hasAverages: Bool, hasVolume: Bool = true, compares: [String]) -> [String]? {
         var a = layerArgs("present", studies)
         a["averages"] = hasAverages; a["compares"] = compares
+        if !hasVolume { a["volume"] = false }
         return r("layers", a) as? [String]
     }
 

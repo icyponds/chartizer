@@ -50,6 +50,9 @@ public sealed partial class MainWindow
     private void SyncStudiesMenu()
     {
         var on = (Cmd(new { cmd = "studies" })?.AsArray() ?? new JsonArray()).Select(s => (string?)s?["short"]).ToHashSet();
+        // The moving averages and the volume, while on the chart.
+        foreach (var b in Cmd(new { cmd = "builtins" })?.AsArray() ?? new JsonArray())
+            if ((bool?)b?["on"] == true) on.Add((string?)b?["short"]);
         foreach (var item in StudiesMenu.Items.OfType<ToggleMenuFlyoutItem>()) item.IsChecked = on.Contains(item.Tag as string);
     }
 
@@ -138,11 +141,45 @@ public sealed partial class MainWindow
         return g;
     }
 
+    /// <summary>prefs.json "chart.hidden" from the chart's (after a built-in indicator was removed or shown).</summary>
+    private void SaveHiddenFromChart()
+    {
+        if (Cmd(new { cmd = "prefs" })?["chart.hidden"] is JsonNode hidden) SetPref(new JsonObject { ["chart.hidden"] = hidden.DeepClone() });
+    }
+
     private StackPanel StudiesPanel(Action rebuild)
     {
         var panel = new StackPanel { Spacing = 10 };
         var list = Cmd(new { cmd = "studies" })?.AsArray() ?? new JsonArray();
-        if (list.Count == 0)
+        // The moving averages and the volume, while on the chart: shown or hidden, and removed, like any indicator.
+        var builtins = (Cmd(new { cmd = "builtins" })?.AsArray() ?? new JsonArray()).Where(b => (bool?)b?["on"] == true).ToList();
+        foreach (var b in builtins)
+        {
+            var key = (string?)b!["key"] ?? "";
+            var card = new StackPanel { Spacing = 4 };
+            var head = new Grid();
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            head.Children.Add(new TextBlock { Text = (string?)b["title"], Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], VerticalAlignment = VerticalAlignment.Center });
+            var remove = new Button { Content = new FontIcon { Glyph = "\uE74D", FontSize = 14 } };
+            ToolTipService.SetToolTip(remove, "Remove indicator");
+            remove.Click += (_, _) => { RemoveSeries(key); Changed(true); rebuild(); };
+            Grid.SetColumn(remove, 1);
+            head.Children.Add(remove);
+            card.Children.Add(head);
+            card.Children.Add(SettingsCaption(key == "ma" ? "Each average is set on the Moving averages page." : "Volume bars at the bottom of the price chart (removed, the price uses the space)."));
+            var shown = new ToggleSwitch { IsOn = (bool?)b["hidden"] != true, OnContent = "", OffContent = "", MinWidth = 0 };
+            shown.Toggled += (_, _) =>
+            {
+                var hidden = (Cmd(new { cmd = "prefs" })?["chart.hidden"]?.AsArray() ?? new JsonArray()).Select(x => (string?)x).Where(x => x != null && x != key).ToList();
+                if (!shown.IsOn) hidden.Add(key);
+                SetPref(new JsonObject { ["chart.hidden"] = new JsonArray(hidden.Select(x => (JsonNode?)JsonValue.Create(x)).ToArray()) });
+                Canvas.Invalidate();
+            };
+            card.Children.Add(LabeledRow("Shown", shown));
+            panel.Children.Add(Card(card));
+        }
+        if (list.Count == 0 && builtins.Count == 0)
             panel.Children.Add(new TextBlock { Text = "No indicators on the chart. Add them from the Indicators menu; their inputs, colors and sources are set here.", TextWrapping = TextWrapping.Wrap, Opacity = 0.7 });
         foreach (var st in list)
         {

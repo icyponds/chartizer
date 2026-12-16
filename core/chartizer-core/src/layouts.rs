@@ -423,6 +423,10 @@ pub fn same_setup(a: &Value, b: &Value) -> bool {
             if o.get("layers").map(|l| l.as_array().map(|a| a.is_empty()).unwrap_or(true)).unwrap_or(false) {
                 o.remove("layers");
             }
+            // The volume on: as saved without the key.
+            if o.get("volume").is_some_and(|v| v.as_bool() != Some(false)) {
+                o.remove("volume");
+            }
         }
         v
     }
@@ -549,11 +553,14 @@ pub fn swift_same_setup(a: &Value, b: &Value) -> bool {
     };
     let layers = |v: &Value| if v.is_null() { json!([]) } else { v.clone() };
     let opt = |k: &str| a.get(k).is_none_or(Value::is_null) || a[k] == b[k];
+    // The volume is on unless saved as off (layouts from before it could be removed have no key).
+    let volume = |v: &Value| v["volume"].as_bool().unwrap_or(true);
     a["interval"] == b["interval"]
         && a["chartStyle"] == b["chartStyle"]
         && sans_ids(&a["studies"]) == sans_ids(&b["studies"])
         && sans_ids(&a["movingAverages"]) == sans_ids(&b["movingAverages"])
         && set(&a["hidden"]) == set(&b["hidden"])
+        && volume(a) == volume(b)
         && ["logScale", "percentScale", "inverted", "autoScale", "extendedHours"].iter().all(|k| a[*k] == b[*k])
         && layers(&a["layers"]) == layers(&b["layers"])
         && opt("symbol")

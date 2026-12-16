@@ -75,7 +75,7 @@ shortcuts); most of it is on Linux, Windows and Android too, as [docs/parity.md]
   bar (6 by default; Settings, `set_zoom` `right_margin`)
 - Click a line on the chart (a moving average, an indicator, a compare), a volume bar, a volume profile or an
   indicator pane, or its legend line, to select it: it's drawn bolder and its legend line is outlined. Delete removes it
-  (volume is hidden), Esc deselects, ⌘Z brings it back. On iPhone tap it, then Remove
+  (the volume and the moving averages too: they are indicators, added back from the indicator picker), Esc deselects, ⌘Z brings it back. On iPhone tap it, then Remove
 - Visual order: right-click what you want to move (a line, the volume, a profile, a legend line; long-press on
   iPhone) → Visual order: <it> → Bring to front / Bring forward / Send backward / Send to back. Nothing under the
   pointer means the price. "Arrange all" lists everything on the price chart front to back, grouped like the legend
@@ -408,6 +408,9 @@ The agent gets one tool for each feature:
 - **Reading:** chart state, bars, quotes, events, financials, analyst estimates (`get_estimates`), futures curves, symbol search, screenshots.
 - **Changing:** symbol, timeframe, chart type and style, scale toggles, indicators and their panes (`list_panes`, `move_pane`,
   the price chart included), moving averages,
+  the moving averages and the volume as indicators like the others (`list_indicator_types` lists them as
+  `ma` and `volume`; `remove_indicator` takes them off, the volume's band going to the price; `add_indicator` puts them
+  back, the averages as your default set; `update_indicator` with `visible` hides or shows them; each step undoable),
   compares, drawings, layouts, watchlists and sections, panels, preferences, reset to defaults.
 - **Options:** `get_option_expiries`, `get_option_chain`, `get_greeks` (price/IV/greeks from inputs),
   `build_strategy` (preset or legs), `list_strategy_presets`, `apply_preset`, `add_option_leg`, `remove_option_leg`, `get_payoff`, `save_strategy`,

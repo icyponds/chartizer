@@ -720,9 +720,11 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
         "search" | "get_quotes" | "get_bars" | "get_events" | "get_financials" | "get_estimates" | "get_futures_curve" => data(ctx, name, a),
         "get_option_expiries" | "get_option_chain" | "get_greeks" | "list_strategy_presets" => options(ctx, name, a),
         "list_indicator_types" => Ok(Value::Array(
-            StudyKind::ALL
+            // The built-in ones first: the moving-average set (its averages are set with set_moving_averages) and volume.
+            session::BUILTIN_STUDIES
                 .iter()
-                .map(|k| json!({"name": k.name(), "short": k.short(), "pane": if k.overlay() { "price" } else { "below" }, "params": k.params().iter().map(|(n, d)| json!({"name": n, "default": d})).collect::<Vec<_>>()}))
+                .map(|(_, short, name)| json!({"name": name, "short": short, "pane": "price", "params": []}))
+                .chain(StudyKind::ALL.iter().map(|k| json!({"name": k.name(), "short": k.short(), "pane": if k.overlay() { "price" } else { "below" }, "params": k.params().iter().map(|(n, d)| json!({"name": n, "default": d})).collect::<Vec<_>>()})))
                 .collect(),
         )),
         "list_chart_types" => Ok(json!({
@@ -844,6 +846,19 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             }
             Ok(t)
         }
+        "add_indicator" if session::builtin_study(&a.need("name")?).is_some() => {
+            // The moving-average set (your saved set, else the shipped one) or the volume; one of each per chart.
+            let key = session::builtin_study(&a.need("name")?).unwrap_or_default();
+            let mine = more::prefs_map(ctx).get("indicator.movingAverages").and_then(Value::as_str).and_then(|t| serde_json::from_str::<Value>(t).ok());
+            let s = ctx.s()?;
+            if s.has_builtin(key) {
+                return Err(format!("{} is already on the chart (id {key})", builtin_name(key)));
+            }
+            s.set_builtin(key, true, if key == "ma" { mine.as_ref() } else { None });
+            let info = builtin_answer(s, key);
+            ctx.chart_changed();
+            Ok(info)
+        }
         "add_indicator" => {
             let n = a.need("name")?;
             let k = study_kind(&n).ok_or_else(|| format!("No indicator called {n}"))?;
@@ -874,6 +889,29 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             if matches!(k, StudyKind::VpFixed | StudyKind::VpVisible | StudyKind::NetVolume) {
                 ctx.extras();
             }
+            Ok(info)
+        }
+        "update_indicator" if builtin_on_chart(ctx, &a.need("id")?).is_some() => {
+            // The volume and the moving-average set: shown or hidden here; the averages themselves with set_moving_averages.
+            let key = builtin_on_chart(ctx, &a.need("id")?).unwrap_or_default();
+            let other = a.0.as_object().map(|o| o.keys().any(|k| k != "id" && k != "visible")).unwrap_or(false);
+            if other {
+                return Err(if key == "ma" {
+                    "The moving averages are set with set_moving_averages; update_indicator shows or hides them (visible)".into()
+                } else {
+                    "Volume has no parameters; update_indicator shows or hides it (visible)".to_string()
+                });
+            }
+            let s = ctx.s()?;
+            if let Some(v) = a.bool("visible") {
+                s.prefs.set_hidden(key, !v);
+                s.recompute();
+            }
+            let info = builtin_answer(s, key);
+            if a.bool("visible").is_some() {
+                ctx.prefs_changed();
+            }
+            ctx.chart_changed();
             Ok(info)
         }
         "update_indicator" => {
@@ -975,14 +1013,27 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
         }
         "remove_indicator" => {
             let s = ctx.s()?;
+            let mut prefs = false;
             if a.bool("all") == Some(true) {
+                // Every indicator, the moving averages and the volume too.
+                prefs = !s.prefs.hidden.is_empty();
+                for (k, _, _) in session::BUILTIN_STUDIES {
+                    s.set_builtin(k, false, None);
+                }
                 s.studies.clear();
                 s.recompute();
+            } else if let Some(k) = session::builtin_study(&a.need("id")?) {
+                if !s.set_builtin(k, false, None) {
+                    return Err(format!("No indicator {} on the chart", a.need("id")?));
+                }
             } else {
                 let id = find_study(s, &a.need("id")?)?;
                 s.remove_study(&id);
             }
-            let left = s.studies.len();
+            let left = s.studies.len() + session::BUILTIN_STUDIES.iter().filter(|b| s.has_builtin(b.0)).count();
+            if prefs {
+                ctx.prefs_changed();
+            }
             ctx.chart_changed();
             Ok(json!({"indicators": left}))
         }
@@ -1251,6 +1302,7 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             });
             let s = ctx.s()?;
             s.studies.clear();
+            s.volume = session::defaults::VOLUME;
             for c in s.compare_symbols.clone() {
                 s.remove_compare(&c);
             }
@@ -1468,6 +1520,26 @@ fn averages_answer(s: &Session) -> Value {
 }
 
 /// A study as the AI control answers it (the Mac's shape, StudyRecord::agent_info).
+/// A built-in indicator's name ("Moving averages", "Volume").
+fn builtin_name(key: &str) -> &'static str {
+    session::BUILTIN_STUDIES.iter().find(|b| b.0 == key).map(|b| b.2).unwrap_or("")
+}
+
+/// The built-in indicator ("ma", "volume") an id or name means, when it is on the live chart.
+fn builtin_on_chart(ctx: &mut Ctx, key: &str) -> Option<&'static str> {
+    let k = session::builtin_study(key)?;
+    ctx.s().ok()?.has_builtin(k).then_some(k)
+}
+
+/// What add / update answer for a built-in indicator: its id, name, whether it shows, and the averages.
+fn builtin_answer(s: &Session, key: &str) -> Value {
+    let mut v = json!({"id": key, "name": builtin_name(key), "visible": !s.prefs.is_hidden(key)});
+    if key == "ma" {
+        v["moving_averages"] = averages_answer(s);
+    }
+    v
+}
+
 fn study_answer(s: &Session, id: &str, has_default: bool) -> Value {
     s.studies.iter().find(|x| x.id == id).map(|r| r.agent_info(has_default)).unwrap_or(Value::Null)
 }
@@ -1522,6 +1594,7 @@ fn get_state(ctx: &mut Ctx) -> R {
         "last_close": s.chart.bars.last().map(|b| b.close),
         "indicators": s.studies_json(),
         "moving_averages": s.averages_json(),
+        "volume": s.volume,
         "compares": s.compare_symbols,
         "drawings": s.chart.drawings.len(),
         "toggles": toggles(s),

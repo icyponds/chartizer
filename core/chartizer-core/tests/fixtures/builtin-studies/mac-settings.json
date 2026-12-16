@@ -1,0 +1,43 @@
+{
+  "appearance" : "system",
+  "autoScale" : true,
+  "compareSymbols" : [
+
+  ],
+  "darkTheme" : "paper-dark",
+  "drawings" : {
+
+  },
+  "interval" : "D",
+  "inverted" : false,
+  "lightTheme" : "paper",
+  "locked" : false,
+  "logScale" : false,
+  "movingAverages" : [
+    {
+      "colorHex" : "#7FE85A",
+      "id" : "E1000000-0000-4000-8000-000000000001",
+      "kind" : "EMA",
+      "length" : 20
+    },
+    {
+      "colorHex" : "#DD3333",
+      "id" : "E1000000-0000-4000-8000-000000000002",
+      "kind" : "SMA",
+      "length" : 50
+    }
+  ],
+  "percentScale" : false,
+  "provider" : "Yahoo Finance (free, unofficial)",
+  "studies" : [
+    {
+      "colorHex" : "#7E57C2",
+      "id" : "D1000000-0000-4000-8000-000000000001",
+      "kind" : "RSI",
+      "params" : [
+        14
+      ]
+    }
+  ],
+  "symbol" : "AAPL"
+}

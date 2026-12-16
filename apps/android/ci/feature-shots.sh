@@ -139,3 +139,8 @@ shot menu-type-check --es popup type-menu
 shot menu-layouts-check --es popup layouts
 # The chart style sheet once the app is up (the first shot can catch the launch screen).
 shot style-sheet-full --es popup style
+# The volume and the moving averages are indicators: their cards in the indicator settings (Shown, Remove); then
+# removed, the price takes the volume's band. Last: these shots save the chart without them.
+shot settings-builtins --es popup studies
+shot volume-removed --es interval D --es studies "$(q '-Vol,RSI')"
+shot volume-and-averages-removed --es interval D --es studies "$(q '-Vol,-MA')"

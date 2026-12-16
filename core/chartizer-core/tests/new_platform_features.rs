@@ -306,10 +306,11 @@ fn series_hits_removal_and_visual_order() {
     assert_eq!(s.command(&json!({"cmd":"moveLayer","key":"volume","move":"front"}))["ok"], false);
     s.command(&json!({"cmd":"moveLayer","reset":true}));
     assert_eq!(s.command(&json!({"cmd":"layers"}))["custom"], false);
-    // Remove: the volume is hidden (a pref), an average removed.
+    // Remove: the volume indicator comes off the chart (not a pref), an average removed.
     let r = s.command(&json!({"cmd":"removeSeries","key":"volume"}));
-    assert_eq!((r["removed"].as_bool(), r["prefs"].as_bool()), (Some(true), Some(true)));
-    assert!(s.prefs.is_hidden("volume"));
+    assert_eq!((r["removed"].as_bool(), r["prefs"].as_bool()), (Some(true), Some(false)));
+    assert!(!s.volume && !s.prefs.is_hidden("volume"));
+    assert_eq!(s.command(&json!({"cmd":"removeSeries","key":"volume"}))["removed"], false);
     let n = s.averages.len();
     s.command(&json!({"cmd":"selectSeries","key":key}));
     assert_eq!(s.chart.selected_series.as_deref(), Some(key.as_str()));

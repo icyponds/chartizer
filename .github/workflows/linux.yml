@@ -248,6 +248,10 @@ jobs:
           run scale-inverted CHARTIZER_DEMO=1 CHARTIZER_SCALE=invert,stretch
           run volume-profile CHARTIZER_SYMBOL=SPY CHARTIZER_INTERVAL=D CHARTIZER_STUDIES=VPVR,VP CHARTIZER_SCREENSHOT_DELAY=6000
           run net-volume CHARTIZER_SYMBOL=COINBASE:BTCUSD CHARTIZER_INTERVAL=D CHARTIZER_STUDIES='Net $ Vol' CHARTIZER_SCREENSHOT_DELAY=12000
+          # The volume and the moving averages are indicators: removed, the price takes the volume's band.
+          # (Their own config folder: what they save stays out of the other shots.)
+          run volume-removed XDG_CONFIG_HOME=$RUNNER_TEMP/volume-config CHARTIZER_DEMO=1 CHARTIZER_STUDIES=-Vol,RSI
+          run volume-and-averages-removed XDG_CONFIG_HOME=$RUNNER_TEMP/volume-config CHARTIZER_DEMO=1 CHARTIZER_STUDIES=-Vol,-MA
           # Menus and popovers are separate surfaces: capture the whole X screen for those.
           sudo apt-get install -y --no-install-recommends imagemagick >/dev/null
           # The app writes CHARTIZER_READY once its data has loaded and its debug hooks have acted (ci.rs); the
@@ -267,6 +271,8 @@ jobs:
           SET='{"studies":[{"id":"A","kind":"Bollinger Bands","params":[20,2],"colorHex":"#7E57C2"},{"id":"B","kind":"RSI","params":[9],"colorHex":"#E91E63","style":{"source":"hl2"}}],"movingAverages":[{"id":"1","kind":"EMA","length":21,"colorHex":"#FF9800"},{"id":"2","kind":"HMA","length":55,"colorHex":"#00897B","width":2},{"id":"3","kind":"SMA","length":200,"colorHex":"#212121"}]}'
           screen settings-studies CHARTIZER_DEMO=1 CHARTIZER_SETTINGS="$SET" CHARTIZER_POPUP=studies
           screen settings-averages CHARTIZER_DEMO=1 CHARTIZER_SETTINGS="$SET" CHARTIZER_POPUP=averages
+          # The moving averages and the volume in the indicator list (Shown, Remove), the volume hidden.
+          screen settings-builtins CHARTIZER_DEMO=1 CHARTIZER_PREFS='{"chart.hidden":["volume"]}' CHARTIZER_POPUP=studies
           # VWAP anchored to the week with ±1σ and ±2σ bands: its settings rows, and the chart.
           VW='{"studies":[{"id":"V","kind":"VWAP","params":[1,2,3],"colorHex":"#2962FF","vw":{"anchor":"W","bands":[true,true,false],"fill":true}}]}'
           screen settings-vwap CHARTIZER_DEMO=1 CHARTIZER_INTERVAL=15m CHARTIZER_SETTINGS="$VW" CHARTIZER_POPUP=studies
@@ -274,7 +280,7 @@ jobs:
           VWD='{"studies":[{"id":"V","kind":"VWAP","params":[1,2,3],"colorHex":"#2962FF","vw":{"anchor":"t:1767225600","bands":[true,false,false],"fill":true}}]}'
           screen settings-vwap-date CHARTIZER_DEMO=1 CHARTIZER_INTERVAL=15m CHARTIZER_SETTINGS="$VWD" CHARTIZER_POPUP=studies CHARTIZER_DATE_PRESETS=1
           run vwap-week-bands CHARTIZER_DEMO=1 CHARTIZER_INTERVAL=15m CHARTIZER_SETTINGS="$VW"
-          # The chart's right-click menu over the volume (selected, drawn stronger): Visual order, Arrange all, Hide volume.
+          # The chart's right-click menu over the volume (selected, drawn stronger): Visual order, Arrange all, Remove volume.
           screen chart-menu-volume CHARTIZER_DEMO=1 CHARTIZER_STUDIES=BB CHARTIZER_CHART_MENU=volume
           # A click in an indicator pane selects its indicator; the menu there removes it ("Remove RSI").
           screen chart-menu-pane CHARTIZER_DEMO=1 CHARTIZER_STUDIES=RSI CHARTIZER_CHART_MENU=pane

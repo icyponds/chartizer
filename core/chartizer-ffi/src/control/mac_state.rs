@@ -72,6 +72,7 @@ fn state(ctx: &mut Ctx) -> R {
         "chart_style": snap["style"],
         "indicators": indicators,
         "moving_averages": averages_answer(s),
+        "volume": s.volume,
         "hidden": hidden,
         "compares": s.compare_symbols,
         "toggles": toggles(s),

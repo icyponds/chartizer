@@ -31,6 +31,8 @@ pub mod defaults {
     pub const RIGHT_MARGIN: f64 = 6.0;
     pub const VISIBLE_BARS: f64 = 150.0;
     pub const EXTENDED_HOURS: bool = true;
+    /// The Volume indicator is on a new chart (it can be removed like any indicator).
+    pub const VOLUME: bool = true;
     pub const MOVING_AVERAGES: [(MaKind, usize, &str); 8] = [
         (MaKind::Ema, 20, "#7FE85A"),
         (MaKind::Ema, 50, "#EE8E3C"),
@@ -58,6 +60,23 @@ pub const PICKER_INTERVALS: [Interval; 12] = [
     Interval::Mo6,
     Interval::Mo12,
 ];
+
+/// The two indicators every chart starts with, as the indicator list shows them: their key (also their id, their
+/// legend / hidden / visual-order key), short name and name. The moving-average set ("ma") is on while it has
+/// averages (its parameters, saved as `movingAverages`); the volume ("volume") while `Session::volume` is (saved as
+/// `"volume": false` when removed; a file without the key, written before it could be removed, has it on).
+pub const BUILTIN_STUDIES: [(&str, &str, &str); 2] = [("ma", "MA", "Moving averages"), ("volume", "Vol", "Volume")];
+
+/// A built-in indicator's key from its key, short name or name (any case; "moving average", "averages", "mas" and
+/// "vol" too), or None.
+pub fn builtin_study(name: &str) -> Option<&'static str> {
+    let l = name.trim().to_lowercase();
+    match l.as_str() {
+        "ma" | "mas" | "moving averages" | "moving average" | "averages" => Some("ma"),
+        "volume" | "vol" => Some("volume"),
+        _ => None,
+    }
+}
 
 /// Indicators the shells can add: all of them (the volume profiles' finer bars and net dollar volume's venue sums come
 /// through `Session::extras_request` / `set_extras`).
@@ -111,7 +130,10 @@ pub struct Session {
     pub symbol: String,
     pub interval: Interval,
     pub studies: Vec<StudyRecord>,
+    /// The moving-average set's averages (the set is off when there are none).
     pub averages: Vec<MovingAverage>,
+    /// The Volume indicator is on the chart (its band at the bottom of the price chart; off, the price uses it).
+    pub volume: bool,
     /// Last size rendered, for hit testing and pane heights.
     pub size: (f64, f64),
     /// An indicator pane axis drag under way: the pane and the stretch it began with.
@@ -178,6 +200,7 @@ impl Session {
             interval: defaults::INTERVAL,
             studies: vec![],
             averages: MovingAverage::defaults(|_| new_id()),
+            volume: defaults::VOLUME,
             size: (1000.0, 700.0),
             pending_width: None,
             pane_axis: None,
@@ -588,14 +611,105 @@ impl Session {
         self.recompute();
     }
 
-    /// Indicators by short name ("BB,RSI,MACD"), replacing the current ones.
+    /// Indicators by short name ("BB,RSI,MACD"), replacing the current ones. The built-in ones (MA, Vol) stay as they
+    /// are unless named: "Vol" or "MA" puts one on, "-Vol" or "-MA" takes it off (debug hooks: CHARTIZER_STUDIES).
     pub fn set_studies(&mut self, shorts: &str) {
+        for t in shorts.split(',').map(str::trim) {
+            let (off, name) = match t.strip_prefix('-') {
+                Some(n) => (true, n),
+                None => (false, t),
+            };
+            if let Some(k) = builtin_study(name) {
+                self.set_builtin(k, !off, None);
+            }
+        }
         self.studies = shorts
             .split(',')
             .filter_map(|k| StudyKind::ALL.iter().find(|x| x.short().eq_ignore_ascii_case(k.trim())))
             .map(|k| StudyRecord::new(*k, new_id()))
             .collect();
         self.recompute();
+    }
+
+    /// Whether a built-in indicator ("ma", "volume") is on the chart.
+    pub fn has_builtin(&self, key: &str) -> bool {
+        match key {
+            "ma" => !self.averages.is_empty(),
+            "volume" => self.volume,
+            _ => false,
+        }
+    }
+
+    /// Puts a built-in indicator ("ma", "volume") on the chart or takes it off; false when it already was. The
+    /// moving-average set comes back as `averages` (the person's saved set) or the shipped one. Taking one off
+    /// forgets its hidden state, as removing any indicator does.
+    pub fn set_builtin(&mut self, key: &str, on: bool, averages: Option<&Value>) -> bool {
+        if self.has_builtin(key) == on || !BUILTIN_STUDIES.iter().any(|b| b.0 == key) {
+            return false;
+        }
+        match (key, on) {
+            ("ma", true) => {
+                match averages {
+                    Some(a) => self.set_averages(a),
+                    None => self.averages = vec![],
+                }
+                if self.averages.is_empty() {
+                    self.averages = MovingAverage::defaults(|_| new_id());
+                }
+            }
+            ("ma", false) => {
+                for m in &self.averages {
+                    self.prefs.set_hidden(&format!("ma:{}", m.id), false);
+                }
+                self.averages.clear();
+                self.prefs.set_hidden("ma", false);
+            }
+            _ => {
+                self.volume = on;
+                if !on {
+                    self.prefs.set_hidden("volume", false);
+                }
+            }
+        }
+        if !on && self.chart.selected_series.as_deref().is_some_and(|s| s == key || (key == "ma" && s.starts_with("ma:"))) {
+            self.chart.selected_series = None;
+        }
+        self.recompute();
+        true
+    }
+
+    /// Toggles an indicator by short name, the built-in ones too (the shells' pickers: cz_chart_toggle_study).
+    pub fn toggle_short(&mut self, short: &str, on: bool) -> bool {
+        if let Some(k) = builtin_study(short) {
+            self.set_builtin(k, on, None);
+            return true;
+        }
+        match StudyKind::ALL.iter().find(|k| k.short() == short) {
+            Some(k) => {
+                self.toggle_study(*k, on);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The built-in indicators for a shell's picker and indicator list: key (= id), short name, name, whether each
+    /// is on and hidden, and its legend title ("8 EMAs & MAs", "Volume").
+    pub fn builtins_json(&self) -> Value {
+        Value::Array(
+            BUILTIN_STUDIES
+                .iter()
+                .map(|(k, short, name)| {
+                    let title = if *k == "ma" && !self.averages.is_empty() {
+                        crate::indicators::ma_set_title(&self.averages.iter().map(|m| m.kind).collect::<Vec<_>>(), false)
+                    } else {
+                        name.to_string()
+                    };
+                    json!({"key": k, "id": k, "short": short, "name": name, "builtin": true, "on": self.has_builtin(k),
+                           "hidden": self.prefs.is_hidden(k), "title": title, "pane": "price"})
+                })
+                .collect(),
+        )
     }
 
     /// Adds an indicator (several of a kind are allowed, as in the Mac app); returns its id.
@@ -678,13 +792,24 @@ impl Session {
     }
 
     /// One command from a shell, as JSON `{"cmd": …, …}`; returns the JSON answer (`{"error": …}` when unknown).
-    /// Commands: studies, addStudy {kind}, removeStudy {id}, updateStudy {id, params?, color?, source?, reset?},
-    /// averages, setAverages {averages}, resetAverages, maKinds, settings, applySettings {settings}, hoverTime,
-    /// syncTime {time}.
+    /// Commands: studies, addStudy {kind, averages?}, removeStudy {id}, updateStudy {id, params?, color?, source?, reset?},
+    /// builtins, averages, setAverages {averages}, resetAverages, maKinds, settings, applySettings {settings},
+    /// hoverTime, syncTime {time}. The built-in indicators go through addStudy (kind "Volume", "Moving averages" or
+    /// their short names; `averages`: the person's saved set for the averages) and removeStudy (id "volume", "ma").
     pub fn command(&mut self, v: &Value) -> Value {
         let id = v.get("id").and_then(Value::as_str).unwrap_or_default();
         match v.get("cmd").and_then(Value::as_str).unwrap_or_default() {
             "studies" => self.studies_json(),
+            "builtins" => self.builtins_json(),
+            "addStudy" if v["kind"].as_str().and_then(builtin_study).is_some() => {
+                let k = v["kind"].as_str().and_then(builtin_study).unwrap_or_default();
+                let added = self.set_builtin(k, true, v.get("averages").filter(|a| a.is_array()));
+                json!({"id": k, "added": added})
+            }
+            "removeStudy" if BUILTIN_STUDIES.iter().any(|b| b.0 == id) => {
+                self.set_builtin(id, false, None);
+                self.studies_json()
+            }
             "addStudy" => match v.get("kind").and_then(Value::as_str).and_then(|k| {
                 StudyKind::from_name(k).or_else(|| StudyKind::ALL.iter().copied().find(|x| x.short().eq_ignore_ascii_case(k)))
             }) {
@@ -972,7 +1097,7 @@ impl Session {
             // The price chart's series under a click and their visual order (ChartView's seriesHit, legend and chart
             // menus): "seriesAt" {x, y} → {"key": "ma:<id>" | "cmp:<symbol>" | "st:<id>" | "volume" | null};
             // "selectSeries" {key | null} draws it stronger (and unselects the drawing); "removeSeries" {key} removes
-            // it (the volume is hidden instead) → {"removed", "prefs"}: prefs changed (save them); "layers" → {"items":
+            // it ("volume" and "ma": the built-in indicators) → {"removed", "prefs"}: prefs changed (save them); "layers" → {"items":
             // front to back [{key, title, moves: {front, forward, backward, back}}], "custom"}; "moveLayer" {key, move}
             // or {reset: true} → {"ok", "prefs"}.
             "seriesAt" => json!({"key": self.chart.series_at(v["x"].as_f64().unwrap_or(-1.0), v["y"].as_f64().unwrap_or(-1.0), self.size.0, self.size.1)}),
@@ -1008,11 +1133,9 @@ impl Session {
                     let had = self.compare_symbols.iter().any(|c| c == sym);
                     self.remove_compare(sym);
                     had
-                } else if k == "volume" && !self.prefs.is_hidden("volume") {
-                    self.prefs.set_hidden("volume", true);
-                    self.recompute();
-                    prefs = true;
-                    true
+                } else if k == "volume" || k == "ma" {
+                    prefs = self.prefs.is_hidden(&k) || (k == "ma" && self.prefs.hidden.iter().any(|h| h.starts_with("ma:")));
+                    self.set_builtin(&k, false, None)
                 } else {
                     false
                 };
@@ -1024,7 +1147,7 @@ impl Session {
             "layers" => {
                 use crate::layers as lay;
                 let studies: Vec<lay::LayerStudy> = self.studies.iter().map(|r| (r.id.as_str(), r.study.kind)).collect();
-                let present = lay::present(&studies, !self.averages.is_empty(), &self.compare_symbols);
+                let present = lay::present(&studies, !self.averages.is_empty(), self.volume, &self.compare_symbols);
                 let order = lay::resolve(&self.prefs.layers, &present, &studies);
                 let items: Vec<Value> = order
                     .iter()
@@ -1041,7 +1164,7 @@ impl Session {
                 use crate::layers as lay;
                 let studies: Vec<(String, StudyKind)> = self.studies.iter().map(|r| (r.id.clone(), r.study.kind)).collect();
                 let studies: Vec<lay::LayerStudy> = studies.iter().map(|(i, k)| (i.as_str(), *k)).collect();
-                let present = lay::present(&studies, !self.averages.is_empty(), &self.compare_symbols);
+                let present = lay::present(&studies, !self.averages.is_empty(), self.volume, &self.compare_symbols);
                 let next = if v["reset"] == true {
                     Some(vec![])
                 } else {
@@ -1086,6 +1209,10 @@ impl Session {
             "autoScale": o.auto_scale,
             "extendedHours": self.prefs.extended_hours,
         });
+        // As the Mac saves it: only when the volume was removed.
+        if !self.volume {
+            l["volume"] = json!(false);
+        }
         if include_symbol {
             l["symbol"] = json!(self.symbol);
             l["compares"] = json!(self.compare_symbols);
@@ -1111,6 +1238,8 @@ impl Session {
         if let Some(c) = l["compares"].as_array() {
             settings["compareSymbols"] = json!(c);
         }
+        // A layout saved before the volume could be removed has it.
+        settings["volume"] = json!(l["volume"].as_bool().unwrap_or(true));
         self.apply_settings(&settings);
         let b = |k: &str, d: bool| l[k].as_bool().unwrap_or(d);
         let o = &mut self.chart.options;
@@ -1124,7 +1253,8 @@ impl Session {
         self.recompute();
     }
 
-    /// What the shells save: `{"studies": […], "movingAverages": […]}` in the Swift app's shapes.
+    /// What the shells save: `{"studies": […], "movingAverages": […], "volume": bool, …}` in the Swift app's shapes
+    /// (`sync::overlay` leaves "volume" out of the file while it is on, as the Mac does).
     pub fn settings_json(&self) -> Value {
         let mut drawings = self.drawings.clone();
         if !self.drawings_symbol.is_empty() {
@@ -1137,6 +1267,7 @@ impl Session {
         json!({
             "studies": self.studies.iter().map(StudyRecord::to_json).collect::<Vec<_>>(),
             "movingAverages": self.averages_json(),
+            "volume": self.volume,
             "drawings": drawings.iter().map(|(k, v)| (k.clone(), Value::Array(v.iter().map(Drawing::to_json).collect()))).collect::<serde_json::Map<_, _>>(),
             "magnet": self.chart.magnet,
             "compareSymbols": self.compare_symbols,
@@ -1163,6 +1294,13 @@ impl Session {
         }
         if let Some(m) = v.get("movingAverages") {
             self.set_averages(m);
+        }
+        // A whole chart's settings without "volume" (with "studies") was saved while it was on, or before it could
+        // be removed: on.
+        match v.get("volume").and_then(Value::as_bool) {
+            Some(b) => self.volume = b,
+            None if v.get("studies").is_some_and(Value::is_array) => self.volume = true,
+            None => {}
         }
         if let Some(d) = v.get("drawings").and_then(Value::as_object) {
             self.drawings = d
@@ -1318,7 +1456,7 @@ impl Session {
         // Series hidden from the chart (legend eye, set_visibility): "volume", "ma", "ma:<id>", "st:<id>", "cmp:<symbol>".
         let hidden = self.prefs.hidden.clone();
         let is_hidden = |k: String| hidden.iter().any(|h| *h == k);
-        self.chart.show_volume = !is_hidden("volume".into());
+        self.chart.show_volume = self.volume && !is_hidden("volume".into());
         // Hidden compare lines leave the chart but stay here for the legend.
         let (shown, hid): (Vec<SeriesLine>, Vec<SeriesLine>) = std::mem::take(&mut self.chart.compares).into_iter().partition(|c| !is_hidden(format!("cmp:{}", c.name)));
         self.chart.compares = shown;
@@ -1436,7 +1574,7 @@ impl Session {
     pub fn resolved_layers(&self) -> Vec<String> {
         use crate::layers as lay;
         let studies: Vec<lay::LayerStudy> = self.studies.iter().map(|r| (r.id.as_str(), r.study.kind)).collect();
-        lay::resolve(&self.prefs.layers, &lay::present(&studies, !self.averages.is_empty(), &self.compare_symbols), &studies)
+        lay::resolve(&self.prefs.layers, &lay::present(&studies, !self.averages.is_empty(), self.volume, &self.compare_symbols), &studies)
     }
 
     /// The volume profile studies as the chart draws them (fixed profiles built here, visible ones at render).
