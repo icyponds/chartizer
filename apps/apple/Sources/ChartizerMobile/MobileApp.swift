@@ -320,7 +320,8 @@ struct ChartTab: View {
     var openSearch: () -> Void = {}
     @StateVar private var sheet: MobileSheet?
     @StateVar private var layoutName: LayoutMenu.NameEdit?
-    @StateVar private var drawing = false
+    // Debug hook: CHARTIZER_DO with tool:… or magnet opens the drawing tools (Store applies the actions).
+    @StateVar private var drawing = ProcessInfo.processInfo.environment["CHARTIZER_DO"].map { $0.contains("tool:") || $0.contains("magnet") } ?? false
     @StateVar private var nameText = ""
 
     enum MobileSheet: String, Identifiable { case financials, curve, options, indicators, style, portfolio, ma, study; var id: String { rawValue } }

@@ -996,11 +996,35 @@ struct ChartView: View {
         if let p = ProcessInfo.processInfo.environment["CHARTIZER_HOVER"]?.split(separator: ",").compactMap({ Double($0) }), p.count == 2 {
             hover = CGPoint(x: p[0], y: p[1])
         }
+        debugSelectHooks()
         recompute(); installScrollMonitor(); watchMenus()
         restoreZoom()
         openWithEarningsRoom()
         // The plot's width is known after the first layout.
         DispatchQueue.main.async { restoreZoom() }
+    }
+
+    /// Debug hooks for captures without clicks, 5 s after the chart appears (it has its data then):
+    /// CHARTIZER_SELECT=line|volume selects what a click would (the front-most line found scanning down at a recent
+    /// bar, or the volume bars), as Linux's CHARTIZER_CHART_MENU=line and Android's select_series do;
+    /// CHARTIZER_CARD=earnings|dividend|upcoming opens the card of the latest bubble of that kind in view.
+    private func debugSelectHooks() {
+        let env = ProcessInfo.processInfo.environment
+        guard paneEditable, env["CHARTIZER_SELECT"] != nil || env["CHARTIZER_CARD"] != nil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            guard let f = frame(ref.plot), !bars.isEmpty else { return }
+            let plot = ref.plot
+            if let what = env["CHARTIZER_SELECT"] {
+                let x = f.x(max(f.end - 6, f.start))
+                let ys = stride(from: plot.minY + 4, to: plot.maxY - 2, by: 2)
+                let hit = what == "volume" ? seriesHit(CGPoint(x: x, y: plot.maxY - 2), f)
+                    : ys.lazy.compactMap { seriesHit(CGPoint(x: x, y: $0), f) }.first { $0 != "volume" }
+                if let hit { selected = nil; selectedSeries = hit; chartFocused = true }
+            }
+            if let kind = env["CHARTIZER_CARD"] {
+                eventPopover = markerSpots(f, plot).filter { "\($0.kind)" == kind }.max { $0.date < $1.date }
+            }
+        }
     }
 
     private func netVolumeReady() {
