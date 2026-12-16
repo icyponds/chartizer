@@ -278,6 +278,9 @@ struct ChartView: View {
                     .offset(x: plot.maxX + 2, y: geo.size.height - timeAxisHeight + 2)
             }
             .background(paper)
+            // Where the floating source label (and the scale switches) sit: on the price chart, above indicator panes
+            // and the time axis (the core's Chart::source_label_bottom).
+            .preference(key: SourceLabelBottomKey.self, value: geo.size.height - plot.maxY + SourceLabelBottomKey.clearance)
             .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { globalOrigin = $0 }
             .environment(\.colorScheme, T.dark ? .dark : .light)
             .contentShape(Rectangle())
@@ -1566,4 +1569,15 @@ extension ChartView {
         return false
     }
 
+}
+
+/// How far above a chart's bottom edge the floating source label's bottom sits: the price chart's bottom (above any
+/// indicator pane and the time axis, one or two rows) plus the core's events.rs LABEL_CLEARANCE (the lowest row of
+/// event bubbles stays uncovered), as Chart::source_label_bottom gives the other shells. In a grid the last chart's
+/// value wins (the bottom-right one, whose row has the window's scale switches).
+struct SourceLabelBottomKey: PreferenceKey {
+    /// events.rs LABEL_CLEARANCE: 3 + 2 × MARKER_R (8) + 3.
+    static let clearance: CGFloat = 22
+    static let defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = nextValue() ?? value }
 }

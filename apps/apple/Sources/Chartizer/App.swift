@@ -857,7 +857,7 @@ struct DetailView: View {
                     .padding(.leading, 8).padding(.vertical, 10).frame(maxHeight: .infinity, alignment: .center)
             }
             // The scale buttons float over the chart's bottom-right corner.
-            .overlay(alignment: .bottom) { floatingControls }
+            .overlayPreferenceValue(SourceLabelBottomKey.self, alignment: .bottom) { b in floatingControls(bottom: b) }
             .overlay(alignment: .topLeading) { measuringCopies }
             // The toolbar spans the whole window, the watchlist column included.
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { chartWidth = $0 }
@@ -1136,7 +1136,7 @@ struct DetailView: View {
     /// Floating over the chart's bottom edge: the data source (always: SourceLabel, the core's one rule for every
     /// symbol) and any error on the left; the scale buttons (% log invert ETH auto) on the right as glass capsules
     /// that blend into each other.
-    private var floatingControls: some View {
+    private func floatingControls(bottom: CGFloat?) -> some View {
         HStack(alignment: .bottom, spacing: 8) {
             let sym = store.selectedSymbol
             // A grid's charts each show their own (GridCellView.sourceTag).
@@ -1152,9 +1152,9 @@ struct DetailView: View {
             Spacer(minLength: 0)
             ScaleControls()
         }
-        // Above the date axis (24 pt) and the lowest row of dividend / earnings bubbles (the core's events.rs
-        // LABEL_CLEARANCE), so neither is covered.
-        .padding(.leading, 60).padding(.trailing, 10).padding(.bottom, 46)
+        // On the price chart: above any indicator pane, the date axis and the lowest row of dividend / earnings
+        // bubbles (the core's events.rs LABEL_CLEARANCE), so none is covered (SourceLabelBottomKey).
+        .padding(.leading, 60).padding(.trailing, 10).padding(.bottom, bottom ?? 46)
     }
 }
 

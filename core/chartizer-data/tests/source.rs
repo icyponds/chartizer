@@ -84,15 +84,29 @@ fn index() {
     assert!(label("NAS100").unwrap().starts_with(info["in_use_source"].as_str().unwrap()));
 }
 
-/// The other free feeds by name; formulas and portfolios have no one source.
+/// The other free feeds by name; formulas and portfolios name theirs (formulas_and_portfolios below).
 #[test]
 fn other_feeds_and_none() {
     assert_eq!(label("FRED:SOFR").as_deref(), Some("FRED"));
     for s in ["/ESZ6", "ES1!", "BRK.B", "^SPX", "EURUSD=X"] {
         assert!(label(s).is_some(), "{s} is routed, not a formula");
     }
-    assert_eq!(label("AAPL/MSFT"), None);
-    assert_eq!(label("(NVDA+AMD)/2"), None);
-    assert_eq!(label("PF:Mine"), None);
+    assert!(label("AAPL/MSFT").is_some());
+    assert!(label("(NVDA+AMD)/2").is_some());
+    assert_eq!(label("PF:Mine").as_deref(), Some(chartizer_data::source::PORTFOLIO));
     assert_eq!(label(""), None);
+}
+
+/// Formula and portfolio charts have a label too (validation 2026-12-16: none on Linux and Windows' "(NVDA+AMD)/2"):
+/// a formula names its symbols' sources, each once; a portfolio says it is worked out from its holdings.
+#[test]
+fn formulas_and_portfolios() {
+    note_quote("ZZFRMA", "Yahoo", Some("post"));
+    note_quote("ZZFRMB", "Yahoo", Some("post"));
+    assert_eq!(label("(ZZFRMA+ZZFRMB)/2").as_deref(), Some("Yahoo · after hours"), "one source: named once");
+    assert_eq!(label("zzfrma/zzfrmb").as_deref(), Some("Yahoo · after hours"));
+    assert_eq!(label("ZZFRMA/DERIBIT:DVOL").as_deref(), Some("Deribit + Yahoo · after hours"));
+    assert_eq!(label("FRED:UNRATE - FRED:CPIAUCSL").as_deref(), Some("FRED"));
+    assert_eq!(label("PF:SIXTY_FORTY").as_deref(), Some(chartizer_data::source::PORTFOLIO));
+    assert_eq!(label(" ").as_deref(), None);
 }

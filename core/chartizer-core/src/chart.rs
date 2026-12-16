@@ -495,6 +495,14 @@ impl Chart {
         crate::panes::plot_rect(width, height, self.time_axis_height(), AXIS_WIDTH, &hs, self.panes_above)
     }
 
+    /// How far above the chart's bottom edge the bottom of the floating source label (and the scale switches) sits:
+    /// on the price chart, whatever is below it (the time axis, one or two rows; indicator panes), clear of the lowest
+    /// row of event bubbles (crate::events::LABEL_CLEARANCE above the price plot's bottom).
+    pub fn source_label_bottom(&self, width: f64, height: f64) -> f64 {
+        let plot = self.plot_rect(width, height);
+        (height - plot.max_y()).max(0.0) + crate::events::LABEL_CLEARANCE
+    }
+
     /// Candles between about 60 pt wide and 1 pt, whatever the length of the history (crate::viewport).
     pub fn clamp_count(&self, c: f64, plot_width: f64) -> f64 {
         crate::viewport::clamp_count(c, plot_width, self.bars.len())

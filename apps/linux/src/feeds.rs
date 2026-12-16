@@ -148,7 +148,7 @@ pub fn cell_source_label(symbol: &str) -> Option<String> {
 struct Source {
     label: glib::WeakRef<gtk::Label>,
     state: std::rc::Weak<RefCell<crate::State>>,
-    /// (symbol, active cell's frame, area height, time axis height, bar count) at the last refresh.
+    /// (symbol, active cell's frame, area height, where the label sits above the bottom, bar count) at the last refresh.
     seen: Option<(String, Option<(f64, f64, f64, f64)>, f64, f64, usize)>,
     pending: bool,
     /// When a quote last refreshed it.
@@ -163,14 +163,14 @@ thread_local! {
 fn show_source(l: &gtk::Label, s: &crate::State) {
     let text = chartizer_data::source::label(&s.s.symbol);
     // The active chart's bottom left (a grid's active cell); clear of the drawing strip at the area's left edge.
-    let h = s.grid.size.1;
-    let (left, bottom) = match s.grid.frames.get(s.grid.active) {
-        Some(f) if s.grid.frames.len() > 1 => (f.0.max(0.0), (h - f.1 - f.3).max(0.0)),
-        _ => (0.0, 0.0),
+    let (w, h) = s.grid.size;
+    let (left, bottom, cw, ch) = match s.grid.frames.get(s.grid.active) {
+        Some(f) if s.grid.frames.len() > 1 => (f.0.max(0.0), (h - f.1 - f.3).max(0.0), f.2, f.3),
+        _ => (0.0, 0.0, w, h),
     };
     l.set_margin_start(if left < 1.0 { 60 } else { left as i32 + 10 });
-    // Clear of the axis and the lowest row of event bubbles (dividends, earnings).
-    l.set_margin_bottom((bottom + s.s.chart.time_axis_height() + chartizer_core::events::LABEL_CLEARANCE) as i32);
+    // On the price chart (above any indicator pane and the time axis), clear of the lowest row of event bubbles.
+    l.set_margin_bottom((bottom + s.s.chart.source_label_bottom(cw, ch)) as i32);
     if l.label().as_str() != text.as_deref().unwrap_or("") {
         l.set_label(text.as_deref().unwrap_or(""));
     }
@@ -207,7 +207,8 @@ fn refresh_source(key: usize) {
 /// From the chart's draw: refreshes the source line when what it depends on changed (no work per frame otherwise).
 pub fn source_label_check(state: &crate::State, key: usize) {
     let f = state.grid.frames.get(state.grid.active).filter(|_| state.grid.frames.len() > 1).map(|f| (f.0, f.1, f.2, f.3));
-    let now = (state.s.symbol.clone(), f, state.grid.size.1, state.s.chart.time_axis_height(), state.s.chart.bars.len());
+    let (cw, ch) = f.map(|f| (f.2, f.3)).unwrap_or(state.grid.size);
+    let now = (state.s.symbol.clone(), f, state.grid.size.1, state.s.chart.source_label_bottom(cw, ch), state.s.chart.bars.len());
     let changed = SOURCE.with(|m| {
         let mut m = m.borrow_mut();
         let Some(e) = m.get_mut(&key) else { return false };

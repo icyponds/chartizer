@@ -181,8 +181,11 @@ pub fn paint(st: &mut crate::State, cr: &cairo::Context, w: f64, h: f64) {
             cr.set_font_size(12.0);
             let c = if dark { 0.85 } else { 0.15 };
             cr.set_source_rgba(c, c, c, 1.0);
-            cr.move_to(10.0, 20.0);
-            let _ = cr.show_text(&s.legend());
+            // Within its own chart, left of the price axis (ellipsized), and right of the drawing strip in the
+            // area's left column below the top row.
+            let x = legend_left(f);
+            cr.move_to(x, 20.0);
+            let _ = cr.show_text(&fit_text(cr, &s.legend(), f.2 - x - chartizer_core::chart::AXIS_WIDTH));
             source_tag(cr, s, f, dark);
         }
         let _ = cr.restore();
@@ -217,7 +220,7 @@ pub fn paint(st: &mut crate::State, cr: &cairo::Context, w: f64, h: f64) {
 }
 
 /// A grid's other charts' source labels, where the active one's sits (feeds::chart_source_label): bottom left of the
-/// chart, above the time axis and the lowest row of event bubbles, clear of the drawing strip at the area's left edge;
+/// price chart, above any indicator pane, the time axis and the lowest row of event bubbles, clear of the drawing strip at the area's left edge;
 /// a capsule like the active one's. The text is the core's rule for the chart's own symbol (feeds::cell_source_label:
 /// what the core already knows, no request).
 fn source_tag(cr: &cairo::Context, s: &Session, f: (f64, f64, f64, f64), dark: bool) {
@@ -226,7 +229,7 @@ fn source_tag(cr: &cairo::Context, s: &Session, f: (f64, f64, f64, f64), dark: b
     let Ok(ext) = cr.text_extents(&text) else { return };
     let (h, left) = (20.0, if f.0 < 1.0 { 60.0 } else { 10.0 });
     let w = (ext.x_advance() + 20.0).min((f.2 - left - 10.0).max(0.0));
-    let y = f.3 - s.chart.time_axis_height() - chartizer_core::events::LABEL_CLEARANCE - h;
+    let y = f.3 - s.chart.source_label_bottom(f.2, f.3) - h;
     if w < 30.0 || y < 0.0 {
         return;
     }
@@ -247,6 +250,56 @@ fn source_tag(cr: &cairo::Context, s: &Session, f: (f64, f64, f64, f64), dark: b
     let _ = cr.restore();
 }
 
+/// Where a chart's legend starts in its cell: 10 in, or clear of the drawing strip (vertically centred at the area's
+/// left edge) for a chart in the left column below the top row.
+pub fn legend_left(f: (f64, f64, f64, f64)) -> f64 {
+    if f.0 < 1.0 && f.1 > 1.0 { 60.0 } else { 10.0 }
+}
+
+/// `text` cut to `max` points wide with an ellipsis (a grid cell's legend stays within its chart).
+pub fn fit_text(cr: &cairo::Context, text: &str, max: f64) -> String {
+    let width = |t: &str| cr.text_extents(t).map(|e| e.x_advance()).unwrap_or(0.0);
+    if max <= 0.0 {
+        return String::new();
+    }
+    if width(text) <= max {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let (mut lo, mut hi) = (0usize, chars.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let t: String = chars[..mid].iter().collect::<String>() + "…";
+        if width(&t) <= max { lo = mid } else { hi = mid - 1 }
+    }
+    if lo == 0 { String::new() } else { chars[..lo].iter().collect::<String>().trim_end().to_string() + "…" }
+}
+
+/// The active chart's legend margins (start, end, top): within its cell, left of the price axis (its label
+/// ellipsizes), clear of the drawing strip.
+pub fn legend_margins(st: &crate::State) -> (i32, i32, i32) {
+    let (w, h) = st.grid.size;
+    let f = st.grid.frames.get(st.grid.active).copied().filter(|_| st.grid.frames.len() > 1).unwrap_or((0.0, 0.0, w, h));
+    let start = (f.0 + legend_left(f) - 10.0).max(0.0) as i32;
+    let end = ((w - (f.0 + f.2)).max(0.0) + chartizer_core::chart::AXIS_WIDTH) as i32;
+    (start, end, f.1 as i32)
+}
+
+/// Puts the active chart's legend where `legend_margins` says; from the draw, on the next idle and only when they
+/// changed (a resize, a divider drag, another active chart).
+pub fn place_legend(st: &crate::State, legend_box: &gtk::Box) {
+    let m = legend_margins(st);
+    if (legend_box.margin_start(), legend_box.margin_end(), legend_box.margin_top()) == m {
+        return;
+    }
+    let b = legend_box.clone();
+    gtk::glib::idle_add_local_once(move || {
+        b.set_margin_start(m.0);
+        b.set_margin_end(m.1);
+        b.set_margin_top(m.2);
+    });
+}
+
 /// Puts the legend and compare chips over the active chart, and the header controls in step with it.
 pub fn sync_ui(state: &Shared, ui: &Rc<Ui>) {
     let (frame, legend, kind) = {
@@ -254,8 +307,8 @@ pub fn sync_ui(state: &Shared, ui: &Rc<Ui>) {
         let f = st.grid.frames.get(st.grid.active).copied().filter(|_| st.grid.frames.len() > 1).unwrap_or((0.0, 0.0, 0.0, 0.0));
         (f, st.s.legend(), st.s.chart.style.kind)
     };
-    ui.legend_box.set_margin_start(frame.0 as i32);
-    ui.legend_box.set_margin_top(frame.1 as i32);
+    let _ = frame;
+    place_legend(&state.borrow(), &ui.legend_box);
     ui.legend.set_text(&legend);
     crate::timeframes::refresh(state, ui);
     crate::scale::refresh(state, ui);
@@ -876,4 +929,31 @@ pub fn apply_layout(state: &Shared, ui: &Rc<Ui>, l: &Value) {
         load(state, ui);
     }
     sync_ui(state, ui);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Validation 2026-12-16: a grid cell's legend ran into the next cell (grid-2x2.png) and the lower left cell's sat
+    /// under the drawing strip. Each legend fits its own chart, left of the price axis, and clears the strip.
+    #[test]
+    fn cell_legend_fits_its_chart() {
+        let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 10, 10).unwrap();
+        let cr = cairo::Context::new(&surface).unwrap();
+        cr.set_font_size(12.0);
+        let long = "SPY  ·  State Street SPDR S&P 500 ETF Trust · NYSEArca  ·  D    O 736.05  H 742.45  L 734.59  C 741.69  +12.23 (+1.68%)";
+        let f = (0.0, 405.0, 500.0, 400.0);
+        let x = legend_left(f);
+        let max = f.2 - x - chartizer_core::chart::AXIS_WIDTH;
+        let t = fit_text(&cr, long, max);
+        assert!(t.ends_with('…') && t.starts_with("SPY"), "{t}");
+        assert!(cr.text_extents(&t).unwrap().x_advance() <= max);
+        assert_eq!(fit_text(&cr, "SPY · D", max), "SPY · D", "a short legend is kept whole");
+        assert_eq!(fit_text(&cr, long, 0.0), "");
+        // Left column below the top row: clear of the strip; elsewhere 10 in.
+        assert_eq!(legend_left((0.0, 405.0, 500.0, 400.0)), 60.0);
+        assert_eq!(legend_left((0.0, 0.0, 500.0, 400.0)), 10.0);
+        assert_eq!(legend_left((505.0, 405.0, 500.0, 400.0)), 10.0);
+    }
 }

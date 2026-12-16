@@ -158,7 +158,7 @@
                     PointerPressed="Canvas_PointerPressed" PointerReleased="Canvas_PointerReleased"
                     PointerWheelChanged="Canvas_PointerWheelChanged" DoubleTapped="Canvas_DoubleTapped" />
                 <StackPanel x:Name="LegendPanel" Margin="12,8,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" Spacing="2">
-                    <TextBlock x:Name="Legend" FontFamily="Segoe UI Variable Text" FontSize="13" IsHitTestVisible="False" />
+                    <TextBlock x:Name="Legend" FontFamily="Segoe UI Variable Text" FontSize="13" IsHitTestVisible="False" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                     <StackPanel x:Name="CompareChips" Orientation="Horizontal" Spacing="12" />
                 </StackPanel>
                 <!-- Scale toggles in the chart's corner, under the price axis (as on the Mac). -->

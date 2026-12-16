@@ -864,6 +864,9 @@ impl Session {
             // Grid crosshair sync: the time under this chart's crosshair (at its last rendered size), and another
             // chart's time to show as a vertical line here (null clears it).
             "hoverTime" => json!({"time": self.chart.hover_time(self.size.0, self.size.1)}),
+            // Where the floating source label's bottom sits above the chart's bottom edge at the last drawn size: on
+            // the price chart, above indicator panes and the time axis (Chart::source_label_bottom).
+            "sourceLabelBottom" => json!({"bottom": self.chart.source_label_bottom(self.size.0, self.size.1)}),
             "syncTime" => {
                 self.chart.sync_time = v.get("time").and_then(Value::as_f64);
                 json!({"x": self.chart.sync_time.and_then(|t| self.chart.time_x(t, self.size.0, self.size.1))})

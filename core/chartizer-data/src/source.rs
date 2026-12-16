@@ -11,7 +11,11 @@
 //!   differs: "Yahoo · pre-market", "E*TRADE · after hours · Yahoo history" (broker::label). No session text when the
 //!   source doesn't say; no clock times or session schedules.
 //!
-//! None for a formula, a portfolio or a symbol nothing serves. No network: what the last polls served.
+//! - a formula ("(NVDA+AMD)/2", "AAPL/MSFT"): its symbols' labels, each once, joined with " + " ("Yahoo · after
+//!   hours"; "Yahoo + Coinbase · BTC/USD · spot · live");
+//! - a portfolio (PF:, PFGEO:): "Portfolio · from its holdings' prices".
+//!
+//! None for a symbol nothing serves. No network: what the last polls served.
 use chartizer_core::crypto::Directory;
 use chartizer_core::symbols;
 use serde_json::Value;
@@ -19,8 +23,25 @@ use serde_json::Value;
 /// The chart's source label for `symbol` (see the module's rule).
 pub fn label(symbol: &str) -> Option<String> {
     let s = symbol.trim();
-    if s.is_empty() || chartizer_core::portfolio::Portfolio::is_portfolio(s) || chartizer_core::expr::Expr::parse(s).is_some() {
+    if s.is_empty() {
         return None;
+    }
+    if chartizer_core::portfolio::Portfolio::is_portfolio(s) {
+        return Some(PORTFOLIO.into());
+    }
+    if let Some(e) = chartizer_core::expr::Expr::parse(s) {
+        let mut parts: Vec<String> = vec![];
+        for leg in e.symbols() {
+            if leg.trim() == s || chartizer_core::expr::Expr::parse(&leg).is_some() {
+                continue;
+            }
+            if let Some(t) = label(&leg) {
+                if !parts.contains(&t) {
+                    parts.push(t);
+                }
+            }
+        }
+        return (!parts.is_empty()).then(|| parts.join(" + "));
     }
     if let Some(i) = crate::index::info(s) {
         return index_text(&i);
@@ -46,6 +67,9 @@ pub fn label(symbol: &str) -> Option<String> {
     }
     Some(crate::broker::label(s))
 }
+
+/// A portfolio chart's label: its line is worked out from its holdings' prices.
+pub const PORTFOLIO: &str = "Portfolio · from its holdings' prices";
 
 /// The market-cap series' feeds (cap.rs).
 pub const FEED_CAP: &str = "CoinMarketCap · CoinGecko · DefiLlama";

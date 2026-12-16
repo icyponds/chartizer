@@ -662,15 +662,17 @@ struct GridCellView: View {
 
     /// Each chart of a grid has its own source label (the core's rule for its symbol), where the single chart has it:
     /// bottom left, above the time axis and the lowest row of event bubbles (the 24 pt axis + events.rs
-    /// LABEL_CLEARANCE). The last chart (bottom right in every layout) has the window's scale switches on that row:
+    /// LABEL_CLEARANCE), on the price chart above any indicator pane. The last chart (bottom right in every layout) has the window's scale switches on that row:
     /// its label stops short of them, as the single chart's does.
-    @ViewBuilder private func sourceTag(_ sym: String, live: Bool, last: Bool) -> some View {
+    @ViewBuilder private func sourceTag(_ sym: String, live: Bool, last: Bool, bottom: CGFloat?) -> some View {
         if multi, !sym.isEmpty {
+            // On the cell's price chart: above its indicator panes and time axis (SourceLabelBottomKey).
+            let b = bottom ?? 46
             CellSourceTag(symbol: sym, live: live)
             #if os(macOS)
-            .padding(.leading, 10 + inset(bottom: 46, height: 22)).padding(.trailing, last ? 240 : 10).padding(.bottom, 46)
+            .padding(.leading, 10 + inset(bottom: b, height: 22)).padding(.trailing, last ? 240 : 10).padding(.bottom, b)
             #else
-            .padding(.leading, 10).padding(.trailing, last ? 170 : 10).padding(.bottom, 46)
+            .padding(.leading, 10).padding(.trailing, last ? 170 : 10).padding(.bottom, b)
             #endif
         }
     }
@@ -739,7 +741,9 @@ struct GridCellView: View {
                 .padding(.leading, cornerInset)
             }
         }
-        .overlay(alignment: .bottomLeading) { sourceTag(sym, live: isLive, last: index == (st?.cells.count ?? 1) - 1) }
+        .overlayPreferenceValue(SourceLabelBottomKey.self, alignment: .bottomLeading) { b in
+            sourceTag(sym, live: isLive, last: index == (st?.cells.count ?? 1) - 1, bottom: b)
+        }
         .clipped()
         .overlay {
             if multi && isActive {

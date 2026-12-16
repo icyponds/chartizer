@@ -60,7 +60,7 @@ fn data_sources_page() {
     assert_eq!(d2["deleteCredential"], true);
     // No broker: the chart's source label still says where the prices come from.
     assert!(call(&json!({"fn": "sourceLabel", "symbol": "AAPL"}))["label"].as_str().unwrap().starts_with("Yahoo"));
-    assert_eq!(call(&json!({"fn": "sourceLabel", "symbol": "AAPL/MSFT"}))["label"], serde_json::Value::Null, "a formula has no one source");
+    assert!(call(&json!({"fn": "sourceLabel", "symbol": "AAPL/MSFT"}))["label"].as_str().unwrap().starts_with("Yahoo"), "a formula names its symbols' source");
     assert!(call(&json!({"fn": "brokerRoute", "symbol": "AAPL"}))["routes"]["quotes"].as_array().unwrap().is_empty());
 
     // A sign-in the broker ended (kept in the stored credential): one prompt, dismissed until the next end (saved back

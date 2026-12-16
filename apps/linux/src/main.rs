@@ -470,15 +470,8 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
 
     // Chart.
     let area = gtk::DrawingArea::builder().hexpand(true).vexpand(true).focusable(true).build();
-    {
-        let (state, key) = (state.clone(), windows::key(&state));
-        area.set_draw_func(move |_, cr, w, h| {
-            let mut st = state.borrow_mut();
-            grid::paint(&mut st, cr, w as f64, h as f64);
-            feeds::source_label_check(&st, key);
-        });
-    }
-    let legend = gtk::Label::builder().xalign(0.0).halign(gtk::Align::Start).valign(gtk::Align::Start).margin_start(10).margin_top(6).build();
+    // Ellipsized: the legend stays within its chart, left of the price axis (grid::place_legend).
+    let legend = gtk::Label::builder().xalign(0.0).halign(gtk::Align::Start).valign(gtk::Align::Start).margin_start(10).margin_top(6).ellipsize(gtk::pango::EllipsizeMode::End).build();
     legend.add_css_class("numeric");
     legend.set_can_target(false);
     let overlay = gtk::Overlay::builder().child(&area).build();
@@ -488,6 +481,15 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
     legend_box.append(&compare_chips);
     legend_box.append(&feeds::perp_label(&state));
     overlay.add_overlay(&legend_box);
+    {
+        let (state, key, legend_box) = (state.clone(), windows::key(&state), legend_box.clone());
+        area.set_draw_func(move |_, cr, w, h| {
+            let mut st = state.borrow_mut();
+            grid::paint(&mut st, cr, w as f64, h as f64);
+            feeds::source_label_check(&st, key);
+            grid::place_legend(&st, &legend_box);
+        });
+    }
     overlay.add_overlay(&feeds::chart_source_label(&state));
 
     // Sidebar: the watchlist.

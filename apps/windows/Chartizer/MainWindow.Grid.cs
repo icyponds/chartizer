@@ -54,8 +54,36 @@ public sealed partial class MainWindow
             ?? new() { new(0, 0, w, h) };
     }
 
-    /// <summary>The other cells' legend line (made once).</summary>
-    private static readonly CanvasTextFormat CellLegendFormat = new() { FontFamily = "Segoe UI Variable Text", FontSize = 12 };
+    /// <summary>The other cells' legend line (made once): one line, cut with an ellipsis at its chart's price axis.</summary>
+    private static readonly CanvasTextFormat CellLegendFormat = new()
+    {
+        FontFamily = "Segoe UI Variable Text", FontSize = 12, WordWrapping = CanvasWordWrapping.NoWrap,
+        TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis,
+    };
+
+    /// <summary>The price axis' width (core chart.rs AXIS_WIDTH): a legend stops before it.</summary>
+    private const double AxisWidth = 76;
+
+    /// <summary>Where the source label's bottom sits above each chart's bottom edge (core sourceLabelBottom), by chart.</summary>
+    private readonly Dictionary<IntPtr, double> cellSourceBottom = new();
+    private double sourceBottom = 46;
+
+    /// <summary>The drawing strip's band (top, bottom) in the chart area, vertically centred at its left edge.</summary>
+    private (double Top, double Bottom) RailBand()
+    {
+        var h = toolRailHost?.ActualHeight ?? 0;
+        var top = (ChartGrid.ActualHeight - h) / 2;
+        return (top, top + h);
+    }
+
+    /// <summary>Where a chart's legend starts in its frame: 12 in, or right of the drawing strip when a chart in the
+    /// left column has its legend line (the top 30 px) beside the strip.</summary>
+    private double LegendLeft(Windows.Foundation.Rect f)
+    {
+        if (f.X >= 1) return 12;
+        var (top, bottom) = RailBand();
+        return f.Y + 8 < bottom && f.Y + 30 > top ? 56 : 12;
+    }
 
     /// <summary>Draws every chart at its frame; the active one is outlined when there are several.</summary>
     private void PaintGrid(CanvasControl sender, CanvasDrawingSession ds)
@@ -70,7 +98,15 @@ public sealed partial class MainWindow
             var f = frames[i];
             if (Monitor.TryEnter(chartLock))
             {
-                try { cellOps[cells[i]] = Native.Render(cells[i], f.Width, f.Height); }
+                try
+                {
+                    cellOps[cells[i]] = Native.Render(cells[i], f.Width, f.Height);
+                    // Where the source label sits: on the price chart, above indicator panes and the time axis (core
+                    // Chart::source_label_bottom at this size).
+                    var sb = (double?)CommandOn(cells[i], new { cmd = "sourceLabelBottom" })?["bottom"] ?? 46;
+                    cellSourceBottom[cells[i]] = sb;
+                    if (i == active && Math.Abs(sb - sourceBottom) > 0.5) { sourceBottom = sb; DispatcherQueue.TryEnqueue(() => PlaceLegend()); }
+                }
                 finally { Monitor.Exit(chartLock); }
             }
             ds.Transform = Matrix3x2.CreateTranslation((float)f.X, (float)f.Y);
@@ -81,10 +117,13 @@ public sealed partial class MainWindow
                 {
                     string legend;
                     lock (chartLock) legend = Native.Legend(cells[i]);
-                    ds.DrawText(legend, 12, 8, IsDark ? Microsoft.UI.Colors.Gainsboro : Microsoft.UI.Colors.DimGray, CellLegendFormat);
+                    // Within its own chart: left of the price axis (ellipsized), clear of the drawing strip.
+                    var lx = LegendLeft(f);
+                    var lw = Math.Max(0, f.Width - lx - AxisWidth);
+                    if (lw > 20) ds.DrawText(legend, (float)lx, 8, (float)lw, 20, IsDark ? Microsoft.UI.Colors.Gainsboro : Microsoft.UI.Colors.DimGray, CellLegendFormat);
                     string sym;
                     lock (chartLock) sym = Native.Symbol(cells[i]);
-                    DrawCellSource(ds, sym, f);
+                    DrawCellSource(ds, sym, f, cellSourceBottom.GetValueOrDefault(cells[i], 46));
                 }
             }
         }
@@ -243,13 +282,18 @@ public sealed partial class MainWindow
 
     private void PlaceLegend()
     {
-        var f = cells.Count > 1 && active < frames.Count ? frames[active] : new Windows.Foundation.Rect(0, 0, 0, 0);
-        LegendPanel.Margin = new Thickness(12 + f.X, 8 + f.Y, 0, 0);
-        // The source label: bottom left of the active chart (a grid's other charts draw theirs, DrawCellSource).
+        var grid = cells.Count > 1 && active < frames.Count;
+        var f = grid ? frames[active] : new Windows.Foundation.Rect(0, 0, ChartGrid.ActualWidth, ChartGrid.ActualHeight);
+        // Within the active chart, left of its price axis (the legend line ellipsizes), clear of the drawing strip.
+        var left = f.X + LegendLeft(f);
+        LegendPanel.Margin = new Thickness(left, 8 + f.Y, 0, 0);
+        LegendPanel.MaxWidth = f.Width > 0 ? Math.Max(0, f.Width - (left - f.X) - AxisWidth) : double.PositiveInfinity;
+        // The source label: bottom left of the active chart's price chart, above indicator panes, the time axis and
+        // the lowest row of event bubbles (a grid's other charts draw theirs, DrawCellSource).
         if (sourceBadge != null)
-            sourceBadge.Margin = cells.Count > 1 && active < frames.Count
-                ? new Thickness(f.X < 1 ? 56 : f.X + 12, 0, 0, Math.Max(0, ChartGrid.ActualHeight - f.Bottom) + 46)
-                : new Thickness(56, 0, 0, 46);
+            sourceBadge.Margin = grid
+                ? new Thickness(f.X < 1 ? 56 : f.X + 12, 0, 0, Math.Max(0, ChartGrid.ActualHeight - f.Bottom) + sourceBottom)
+                : new Thickness(56, 0, 0, sourceBottom);
     }
 
     /// <summary>A grid's other charts' source labels by symbol, with when each was read (Environment.TickCount64).</summary>
@@ -272,15 +316,16 @@ public sealed partial class MainWindow
         return label;
     }
 
-    /// <summary>A grid's other chart's source label where the active one's badge sits: bottom left, above the time
-    /// axis and the lowest row of event bubbles (46 px), clear of the drawing strip at the area's left edge.</summary>
-    private void DrawCellSource(CanvasDrawingSession ds, string symbol, Windows.Foundation.Rect f)
+    /// <summary>A grid's other chart's source label where the active one's badge sits: bottom left of the price chart,
+    /// <paramref name="bottom"/> above the chart's bottom edge (core sourceLabelBottom: above indicator panes, the time
+    /// axis and the lowest row of event bubbles), clear of the drawing strip at the area's left edge.</summary>
+    private void DrawCellSource(CanvasDrawingSession ds, string symbol, Windows.Foundation.Rect f, double bottom)
     {
         if (CellSourceLabel(symbol) is not { Length: > 0 } text) return;
         var left = f.X < 1 ? 56.0 : 12.0;
         var maxW = f.Width - left - 12 - 20;
         const double h = 21;
-        var y = f.Height - 46 - h;
+        var y = f.Height - bottom - h;
         if (maxW < 30 || y < 0) return;
         using var layout = new CanvasTextLayout(ds, text, CellSourceFormat, (float)maxW, (float)h);
         var w = layout.LayoutBounds.Width + 20;
