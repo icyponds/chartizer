@@ -53,6 +53,11 @@ private fun ChartModel.applyStream(r: JSONObject) {
         if (next != quotes) quotes = next
         if (ext != extQuotes) extQuotes = ext
     }
+    r.optJSONObject("missing")?.let { m ->
+        val next = HashMap<String, String>()
+        m.keys().forEach { k -> next[k] = m.optString(k) }
+        if (next != missingQuotes) missingQuotes = next
+    }
     r.optJSONObject("flash")?.takeIf { it.length() > 0 }?.let { f ->
         val now = System.currentTimeMillis()
         val next = HashMap(flashes)

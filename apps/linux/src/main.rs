@@ -393,6 +393,8 @@ pub(crate) fn fill_list(state: &Shared, ui: &Rc<Ui>) {
             price.set_label(&fmt(q.price));
             lists::set_ext(&ext, q);
             chg.set_markup(&lists::change_markup(q, dark));
+        } else {
+            lists::show_missing(s, &price, &ext);
         }
         hb.append(&last);
         hb.append(&chg);

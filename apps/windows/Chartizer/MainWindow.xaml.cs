@@ -273,7 +273,7 @@ public sealed partial class MainWindow : Window
     {
         if (json != null) SourceLabelQuoted();
         json ??= lastQuotes;
-        if (json == null) return;
+        if (json == null) { ShowMissing(); return; }
         lastQuotes = json;
         using var doc = JsonDocument.Parse(json);
         var dark = IsDark;
@@ -296,6 +296,7 @@ public sealed partial class MainWindow : Window
             r.Ext = a > 3 && q[2].ValueKind == JsonValueKind.Number && q[3].ValueKind == JsonValueKind.String
                 ? $"{q[3].GetString()} {Native.FormatPrice(q[2].GetDouble())}" : "";
         }
+        ShowMissing();
     }
 
     private void Watchlist_ItemClick(object sender, ItemClickEventArgs e)

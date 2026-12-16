@@ -99,8 +99,14 @@ fn api_key_rule() {
         r => panic!("{r:?}"),
     }
     assert!(seen.lock().unwrap().is_empty(), "nothing asked without a key");
+    // A watchlist row's reason (streamPoll's "missing"): FRED series only, and only while the key is missing.
+    assert_eq!(chartizer_data::router::missing_reason("FRED:UNRATE"), Some(fred::NEED_KEY_SHORT));
+    assert_eq!(chartizer_data::router::missing_reason("DE10Y"), None, "CNBC first, FRED only its fallback");
+    assert_eq!(chartizer_data::router::missing_reason("FRED:DGS10"), Some(fred::NEED_KEY_SHORT));
+    assert_eq!(chartizer_data::router::missing_reason("AAPL"), None);
     fred::set_key(Some(&format!("  {KEY}\n")));
     assert!(fred::has_key());
+    assert_eq!(chartizer_data::router::missing_reason("FRED:UNRATE"), None);
     mock(200, 200);
     let b = fred::bars("FRED:DGS10", D1).unwrap();
     assert_eq!(b.iter().map(|x| x.close).collect::<Vec<_>>(), vec![4.10, 4.20], "missing values skipped");

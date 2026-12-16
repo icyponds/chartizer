@@ -168,6 +168,7 @@ private fun QuoteRow(model: ChartModel, r: Row, onClick: () -> Unit, onLongClick
     val ext = remember(model, sym) { derivedStateOf { model.extQuotes[sym] } }.value
     val badge = remember(model, sym) { derivedStateOf { model.delays[sym] } }.value
     val sub = remember(model, sym) { derivedStateOf { model.subtitles[sym] } }.value
+    val why = remember(model, sym) { derivedStateOf { model.missingQuotes[sym] } }.value
     // Tick flash (Stream.kt): the row tinted up / down at full strength for one step, at `half` for the next, then fading.
     val style = model.flashStyle
     val flash = remember(model, sym) { derivedStateOf { model.flashes[sym] } }.value
@@ -212,6 +213,12 @@ private fun QuoteRow(model: ChartModel, r: Row, onClick: () -> Unit, onLongClick
                     Surface(color = if (pc >= 0) Color(0xFF089981) else Color(0xFFF23645), shape = MaterialTheme.shapes.small) {
                         Text("%+.2f%%".format(pc), color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp))
                     }
+                }
+            } else if (why != null) {
+                // No quote, and the core says why (a FRED series without the key FRED needs here).
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("—", fontFamily = FontFamily.Monospace)
+                    Text(why, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         },

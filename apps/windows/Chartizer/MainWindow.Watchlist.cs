@@ -337,6 +337,20 @@ public sealed partial class MainWindow
 
     /// <summary>(Re)subscribes the stream to the watchlist's symbols: on start, after list edits, when the window
     /// gains or loses focus (5 s or 30 s polls) and when "Flash price changes" changes.</summary>
+    /// <summary>Symbol → why its row has no quote (streamPoll's "missing"); shown under a dash in the price column.</summary>
+    private Dictionary<string, string> missingQuotes = new();
+
+    private void ShowMissing()
+    {
+        foreach (var r in rows)
+            if (!r.IsSection && r.ShownQuote == null && missingQuotes.TryGetValue(r.Symbol, out var why))
+            {
+                r.Price = "—";
+                r.Change = "";
+                r.Ext = why;
+            }
+    }
+
     private void RefreshQuotes()
     {
         // One stream for the app: the main window's (the others show its quotes).
@@ -367,6 +381,10 @@ public sealed partial class MainWindow
             // Stock names come with their first quote (the core caches them): refresh the subtitles then.
             if (q.Count != namedQuotes) { namedQuotes = q.Count; RefreshNames(); }
         }
+        // Rows that have no quote and the core's reason ("FRED key needed"): shown in their place.
+        var missing = (r["missing"] as JsonObject)?.Where(kv => kv.Value != null).ToDictionary(kv => kv.Key, kv => (string?)kv.Value ?? "") ?? new();
+        if (!missing.OrderBy(kv => kv.Key).SequenceEqual(missingQuotes.OrderBy(kv => kv.Key)))
+            foreach (var w in OpenWindows) { w.missingQuotes = missing; w.ShowMissing(); }
         if (r["flash"] is JsonObject f && f.Count > 0)
         {
             foreach (var (sym, dir) in f) flashes[sym] = (flashClock.ElapsedMilliseconds, (string?)dir == "up");
