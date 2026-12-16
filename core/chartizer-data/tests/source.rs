@@ -56,11 +56,19 @@ fn markets(pairs: &[(&str, &str)]) -> HashMap<String, String> {
 fn crypto() {
     let mut d = Directory::default();
     assert_eq!(crypto_text("BTC-USD", &d, None), "Coinbase · BTC/USD · spot · live", "before the lists load: Coinbase");
+    // A perpetual before the lists load (or with its exchange's list missing): its own exchange and market, not "No
+    // exchange lists BTCUSD.P".
+    assert_eq!(crypto_text("HYPERLIQUID:BTCUSD.P", &d, None), "Hyperliquid · BTC/USD · perp");
+    assert_eq!(crypto_text("BTC-USDT.P", &d, None), "BTC/USDT · perp", "no exchange named");
     d.markets.insert(Venue::Coinbase, markets(&[("BTC/USD", "BTC-USD")]));
     d.markets.insert(Venue::Kraken, markets(&[("BTC/USD", "XXBTZUSD")]));
     assert_eq!(crypto_text("BTC-USD", &d, None), "Coinbase · BTC/USD · spot · live");
     assert_eq!(crypto_text("BTC-USD", &d, Some("KRAKEN:BTCUSD")), "Kraken · BTC/USD · spot · live", "the Feed pick");
     assert_eq!(crypto_text("COINBASE:ZZZUSD", &d, None), "No exchange lists ZZZUSD");
+    assert_eq!(crypto_text("HYPERLIQUID:BTCUSD.P", &d, None), "Hyperliquid · BTC/USD · perp", "Hyperliquid's list not in");
+    d.markets.insert(Venue::Hyperliquid, markets(&[("BTC/USD.P", "BTC")]));
+    assert_eq!(crypto_text("HYPERLIQUID:BTCUSD.P", &d, None), "Hyperliquid · BTC/USD · perp · live");
+    assert_eq!(crypto_text("HYPERLIQUID:ZZZUSD.P", &d, None), "No exchange lists ZZZUSD.P");
     let l = label("BTC-USD").unwrap();
     assert!(l.contains("BTC/") && l.ends_with(" · live"), "{l}");
 }
