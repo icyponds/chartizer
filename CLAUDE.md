@@ -5,8 +5,9 @@ A charting app on one Rust core (`core/`) with five native apps: Mac and iPhone 
 has the logic; each app is a native shell over it. What each platform has: `docs/parity.md`. Build the Mac app with
 `./build.sh mac` (produces `dist/Chartizer.app`; for a test build set `CHARTIZER_DIST=<scratch dir>`, which
 `./build.sh ios` takes too). The owner's installed copy is `/Applications/Chartizer.app`, put there by
-`./build.sh mac --install` (builds in a temporary folder, refused while it runs, leaves no copy in the project): only on
-the owner's say, never as a test step (`CHARTIZER_INSTALL_DIR=<scratch dir>` installs there instead of /Applications,
+`./build.sh mac --install` (builds in a temporary folder, refused while it runs, leaves no copy in the project): after
+every update that reaches main, by default (the owner's standing rule: quit a running copy normally, never forced,
+install, reopen it); never as a test step (`CHARTIZER_INSTALL_DIR=<scratch dir>` installs there instead of /Applications,
 for testing the install itself); the Swift package is `apps/apple` (`swift test --package-path apps/apple`).
 Building and cleaning: `./build.sh mac|ios|linux|windows|android [options]` and
 `./clean.sh mac|ios|apple|linux|windows|android|core|all` (no argument: usage) run each app's own `build.sh` /
