@@ -105,16 +105,21 @@ public sealed partial class MainWindow
         host.Children.Add(Letter(key.Replace("coin-", "")[..Math.Min(1, key.Replace("coin-", "").Length)], size));
         async void Show()
         {
-            byte[]? png;
-            if (!logoBytes.TryGetValue(key, out png))
+            BitmapImage bmp;
+            try
             {
-                if (!logoLoads.TryGetValue(key, out var t)) logoLoads[key] = t = Ci.Run(() => LoadLogo(key, urls));
-                png = await t;
-                logoBytes[key] = png;
-                logoLoads.Remove(key);
+                byte[]? png;
+                if (!logoBytes.TryGetValue(key, out png))
+                {
+                    if (!logoLoads.TryGetValue(key, out var t)) logoLoads[key] = t = Ci.Run(() => LoadLogo(key, urls));
+                    try { png = await t; }
+                    finally { logoLoads.Remove(key); }
+                    logoBytes[key] = png;
+                }
+                if (png == null) return;
+                bmp = await Decoded(key, png);
             }
-            if (png == null) return;
-            var bmp = await Bitmap(png);
+            catch (Exception) { return; } // (the letter stays: a cache file gone mid-read, a logo that doesn't decode)
             host.Children.Clear();
             // A white disc behind the logo (dark themes: a faint one), clipped round like the Mac's.
             host.Children.Add(new Ellipse { Fill = new SolidColorBrush(IsDark ? Windows.UI.Color.FromArgb(40, 255, 255, 255) : Microsoft.UI.Colors.White) });
@@ -122,6 +127,17 @@ public sealed partial class MainWindow
         }
         Show();
         return host;
+    }
+
+    /// <summary>Key → its logo decoded once, shared by every row and window that shows it (all on the UI thread).</summary>
+    private static readonly Dictionary<string, BitmapImage> logoImages = new();
+
+    private static async Task<BitmapImage> Decoded(string key, byte[] png)
+    {
+        if (logoImages.TryGetValue(key, out var bmp)) return bmp;
+        bmp = await Bitmap(png);
+        logoImages[key] = bmp;
+        return bmp;
     }
 
     private static async Task<BitmapImage> Bitmap(byte[] png)
@@ -234,7 +250,7 @@ public sealed partial class MainWindow
             await enc.FlushAsync();
             var bytes = new byte[output.Size];
             output.Seek(0);
-            await output.AsStreamForRead().ReadAsync(bytes);
+            using (var read = output.AsStreamForRead()) await read.ReadExactlyAsync(bytes);
             return bytes;
         }
         catch { return null; }

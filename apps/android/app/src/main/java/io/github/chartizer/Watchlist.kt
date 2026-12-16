@@ -161,10 +161,16 @@ fun WatchlistScreen(model: ChartModel, popup: String?, open: (String) -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QuoteRow(model: ChartModel, r: Row, onClick: () -> Unit, onLongClick: () -> Unit) {
-    val q = model.quotes[r.symbol]
+    // Each value is read through derivedStateOf: a tick replaces the whole quotes / flashes maps, and only the rows
+    // whose own value changed are recomposed (not every row on every tick).
+    val sym = r.symbol
+    val q = remember(model, sym) { derivedStateOf { model.quotes[sym] } }.value
+    val ext = remember(model, sym) { derivedStateOf { model.extQuotes[sym] } }.value
+    val badge = remember(model, sym) { derivedStateOf { model.delays[sym] } }.value
+    val sub = remember(model, sym) { derivedStateOf { model.subtitles[sym] } }.value
     // Tick flash (Stream.kt): the row tinted up / down at full strength for one step, at `half` for the next, then fading.
     val style = model.flashStyle
-    val flash = model.flashes[r.symbol]
+    val flash = remember(model, sym) { derivedStateOf { model.flashes[sym] } }.value
     val level = remember { Animatable(0f) }
     LaunchedEffect(flash) {
         if (flash == null) return@LaunchedEffect
@@ -178,14 +184,13 @@ private fun QuoteRow(model: ChartModel, r: Row, onClick: () -> Unit, onLongClick
     val tint = hexColor(if (flash?.first == false) style.optString("down", "#F23645") else style.optString("up", "#089981"))
     val surface = MaterialTheme.colorScheme.surface
     val lit = level.value > 0f
-    val sub = model.subtitles[r.symbol]
     ListItem(
         leadingContent = { TickerLogo(r.symbol, 28.dp) },
         headlineContent = {
             Row(verticalAlignment = Alignment.Top) {
                 Text(r.name, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 // Small orange superscript "D" (or grey "EOD") right of the name: a delayed feed (FeedDelay.swift).
-                model.delays[r.symbol]?.let { b ->
+                badge?.let { b ->
                     Text(b, fontSize = 8.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 3.dp),
                         color = if (b == "D") Color(0xFFFF9800) else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -198,9 +203,10 @@ private fun QuoteRow(model: ChartModel, r: Row, onClick: () -> Unit, onLongClick
         trailingContent = {
             if (q != null) {
                 val pc = if (q.second != 0.0) (q.first - q.second) / q.second * 100 else 0.0
+                val price = remember(q.first) { Core.take(Core.lib.cz_format_price(q.first)) ?: "" }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(Core.take(Core.lib.cz_format_price(q.first)) ?: "", fontFamily = FontFamily.Monospace, color = if (lit) tint else Color.Unspecified)
-                    model.extQuotes[r.symbol]?.let { (e, l) ->
+                    Text(price, fontFamily = FontFamily.Monospace, color = if (lit) tint else Color.Unspecified)
+                    ext?.let { (e, l) ->
                         Text("$l ${Core.take(Core.lib.cz_format_price(e)) ?: ""}", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Surface(color = if (pc >= 0) Color(0xFF089981) else Color(0xFFF23645), shape = MaterialTheme.shapes.small) {

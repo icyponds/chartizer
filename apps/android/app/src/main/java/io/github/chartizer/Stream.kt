@@ -2,6 +2,8 @@ package io.github.chartizer
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -89,7 +91,9 @@ fun StreamEffect(model: ChartModel, demo: Boolean, flashHook: String?, extHook: 
         }
     }
     val futuresNames = model.prefs.optBoolean("watchlist.futuresNames", true)
-    LaunchedEffect(symbols, futuresNames, model.quotes.size) { model.refreshNames() }
+    // (The count through derivedStateOf: a tick that only moves prices doesn't recompose this.)
+    val quoted = remember(model) { derivedStateOf { model.quotes.size } }.value
+    LaunchedEffect(symbols, futuresNames, quoted) { model.refreshNames() }
     // Debug hook ext_demo=SYMBOL: a quote with a post-market price on that row (demo data has no quotes).
     if (extHook != null) LaunchedEffect(extHook) {
         Ci.delay(2000)

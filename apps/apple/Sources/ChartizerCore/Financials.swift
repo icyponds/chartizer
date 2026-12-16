@@ -98,7 +98,10 @@ actor FinancialsProvider {
         inflight[sym] = t
         defer { inflight[sym] = nil }
         let f = try await t.value
-        cache[sym] = (Date(), f)
+        // Only what `load` would still answer from memory is kept (older ones come back from the core's disk copy).
+        let now = Date()
+        cache = cache.filter { now.timeIntervalSince($0.value.0) < 30 * 60 }
+        cache[sym] = (now, f)
         return f
     }
 

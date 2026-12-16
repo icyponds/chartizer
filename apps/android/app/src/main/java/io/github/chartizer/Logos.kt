@@ -49,17 +49,26 @@ private object LogoStore {
     val kinds = LruCache<String, JSONObject>(2000)
     /** At most 4 downloads at a time. */
     val gate = Semaphore(4)
-    /** Bumped when a background check replaced a logo, so rows showing it redraw. */
-    val changed = mutableIntStateOf(0)
+    /** Bumped per key when a background check replaced that logo, so rows showing it (only those) redraw. */
+    val changed = mutableStateMapOf<String, Int>()
 
     fun kind(symbol: String): JSONObject = kinds.get(symbol) ?: (logoCall(JSONObject().put("fn", "logoKind").put("symbol", symbol)) ?: JSONObject().put("kind", "letter").put("text", symbol.take(1))).also { kinds.put(symbol, it) }
 
     /** Downsamples to `px` on the long side and re-encodes as PNG. */
     fun downsample(raw: ByteArray, px: Int = 36): ByteArray? {
-        val src = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return null
+        // A large source is decoded at a power-of-two fraction that still leaves it 4 × the target or more (a 1024 px
+        // logo isn't held whole in memory to make 36 px).
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= px * 4) sample *= 2
+        val src = BitmapFactory.decodeByteArray(raw, 0, raw.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
         val s = px.toFloat() / maxOf(src.width, src.height)
         val small = if (s < 1f) Bitmap.createScaledBitmap(src, maxOf(1, (src.width * s).toInt()), maxOf(1, (src.height * s).toInt()), true) else src
-        return ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        val png = ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        if (small !== src) src.recycle()
+        small.recycle()
+        return png
     }
 
     /** The core fetches (from `start`, the next source when an image doesn't decode) and decides; this downsamples
@@ -92,7 +101,7 @@ private object LogoStore {
         path?.let { p -> Ci.io { BitmapFactory.decodeFile(p) } }?.let { bmp ->
             memory.put(key, bmp)
             if (l.optBoolean("due")) Ci.io {
-                gate.withPermit { fetch(key, urls, check = true) }?.let { fresh -> memory.put(key, fresh); ink.remove(key); changed.intValue++ }
+                gate.withPermit { fetch(key, urls, check = true) }?.let { fresh -> memory.put(key, fresh); ink.remove(key); changed[key] = (changed[key] ?: 0) + 1 }
             }
             return memory.get(key)
         }
@@ -176,7 +185,7 @@ private fun LetterLogo(letter: String, size: Dp) {
 private fun RemoteLogo(k: JSONObject, size: Dp) {
     val key = k.optString("key")
     val urls = k.optJSONArray("urls") ?: org.json.JSONArray()
-    val changed = LogoStore.changed.intValue
+    val changed = remember(key) { derivedStateOf { LogoStore.changed[key] ?: 0 } }.value
     var img by remember(key) { mutableStateOf(LogoStore.memory.get(key)) }
     LaunchedEffect(key, changed) { LogoStore.load(key, urls)?.let { img = it } }
     val bmp = img
