@@ -108,11 +108,11 @@ suspend fun PointerInputScope.chartGestures(model: ChartModel, demo: Boolean = f
 
 /** The drawing tools over the chart's left edge: favorites, more tools, magnet, and color and delete for a selection. */
 @Composable
-fun DrawingTools(model: ChartModel, modifier: Modifier = Modifier) {
+fun DrawingTools(model: ChartModel, modifier: Modifier = Modifier, moreOpen: Boolean = false) {
     val tools = remember { model.cmd("tools")?.let { JSONArray(it) } ?: JSONArray() }
     val magnetIcon = remember { model.cmd("icons")?.let { JSONObject(it).optString("magnet") } ?: "" }
     val ds = model.drawState
-    var more by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(moreOpen) }
     fun setTool(name: String?) { model.cmd("setTool", "tool" to name); model.afterSettingsChange() }
     // Folded to one button (the Mac's ToolRail; prefs.json "draw.railCollapsed").
     if (model.railFolded) {

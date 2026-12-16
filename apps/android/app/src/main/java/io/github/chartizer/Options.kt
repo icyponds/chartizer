@@ -43,7 +43,7 @@ private fun optColor(h: String) = Color(android.graphics.Color.parseColor(h))
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OptionsSheet(model: ChartModel, demo: Boolean, startPreset: String?, columnsHook: Boolean = false, saveHook: String? = null, zoomHook: Double? = null, onDismiss: () -> Unit) {
+fun OptionsSheet(model: ChartModel, demo: Boolean, startPreset: String?, columnsHook: Boolean = false, saveHook: String? = null, zoomHook: Double? = null, presetsHook: Boolean = false, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     // The chart's symbol; the title switches it in place (the chart follows), and a saved strategy of another
     // symbol switches to it and opens there.
@@ -51,7 +51,7 @@ fun OptionsSheet(model: ChartModel, demo: Boolean, startPreset: String?, columns
     var carry by remember { mutableStateOf<JSONObject?>(startPreset?.let { JSONObject().put("preset", it) }) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         key(symbol) {
-            OptionsBody(model, demo, symbol, carry, columnsHook, saveHook, zoomHook) { sym, st ->
+            OptionsBody(model, demo, symbol, carry, columnsHook, saveHook, zoomHook, presetsHook) { sym, st ->
                 carry = st
                 scope.launch { model.load(sym, null, demo) }
             }
@@ -61,7 +61,7 @@ fun OptionsSheet(model: ChartModel, demo: Boolean, startPreset: String?, columns
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-private fun OptionsBody(model: ChartModel, demo: Boolean, symbol: String, startStrategy: JSONObject?, columnsHook: Boolean, saveHook: String?, zoomHook: Double?, switchTo: (String, JSONObject?) -> Unit) {
+private fun OptionsBody(model: ChartModel, demo: Boolean, symbol: String, startStrategy: JSONObject?, columnsHook: Boolean, saveHook: String?, zoomHook: Double?, presetsHook: Boolean, switchTo: (String, JSONObject?) -> Unit) {
     var expiry by remember { mutableStateOf<Double?>(null) }
     var strategy by remember { mutableStateOf<JSONObject?>(startStrategy) }
     var days by remember { mutableFloatStateOf(0f) }
@@ -71,7 +71,7 @@ private fun OptionsBody(model: ChartModel, demo: Boolean, symbol: String, startS
     var tab by remember { mutableIntStateOf(if (startStrategy != null) 1 else 0) }
     var v by remember { mutableStateOf<JSONObject?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var presetMenu by remember { mutableStateOf(false) }
+    var presetMenu by remember { mutableStateOf(presetsHook) }
     // The chain's columns, strikes and two-sided filter (prefs.json, the phone's keys); Greeks swaps the columns for
     // the greeks while on (not saved), as on the iPhone.
     var prefsTick by remember { mutableIntStateOf(0) }
@@ -164,6 +164,7 @@ private fun OptionsBody(model: ChartModel, demo: Boolean, symbol: String, startS
                             OutlinedButton(onClick = { presetMenu = true }) { Text("Strategies") }
                             DropdownMenu(presetMenu, { presetMenu = false }) {
                                 val groups = m.optJSONArray("presets") ?: JSONArray()
+                                if (presetsHook) LaunchedEffect(Unit) { android.util.Log.i("Chartizer", "strategy presets: " + (0 until groups.length()).sumOf { groups.getJSONObject(it).getJSONArray("presets").length() }) }
                                 for (g in 0 until groups.length()) {
                                     val grp = groups.getJSONObject(g)
                                     Text(grp.optString("group"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
