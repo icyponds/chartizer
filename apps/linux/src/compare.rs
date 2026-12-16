@@ -78,7 +78,7 @@ pub fn fetch(state: &Shared, ui: &Rc<Ui>) {
                 Ok(Ok(bars)) if !bars.is_empty() && state.borrow().s.interval == interval => {
                     state.borrow_mut().s.set_compare_bars(&sym, bars);
                 }
-                Ok(Err(e)) => ui.toast.add_toast(adw::Toast::new(&format!("{}: {e}", chartizer_core::symbols::display(&sym)))),
+                Ok(Err(e)) => ui.toast.add_toast(crate::toast(&format!("{}: {e}", chartizer_core::symbols::display(&sym)))),
                 _ => {}
             }
             refresh(&state, &ui);

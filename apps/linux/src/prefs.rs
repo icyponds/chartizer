@@ -91,7 +91,7 @@ pub(crate) fn refresh_dependents(state: &Shared, ui: &Rc<Ui>) {
 
 fn combo(title: &str, items: &[(String, String)], current: &str) -> adw::ComboRow {
     let names: Vec<&str> = items.iter().map(|(_, n)| n.as_str()).collect();
-    let row = adw::ComboRow::builder().title(title).model(&gtk::StringList::new(&names)).build();
+    let row = adw::ComboRow::builder().use_markup(false).title(title).model(&gtk::StringList::new(&names)).build();
     if let Some(i) = items.iter().position(|(id, _)| id == current) {
         row.set_selected(i as u32);
     }
@@ -158,20 +158,20 @@ pub(crate) fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>)
     // Time: the chart's zone (search all zones), this device's time under it, empty bars on the right, extended hours
     // (bars, and the price line on daily and longer charts).
     let time = adw::PreferencesGroup::builder().title("Time").build();
-    let zone = adw::ActionRow::builder().title("Time zone").subtitle(p["timeZoneTitle"].as_str().unwrap_or("")).activatable(true).build();
+    let zone = adw::ActionRow::builder().use_markup(false).title("Time zone").subtitle(p["timeZoneTitle"].as_str().unwrap_or("")).activatable(true).build();
     zone.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
     {
         let (state, ui, d) = (state.clone(), ui.clone(), dialog.clone());
         zone.connect_activated(move |_| zone_page(&d, &state, &ui));
     }
     time.add(&zone);
-    let local = adw::SwitchRow::builder().title("Also show my time zone").subtitle("Intraday charts, when it differs from the chart's").active(p["chart.showLocalTime"].as_bool().unwrap_or(true)).build();
+    let local = adw::SwitchRow::builder().use_markup(false).title("Also show my time zone").subtitle("Intraday charts, when it differs from the chart's").active(p["chart.showLocalTime"].as_bool().unwrap_or(true)).build();
     {
         let (state, ui) = (state.clone(), ui.clone());
         local.connect_active_notify(move |r| set(&state, &ui, json!({"chart.showLocalTime": r.is_active()})));
     }
     time.add(&local);
-    let eth = adw::SwitchRow::builder().title("Extended hours").subtitle("Pre- and post-market bars on intraday stock charts").active(p["chart.eth"].as_bool().unwrap_or(true)).build();
+    let eth = adw::SwitchRow::builder().use_markup(false).title("Extended hours").subtitle("Pre- and post-market bars on intraday stock charts").active(p["chart.eth"].as_bool().unwrap_or(true)).build();
     {
         let (state, ui) = (state.clone(), ui.clone());
         eth.connect_active_notify(move |r| {
@@ -180,7 +180,7 @@ pub(crate) fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>)
         });
     }
     time.add(&eth);
-    let ext_line = adw::SwitchRow::builder()
+    let ext_line = adw::SwitchRow::builder().use_markup(false)
         .title("Extended-hours price line")
         .subtitle("Daily and longer charts: the pre-market / after-hours price as a dotted line with its own tag")
         .active(p["chart.extPriceLine"].as_bool().unwrap_or(true))
@@ -206,7 +206,7 @@ pub(crate) fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>)
         .title("Data")
         .description("SEC EDGAR serves earnings dates and filings only to clients that give a contact email. It is sent to SEC only.")
         .build();
-    let sec = adw::EntryRow::builder().title("Contact email for SEC").text(s("secContact")).show_apply_button(true).build();
+    let sec = adw::EntryRow::builder().use_markup(false).title("Contact email for SEC").text(s("secContact")).show_apply_button(true).build();
     {
         let (state, ui) = (state.clone(), ui.clone());
         sec.connect_apply(move |e| set(&state, &ui, json!({"secContact": e.text().to_string()})));
@@ -216,7 +216,7 @@ pub(crate) fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>)
 
     // Watchlist: futures as "Corn · Dec 2026" under the ticker, and the tick flash.
     let wl = adw::PreferencesGroup::builder().title("Watchlist").build();
-    let futures = adw::SwitchRow::builder()
+    let futures = adw::SwitchRow::builder().use_markup(false)
         .title("Show futures names")
         .subtitle("The contract under the ticker, as “Corn · Dec 2026”")
         .active(p["watchlist.futuresNames"].as_bool().unwrap_or(true))
@@ -226,7 +226,7 @@ pub(crate) fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>)
         futures.connect_active_notify(move |r| set(&state, &ui, json!({"watchlist.futuresNames": r.is_active()})));
     }
     wl.add(&futures);
-    let flash = adw::SwitchRow::builder()
+    let flash = adw::SwitchRow::builder().use_markup(false)
         .title("Flash price changes")
         .subtitle("Tint a row green or red for a moment when its price ticks")
         .active(p["flashTicks"].as_bool().unwrap_or(true))
@@ -291,7 +291,7 @@ fn zone_page(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>) {
             };
             for z in choices["timeZones"].as_array().into_iter().flatten().take(400) {
                 let id = z["id"].as_str().unwrap_or("").to_string();
-                let row = adw::ActionRow::builder().title(z["title"].as_str().unwrap_or("")).activatable(true).build();
+                let row = adw::ActionRow::builder().use_markup(false).title(z["title"].as_str().unwrap_or("")).activatable(true).build();
                 if id == current {
                     row.add_suffix(&gtk::Image::from_icon_name("object-select-symbolic"));
                 }

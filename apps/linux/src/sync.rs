@@ -89,7 +89,7 @@ fn show_notices() {
     let tabs = crate::windows::all();
     let Some((_, ui)) = tabs.iter().find(|(_, u)| u.window.is_active() && crate::windows::is_shown(u)).or(tabs.first()) else { return };
     for n in notices {
-        ui.toast.add_toast(adw::Toast::builder().title(glib::markup_escape_text(&n)).timeout(0).build());
+        ui.toast.add_toast(adw::Toast::builder().title(n.as_str()).use_markup(false).timeout(0).build());
     }
 }
 
@@ -198,15 +198,15 @@ pub fn page(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>) -> adw
              screen shows (symbol, timeframe, panel sizes) stays on each device.",
         )
         .build();
-    let on = adw::SwitchRow::builder().title("Sync through a folder").active(s["enabled"] == true).build();
-    let folder = adw::ActionRow::builder().title("Folder").subtitle(s["folder"].as_str().unwrap_or("None chosen")).subtitle_selectable(true).build();
+    let on = adw::SwitchRow::builder().use_markup(false).title("Sync through a folder").active(s["enabled"] == true).build();
+    let folder = adw::ActionRow::builder().use_markup(false).title("Folder").subtitle(s["folder"].as_str().unwrap_or("None chosen")).subtitle_selectable(true).build();
     let choose = gtk::Button::builder().label("Choose…").valign(gtk::Align::Center).build();
     folder.add_suffix(&choose);
     if s["envFolder"] == true {
         choose.set_sensitive(false);
         choose.set_tooltip_text(Some("Set by CHARTIZER_SYNC_DIR"));
     }
-    let line = adw::ActionRow::builder().title("Status").subtitle(describe(&s)).build();
+    let line = adw::ActionRow::builder().use_markup(false).title("Status").subtitle(describe(&s)).build();
     let now = gtk::Button::builder().label("Sync now").valign(gtk::Align::Center).build();
     line.add_suffix(&now);
     let show: Rc<dyn Fn(&Value)> = {
@@ -294,7 +294,7 @@ pub(crate) fn import_from(state: &Shared, ui: &Rc<Ui>, path: &str) -> String {
 /// "Export settings…" / "Import…": the sync fallback, one JSON file the Mac and iPhone read too.
 fn file_group(state: &Shared, ui: &Rc<Ui>) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder().title("Export and import").description("Watchlists, layouts, portfolios, option strategies, themes and settings in one file. Importing merges it in item by item; nothing here is dropped.").build();
-    let row = adw::ActionRow::builder().title("Settings file").build();
+    let row = adw::ActionRow::builder().use_markup(false).title("Settings file").build();
     let export = gtk::Button::builder().label("Export settings…").valign(gtk::Align::Center).build();
     let import = gtk::Button::builder().label("Import…").valign(gtk::Align::Center).build();
     row.add_suffix(&export);

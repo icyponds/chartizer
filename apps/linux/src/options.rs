@@ -728,8 +728,8 @@ fn apply(sh: &Shared2) {
     }
     for (i, l) in v["strategy"]["legs"].as_array().into_iter().flatten().enumerate() {
         let row = adw::ActionRow::builder()
-            .title(format!("<span foreground='{}'><b>{}</b></span>  {} {}", l["quantityColor"].as_str().unwrap_or("#787B86"), l["quantityText"].as_str().unwrap_or(""), l["kindName"].as_str().unwrap_or(""), l["strikeText"].as_str().unwrap_or("")))
-            .subtitle(format!("{}  ·  {}{}", l["expiryLabel"].as_str().unwrap_or(""), l["priceText"].as_str().unwrap_or(""), l["ivText"].as_str().filter(|s| !s.is_empty()).map(|s| format!("  ·  IV {s}%")).unwrap_or_default()))
+            .title(format!("<span foreground='{}'><b>{}</b></span>  {} {}", l["quantityColor"].as_str().unwrap_or("#787B86"), crate::esc(l["quantityText"].as_str().unwrap_or("")), crate::esc(l["kindName"].as_str().unwrap_or("")), crate::esc(l["strikeText"].as_str().unwrap_or(""))))
+            .subtitle(crate::esc(&format!("{}  ·  {}{}", l["expiryLabel"].as_str().unwrap_or(""), l["priceText"].as_str().unwrap_or(""), l["ivText"].as_str().filter(|s| !s.is_empty()).map(|s| format!("  ·  IV {s}%")).unwrap_or_default())))
             .use_markup(true)
             .build();
         let rm = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text("Remove this leg").valign(gtk::Align::Center).css_classes(["flat"]).build();

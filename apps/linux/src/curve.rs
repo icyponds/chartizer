@@ -24,7 +24,7 @@ fn overlays_path() -> std::path::PathBuf {
 pub fn open(state: &Shared, ui: &Rc<Ui>) {
     let symbol = state.borrow().s.symbol.clone();
     let Some(spec) = spec_of(&symbol) else {
-        ui.toast.add_toast(adw::Toast::new("No futures curve for this symbol"));
+        ui.toast.add_toast(crate::toast("No futures curve for this symbol"));
         return;
     };
     let win = adw::Window::builder().title(format!("{} futures curve", spec.name)).default_width(900).default_height(760).transient_for(&ui.window).build();
@@ -161,7 +161,7 @@ fn content(cs: Rc<Vec<CurveContract>>, dark: bool) -> gtk::ScrolledWindow {
             let l = gtk::Label::builder().xalign(1.0).css_classes(["caption", "numeric"]).build();
             let text = vs[0].as_str().unwrap_or("—");
             match vs[1].as_str() {
-                Some(c) => l.set_markup(&format!("<span foreground='{c}'>{text}</span>")),
+                Some(c) => l.set_markup(&format!("<span foreground='{c}'>{}</span>", crate::esc(text))),
                 None => {
                     l.set_text(text);
                     l.add_css_class("dim-label");

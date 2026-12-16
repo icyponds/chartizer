@@ -280,7 +280,7 @@ fn bar_card(title: &str, make: BarParts) -> gtk::Box {
                     let l = gtk::Label::builder().label(text).css_classes(["caption", "numeric"]).build();
                     if *key == "surpriseText" {
                         if let Some(s) = g["surprise"].as_f64() {
-                            l.set_markup(&format!("<span foreground='{}'>{text}</span>", if s >= 0.0 { fin_view::GREEN } else { fin_view::RED }));
+                            l.set_markup(&format!("<span foreground='{}'>{}</span>", if s >= 0.0 { fin_view::GREEN } else { fin_view::RED }, crate::esc(text)));
                         }
                     } else if *key == "estimateText" || g[*key].is_null() {
                         l.add_css_class("dim-label");

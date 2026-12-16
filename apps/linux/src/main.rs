@@ -81,6 +81,17 @@ thread_local! {
     static HOOKS_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Text for a place GTK reads as Pango markup (preferences group titles and descriptions, a label's `set_markup`):
+/// "&", "<" and ">" escaped, so "8 EMAs & MAs" shows instead of a blank heading and a markup warning.
+pub(crate) fn esc(s: &str) -> String {
+    glib::markup_escape_text(s).to_string()
+}
+
+/// A toast showing `text` as is (toasts read their title as markup by default).
+pub(crate) fn toast(text: &str) -> adw::Toast {
+    adw::Toast::builder().title(text).use_markup(false).build()
+}
+
 pub(crate) fn env(k: &str) -> Option<String> {
     if HOOKS_OFF.with(|h| h.get()) && !matches!(k, "CHARTIZER_DEMO" | "CHARTIZER_DARK") {
         return None;
@@ -214,9 +225,9 @@ pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
                 zoom::restore(&mut st.s, i);
                 fetch_extras = true;
             }
-            Ok(Ok(_)) => ui.toast.add_toast(adw::Toast::new(&format!("No data for {}", display(&symbol)))),
+            Ok(Ok(_)) => ui.toast.add_toast(crate::toast(&format!("No data for {}", display(&symbol)))),
             Ok(Err(e)) => {
-                ui.toast.add_toast(adw::Toast::new(&format!("{}: {e}", display(&symbol))));
+                ui.toast.add_toast(crate::toast(&format!("{}: {e}", display(&symbol))));
                 // Offline or blocked: show generated bars so the chart is never blank in a screenshot.
                 if env("CHARTIZER_SCREENSHOT").is_some() {
                     st.s.set_bars(demo_bars(600, 42, interval));
@@ -1149,4 +1160,17 @@ fn main() -> glib::ExitCode {
     let app = adw::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::NON_UNIQUE).build();
     app.connect_activate(build);
     app.run_with_args::<&str>(&[])
+}
+
+#[cfg(test)]
+mod tests {
+    /// Group titles and toasts are Pango markup: the core's "8 EMAs & MAs" blanked its heading on Linux.
+    #[test]
+    fn escaped_text_parses_as_markup_and_reads_back() {
+        assert!(gtk::pango::parse_markup("8 EMAs & MAs", '\0').is_err());
+        for t in ["8 EMAs & MAs", "P&L on <date>", "a > b", "Plain"] {
+            let (_, text, _) = gtk::pango::parse_markup(&super::esc(t), '\0').expect("valid markup");
+            assert_eq!(text, t);
+        }
+    }
 }

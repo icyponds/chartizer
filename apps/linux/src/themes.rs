@@ -38,7 +38,7 @@ pub fn demo_hook(state: &Shared) {
 fn edit(state: &Shared, ui: &Rc<Ui>, dialog: &adw::PreferencesDialog, req: Value) -> Option<Value> {
     let r = call(req);
     if let Some(e) = r["error"].as_str() {
-        dialog.add_toast(adw::Toast::new(e));
+        dialog.add_toast(crate::toast(e));
         return None;
     }
     if let Some(f) = r["file"].as_str() {
@@ -83,7 +83,7 @@ pub fn group(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>) -> ad
     let list = call(json!({"fn":"themesList"}));
     for t in list["themes"].as_array().into_iter().flatten() {
         let id = t["id"].as_str().unwrap_or("").to_string();
-        let row = adw::ActionRow::builder().title(t["name"].as_str().unwrap_or("")).subtitle("Custom theme").activatable(true).build();
+        let row = adw::ActionRow::builder().use_markup(false).title(t["name"].as_str().unwrap_or("")).subtitle("Custom theme").activatable(true).build();
         for v in ["light", "dark"] {
             let sw = gtk::Box::builder().width_request(16).height_request(16).valign(gtk::Align::Center).build();
             sw.set_tooltip_text(Some(if v == "light" { "Light" } else { "Dark" }));
@@ -99,7 +99,7 @@ pub fn group(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>) -> ad
     let choices = state.borrow_mut().s.command(&json!({"cmd":"choices"}));
     let fams: Vec<(String, String)> = choices["families"].as_array().into_iter().flatten().map(|f| (f["id"].as_str().unwrap_or("").to_string(), f["name"].as_str().unwrap_or("").to_string())).collect();
     let names: Vec<&str> = fams.iter().map(|f| f.1.as_str()).collect();
-    let from = adw::ComboRow::builder().title("New theme from").model(&gtk::StringList::new(&names)).build();
+    let from = adw::ComboRow::builder().use_markup(false).title("New theme from").model(&gtk::StringList::new(&names)).build();
     let current = state.borrow().s.chart.theme.family().to_string();
     if let Some(i) = fams.iter().position(|f| f.0 == current) {
         from.set_selected(i as u32);
@@ -151,11 +151,11 @@ fn import_file(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>) {
     fd.open(Some(&ui.window), gio::Cancellable::NONE, move |res| {
         let Ok(file) = res else { return };
         let Some(text) = file.path().and_then(|p| std::fs::read_to_string(p).ok()) else {
-            d.add_toast(adw::Toast::new("Couldn't read that file."));
+            d.add_toast(crate::toast("Couldn't read that file."));
             return;
         };
         if let Some(r) = edit(&state, &ui2, &d, json!({"fn":"themeImport","text": text})) {
-            d.add_toast(adw::Toast::new(&format!("Imported “{}”", r["theme"]["name"].as_str().unwrap_or(""))));
+            d.add_toast(crate::toast(&format!("Imported “{}”", r["theme"]["name"].as_str().unwrap_or(""))));
             refill_later(&d, &state, &ui2, r["theme"]["id"].as_str().map(str::to_string));
         }
     });
@@ -169,8 +169,8 @@ fn export_file(dialog: &adw::PreferencesDialog, ui: &Rc<Ui>, id: &str) {
     fd.save(Some(&ui.window), gio::Cancellable::NONE, move |res| {
         let Ok(file) = res else { return };
         match file.path().map(|p| std::fs::write(p, &text)) {
-            Some(Ok(())) => d.add_toast(adw::Toast::new("Theme exported")),
-            _ => d.add_toast(adw::Toast::new("Couldn't save the theme.")),
+            Some(Ok(())) => d.add_toast(crate::toast("Theme exported")),
+            _ => d.add_toast(crate::toast("Couldn't save the theme.")),
         }
     });
 }
@@ -313,7 +313,7 @@ fn fill_editor(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>, id:
     let p = adw::PreferencesPage::new();
 
     let top = adw::PreferencesGroup::builder().description("Changes save as you make them. While this theme is in use, the chart shows the variant you're editing.").build();
-    let name = adw::EntryRow::builder().title("Name").text(t["name"].as_str().unwrap_or("")).show_apply_button(true).build();
+    let name = adw::EntryRow::builder().use_markup(false).title("Name").text(t["name"].as_str().unwrap_or("")).show_apply_button(true).build();
     {
         let (d, state, ui, id, page) = (dialog.clone(), state.clone(), ui.clone(), id.to_string(), page.clone());
         name.connect_apply(move |e| {
@@ -325,7 +325,7 @@ fn fill_editor(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>, id:
         });
     }
     top.add(&name);
-    let which = adw::ComboRow::builder().title("Editing").model(&gtk::StringList::new(&["Light variant", "Dark variant"])).selected(dark.get() as u32).build();
+    let which = adw::ComboRow::builder().use_markup(false).title("Editing").model(&gtk::StringList::new(&["Light variant", "Dark variant"])).selected(dark.get() as u32).build();
     {
         let (d, state, ui, id, tb, dark, page) = (dialog.clone(), state.clone(), ui.clone(), id.to_string(), tb.clone(), dark.clone(), page.clone());
         which.connect_selected_notify(move |r| {
@@ -343,7 +343,7 @@ fn fill_editor(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>, id:
         let s = &state.borrow().s;
         s.prefs.light_theme == t["light"]["id"].as_str().unwrap_or("") && s.prefs.dark_theme == t["dark"]["id"].as_str().unwrap_or("")
     };
-    let use_row = adw::ActionRow::builder().title("Use this theme").subtitle(if in_use { "In use, light and dark" } else { "As the light and the dark theme" }).build();
+    let use_row = adw::ActionRow::builder().use_markup(false).title("Use this theme").subtitle(if in_use { "In use, light and dark" } else { "As the light and the dark theme" }).build();
     if !in_use {
         let b = gtk::Button::builder().label("Use").valign(gtk::Align::Center).build();
         let (state, ui, l, dk, row) = (state.clone(), ui.clone(), t["light"]["id"].clone(), t["dark"]["id"].clone(), use_row.clone());
@@ -355,7 +355,7 @@ fn fill_editor(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>, id:
         use_row.add_suffix(&b);
     }
     top.add(&use_row);
-    let mono = adw::SwitchRow::builder().title("Monospaced numbers and labels").active(variant["monospaced"].as_bool().unwrap_or(false)).build();
+    let mono = adw::SwitchRow::builder().use_markup(false).title("Monospaced numbers and labels").active(variant["monospaced"].as_bool().unwrap_or(false)).build();
     {
         let (d, state, ui, id, dark) = (dialog.clone(), state.clone(), ui.clone(), id.to_string(), dark.clone());
         mono.connect_active_notify(move |r| {
@@ -373,7 +373,7 @@ fn fill_editor(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>, id:
     };
     for grp in list["colorKeys"].as_array().into_iter().flatten() {
         let title = grp["group"].as_str().unwrap_or("");
-        let g = adw::PreferencesGroup::builder().title(title).build();
+        let g = adw::PreferencesGroup::builder().title(crate::esc(title)).build();
         let keys: Vec<(String, String)> = grp["keys"].as_array().into_iter().flatten().map(|k| (k["key"].as_str().unwrap_or("").to_string(), k["title"].as_str().unwrap_or("").to_string())).collect();
         // Moving averages and series: a row of swatches; the named colors: one row each.
         if keys.first().is_some_and(|k| k.0.starts_with("ma") || k.0.starts_with("series")) {
@@ -388,7 +388,7 @@ fn fill_editor(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>, id:
             g.add(&flow);
         } else {
             for (k, kt) in keys {
-                let row = adw::ActionRow::builder().title(kt.as_str()).build();
+                let row = adw::ActionRow::builder().use_markup(false).title(kt.as_str()).build();
                 let set_color = set_color.clone();
                 let key = k.clone();
                 row.add_suffix(&color_button(variant["colors"][&k].as_str().unwrap_or("#888888"), move |c| set_color(&key, c)));
