@@ -26,7 +26,8 @@ public sealed partial class MainWindow
         var symbol = forSymbol ?? Native.Symbol(chart);
         var demo = Environment.GetEnvironmentVariable("CHARTIZER_DEMO") is { Length: > 0 };
         double? expiry = null, hover = null;
-        double days = 0, ivShift = 0, payW = 440;
+        // payW: the payoff chart's width, the side panel's (340) until it is laid out.
+        double days = 0, ivShift = 0, payW = 340;
         JsonNode? strategy = preset != null ? new JsonObject { ["preset"] = preset } : null;
         JsonObject? last = null;
         bool syncing = false;
@@ -70,7 +71,13 @@ public sealed partial class MainWindow
         var legs = new StackPanel { Spacing = 4 };
         string ops = "[]";
         var payoff = new CanvasControl { Height = 260, HorizontalAlignment = HorizontalAlignment.Stretch };
-        payoff.Draw += (s, a) => ChartPainter.Paint(a.DrawingSession, s, ops);
+        payoff.Draw += (s, a) =>
+        {
+            ChartPainter.Paint(a.DrawingSession, s, ops);
+            // Drawn at another width than the one the payoff was worked out for (it was clipped on the right when
+            // an agent's strategy arrived before the panel's layout): work it out again at this width.
+            if (s.ActualWidth > 1 && Math.Abs(s.ActualWidth - payW) > 1) { payW = s.ActualWidth; _ = Refresh(); }
+        };
         var daysSlider = new Slider { Minimum = 0, Maximum = 30, StepFrequency = 1 };
         var daysLabel = new TextBlock { FontSize = 12 };
         var ivSlider = new Slider { Minimum = -50, Maximum = 50, StepFrequency = 1 };
