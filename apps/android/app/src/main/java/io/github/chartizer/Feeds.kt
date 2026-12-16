@@ -226,17 +226,17 @@ fun rememberCellSources(model: ChartModel): Map<String, String> {
 }
 
 /** One grid chart's source label where the single chart's sits: bottom left, above the time axis and the lowest row
- *  of event bubbles (46 dp), right of the drawing tools' edge (14 dp), `end` dp short of the chart's right edge (the
+ *  of event bubbles (`bottom` dp: the core's sourceLabelBottom, above indicator panes too), right of the drawing tools' edge (14 dp), `end` dp short of the chart's right edge (the
  *  single chart's 96 on the last chart, bottom right, under the window's controls); a capsule like SourceLabel's. `w`,
  *  `h`: the chart's size in dp, the canvas already at its corner. */
-fun drawCellSource(nc: android.graphics.Canvas, text: String, w: Float, h: Float, end: Float, density: Float, dark: Boolean) {
+fun drawCellSource(nc: android.graphics.Canvas, text: String, w: Float, h: Float, end: Float, bottom: Float, density: Float, dark: Boolean) {
     val paint = android.text.TextPaint().apply {
         textSize = 11 * density; isAntiAlias = true
         color = if (dark) android.graphics.Color.LTGRAY else android.graphics.Color.DKGRAY
     }
     val left = 14f; val height = 20f
     val maxW = (w - left - end - 20f) * density
-    val top = h - 46f - height
+    val top = h - bottom - height
     if (maxW < 30 * density || top < 0) return
     val shown = android.text.TextUtils.ellipsize(text, paint, maxW, android.text.TextUtils.TruncateAt.END).toString()
     val tw = paint.measureText(shown) / density + 20f

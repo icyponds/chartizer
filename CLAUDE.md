@@ -8,7 +8,9 @@ has the logic; each app is a native shell over it. What each platform has: `docs
 `./build.sh mac --install` (builds in a temporary folder, refused while it runs, leaves no copy in the project): after
 every update that reaches main, by default (the owner's standing rule: quit a running copy normally, never forced,
 install, reopen it); never as a test step (`CHARTIZER_INSTALL_DIR=<scratch dir>` installs there instead of /Applications,
-for testing the install itself); the Swift package is `apps/apple` (`swift test --package-path apps/apple`).
+for testing the install itself); the Swift package is `apps/apple` (run its tests as
+`CHARTIZER_DATA_DIR=$(mktemp -d) TZ=America/New_York swift test --package-path apps/apple`: without a data folder some
+tests reach the real Keychain, which can put a password prompt on the owner's screen).
 Building and cleaning: `./build.sh mac|ios|linux|windows|android [options]` and
 `./clean.sh mac|ios|apple|linux|windows|android|core|all` (no argument: usage) run each app's own `build.sh` /
 `clean.sh` in its folder (`apps/apple/build.sh`, `apps/apple/build-ios.sh`, `apps/apple/clean.sh`, `apps/linux/…`,

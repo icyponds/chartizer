@@ -362,7 +362,7 @@ struct ChartTab: View {
                     // Over the chart's bottom edge, above the time axis and its time zone corner: the data source on
                     // the left (always: SourceLabel, the core's rule; it gives way to the scale switches when narrow),
                     // the scale switches on the right, on glass.
-                    .overlay(alignment: .bottom) {
+                    .overlayPreferenceValue(SourceLabelBottomKey.self, alignment: .bottom) { bottom in
                         HStack(alignment: .bottom, spacing: 8) {
                             // A grid's charts each show their own (GridCellView.sourceTag).
                             if let sym = store.selectedSymbol, SourceLabel.text(sym) != nil,
@@ -374,9 +374,9 @@ struct ChartTab: View {
                             Spacer(minLength: 0)
                             ScaleControls(compact: true).fixedSize()
                         }
-                        // 46 pt off the bottom: the 24 pt axis and the lowest row of dividend / earnings bubbles
-                        // (the core's events.rs LABEL_CLEARANCE) stay uncovered.
-                        .padding(10).padding(.bottom, 36)
+                        // Above the price pane's bottom (its indicator panes and time axis) and the lowest row of
+                        // dividend / earnings bubbles (SourceLabelBottomKey; 46 pt before the chart reports it).
+                        .padding(10).padding(.bottom, max((bottom ?? 46) - 10, 0))
                     }
                     .overlay(alignment: .top) { if drawing { MobileDrawingBar(close: { drawing = false }).padding(.top, 6) } }
             }

@@ -639,7 +639,8 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                                 // A grid: every chart its own source label (a single chart has SourceLabel below).
                                 if (model.cells.size > 1) {
                                     val sym = Core.take(Core.lib.cz_chart_symbol(hd)) ?: ""
-                                    cellSources[sym]?.let { drawCellSource(nc, it, f[2], f[3], if (i == model.cells.size - 1) 96f else 14f, density, model.dark) }
+                                    val bottom = commandOn(hd, JSONObject().put("cmd", "sourceLabelBottom"))?.optDouble("bottom", 46.0)?.toFloat() ?: 46f
+                                    cellSources[sym]?.let { drawCellSource(nc, it, f[2], f[3], if (i == model.cells.size - 1) 96f else 14f, bottom, density, model.dark) }
                                 }
                                 nc.restore()
                             }
@@ -651,10 +652,13 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                     }
                 }
             }
-            // The data source, bottom left of the chart above the time axis and the lowest row of event bubbles (the 24 dp
-            // axis + events.rs LABEL_CLEARANCE), right of the drawing tools' edge.
-            // In a grid each chart draws its own (drawCellSource; reading version recomposes when the grid changes).
-            if (model.version >= 0 && model.cells.size <= 1) SourceLabel(model, Modifier.align(Alignment.BottomStart).padding(start = 14.dp, end = 96.dp, bottom = 46.dp))
+            // The data source, bottom left of the price chart: above its indicator panes and time axis and the lowest row
+            // of event bubbles (the core's sourceLabelBottom; 46 dp while a load holds the chart), right of the drawing
+            // tools' edge. In a grid each chart draws its own (drawCellSource; reading version recomposes when the grid changes).
+            val labelBottom = remember(model.version) {
+                model.cmd("sourceLabelBottom")?.let { runCatching { JSONObject(it).optDouble("bottom", 46.0) }.getOrNull() } ?: 46.0
+            }
+            if (model.version >= 0 && model.cells.size <= 1) SourceLabel(model, Modifier.align(Alignment.BottomStart).padding(start = 14.dp, end = 96.dp, bottom = labelBottom.dp))
             SelectionBar(model, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp))
             if (drawing) DrawingTools(model, Modifier.align(Alignment.CenterStart).padding(start = 6.dp))
             if (query.isNotBlank()) SearchResults(model, query, demo, Modifier.align(Alignment.TopCenter), onFirst = { firstHit = it }) { sym ->
