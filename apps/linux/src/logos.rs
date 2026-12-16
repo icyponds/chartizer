@@ -12,11 +12,11 @@ use gtk::{gdk, gio, glib};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-/// A loaded image and whether it is dark ink on transparency (it then needs a light disc on dark themes).
+/// A loaded image and its ink (core logo_ink: dark, light, mixed or opaque), which picks the disc behind it.
 #[derive(Clone)]
 struct Image {
     pixbuf: Pixbuf,
-    dark_ink: bool,
+    ink: chartizer_core::logo::LogoInk,
 }
 
 enum Slot {
@@ -146,37 +146,22 @@ fn downsample(bytes: &[u8], px: i32) -> Option<(Pixbuf, Vec<u8>)> {
 }
 
 fn image(pixbuf: Pixbuf) -> Image {
-    let dark_ink = dark_ink(&pixbuf);
-    Image { pixbuf, dark_ink }
+    let ink = ink(&pixbuf);
+    Image { pixbuf, ink }
 }
 
-/// Mostly dark ink on a transparent background (Apple, Uber …); an opaque logo counts as needing the light disc too.
-fn dark_ink(pb: &Pixbuf) -> bool {
+/// The logo's ink, measured on a 24 × 24 copy (an image without alpha is opaque).
+fn ink(pb: &Pixbuf) -> chartizer_core::logo::LogoInk {
+    use chartizer_core::logo::{logo_ink, LogoInk};
     let n = 24;
-    let Some(small) = pb.scale_simple(n, n, gtk::gdk_pixbuf::InterpType::Bilinear) else { return true };
-    if !small.has_alpha() {
-        return true;
+    let Some(small) = pb.scale_simple(n, n, gtk::gdk_pixbuf::InterpType::Bilinear) else { return LogoInk::Opaque };
+    if !small.has_alpha() || small.n_channels() != 4 {
+        return LogoInk::Opaque;
     }
-    let (stride, ch) = (small.rowstride() as usize, small.n_channels() as usize);
+    let stride = small.rowstride() as usize;
     let px = small.read_pixel_bytes();
-    let (mut lum, mut weight, mut transparent) = (0.0, 0.0, 0);
-    for y in 0..n as usize {
-        for x in 0..n as usize {
-            let i = y * stride + x * ch;
-            let a = px[i + 3] as f64 / 255.0;
-            if a < 0.1 {
-                transparent += 1;
-                continue;
-            }
-            let (r, g, b) = (px[i] as f64 / 255.0, px[i + 1] as f64 / 255.0, px[i + 2] as f64 / 255.0);
-            lum += (0.2126 * r + 0.7152 * g + 0.0722 * b) * a;
-            weight += a;
-        }
-    }
-    if transparent < (n * n / 10) as usize {
-        return true;
-    }
-    weight > 0.0 && lum / weight < 0.4
+    let rgba: Vec<u8> = (0..n as usize).flat_map(|y| px[y * stride..y * stride + n as usize * 4].to_vec()).collect();
+    logo_ink(&rgba)
 }
 
 fn hex(c: &str) -> (f64, f64, f64) {
@@ -258,9 +243,10 @@ pub fn paint(cr: &gtk::cairo::Context, kind: &LogoKind, x: f64, y: f64, s: f64, 
             let _ = cr.save();
             circle(cr, x, y, s);
             cr.clip();
-            // Dark themes: no white disc unless the logo is dark ink that would vanish (a softer light disc then).
-            let a = if !dark { 1.0 } else if img.dark_ink { 0.85 } else { 0.08 };
-            cr.set_source_rgba(1.0, 1.0, 1.0, a);
+            // The disc follows the logo's ink (core logo_disc): white on light themes, dark grey for light ink (QQQ's
+            // white marks); dark themes a faint one, a soft white one for dark ink that would vanish.
+            let (r, g, b, a) = chartizer_core::logo::logo_disc(dark, img.ink);
+            cr.set_source_rgba(r, g, b, a);
             let _ = cr.paint();
             let (w, h) = (img.pixbuf.width() as f64, img.pixbuf.height() as f64);
             let k = s / w.max(h).max(1.0);

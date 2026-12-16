@@ -106,6 +106,7 @@ public sealed partial class MainWindow
         async void Show()
         {
             BitmapImage bmp;
+            LogoInk ink;
             try
             {
                 byte[]? png;
@@ -118,11 +119,14 @@ public sealed partial class MainWindow
                 }
                 if (png == null) return;
                 bmp = await Decoded(key, png);
+                ink = await Ink(key, png);
             }
             catch (Exception) { return; } // (the letter stays: a cache file gone mid-read, a logo that doesn't decode)
             host.Children.Clear();
-            // A white disc behind the logo (dark themes: a faint one), clipped round like the Mac's.
-            host.Children.Add(new Ellipse { Fill = new SolidColorBrush(IsDark ? Windows.UI.Color.FromArgb(40, 255, 255, 255) : Microsoft.UI.Colors.White) });
+            // The disc behind the logo follows its ink (LogoInk.cs): white on light themes, dark grey for light ink
+            // (QQQ's white marks); dark themes a faint one, a soft white one for dark ink. Clipped round like the Mac's.
+            var d = LogoInks.Disc(IsDark, ink);
+            host.Children.Add(new Ellipse { Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(d.A, d.R, d.G, d.B)) });
             host.Children.Add(new Ellipse { Fill = new ImageBrush { ImageSource = bmp, Stretch = Stretch.Uniform } });
         }
         Show();
@@ -138,6 +142,27 @@ public sealed partial class MainWindow
         bmp = await Bitmap(png);
         logoImages[key] = bmp;
         return bmp;
+    }
+
+    /// <summary>Key → its logo's ink, measured once on a 24 × 24 copy (all on the UI thread).</summary>
+    private static readonly Dictionary<string, LogoInk> logoInks = new();
+
+    private static async Task<LogoInk> Ink(string key, byte[] png)
+    {
+        if (logoInks.TryGetValue(key, out var ink)) return ink;
+        try
+        {
+            using var input = new InMemoryRandomAccessStream();
+            await input.WriteAsync(png.AsBuffer());
+            input.Seek(0);
+            var dec = await BitmapDecoder.CreateAsync(input);
+            var t = new BitmapTransform { ScaledWidth = 24, ScaledHeight = 24, InterpolationMode = BitmapInterpolationMode.Fant };
+            var data = await dec.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, t, ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
+            ink = LogoInks.Classify(data.DetachPixelData());
+        }
+        catch { ink = LogoInk.Opaque; }
+        logoInks[key] = ink;
+        return ink;
     }
 
     private static async Task<BitmapImage> Bitmap(byte[] png)
