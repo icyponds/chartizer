@@ -112,3 +112,37 @@ fn tool_icons_are_path_data() {
     }
     assert!(s.command(&json!({"cmd":"icons"}))["magnet"].as_str().unwrap().starts_with('M'));
 }
+
+/// Validation 2026-12-16 (Windows drawings.png): a Fib retracement near the chart's left edge had its level labels
+/// under the drawing tools' strip. Labels that would reach into the strip go just inside the levels instead.
+#[test]
+fn fib_labels_clear_the_drawing_strip() {
+    use chartizer_core::chart::Anchor;
+    use chartizer_core::chart::LEFT_STRIP;
+    let labels = |s: &mut Session| -> Vec<(f64, Anchor)> {
+        s.render(1000.0, 700.0)
+            .iter()
+            .filter_map(|o| match o {
+                Op::Text { text, x, anchor, .. } if text.starts_with("0.618 (") || text.starts_with("1 (") => Some((*x, *anchor)),
+                _ => None,
+            })
+            .collect()
+    };
+    for (x0, inside) in [(40.0, true), (90.0, true), (500.0, false)] {
+        let mut s = session();
+        s.command(&json!({"cmd":"setTool","tool":"Fib retracement"}));
+        s.command(&json!({"cmd":"tap","x":x0,"y":200}));
+        s.command(&json!({"cmd":"tap","x":x0 + 200.0,"y":300}));
+        let l = labels(&mut s);
+        assert_eq!(l.len(), 2, "{x0}: {l:?}");
+        for (x, a) in l {
+            if inside {
+                assert_eq!(a, Anchor::Leading, "{x0}");
+                assert!(x > x0 && x >= LEFT_STRIP, "{x0}: {x}");
+            } else {
+                assert_eq!(a, Anchor::Trailing, "{x0}");
+                assert!(x < x0);
+            }
+        }
+    }
+}

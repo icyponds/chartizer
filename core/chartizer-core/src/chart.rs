@@ -360,6 +360,7 @@ fn local(t: f64, tz: Tz) -> chrono::DateTime<Tz> {
 
 #[path = "chart_drawings.rs"]
 mod chart_drawings;
+pub use chart_drawings::LEFT_STRIP;
 #[path = "chart_profiles.rs"]
 mod chart_profiles;
 #[path = "chart_hit.rs"]

@@ -30,6 +30,10 @@ fn overlap(a: &Rect, b: &Rect) -> f64 {
 }
 
 /// A label's size in the 11-point medium digits the drawings use.
+/// The width along the plot's left edge that the drawing tools' strip covers on the desktops and the iPhone (8 px in,
+/// 36–40 px buttons, 8 px clear): labels placed to the left of a drawing move inside it rather than under the strip.
+pub const LEFT_STRIP: f64 = 56.0;
+
 fn label_size(s: &str) -> (f64, f64) {
     measure_text(s, 11.0, Weight::Medium, Face::Digits)
 }
@@ -140,7 +144,14 @@ impl Chart {
                         ops.push(Op::Fill { path: vec![Seg::Rect(Rect { x: x0, y: py.min(y), w: x1 - x0, h: (y - py).abs() })], color: col.opacity(0.08) });
                     }
                     stroke(ops, line_path((x0, y), (x1, y)), col);
-                    self.label(ops, format!("{} ({})", trim_num(lvl), fmt(price)), x0 - 4.0, y, col, Anchor::Trailing, boxes);
+                    // Left of the levels, unless that runs into the drawing tools' strip along the plot's left edge
+                    // (or off the plot): then just inside them, clear of the strip.
+                    let text = format!("{} ({})", trim_num(lvl), fmt(price));
+                    if x0 - 4.0 - label_size(&text).0 < plot.x + LEFT_STRIP {
+                        self.label(ops, text, (x0 + 4.0).max(plot.x + LEFT_STRIP), y - 8.0, col, Anchor::Leading, boxes);
+                    } else {
+                        self.label(ops, text, x0 - 4.0, y, col, Anchor::Trailing, boxes);
+                    }
                     prev = Some(y);
                 }
                 ops.push(Op::Stroke { path: line_path(a, b), color: guide, width: 1.0, dash: vec![4.0, 3.0] });
