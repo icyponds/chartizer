@@ -2,8 +2,9 @@
 # Builds the Android app (Compose, Kotlin over the Rust core through JNA) the way CI does (.github/workflows/android.yml):
 #   cargo ndk -t arm64-v8a -t x86_64 -P 28 build --release -p chartizer-ffi in core
 #                                         → apps/android/app/src/main/jniLibs/<abi>/libchartizer_ffi.so
-#   gradle --no-daemon assembleDebug in apps/android
-#                                         → apps/android/app/build/outputs/apk/debug/app-debug.apk
+#   gradle --no-daemon assembleDebug testDebugUnitTest in apps/android
+#                                         → apps/android/app/build/outputs/apk/debug/app-debug.apk, and the unit
+#                                           tests (app/src/test) run
 # Run it as ./build.sh android from the repository root (or apps/android/build.sh directly). Works on Linux, macOS or
 # Windows (Git Bash) with:
 #   Rust (rustup) with the Android targets: rustup target add aarch64-linux-android x86_64-linux-android
@@ -50,5 +51,5 @@ fi
 export ANDROID_NDK_HOME=$NDK ANDROID_HOME=$SDK
 (cd core && cargo ndk -t arm64-v8a -t x86_64 -P 28 -o ../apps/android/app/src/main/jniLibs build --release -p chartizer-ffi)
 find apps/android/app/src/main/jniLibs -name '*.so' -exec ls -la {} +
-(cd apps/android && gradle --no-daemon assembleDebug)
+(cd apps/android && gradle --no-daemon assembleDebug testDebugUnitTest)
 echo "Built apps/android/app/build/outputs/apk/debug/app-debug.apk"
