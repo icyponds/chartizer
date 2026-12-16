@@ -1793,7 +1793,8 @@ fn builder(ctx: &mut Ctx, name: &str, a: &Args) -> R {
         }
         "save_strategy" => {
             let n = a.need("name")?;
-            let b = guard.as_ref().ok_or("No strategy: add legs first")?;
+            // An empty strategy (none built, or every leg removed) isn't saved: the Mac answers the same.
+            let b = guard.as_ref().filter(|b| !b.strategy.legs.is_empty()).ok_or("No strategy: add legs first")?;
             let mut list = saved_list(ctx);
             let s = to_saved(&b.strategy);
             sf::save_as(&mut list, s, &n, now() as i64, &watchlist::new_id());

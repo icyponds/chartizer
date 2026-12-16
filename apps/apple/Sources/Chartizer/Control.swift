@@ -215,6 +215,9 @@ enum AppCommands {
             if p == "search", let q = a.optString("query") { s.searchText = q.uppercased() }
             if let t = a.optString("tab") { LocalPrefs.shared.set(t, forKey: "fin.tab") }
             if p == "search" { s.showSearch = true } else if p == "settings" { s.settingsOpenRequest += 1 }
+            // Options without a symbol: on the builder's strategy (an agent's build_strategy for another symbol with
+            // open false), as the Linux and Windows windows open on it.
+            if p == "options", a.optString("symbol") == nil { OptionsCommands.showOptions(s); return p }
             s.panelRequest = PanelRequest(name: p)
             return p
         })

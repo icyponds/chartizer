@@ -120,7 +120,7 @@ enum OptionsCommands {
                     if let px, let i = s.options.strategy.legs.indices.last { s.options.strategy.legs[i].price = px }
                 }
             } else { throw ControlError("Give a preset or legs") }
-            if a.bool("open") ?? true { s.panelRequest = PanelRequest(name: "options") }
+            if a.bool("open") ?? true { showOptions(s) }
             return analysisInfo(s)
         })
         c.append(AppCommand(name: "add_option_leg") { (s: Store, a: CommandArgs) async throws -> Any in
@@ -169,7 +169,7 @@ enum OptionsCommands {
             if let e = a.optString("expiry") { await s.loadOptionChain(symbol: sym, expiry: try expiry(e, in: s.options.chain)) }
             guard s.options.spot > 0 else { throw ControlError(s.options.error ?? "No price for \(sym)") }
             await s.applyPreset(preset, width: max(a.int("width") ?? 1, 1))
-            if a.bool("open") ?? true { s.panelRequest = PanelRequest(name: "options") }
+            if a.bool("open") ?? true { showOptions(s) }
             return analysisInfo(s)
         })
         c.append(AppCommand(name: "set_payoff_range") { (s: Store, a: CommandArgs) async throws -> Any in
@@ -188,7 +188,10 @@ enum OptionsCommands {
             return payoffRange(s)
         })
         c.append(AppCommand(name: "save_strategy") { (s: Store, a: CommandArgs) async throws -> Any in
-            s.saveStrategy(name: try a.string("name")); return s.options.saved.map(\.name)
+            let name = try a.string("name")
+            // Never an empty strategy saved by mistake (as the core's builder answers on Linux and Windows).
+            guard !s.options.strategy.legs.isEmpty else { throw ControlError("No strategy: add legs first") }
+            s.saveStrategy(name: name); return s.options.saved.map(\.name)
         })
         c.append(AppCommand(name: "list_strategies") { (s: Store, _: CommandArgs) async throws -> Any in
             s.options.saved.map { ["name": $0.name, "symbol": $0.symbol, "legs": $0.legs.enumerated().map { legInfo($1, $0) }] as [String: Any] }
@@ -210,4 +213,15 @@ enum OptionsCommands {
 
 extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
+}
+
+extension OptionsCommands {
+    /// Opens the Options window on the builder's strategy. The window shows the chart's symbol and loading another
+    /// symbol's chain starts a new strategy, so a strategy built for another symbol (build_strategy with symbol) puts
+    /// that symbol on the chart first, as load_strategy does; otherwise the window would replace it with an empty one.
+    @MainActor static func showOptions(_ s: Store) {
+        let sym = s.options.strategy.symbol
+        if !s.options.strategy.legs.isEmpty, !sym.isEmpty, s.selectedSymbol != sym { s.selectedSymbol = sym }
+        s.panelRequest = PanelRequest(name: "options")
+    }
 }
