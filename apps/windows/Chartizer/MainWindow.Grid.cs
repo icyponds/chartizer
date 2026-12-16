@@ -60,7 +60,10 @@ public sealed partial class MainWindow
     /// <summary>Draws every chart at its frame; the active one is outlined when there are several.</summary>
     private void PaintGrid(CanvasControl sender, CanvasDrawingSession ds)
     {
+        var before = frames;
         frames = Frames(sender.ActualWidth, sender.ActualHeight);
+        // The legend and the source label follow the active chart when the frames move (a resize, a divider drag).
+        if (!before.SequenceEqual(frames)) DispatcherQueue.TryEnqueue(() => PlaceLegend());
         SyncCrosshair();
         for (var i = 0; i < cells.Count && i < frames.Count; i++)
         {
@@ -79,6 +82,9 @@ public sealed partial class MainWindow
                     string legend;
                     lock (chartLock) legend = Native.Legend(cells[i]);
                     ds.DrawText(legend, 12, 8, IsDark ? Microsoft.UI.Colors.Gainsboro : Microsoft.UI.Colors.DimGray, CellLegendFormat);
+                    string sym;
+                    lock (chartLock) sym = Native.Symbol(cells[i]);
+                    DrawCellSource(ds, sym, f);
                 }
             }
         }
@@ -239,6 +245,48 @@ public sealed partial class MainWindow
     {
         var f = cells.Count > 1 && active < frames.Count ? frames[active] : new Windows.Foundation.Rect(0, 0, 0, 0);
         LegendPanel.Margin = new Thickness(12 + f.X, 8 + f.Y, 0, 0);
+        // The source label: bottom left of the active chart (a grid's other charts draw theirs, DrawCellSource).
+        if (sourceBadge != null)
+            sourceBadge.Margin = cells.Count > 1 && active < frames.Count
+                ? new Thickness(f.X < 1 ? 56 : f.X + 12, 0, 0, Math.Max(0, ChartGrid.ActualHeight - f.Bottom) + 46)
+                : new Thickness(56, 0, 0, 46);
+    }
+
+    /// <summary>A grid's other charts' source labels by symbol, with when each was read (Environment.TickCount64).</summary>
+    private readonly Dictionary<string, (string? Label, long At)> cellSources = new();
+    private static readonly CanvasTextFormat CellSourceFormat = new()
+    {
+        FontFamily = "Segoe UI Variable Text", FontSize = 12, WordWrapping = CanvasWordWrapping.NoWrap,
+        TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis,
+    };
+
+    /// <summary>The source label of a grid's other chart (the core's source::label, no network: what served its last
+    /// poll), read at most once a second per symbol however often the grid paints.</summary>
+    private string? CellSourceLabel(string symbol)
+    {
+        var now = Environment.TickCount64;
+        if (cellSources.TryGetValue(symbol, out var c) && now - c.At < 1000) return c.Label;
+        if (cellSources.Count > 64) cellSources.Clear();
+        var label = (string?)Call(new { fn = "sourceLabel", symbol })?["label"];
+        cellSources[symbol] = (label, now);
+        return label;
+    }
+
+    /// <summary>A grid's other chart's source label where the active one's badge sits: bottom left, above the time
+    /// axis and the lowest row of event bubbles (46 px), clear of the drawing strip at the area's left edge.</summary>
+    private void DrawCellSource(CanvasDrawingSession ds, string symbol, Windows.Foundation.Rect f)
+    {
+        if (CellSourceLabel(symbol) is not { Length: > 0 } text) return;
+        var left = f.X < 1 ? 56.0 : 12.0;
+        var maxW = f.Width - left - 12 - 20;
+        const double h = 21;
+        var y = f.Height - 46 - h;
+        if (maxW < 30 || y < 0) return;
+        using var layout = new CanvasTextLayout(ds, text, CellSourceFormat, (float)maxW, (float)h);
+        var w = layout.LayoutBounds.Width + 20;
+        var bg = IsDark ? Microsoft.UI.ColorHelper.FromArgb(217, 40, 40, 40) : Microsoft.UI.ColorHelper.FromArgb(217, 250, 250, 250);
+        ds.FillRoundedRectangle((float)left, (float)y, (float)w, (float)h, 10, 10, bg);
+        ds.DrawTextLayout(layout, (float)left + 10, (float)y + 2, IsDark ? Microsoft.UI.Colors.Gainsboro : Microsoft.UI.Colors.DimGray);
     }
 
     /// <summary>Loads chart <paramref name="i"/>'s bars (the active one goes through Load).</summary>

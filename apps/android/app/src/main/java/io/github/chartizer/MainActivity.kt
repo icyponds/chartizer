@@ -566,6 +566,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
         IndexFeedChip(model, demo, popup == "index-feed", indexFeedHook)
         if (compareDialog) CompareDialog(model, demo) { compareDialog = false }
         eventCard?.let { EventCard(it) { eventCard = null } }
+        val cellSources = rememberCellSources(model)
         Box(Modifier.fillMaxSize().padding(horizontal = 8.dp).padding(bottom = 8.dp)) {
             Surface(shape = MaterialTheme.shapes.large, tonalElevation = 1.dp, modifier = Modifier.fillMaxSize()) {
                 Canvas(
@@ -633,6 +634,11 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                                         color = if (model.dark) android.graphics.Color.LTGRAY else android.graphics.Color.DKGRAY
                                     })
                                 }
+                                // A grid: every chart its own source label (a single chart has SourceLabel below).
+                                if (model.cells.size > 1) {
+                                    val sym = Core.take(Core.lib.cz_chart_symbol(hd)) ?: ""
+                                    cellSources[sym]?.let { drawCellSource(nc, it, f[2], f[3], if (i == model.cells.size - 1) 96f else 14f, density, model.dark) }
+                                }
                                 nc.restore()
                             }
                         } finally { model.lock.unlock() }
@@ -645,7 +651,8 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
             }
             // The data source, bottom left of the chart above the time axis and the lowest row of event bubbles (the 24 dp
             // axis + events.rs LABEL_CLEARANCE), right of the drawing tools' edge.
-            SourceLabel(model, Modifier.align(Alignment.BottomStart).padding(start = 14.dp, end = 96.dp, bottom = 46.dp))
+            // In a grid each chart draws its own (drawCellSource; reading version recomposes when the grid changes).
+            if (model.version >= 0 && model.cells.size <= 1) SourceLabel(model, Modifier.align(Alignment.BottomStart).padding(start = 14.dp, end = 96.dp, bottom = 46.dp))
             SelectionBar(model, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp))
             if (drawing) DrawingTools(model, Modifier.align(Alignment.CenterStart).padding(start = 6.dp))
             if (query.isNotBlank()) SearchResults(model, query, demo, Modifier.align(Alignment.TopCenter), onFirst = { firstHit = it }) { sym ->
