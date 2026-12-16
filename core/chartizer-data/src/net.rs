@@ -103,6 +103,9 @@ pub fn send_in(session: &str, reset: bool, r: &Request) -> Result<(u16, Vec<u8>)
 
 #[cfg(feature = "native-http")]
 fn send_in_ureq(session: &str, reset: bool, r: &Request) -> Result<(u16, Vec<u8>), DataError> {
+    if let Some(e) = offline(r) {
+        return e;
+    }
     let agent = {
         let mut g = session_agents().lock().unwrap_or_else(|e| e.into_inner());
         if reset {
@@ -133,10 +136,25 @@ fn send_in_ureq(session: &str, reset: bool, r: &Request) -> Result<(u16, Vec<u8>
 
 /// Sends a request (through the shell's transport when one is set) and answers its status and body.
 pub fn send(r: &Request) -> Result<(u16, Vec<u8>), DataError> {
+    if let Some(e) = offline(r) {
+        return e;
+    }
     let via = transport().read().ok().and_then(|g| g.as_ref().map(|t| t(r)));
     let out = via.unwrap_or_else(|| ureq_send(r)).map_err(DataError::Network);
     log_request(r, &out);
     out
+}
+
+/// Debug hook `CHARTIZER_OFFLINE=1` (CI captures of the cache: a copy kept from an earlier run shown with no network):
+/// every request the core would send fails at once as a network error, logged like one. Read once.
+fn offline(r: &Request) -> Option<Result<(u16, Vec<u8>), DataError>> {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    if !*OFF.get_or_init(|| std::env::var("CHARTIZER_OFFLINE").is_ok_and(|v| !v.is_empty() && v != "0")) {
+        return None;
+    }
+    let out = Err(DataError::Network("offline (CHARTIZER_OFFLINE)".into()));
+    log_request(r, &out);
+    Some(out)
 }
 
 /// Debug hook `CHARTIZER_NET_LOG=<file>`: one line per request the core sends (seconds since 1970, method, host and
