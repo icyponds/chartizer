@@ -43,8 +43,8 @@ private fun logoCall(o: JSONObject): JSONObject? = call(o)?.let { runCatching { 
 
 private object LogoStore {
     val memory = LruCache<String, Bitmap>(600)
-    /** Whether a logo is dark ink on transparency (it then gets a light disc on dark themes). */
-    val ink = HashMap<String, Boolean>()
+    /** Each logo's ink (dark ink gets a light disc on dark themes, light ink a dark disc on light themes). */
+    val ink = HashMap<String, LogoInk>()
     val misses = HashSet<String>()
     val kinds = LruCache<String, JSONObject>(2000)
     /** At most 4 downloads at a time. */
@@ -111,19 +111,14 @@ private object LogoStore {
         return bmp
     }
 
-    fun isDarkInk(key: String, bmp: Bitmap): Boolean = ink.getOrPut(key) {
+    /** How the logo's ink reads against a disc (LogoInk.kt), measured once per logo on 24 × 24 pixels. */
+    fun inkOf(key: String, bmp: Bitmap): LogoInk = ink.getOrPut(key) {
         val n = 24
         val s = Bitmap.createScaledBitmap(bmp, n, n, true)
-        var lum = 0.0; var weight = 0.0; var transparent = 0
-        for (y in 0 until n) for (x in 0 until n) {
-            val c = s.getPixel(x, y)
-            val a = (c ushr 24 and 0xFF) / 255.0
-            if (a < 0.1) { transparent++; continue }
-            val r = (c shr 16 and 0xFF) / 255.0; val g = (c shr 8 and 0xFF) / 255.0; val b = (c and 0xFF) / 255.0
-            lum += (0.2126 * r + 0.7152 * g + 0.0722 * b) * a; weight += a
-        }
-        // An opaque logo (its own background) looks fine on any disc; keep the light one for it too.
-        if (transparent < n * n / 10) true else weight > 0 && lum / weight < 0.4
+        val px = IntArray(n * n)
+        s.getPixels(px, 0, n, 0, 0, n, n)
+        if (s !== bmp) s.recycle()
+        logoInk(px)
     }
 }
 
@@ -190,9 +185,10 @@ private fun RemoteLogo(k: JSONObject, size: Dp) {
     LaunchedEffect(key, changed) { LogoStore.load(key, urls)?.let { img = it } }
     val bmp = img
     if (bmp == null) { LetterLogo(key.removePrefix("coin-").take(1), size); return }
-    // Dark themes: no white disc, unless the logo itself is dark ink on transparency, which would vanish.
+    // A disc the ink shows on (logoDisc): white on light themes unless the logo is light ink on transparency (QQQ),
+    // which would vanish; on dark themes a light disc only for dark ink.
     val dark = MaterialTheme.colorScheme.surface.let { (it.red + it.green + it.blue) / 3 < 0.5f }
-    val disc = if (!dark) Color.White else if (LogoStore.isDarkInk(key, bmp)) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.08f)
+    val disc = Color(logoDisc(dark, LogoStore.inkOf(key, bmp)))
     Box(Modifier.size(size).clip(CircleShape).background(disc), contentAlignment = Alignment.Center) {
         Image(bmp.asImageBitmap(), null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
     }
