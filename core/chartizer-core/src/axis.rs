@@ -115,6 +115,18 @@ pub fn time_labels(n: usize, time: impl Fn(usize) -> f64, tz: Tz, f: &Frame, plo
         }
     }
     let mut shown = chosen.unwrap_or_else(|| (2..=4u8).rev().find(|l| counts[*l as usize] >= 2).unwrap_or(2));
+    // A narrow intraday chart of a day or two (a phone's 15m chart): fewer than two day boundaries in view (one label
+    // at most) and the hours too many for a label each. Every 2nd, 3rd, 4th, 6th or 12th hour too, so the axis keeps
+    // its times.
+    // Counted where a label can go (not within 16 points of the plot's edges, where it is left out below); the
+    // series' first bar counts as a year boundary but is no day change.
+    let placeable = |i: usize| f.x(i as f64) > plot.x + 16.0 && f.x(i as f64) < plot.max_x() - 16.0;
+    let days = (lo..hi).zip(&levels).filter(|(i, l)| **l >= 2 && *i > 0 && placeable(*i)).count();
+    let mut hour_step = 1;
+    if shown >= 2 && days < 2 && counts[1] >= 2 {
+        shown = 1;
+        hour_step = [2u32, 3, 4, 6, 12].into_iter().find(|s| plot.w / (counts[1] as f64 / *s as f64) >= MIN_GAP).unwrap_or(12);
+    }
     let mut month_step = 1;
     if shown == 4 {
         let months = counts[3];
@@ -133,6 +145,9 @@ pub fn time_labels(n: usize, time: impl Fn(usize) -> f64, tz: Tz, f: &Frame, plo
             continue;
         }
         if l == 3 && month_step > 1 && (dates[i - first].month() - 1) % month_step != 0 {
+            continue;
+        }
+        if l == 1 && hour_step > 1 && dates[i - first].hour() % hour_step != 0 {
             continue;
         }
         let x = f.x(i as f64);
