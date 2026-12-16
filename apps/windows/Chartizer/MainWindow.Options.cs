@@ -71,12 +71,14 @@ public sealed partial class MainWindow
         var legs = new StackPanel { Spacing = 4 };
         string ops = "[]";
         var payoff = new CanvasControl { Height = 260, HorizontalAlignment = HorizontalAlignment.Stretch };
+        // Set once Refresh exists (a lambda here can't call a local function that uses locals declared after it).
+        Action? refreshAgain = null;
         payoff.Draw += (s, a) =>
         {
             ChartPainter.Paint(a.DrawingSession, s, ops);
             // Drawn at another width than the one the payoff was worked out for (it was clipped on the right when
             // an agent's strategy arrived before the panel's layout): work it out again at this width.
-            if (s.ActualWidth > 1 && Math.Abs(s.ActualWidth - payW) > 1) { payW = s.ActualWidth; _ = Refresh(); }
+            if (s.ActualWidth > 1 && Math.Abs(s.ActualWidth - payW) > 1) { payW = s.ActualWidth; refreshAgain?.Invoke(); }
         };
         var daysSlider = new Slider { Minimum = 0, Maximum = 30, StepFrequency = 1 };
         var daysLabel = new TextBlock { FontSize = 12 };
@@ -125,6 +127,7 @@ public sealed partial class MainWindow
             else if (last == null) ShowError(r);
             if (again) { again = false; await Refresh(); }
         }
+        refreshAgain = () => _ = Refresh();
 
         void ShowError(JsonObject? r)
         {
