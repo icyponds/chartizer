@@ -280,7 +280,7 @@ fn bar_card(title: &str, make: BarParts) -> gtk::Box {
                     let l = gtk::Label::builder().label(text).css_classes(["caption", "numeric"]).build();
                     if *key == "surpriseText" {
                         if let Some(s) = g["surprise"].as_f64() {
-                            l.set_markup(&format!("<span foreground='{}'>{text}</span>", if s >= 0.0 { fin_view::GREEN } else { fin_view::RED }));
+                            l.set_markup(&format!("<span foreground='{}'>{}</span>", if s >= 0.0 { fin_view::GREEN } else { fin_view::RED }, crate::esc(text)));
                         }
                     } else if *key == "estimateText" || g[*key].is_null() {
                         l.add_css_class("dim-label");
@@ -519,7 +519,7 @@ fn dividends(f: &Rc<Financials>, data: Rc<(Vec<ChartEvent>, Vec<Split>)>, dark: 
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
     let v = fin_view::dividends_parts(f, &data.0, &data.1, false, 0, 0, 10, 600.0, dark, None, now).0;
     if let Some(e) = v["empty"].as_str() {
-        root.append(&adw::StatusPage::builder().icon_name("office-calendar-symbolic").title(e).build());
+        root.append(&adw::StatusPage::builder().icon_name("x-office-calendar-symbolic").title(e).build());
         return root;
     }
     let stats = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).min_children_per_line(2).max_children_per_line(5).column_spacing(12).row_spacing(12).homogeneous(true).build();

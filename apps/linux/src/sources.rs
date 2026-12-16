@@ -253,7 +253,7 @@ fn run(req: Value, done: impl FnOnce(Value) + 'static) {
 pub fn page(_dialog: &adw::PreferencesDialog, _state: &Shared, ui: &Rc<Ui>) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder().title("Data sources").name("data-sources").icon_name("network-server-symbolic").build();
     let list = call(json!({"fn": "brokerList"}));
-    let group = adw::PreferencesGroup::builder().title("Brokers").description(list["footer"].as_str().unwrap_or("")).build();
+    let group = adw::PreferencesGroup::builder().title("Brokers").description(crate::esc(list["footer"].as_str().unwrap_or(""))).build();
     let reset_btn = gtk::Button::builder().label("Reset order").valign(gtk::Align::Center).css_classes(["flat"]).build();
     group.set_header_suffix(Some(&reset_btn));
     page.add(&group);
@@ -286,7 +286,7 @@ pub fn page(_dialog: &adw::PreferencesDialog, _state: &Shared, ui: &Rc<Ui>) -> a
 /// layouts and watchlists aren't in it.
 fn cache_group() -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder().title("Cache").description("Downloaded financials, chart events, SEC filings and market lists, kept to load faster. Capped in size; the least recently used go first.").build();
-    let row = adw::ActionRow::builder().title("Cached data").build();
+    let row = adw::ActionRow::builder().use_markup(false).title("Cached data").build();
     let clear = gtk::Button::builder().label("Clear cache").valign(gtk::Align::Center).css_classes(["flat", "destructive-action"]).build();
     row.add_suffix(&clear);
     let show = {
@@ -310,7 +310,7 @@ fn cache_group() -> adw::PreferencesGroup {
 fn damaged_row() -> adw::ActionRow {
     let ask = |f: &str| chartizer_ffi::call(&json!({"fn": f, "dir": config_dir().display().to_string()}))["text"].as_str().unwrap_or("").to_string();
     let text = ask("swift.userFilesAside");
-    let row = adw::ActionRow::builder().title(&text).visible(!text.is_empty()).build();
+    let row = adw::ActionRow::builder().use_markup(false).title(&text).visible(!text.is_empty()).build();
     let remove = gtk::Button::builder().label("Remove…").valign(gtk::Align::Center).css_classes(["flat", "destructive-action"]).build();
     row.add_suffix(&remove);
     let weak = row.downgrade();
@@ -338,8 +338,8 @@ fn damaged_row() -> adw::ActionRow {
 /// FRED: the API key (masked, never shown again once saved), Remove, and FRED's page for a free key.
 fn fred_group(ui: &Rc<Ui>) -> adw::PreferencesGroup {
     let st = chartizer_ffi::call(&json!({"fn": "fredStatus"}));
-    let group = adw::PreferencesGroup::builder().title("FRED").description(st["blurb"].as_str().unwrap_or("")).build();
-    let row = adw::PasswordEntryRow::builder().title(st["title"].as_str().unwrap_or("FRED API key")).show_apply_button(true).build();
+    let group = adw::PreferencesGroup::builder().title("FRED").description(crate::esc(st["blurb"].as_str().unwrap_or(""))).build();
+    let row = adw::PasswordEntryRow::builder().use_markup(false).title(st["title"].as_str().unwrap_or("FRED API key")).show_apply_button(true).build();
     let remove = gtk::Button::builder().label("Remove").valign(gtk::Align::Center).css_classes(["flat", "destructive-action"]).build();
     let get = gtk::Button::builder().label("Get a free key").valign(gtk::Align::Center).css_classes(["flat"]).build();
     group.set_header_suffix(Some(&get));
@@ -408,7 +408,7 @@ fn broker_row(r: &Value, l: &Value, ui: &Rc<Ui>, open: &Rc<RefCell<Option<String
     let id = r["id"].as_str().unwrap_or("").to_string();
     let title = r["title"].as_str().unwrap_or("").to_string();
     let st = &r["status"];
-    let row = adw::ExpanderRow::builder()
+    let row = adw::ExpanderRow::builder().use_markup(false)
         .title(format!("{}. {title}", r["position"].as_u64().unwrap_or(0)))
         .subtitle(st["label"].as_str().unwrap_or(""))
         .expanded(open.borrow().as_deref() == Some(id.as_str()))
@@ -479,10 +479,10 @@ fn broker_row(r: &Value, l: &Value, ui: &Rc<Ui>, open: &Rc<RefCell<Option<String
         let key = fl["key"].as_str().unwrap_or("").to_string();
         let label = fl["label"].as_str().unwrap_or("");
         let w: gtk::Widget = match fl["kind"].as_str().unwrap_or("text") {
-            "secret" => adw::PasswordEntryRow::builder().title(label).build().upcast(),
-            "toggle" => adw::SwitchRow::builder().title(label).build().upcast(),
+            "secret" => adw::PasswordEntryRow::builder().use_markup(false).title(label).build().upcast(),
+            "toggle" => adw::SwitchRow::builder().use_markup(false).title(label).build().upcast(),
             _ => {
-                let e = adw::EntryRow::builder().title(label).build();
+                let e = adw::EntryRow::builder().use_markup(false).title(label).build();
                 if let Some(p) = fl["placeholder"].as_str().filter(|p| !p.is_empty()) {
                     e.set_text(p);
                 }
@@ -515,7 +515,7 @@ fn broker_row(r: &Value, l: &Value, ui: &Rc<Ui>, open: &Rc<RefCell<Option<String
             message.set_visible(!s.is_empty());
         }
     };
-    let code = adw::EntryRow::builder().title(r["codeLabel"].as_str().unwrap_or("Code")).visible(r["signingIn"] == true).build();
+    let code = adw::EntryRow::builder().use_markup(false).title(r["codeLabel"].as_str().unwrap_or("Code")).visible(r["signingIn"] == true).build();
     let finish = gtk::Button::builder().label("Finish").valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
     code.add_suffix(&finish);
     let buttons = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).margin_start(12).margin_end(12).margin_top(8).margin_bottom(8).build();

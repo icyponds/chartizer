@@ -338,9 +338,19 @@ fn load_compares(c: &mut Session, demo: bool) {
             })
         })
         .collect();
+    // A fetch that failed (several at once can be refused for a moment) is tried once more, alone; still failing,
+    // the compare is marked so its chip says so instead of "loading…" for good.
     for h in handles {
-        if let Ok((sym, Ok(b))) = h.join() {
-            c.set_compare_bars(&sym, b);
+        let Ok((sym, b)) = h.join() else { continue };
+        let b = match b {
+            Ok(b) if !b.is_empty() => Ok(b),
+            _ if demo => b,
+            _ => chartizer_data::bars(&sym, iv, eth),
+        };
+        match b {
+            Ok(b) if !b.is_empty() => c.set_compare_bars(&sym, b),
+            Ok(_) => c.set_compare_error(&sym, "No data"),
+            Err(e) => c.set_compare_error(&sym, &e.to_string()),
         }
     }
 }
@@ -597,7 +607,8 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
 /// keeps those symbols live (websocket trades for crypto, polling for the rest at pace.rs's pace; `visible` false: a
 /// minimised or hidden window, nothing asked or streamed) → `{"ok":true}`; `{"fn":"streamWait","ms"?:30000}` blocks until
 /// something changed (or `ms` passed) and answers like `streamPoll` (shells loop on it off the UI thread);
-/// `{"fn":"streamPoll"}` → `{"quotes":{"SYM":[price, previousClose, ext or null, extLabel ("pre" / "post") or null]},"flash":{"SYM":"up"|"down"},"streaming":[…],
+/// `{"fn":"streamPoll"}` → `{"quotes":{"SYM":[price, previousClose, ext or null, extLabel ("pre" / "post") or null]},"missing":{"SYM":"FRED key needed"} (rows
+/// with no quote and the reason to show in their place),"flash":{"SYM":"up"|"down"},"streaming":[…],
 /// "style":{"up","down","strength","half","stepMs"}}` (call a few times a second; flash a row's background in `up` /
 /// `down` at `strength` opacity for `stepMs`, then at `strength × half` for `stepMs`, then clear);
 /// `{"fn":"streamInject","symbol","price","previousClose"?,"ext"?,"extLabel"?}` (demo ticks, with a pre / post-market price) and `{"fn":"streamFlash","symbol","up"}` (a

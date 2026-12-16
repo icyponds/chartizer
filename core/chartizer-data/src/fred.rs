@@ -39,6 +39,14 @@ fn key() -> Option<String> {
     key_slot().read().ok()?.clone()
 }
 
+/// A watchlist row's short reason for a FRED series without a quote where `needs_key` (Linux, Windows, Android).
+pub const NEED_KEY_SHORT: &str = "FRED key needed";
+
+/// Whether FRED series can't load here until a key is set: no public download on this platform and no key.
+pub fn needs_key() -> bool {
+    !public_download() && key().is_none()
+}
+
 /// The person's FRED API key, as the shell read it from the secure store or Settings set it (None or empty forgets
 /// it). Series fetched before are fetched again.
 pub fn set_key(k: Option<&str>) {

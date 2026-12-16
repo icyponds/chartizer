@@ -81,6 +81,17 @@ thread_local! {
     static HOOKS_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Text for a place GTK reads as Pango markup (preferences group titles and descriptions, a label's `set_markup`):
+/// "&", "<" and ">" escaped, so "8 EMAs & MAs" shows instead of a blank heading and a markup warning.
+pub(crate) fn esc(s: &str) -> String {
+    glib::markup_escape_text(s).to_string()
+}
+
+/// A toast showing `text` as is (toasts read their title as markup by default).
+pub(crate) fn toast(text: &str) -> adw::Toast {
+    adw::Toast::builder().title(text).use_markup(false).build()
+}
+
 pub(crate) fn env(k: &str) -> Option<String> {
     if HOOKS_OFF.with(|h| h.get()) && !matches!(k, "CHARTIZER_DEMO" | "CHARTIZER_DARK") {
         return None;
@@ -214,9 +225,9 @@ pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
                 zoom::restore(&mut st.s, i);
                 fetch_extras = true;
             }
-            Ok(Ok(_)) => ui.toast.add_toast(adw::Toast::new(&format!("No data for {}", display(&symbol)))),
+            Ok(Ok(_)) => ui.toast.add_toast(crate::toast(&format!("No data for {}", display(&symbol)))),
             Ok(Err(e)) => {
-                ui.toast.add_toast(adw::Toast::new(&format!("{}: {e}", display(&symbol))));
+                ui.toast.add_toast(crate::toast(&format!("{}: {e}", display(&symbol))));
                 // Offline or blocked: show generated bars so the chart is never blank in a screenshot.
                 if env("CHARTIZER_SCREENSHOT").is_some() {
                     st.s.set_bars(demo_bars(600, 42, interval));
@@ -270,22 +281,42 @@ pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
     });
 }
 
-fn screenshot(ui: &Ui, path: &str) {
+/// Saves the window as a PNG and quits. A capture that comes back empty (the window not mapped or not sized yet, no
+/// render node, no renderer: two CI shots were lost that way, the app quitting without a word) is said on stderr and
+/// tried again, up to 20 times 250 ms apart, before giving up.
+fn screenshot(ui: &Rc<Ui>, path: &str) {
+    screenshot_try(ui.clone(), path.to_string(), 20);
+}
+
+fn screenshot_try(ui: Rc<Ui>, path: String, tries: u32) {
     let w = &ui.window;
-    let (width, height) = (w.width() as f64, w.height() as f64);
-    let paintable = gtk::WidgetPaintable::new(Some(w));
-    let snap = gtk::Snapshot::new();
-    paintable.snapshot(&snap, width, height);
-    if let (Some(node), Some(renderer)) = (snap.to_node(), w.renderer()) {
-        let tex = renderer.render_texture(&node, None);
-        match tex.save_to_png(path) {
-            Ok(_) => println!("saved {path}"),
-            Err(e) => eprintln!("screenshot failed: {e}"),
+    let res = capture_png(w, &path);
+    match res {
+        Ok(()) => println!("saved {path}"),
+        Err(why) if tries > 1 => {
+            eprintln!("screenshot {path}: {why}; trying again");
+            glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || screenshot_try(ui, path, tries - 1));
+            return;
         }
+        Err(why) => eprintln!("screenshot failed: {path}: {why}"),
     }
     if let Some(app) = w.application() {
         app.quit();
     }
+}
+
+fn capture_png(w: &adw::ApplicationWindow, path: &str) -> Result<(), String> {
+    let (width, height) = (w.width() as f64, w.height() as f64);
+    if !w.is_mapped() || width < 1.0 || height < 1.0 {
+        return Err(format!("window not shown yet ({width}x{height})"));
+    }
+    let paintable = gtk::WidgetPaintable::new(Some(w));
+    let snap = gtk::Snapshot::new();
+    paintable.snapshot(&snap, width, height);
+    let node = snap.to_node().ok_or("nothing drawn")?;
+    let renderer = w.renderer().ok_or("no renderer")?;
+    let tex = renderer.render_texture(&node, None);
+    tex.save_to_png(path).map_err(|e| e.to_string())
 }
 
 /// Resubscribes the live quotes to the current watchlist (lists.rs).
@@ -362,6 +393,8 @@ pub(crate) fn fill_list(state: &Shared, ui: &Rc<Ui>) {
             price.set_label(&fmt(q.price));
             lists::set_ext(&ext, q);
             chg.set_markup(&lists::change_markup(q, dark));
+        } else {
+            lists::show_missing(s, &price, &ext);
         }
         hb.append(&last);
         hb.append(&chg);
@@ -1145,4 +1178,17 @@ fn main() -> glib::ExitCode {
     let app = adw::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::NON_UNIQUE).build();
     app.connect_activate(build);
     app.run_with_args::<&str>(&[])
+}
+
+#[cfg(test)]
+mod tests {
+    /// Group titles and toasts are Pango markup: the core's "8 EMAs & MAs" blanked its heading on Linux.
+    #[test]
+    fn escaped_text_parses_as_markup_and_reads_back() {
+        assert!(gtk::pango::parse_markup("8 EMAs & MAs", '\0').is_err());
+        for t in ["8 EMAs & MAs", "P&L on <date>", "a > b", "Plain"] {
+            let (_, text, _) = gtk::pango::parse_markup(&super::esc(t), '\0').expect("valid markup");
+            assert_eq!(text, t);
+        }
+    }
 }

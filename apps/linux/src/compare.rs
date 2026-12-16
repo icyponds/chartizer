@@ -20,11 +20,8 @@ pub fn refresh(state: &Shared, ui: &Rc<Ui>) {
     for c in v["compares"].as_array().cloned().unwrap_or_default() {
         let sym = c["symbol"].as_str().unwrap_or_default().to_string();
         let color = c["color"].as_str().unwrap_or("#888888");
-        let change = match c["change"].as_f64() {
-            Some(p) => format!("{p:+.2}%"),
-            None if c["loaded"].as_bool() == Some(true) => "–".into(),
-            None => "loading…".into(),
-        };
+        // The core's text: the change over the bars in view (the axis tag's number), "loading…" or "unavailable".
+        let change = c["changeText"].as_str().unwrap_or("").to_string();
         let name = c["display"].as_str().unwrap_or(&sym).to_string();
         for (target, chip) in [(&ui.compare_chips, true), (&ui.compare_list, false)] {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -78,7 +75,13 @@ pub fn fetch(state: &Shared, ui: &Rc<Ui>) {
                 Ok(Ok(bars)) if !bars.is_empty() && state.borrow().s.interval == interval => {
                     state.borrow_mut().s.set_compare_bars(&sym, bars);
                 }
-                Ok(Err(e)) => ui.toast.add_toast(adw::Toast::new(&format!("{}: {e}", chartizer_core::symbols::display(&sym)))),
+                Ok(Err(e)) => {
+                    if state.borrow().s.interval == interval {
+                        state.borrow_mut().s.set_compare_error(&sym, &e.to_string());
+                    }
+                    ui.toast.add_toast(crate::toast(&format!("{}: {e}", chartizer_core::symbols::display(&sym))));
+                }
+                Ok(Ok(_)) if state.borrow().s.interval == interval => state.borrow_mut().s.set_compare_error(&sym, "No data"),
                 _ => {}
             }
             refresh(&state, &ui);

@@ -1,7 +1,10 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 
 namespace Chartizer;
 
@@ -82,13 +85,54 @@ public sealed partial class MainWindow
 
     private void ApplyAppearance()
     {
-        if (Environment.GetEnvironmentVariable("CHARTIZER_DARK") is { Length: > 0 }) return;
+        if (Environment.GetEnvironmentVariable("CHARTIZER_DARK") is { Length: > 0 }) { ApplyWindowTheme(); return; }
         Root.RequestedTheme = (string?)Cmd(new { cmd = "prefs" })?["appearance"] switch
         {
             "light" => ElementTheme.Light,
             "dark" => ElementTheme.Dark,
             _ => ElementTheme.Default,
         };
+        ApplyWindowTheme();
+    }
+
+    /// <summary>The app's theme at start (App.xaml.cs), from prefs.json's "appearance" (and the CHARTIZER_PREFS debug
+    /// hook): the backdrop, the window frame and every brush read from the app's resources follow the app's theme,
+    /// which can only be set before the first window, not the element theme set above.</summary>
+    internal static ApplicationTheme? SavedAppTheme()
+    {
+        string? appearance = null;
+        try { if (File.Exists(PrefsPath) && JsonNode.Parse(File.ReadAllText(PrefsPath)) is JsonObject p) appearance = (string?)p["appearance"]; } catch (Exception) { }
+        try { if (Environment.GetEnvironmentVariable("CHARTIZER_PREFS") is { Length: > 0 } j && JsonNode.Parse(j) is JsonObject d && d["appearance"] is JsonNode a) appearance = (string?)a; } catch (Exception) { }
+        return appearance switch { "dark" => ApplicationTheme.Dark, "light" => ApplicationTheme.Light, _ => null };
+    }
+
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    /// <summary>The window around the content in the theme it shows: the frame (DWM immersive dark mode), the caption
+    /// buttons, and, when the theme was changed after start (the app's theme is fixed then), a solid background in
+    /// place of the backdrop, which follows the app's theme.</summary>
+    private void ApplyWindowTheme()
+    {
+        var dark = IsDark;
+        var appDark = Application.Current.RequestedTheme == ApplicationTheme.Dark;
+        Root.Background = dark == appDark ? null : new SolidColorBrush(dark ? Windows.UI.Color.FromArgb(255, 32, 32, 32) : Windows.UI.Color.FromArgb(255, 243, 243, 243));
+        try
+        {
+            var on = dark ? 1 : 0;
+            DwmSetWindowAttribute(WinRT.Interop.WindowNative.GetWindowHandle(this), 20, ref on, sizeof(int)); // DWMWA_USE_IMMERSIVE_DARK_MODE
+        }
+        catch (Exception) { }
+        var tb = AppWindow.TitleBar;
+        var fg = dark ? Colors.White : Colors.Black;
+        tb.ButtonBackgroundColor = Colors.Transparent;
+        tb.ButtonInactiveBackgroundColor = Colors.Transparent;
+        tb.ButtonForegroundColor = fg;
+        tb.ButtonInactiveForegroundColor = dark ? Windows.UI.Color.FromArgb(255, 150, 150, 150) : Windows.UI.Color.FromArgb(255, 120, 120, 120);
+        tb.ButtonHoverForegroundColor = fg;
+        tb.ButtonHoverBackgroundColor = dark ? Windows.UI.Color.FromArgb(24, 255, 255, 255) : Windows.UI.Color.FromArgb(16, 0, 0, 0);
+        tb.ButtonPressedForegroundColor = fg;
+        tb.ButtonPressedBackgroundColor = dark ? Windows.UI.Color.FromArgb(14, 255, 255, 255) : Windows.UI.Color.FromArgb(10, 0, 0, 0);
     }
 
     private void SetPref(JsonObject change)

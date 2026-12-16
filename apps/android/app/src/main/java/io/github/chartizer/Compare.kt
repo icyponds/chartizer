@@ -25,11 +25,8 @@ import org.json.JSONObject
 
 fun hexColor(hex: String): Color = runCatching { Color(android.graphics.Color.parseColor(hex.take(7))) }.getOrDefault(Color.Gray)
 
-private fun changeText(c: JSONObject): String = when {
-    c.has("change") && !c.isNull("change") -> "%+.2f%%".format(c.getDouble("change"))
-    c.optBoolean("loaded") -> "–"
-    else -> "loading…"
-}
+/** The core's text: the change over the bars in view (the axis tag's number), "loading…" or "unavailable". */
+private fun changeText(c: JSONObject): String = c.optString("changeText")
 
 /** Adds a compare symbol or formula and fetches its bars off the main thread. */
 fun ChartModel.addCompare(sym: String, demo: Boolean, scope: kotlinx.coroutines.CoroutineScope): Boolean {

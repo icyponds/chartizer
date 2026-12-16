@@ -51,10 +51,21 @@ pub fn label(symbol: &str) -> Option<String> {
 pub const FEED_CAP: &str = "CoinMarketCap · CoinGecko · DefiLlama";
 
 /// "Coinbase · BTC/USD · spot · live": the market a crypto symbol reads (the Feed pick `feed`, else its own exchange),
-/// or "No exchange lists …" when none does.
+/// or "No exchange lists …" when the exchanges' lists say none does. While the named exchange's list isn't in (not
+/// fetched yet, or its fetch failed) the symbol's own exchange and market, "Hyperliquid · BTC/USD · perp": the BTC
+/// perpetual's label read "No exchange lists BTCUSD.P" on Android before the lists came.
 pub fn crypto_text(symbol: &str, d: &Directory, feed: Option<&str>) -> String {
-    match d.resolve(feed.unwrap_or(symbol)) {
-        Some(p) => format!("{} · live", p.label()),
+    let raw = feed.unwrap_or(symbol);
+    if let Some(p) = d.resolve(raw) {
+        return format!("{} · live", p.label());
+    }
+    let kind = if symbols::is_perp(raw) { "perp" } else { "spot" };
+    match symbols::crypto_parts(raw) {
+        Some((exch, base, quote)) => match chartizer_core::crypto::Venue::from_code(&exch) {
+            Some(v) if !d.lists(v) => format!("{} · {base}/{quote} · {kind}", v.title()),
+            None if !d.is_loaded() => format!("{base}/{quote} · {kind}"),
+            _ => format!("No exchange lists {}", symbols::display(symbol)),
+        },
         None => format!("No exchange lists {}", symbols::display(symbol)),
     }
 }

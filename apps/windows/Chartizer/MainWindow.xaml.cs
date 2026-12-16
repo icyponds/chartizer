@@ -105,7 +105,7 @@ public sealed partial class MainWindow : Window
         InitTabs();
         chart = Native.cz_chart_new(IsDark ? 1 : 0);
         InitGrid();
-        Root.ActualThemeChanged += (_, _) => { foreach (var h in cells) Native.cz_chart_set_dark(h, IsDark ? 1 : 0); Canvas.Invalidate(); FillQuotes(null); };
+        Root.ActualThemeChanged += (_, _) => { foreach (var h in cells) Native.cz_chart_set_dark(h, IsDark ? 1 : 0); Canvas.Invalidate(); FillQuotes(null); ApplyWindowTheme(); };
 
         using (var cat = JsonDocument.Parse(Native.Catalog()))
         {
@@ -273,7 +273,7 @@ public sealed partial class MainWindow : Window
     {
         if (json != null) SourceLabelQuoted();
         json ??= lastQuotes;
-        if (json == null) return;
+        if (json == null) { ShowMissing(); return; }
         lastQuotes = json;
         using var doc = JsonDocument.Parse(json);
         var dark = IsDark;
@@ -296,6 +296,7 @@ public sealed partial class MainWindow : Window
             r.Ext = a > 3 && q[2].ValueKind == JsonValueKind.Number && q[3].ValueKind == JsonValueKind.String
                 ? $"{q[3].GetString()} {Native.FormatPrice(q[2].GetDouble())}" : "";
         }
+        ShowMissing();
     }
 
     private void Watchlist_ItemClick(object sender, ItemClickEventArgs e)
@@ -334,6 +335,7 @@ public sealed partial class MainWindow : Window
         _ = LoadEventsAfter(chart);
         RefreshDrawTools();
         RefreshCompares();
+        LoadMissingCompares();
         SyncFeedButton();
         BuildIntervalChips();
         if (symbol != null || interval != null) FollowActive();

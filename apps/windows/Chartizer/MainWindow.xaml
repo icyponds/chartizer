@@ -47,7 +47,7 @@
                 </Button>
                 <Button x:Name="LayoutButton" Content="Layout" Click="LayoutButton_Click" ToolTipService.ToolTip="Saved layouts" />
                 <Button x:Name="CompareButton" Content="Compare" ToolTipService.ToolTip="Compare with other symbols or formulas" />
-                <Button Click="ChartSettings_Click" ToolTipService.ToolTip="Indicator and moving average settings">
+                <Button x:Name="ChartSettingsButton" Click="ChartSettings_Click" ToolTipService.ToolTip="Indicator and moving average settings">
                     <FontIcon Glyph="&#xE9E9;" FontSize="14" />
                 </Button>
                 <Button x:Name="FinancialsButton" Click="Financials_Click" ToolTipService.ToolTip="Financials (Ctrl+E)">
@@ -65,6 +65,13 @@
                 <Button x:Name="PrefsButton" Click="MoreSettings_Click" ToolTipService.ToolTip="Settings (Ctrl+,)">
                     <FontIcon Glyph="&#xE713;" FontSize="14" />
                 </Button>
+                <!-- Narrow windows: the buttons that don't fit move into this menu (FitHeader). -->
+                <DropDownButton x:Name="OverflowButton" Visibility="Collapsed" ToolTipService.ToolTip="More" MinWidth="0" Padding="8,4">
+                    <FontIcon Glyph="&#xE712;" FontSize="14" />
+                    <DropDownButton.Flyout>
+                        <MenuFlyout x:Name="OverflowMenu" Placement="Bottom" />
+                    </DropDownButton.Flyout>
+                </DropDownButton>
             </StackPanel>
         </Grid>
 

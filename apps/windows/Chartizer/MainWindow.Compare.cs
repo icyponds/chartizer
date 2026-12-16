@@ -53,6 +53,16 @@ public sealed partial class MainWindow
         return true;
     }
 
+    /// <summary>After a load: compares still without bars and not failed (added while the chart was loading) are
+    /// fetched now; a fetch that fails marks the compare (the core), so this runs once per load.</summary>
+    private void LoadMissingCompares()
+    {
+        var v = Cmd(new { cmd = "compares" });
+        if (v?["compares"]?.AsArray().Any(c => (bool?)c?["loaded"] != true && c?["error"] == null) != true) return;
+        _ = Ci.Run(() => { lock (chartLock) Native.Command(chart, $$"""{"cmd":"loadCompares","demo":{{(demo ? "true" : "false")}}}"""); })
+            .ContinueWith(_ => DispatcherQueue.TryEnqueue(() => { RefreshCompares(); Canvas.Invalidate(); }));
+    }
+
     /// <summary>Rebuilds the chips and the flyout's list from the core, and syncs the scale switches (a compare turns % on).</summary>
     private void RefreshCompares()
     {
@@ -65,7 +75,8 @@ public sealed partial class MainWindow
         {
             var sym = (string?)c!["symbol"] ?? "";
             var name = (string?)c["display"] ?? sym;
-            var change = c["change"] is JsonNode ch ? $"{(double)ch:+0.00;−0.00}%" : (bool?)c["loaded"] == true ? "–" : "loading…";
+            // The core's text: the change over the bars in view (the axis tag's number), "loading…" or "unavailable".
+            var change = (string?)c["changeText"] ?? "";
             var brush = new SolidColorBrush(ParseColor((string?)c["color"] ?? "#888888"));
             foreach (var chip in new[] { true, false })
             {
@@ -77,6 +88,7 @@ public sealed partial class MainWindow
                 ToolTipService.SetToolTip(remove, $"Remove {name}");
                 remove.Click += (_, _) => { Cmd(new { cmd = "removeCompare", symbol = sym }); SaveChartSettings(); RefreshCompares(); Canvas.Invalidate(); };
                 var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+                if ((string?)c["error"] is { Length: > 0 } why) ToolTipService.SetToolTip(panel, why);
                 panel.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 9, Height = 9, Fill = brush, VerticalAlignment = VerticalAlignment.Center });
                 var title = new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
                 if (chip) title.Foreground = brush;

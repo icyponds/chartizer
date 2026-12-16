@@ -91,6 +91,8 @@ class ChartModel(dark: Boolean, val filesDir: File) {
     /** Pre / post-market price and its label ("pre", "post") per symbol, and the D / EOD badge of delayed feeds. */
     var extQuotes by mutableStateOf(mapOf<String, Pair<Double, String>>())
     var delays by mutableStateOf(mapOf<String, String>())
+    /** Rows with no quote and the core's reason to show instead ("FRED key needed"; streamPoll's "missing"). */
+    var missingQuotes by mutableStateOf(mapOf<String, String>())
     /** The scale switches as the core reports them (Session::command "scale"), refreshed with every redraw. */
     var scale by mutableStateOf(JSONObject())
     /** Demo data (generated bars): the extras of volume profiles and net volume come from the same source. */

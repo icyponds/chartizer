@@ -66,6 +66,12 @@ fn source(s: &str) -> Source {
     }
 }
 
+/// Why `symbol` can have no quote here, known before asking (a watchlist row shows it in place of the price): a FRED
+/// series (FRED:UNRATE, UNRATE …) where FRED needs a key and none is set.
+pub fn missing_reason(symbol: &str) -> Option<&'static str> {
+    (source(symbol) == Source::Fred && fred::needs_key()).then_some(fred::NEED_KEY_SHORT)
+}
+
 fn cap_symbol(s: &str) -> String {
     format!("CRYPTOCAP:{}", symbols::cap_series(s).unwrap_or_default())
 }

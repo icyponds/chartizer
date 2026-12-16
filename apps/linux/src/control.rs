@@ -87,7 +87,7 @@ pub fn settings_group() -> adw::PreferencesGroup {
         .title("AI control")
         .description("Lets AI assistants on this computer use Chartizer through the chartizer-mcp bridge. Only this user account can connect; each change can be undone.")
         .build();
-    let row = adw::SwitchRow::builder().title("Allow AI control (MCP)").active(running()).build();
+    let row = adw::SwitchRow::builder().use_markup(false).title("Allow AI control (MCP)").active(running()).build();
     row.connect_active_notify(|r| set_enabled(r.is_active()));
     group.add(&row);
     group
@@ -417,7 +417,7 @@ pub(crate) fn run_session(state: &Shared, ui: &Rc<Ui>, mut q: Value, toast: bool
 }
 
 fn show_toast(state: &Shared, ui: &Rc<Ui>, name: &str) {
-    let t = adw::Toast::builder().title(format!("AI agent: {}", name.replace('_', " "))).button_label("Undo").timeout(6).build();
+    let t = adw::Toast::builder().title(format!("AI agent: {}", name.replace('_', " "))).use_markup(false).button_label("Undo").timeout(6).build();
     let (state, ui2) = (state.clone(), ui.clone());
     t.connect_button_clicked(move |_| {
         agent_undo(&state, &ui2, json!({"command": "undo"}));

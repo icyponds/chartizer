@@ -197,7 +197,7 @@ impl WatchlistFile {
     /// Applies one edit, given as JSON (the shells' common format):
     /// `{"op":"add","symbol":"AAPL","section":"STOCKS"?,"list":id?}`, `remove`, `move` (`from`, `to`),
     /// `moveToSection` (`symbol`, `section`?), `addSection` (`name`, `before`?), `renameSection` (`old`, `name`),
-    /// `removeSection` (`name`), `deleteSection` (`name`), `newList` (`name`, `id`), `renameList` (`id`, `name`),
+    /// `removeSection` (`name`), `deleteSection` (`name`), `newList` (`name`, `id`; an id in use selects that list), `renameList` (`id`, `name`),
     /// `deleteList` (`id`), `moveList` (`id`, `by`), `select` (`id`). Edits to the Portfolios list are ignored.
     /// Returns whether anything changed.
     pub fn apply(&mut self, op: &serde_json::Value) -> bool {
@@ -222,8 +222,12 @@ impl WatchlistFile {
             "deleteSection" if editable => w.delete_section_and_tickers(&st("name").unwrap_or_default()),
             "newList" => {
                 let name = st("name").map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or("New list".into());
+                // An id already used (the same edit applied twice, e.g. replayed on a file that kept the first) selects
+                // that list: two lists with one id showed twice in the tabs and couldn't be told apart.
                 if let Some(id) = st("id") {
-                    self.watchlists.push(Watchlist { id: id.clone(), name, symbols: vec![] });
+                    if !self.watchlists.iter().any(|w| w.id == id) {
+                        self.watchlists.push(Watchlist { id: id.clone(), name, symbols: vec![] });
+                    }
                     self.selected_list_id = Some(id);
                 }
             }

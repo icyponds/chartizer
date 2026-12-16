@@ -398,8 +398,12 @@ fn poll_locked(s: &mut Shared) -> Value {
         }
     }
     let streaming: Vec<&String> = s.symbols.iter().filter(|x| s.last_tick.get(*x).is_some_and(|t| t.elapsed() < Duration::from_secs(60))).collect();
+    // Rows that will have no quote, with the reason to show instead (a FRED series without the key FRED needs here).
+    let missing: serde_json::Map<String, Value> =
+        s.symbols.iter().filter(|x| !quotes.contains_key(*x)).filter_map(|x| crate::router::missing_reason(x).map(|r| (x.clone(), json!(r)))).collect();
     json!({
         "quotes": quotes,
+        "missing": missing,
         "flash": flashes.iter().filter(|(k, _)| s.symbols.contains(k)).map(|(k, up)| (k.clone(), json!(if *up { "up" } else { "down" }))).collect::<serde_json::Map<_, _>>(),
         "streaming": streaming,
         "style": {"up": flash::UP, "down": flash::DOWN, "strength": flash::STRENGTH, "half": flash::HALF, "stepMs": flash::STEP_MS},

@@ -87,7 +87,7 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
             }
             let mut sel = None;
             for p in v["portfolios"].as_array().into_iter().flatten() {
-                let row = adw::ActionRow::builder().title(glib::markup_escape_text(p["name"].as_str().unwrap_or(""))).subtitle(glib::markup_escape_text(p["summary"].as_str().unwrap_or(""))).build();
+                let row = adw::ActionRow::builder().use_markup(false).title(p["name"].as_str().unwrap_or("")).subtitle(p["summary"].as_str().unwrap_or("")).build();
                 if let Some(g) = p["gain"].as_f64() {
                     let l = gtk::Label::builder().css_classes(["numeric", "caption"]).build();
                     l.set_markup(&format!("<span foreground='{}'>{:+.1}%</span>", if g >= 0.0 { "#089981" } else { "#F23645" }, g));
@@ -178,7 +178,7 @@ fn edit(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, op: Value) -> Option<
     let lists = state.borrow().lists.to_json();
     let r = chartizer_ffi::call(&json!({"fn": "portfolioEdit", "file": ed.borrow().file, "op": op, "watchlists": lists}));
     if let Some(e) = r["error"].as_str() {
-        ui.toast.add_toast(adw::Toast::new(e));
+        ui.toast.add_toast(crate::toast(e));
         return Some(e.to_string());
     }
     if r["changed"].as_bool() == Some(true) {
@@ -218,8 +218,8 @@ fn editor(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, body: &gtk::Box, v:
     };
 
     // Name and symbol.
-    let g = adw::PreferencesGroup::builder().title("Portfolio").description(format!("Charts as {}  ·  geometric index {}", v["symbol"].as_str().unwrap_or(""), v["geoSymbol"].as_str().unwrap_or(""))).build();
-    let name = adw::EntryRow::builder().title("Name").text(v["name"].as_str().unwrap_or("")).show_apply_button(true).build();
+    let g = adw::PreferencesGroup::builder().title("Portfolio").description(crate::esc(&format!("Charts as {}  ·  geometric index {}", v["symbol"].as_str().unwrap_or(""), v["geoSymbol"].as_str().unwrap_or("")))).build();
+    let name = adw::EntryRow::builder().use_markup(false).title("Name").text(v["name"].as_str().unwrap_or("")).show_apply_button(true).build();
     {
         let (op, id) = (op.clone(), id.clone());
         name.connect_apply(move |e| op(json!({"op": "rename", "id": id, "name": e.text().to_string()}), true));
@@ -228,7 +228,7 @@ fn editor(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, body: &gtk::Box, v:
     page.add(&g);
 
     // Holdings.
-    let hg = adw::PreferencesGroup::builder().title("Holdings").description(v["weightSummary"].as_str().unwrap_or("")).build();
+    let hg = adw::PreferencesGroup::builder().title("Holdings").description(crate::esc(v["weightSummary"].as_str().unwrap_or(""))).build();
     let add = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("Add a holding").css_classes(["flat"]).build();
     {
         let (op, id) = (op.clone(), id.clone());
@@ -267,7 +267,7 @@ fn editor(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, body: &gtk::Box, v:
         if let Some(p) = h["pnl"].as_f64() {
             subtitle.push(format!("P&L {p:+.2}"));
         }
-        row.set_title(&glib::markup_escape_text(&subtitle.join("  ·  ")));
+        row.set_title(&subtitle.join("  ·  "));
         row.add_prefix(&sym);
         row.add_suffix(&w);
         row.add_suffix(&gtk::Label::new(Some("%")));
@@ -288,7 +288,7 @@ fn editor(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, body: &gtk::Box, v:
 
     // Start and rules.
     let sg = adw::PreferencesGroup::builder().title("Start and rules").build();
-    let start = adw::EntryRow::builder().title("Start date (YYYY-MM-DD)").text(v["startIso"].as_str().unwrap_or("").get(..10).unwrap_or("")).show_apply_button(true).build();
+    let start = adw::EntryRow::builder().use_markup(false).title("Start date (YYYY-MM-DD)").text(v["startIso"].as_str().unwrap_or("").get(..10).unwrap_or("")).show_apply_button(true).build();
     {
         let (op, id) = (op.clone(), id.clone());
         start.connect_apply(move |e| op(json!({"op": "set", "id": id, "start": e.text().to_string()}), true));
@@ -312,14 +312,14 @@ fn editor(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, body: &gtk::Box, v:
     sg.add(&sv);
     let opts: Vec<(String, String)> = v["rebalanceOptions"].as_array().into_iter().flatten().map(|o| (o["value"].as_str().unwrap_or("").to_string(), o["title"].as_str().unwrap_or("").to_string())).collect();
     let titles: Vec<&str> = opts.iter().map(|o| o.1.as_str()).collect();
-    let reb = adw::ComboRow::builder().title("Rebalance").model(&gtk::StringList::new(&titles)).build();
+    let reb = adw::ComboRow::builder().use_markup(false).title("Rebalance").model(&gtk::StringList::new(&titles)).build();
     reb.set_selected(opts.iter().position(|o| v["rebalance"].as_str() == Some(o.0.as_str())).unwrap_or(0) as u32);
     {
         let (op, id, opts) = (op.clone(), id.clone(), opts.clone());
         reb.connect_selected_notify(move |c| op(json!({"op": "set", "id": id, "rebalance": opts.get(c.selected() as usize).map(|o| o.0.clone())}), true));
     }
     sg.add(&reb);
-    let div = adw::SwitchRow::builder().title("Reinvest dividends").subtitle("Paid into cash on the ex-date (shorts owe them)").active(v["dividends"].as_bool() == Some(true)).build();
+    let div = adw::SwitchRow::builder().use_markup(false).title("Reinvest dividends").subtitle("Paid into cash on the ex-date (shorts owe them)").active(v["dividends"].as_bool() == Some(true)).build();
     {
         let (op, id) = (op.clone(), id.clone());
         div.connect_active_notify(move |s| op(json!({"op": "set", "id": id, "dividends": s.is_active()}), true));
@@ -327,7 +327,7 @@ fn editor(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, body: &gtk::Box, v:
     sg.add(&div);
     let curs: Vec<String> = v["currencies"].as_array().into_iter().flatten().filter_map(|c| c.as_str().map(String::from)).collect();
     let cref: Vec<&str> = curs.iter().map(String::as_str).collect();
-    let base = adw::ComboRow::builder().title("Base currency").model(&gtk::StringList::new(&cref)).build();
+    let base = adw::ComboRow::builder().use_markup(false).title("Base currency").model(&gtk::StringList::new(&cref)).build();
     base.set_selected(curs.iter().position(|c| v["base"].as_str() == Some(c.as_str())).unwrap_or(0) as u32);
     {
         let (op, id, curs) = (op.clone(), id.clone(), curs.clone());
@@ -342,13 +342,13 @@ fn editor(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, body: &gtk::Box, v:
         for (k, t) in [("value", "Value"), ("gain", "Since start"), ("cash", "Cash"), ("rebalances", "Rebalances"), ("startedAt", "Started")] {
             if let Some(x) = n.get(k).filter(|x| !x.is_null()) {
                 let text = x.as_str().map(String::from).unwrap_or_else(|| x.to_string());
-                let r = adw::ActionRow::builder().title(t).build();
+                let r = adw::ActionRow::builder().use_markup(false).title(t).build();
                 r.add_suffix(&gtk::Label::builder().label(text).css_classes(["numeric"]).build());
                 ng.add(&r);
             }
         }
         if let Some(note) = n.get("note").and_then(|x| x.as_str()) {
-            ng.set_description(Some(note));
+            ng.set_description(Some(&crate::esc(note)));
         }
         page.add(&ng);
     }

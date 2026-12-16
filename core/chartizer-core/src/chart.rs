@@ -937,10 +937,15 @@ impl Chart {
                         p.mv(x, f.y(b.high, None));
                         p.ln(x, f.y(b.low, None));
                     }
+                    let body_c = if is_up { &st.up_body } else { &st.down_body };
                     if st.show_body {
-                        group(&mut bodies, if is_up { &st.up_body } else { &st.down_body }).rect(body);
+                        group(&mut bodies, body_c).rect(body);
                     }
-                    if st.show_border {
+                    // A body too narrow to show its fill inside the 1-point border (thin candles, or zoomed far out)
+                    // goes without the border when its own color stands out from the paper: the style's body colors
+                    // show instead of the border's (thin candles were all black). A body the paper's color keeps it.
+                    let border_hides_fill = bw < 3.0 && st.show_body && self.tc(body_c) != paper;
+                    if st.show_border && !border_hides_fill {
                         group(&mut borders, if is_up { &st.up_border } else { &st.down_border }).rect(body);
                     }
                 }
@@ -1277,6 +1282,14 @@ pub fn shifted(v: &[f64], k: i64) -> Vec<f64> {
 /// A compare line's first value in view (bars start..end): percent mode's base for it.
 pub fn compare_base(line: &[f64], start: usize, end: usize) -> Option<f64> {
     (start..end).find(|i| *i < line.len() && !line[*i].is_nan()).map(|i| line[i])
+}
+
+/// A compare line's change in percent from its first value in view (bars start..end) to its last value: the compare
+/// chip's number, and the price axis tag's in percent mode (`compare_tag`).
+pub fn compare_change(line: &[f64], start: usize, end: usize) -> Option<f64> {
+    let base = compare_base(line, start, end)?;
+    let last = line.iter().rev().find(|v| !v.is_nan())?;
+    (base != 0.0).then(|| (last / base - 1.0) * 100.0)
 }
 
 /// A compare line's last-value tag on the price axis: its y and the value it shows (the last value, or in percent mode

@@ -17,7 +17,14 @@ jobs:
       - name: GTK 4 and libadwaita
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev xvfb fonts-inter fonts-dejavu-core fonts-noto-color-emoji dbus-x11 adwaita-icon-theme
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev xvfb fonts-inter fonts-dejavu-core fonts-noto-color-emoji dbus-x11 adwaita-icon-theme librsvg2-common
+          # librsvg2-common is gdk-pixbuf's SVG loader: without it (a Recommends, skipped above) every icon drawn from an
+          # SVG (the Adwaita symbolic icons, libadwaita's own) showed as "image-missing", in the shots and in the AppImage,
+          # whose GTK plugin bundles the loaders found here.
+          ls /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders/ | grep -q svg
+          # Every symbolic icon the app names is in the Adwaita theme on this Ubuntu.
+          missing=$(grep -rhoE '"[a-z0-9-]+-symbolic"' apps/linux/src | tr -d '"' | sort -u | while read -r n; do find /usr/share/icons/Adwaita -name "$n.svg" | grep -q . || echo "$n"; done)
+          [ -z "$missing" ] || { echo "::error::icons not in Adwaita: $missing"; exit 1; }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -205,7 +212,7 @@ jobs:
           GTK_A11Y: none
         run: |
           mkdir -p shots
-          run() { name=$1; shift; env "$@" CHARTIZER_SCREENSHOT=$PWD/shots/$name.png timeout 90 xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session ./target/release/chartizer || true; }
+          run() { name=$1; shift; env "$@" CHARTIZER_SCREENSHOT=$PWD/shots/$name.png timeout 90 xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session ./target/release/chartizer || true; [ -s shots/$name.png ] || echo "::warning::$name.png was not written"; }
           run spy-weekly CHARTIZER_SYMBOL=SPY CHARTIZER_INTERVAL=W CHARTIZER_HOVER=700,300
           run btc-daily-studies CHARTIZER_SYMBOL=COINBASE:BTCUSD CHARTIZER_INTERVAL=D CHARTIZER_STUDIES=BB,RSI,MACD
           run aapl-hourly-dark CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=1h CHARTIZER_DARK=1 CHARTIZER_STUDIES=VWAP,RSI

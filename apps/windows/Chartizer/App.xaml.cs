@@ -14,6 +14,10 @@ public partial class App : Application
         InitializeComponent();
         if (Environment.GetEnvironmentVariable("CHARTIZER_DARK") is { Length: > 0 })
             RequestedTheme = ApplicationTheme.Dark;
+        // Settings > Appearance set to Light or Dark: the whole app in that theme from the start (backdrop, frame, the
+        // brushes read from the app's resources), not only the window's content (MainWindow.ApplyWindowTheme).
+        else if (MainWindow.SavedAppTheme() is ApplicationTheme t)
+            RequestedTheme = t;
     }
 
     internal static void Report(object? e)

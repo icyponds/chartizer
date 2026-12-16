@@ -522,6 +522,14 @@ pub fn set_ext(l: &gtk::Label, q: &Quote) {
     }
 }
 
+/// A row without a quote: a dash, and the core's reason under it when it gave one.
+pub fn show_missing(sym: &str, price: &gtk::Label, ext: &gtk::Label) {
+    let Some(why) = MISSING.with(|m| m.borrow().get(sym).cloned()) else { return };
+    price.set_label("—");
+    ext.set_label(&why);
+    ext.set_visible(true);
+}
+
 /// The "D" (delayed, orange) / "EOD" (end of day, dim) badge after each ticker, with its tooltip (FeedDelay.swift's
 /// DelayBadge; the core's feed delays in symbolNames).
 pub fn delay_badges(symbols: &[String]) -> HashMap<String, (String, bool, String)> {
@@ -537,6 +545,8 @@ pub fn delay_badges(symbols: &[String]) -> HashMap<String, (String, bool, String
 }
 
 thread_local! {
+    /// Symbol → why its row has no quote (streamPoll's "missing": "FRED key needed").
+    static MISSING: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
     static ROWS: RefCell<HashMap<String, Vec<RowWidgets>>> = RefCell::new(HashMap::new());
     /// Each symbol's latest flash, so an older one's steps stop when a new tick comes.
     static FLASH_GEN: RefCell<HashMap<String, u64>> = RefCell::new(HashMap::new());
@@ -712,6 +722,21 @@ fn apply(state: &Shared, ui: &Rc<Ui>, r: &Value) {
         for (o, _) in crate::windows::others(state) {
             o.borrow_mut().quotes.extend(qs.iter().cloned());
         }
+    }
+    // Rows the core says will have no quote, and why: shown in their place until a quote comes.
+    let missing: HashMap<String, String> = r["missing"].as_object().into_iter().flatten().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect();
+    if MISSING.with(|m| *m.borrow() != missing) {
+        MISSING.with(|m| *m.borrow_mut() = missing);
+        let st = state.borrow();
+        ROWS.with(|r| {
+            for (sym, ws) in r.borrow().iter() {
+                if !st.quotes.contains_key(sym) {
+                    for w in ws {
+                        show_missing(sym, &w.price, &w.ext);
+                    }
+                }
+            }
+        });
     }
     if let Some(f) = r["flash"].as_object().filter(|f| !f.is_empty()) {
         install_css(&r["style"]);

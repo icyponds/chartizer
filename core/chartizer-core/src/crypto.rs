@@ -102,6 +102,12 @@ impl Directory {
         Some(Pair { venue: v, base: base.into(), quote: quote.into(), rest: rest.clone(), perp })
     }
 
+    /// Whether `v`'s market list has loaded (an exchange whose list failed or hasn't come yet can't be said not to list
+    /// a market).
+    pub fn lists(&self, v: Venue) -> bool {
+        self.venue_known(v)
+    }
+
     fn venue_known(&self, v: Venue) -> bool {
         self.markets.get(&v).map(|m| !m.is_empty()).unwrap_or(false)
     }
