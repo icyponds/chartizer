@@ -275,10 +275,11 @@ jobs:
             (Call 37 'set_grid' '{"rows":1,"cols":3}'), (Call 38 'undo' '{}'), (Call 39 'list_windows' '{}'),
             (Call 40 'new_window' '{}'), (Call 41 'undo' '{}'), (Call 42 'list_windows' '{}'))
           $out = $lines | & ..\..\..\core\target\release\chartizer-mcp.exe
-          # show_event_card, both answers on a known chart (demo AAPL daily: earnings and dividend bubbles in view). A date
+          # show_event_card, both answers on a known chart (demo AAPL daily: earnings and dividend bubbles in view; the grid is
+          # left as it is, grid.json is checked below). A date
           # no bubble is near is a plain error listing the bubbles in view; the first one listed then opens.
           $init = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'
-          $null = @($init, (Call 2 'select_chart' '{"chart":1,"window":1}'), (Call 3 'set_grid' '{"rows":1,"cols":1}'), (Call 4 'set_symbol' '{"symbol":"AAPL"}'), (Call 5 'set_timeframe' '{"timeframe":"D"}')) | & ..\..\..\core\target\release\chartizer-mcp.exe
+          $null = @($init, (Call 2 'select_chart' '{"chart":1,"window":1}'), (Call 4 'set_symbol' '{"symbol":"AAPL"}'), (Call 5 'set_timeframe' '{"timeframe":"D"}')) | & ..\..\..\core\target\release\chartizer-mcp.exe
           Start-Sleep 3
           $ev1 = @($init, (Call 6 'show_event_card' '{"type":"dividend","date":"1990-01-02"}')) | & ..\..\..\core\target\release\chartizer-mcp.exe | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.id -eq 6 }
           $evText = $ev1.result.content[0].text

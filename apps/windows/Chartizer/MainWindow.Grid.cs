@@ -297,7 +297,8 @@ public sealed partial class MainWindow
         await Ci.Run(() => { lock (chartLock) Native.Load(h, "", "", demo || cellDemo); });
         RestoreZoom(i);
         Canvas.Invalidate();
-        await LoadEventsAfter(h);
+        if (demo || cellDemo) { lock (chartLock) CommandOn(h, new { cmd = "demoEvents" }); Canvas.Invalidate(); }
+        else await LoadEventsAfter(h);
     }
 
     private bool cellDemo;

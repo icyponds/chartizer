@@ -332,7 +332,9 @@ public sealed partial class MainWindow : Window
         AppWindow.Title = $"{Native.Display(Native.Symbol(chart))} · {Native.Interval(chart)}";
         if (tabGroup != null) RefreshTabStrips();
         Canvas.Invalidate();
-        _ = LoadEventsAfter(chart);
+        // Demo data has no fetched events: generated ones for the new bars, as at start (the same as Linux).
+        if (demo) { lock (chartLock) CommandOn(chart, new { cmd = "demoEvents" }); Canvas.Invalidate(); }
+        else _ = LoadEventsAfter(chart);
         RefreshDrawTools();
         RefreshCompares();
         LoadMissingCompares();
