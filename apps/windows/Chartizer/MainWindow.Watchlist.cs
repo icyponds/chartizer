@@ -276,13 +276,15 @@ public sealed partial class MainWindow
 
     // MARK: Live quotes and the tick flash
 
-    private readonly DispatcherTimer streamTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly DispatcherTimer flashTimer = new() { Interval = TimeSpan.FromMilliseconds(30) };
     private readonly Stopwatch flashClock = Stopwatch.StartNew();
     /// <summary>Symbol → (when its flash started, in flashClock ms; up).</summary>
     private readonly Dictionary<string, (long Start, bool Up)> flashes = new();
     private JsonNode? flashStyle;
     private bool windowActive = true;
+    /// <summary>The window isn't minimised: a minimised window asks for nothing and streams nothing.</summary>
+    private bool windowShown = true;
+    private bool streamClosed;
     private string streamKey = "";
     private string? flashHold;
     private int namedQuotes = -1;
@@ -307,10 +309,30 @@ public sealed partial class MainWindow
             windowActive = e.WindowActivationState != WindowActivationState.Deactivated;
             RefreshQuotes();
         };
-        streamTimer.Tick += (_, _) => PollStream();
-        streamTimer.Start();
+        AppWindow.Changed += (_, e) =>
+        {
+            if (!e.DidPresenterChange && !e.DidVisibilityChange && !e.DidSizeChange) return;
+            var shown = AppWindow.IsVisible && !(AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized });
+            if (shown == windowShown) return;
+            windowShown = shown;
+            RefreshQuotes();
+        };
+        Closed += (_, _) => streamClosed = true;
         flashTimer.Tick += (_, _) => StepFlashes();
         RefreshQuotes();
+        StreamLoop();
+    }
+
+    /// <summary>Reads the stream when something changed: the core's streamWait blocks (on a pool thread) until a quote
+    /// or a flash changes, so nothing runs while nothing changes.</summary>
+    private async void StreamLoop()
+    {
+        while (!streamClosed)
+        {
+            var text = await Task.Run(() => Native.Call("""{"fn":"streamWait","ms":60000}"""));
+            if (streamClosed) return;
+            ApplyStream(text);
+        }
     }
 
     /// <summary>(Re)subscribes the stream to the watchlist's symbols: on start, after list edits, when the window
@@ -321,7 +343,7 @@ public sealed partial class MainWindow
         if (!IsMainWindow) { OpenWindows.FirstOrDefault(w => w.IsMainWindow)?.RefreshQuotes(); return; }
         var syms = new JsonArray(rows.Where(r => !r.IsSection).Select(r => (JsonNode?)JsonValue.Create(r.Symbol)).ToArray());
         var flash = flashPref;
-        var req = new JsonObject { ["fn"] = "streamSet", ["symbols"] = syms, ["active"] = windowActive, ["demo"] = demo, ["flash"] = flash };
+        var req = new JsonObject { ["fn"] = "streamSet", ["symbols"] = syms, ["active"] = windowActive, ["visible"] = windowShown, ["demo"] = demo, ["flash"] = flash };
         var key = req.ToJsonString();
         if (key == streamKey) return;
         streamKey = key;
@@ -329,9 +351,9 @@ public sealed partial class MainWindow
         if (!flash) ClearFlashes();
     }
 
-    private void PollStream()
+    private void ApplyStream(string text)
     {
-        if (JsonNode.Parse(Native.Call("""{"fn":"streamPoll"}""")) is not JsonObject r) return;
+        if (JsonNode.Parse(text) is not JsonObject r) return;
         if (r["style"] is JsonObject st) flashStyle = st;
         if (r["quotes"] is JsonObject q && q.Count > 0)
         {

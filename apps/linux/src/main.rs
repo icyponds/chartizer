@@ -1033,6 +1033,11 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
         let (state, ui) = (state.clone(), ui.clone());
         window.connect_is_active_notify(move |_| lists::stream_set(&state, &ui));
     }
+    {
+        // Minimised or shown again: the stream stops or starts asking.
+        let (state, ui) = (state.clone(), ui.clone());
+        window.connect_suspended_notify(move |_| lists::stream_set(&state, &ui));
+    }
     window.present();
     tabs.set_selected_page(&page);
     // Debug hook: CHARTIZER_POPUP=lists | add | compare | studies | averages | row:N opens that menu (CI screenshots).

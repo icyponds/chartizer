@@ -620,7 +620,9 @@ pub fn stream_set(state: &Shared, ui: &Rc<Ui>) {
     let demo = env("CHARTIZER_DEMO").is_some();
     let flash = state.borrow().s.prefs.flash_ticks;
     LAST_FLASH.with(|f| f.set(Some(flash)));
-    chartizer_ffi::call(&json!({"fn":"streamSet","symbols":syms,"active":ui.window.is_active(),"demo":demo,"flash":flash}));
+    // A minimised (suspended) or hidden window asks for nothing and streams nothing until it shows again.
+    let visible = !ui.window.is_suspended();
+    chartizer_ffi::call(&json!({"fn":"streamSet","symbols":syms,"active":ui.window.is_active(),"visible":visible,"demo":demo,"flash":flash}));
     if demo {
         seed_demo(&syms);
     }
@@ -655,14 +657,18 @@ fn seed_demo(syms: &[String]) {
     }
 }
 
-/// Starts the stream and the timer that reads it.
+/// Starts the stream and its reader: a background wait (`streamWait`) that returns when a quote or a flash changed,
+/// so nothing runs on the main loop while nothing changes.
 pub fn start_stream(state: &Shared, ui: &Rc<Ui>) {
     stream_set(state, ui);
     {
         let (state, ui) = (state.clone(), ui.clone());
-        glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
-            poll(&state, &ui);
-            glib::ControlFlow::Continue
+        glib::spawn_future_local(async move {
+            loop {
+                // Not counted by ci::blocking: it waits for as long as nothing changes.
+                let Ok(r) = gio::spawn_blocking(|| chartizer_ffi::call(&json!({"fn":"streamWait","ms":60_000}))).await else { break };
+                apply(&state, &ui, &r);
+            }
         });
     }
     // Debug hook: CHARTIZER_FLASH=SYMBOL keeps that row's flash lit (forced again now and then, in case the list was
@@ -676,9 +682,8 @@ pub fn start_stream(state: &Shared, ui: &Rc<Ui>) {
     }
 }
 
-/// One read of the stream: new quotes into the rows, then the flashes.
-fn poll(state: &Shared, ui: &Rc<Ui>) {
-    let r = chartizer_ffi::call(&json!({"fn":"streamPoll"}));
+/// One answer of the stream: new quotes into the rows, then the flashes.
+fn apply(state: &Shared, ui: &Rc<Ui>, r: &Value) {
     let mut changed = vec![];
     {
         let mut st = state.borrow_mut();

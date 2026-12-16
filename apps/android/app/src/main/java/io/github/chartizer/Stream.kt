@@ -10,7 +10,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 // Watchlist live quotes and tick flashes (CryptoStream.swift): the core streams crypto over venue websockets and polls
-// the rest (chartizer_data::stream); the app polls it a few times a second and flashes rows that ticked.
+// the rest at the core's pace (pace.rs); the app waits on it (streamWait returns when a quote or a flash changed) and
+// flashes rows that ticked.
 
 /** Whether the app is in front (MainActivity's onResume / onPause): the core polls quotes faster then. */
 val appForeground = mutableStateOf(true)
@@ -61,7 +62,8 @@ private fun ChartModel.applyStream(r: JSONObject) {
 
 /**
  * Keeps the core streaming the shown watchlist's symbols (again when the list, the app's focus or the "Flash price
- * changes" setting changes), polls it every 250 ms, and refreshes the names under the tickers.
+ * changes" setting changes), reads it whenever it changes, and refreshes the names under the tickers. In the
+ * background nothing is asked or streamed (`visible` false); back in front, what is due is asked at once.
  * Debug hook `flashHook` (extra flash=SYMBOL): that row flashes up again every 300 ms, so a screenshot catches it lit.
  */
 @Composable
@@ -71,20 +73,19 @@ fun StreamEffect(model: ChartModel, demo: Boolean, flashHook: String?, extHook: 
     val active = appForeground.value
     LaunchedEffect(symbols, flashOn, active) {
         withContext(Dispatchers.IO) {
-            call(JSONObject().put("fn", "streamSet").put("symbols", JSONArray(symbols)).put("active", active).put("demo", demo).put("flash", flashOn))
+            call(JSONObject().put("fn", "streamSet").put("symbols", JSONArray(symbols)).put("active", active).put("visible", active).put("demo", demo).put("flash", flashOn))
         }
     }
     // Read only while the app is in front: the core keeps the latest quotes, so the first read on return has them
     // all; the ticks seen while away don't flash then.
     LaunchedEffect(active) {
-        var first = true
-        while (active) {
-            withContext(Dispatchers.IO) { streamCall(JSONObject().put("fn", "streamPoll")) }?.let {
-                if (first) it.remove("flash")
-                first = false
-                model.applyStream(it)
-            }
-            delay(250)
+        if (!active) return@LaunchedEffect
+        withContext(Dispatchers.IO) { streamCall(JSONObject().put("fn", "streamPoll")) }?.let {
+            it.remove("flash")
+            model.applyStream(it)
+        }
+        while (true) {
+            withContext(Dispatchers.IO) { streamCall(JSONObject().put("fn", "streamWait").put("ms", 30_000)) }?.let { model.applyStream(it) }
         }
     }
     val futuresNames = model.prefs.optBoolean("watchlist.futuresNames", true)
