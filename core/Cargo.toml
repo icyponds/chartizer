@@ -9,6 +9,8 @@ license = "MIT"
 # Small and fast on every platform: one optimized unit across the crates (LTO), unwinding kept because the C ABI
 # catches panics (catch_unwind) and answers an error instead of aborting the app. The Apple static library is
 # stripped of local symbols by scripts/build-rust-core.sh, the apps' binaries by build.sh / Xcode.
+# opt-level "z" was measured (2026-12): the Mac binary 12 % smaller (10.4 → 9.2 MB), but the hot paths 1.5–2 × slower
+# (a chart's studies, its axes, resampling: work done on every live tick), so "s" stays: a tick's CPU matters more.
 [profile.release]
 opt-level = "s"
 lto = true
