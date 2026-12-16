@@ -1203,9 +1203,10 @@ func searchContinuousCandidate(_ q: String, now: Date = Date()) -> String? {
 }
 
 /// A search's results from what was fetched: `continuous` Yahoo's chart answer for `searchContinuousCandidate`
-/// (nil: none or it failed), `crypto` the crypto directory's pairs, `yahoo` Yahoo's search answer (nil: not asked or failed).
+/// (nil: none or it failed), `crypto` the crypto directory's pairs, `yahoo` Yahoo's search answer (nil: not asked or failed),
+/// `fred` FRED's own series search's hits (only with a FRED key; the curated FRED series are among the built-ins).
 func searchAssemble(_ q: String, watchlistSymbols: [String], name: (String) -> String = watchlistHitName,
-                    continuous: Data?, crypto: [CryptoPair], yahoo: Data?, now: Date = Date()) -> [SearchHit] {
+                    continuous: Data?, crypto: [CryptoPair], yahoo: Data?, fred: [[String: Any]] = [], now: Date = Date()) -> [SearchHit] {
     guard let m = SearchMatches(q, watchlist: watchlistSymbols, name: name, now: now) else { return [] }
     var a = RustCore.clock(now)
     a["q"] = q
@@ -1216,6 +1217,7 @@ func searchAssemble(_ q: String, watchlistSymbols: [String], name: (String) -> S
         ["symbol": p.symbol, "base": p.base, "quote": p.quote, "perp": p.perp, "title": p.venue.title]
     }
     if let yahoo { a["yahoo"] = yahoo.base64EncodedString() }
+    if !fred.isEmpty { a["fred"] = fred }
     return searchHits(RustCore.r("searchAssemble", a))
 }
 
@@ -1228,7 +1230,8 @@ func searchSymbols(_ q: String, watchlistSymbols: [String] = []) async -> [Searc
     let r = (try? await RustData.call("searchFetch", ask)) ?? [:]
     let data: (String) -> Data? = { k in (r[k] as? String).flatMap { Data(base64Encoded: $0) } }
     return searchAssemble(raw, watchlistSymbols: watchlistSymbols, continuous: data("continuous"),
-                          crypto: CryptoDirectory.shared.search(raw), yahoo: data("yahoo"))
+                          crypto: CryptoDirectory.shared.search(raw), yahoo: data("yahoo"),
+                          fred: (r["fred"] as? [[String: Any]]) ?? [])
 }
 
 /// One symbol's live quote, observed individually by the views that show it.

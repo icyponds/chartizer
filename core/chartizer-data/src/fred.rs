@@ -250,3 +250,64 @@ pub fn quote(symbol: &str) -> Option<Quote> {
     let last = b.last()?;
     Some(Quote { price: last.close, previous_close: if b.len() > 1 { b[b.len() - 2].close } else { last.close }, ..Default::default() })
 }
+
+/// FRED's series search answer (`{"seriess": [{"id", "title", "frequency_short", …}]}`) as search hits
+/// (`FRED:<id>`, the title with its frequency, "🇺🇸 FRED", kind "econ"), most popular first as FRED ranks them;
+/// discontinued series ("DISCONTINUED" in the title) left out.
+pub fn parse_search(body: &[u8]) -> Vec<chartizer_core::search::SearchHit> {
+    let Some(v) = net::json(body) else { return vec![] };
+    v["seriess"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            let id = s["id"].as_str()?.trim();
+            let title = s["title"].as_str().unwrap_or("").trim();
+            if id.is_empty() || title.to_uppercase().contains("DISCONTINUED") {
+                return None;
+            }
+            let freq = s["frequency_short"].as_str().unwrap_or("").trim();
+            let name = if freq.is_empty() { title.to_string() } else { format!("{title} ({freq})") };
+            Some(chartizer_core::search::SearchHit { symbol: format!("FRED:{}", id.to_uppercase()), name, exchange: "🇺🇸 FRED".into(), kind: "econ".into() })
+        })
+        .collect()
+}
+
+/// FRED's own series search for a typed query, with the person's key; empty without a key, for a query under three
+/// characters, or when FRED doesn't answer (the curated list in the core's search still shows).
+pub fn search(q: &str) -> Vec<chartizer_core::search::SearchHit> {
+    let q = q.trim();
+    let Some(k) = key() else { return vec![] };
+    if q.chars().count() < 3 || q.contains(['/', '*', '+']) {
+        return vec![];
+    }
+    // "FRED:UNRATE" is looked up as "UNRATE".
+    let text = q.split_once(':').map(|(p, r)| if p.eq_ignore_ascii_case("FRED") || p.eq_ignore_ascii_case("ECONOMICS") { r } else { q }).unwrap_or(q);
+    let base = bases().read().map(|b| b.0.clone()).unwrap_or_default();
+    let url = format!(
+        "{base}/fred/series/search?search_text={}&api_key={}&file_type=json&limit=15&order_by=popularity&sort_order=desc",
+        net::query_encode(text),
+        net::query_encode(&k)
+    );
+    let headers = [("User-Agent", "Chartizer personal charting app"), ("Accept", "application/json")];
+    match net::send(&net::Request { method: "GET", url: &url, headers: &headers, body: None, timeout: 10 }) {
+        Ok((200, body)) => parse_search(&body),
+        _ => vec![],
+    }
+}
+
+/// What a FRED search hit's exchange says where FRED series can't load until a key is set (Linux, Windows, Android
+/// without a key): "🇺🇸 FRED · needs a free FRED key (Settings)".
+pub const SEARCH_NEEDS_KEY: &str = "needs a free FRED key (Settings)";
+
+/// Marks the economic-data hits (FRED series) with `SEARCH_NEEDS_KEY` where `needs_key()`.
+pub fn mark_needs_key(hits: &mut [chartizer_core::search::SearchHit]) {
+    if !needs_key() {
+        return;
+    }
+    for h in hits.iter_mut().filter(|h| h.kind == "econ" && symbols::fred_series(&h.symbol).is_some()) {
+        if !h.exchange.contains(SEARCH_NEEDS_KEY) {
+            h.exchange = format!("{} · {SEARCH_NEEDS_KEY}", h.exchange);
+        }
+    }
+}

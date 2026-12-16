@@ -66,5 +66,6 @@ fn search_assemble(v: &Value) -> R {
         .map(|p| sr::crypto_hit(st(&p["symbol"]), st(&p["base"]), st(&p["quote"]), p["perp"].as_bool().unwrap_or(false), st(&p["title"])))
         .collect();
     let yahoo = body(&v["yahoo"]).and_then(|b| sr::yahoo_hits(&b, n)).unwrap_or_default();
-    Ok(json!({ "r": hits_json(&sr::assemble(hits(&v["builtin"]), cont, hits(&v["watchlist"]), crypto, yahoo)) }))
+    let fred = hits(&v["fred"]);
+    Ok(json!({ "r": hits_json(&sr::assemble(hits(&v["builtin"]), cont, hits(&v["watchlist"]), crypto, fred, yahoo)) }))
 }

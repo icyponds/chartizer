@@ -74,6 +74,92 @@ pub const BUILT_IN: &[(&str, &str, &str, &str)] = &[
     ("COINBASE:SOLUSD", "Solana / US Dollar", "crypto", "solana sol"),
 ];
 
+/// Common FRED (St. Louis Fed) economic series, found by series id ("unrate", "FRED:UNRATE"), name or keywords
+/// ("unemployment rate", "cpi"): series id, name, keywords. Charted as `FRED:<id>`; any other series typed as
+/// `FRED:<id>` is offered as is, and FRED's own series search adds the rest where a key is set (chartizer-data fred.rs).
+pub const FRED_SERIES: &[(&str, &str, &str)] = &[
+    ("UNRATE", "Unemployment Rate", "unemployment rate jobless labor"),
+    ("PAYEMS", "All Employees, Total Nonfarm", "nonfarm payrolls nfp jobs employment labor"),
+    ("ICSA", "Initial Jobless Claims", "initial jobless claims unemployment insurance weekly"),
+    ("CCSA", "Continued Jobless Claims", "continued continuing jobless claims unemployment insurance"),
+    ("CIVPART", "Labor Force Participation Rate", "labor force participation"),
+    ("JTSJOL", "Job Openings: Total Nonfarm (JOLTS)", "job openings jolts vacancies labor"),
+    ("SAHMREALTIME", "Sahm Rule Recession Indicator", "sahm rule recession"),
+    ("USREC", "US Recession Indicator (NBER)", "recession nber"),
+    ("CPIAUCSL", "Consumer Price Index, All Items", "cpi consumer price index inflation"),
+    ("CPILFESL", "Core CPI (less food and energy)", "core cpi consumer price index inflation"),
+    ("PCEPI", "PCE Price Index", "pce personal consumption expenditures price inflation"),
+    ("PCEPILFE", "Core PCE Price Index", "core pce personal consumption expenditures price inflation"),
+    ("PPIACO", "Producer Price Index, All Commodities", "ppi producer price index inflation"),
+    ("T5YIE", "5-Year Breakeven Inflation Rate", "breakeven inflation expectations 5 year"),
+    ("T10YIE", "10-Year Breakeven Inflation Rate", "breakeven inflation expectations 10 year"),
+    ("GDP", "Gross Domestic Product", "gdp gross domestic product output economy"),
+    ("GDPC1", "Real Gross Domestic Product", "real gdp gross domestic product output economy"),
+    ("A191RL1Q225SBEA", "Real GDP Growth Rate", "real gdp growth rate quarterly economy"),
+    ("INDPRO", "Industrial Production Index", "industrial production output manufacturing"),
+    ("RSAFS", "Retail Sales", "retail sales consumer spending"),
+    ("UMCSENT", "University of Michigan Consumer Sentiment", "consumer sentiment michigan confidence"),
+    ("PSAVERT", "Personal Saving Rate", "personal saving savings rate"),
+    ("HOUST", "Housing Starts", "housing starts construction homes"),
+    ("CSUSHPINSA", "Case-Shiller US Home Price Index", "case shiller home house prices housing"),
+    ("MORTGAGE30US", "30-Year Fixed Mortgage Rate", "mortgage rate 30 year housing"),
+    ("FEDFUNDS", "Federal Funds Effective Rate (monthly)", "fed funds federal funds rate interest policy"),
+    ("DFF", "Federal Funds Effective Rate (daily)", "fed funds federal funds rate interest policy daily"),
+    ("SOFR", "Secured Overnight Financing Rate", "sofr overnight financing repo rate"),
+    ("IORB", "Interest Rate on Reserve Balances", "iorb interest reserve balances fed rate"),
+    ("DGS3MO", "3-Month Treasury Constant Maturity Rate", "treasury 3 month bill yield rate"),
+    ("DGS2", "2-Year Treasury Constant Maturity Rate", "treasury 2 year note yield rate"),
+    ("DGS10", "10-Year Treasury Constant Maturity Rate", "treasury 10 year note yield rate"),
+    ("DGS30", "30-Year Treasury Constant Maturity Rate", "treasury 30 year bond yield rate"),
+    ("DFII10", "10-Year TIPS Real Yield", "tips real yield inflation indexed 10 year"),
+    ("T10Y2Y", "10-Year minus 2-Year Treasury Spread", "yield curve spread 10y 2y inversion"),
+    ("T10Y3M", "10-Year minus 3-Month Treasury Spread", "yield curve spread 10y 3m inversion"),
+    ("BAMLH0A0HYM2", "High Yield Bond Spread (ICE BofA OAS)", "high yield junk credit spread oas"),
+    ("BAMLC0A0CM", "Investment Grade Bond Spread (ICE BofA OAS)", "investment grade corporate credit spread oas"),
+    ("NFCI", "Chicago Fed National Financial Conditions Index", "financial conditions nfci chicago fed"),
+    ("STLFSI4", "St. Louis Fed Financial Stress Index", "financial stress index st louis fed"),
+    ("M2SL", "M2 Money Supply", "m2 money supply liquidity"),
+    ("WALCL", "Fed Total Assets (balance sheet)", "fed balance sheet total assets liquidity qe qt"),
+    ("RRPONTSYD", "Overnight Reverse Repurchase Agreements (Fed)", "reverse repo rrp liquidity fed"),
+    ("WTREGEN", "Treasury General Account", "treasury general account tga liquidity"),
+    ("TOTALSL", "Consumer Credit Outstanding", "consumer credit debt loans"),
+    ("GFDEBTN", "Federal Debt: Total Public Debt", "federal debt public debt government deficit"),
+    ("DTWEXBGS", "Nominal Broad US Dollar Index", "dollar index broad trade weighted usd"),
+    ("VIXCLS", "CBOE Volatility Index (FRED, daily close)", "vix volatility"),
+    ("DCOILWTICO", "WTI Crude Oil Spot Price", "crude oil wti spot price"),
+    ("IRLTLT01EAM156N", "Euro Area 10-Year Government Bond Yield", "euro area europe 10 year government bond yield"),
+];
+
+/// The economic-data hits for a typed query (lowercased `lq`, as typed `raw`): the curated FRED series whose id, name
+/// or keywords match, and a `FRED:<id>` (or `ECONOMICS:<id>`) typed in full when no curated series is that one.
+fn fred_hits(raw: &str, lq: &str, prefix: impl Fn(&str, &str) -> bool, long_enough: bool) -> Vec<SearchHit> {
+    let mut out: Vec<SearchHit> = vec![];
+    for (id, name, words) in FRED_SERIES {
+        let sym = format!("FRED:{id}");
+        if prefix(&id.to_lowercase(), lq) || prefix(&sym.to_lowercase(), lq) || (long_enough && (name.to_lowercase().contains(lq) || words.contains(lq))) {
+            out.push(SearchHit { symbol: sym, name: name.to_string(), exchange: "🇺🇸 FRED".into(), kind: "econ".into() });
+        }
+    }
+    let u = raw.to_uppercase();
+    if let Some((p, id)) = u.split_once(':') {
+        let id_ok = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if (p == "FRED" || p == "ECONOMICS") && id_ok {
+            let sym = format!("FRED:{id}");
+            if !out.iter().any(|h| h.symbol == sym) {
+                let name = FRED_SERIES.iter().find(|r| r.0 == id).map(|r| r.1).unwrap_or("").to_string();
+                out.insert(0, SearchHit { symbol: sym, name, exchange: "🇺🇸 FRED".into(), kind: "econ".into() });
+            }
+        }
+    }
+    out
+}
+
+/// A curated FRED series' name ("FRED:UNRATE" → "Unemployment Rate").
+pub fn fred_name(symbol: &str) -> Option<&'static str> {
+    let id = symbols::fred_series(symbol)?;
+    FRED_SERIES.iter().find(|r| r.0 == id).map(|r| r.1)
+}
+
 pub(crate) const BY_CODE: &[(&str, &str, &str)] = &[
     ("NMS", "🇺🇸", "NASDAQ"),
     ("NGM", "🇺🇸", "NASDAQ"),
@@ -290,6 +376,9 @@ pub fn search_local(q: &str, watchlist: &[String], now: Now) -> Vec<SearchHit> {
             add_hit(&mut out, SearchHit { symbol: sym.to_string(), name: name.to_string(), exchange: exchange_name(sym, None, None, now), kind: kind.to_string() });
         }
     }
+    for h in fred_hits(raw, &lq, |s, p| s.starts_with(p), lq.chars().count() >= 2) {
+        add_hit(&mut out, h);
+    }
     for s in watchlist {
         if s.starts_with("###") || !symbols::display(s).to_lowercase().starts_with(&lq) {
             continue;
@@ -463,6 +552,11 @@ pub fn matches(q: &str, watchlist: &[String], now: Now) -> Matches {
             builtin.push(SearchHit { symbol: sym.to_string(), name: name.to_string(), exchange: exchange_name(sym, None, None, now), kind: kind.to_string() });
         }
     }
+    for h in fred_hits(raw, &lq, has_prefix, crate::swift_json::characters(&lq).len() >= 2) {
+        if !builtin.iter().any(|b| b.symbol == h.symbol) {
+            builtin.push(h);
+        }
+    }
     let wl = watchlist
         .iter()
         .filter(|s| !s.starts_with("###") && has_prefix(&symbols::display(s).to_lowercase(), &lq))
@@ -530,8 +624,16 @@ pub fn yahoo_hits(v: &Value, now: Now) -> Option<Vec<SearchHit>> {
 }
 
 /// The full search from what was fetched, in Swift's order: built-ins, the continuous future in front, the named
-/// watchlist symbols, crypto, then Yahoo's hits (a hit without a name takes a later one's).
-pub fn assemble(builtin: Vec<SearchHit>, continuous: Option<SearchHit>, watchlist: Vec<SearchHit>, crypto: Vec<SearchHit>, yahoo: Vec<SearchHit>) -> Vec<SearchHit> {
+/// watchlist symbols, crypto, FRED's own series search (with a key), then Yahoo's hits (a hit without a name takes a
+/// later one's).
+pub fn assemble(
+    builtin: Vec<SearchHit>,
+    continuous: Option<SearchHit>,
+    watchlist: Vec<SearchHit>,
+    crypto: Vec<SearchHit>,
+    fred: Vec<SearchHit>,
+    yahoo: Vec<SearchHit>,
+) -> Vec<SearchHit> {
     let mut out: Vec<SearchHit> = vec![];
     for h in builtin {
         add_hit(&mut out, h);
@@ -541,7 +643,7 @@ pub fn assemble(builtin: Vec<SearchHit>, continuous: Option<SearchHit>, watchlis
             out.insert(0, c);
         }
     }
-    for h in watchlist.into_iter().chain(crypto).chain(yahoo) {
+    for h in watchlist.into_iter().chain(crypto).chain(fred).chain(yahoo) {
         add_hit(&mut out, h);
     }
     out

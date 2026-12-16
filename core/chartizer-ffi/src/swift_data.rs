@@ -85,11 +85,16 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
                 "session": q.session }))).collect::<Map<_, _>>() });
             Ok(route_reply(out, notes, r))
         }
-        // Symbol search's requests (searchSymbols): `{"continuous": b64 | null, "yahoo": b64 | null}`.
+        // Symbol search's requests (searchSymbols): `{"continuous": b64 | null, "yahoo": b64 | null, "fred": [hit]}`
+        // (FRED's own series search, only with the person's FRED key).
         "searchFetch" => {
             let (chart, search) = chartizer_data::search_fetch(st(&v["q"]), v["continuous"].as_str());
             let b = |x: Option<Vec<u8>>| x.map(|d| Value::String(B64.encode(d))).unwrap_or(Value::Null);
-            Ok(json!({ "continuous": b(chart), "yahoo": b(search) }))
+            let fred: Vec<Value> = chartizer_data::fred::search(st(&v["q"]))
+                .iter()
+                .map(|h| json!({ "symbol": h.symbol, "name": h.name, "exchange": h.exchange, "kind": h.kind }))
+                .collect();
+            Ok(json!({ "continuous": b(chart), "yahoo": b(search), "fred": fred }))
         }
         // One futures contract's daily closes for the curve: `{"c": {last, closes: [[t, close]]} | null}`.
         "curveContract" => {

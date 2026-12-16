@@ -509,6 +509,7 @@ pub fn search(q: &str, watchlist: &[String], online: bool) -> Vec<chartizer_core
         }
     }
     if !online || raw.is_empty() {
+        fred::mark_needs_key(&mut out);
         return out;
     }
     let uq = raw.to_uppercase();
@@ -520,7 +521,12 @@ pub fn search(q: &str, watchlist: &[String], online: bool) -> Vec<chartizer_core
         }
     }
     if chartizer_core::expr::Expr::parse(raw).is_some() {
+        fred::mark_needs_key(&mut out);
         return out;
+    }
+    // FRED's own series search, with the person's key (economic data beyond the curated list).
+    for h in fred::search(raw) {
+        add_hit(&mut out, h);
     }
     let url = format!("https://query2.finance.yahoo.com/v1/finance/search?q={}&quotesCount=20&newsCount=0", encode(&raw.replace('!', "")));
     if let Ok(v) = get_json(&url) {
@@ -538,6 +544,7 @@ pub fn search(q: &str, watchlist: &[String], online: bool) -> Vec<chartizer_core
             chartizer_core::names::note(&h.symbol, Some(&h.name), Some(&h.exchange));
         }
     }
+    fred::mark_needs_key(&mut out);
     out
 }
 

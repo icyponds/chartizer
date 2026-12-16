@@ -147,3 +147,59 @@ fn api_key_rule() {
     fred::set_bases("", "");
     net::set_transport(None);
 }
+
+/// Economic-data search (validation 2026-12-16: "unrate", "FRED:UNRATE", "unemployment rate" found nothing on all
+/// five): the curated FRED series show offline with no key; FRED's own series search adds more with a key; where FRED
+/// needs a key (Linux, Windows, Android) the hits say so.
+#[test]
+fn economic_data_search() {
+    let _serial = serial();
+    use chartizer_data::{fred, net};
+    use std::sync::{Arc, Mutex};
+    const KEY: &str = "fakekey0123456789abcdef0123456789";
+    let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
+    let rec = seen.clone();
+    net::set_transport(Some(Box::new(move |r: &net::Request| {
+        rec.lock().unwrap().push(r.url.to_string());
+        if r.url.starts_with("https://mock-api/fred/series/search") {
+            return Ok((200, br#"{"seriess":[{"id":"UNRATE","title":"Unemployment Rate","frequency_short":"M"},
+                {"id":"LNS14000006","title":"Unemployment Rate - Black or African American","frequency_short":"M"},
+                {"id":"OLDONE","title":"Old rate (DISCONTINUED)","frequency_short":"Q"}]}"#
+                .to_vec()));
+        }
+        Err("offline".into())
+    })));
+    fred::set_bases("https://mock-api", "https://mock-download");
+
+    // Linux / Windows / Android without a key: found offline, marked, nothing asked.
+    fred::set_public_download(Some(false));
+    fred::set_key(None);
+    for q in ["unrate", "FRED:UNRATE", "unemployment rate", "UNEMPLOYMENT RATE"] {
+        let h = chartizer_data::search(q, &[], false);
+        let u = h.iter().find(|x| x.symbol == "FRED:UNRATE").unwrap_or_else(|| panic!("{q}: {h:?}"));
+        assert_eq!((u.name.as_str(), u.kind.as_str()), ("Unemployment Rate", "econ"));
+        assert_eq!(u.exchange, format!("🇺🇸 FRED · {}", fred::SEARCH_NEEDS_KEY), "{q}");
+    }
+    assert!(fred::search("unemployment").is_empty(), "no key: FRED's search isn't asked");
+    assert!(seen.lock().unwrap().is_empty());
+
+    // With a key: FRED's series search, no "needs a key".
+    fred::set_key(Some(KEY));
+    let h = fred::search("FRED:unemployment rate");
+    assert_eq!(h.iter().map(|x| x.symbol.as_str()).collect::<Vec<_>>(), vec!["FRED:UNRATE", "FRED:LNS14000006"], "discontinued left out");
+    assert_eq!(h[0].name, "Unemployment Rate (M)");
+    let url = seen.lock().unwrap().last().cloned().unwrap();
+    assert!(url.starts_with("https://mock-api/fred/series/search?search_text=unemployment%20rate&api_key="), "{url}");
+    let h = chartizer_data::search("unrate", &[], false);
+    assert_eq!(h.iter().find(|x| x.symbol == "FRED:UNRATE").unwrap().exchange, "🇺🇸 FRED");
+
+    // The Mac and iPhone (public download): never marked, key or not.
+    fred::set_key(None);
+    fred::set_public_download(Some(true));
+    let h = chartizer_data::search("unrate", &[], false);
+    assert_eq!(h.iter().find(|x| x.symbol == "FRED:UNRATE").unwrap().exchange, "🇺🇸 FRED");
+
+    fred::set_public_download(None);
+    fred::set_bases("", "");
+    net::set_transport(None);
+}
