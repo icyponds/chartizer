@@ -68,6 +68,9 @@ pub struct Spot {
     pub x: f64,
     pub y: f64,
     pub color: Rgba,
+    /// How many earlier events of its kind this bubble stands for besides its own (bubbles of one kind closer than a
+    /// bubble's width merge into the latest: a 12M chart's 30 yearly dividends would otherwise pile up in rows).
+    pub merged: usize,
 }
 
 impl Spot {
@@ -76,17 +79,22 @@ impl Spot {
             "kind": self.kind.name(), "time": self.time, "date": day_label(self.time), "value": self.value,
             "estimate": self.estimate, "x": self.x, "y": self.y, "color": format!("#{:02X}{:02X}{:02X}",
                 (self.color.r * 255.0).round() as u8, (self.color.g * 255.0).round() as u8, (self.color.b * 255.0).round() as u8),
-            "title": self.title(),
+            "title": self.title(), "merged": self.merged,
         })
     }
 
     /// "Dividend · ex Mar 3 '25", as the tip above the bubble under the pointer.
     pub fn title(&self) -> String {
         let d = day_label(self.time);
+        let more = match self.merged {
+            0 => String::new(),
+            1 => " (+1 earlier)".to_string(),
+            n => format!(" (+{n} earlier)"),
+        };
         match self.kind {
-            EventKind::Dividend => format!("Dividend · ex {d}"),
+            EventKind::Dividend => format!("Dividend · ex {d}{more}"),
             EventKind::Upcoming => format!("Next earnings · {d}"),
-            EventKind::Earnings => format!("Earnings · {d}"),
+            EventKind::Earnings => format!("Earnings · {d}{more}"),
         }
     }
 }
@@ -140,7 +148,34 @@ pub enum Tone {
     Guide = 4,
 }
 
-/// Each bubble in the lowest row with room, in drawing order: `(index into items, y, tone)`. Left to right, earnings
+/// Bubbles of one kind (dividends, earnings; never the next-earnings guide) closer than a bubble's width plus the
+/// 2 px gap merge into the latest of them, so a long history on coarse bars (a 12M chart's yearly dividends) shows a
+/// row of bubbles, not a pile. For each of `items` (x, kind, time): None when it shows, Some(k) when it merged into
+/// item k. Per kind from the right: a shown bubble takes every earlier one within that width of it.
+pub fn merge_dense(items: &[(f64, EventKind, f64)], r: f64) -> Vec<Option<usize>> {
+    let width = 2.0 * r + 2.0;
+    let mut out = vec![None; items.len()];
+    for kind in [EventKind::Dividend, EventKind::Earnings] {
+        let mut idx: Vec<usize> = (0..items.len()).filter(|&i| items[i].1 == kind && items[i].0.is_finite()).collect();
+        idx.sort_by(|&a, &b| items[a].0.total_cmp(&items[b].0).then(items[a].2.total_cmp(&items[b].2)));
+        // From the right: the latest bubble shows and takes every earlier one within a bubble's width of it; the next
+        // one shown is the first beyond that, so shown bubbles never overlap.
+        let mut keep: Option<usize> = None;
+        for &i in idx.iter().rev() {
+            match keep {
+                Some(k) if items[k].0 - items[i].0 < width => out[i] = Some(k),
+                _ => keep = Some(i),
+            }
+        }
+    }
+    out
+}
+
+/// A merged bubble's y: off every screen, so no hit test reaches it (it is drawn as part of the one it merged into).
+pub const MERGED_Y: f64 = -1.0e6;
+
+/// Each bubble in the lowest row with room, in drawing order: `(index into items, y, tone)`; one merged into another
+/// (merge_dense) gets `MERGED_Y`. Left to right, earnings
 /// before dividends on the same x. An earnings bubble without its own numbers takes those of the quarter it reports
 /// (`quarter_reported_on`: its adjusted EPS, else GAAP, against its consensus).
 pub fn layout_markers(items: &[MarkerItem], quarterly: &[FinPeriod], plot_max_y: f64, r: f64) -> Vec<(usize, f64, Tone)> {
@@ -152,12 +187,13 @@ pub fn layout_markers(items: &[MarkerItem], quarterly: &[FinPeriod], plot_max_y:
         }
         ((x.kind == EventKind::Dividend) as u8).cmp(&((y.kind == EventKind::Dividend) as u8))
     });
+    let merged = merge_dense(&items.iter().map(|e| (e.x, e.kind, e.time)).collect::<Vec<_>>(), r);
     let mut rows_right: Vec<f64> = vec![];
     order
         .into_iter()
         .map(|i| {
             let e = &items[i];
-            let y = stack_row(&mut rows_right, e.x, plot_max_y, r);
+            let y = if merged[i].is_some() { MERGED_Y } else { stack_row(&mut rows_right, e.x, plot_max_y, r) };
             (i, y, marker_tone(e, quarterly))
         })
         .collect()
@@ -229,7 +265,7 @@ impl Chart {
         let mut items: Vec<Spot> = vec![];
         for (i, e) in &self.event_index {
             if *i >= f.start && *i < f.end {
-                items.push(Spot { kind: e.kind, time: e.time, value: e.value, estimate: e.estimate, x: f.x(*i as f64), y: 0.0, color: self.event_color(e) });
+                items.push(Spot { kind: e.kind, time: e.time, value: e.value, estimate: e.estimate, x: f.x(*i as f64), y: 0.0, color: self.event_color(e), merged: 0 });
             }
         }
         if let (Some(next), Some(last)) = (self.next_earnings, self.bars.last()) {
@@ -237,10 +273,20 @@ impl Chart {
                 let x = f.x(crate::drawings::index_of(&self.bars, next));
                 if x > plot.x && x < plot.max_x() {
                     let e = ChartEvent { time: next, kind: EventKind::Upcoming, value: None, estimate: None };
-                    items.push(Spot { kind: e.kind, time: next, value: None, estimate: None, x, y: 0.0, color: self.event_color(&e) });
+                    items.push(Spot { kind: e.kind, time: next, value: None, estimate: None, x, y: 0.0, color: self.event_color(&e), merged: 0 });
                 }
             }
         }
+        // Dense runs of one kind merge into their latest bubble (merge_dense), which says how many it stands for.
+        let into = merge_dense(&items.iter().map(|e| (e.x, e.kind, e.time)).collect::<Vec<_>>(), r);
+        for k in into.iter().flatten() {
+            items[*k].merged += 1;
+        }
+        let mut k = 0;
+        items.retain(|_| {
+            k += 1;
+            into[k - 1].is_none()
+        });
         items.sort_by(|a, b| a.x.total_cmp(&b.x).then(((a.kind == EventKind::Dividend) as u8).cmp(&((b.kind == EventKind::Dividend) as u8))));
         let mut rows_right: Vec<f64> = vec![];
         for e in items.iter_mut() {

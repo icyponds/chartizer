@@ -59,3 +59,49 @@ fn markers_stack_in_rows_and_take_the_reported_quarter() {
     assert_eq!(marker_hit(&pts, 51.0, 272.0, 10.0), Some(1));
     assert_eq!(marker_hit(&pts, 200.0, 272.0, 10.0), None);
 }
+
+/// A 12M chart of a long dividend payer (validation 2026-12-16: ~40 D bubbles piled up three rows deep over the
+/// volume on the iPhone, Linux and Windows): bubbles of one kind closer than a bubble's width merge into the latest,
+/// which says how many it stands for; none overlap and they keep to the bottom row.
+#[test]
+fn dense_dividends_merge_into_one_row() {
+    use chartizer_core::events::{merge_dense, MARKER_R};
+    let mut s = Session::new(false);
+    s.symbol = "SPY".into();
+    s.interval = Interval::Mo12;
+    let bars: Vec<_> = demo_bars(34, 5, Interval::D1)
+        .into_iter()
+        .enumerate()
+        .map(|(i, mut b)| {
+            b.time = 725_846_400.0 + i as f64 * 365.25 * 86_400.0;
+            b
+        })
+        .collect();
+    s.set_bars(bars.clone());
+    s.render(420.0, 600.0);
+    // Four quarterly dividends a year.
+    let evs: Vec<_> = (0..bars.len() * 4).map(|k| json!({"time": bars[0].time + 10.0 * 86_400.0 + k as f64 * 91.3 * 86_400.0, "kind": "dividend", "value": 1.0})).collect();
+    s.command(&json!({"cmd": "setEvents", "symbol": "SPY", "events": evs}));
+    s.render(420.0, 600.0);
+    let spots = s.command(&json!({"cmd":"eventSpots"}));
+    let spots = spots.as_array().unwrap();
+    assert!(spots.len() >= 2, "{spots:?}");
+    let ys: Vec<f64> = spots.iter().map(|x| x["y"].as_f64().unwrap()).collect();
+    assert!(ys.iter().all(|y| (y - ys[0]).abs() < 1e-9), "one row: {ys:?}");
+    let xs: Vec<f64> = spots.iter().map(|x| x["x"].as_f64().unwrap()).collect();
+    for w in xs.windows(2) {
+        assert!(w[1] - w[0] >= 2.0 * MARKER_R + 2.0 - 1e-9, "{xs:?}");
+    }
+    let shown: usize = spots.iter().map(|x| 1 + x["merged"].as_u64().unwrap() as usize).sum();
+    let in_view = s.command(&json!({"cmd": "events"}))["events"].as_array().unwrap().len();
+    assert!(shown <= in_view && spots.iter().any(|x| x["merged"].as_u64().unwrap() > 0));
+    assert!(spots.iter().any(|x| x["title"].as_str().unwrap().contains("earlier")));
+    // A click on a merged bubble opens its latest event.
+    let last = spots.last().unwrap();
+    assert_eq!(s.command(&json!({"cmd":"eventAt","x":last["x"],"y":last["y"]}))["time"], last["time"]);
+
+    // The rule itself: same kind within a bubble's width merge into the latest; other kinds and the guide never.
+    let d = EventKind::Dividend;
+    let into = merge_dense(&[(10.0, d, 1.0), (16.0, d, 2.0), (22.0, d, 3.0), (40.0, d, 4.0), (16.0, EventKind::Earnings, 5.0), (17.0, EventKind::Upcoming, 6.0)], 8.0);
+    assert_eq!(into, vec![Some(2), Some(2), None, None, None, None]);
+}
