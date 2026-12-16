@@ -224,24 +224,35 @@ pub fn menu(state: &Shared, ui: &Rc<Ui>, x: f64, y: f64, lx: f64, ly: f64) {
     }
 }
 
-/// Debug hook CHARTIZER_CHART_MENU=volume | pane (once, after the first load): the chart's menu opened over the volume of a
-/// recent bar, or in the bottom indicator pane, which it selects (CI screenshots).
+/// Debug hook CHARTIZER_CHART_MENU=volume | pane | line (once, after the first load): the chart's menu opened over the volume
+/// of a recent bar, in the bottom indicator pane, or on the first line (a moving average or an overlay indicator) found
+/// down a recent bar, which it selects as a click there would (CI screenshots).
 pub fn debug_hook(state: &Shared, ui: &Rc<Ui>) {
     thread_local! {
         static DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
-    let Some(which) = crate::env("CHARTIZER_CHART_MENU").filter(|w| w == "volume" || w == "pane") else { return };
+    let Some(which) = crate::env("CHARTIZER_CHART_MENU").filter(|w| w == "volume" || w == "pane" || w == "line") else { return };
     if DONE.with(|d| d.replace(true)) {
         return;
     }
     let (state, ui) = (state.clone(), ui.clone());
     crate::ci::after(std::time::Duration::from_millis(2500), move || {
         let p = {
-            let st = state.borrow();
+            let mut st = state.borrow_mut();
             let plot = st.s.chart.plot_rect(st.s.size.0, st.s.size.1);
             // "pane": in the bottom indicator pane, just above the time axis.
             let y = if which == "pane" { st.s.size.1 - st.s.chart.time_axis_height() - 25.0 } else { plot.max_y() - 2.0 };
-            st.s.chart.frame(plot).map(|f| (f.x((f.end.max(40) - 40) as f64), y))
+            let at = st.s.chart.frame(plot).map(|f| (f.x((f.end.max(40) - 40) as f64), y));
+            match at {
+                // "line": the first point down that bar where a line (not the volume) is hit.
+                Some((x, _)) if which == "line" => {
+                    let (top, bottom) = (plot.y as i64, plot.max_y() as i64);
+                    (top..bottom).map(|y| y as f64).find(|&y| {
+                        st.s.command(&json!({"cmd":"seriesAt","x":x,"y":y}))["key"].as_str().is_some_and(|k| !k.is_empty() && k != "volume")
+                    }).map(|y| (x, y))
+                }
+                p => p,
+            }
         };
         if let Some((x, y)) = p {
             menu(&state, &ui, x, y, x, y);
