@@ -29,7 +29,7 @@ exceptions, all on the phones: no several windows or window tabs, no keyboard sh
 Brokers (its gateway runs on a computer), up to 4 charts per window on the iPhone (6 on the iPad), and on the iPhone
 the drawing tools don't fold to one button. Each app uses its platform's own design.
 
-Checked so far (December 2026): the list below was seen working in the Mac app; on the iPhone, Linux, Windows and
+Checked so far (December 2026): 39 of the 45 lines below were seen working in the Mac app; there and on the iPhone, Linux, Windows and
 Android it is being checked against screenshots and tests, and any line not seen working there will be marked here.
 [docs/parity.md](docs/parity.md) has the full table; [docs/features.md](docs/features.md) has the details.
 
