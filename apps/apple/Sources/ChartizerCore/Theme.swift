@@ -49,6 +49,8 @@ struct ChartTheme: Identifiable, Sendable, Codable, Equatable {
     var movingAverages: [String]
     // Volume profile
     var profileUp: String, profileDown: String, profileOutline: String, poc: String, valueArea: String
+    // The extended-hours price line's color is the core's (themes.json `extended`, BuiltInThemes.extended): the
+    // session takes it by theme id when it mirrors this theme.
 
     /// This theme's color for a Paper color; any other color (the user's own) passes through.
     func resolve(_ hex: String) -> String {
@@ -106,6 +108,16 @@ struct ChartTheme: Identifiable, Sendable, Codable, Equatable {
 enum BuiltInThemes {
     struct Family: Decodable { let id: String, name: String, light: String, dark: String }
     struct Reply: Decodable { let themes: [ChartTheme], families: [Family] }
+    struct Extended: Decodable { let id: String, extended: String? }
+    struct ExtendedReply: Decodable { let themes: [Extended] }
+
+    /// Each built-in theme's extended-hours price line color, by id (the core draws with it; GoldenExportTests
+    /// writes it back into themes.json).
+    static let extended: [String: String] = {
+        guard let t = RustCore.call("themeBuiltins", [:])?["text"] as? String,
+              let r = try? JSONDecoder().decode(ExtendedReply.self, from: Data(t.utf8)) else { return [:] }
+        return Dictionary(r.themes.compactMap { e in e.extended.map { (e.id, $0) } }, uniquingKeysWith: { a, _ in a })
+    }()
 
     static let data: (themes: [ChartTheme], families: [ThemeFamily]) = {
         guard let t = RustCore.call("themeBuiltins", [:])?["text"] as? String,

@@ -366,6 +366,56 @@ pub fn live_close(bar_time: f64, bar_secs: f64, price: f64, price_time: Option<f
     if in_bar && regular_before { e } else { price }
 }
 
+/// The live quote of the chart's symbol, as far as the chart needs it (chartizer_data's Quote; Quote in Models.swift):
+/// the regular price and when it traded, the extended-hours price and when it traded, and the session of the
+/// source's newest price ("pre", "regular", "post", "overnight", "closed"), each as the source says.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LiveQuote {
+    pub price: f64,
+    pub time: Option<f64>,
+    pub ext: Option<f64>,
+    pub ext_time: Option<f64>,
+    pub session: Option<String>,
+}
+
+impl LiveQuote {
+    /// `{"price","time"?,"ext"?,"extTime"?,"session"?}`; None without a price.
+    pub fn from_json(v: &serde_json::Value) -> Option<LiveQuote> {
+        let n = |k: &str| v.get(k).and_then(serde_json::Value::as_f64).filter(|x| x.is_finite());
+        Some(LiveQuote { price: n("price")?, time: n("time"), ext: n("ext"), ext_time: n("extTime"), session: v.get("session").and_then(|s| s.as_str()).map(str::to_string) })
+    }
+
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({"price": self.price, "time": self.time, "ext": self.ext, "extTime": self.ext_time, "session": self.session})
+    }
+}
+
+/// The extended-hours price a chart whose bars span the whole regular session (daily and longer: `intraday` false)
+/// shows as a dotted line beside its regular close, with the session it is from ("pre", "post", "overnight"; None
+/// when the source names none). Only when the quote's newest price is an extended-hours one, as the quote itself
+/// says: its session is pre-market, after hours or overnight, or its extended-hours trade is later than its regular
+/// one. Never in the regular session, never on intraday charts (their newest bar is the extended-hours bar), and not
+/// when the price equals the regular close. No hours of the day are involved.
+pub fn extended_price(intraday: bool, q: &LiveQuote) -> Option<(f64, Option<String>)> {
+    if intraday {
+        return None;
+    }
+    let e = q.ext.filter(|e| e.is_finite() && *e > 0.0)?;
+    let session = q.session.as_deref();
+    if session == Some("regular") || !(q.price.is_finite() && q.price > 0.0) || e == q.price {
+        return None;
+    }
+    let ext_session = matches!(session, Some("pre" | "post" | "overnight"));
+    let newer = match (q.ext_time, q.time) {
+        (Some(et), Some(t)) => et > t,
+        (Some(_), None) => true,
+        _ => false,
+    };
+    // Both known and the extended trade older than the regular one: the regular price is the newest.
+    let older = matches!((q.ext_time, q.time), (Some(et), Some(t)) if et < t);
+    (newer || (ext_session && !older)).then(|| (e, session.filter(|_| ext_session).map(str::to_string)))
+}
+
 impl UsSession {
     pub fn name(self) -> &'static str {
         match self {

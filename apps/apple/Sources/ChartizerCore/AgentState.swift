@@ -121,6 +121,7 @@ extension Store {
         if let v = changed("prefs", "chart.timeZone") as? String { chartTimeZone = v }
         if let v = changed("prefs", "chart.showLocalTime") as? Bool { showLocalTime = v }
         if let v = changed("prefs", "chart.rightMargin") as? Int { rightMargin = v }
+        if let v = changed("prefs", "chart.extPriceLine") as? Bool { extPriceLine = v }
         // What the core wrote into prefs.json beside the session's own settings (the visual order).
         if let text = changes["prefsFile"] as? String, let d = text.data(using: .utf8),
            let m = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {
@@ -226,8 +227,10 @@ extension Store {
             chartWindows[i] = restored
         }
         if let w = windowIndex(liveWindow), !chartWindows[w].cells.indices.contains(chartWindows[w].active) { chartWindows[w].active = 0 }
-        let c = CoreChart(dark: false)
-        let before: [String: Any] = c.sessionSnapshot(chartState()), after: [String: Any] = c.sessionSnapshot(text)
+        // A session each: prefs.json keys missing from one state (never set, so at their default) mustn't keep the
+        // other's value.
+        let before: [String: Any] = CoreChart(dark: false).sessionSnapshot(chartState())
+        let after: [String: Any] = CoreChart(dark: false).sessionSnapshot(text)
         take(before, after, changes: [:])
         if layerOrder != s.layers { layerOrder = s.layers }
         scheduleGridSave()

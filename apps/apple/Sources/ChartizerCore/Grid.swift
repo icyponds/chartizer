@@ -726,6 +726,8 @@ struct GridCellView: View {
             legacyBars: store.zoom(cellID, iv),
             onZoomChange: { w in store.setZoomWidth(w, cell: cellID) },
             savedPriceScale: store.priceScale(cellID),
+            // Only where the core can draw its extended-hours line: an intraday chart isn't redrawn on every quote.
+            quote: iv.isIntraday ? nil : store.cell(sym).quote,
             onPriceScaleChange: { p in store.setPriceScale(p, cell: cellID) },
             onPaneScale: { id, k in if isLive, let i = store.studies.firstIndex(where: { $0.id == id }) { store.studies[i].paneScale = k } })
     }

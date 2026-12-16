@@ -155,7 +155,8 @@ pub(crate) fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>)
     general.add(&look);
     general.add(&crate::themes::group(dialog, state, ui));
 
-    // Time: the chart's zone (search all zones), this device's time under it, empty bars on the right, extended hours.
+    // Time: the chart's zone (search all zones), this device's time under it, empty bars on the right, extended hours
+    // (bars, and the price line on daily and longer charts).
     let time = adw::PreferencesGroup::builder().title("Time").build();
     let zone = adw::ActionRow::builder().title("Time zone").subtitle(p["timeZoneTitle"].as_str().unwrap_or("")).activatable(true).build();
     zone.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
@@ -179,6 +180,16 @@ pub(crate) fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>)
         });
     }
     time.add(&eth);
+    let ext_line = adw::SwitchRow::builder()
+        .title("Extended-hours price line")
+        .subtitle("Daily and longer charts: the pre-market / after-hours price as a dotted line with its own tag")
+        .active(p["chart.extPriceLine"].as_bool().unwrap_or(true))
+        .build();
+    {
+        let (state, ui) = (state.clone(), ui.clone());
+        ext_line.connect_active_notify(move |r| set(&state, &ui, json!({"chart.extPriceLine": r.is_active()})));
+    }
+    time.add(&ext_line);
     let margin = adw::SpinRow::with_range(0.0, 50.0, 1.0);
     margin.set_title("Right margin");
     margin.set_subtitle("Empty bars after the last one");

@@ -1520,6 +1520,7 @@ fn get_state(ctx: &mut Ctx) -> R {
         "chart_style": serde_json::to_value(&s.chart.style).unwrap_or(Value::Null),
         "bars": s.chart.bars.len(),
         "last_close": s.chart.bars.last().map(|b| b.close),
+        "extended_price": s.extended_json(),
         "indicators": s.studies_json(),
         "moving_averages": s.averages_json(),
         "compares": s.compare_symbols,

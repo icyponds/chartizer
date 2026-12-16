@@ -42,6 +42,21 @@ pub fn price_ticks(f: &Frame) -> Vec<(f64, f64)> {
     out
 }
 
+/// Where a second price tag `h` tall goes so it stays readable beside one already at `fixed` (the last-price tag):
+/// at its own `y` when the two are at least `h` apart, else pushed `h` away from `fixed` on its own side (above when it
+/// is higher on screen, below otherwise; the other side when that leaves the plot's `top`..`bottom`).
+pub fn clear_tag_y(fixed: Option<f64>, y: f64, h: f64, top: f64, bottom: f64) -> f64 {
+    let Some(f) = fixed else { return y };
+    if (y - f).abs() >= h {
+        return y;
+    }
+    let (above, below) = (f - h, f + h);
+    let fits = |c: f64| c - h / 2.0 >= top && c + h / 2.0 <= bottom;
+    let first = if y <= f { above } else { below };
+    let second = if y <= f { below } else { above };
+    if fits(first) || !fits(second) { first } else { second }
+}
+
 /// A time-axis label: the bar, its level (4 year, 3 month, 2 day, 1 hour or minute) and its x.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TimeLabel {
@@ -214,5 +229,18 @@ mod tests {
         assert_eq!(crosshair(&f, f.plot, 600.0, 100.0, 100, 72.0), None);
         assert_eq!(sync_index(100, |i| times[i], times[3] + 5.0), Some(3));
         assert_eq!(sync_index(100, |i| times[i], times[0] - 1.0), None);
+    }
+
+    #[test]
+    fn second_tag_keeps_clear() {
+        // Far apart: where it is.
+        assert_eq!(clear_tag_y(Some(200.0), 100.0, 20.0, 0.0, 400.0), 100.0);
+        assert_eq!(clear_tag_y(None, 100.0, 20.0, 0.0, 400.0), 100.0);
+        // Close: a full tag height above or below, on its own side.
+        assert_eq!(clear_tag_y(Some(200.0), 195.0, 20.0, 0.0, 400.0), 180.0);
+        assert_eq!(clear_tag_y(Some(200.0), 205.0, 20.0, 0.0, 400.0), 220.0);
+        assert_eq!(clear_tag_y(Some(200.0), 200.0, 20.0, 0.0, 400.0), 180.0);
+        // No room above at the top of the plot: below.
+        assert_eq!(clear_tag_y(Some(12.0), 10.0, 20.0, 0.0, 400.0), 32.0);
     }
 }

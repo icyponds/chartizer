@@ -183,6 +183,7 @@ jobs:
           Desktop "layouts-menu" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "layouts" }
           Remove-Item "$env:APPDATA\Chartizer\layouts.json" -ErrorAction SilentlyContinue
           Desktop "events-card" @{ CHARTIZER_DEMO = "1"; CHARTIZER_EVENTS = "card" }
+          Desktop "extended-line" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "D"; CHARTIZER_EXT_LINE = "1" }
           Desktop "prefs" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "prefs" }
           Desktop "chart-style" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "style"; CHARTIZER_PREFS = '{"chart.extHoursColor":"#2962FF","chart.extHoursOpacity":30}' }
           Desktop "theme-editor" @{ CHARTIZER_DEMO = "1"; CHARTIZER_THEME_DEMO = "1"; CHARTIZER_POPUP = "theme-edit" }

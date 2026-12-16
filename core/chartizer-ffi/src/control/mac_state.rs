@@ -81,5 +81,6 @@ fn state(ctx: &mut Ctx) -> R {
         "grid": shell["grid"], "event_card": shell["event_card"], "windows": shell["windows"], "zoom_bars": shell["zoom_bars"],
         "options": shell["options"],
         "last_bar": last,
+        "extended_price": s.extended_json(),
     }))
 }

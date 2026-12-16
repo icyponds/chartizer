@@ -148,8 +148,13 @@ fn run(f: &str, v: &Value) -> R {
             Ok(json!({"theme": t.to_string()}))
         }
         "themeExport" => Ok(json!({"text": theme_export(&parsed(&v["theme"])?)})),
+        // Each theme with its `extended` color, which ChartTheme reads but doesn't write (BuiltInThemes.extended).
         "themeBuiltins" => Ok(json!({"text": json!({
-            "themes": theme::builtin(),
+            "themes": theme::builtin().iter().map(|t| {
+                let mut o = serde_json::to_value(t).unwrap_or_default();
+                o["extended"] = json!(t.extended);
+                o
+            }).collect::<Vec<_>>(),
             "families": theme::families().iter().map(|f| json!({"id": f.id, "name": f.name, "light": f.light, "dark": f.dark})).collect::<Vec<_>>(),
         }).to_string()})),
         "themeApply" => {

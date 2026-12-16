@@ -292,6 +292,7 @@ jobs:
           screen timeframes-custom CHARTIZER_DEMO=1 CHARTIZER_PREFS='{"tf.favorites":["1m","2h","D","W"]}' CHARTIZER_POPUP=timeframes
           rm -f ~/.config/chartizer/grid.json
           screen events-card CHARTIZER_DEMO=1 CHARTIZER_EVENTS=card
+          screen extended-line CHARTIZER_DEMO=1 CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=D CHARTIZER_EXT_LINE=1
           screen prefs CHARTIZER_DEMO=1 CHARTIZER_POPUP=prefs
           screen keyboard-shortcuts CHARTIZER_DEMO=1 CHARTIZER_POPUP=shortcuts
           # A second window (Ctrl+N), opened from the first and switched to QQQ.

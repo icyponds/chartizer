@@ -362,6 +362,8 @@ fun App(model: ChartModel, extra: (String) -> String?) {
         // Debug hook: draw_demo places one of each favorite drawing tool (CI screenshots).
         if (extra("draw_demo") != null) { Ci.delay(600); model.cmd("demoDrawings"); model.afterSettingsChange() }
         if (model.error != null && extra("demo_fallback") != null) model.load(null, null, true)
+        // Debug hook: ext_line=1 gives the chart an after-hours quote (the extended-hours price line, CI screenshots).
+        if (extra("ext_line") != null) { model.cmd("demoExtended"); model.afterSettingsChange() }
         model.restoreGrid(extra("grid"), demo, this, extra("grid_sizes"))
         // Debug hook: scale=invert,log,percent,noauto,stretch (the price axis dragged 120 points), after the load.
         extra("scale")?.let { model.applyScaleHook(it, demo, this) }

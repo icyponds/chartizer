@@ -64,6 +64,10 @@ final class Store {
     var extHoursOpacity = LocalPrefs.shared.double("chart.extHoursOpacity") {
         didSet { LocalPrefs.shared.set(extHoursOpacity, forKey: "chart.extHoursOpacity") }
     }
+    /// The extended-hours price line on daily and longer charts (the core draws it from prefs.json).
+    var extPriceLine = LocalPrefs.shared.bool("chart.extPriceLine") {
+        didSet { if oldValue != extPriceLine { LocalPrefs.shared.set(extPriceLine, forKey: "chart.extPriceLine") } }
+    }
     var toolRailCollapsed = LocalPrefs.shared.bool("draw.railCollapsed") {
         didSet { LocalPrefs.shared.set(toolRailCollapsed, forKey: "draw.railCollapsed") }
     }
@@ -787,6 +791,7 @@ final class Store {
         IndicatorDefaults.clearAll()
         appearance = Defaults.appearance; lightTheme = Defaults.lightTheme; darkTheme = Defaults.darkTheme
         extHoursColor = Defaults.extHoursColor; extHoursOpacity = Defaults.extHoursOpacity
+        extPriceLine = Defaults.extPriceLine
         zoomBars = [:]
         compareBars = [:]
         if let w = windowIndex(liveWindow) {

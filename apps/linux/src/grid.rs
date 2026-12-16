@@ -171,6 +171,8 @@ pub fn paint(st: &mut crate::State, cr: &cairo::Context, w: f64, h: f64) {
         cr.translate(f.0, f.1);
         cr.rectangle(0.0, 0.0, f.2, f.3);
         cr.clip();
+        // The symbol's live quote from the stream (the extended-hours price line on daily and longer charts).
+        chartizer_ffi::live_quote(s);
         let ops = s.render(f.2, f.3);
         paint::paint(cr, &ops);
         // The other charts' legends (the active one's is the label over the area).

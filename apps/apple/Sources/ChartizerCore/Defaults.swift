@@ -84,6 +84,8 @@ enum Defaults {
     /// (overnight is a little stronger).
     static let extHoursColor = s("extHoursColor")
     static let extHoursOpacity = n("extHoursOpacity")
+    /// The extended-hours price as a dotted line with its own tag on daily and longer charts.
+    static let extPriceLine = b("extPriceLine")
     /// Visual order on the price chart (Layers.swift): empty is the shipped order.
     static let layerOrder = list("layerOrder")
     /// Time zone of the chart's times: the symbol's exchange (crypto in UTC). See ChartTimeZone.

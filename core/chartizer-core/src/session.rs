@@ -147,6 +147,11 @@ pub struct Session {
     scale_drag: Option<(f64, f64)>,
     /// "SYMBOL|interval" of the bars shown (a stretched price scale survives reloads of the same chart).
     bars_for: String,
+    /// The latest quote of a symbol (the shell's live quote: the stream's on Linux, Windows and Android, the Store's
+    /// on the Mac and iPhone): what the extended-hours price line reads. Used only while it is the chart's symbol.
+    pub live_quote: Option<(String, crate::symbols::LiveQuote)>,
+    /// A quote set by a debug hook (`demoExtended`), kept over the live one.
+    pub quote_pinned: bool,
 }
 
 /// Compare line colors, in order (ChartView.swift compareColors).
@@ -207,6 +212,8 @@ impl Session {
             net_volume: HashMap::new(),
             scale_drag: None,
             bars_for: String::new(),
+            live_quote: None,
+            quote_pinned: false,
         }
     }
 
@@ -832,6 +839,28 @@ impl Session {
                 self.prefs_view()
             }
             "choices" => self.choices(v),
+            // The chart symbol's live quote (`{"symbol"?,"quote": {price, time, ext, extTime, session} | null}`) and
+            // the extended-hours price it gives (null when none).
+            "liveQuote" => {
+                let sym = v["symbol"].as_str().map(str::to_string).unwrap_or_else(|| self.symbol.clone());
+                self.set_live_quote(&sym, crate::symbols::LiveQuote::from_json(&v["quote"]));
+                self.extended_json()
+            }
+            "extendedPrice" => self.extended_json(),
+            // Debug hook (CI screenshots, CHARTIZER_EXT_LINE): an after-hours quote on the chart's symbol, 0.6 % over
+            // the last close (`pct` to change it), kept over the live quotes.
+            "demoExtended" => {
+                if let Some(last) = self.chart.bars.last() {
+                    let pct = v["pct"].as_f64().unwrap_or(0.6);
+                    let ext = ((last.close * (1.0 + pct / 100.0)) * 100.0).round() / 100.0;
+                    let q = crate::symbols::LiveQuote { price: last.close, time: Some(last.time), ext: Some(ext), ext_time: Some(last.time + 3600.0), session: Some("post".into()) };
+                    self.quote_pinned = false;
+                    let sym = self.symbol.clone();
+                    self.set_live_quote(&sym, Some(q));
+                    self.quote_pinned = true;
+                }
+                self.extended_json()
+            }
             "events" => self.events_json(),
             "setEvents" => {
                 let evs = v["events"].as_array().map(|a| a.iter().filter_map(crate::events::ChartEvent::from_json).collect()).unwrap_or_default();
@@ -1698,7 +1727,33 @@ impl Session {
         )
     }
 
+    /// The live quote of `symbol` (None: none known). A pinned debug quote stays.
+    pub fn set_live_quote(&mut self, symbol: &str, q: Option<crate::symbols::LiveQuote>) {
+        if !self.quote_pinned {
+            self.live_quote = q.map(|q| (symbol.trim().to_uppercase(), q));
+        }
+    }
+
+    /// The chart's extended-hours price and its session (symbols::extended_price on the chart's symbol and
+    /// timeframe), whether or not the line is shown.
+    pub fn extended_quote(&self) -> Option<(f64, Option<String>)> {
+        let (sym, q) = self.live_quote.as_ref()?;
+        if !sym.eq_ignore_ascii_case(self.symbol.trim()) || self.chart.bars.is_empty() {
+            return None;
+        }
+        crate::symbols::extended_price(self.interval.is_intraday(), q)
+    }
+
+    /// For AI control: `{"price","session","shown"}`, or null when there is none.
+    pub fn extended_json(&self) -> Value {
+        match self.extended_quote() {
+            Some((p, sess)) => json!({"price": p, "session": sess, "shown": self.prefs.ext_price_line}),
+            None => Value::Null,
+        }
+    }
+
     pub fn render(&mut self, w: f64, h: f64) -> Vec<crate::chart::Op> {
+        self.chart.ext_price = self.extended_quote().filter(|_| self.prefs.ext_price_line).map(|e| e.0);
         self.sync_drawings();
         self.size = (w, h);
         if let Some(cw) = self.pending_width.filter(|_| !self.chart.bars.is_empty()) {
