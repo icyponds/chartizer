@@ -568,12 +568,11 @@ pub fn search_fetch(q: &str, continuous: Option<&str>) -> (Option<Vec<u8>>, Opti
 
 // MARK: Earnings and dividends (DataProvider.events)
 
-/// Dividends from Yahoo and earnings report dates from SEC EDGAR (8-K item 2.02), oldest first. Only for symbols Yahoo
-/// charts (not crypto, formulas or portfolios). `contact`: the email the person gave for SEC, which serves only
-/// clients that identify themselves; sent to SEC only.
-/// The D / E markers under a chart: Yahoo's dividends (and earnings, where it has them) and SEC 8-K item 2.02
-/// filings (earnings releases), oldest first. Only for symbols Yahoo serves (RoutedProvider.events): not formulas,
-/// portfolios, crypto, market caps or the CNBC / FRED / DVOL series. `contact`: the email SEC asks clients to send.
+/// The D / E markers under a chart: Yahoo's dividends (and earnings, where it has them), Nasdaq's earnings report days
+/// (with EPS and consensus) and, when the person gave a contact address, SEC 8-K item 2.02 filings (earnings
+/// releases), oldest first. Only for symbols Yahoo serves (RoutedProvider.events): not formulas, portfolios, crypto,
+/// market caps or the CNBC / FRED / DVOL series. `contact`: the email SEC asks clients to send; sent to SEC only, and
+/// SEC isn't asked without one.
 pub fn events(symbol: &str, contact: &str) -> Vec<chartizer_core::events::ChartEvent> {
     let other_source = symbols::cap_series(symbol).is_some()
         || symbols::crypto_product(symbol).is_some()
@@ -602,10 +601,14 @@ pub fn events(symbol: &str, contact: &str) -> Vec<chartizer_core::events::ChartE
             e
         }
         stale => {
+            // SEC answers only clients that give a contact address (its company_tickers.json is refused without
+            // one), so with none SEC isn't asked; Nasdaq's report days serve either way.
             let (sym, c) = (symbol.to_string(), contact.to_string());
-            let sec = std::thread::spawn(move || sec_earnings(&sym, &c));
+            let sec = std::thread::spawn(move || if c.contains('@') { sec_earnings(&sym, &c) } else { vec![] });
+            let sym = symbol.to_string();
+            let nasdaq = std::thread::spawn(move || nasdaq_earnings(&sym));
             let mut out = yahoo_events(symbol);
-            out.extend(sec.join().unwrap_or_default());
+            out.extend(merge_earnings(sec.join().unwrap_or_default(), nasdaq.join().unwrap_or_default()));
             out.sort_by(|a, b| a.time.total_cmp(&b.time));
             match stale {
                 Some((e, _)) if out.is_empty() => e,
@@ -771,6 +774,53 @@ pub fn parse_sec_earnings(v: &Value) -> Vec<chartizer_core::events::ChartEvent> 
         .filter_map(|i| net::ny_day(dates[i]))
         .map(|t| ChartEvent { time: t, kind: EventKind::Earnings, value: None, estimate: None })
         .collect();
+    out.sort_by(|a, b| a.time.total_cmp(&b.time));
+    out
+}
+
+/// Nasdaq's `company/{sym}/earnings-surprise` answer as earnings events: each reported quarter's report day
+/// ("dateReported", M/D/YYYY, at midnight New York), its EPS and the consensus it was measured against; oldest first.
+/// Rows that don't read are skipped.
+pub fn parse_nasdaq_earnings(v: &Value) -> Vec<chartizer_core::events::ChartEvent> {
+    use chartizer_core::events::{ChartEvent, EventKind};
+    let num = |x: &Value| x.as_f64().or_else(|| x.as_str().and_then(|s| s.trim().replace(',', "").parse::<f64>().ok())).filter(|x| x.is_finite());
+    let mut out: Vec<ChartEvent> = v["data"]["earningsSurpriseTable"]["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let d = r["dateReported"].as_str()?.trim();
+            let p: Vec<&str> = d.split('/').collect();
+            if p.len() != 3 {
+                return None;
+            }
+            let t = net::ny_day(&format!("{}-{}-{}", p[2], p[0], p[1]))?;
+            Some(ChartEvent { time: t, kind: EventKind::Earnings, value: num(&r["eps"]), estimate: num(&r["consensusForecast"]) })
+        })
+        .collect();
+    out.sort_by(|a, b| a.time.total_cmp(&b.time));
+    out
+}
+
+/// Earnings report days from Nasdaq (the last four quarters, with EPS and consensus): asked with no contact address,
+/// the same source the Financials window's forecasts come from. Empty for symbols Nasdaq doesn't list.
+fn nasdaq_earnings(symbol: &str) -> Vec<chartizer_core::events::ChartEvent> {
+    let sym = symbols::yahoo(symbol, now()).to_uppercase();
+    if !chartizer_core::financials::nasdaq_symbol_ok(&sym) {
+        return vec![];
+    }
+    let url = format!("https://api.nasdaq.com/api/company/{}/earnings-surprise", encode(&sym));
+    match yahoo_session_get(&url, false, true) {
+        Ok((_, body)) => net::json(&body).map(|v| parse_nasdaq_earnings(&v)).unwrap_or_default(),
+        Err(_) => vec![],
+    }
+}
+
+/// The earnings events from SEC's filings (`sec`, no numbers; none when SEC wasn't asked: no contact address) and
+/// from Nasdaq (`nasdaq`, with EPS and consensus): a Nasdaq report day replaces an SEC filing within 3 days of it.
+pub fn merge_earnings(sec: Vec<chartizer_core::events::ChartEvent>, nasdaq: Vec<chartizer_core::events::ChartEvent>) -> Vec<chartizer_core::events::ChartEvent> {
+    let mut out: Vec<_> = sec.into_iter().filter(|e| !nasdaq.iter().any(|n| (n.time - e.time).abs() <= 3.0 * 86_400.0)).collect();
+    out.extend(nasdaq);
     out.sort_by(|a, b| a.time.total_cmp(&b.time));
     out
 }
