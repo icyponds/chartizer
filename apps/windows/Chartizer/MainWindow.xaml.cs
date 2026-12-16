@@ -105,7 +105,7 @@ public sealed partial class MainWindow : Window
         InitTabs();
         chart = Native.cz_chart_new(IsDark ? 1 : 0);
         InitGrid();
-        Root.ActualThemeChanged += (_, _) => { foreach (var h in cells) Native.cz_chart_set_dark(h, IsDark ? 1 : 0); Canvas.Invalidate(); FillQuotes(null); };
+        Root.ActualThemeChanged += (_, _) => { foreach (var h in cells) Native.cz_chart_set_dark(h, IsDark ? 1 : 0); Canvas.Invalidate(); FillQuotes(null); ApplyWindowTheme(); };
 
         using (var cat = JsonDocument.Parse(Native.Catalog()))
         {
