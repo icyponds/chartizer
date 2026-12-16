@@ -32,7 +32,7 @@ pub fn label(symbol: &str) -> Option<String> {
         let d = crate::crypto::directory_cached().unwrap_or_default();
         return Some(crypto_text(s, &d, crate::crypto::feed(s).as_deref()));
     }
-    if symbols::cnbc_symbol(s).is_some() {
+    if symbols::cnbc_symbol(s).is_some() || symbols::cnbc_index(s).is_some() {
         return Some("CNBC".into());
     }
     if symbols::fred_series(s).is_some() {

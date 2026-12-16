@@ -203,8 +203,17 @@ pub fn quote_from(c: &Map<String, Value>) -> Option<Quote> {
     Some(Quote { price: last, previous_close: n("prevDayPx").unwrap_or(last), ..Default::default() })
 }
 
+/// The quote of a market that trades only a few times an hour (`symbols::hip3_mark_quoted`): the mark price (else
+/// the oracle's, else the mid) and the price 24 hours ago.
+pub fn mark_quote_from(c: &Map<String, Value>) -> Option<Quote> {
+    let n = |k: &str| c.get(k).and_then(net::swift_num);
+    let last = n("markPx").or_else(|| n("oraclePx")).or_else(|| n("midPx"))?;
+    Some(Quote { price: last, previous_close: n("prevDayPx").unwrap_or(last), ..Default::default() })
+}
+
 pub fn quote(p: &Pair) -> Result<Quote, DataError> {
-    context(p).as_ref().and_then(quote_from).ok_or_else(|| DataError::BadResponse(format!("No price for {}", p.label())))
+    let read = if p.perp && chartizer_core::symbols::hip3_mark_quoted(&p.rest) { mark_quote_from } else { quote_from };
+    context(p).as_ref().and_then(read).ok_or_else(|| DataError::BadResponse(format!("No price for {}", p.label())))
 }
 
 /// A perpetual's funding (hourly), open interest in dollars and mark price, from its context.

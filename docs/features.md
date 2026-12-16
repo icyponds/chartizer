@@ -60,6 +60,12 @@ Where each platform stands: [parity.md](parity.md).
   future (live from a connected broker that carries it, otherwise Yahoo, 10 minutes late) or the cash index. They're
   different series (funding, basis), so a chart shows one and the label says which; automatic is futures with such a
   broker, else the perpetual, else the cash index. The same menu adds one source as its own watchlist row.
+- Nikkei 225 and KOSPI 200 index names the same way: JP225 (JPN225, NIKKEI225) and KR200 (KOSPI200). Their sources, in
+  that order and automatic first: the Hyperliquid perpetual (trade.xyz JP225 / KR200, live around the clock; they trade
+  only a few times an hour, so the quote and the last bar are the venue's mark price, the history its trade candles),
+  the CME NKD future (Nikkei only: live from a connected broker that carries it, otherwise Yahoo, 10 minutes late)
+  and the cash index (Nikkei 225 from Yahoo, KOSPI 200 from CNBC, both 20 minutes late). The plain names keep their
+  meaning: NIKKEI / NI225 / ^N225 the cash Nikkei 225, KOSPI / ^KS11 the KOSPI Composite.
 - Date & price range labels move out of the way: past the end the range points to, else the other end, inside, or
   stepped further out, never over another range's label, a drawing's label, the legend or the drawing tools.
 - Dividends tab: dividends per share by quarter or by year (the current year marked YTD), special dividends flagged.

@@ -50,8 +50,17 @@ extension RustCoreTests {
 
     /// The wrappers: no pick saved and no broker in the test run, so automatic.
     func testIndexWrappers() {
-        XCTAssertEqual(IndexCFD.families.map(\.name), ["Nasdaq 100", "S&P 500", "Dow Jones 30", "Russell 2000"])
-        XCTAssertEqual(IndexCFD.hip3Perps.map(\.1), ["XYZ100", "SP500"])
+        XCTAssertEqual(IndexCFD.families.map(\.name), ["Nasdaq 100", "S&P 500", "Dow Jones 30", "Russell 2000", "Nikkei 225", "KOSPI 200"])
+        XCTAssertEqual(IndexCFD.hip3Perps.map(\.1), ["XYZ100", "SP500", "JP225", "KR200"])
+        XCTAssertEqual(IndexCFD.markQuoted, ["xyz:JP225", "xyz:KR200"])
+        XCTAssertEqual(IndexCFD.family("JP225")?.name, "Nikkei 225")
+        XCTAssertEqual(IndexCFD.family("KOSPI200")?.name, "KOSPI 200")
+        XCTAssertNil(IndexCFD.family("NIKKEI"))
+        XCTAssertNil(IndexCFD.family("KOSPI"))
+        XCTAssertEqual(IndexCFD.effective("JP225"), "HYPERLIQUID:JP225USD.P")
+        XCTAssertEqual(IndexCFD.automatic(IndexCFD.families[5]), .perp)
+        XCTAssertEqual(IndexCFD.sourceTitle(IndexCFD.families[4], .perp), "Hyperliquid perp (trade.xyz JP225, mark price)")
+        XCTAssertEqual(IndexCFD.families[5].kinds, [.perp, .cash])
         XCTAssertEqual(IndexCFD.family("oanda:nas100usd")?.name, "Nasdaq 100")
         XCTAssertNil(IndexCFD.family("NAS100.P"))
         XCTAssertEqual(IndexCFD.sourceTitle(IndexCFD.families[0], .perp), "Hyperliquid perp (trade.xyz XYZ100)")

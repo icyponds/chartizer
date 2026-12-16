@@ -474,6 +474,11 @@ pub struct IndexFamily {
     pub cash: &'static str,
     pub futures: Option<&'static str>,
     pub perp: Option<&'static str>,
+    /// Where the index is (its flag in a watchlist row).
+    pub country: &'static str,
+    /// Automatic takes the perpetual even when a connected broker carries the future (the owner's order for the
+    /// Asian indices: perpetual, then futures, then the cash index).
+    pub perp_first: bool,
 }
 
 impl IndexFamily {
@@ -490,15 +495,27 @@ impl IndexFamily {
 }
 
 /// HIP-3 market -> the base it's listed under (HYPERLIQUID:<base>USD.P).
-pub const HIP3_PERPS: [(&str, &str); 2] = [("xyz:XYZ100", "XYZ100"), ("xyz:SP500", "SP500")];
+pub const HIP3_PERPS: [(&str, &str); 4] = [("xyz:XYZ100", "XYZ100"), ("xyz:SP500", "SP500"), ("xyz:JP225", "JP225"), ("xyz:KR200", "KR200")];
 
-pub const INDEX_FAMILIES: [IndexFamily; 4] = [
+/// HIP-3 markets that trade only a few times an hour: their quote is the venue's mark price (Hyperliquid's
+/// `markPx`, from its oracle and book), polled, not the last trade, and they're not streamed trade by trade. Their
+/// bars are Hyperliquid's own candles (last trades): the venue serves no mark-price candles.
+pub const HIP3_MARK_QUOTED: [&str; 2] = ["xyz:JP225", "xyz:KR200"];
+
+/// Whether a Hyperliquid market id ("xyz:JP225") is quoted at its mark price.
+pub fn hip3_mark_quoted(coin: &str) -> bool {
+    HIP3_MARK_QUOTED.contains(&coin)
+}
+
+pub const INDEX_FAMILIES: [IndexFamily; 6] = [
     IndexFamily {
         name: "Nasdaq 100",
         aliases: &["NAS100", "US100", "USTEC", "USTECH", "NDX100", "NAS100USD", "USTECH100"],
         cash: "NDX",
         futures: Some("NQ1!"),
         perp: Some("HYPERLIQUID:XYZ100USD.P"),
+        country: "US",
+        perp_first: false,
     },
     IndexFamily {
         name: "S&P 500",
@@ -506,16 +523,57 @@ pub const INDEX_FAMILIES: [IndexFamily; 4] = [
         cash: "SPX",
         futures: Some("ES1!"),
         perp: Some("HYPERLIQUID:SP500USD.P"),
+        country: "US",
+        perp_first: false,
     },
-    IndexFamily { name: "Dow Jones 30", aliases: &["US30", "DJ30", "WS30", "USA30", "US30USD"], cash: "DJI", futures: Some("YM1!"), perp: None },
+    IndexFamily {
+        name: "Dow Jones 30",
+        aliases: &["US30", "DJ30", "WS30", "USA30", "US30USD"],
+        cash: "DJI",
+        futures: Some("YM1!"),
+        perp: None,
+        country: "US",
+        perp_first: false,
+    },
     IndexFamily {
         name: "Russell 2000",
         aliases: &["US2000", "RUSSELL2000", "US2K", "US2000USD"],
         cash: "RUT",
         futures: Some("RTY1!"),
         perp: None,
+        country: "US",
+        perp_first: false,
+    },
+    // Plain NIKKEI / NI225 / ^N225 stay the cash index, KOSPI / ^KS11 the KOSPI Composite: only these names pick.
+    IndexFamily {
+        name: "Nikkei 225",
+        aliases: &["JP225", "JPN225", "NIKKEI225", "JP225USD"],
+        cash: "^N225",
+        futures: Some("NKD1!"),
+        perp: Some("HYPERLIQUID:JP225USD.P"),
+        country: "JP",
+        perp_first: true,
+    },
+    IndexFamily {
+        name: "KOSPI 200",
+        aliases: &["KR200", "KOSPI200", "KR200USD"],
+        cash: "^KS200",
+        futures: None,
+        perp: Some("HYPERLIQUID:KR200USD.P"),
+        country: "KR",
+        perp_first: true,
     },
 ];
+
+/// Cash indices CNBC serves with their full history where Yahoo keeps only days of it (Yahoo's ^KS200 has
+/// intraday bars but no daily ones): (symbol, CNBC's symbol, minutes late, exchange, name, currency).
+pub const CNBC_INDICES: [(&str, &str, i64, &str, &str, &str); 1] = [("^KS200", ".KS200", 20, "KRX", "KOSPI 200 Index", "KRW")];
+
+/// CNBC's symbol for a cash index it serves (^KS200 → .KS200); not a bond (`cnbc_symbol`).
+pub fn cnbc_index(raw: &str) -> Option<&'static str> {
+    let u = raw.trim().to_uppercase();
+    CNBC_INDICES.iter().find(|i| i.0 == u).map(|i| i.1)
+}
 
 /// The family of an index name, with or without a broker prefix (CAPITALCOM:NAS100, OANDA:NAS100USD).
 pub fn index_family(raw: &str) -> Option<&'static IndexFamily> {
@@ -545,7 +603,11 @@ pub fn index_source_title(f: &IndexFamily, k: IndexKind) -> String {
     match k {
         IndexKind::Perp => {
             let base = f.perp.and_then(crypto_parts).map(|p| p.1).unwrap_or_default();
-            format!("Hyperliquid perp (trade.xyz {base})")
+            if HIP3_PERPS.iter().any(|(coin, b)| *b == base && hip3_mark_quoted(coin)) {
+                format!("Hyperliquid perp (trade.xyz {base}, mark price)")
+            } else {
+                format!("Hyperliquid perp (trade.xyz {base})")
+            }
         }
         IndexKind::Futures => format!("CME {} futures", f.futures.map(|s| s.replace("1!", "")).unwrap_or_default()),
         IndexKind::Cash => format!("{} cash index", f.name),

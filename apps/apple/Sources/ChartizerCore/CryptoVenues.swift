@@ -106,10 +106,13 @@ final class CryptoDirectory: @unchecked Sendable {
     /// Where to get this symbol: "COINBASE:BTCUSD", "KRAKEN:KASUSD", "BINANCE:TRXUSDT", "BTC-USD", "CRYPTO:HYPEUSD".
     func resolve(_ raw: String) -> CryptoPair? { resolve(raw, override: true) }
 
-    /// For live prices (websocket, polling): also an index name whose feed is a perpetual (NAS100 on Hyperliquid).
+    /// For live prices (websocket): also an index name whose feed is a perpetual (NAS100 on Hyperliquid); nil for
+    /// the markets quoted at their mark price (JP225, KR200 on Hyperliquid), which are polled instead.
     func resolveLive(_ raw: String) -> CryptoPair? {
-        if let e = IndexCFD.effective(raw) { return SymbolMap.cryptoProduct(e) != nil ? resolve(e) : nil }
-        return resolve(raw)
+        let p: CryptoPair?
+        if let e = IndexCFD.effective(raw) { p = SymbolMap.cryptoProduct(e) != nil ? resolve(e) : nil } else { p = resolve(raw) }
+        guard let p, !(p.venue == .hyperliquid && IndexCFD.markQuoted.contains(p.rest)) else { return nil }
+        return p
     }
 
     /// The market a symbol reads: the one picked for it (`override`), else its exchange's (or the first that lists it).

@@ -476,6 +476,12 @@ fn wall() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
+/// Whether a market's live price is its trades: not for the Hyperliquid markets quoted at their mark price (they
+/// trade a few times an hour; polled instead, `symbols::hip3_mark_quoted`).
+pub fn streams_trades(p: &Pair) -> bool {
+    !(p.venue == Venue::Hyperliquid && chartizer_core::symbols::hip3_mark_quoted(&p.rest))
+}
+
 /// Which venue market each crypto symbol streams from (its picked feed, else its own exchange).
 fn update_subscriptions(syms: &[String]) {
     let mut map = HashMap::new();
@@ -483,7 +489,7 @@ fn update_subscriptions(syms: &[String]) {
         if chartizer_core::symbols::crypto_product(s).is_none() {
             continue;
         }
-        if let Some(p) = crate::crypto::pair(s) {
+        if let Some(p) = crate::crypto::pair(s).filter(streams_trades) {
             map.insert(s.clone(), (p.venue, ws_id(&p)));
         }
     }

@@ -3,7 +3,7 @@ use chartizer_core::futures::{self, CurveSpec, CurveStructure, FuturesInfo, Now}
 use chartizer_core::instrument::{
     occ_parse, swift_description, translator_named, translators, ETradeTranslator, IbkrTranslator, Instrument,
 };
-use chartizer_core::symbols::{self as sm, IndexKind, UsSession, INDEX_FAMILIES};
+use chartizer_core::symbols::{self as sm, IndexFamily, IndexKind, UsSession, INDEX_FAMILIES};
 use common::*;
 use serde_json::{json, Value};
 
@@ -139,9 +139,14 @@ fn symbols_match_swift() {
         }
     }
 
+    // Families added after the recording (declared here, checked in tests/index_families.rs); the recorded ones
+    // must answer as recorded.
+    const ADDED: [&str; 2] = ["Nikkei 225", "KOSPI 200"];
+    let recorded: Vec<&IndexFamily> = INDEX_FAMILIES.iter().filter(|f| !ADDED.contains(&f.name)).collect();
+    assert_eq!(recorded.len() + ADDED.len(), INDEX_FAMILIES.len());
     let titles = g["index_titles"].as_array().unwrap();
     let mut k = 0;
-    for f in &INDEX_FAMILIES {
+    for f in recorded.iter().copied() {
         for kind in IndexKind::ALL {
             let w = &titles[k];
             k += 1;
@@ -150,7 +155,7 @@ fn symbols_match_swift() {
         }
     }
     assert_eq!(k, titles.len());
-    let fams: Vec<Value> = INDEX_FAMILIES
+    let fams: Vec<Value> = recorded
         .iter()
         .map(|f| {
             json!({"name": f.name, "kinds": f.kinds().iter().map(|k| k.name()).collect::<Vec<_>>(),

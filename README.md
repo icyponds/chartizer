@@ -72,6 +72,7 @@ Android it is being checked against screenshots and tests, and any line not seen
 - Live crypto, spot and perpetuals, with funding and open interest; pick the exchange per coin
 - Index names (US 100, US 500, US 30, US 2000): pick the futures or the cash index, or the perpetual for US 100
   and US 500
+- Nikkei 225 (JP225) and KOSPI 200 (KR200): the perpetual (mark price), the futures (Nikkei) or the cash index
 - Optional brokerage accounts for live quotes, read-only: Schwab, E*TRADE, tastytrade, Tradier, Alpaca,
   Interactive Brokers
 - The freshest quote wins between a broker and Yahoo; a prompt when a broker sign-in ends
@@ -259,7 +260,7 @@ chartizer-data).
   email: enter yours under Settings → Data Sources (it is sent to SEC only); without it there are no SEC financials or
   earnings dates
 - Nasdaq: consensus EPS forecasts for later quarters and years
-- CNBC: government bond yields (FRED or Yahoo when CNBC is down)
+- CNBC: government bond yields (FRED or Yahoo when CNBC is down), the KOSPI 200 cash index (Yahoo keeps only days of its history)
 - EIA: the second-month WTI settlement, which stands in for Yahoo's front-month crude oil on its expiry days
 - FRED (St. Louis Fed): economic series. Optional free API key (Settings → Data Sources; request one at
   fredaccount.stlouisfed.org/apikeys). The Mac and iPhone use FRED's free download first and the key's API only when
@@ -434,7 +435,7 @@ The agent gets one tool for each feature:
 - **Drawing:** `set_magnet_mode` (snap points to high, low, open or close; `get_state` shows `magnet_mode`).
 - **Crypto feeds:** `list_crypto_feeds`, `set_crypto_feed`, `get_perp_stats` (`describe_symbol` shows the bar sources).
 - **Index sources:** `list_index_feeds`, `set_index_feed` (`perp`, `futures`, `cash` or `automatic`) for CFD-style index names
-  (NAS100, US500, US30, US2000 …); `get_perp_stats` works on an index showing its perpetual. `watchlist_add` takes `after`.
+  (NAS100, US500, US30, US2000, JP225, KR200 …); `get_perp_stats` works on an index showing its perpetual. `watchlist_add` takes `after`.
 - **Sync:** `sync_status`, `sync_now`, `set_sync_enabled`, `export_settings`, `import_settings`.
 - **Tabs:** `list_tabs`, `new_tab`, `select_tab`, `close_tab`.
 - **Charts and windows:** grid layout, active chart, per-chart symbol and timeframe, shared timeframe, sync options,
