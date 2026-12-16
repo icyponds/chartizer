@@ -19,28 +19,27 @@ toolkit, so it looks and behaves like a native app there:
 | Android 9+ | `apps/android` (Kotlin) | Jetpack Compose | Material 3 |
 
 Every feature lands on all five in the same change, unless a platform is left out for a recorded reason.
-[docs/parity.md](docs/parity.md) lists every feature and where it stands on each platform, including the gaps still
-open on Linux, Windows and Android (for example ticker logos, saved option strategies and undo of your own changes).
+[docs/parity.md](docs/parity.md) lists every feature and where it stands on each platform.
 By design, AI control is on the Mac, Linux and Windows only, and Interactive Brokers needs a computer.
 
 ## Features
 
 Every feature is on all five apps: Mac, iPhone and iPad, Linux, Windows and Android. The exceptions, all on the
 phones: no several windows or window tabs, no keyboard shortcuts, no AI control, no Interactive Brokers (its gateway
-runs on a computer), and on the iPhone the drawing tools don't fold to one button. Each app uses its platform's own
-design. [docs/parity.md](docs/parity.md) has the full table; [docs/features.md](docs/features.md) has the details.
+runs on a computer), up to 4 charts per window on the iPhone (6 on the iPad), and on the iPhone the drawing tools
+don't fold to one button. Each app uses its platform's own design. [docs/parity.md](docs/parity.md) has the full table; [docs/features.md](docs/features.md) has the details.
 
 **Charts**
 - 13 chart types: candles, bars, line, area, baseline, Heikin-Ashi and more
-- Every timeframe from 1 minute to 12 months, with starred favorites
+- 24 timeframes from 1 minute to 12 months, with starred favorites
 - Log, percent, inverted and auto scale; stretch the price axis
 - Pan, zoom, crosshair and OHLC legend; zoom kept per chart
-- Several charts per window (2 to 32), each with its own timeframe if you like; saved layouts
+- Several charts per window (up to 16), each with its own timeframe if you like; saved layouts
 - Several windows and window tabs
 - Time axis in the exchange's, UTC, your own or any time zone, with your own zone as a second row
 - Extended-hours bars and shading for US stocks
 - Extended-hours price line on daily and longer charts
-- Source label on every chart: where the data comes from and which session it shows
+- A source label on the chart: where the data comes from and which session it shows
 - Earnings and dividend markers with details
 - Click a line, the volume or a pane to select it; delete it or change its visual order
 - Themes in light and dark, following the system; custom themes with an editor, export and import
@@ -64,9 +63,11 @@ design. [docs/parity.md](docs/parity.md) has the full table; [docs/features.md](
 - Symbol search across stocks, ETFs, indices, futures, FX, bonds, economic data and crypto
 
 **Data**
-- Free sources: Yahoo, Coinbase, Kraken, Binance, OKX, Hyperliquid, CNBC, Deribit, FRED
+- Free sources: Yahoo, Coinbase, Kraken, Binance, OKX, Hyperliquid, CNBC, Deribit, FRED (a free key on Linux,
+  Windows and Android)
 - Live crypto, spot and perpetuals, with funding and open interest; pick the exchange per coin
-- Index names (US 100, US 500, US 30, US 2000): pick the perpetual, the futures or the cash index
+- Index names (US 100, US 500, US 30, US 2000): pick the futures or the cash index, or the perpetual for US 100
+  and US 500
 - Optional brokerage accounts for live quotes, read-only: Schwab, E*TRADE, tastytrade, Tradier, Alpaca,
   Interactive Brokers
 - The freshest quote wins between a broker and Yahoo; a prompt when a broker sign-in ends
@@ -86,7 +87,7 @@ design. [docs/parity.md](docs/parity.md) has the full table; [docs/features.md](
 **Settings and sync**
 - Every setting with Reset to defaults; settings export and import
 - Undo and redo of your own changes
-- Sync between devices through iCloud Drive or a folder you pick
+- Sync between devices: iCloud Drive on the Mac and iPhone, a folder you pick on Linux, Windows and Android
 - Damaged files kept aside, never written over
 
 **AI control**

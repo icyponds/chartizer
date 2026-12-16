@@ -115,7 +115,7 @@ Where each platform stands: [parity.md](parity.md).
   profit, position greeks (delta, gamma, theta, vega, rho). Zoom the payoff chart with scroll or pinch, drag to pan,
   drag an axis to scale it, double-click to reset; the zoom is saved with the strategy. Strategies are saved in strategies.json. Stocks, ETFs and indices from Yahoo, BTC and
   ETH from Deribit; futures have no free chain, so their legs are priced with Black-76 from a volatility you set.
-- Several charts per window (2 to 32, preset or custom tiles, draggable dividers) and several windows (⌘N) or tabs (⌘T), each tab its own charts, titled by its symbol and timeframe, reopened at launch.
+- Several charts per window (presets up to 16 and custom rows × columns; up to 4 on the iPhone, 6 on the iPad; draggable dividers) and several windows (⌘N) or tabs (⌘T), each tab its own charts, titled by its symbol and timeframe, reopened at launch.
   Charts share one timeframe by default; changing the timeframe of the active chart changes only that chart
   (marked with a pin, click it to go back). Sync options: symbol, same timeframe, crosshair, time range.
   The window grid is saved in windows.json and in saved layouts.
