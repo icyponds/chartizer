@@ -22,7 +22,7 @@ const FNS: &[&str] = &[
     "layoutsText", "layoutsApply", "sameSetup", "gridNormalized", "gridMoved", "gridEqual", "gridPresets", "gridName",
     "strategiesLoad", "strategiesText", "strategySave", "strategyDelete", "portfoliosLoad", "portfoliosText", "portfolioName",
     "themesText", "themeUniqueName", "themeNormalize", "themeExport", "themeBuiltins", "themeApply", "themeColors",
-    "pfEditor", "pfNormalize", "pfLookup", "pfRows", "pfValue", "pfBook", "pfSymbolName",
+    "pfEditor", "pfNormalize", "pfLookup", "pfRows", "pfValue", "pfBook", "pfSymbolName", "pfStartDay",
     "userFileRead", "userFileRestore", "userFileSave", "userFileNotices", "userFileWait", "userFilesAside", "userFilesAsideRemove",
 ];
 
@@ -206,6 +206,12 @@ fn run(f: &str, v: &Value) -> R {
             let (val, start) = (crate::swift_call::num(&v["value"])?, crate::swift_call::num(&v["start"])?);
             Ok(json!({"text": pf::value_line(val, start), "gain": if start > 0.0 { crate::swift_call::hex((val / start - 1.0) * 100.0) } else { Value::Null }}))
         }
+        // A portfolio's start as a calendar day: `{"start": seconds}` → `{"day": "YYYY-MM-DD"}` (portfolios::start_day,
+        // in this device's zone), or `{"day"}` → `{"start"}` (that day's midnight UTC, as every editor saves it).
+        "pfStartDay" => match v["day"].as_str() {
+            Some(d) => Ok(json!({"start": pfs::parse_date(&json!(d)).ok_or("day as YYYY-MM-DD")?})),
+            None => Ok(json!({"day": pfs::start_day(crate::swift_call::num(&v["start"])?, chartizer_core::timezones::local_zone())})),
+        },
         "pfBook" => Ok(json!({"name": pf::book_name(st(&v["symbol"]))})),
         "pfSymbolName" => Ok(json!({"r": pf::Portfolio::symbol_name(st(&v["name"]))})),
         other => Err(format!("unknown fn swift.{other}")),

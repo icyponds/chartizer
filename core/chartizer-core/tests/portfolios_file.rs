@@ -195,3 +195,25 @@ fn editor_view() {
     assert_eq!(e["saved"], false);
     assert_eq!(e["problems"][1], "Another portfolio already has this name.");
 }
+
+/// "Bought on": a start is a calendar day. "YYYY-MM-DD" (every editor, AI control) is that day's midnight UTC, shown as
+/// that day in every zone, New York included (it showed Jan 1 for 2025-01-02); an older start saved as a device's
+/// midnight is the day it was picked in that device's zone.
+#[test]
+fn start_is_the_day_picked_in_every_zone() {
+    use chartizer_core::portfolios::{parse_date, start_day};
+    use chrono_tz::{America::Los_Angeles, America::New_York, Asia::Tokyo, Pacific::Auckland};
+    let t = parse_date(&json!("2025-01-02")).unwrap();
+    assert_eq!(t, 1_735_776_000.0, "midnight UTC");
+    for tz in [New_York, Los_Angeles, Tokyo, Auckland, chrono_tz::UTC] {
+        assert_eq!(start_day(t, tz), "2025-01-02", "{tz}");
+    }
+    // Saved by an older editor: midnight in Tokyo (Jan 1 15:00 UTC), in New York (Jan 2 05:00 UTC).
+    assert_eq!(start_day(1_735_776_000.0 - 9.0 * 3600.0, Tokyo), "2025-01-02");
+    assert_eq!(start_day(1_735_776_000.0 + 5.0 * 3600.0, New_York), "2025-01-02");
+    // The editor's view carries the day.
+    let mut f = PortfoliosFile::default();
+    let n = f.apply(&json!({"op": "new", "name": "Days"})).unwrap().unwrap();
+    f.apply(&json!({"op": "set", "id": n, "start": "2025-01-02"})).unwrap();
+    assert_eq!(f.by_id(&n).unwrap().start, t);
+}

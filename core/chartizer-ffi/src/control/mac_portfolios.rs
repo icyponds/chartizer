@@ -7,7 +7,7 @@
 
 use super::*;
 use chartizer_core::portfolio::{Holding, Rebalance};
-use chartizer_core::portfolios::{a_year_before, iso8601, PortfoliosFile, SavedHolding, SavedPortfolio};
+use chartizer_core::portfolios::{a_year_before, PortfoliosFile, SavedHolding, SavedPortfolio};
 
 const NAMES: [&str; 4] = ["list_portfolios", "create_portfolio", "update_portfolio", "delete_portfolio"];
 
@@ -40,10 +40,6 @@ fn date(s: &str) -> Option<f64> {
     chartizer_core::strategies::parse_iso(s).filter(|_| !s.contains('.')).map(|t| t as f64)
 }
 
-fn day(t: f64) -> String {
-    iso8601(t).chars().take(10).collect()
-}
-
 /// PortfolioEditor.find: by "PF:" / "PFGEO:" symbol, name (as its symbol) or id.
 fn find(f: &PortfoliosFile, n: &str) -> Option<usize> {
     let (u, k) = (n.to_uppercase(), chartizer_core::portfolio::Portfolio::symbol_name(n));
@@ -70,7 +66,7 @@ fn info(p: &SavedPortfolio, state: &Value) -> Value {
             d
         })
         .collect();
-    let mut d = json!({"id": p.id, "name": p.name, "symbol": p.symbol(), "geometric_symbol": p.geo_symbol(), "start": day(p.start),
+    let mut d = json!({"id": p.id, "name": p.name, "symbol": p.symbol(), "geometric_symbol": p.geo_symbol(), "start": chartizer_core::portfolios::start_day(p.start, chartizer_core::timezones::local_zone()),
                        "start_value": p.start_value, "base_currency": p.base, "rebalance": p.rebalance.name(), "dividends": p.dividends,
                        "holdings": holdings, "long_percent": e.long_weight(), "short_percent": e.short_weight(), "cash_percent": e.cash_weight()});
     let problems = e.problems();
@@ -175,6 +171,9 @@ mod tests {
         assert_eq!(date("2000-03-01"), Some(951_868_800.0));
         assert_eq!(date("2024-02-29T12:00:00Z"), Some(1_709_208_000.0));
         assert_eq!(date("soon"), None);
-        assert_eq!(day(1_704_067_200.0), "2024-01-01");
+        // The day a start names: a UTC midnight is that day in any zone (New York doesn't show the day before).
+        use chartizer_core::portfolios::start_day;
+        assert_eq!(start_day(1_704_067_200.0, chrono_tz::America::New_York), "2024-01-01");
+        assert_eq!(start_day(1_704_067_200.0, chrono_tz::Asia::Tokyo), "2024-01-01");
     }
 }

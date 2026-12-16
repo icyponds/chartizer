@@ -286,9 +286,10 @@ fn editor(state: &Shared, ui: &Rc<Ui>, ed: &Rc<RefCell<Ed>>, body: &gtk::Box, v:
     }
     page.add(&hg);
 
-    // Start and rules.
+    // Start and rules. The start is a calendar day: the core's startDay (a start saved at midnight UTC is that day in
+    // every zone; typed days are saved so).
     let sg = adw::PreferencesGroup::builder().title("Start and rules").build();
-    let start = adw::EntryRow::builder().title("Start date (YYYY-MM-DD)").text(v["startIso"].as_str().unwrap_or("").get(..10).unwrap_or("")).show_apply_button(true).build();
+    let start = adw::EntryRow::builder().title("Start date (YYYY-MM-DD)").text(v["startDay"].as_str().unwrap_or("")).show_apply_button(true).build();
     {
         let (op, id) = (op.clone(), id.clone());
         start.connect_apply(move |e| op(json!({"op": "set", "id": id, "start": e.text().to_string()}), true));
