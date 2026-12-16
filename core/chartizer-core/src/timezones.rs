@@ -19,6 +19,20 @@ pub fn local_zone() -> Tz {
     iana_time_zone::get_timezone().ok().and_then(|id| id.parse().ok()).unwrap_or(chrono_tz::America::New_York)
 }
 
+/// The zone of the second row of times under the axis (ChartTimeZone.second on the Mac and iPhone): this device's
+/// zone `mine`, on intraday charts with "Also show my time zone" on, when it differs from the chart's `primary` (a
+/// different offset now or at any point of the next year, which catches a different daylight-saving rule).
+pub fn second_zone(primary: Tz, mine: Tz, show_local: bool, intraday: bool, now: f64) -> Option<Tz> {
+    if !show_local || !intraday || primary == mine {
+        return None;
+    }
+    let differs = (0..=26).any(|k| {
+        let t = now + k as f64 * 14.0 * 86_400.0;
+        seconds_from_gmt(primary, t) != seconds_from_gmt(mine, t)
+    });
+    differs.then_some(mine)
+}
+
 /// The exchange's zone for a symbol.
 pub fn exchange_zone(symbol: &str) -> Tz {
     exchange_zone_at(symbol, Now::new(now(), chrono_tz::America::New_York), &|_| false)

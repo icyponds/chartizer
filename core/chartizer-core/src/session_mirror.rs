@@ -134,6 +134,7 @@ impl Session {
             self.percent_from_compare = b;
         }
         if let Some(z) = v.get("secondZone") {
+            self.second_zone_mirrored = true;
             self.chart.second_zone = z.as_str().and_then(|z| z.parse().ok());
         }
         if let Some(c) = v["clock12"].as_bool() {

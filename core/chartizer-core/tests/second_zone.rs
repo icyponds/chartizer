@@ -1,0 +1,64 @@
+//! The second row of times in this device's zone (validation 2026-12-16: Linux and Windows drew none with the chart in
+//! Asia/Tokyo and "Also show my time zone" on; the Mac and iPhone mirror theirs as `secondZone`). The session now works
+//! it out itself unless a shell mirrors it.
+use chartizer_core::chart::Op;
+use chartizer_core::session::{demo_bars, Session};
+use chartizer_core::timezones::{local_zone, second_zone};
+use chartizer_core::Interval;
+use chrono_tz::{America, Asia, Europe};
+use serde_json::json;
+
+const NOW: f64 = 1_765_828_800.0;
+
+#[test]
+fn the_rule() {
+    assert_eq!(second_zone(Asia::Tokyo, America::New_York, true, true, NOW), Some(America::New_York));
+    assert_eq!(second_zone(Asia::Tokyo, Asia::Tokyo, true, true, NOW), None, "same zone");
+    assert_eq!(second_zone(Asia::Tokyo, Asia::Seoul, true, true, NOW), None, "same offsets all year");
+    assert_eq!(second_zone(Europe::London, Europe::Lisbon, true, true, NOW), None, "same offsets and rules");
+    // Same offset in December, different from March (US and European clocks change on different days).
+    assert_eq!(second_zone(America::New_York, America::Toronto, true, true, NOW), None);
+    assert_eq!(second_zone(Europe::London, chrono_tz::Africa::Abidjan, true, true, NOW), Some(chrono_tz::Africa::Abidjan), "UTC+0 in winter only");
+    assert_eq!(second_zone(Asia::Tokyo, America::New_York, false, true, NOW), None, "switched off");
+    assert_eq!(second_zone(Asia::Tokyo, America::New_York, true, false, NOW), None, "daily and longer");
+}
+
+fn texts(ops: &[Op]) -> Vec<String> {
+    ops.iter().filter_map(|o| if let Op::Text { text, .. } = o { Some(text.clone()) } else { None }).collect()
+}
+
+#[test]
+fn linux_windows_android_sessions_draw_the_second_row() {
+    let mine = local_zone();
+    // A chart zone that differs from this machine's whatever it is.
+    let chart_zone = if mine == chrono_tz::Pacific::Kiritimati { "Pacific/Pago_Pago" } else { "Pacific/Kiritimati" };
+    let mut s = Session::new(false);
+    s.apply_prefs(&json!({"chart.timeZone": chart_zone, "chart.showLocalTime": true}));
+    s.symbol = "AAPL".into();
+    s.interval = Interval::M15;
+    s.set_bars(demo_bars(200, 3, Interval::M15));
+    let ops = s.render(900.0, 500.0);
+    assert_eq!(s.chart.second_zone, Some(mine));
+    assert_eq!(s.chart.time_axis_height(), 36.0);
+    let one_row = texts(&ops).len();
+
+    // Off: one row.
+    s.apply_prefs(&json!({"chart.showLocalTime": false}));
+    let ops = s.render(900.0, 500.0);
+    assert_eq!(s.chart.second_zone, None);
+    assert!(texts(&ops).len() < one_row, "the second row's times are gone");
+
+    // Daily: none.
+    s.apply_prefs(&json!({"chart.showLocalTime": true}));
+    s.interval = Interval::D1;
+    s.set_bars(demo_bars(200, 3, Interval::D1));
+    s.render(900.0, 500.0);
+    assert_eq!(s.chart.second_zone, None);
+
+    // A mirroring shell (the Mac, iPhone) keeps what it sends.
+    let mut m = Session::new(false);
+    m.mirror(&json!({"symbol": "AAPL", "interval": "15m", "secondZone": null, "prefs": {"chart.timeZone": chart_zone, "chart.showLocalTime": true}}));
+    m.set_bars(demo_bars(200, 3, Interval::M15));
+    m.render(900.0, 500.0);
+    assert_eq!(m.chart.second_zone, None);
+}

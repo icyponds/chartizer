@@ -155,6 +155,9 @@ pub struct Session {
     pub percent_from_compare: bool,
     /// The chart's lock (no zoom, pan or drawing edits by gesture): the Mac's toggle.
     pub locked: bool,
+    /// The second time row's zone comes from a mirroring shell (the Mac and iPhone send `secondZone`); otherwise the
+    /// session works it out from prefs ("Also show my time zone"), the timeframe and this device's zone.
+    pub second_zone_mirrored: bool,
     /// Earnings and dividends of `events_symbol` (Store.events), and its next earnings date.
     pub events: Vec<crate::events::ChartEvent>,
     pub events_symbol: String,
@@ -220,6 +223,7 @@ impl Session {
             compare_errors: Default::default(),
             percent_from_compare: false,
             locked: false,
+            second_zone_mirrored: false,
             events: vec![],
             events_symbol: String::new(),
             prefs: Default::default(),
@@ -266,6 +270,15 @@ impl Session {
         }
         let fallback = if self.is_dark() { defaults::DARK_THEME } else { defaults::LIGHT_THEME };
         self.chart.theme = theme::lookup(self.prefs.theme_id(self.system_dark)).unwrap_or_else(|| theme::named(fallback).clone());
+    }
+
+    /// The second row of times under the axis on Linux, Windows and Android: this device's zone on an intraday chart
+    /// when "Also show my time zone" is on and it differs from the chart's.
+    pub fn own_second_zone(&self) -> Option<chrono_tz::Tz> {
+        static MINE: std::sync::OnceLock<chrono_tz::Tz> = std::sync::OnceLock::new();
+        let mine = *MINE.get_or_init(crate::timezones::local_zone);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+        crate::timezones::second_zone(self.chart.tz, mine, self.prefs.show_local_time, self.interval.is_intraday(), now)
     }
 
     /// The chart's time zone for the current symbol.
@@ -1919,6 +1932,9 @@ impl Session {
         self.chart.ext_price = self.extended_quote().filter(|_| self.prefs.ext_price_line).map(|e| e.0);
         self.sync_drawings();
         self.size = (w, h);
+        if !self.second_zone_mirrored {
+            self.chart.second_zone = self.own_second_zone();
+        }
         if let Some(cw) = self.pending_width.filter(|_| !self.chart.bars.is_empty()) {
             self.pending_width = None;
             self.set_candle_width(cw);
