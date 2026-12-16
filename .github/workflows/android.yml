@@ -52,8 +52,14 @@ jobs:
           script: |
             mkdir -p apps/android/shots
             adb install -r apps/android/app/build/outputs/apk/debug/app-debug.apk
-            # No "isn't responding" dialogs (the emulator's launcher raised one over every shot of the last runs).
+            # No "isn't responding" dialogs: the emulator's launcher, still busy after boot, raised one over every shot of
+            # run 49699661561. hide_error_dialogs (read by the system at once) makes the system skip the dialog and
+            # restart a hung app instead; then let the launcher's start-up work finish (the boot broadcasts drained)
+            # and close any dialog already up.
             adb shell settings put global hide_error_dialogs 1
+            timeout 120 adb shell am wait-for-broadcast-idle || true
+            sleep 5
+            adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
             adb shell am start -n io.github.chartizer/.MainActivity --es symbol SPY --es interval W --es hover 200,250 --es demo_fallback 1 --es ci_ready spy-weekly ; bash apps/android/ci/wait-ready.sh spy-weekly 60 ; adb exec-out screencap -p > apps/android/shots/spy-weekly.png
             adb shell am force-stop io.github.chartizer
             adb shell am start -n io.github.chartizer/.MainActivity --es symbol COINBASE:BTCUSD --es interval D --es studies BB,RSI --es demo_fallback 1 --es ci_ready btc-daily-studies ; bash apps/android/ci/wait-ready.sh btc-daily-studies 60 ; adb exec-out screencap -p > apps/android/shots/btc-daily-studies.png
