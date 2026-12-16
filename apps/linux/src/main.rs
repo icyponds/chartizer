@@ -270,22 +270,42 @@ pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
     });
 }
 
-fn screenshot(ui: &Ui, path: &str) {
+/// Saves the window as a PNG and quits. A capture that comes back empty (the window not mapped or not sized yet, no
+/// render node, no renderer: two CI shots were lost that way, the app quitting without a word) is said on stderr and
+/// tried again, up to 20 times 250 ms apart, before giving up.
+fn screenshot(ui: &Rc<Ui>, path: &str) {
+    screenshot_try(ui.clone(), path.to_string(), 20);
+}
+
+fn screenshot_try(ui: Rc<Ui>, path: String, tries: u32) {
     let w = &ui.window;
-    let (width, height) = (w.width() as f64, w.height() as f64);
-    let paintable = gtk::WidgetPaintable::new(Some(w));
-    let snap = gtk::Snapshot::new();
-    paintable.snapshot(&snap, width, height);
-    if let (Some(node), Some(renderer)) = (snap.to_node(), w.renderer()) {
-        let tex = renderer.render_texture(&node, None);
-        match tex.save_to_png(path) {
-            Ok(_) => println!("saved {path}"),
-            Err(e) => eprintln!("screenshot failed: {e}"),
+    let res = capture_png(w, &path);
+    match res {
+        Ok(()) => println!("saved {path}"),
+        Err(why) if tries > 1 => {
+            eprintln!("screenshot {path}: {why}; trying again");
+            glib::timeout_add_local_once(std::time::Duration::from_millis(250), move || screenshot_try(ui, path, tries - 1));
+            return;
         }
+        Err(why) => eprintln!("screenshot failed: {path}: {why}"),
     }
     if let Some(app) = w.application() {
         app.quit();
     }
+}
+
+fn capture_png(w: &adw::ApplicationWindow, path: &str) -> Result<(), String> {
+    let (width, height) = (w.width() as f64, w.height() as f64);
+    if !w.is_mapped() || width < 1.0 || height < 1.0 {
+        return Err(format!("window not shown yet ({width}x{height})"));
+    }
+    let paintable = gtk::WidgetPaintable::new(Some(w));
+    let snap = gtk::Snapshot::new();
+    paintable.snapshot(&snap, width, height);
+    let node = snap.to_node().ok_or("nothing drawn")?;
+    let renderer = w.renderer().ok_or("no renderer")?;
+    let tex = renderer.render_texture(&node, None);
+    tex.save_to_png(path).map_err(|e| e.to_string())
 }
 
 /// Resubscribes the live quotes to the current watchlist (lists.rs).
