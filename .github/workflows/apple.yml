@@ -56,6 +56,78 @@ jobs:
         run: ./build.sh mac && ls -la dist
       - name: Mac app size budget
         run: scripts/size-budget.sh dist/Chartizer.app
+      - name: README claims (Mac test copies, AI control read-backs)
+        # Test copies of the app just built (scripts/test-copy.sh: their own data folder, AI control on), live data,
+        # driven by scripts/readme-claims.py; MCP screenshots, plus scripts/mac-window-shots.sh for panel windows the MCP
+        # screenshot doesn't take. Evidence in the mac-readme-claims artifact. README "Features" claim -> capture:
+        #   C1..C5, C7, C10..C13 (visual order, themes), I1, I2, I4..I6, D1, S1..S3, S8, F3, P1, P2, T1..T3, W3:
+        #     claims.txt / claims.json (a PASS / FAIL line per check, what the app answered) and <claim>-<what>.png
+        #     (as in the Linux and Windows workflows: c1-type-*.png, c11-event-card.png, c12-visual-order-volume-front.png,
+        #     c13-custom-theme-export-import.png, s5-freshest-broker-label.png …)
+        #   C13 theme editor         c13-theme-editor.png (MCP) and theme-editor-window-*.png (the editor's window)
+        #   S5 freshest quote        claims: S5 freshest-broker-label (CHARTIZER_FAKE_FRESH=etrade: "E*TRADE · after hours · Yahoo history")
+        #   S5 sign-in ended prompt  claims-signin-ended.txt (etrade needs_reconnect), s5-signin-ended.png
+        #   S6 cache, last copy      claims-fill-cache.txt, s6-cache-online-financials.png; offline (CHARTIZER_OFFLINE=1,
+        #                            same CHARTIZER_CACHE_DIR): s6-offline-window-*.png (the Financials window)
+        #   A1 off by default        a1-off-by-default.txt (a copy with fresh prefs has no control socket)
+        #   W3 FRED search           claims: W3 search-unrate / search-fred-unrate / search-unemployment-rate
+        # Not covered here: C12 click-to-select (no Mac debug hook; the Mac's visual order is read back).
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          OUT: mac-claims
+          CACHE: ${{ runner.temp }}/mac-claims-cache
+        run: |
+          mkdir -p "$OUT" "$CACHE"
+          copy() { # name, KEY=VALUE…: a test copy started, its window shown; sets PID and SOCK
+            local name=$1; shift
+            local o; o=$(scripts/test-copy.sh start "$name" dist/Chartizer.app -- CHARTIZER_CACHE_DIR="$CACHE" "$@") || return 1
+            PID=$(echo "$o" | awk '/^pid/{print $2}'); SOCK=$(echo "$o" | awk '/^socket/{print $2}')
+            osascript -e "tell application id \"local.chartizer.tc-$name\" to reopen" >/dev/null 2>&1 || true
+            sleep 10
+          }
+          claims() { CHARTIZER_SOCKET="$SOCK" timeout 1500 python3 scripts/readme-claims.py --mcp dist/Chartizer.app/Contents/MacOS/chartizer-mcp --out "$OUT" --platform mac "$@" || echo "::warning::readme-claims $* ended early"; }
+          # A1: AI control is off on a fresh start (prefs.json without aiControl: no control socket).
+          mkdir -p .test-copies/ci-off/data && echo '{}' > .test-copies/ci-off/data/prefs.json
+          copy ci-off
+          [ -S "$SOCK" ] && echo "A1 off-by-default FAIL: a control socket with fresh prefs" | tee "$OUT/a1-off-by-default.txt" \
+            || echo "A1 off-by-default PASS: no control socket with fresh prefs" | tee "$OUT/a1-off-by-default.txt"
+          scripts/test-copy.sh stop ci-off
+          # Every claim AI control can read back, a made-up E*TRADE quote fresher than Yahoo's (S5).
+          copy ci-claims CHARTIZER_FAKE_FRESH=etrade
+          CHARTIZER_FAKE_FRESH=etrade claims
+          scripts/test-copy.sh stop ci-claims
+          # S5: a broker's sign-in ended (a dummy E*TRADE credential, never saved): needs_reconnect and the prompt.
+          copy ci-ended CHARTIZER_FAKE_ENDED=etrade
+          claims --scenario signin-ended
+          scripts/test-copy.sh stop ci-ended
+          # S6: the cache filled online, then the Financials window with no network shows the copy kept.
+          copy ci-fill
+          claims --scenario fill-cache
+          scripts/test-copy.sh stop ci-fill
+          copy ci-offline CHARTIZER_OFFLINE=1 CHARTIZER_SYMBOL=AAPL CHARTIZER_FIN=AAPL
+          sleep 5; scripts/mac-window-shots.sh "$PID" "$OUT/s6-offline-window"
+          claims --scenario offline-financials
+          scripts/test-copy.sh stop ci-offline
+          # C13: a custom theme made, then the editor open on it (CHARTIZER_THEME_EDIT in the style settings window).
+          copy ci-theme
+          tid=$(claims --scenario make-theme | awk -F= '/^THEME_ID=/{print $2}')
+          mkdir -p .test-copies/ci-editor/data && cp .test-copies/ci-theme/data/themes.json .test-copies/ci-editor/data/ 2>/dev/null || true
+          scripts/test-copy.sh stop ci-theme
+          if [ -n "$tid" ]; then
+            copy ci-editor CHARTIZER_THEME_EDIT="$tid" CHARTIZER_POPOVER=style
+            sleep 3; scripts/mac-window-shots.sh "$PID" "$OUT/theme-editor-window"
+            claims --scenario theme-editor
+            scripts/test-copy.sh stop ci-editor
+          fi
+          scripts/test-copy.sh clean
+          ls -la "$OUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-readme-claims
+          path: mac-claims
+          if-no-files-found: ignore
 
   ios:
     runs-on: macos-latest
@@ -87,6 +159,25 @@ jobs:
       - name: iOS app (simulator)
         run: ./build.sh ios sim
       - name: iOS smoke test
+        # README "Features" claim -> capture in the ios-screenshots artifact (scripts/ios-smoke.sh, KEEP_SCREENS):
+        #   C1 13 chart types   chart.png, type-heikin-ashi, type-baseline, aapl-15m (line), c1-type-{bars,hollow,volume,step,area,hlc,col,high}
+        #                       (Line with markers: not captured)
+        #   C2 timeframes       tf-12m, c2-tf-1m        C3 scales   scale-log, scale-percent, c3-scale-inverted, c3-auto-off
+        #   C4 crosshair, zoom  c4-crosshair, c4-zoomed C5 grid     c5-grid-2x2 (also the grid legend fix)
+        #   C7 time axis        aapl-15m (15m labels fix), studies-vwap-rsi
+        #   C10 source label    c10-formula-label, c10-label-price-pane
+        #   C13 themes, editor  c13-dark-midnight, c13-theme-editor, settings-appearance
+        #   I1 levels / I6      i1-rsi-settings-end     I4 fixed period  i4-fixed-period
+        #   I5 net $ volume     i5-net-volume, i5-net-volume-settings
+        #   S1 free sources     s1-sources              S2 perps    s2-perp-funding
+        #   S3 / S8 index names s3-us30, s3-us2000, s8-jp225, s8-kr200
+        #   S5 freshest; sign-in  s5-freshest-broker, s5-freshest-yahoo, s5-signin-ended-prompt, s5-signin-ended-settings
+        #   S6 cache            s6-cache-fill-chart, s6-cache-online-financials, s6-cache-offline-financials, s6-cache-size, s6-cache-files.txt
+        #   F1 five tabs        sheet-financials, f1-financials-{overview,estimates,dividends,statements}
+        #   F2 options chain    f2-options-chain        T4 damaged files  t4-damaged-kept-aside, t4-damaged-settings-line, t4-damaged-files.txt
+        #   W3 search (FRED)    search-unrate, search-unemployment; 12M dividend bubbles fix: tf-12m
+        # Not captured on the iPhone (no touch-free hook): C11 earnings details, C12 click-to-select, C5 own timeframe per
+        # chart, D1 magnet, P1 / P2 portfolios charted and listed, T1..T3 actions run, S7 quiet when idle.
         run: |
           DT=$(xcrun simctl list devicetypes | grep -o '^iPhone [0-9]* Pro (' | tail -1 | sed 's/ ($//')
           echo "Device type: $DT"

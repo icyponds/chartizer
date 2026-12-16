@@ -31,11 +31,19 @@ else echo "FAIL: first-run state differs from the shipped defaults:"; cat "$REPO
 # With KEEP_SCREENS, the README's features too (after the first-run check, so they don't change it): each a fresh
 # launch with debug hooks (CLAUDE.md), name then KEY=VALUE pairs for the app.
 shot() {
-  name=$1; shift; vars=""
-  for kv in "$@"; do vars="$vars SIMCTL_CHILD_$kv"; done
-  env $vars xcrun simctl launch --terminate-running-process "$DEV" "$BID" >/dev/null || echo "$name did not launch"
-  sleep 10
+  name=$1; shift
+  # A subshell exporting each pair: values may hold spaces ("Net $ Vol", "unemployment rate").
+  ( for kv in "$@"; do export "SIMCTL_CHILD_$kv"; done
+    xcrun simctl launch --terminate-running-process "$DEV" "$BID" >/dev/null ) || echo "$name did not launch"
+  sleep "${WAIT:-10}"
   xcrun simctl io "$DEV" screenshot "$OUT/$name.png" >/dev/null 2>&1 || echo "no screen for $name"
+}
+# A data folder of its own inside the app's container (CHARTIZER_DATA_DIR: settings, caches and keychain items there,
+# the debug hooks that need a test copy's folder), seeded with the files given as name=JSON.
+seed() {
+  dir="$DATA/Documents/ci-$1"; shift; mkdir -p "$dir"
+  for f in "$@"; do printf '%s' "${f#*=}" > "$dir/${f%%=*}"; done
+  echo "$dir"
 }
 if [ -n "$KEEP_SCREENS" ]; then
   shot type-heikin-ashi CHARTIZER_TAB=chart CHARTIZER_DO=type:heikin
@@ -63,6 +71,55 @@ if [ -n "$KEEP_SCREENS" ]; then
   shot settings-data CHARTIZER_TAB=settings CHARTIZER_SETTINGS_PAGE=data
   shot settings-sync CHARTIZER_TAB=settings CHARTIZER_SETTINGS_PAGE=sync
   shot settings-appearance CHARTIZER_TAB=settings CHARTIZER_SETTINGS_PAGE=appearance
+  # README claims not seen on the iPhone yet (2026-12-16 validation), named <claim>-<what> (claim -> capture table:
+  # apple.yml, iOS smoke test step).
+  for t in bars hollow volume step area hlc col high; do shot "c1-type-$t" CHARTIZER_TAB=chart CHARTIZER_DO="type:$t"; done
+  shot c2-tf-1m CHARTIZER_TAB=chart CHARTIZER_SYMBOL=COINBASE:BTCUSD CHARTIZER_INTERVAL=1m
+  shot c3-scale-inverted CHARTIZER_TAB=chart CHARTIZER_DO=invert
+  shot c3-auto-off CHARTIZER_TAB=chart CHARTIZER_DO=noauto
+  shot c4-crosshair CHARTIZER_TAB=chart CHARTIZER_HOVER=200,300
+  shot c4-zoomed CHARTIZER_TAB=chart CHARTIZER_DO=zoom:40
+  shot c5-grid-2x2 CHARTIZER_TAB=chart CHARTIZER_GRID=2x2
+  shot c10-formula-label CHARTIZER_TAB=chart "CHARTIZER_SYMBOL=(NVDA+AMD)/2" CHARTIZER_INTERVAL=D
+  shot c10-label-price-pane CHARTIZER_TAB=chart CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=D CHARTIZER_STUDIES=RSI,MACD
+  shot i1-rsi-settings-end CHARTIZER_TAB=chart CHARTIZER_STUDIES=RSI CHARTIZER_SHEET=study CHARTIZER_SCROLL=bottom
+  shot i4-fixed-period CHARTIZER_TAB=chart CHARTIZER_SYMBOL=SPY CHARTIZER_INTERVAL=D CHARTIZER_STUDIES=VP
+  WAIT=15 shot i5-net-volume CHARTIZER_TAB=chart CHARTIZER_SYMBOL=COINBASE:BTCUSD CHARTIZER_INTERVAL=D "CHARTIZER_STUDIES=Net \$ Vol"
+  shot i5-net-volume-settings CHARTIZER_TAB=chart CHARTIZER_SYMBOL=COINBASE:BTCUSD CHARTIZER_INTERVAL=D "CHARTIZER_STUDIES=Net \$ Vol" CHARTIZER_SHEET=study
+  shot s2-perp-funding CHARTIZER_TAB=chart CHARTIZER_SYMBOL=HYPERLIQUID:BTCUSD.P CHARTIZER_INTERVAL=1h
+  for ix in US30 US2000 JP225 KR200; do c=s3; case $ix in JP225|KR200) c=s8 ;; esac; shot "$c-$(echo $ix | tr A-Z a-z)" CHARTIZER_TAB=chart CHARTIZER_SYMBOL=$ix CHARTIZER_INTERVAL=1h; done
+  for t in Overview Estimates Dividends Statements; do shot "f1-financials-$(echo $t | tr A-Z a-z)" CHARTIZER_TAB=chart CHARTIZER_SYMBOL=AAPL CHARTIZER_SHEET=financials CHARTIZER_FIN_TAB=$t; done
+  shot f2-options-chain CHARTIZER_TAB=chart CHARTIZER_SYMBOL=AAPL CHARTIZER_SHEET=options
+  shot s1-sources CHARTIZER_TAB=settings CHARTIZER_SETTINGS_PAGE=data CHARTIZER_SCROLL=bottom
+  shot search-unemployment CHARTIZER_TAB=search "CHARTIZER_QUERY=unemployment rate"
+  # C13: dark mode with another family; a custom theme (from the built-in Paper colors) open in the editor.
+  d=$(seed dark 'prefs.json={"appearance":"dark","darkTheme":"midnight"}')
+  shot c13-dark-midnight CHARTIZER_TAB=chart CHARTIZER_DATA_DIR="$d"
+  th=$(python3 -c 'import json,sys; t={x["id"]: x for x in json.load(open(sys.argv[1]))["themes"]}
+l=dict(t["paper"], id="custom-ci-light", name="CI theme"); d=dict(t["paper-dark"], id="custom-ci-dark", name="CI theme")
+l["background"]="#FFF8E1"; print(json.dumps([{"id": "custom-ci", "name": "CI theme", "light": l, "dark": d}]))' core/golden/themes.json) || th='[]'
+  d=$(seed theme "themes.json=$th")
+  shot c13-theme-editor CHARTIZER_TAB=settings CHARTIZER_SETTINGS_PAGE=appearance CHARTIZER_THEME_EDIT=custom-ci CHARTIZER_DATA_DIR="$d"
+  # S5: a broker's sign-in ended (a dummy E*TRADE credential, never saved: a test copy's folder): the Reconnect
+  # prompt; the freshest quote: a made-up E*TRADE quote newer than Yahoo's wins (label "E*TRADE · after hours · Yahoo
+  # history"), an older one loses.
+  d=$(seed ended); shot s5-signin-ended-prompt CHARTIZER_TAB=chart CHARTIZER_DATA_DIR="$d" CHARTIZER_FAKE_ENDED=etrade
+  shot s5-signin-ended-settings CHARTIZER_TAB=settings CHARTIZER_SETTINGS_PAGE=data CHARTIZER_DATA_DIR="$d" CHARTIZER_FAKE_ENDED=etrade
+  WAIT=20 shot s5-freshest-broker CHARTIZER_TAB=chart CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=D CHARTIZER_FAKE_FRESH=etrade
+  WAIT=20 shot s5-freshest-yahoo CHARTIZER_TAB=chart CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=D CHARTIZER_FAKE_FRESH=etrade:stale
+  # S6: the cache (its own folder): charts and AAPL's financials loaded online, then with no network
+  # (CHARTIZER_OFFLINE) the financials show the copy kept; the cache line in Settings → Data Sources.
+  d=$(seed cache)
+  shot s6-cache-fill-chart CHARTIZER_TAB=chart CHARTIZER_SYMBOL=MSFT CHARTIZER_INTERVAL=D CHARTIZER_DATA_DIR="$d"
+  WAIT=15 shot s6-cache-online-financials CHARTIZER_TAB=chart CHARTIZER_SYMBOL=AAPL CHARTIZER_SHEET=financials CHARTIZER_FIN_TAB=Overview CHARTIZER_DATA_DIR="$d"
+  shot s6-cache-offline-financials CHARTIZER_TAB=chart CHARTIZER_SYMBOL=AAPL CHARTIZER_SHEET=financials CHARTIZER_FIN_TAB=Overview CHARTIZER_DATA_DIR="$d" CHARTIZER_OFFLINE=1
+  shot s6-cache-size CHARTIZER_TAB=settings CHARTIZER_SETTINGS_PAGE=data CHARTIZER_DATA_DIR="$d"
+  find "$d/Caches" -type f 2>/dev/null | sed "s|$d/||" | head -40 > "$OUT/s6-cache-files.txt" || true
+  # T4: a damaged watchlists.json moved aside (kept, never written over) and the person told.
+  d=$(seed damaged 'watchlists.json={"version":1,"watchlists":[')
+  shot t4-damaged-kept-aside CHARTIZER_DATA_DIR="$d"
+  shot t4-damaged-settings-line CHARTIZER_TAB=settings CHARTIZER_SETTINGS_PAGE=data CHARTIZER_DATA_DIR="$d"
+  ls -la "$d" > "$OUT/t4-damaged-files.txt" 2>&1 || true
 fi
-[ -n "$KEEP_SCREENS" ] && { mkdir -p "$KEEP_SCREENS"; cp "$OUT"/*.png "$KEEP_SCREENS"/; echo "Screens in $KEEP_SCREENS"; }
+[ -n "$KEEP_SCREENS" ] && { mkdir -p "$KEEP_SCREENS"; cp "$OUT"/*.png "$KEEP_SCREENS"/; cp "$OUT"/*.txt "$KEEP_SCREENS"/ 2>/dev/null || true; echo "Screens in $KEEP_SCREENS"; }
 exit $status

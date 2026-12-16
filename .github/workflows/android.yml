@@ -28,7 +28,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
-      # apps/android/build.sh: cargo ndk (arm64-v8a, x86_64, API 28) into app/src/main/jniLibs, then gradle assembleDebug.
+      # apps/android/build.sh: cargo ndk (arm64-v8a, x86_64, API 28) into app/src/main/jniLibs, then gradle assembleDebug
+      # (and, from work/fix-mobile on, testDebugUnitTest).
       - name: Build (Rust core for Android and app)
         run: |
           cargo install cargo-ndk --locked
@@ -39,6 +40,23 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      # README "Features" claim -> capture in the android-screenshots artifact (apps/android/ci/feature-shots.sh):
+      #   C2 1m / 24          c2-tf-1m, timeframes-custom       C3 auto, stretch   c3-stretch-auto-off, scale-*
+      #   C7 own-zone row     c7-tz-tokyo-live, tz-tokyo-15m    C10 label        c10-formula-label, c10-label-price-pane
+      #   C12 select, order   c12-select-line, select-volume, select-pane, arrange-all
+      #   C13 themes          c13-light-solar, theme-midnight, theme-custom-dark, theme-editor
+      #   I2 8 MA types       i2-ma-8-types, i2-ma-8-settings   I4 fixed period  i4-fixed-period, volume-profile
+      #   I5 venues, filter   i5-net-volume-settings, net-volume
+      #   S1 Deribit          s1-deribit-dvol                   S3 / S8          s3-us30-feeds, s3-us2000-feeds, s8-jp225-feeds, s8-kr200-feeds
+      #   S5 freshest; sign-in  s5-freshest-broker, s5-freshest-yahoo, s5-signin-ended-prompt, s5-signin-ended-settings
+      #   S6 cache            s6-cache-fill-{aapl,msft,btc}, s6-cache-online-financials, s6-cache-offline-financials, s6-cache-size
+      #                       (data kept between them: also the "0 KB in 0 files" fix)
+      #   P1 PF: chart        p1-pf-chart                       T4 damaged       t4-damaged-kept-aside, t4-damaged-settings-line, t4-damaged-files.txt
+      #   W3 search (FRED)    search-unrate, search-unemployment
+      #   Fixes: qqq-logo-light (QQQ logo), watchlist-badges-live (7203.T / VOD.L / US10Y prices), tf-12m-live (dividend
+      #   bubbles), grid-2x2 (legend)
+      # Not captured on Android (no hook): C4 pan, C5 own timeframe per chart, C11 dividend card, D1 magnet / 11 tools,
+      # I1 level editing, I6 save as default, F3 35 presets, S7 quiet when idle.
       - name: Screenshots on an emulator
         uses: reactivecircus/android-emulator-runner@v2
         timeout-minutes: 35

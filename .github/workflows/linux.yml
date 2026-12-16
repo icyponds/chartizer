@@ -2,7 +2,7 @@ name: Linux app
 on:
   push:
     branches: [main, "work/**"]
-    paths: ["core/**", "apps/linux/**", "build.sh", ".github/workflows/linux.yml"]
+    paths: ["core/**", "apps/linux/**", "build.sh", "scripts/readme-claims.py", ".github/workflows/linux.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -376,8 +376,87 @@ jobs:
           screen search-eurusd CHARTIZER_DEMO=1 CHARTIZER_SEARCH=eurusd
           screen search-us10y CHARTIZER_DEMO=1 CHARTIZER_SEARCH=us10y
           screen search-unrate CHARTIZER_DEMO=1 CHARTIZER_SEARCH=unrate
+          # README claims not seen yet (2026-12-16 validation): named <claim>-<what>; the claim -> capture table is in
+          # the header of the "README claims" step below.
+          # C12: a click on a moving average's line selects it (the menu opened there: Visual order, Remove).
+          screen c12-select-line CHARTIZER_DEMO=1 CHARTIZER_SETTINGS="$SET" CHARTIZER_CHART_MENU=line
+          # S5: a broker's sign-in ended (a dummy E*TRADE credential, never stored): the Reconnect bar; the freshest
+          # quote: a made-up E*TRADE quote newer than Yahoo's wins, the label says so ("E*TRADE · after hours · Yahoo history").
+          screen s5-signin-ended-prompt CHARTIZER_DEMO=1 CHARTIZER_FAKE_ENDED=etrade
+          screen s5-signin-ended-settings CHARTIZER_DEMO=1 CHARTIZER_FAKE_ENDED=etrade CHARTIZER_POPUP=data-sources
+          run s5-freshest-broker CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=D CHARTIZER_FAKE_FRESH=etrade CHARTIZER_SCREENSHOT_DELAY=12000
+          run s5-freshest-yahoo CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=D CHARTIZER_FAKE_FRESH=etrade:stale CHARTIZER_SCREENSHOT_DELAY=12000
+          # S6: the cache. Live charts and AAPL's financials fill it (own cache folder); then with no network
+          # (CHARTIZER_OFFLINE) the financials show the copy kept; the cache line (size, 200 MB limit) after them.
+          export XDG_CACHE_HOME=$RUNNER_TEMP/s6-cache
+          run s6-cache-fill-chart CHARTIZER_SYMBOL=MSFT CHARTIZER_INTERVAL=D
+          screen s6-cache-online-financials CHARTIZER_SYMBOL=AAPL CHARTIZER_POPUP=financials CHARTIZER_FIN_TAB=overview
+          screen s6-cache-offline-financials CHARTIZER_OFFLINE=1 CHARTIZER_SYMBOL=AAPL CHARTIZER_POPUP=financials CHARTIZER_FIN_TAB=overview
+          SCREEN_SIZE=1440x1200 screen s6-cache-size CHARTIZER_SYMBOL=AAPL CHARTIZER_POPUP=data-sources
+          du -sh "$XDG_CACHE_HOME" || true; find "$XDG_CACHE_HOME" -type f | head -40 > shots/s6-cache-files.txt || true
+          unset XDG_CACHE_HOME
+          # T4: a damaged watchlists.json is moved aside (kept, never written over) and the person told.
+          mkdir -p $RUNNER_TEMP/t4-config/chartizer && echo '{"version":1,"watchlists":[{"id":' > $RUNNER_TEMP/t4-config/chartizer/watchlists.json
+          screen t4-damaged-kept-aside XDG_CONFIG_HOME=$RUNNER_TEMP/t4-config CHARTIZER_DEMO=1
+          SCREEN_SIZE=1440x1200 screen t4-damaged-settings-line XDG_CONFIG_HOME=$RUNNER_TEMP/t4-config CHARTIZER_DEMO=1 CHARTIZER_POPUP=data-sources
+          ls -la $RUNNER_TEMP/t4-config/chartizer | tee shots/t4-damaged-files.txt
+          # Bugs under repair, so the next run shows them fixed: the grid legend (grid-2x2), the 12M dividend bubbles
+          # (tf-12m), the formula's source label (formula), the label on the price pane (btc-daily-studies), the own
+          # zone's second time row (tz-tokyo-15m), real AAPL earnings bubbles (events-aapl), FRED search (search-unrate).
+          screen search-unemployment CHARTIZER_SEARCH="unemployment rate"
           ls -la shots
           test -s shots/demo-offline.png
+      - name: README claims (AI control read-backs, live data)
+        working-directory: apps/linux
+        env:
+          GSK_RENDERER: cairo
+          GDK_BACKEND: x11
+          NO_AT_BRIDGE: "1"
+          GTK_A11Y: none
+        # README "Features" claim -> capture in the linux-screenshots artifact (claims/ = scripts/readme-claims.py:
+        # claims.txt has a PASS / FAIL line per check with what the app answered, claims.json the full answers).
+        #   C1 13 chart types      claims: C1 list-chart-types, c1-type-*.png (each type drawn)
+        #   C2 24 timeframes       claims: C2 timeframes-24, c2-tf-1m.png; timeframes-custom.png
+        #   C3 scales, stretch     claims: c3-scale-{log,percent,invert}.png, c3-stretch-auto-off.png
+        #   C4 pan, zoom kept      claims: c4-panned-zoomed.png, c4-zoom-kept-weekly.png; spy-weekly.png (crosshair)
+        #   C5 grid, own tf, layouts  claims: c5-grid-own-timeframe.png, C5 layout-saved
+        #   C7 own-zone 2nd row    claims: c7-tz-tokyo-own-zone-row.png; tz-tokyo-15m.png
+        #   C10 source label       claims: c10-formula-label.png, c10-label-price-pane-with-rsi.png; formula.png
+        #   C11 events + details   claims: C11 events-aapl, c11-event-card.png; events-aapl.png, events-card.png
+        #   C12 select, visual order  c12-select-line.png, chart-menu-volume.png, chart-menu-pane.png; claims: c12-visual-order-volume-front.png
+        #   C13 themes, editor, export/import  claims: c13-dark-midnight.png, c13-light-solar.png, c13-custom-theme-export-import.png, C13 follow-system; theme-editor.png
+        #   I1 inputs, levels      claims: i1-rsi-levels-edited.png; settings-studies.png
+        #   I2 8 MAs, volume       claims: i2-ma-8-types.png, i2-volume-hidden.png, i2-volume-back.png
+        #   I4 profiles            claims: i4-profiles.png; volume-profile.png
+        #   I5 net $ volume        claims: I5 net-volume-venues (venues, wash filter), i5-net-volume-pane.png
+        #   I6 indicator default   claims: I6 rsi-default-saved
+        #   D1 11 tools, magnet    claims: D1 drawing-tools-11, d1-magnet-trend-line.png
+        #   S1 free sources        claims: S1 source-* (Yahoo … FRED; FRED needs a key here)
+        #   S3 / S8 index names    claims: S3 feeds-us30/us2000, s3-chart-us30.png, s3-chart-us2000.png, S8 feeds-jp225/kr200, s8-chart-*.png
+        #   S5 freshest; sign-in   s5-freshest-broker.png, s5-freshest-yahoo.png, s5-signin-ended-prompt.png, s5-signin-ended-settings.png; claims: s5-freshest-broker-label.png
+        #   S6 cache               s6-cache-online-financials.png, s6-cache-offline-financials.png, s6-cache-size.png, s6-cache-files.txt
+        #   F3 35 presets, saved   claims: F3 presets-35, F3 strategy-saved
+        #   P1 PF: chart           claims: p1-pf-chart.png; P2 holdings-pnl, p2-portfolio-list.png
+        #   T1 reset               claims: T1 reset-to-defaults; T2 redo: t2-undo-redo.png; T3 sync: T3 sync-status
+        #   T4 damaged files       t4-damaged-kept-aside.png, t4-damaged-settings-line.png, t4-damaged-files.txt
+        #   A1 off by default      claims/a1-off-by-default.txt
+        #   W3 search (FRED)       claims: W3 search-*; search-unrate.png, search-unemployment.png
+        run: |
+          mkdir -p shots/claims
+          # A1: a fresh start has AI control off (no control socket without the setting or CHARTIZER_MCP).
+          export CHARTIZER_SOCKET=$RUNNER_TEMP/czc/control.sock XDG_CONFIG_HOME=$RUNNER_TEMP/czclaims
+          ready=$RUNNER_TEMP/ready-a1; rm -f "$ready"
+          CHARTIZER_DEMO=1 CHARTIZER_READY="$ready" xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session ./target/release/chartizer & a1=$!
+          for i in $(seq 600); do [ -e "$ready" ] && break; sleep 0.1; done; sleep 2
+          if [ -S "$CHARTIZER_SOCKET" ]; then echo "A1 off-by-default FAIL: a control socket on a fresh start" | tee shots/claims/a1-off-by-default.txt
+          else echo "A1 off-by-default PASS: no control socket on a fresh start (ready: $([ -e "$ready" ] && echo yes || echo no))" | tee shots/claims/a1-off-by-default.txt; fi
+          pkill -f target/release/chartizer || true; wait $a1 || true
+          # Everything else on live data, AI control on, a made-up E*TRADE quote fresher than Yahoo's (S5).
+          CHARTIZER_MCP=1 CHARTIZER_FAKE_FRESH=etrade xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session ./target/release/chartizer &
+          for i in $(seq 60); do test -S "$CHARTIZER_SOCKET" && break; sleep 1; done
+          sleep 5
+          timeout 1200 python3 ../../scripts/readme-claims.py --mcp ../../core/target/release/chartizer-mcp --out shots/claims --platform linux || echo "::warning::readme-claims ended early"
+          pkill -f target/release/chartizer || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
