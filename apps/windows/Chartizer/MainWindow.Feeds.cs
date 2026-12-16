@@ -19,10 +19,11 @@ public sealed partial class MainWindow
     /// every symbol, the core's source::label: "Yahoo · pre-market", "E*TRADE · after hours · Yahoo history" (the live
     /// quote's source, the freshest, and the session that source reports; the history's source when it differs), a
     /// crypto symbol's exchange market, an index name's market in use. Hidden only for a formula or a portfolio;
-    /// refreshed every 2 seconds with no network.</summary>
+    /// refreshed with no network when the chart loads and when the stream brings quotes (SyncSourceLabel).</summary>
     private readonly TextBlock sourceText = new() { FontSize = 12, Opacity = 0.75, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 460 };
     private Border? sourceBadge;
-    private DispatcherTimer? sourceTimer;
+    /// <summary>When the source label was last asked for (Environment.TickCount64).</summary>
+    private long sourceShownAt;
     private DispatcherTimer? perpTimer;
     private int perpToken;
 
@@ -50,9 +51,6 @@ public sealed partial class MainWindow
             BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
         };
         ChartGrid.Children.Add(sourceBadge);
-        sourceTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        sourceTimer.Tick += (_, _) => SyncSourceLabel();
-        sourceTimer.Start();
         perpTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
         perpTimer.Tick += (_, _) => _ = RefreshPerpLine();
         perpTimer.Start();
@@ -96,11 +94,21 @@ public sealed partial class MainWindow
         SyncSourceLabel();
     }
 
+    /// <summary>The source label (no network: the core keeps what served the last poll), when the chart loads or its
+    /// feed changes, and when the stream brings quotes (SourceLabelQuoted): never on a timer.</summary>
     private void SyncSourceLabel()
     {
+        sourceShownAt = Environment.TickCount64;
         var label = (string?)Call(new { fn = "sourceLabel", symbol = Native.Symbol(chart) })?["label"];
         sourceText.Text = label ?? "";
         if (sourceBadge != null) sourceBadge.Visibility = string.IsNullOrEmpty(label) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>New quotes from the stream: the source label again (the quote's source and session), at most once a
+    /// second.</summary>
+    private void SourceLabelQuoted()
+    {
+        if (sourceBadge != null && Environment.TickCount64 - sourceShownAt >= 1000) SyncSourceLabel();
     }
 
     /// <summary>Crypto: what the core calls a crypto symbol (symbols::crypto_product), with no network.</summary>

@@ -99,8 +99,9 @@ fn refresh_perp(key: usize, label: gtk::Label, perp: Option<String>) {
 /// symbol, the core's `source::label`: "Yahoo · pre-market", "E*TRADE · after hours · Yahoo history" (the live quote's
 /// source, the freshest, and the session that source reports; the history's source when it differs), a crypto
 /// symbol's exchange market, an index name's market in use. Hidden only for a formula or a portfolio. Above the time
-/// axis and right of the drawing strip; refreshed every second with no network (the core keeps what served the last
-/// poll).
+/// axis and right of the drawing strip; refreshed with no network (the core keeps what served the last poll) when
+/// the chart changes (symbol, bars, size, grid: `source_label_check` from its draw) and when the stream brings the
+/// chart's symbol a quote (`source_label_quoted`), never on a timer.
 pub fn chart_source_label(state: &Shared) -> gtk::Label {
     let l = gtk::Label::builder()
         .xalign(0.0)
@@ -112,29 +113,108 @@ pub fn chart_source_label(state: &Shared) -> gtk::Label {
         .css_classes(["scale-capsule", "source-label", "caption", "dim-label"])
         .build();
     l.set_can_target(false);
-    let (w, st) = (l.downgrade(), Rc::downgrade(state));
-    let show = move || {
-        let (Some(l), Some(st)) = (w.upgrade(), st.upgrade()) else { return glib::ControlFlow::Break };
-        let Ok(s) = st.try_borrow() else { return glib::ControlFlow::Continue };
-        let text = chartizer_data::source::label(&s.s.symbol);
-        // The active chart's bottom left (a grid's active cell); clear of the drawing strip at the area's left edge.
-        let h = s.grid.size.1;
-        let (left, bottom) = match s.grid.frames.get(s.grid.active) {
-            Some(f) if s.grid.frames.len() > 1 => (f.0.max(0.0), (h - f.1 - f.3).max(0.0)),
-            _ => (0.0, 0.0),
-        };
-        l.set_margin_start(if left < 1.0 { 60 } else { left as i32 + 10 });
-        // Clear of the axis and the lowest row of event bubbles (dividends, earnings).
-        l.set_margin_bottom((bottom + s.s.chart.time_axis_height() + chartizer_core::events::LABEL_CLEARANCE) as i32);
-        if l.label().as_str() != text.as_deref().unwrap_or("") {
-            l.set_label(text.as_deref().unwrap_or(""));
-        }
-        l.set_visible(text.is_some());
-        glib::ControlFlow::Continue
-    };
-    show();
-    glib::timeout_add_seconds_local(1, show);
+    let key = crate::windows::key(state);
+    SOURCE.with(|m| m.borrow_mut().insert(key, Source { label: l.downgrade(), state: Rc::downgrade(state), seen: None, pending: false, quoted: None }));
+    show_source(&l, &state.borrow());
     l
+}
+
+/// One chart's source line and what it last showed it for.
+struct Source {
+    label: glib::WeakRef<gtk::Label>,
+    state: std::rc::Weak<RefCell<crate::State>>,
+    /// (symbol, active cell's frame, area height, time axis height, bar count) at the last refresh.
+    seen: Option<(String, Option<(f64, f64, f64, f64)>, f64, f64, usize)>,
+    pending: bool,
+    /// When a quote last refreshed it.
+    quoted: Option<std::time::Instant>,
+}
+
+thread_local! {
+    /// Each chart's source line, by its state (crate::windows::key); a closed tab's entry goes at its next check.
+    static SOURCE: RefCell<HashMap<usize, Source>> = RefCell::new(HashMap::new());
+}
+
+fn show_source(l: &gtk::Label, s: &crate::State) {
+    let text = chartizer_data::source::label(&s.s.symbol);
+    // The active chart's bottom left (a grid's active cell); clear of the drawing strip at the area's left edge.
+    let h = s.grid.size.1;
+    let (left, bottom) = match s.grid.frames.get(s.grid.active) {
+        Some(f) if s.grid.frames.len() > 1 => (f.0.max(0.0), (h - f.1 - f.3).max(0.0)),
+        _ => (0.0, 0.0),
+    };
+    l.set_margin_start(if left < 1.0 { 60 } else { left as i32 + 10 });
+    // Clear of the axis and the lowest row of event bubbles (dividends, earnings).
+    l.set_margin_bottom((bottom + s.s.chart.time_axis_height() + chartizer_core::events::LABEL_CLEARANCE) as i32);
+    if l.label().as_str() != text.as_deref().unwrap_or("") {
+        l.set_label(text.as_deref().unwrap_or(""));
+    }
+    l.set_visible(text.is_some());
+}
+
+/// Refreshes a chart's source line on the next idle (once, however many asks come before it).
+fn refresh_source(key: usize) {
+    let due = SOURCE.with(|m| m.borrow_mut().get_mut(&key).is_some_and(|e| !std::mem::replace(&mut e.pending, true)));
+    if !due {
+        return;
+    }
+    glib::idle_add_local_once(move || {
+        let found = SOURCE.with(|m| {
+            let mut m = m.borrow_mut();
+            let e = m.get_mut(&key)?;
+            e.pending = false;
+            Some((e.label.upgrade(), e.state.upgrade()))
+        });
+        match found {
+            Some((Some(l), Some(st))) => {
+                if let Ok(s) = st.try_borrow() {
+                    show_source(&l, &s);
+                }
+            }
+            Some(_) => {
+                SOURCE.with(|m| m.borrow_mut().remove(&key));
+            }
+            None => {}
+        }
+    });
+}
+
+/// From the chart's draw: refreshes the source line when what it depends on changed (no work per frame otherwise).
+pub fn source_label_check(state: &crate::State, key: usize) {
+    let f = state.grid.frames.get(state.grid.active).filter(|_| state.grid.frames.len() > 1).map(|f| (f.0, f.1, f.2, f.3));
+    let now = (state.s.symbol.clone(), f, state.grid.size.1, state.s.chart.time_axis_height(), state.s.chart.bars.len());
+    let changed = SOURCE.with(|m| {
+        let mut m = m.borrow_mut();
+        let Some(e) = m.get_mut(&key) else { return false };
+        if e.seen.as_ref() == Some(&now) {
+            return false;
+        }
+        e.seen = Some(now);
+        true
+    });
+    if changed {
+        refresh_source(key);
+    }
+}
+
+/// The stream brought new quotes: each chart showing one of these symbols refreshes its source line (the quote's
+/// source and session), at most once a second.
+pub fn source_label_quoted(symbols: &[String]) {
+    let keys: Vec<usize> = SOURCE.with(|m| {
+        let mut m = m.borrow_mut();
+        let now = std::time::Instant::now();
+        m.iter_mut()
+            .filter(|(_, e)| e.state.upgrade().is_some_and(|st| st.try_borrow().is_ok_and(|s| symbols.contains(&s.s.symbol))))
+            .filter(|(_, e)| e.quoted.is_none_or(|t| now.duration_since(t) >= std::time::Duration::from_secs(1)))
+            .map(|(k, e)| {
+                e.quoted = Some(now);
+                *k
+            })
+            .collect()
+    });
+    for k in keys {
+        refresh_source(k);
+    }
 }
 
 /// The line under the legend; refreshed every 30 seconds while a perpetual is shown.

@@ -31,13 +31,12 @@ import java.io.IOException
 /** What the Settings tab's Sync section shows (cz_call syncStatus / syncNow / syncCommit). */
 val folderSyncState = mutableStateOf(JSONObject())
 private val folderSyncMutex = Mutex()
-private var folderSyncStamp = ""
-private var folderSyncPending: String? = null
+/** The core's count of saves and notices (userFileWait) when the last pass ended: the pass's own writes don't start
+ *  another. */
+private var folderSyncDone = 0L
 
 fun ChartModel.syncCall(o: JSONObject): JSONObject =
     call(o.put("localDir", filesDir.absolutePath))?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
-
-private fun ChartModel.syncStampNow(): String = syncCall(JSONObject().put("fn", "syncStamp")).optString("stamp")
 
 /** Reset to defaults: sync back to off (the picked folder is kept). */
 fun ChartModel.resetSync() {
@@ -127,7 +126,7 @@ suspend fun ChartModel.runSync(ctx: Context) {
                 syncCall(JSONObject().put("fn", "syncCommit").put("error", e.message ?: e.toString()))
             }
         }
-        r.optString("stamp").takeIf { it.isNotEmpty() }?.let { folderSyncStamp = it; folderSyncPending = null }
+        folderSyncDone = userFileWait(null, 0)
         val reload = r.optJSONArray("reload")
         reloadSynced((0 until (reload?.length() ?: 0)).map { reload!!.getString(it) }.toSet())
         r.remove("reload")
@@ -157,7 +156,9 @@ fun ChartModel.reloadSynced(names: Set<String>) {
     refresh()
 }
 
-/** Starts the passes: now, after a local save (once the files have been still for a tick), and every two minutes. */
+/** Starts the passes: now, after a local save (once the files have been still for two seconds: the core says when,
+ *  `userFileWait`, so nothing runs while nothing is saved; the same wait brings the user-file notices), and every two
+ *  minutes while the app is in front. */
 @Composable
 fun SyncEffect(model: ChartModel, demoFolder: Boolean) {
     val ctx = LocalContext.current
@@ -167,20 +168,26 @@ fun SyncEffect(model: ChartModel, demoFolder: Boolean) {
             model.syncCall(JSONObject().put("fn", "syncSet").put("enabled", true).put("folder", dir.absolutePath))
         }
         folderSyncState.value = model.syncCall(JSONObject().put("fn", "syncStatus"))
-        folderSyncStamp = model.syncStampNow()
+        var since = userFileWait(null, 0)
         model.runSync(ctx)
-        var ticks = 0
         while (true) {
-            delay(2_000)
-            ticks++
-            if (ticks % 60 == 0) { model.runSync(ctx); continue }
-            if (!folderSyncState.value.optBoolean("enabled")) continue
-            val now = model.syncStampNow()
-            when (now) {
-                folderSyncStamp -> folderSyncPending = null
-                folderSyncPending -> model.runSync(ctx)
-                else -> folderSyncPending = now
+            val n = userFileWait(since, 600_000)
+            if (n == since) continue
+            since = n
+            while (true) {
+                val m = userFileWait(since, 2_000)
+                if (m == since) break
+                since = m
             }
+            if (since > folderSyncDone && folderSyncState.value.optBoolean("enabled")) model.runSync(ctx)
+        }
+    }
+    val front = appForeground.value
+    LaunchedEffect(front) {
+        if (!front) return@LaunchedEffect
+        while (true) {
+            delay(120_000)
+            model.runSync(ctx)
         }
     }
 }

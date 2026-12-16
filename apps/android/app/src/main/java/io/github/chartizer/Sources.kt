@@ -184,7 +184,9 @@ fun ReconnectBar(model: ChartModel, demo: Boolean, modifier: Modifier = Modifier
         if (np?.optString("broker") != p?.optString("broker")) { step = null; code = ""; message = "" }
         p = np
     }
-    LaunchedEffect(Unit) { while (true) { poll(); kotlinx.coroutines.delay(3000) } }
+    // Only while the app is in front (nothing asked in the background; at once when it comes back).
+    val front = appForeground.value
+    LaunchedEffect(front) { while (front) { poll(); kotlinx.coroutines.delay(3000) } }
     val cur = p ?: return
     val id = cur.optString("broker")
     ElevatedCard(modifier.padding(horizontal = 12.dp, vertical = 8.dp).widthIn(max = 520.dp)) {

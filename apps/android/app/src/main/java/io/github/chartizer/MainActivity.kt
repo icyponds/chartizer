@@ -216,13 +216,15 @@ class ChartModel(dark: Boolean, val filesDir: File) {
         if (changed) refresh()
     }
 
-    /** Fallback for rows the live stream (Stream.kt) has no quote for yet: fetched once, merged in. */
-    suspend fun refreshQuotes() {
+    /** Fallback for rows the live stream (Stream.kt) has no quote for yet: fetched once, merged in. True while some
+     *  row still has none. */
+    suspend fun refreshQuotes(): Boolean {
         val syms = rows.filter { !it.section && it.symbol !in quotes }.joinToString(",") { it.symbol }
-        if (syms.isEmpty()) return
-        val json = Ci.io { Core.take(Core.lib.cz_quotes(syms)) } ?: return
+        if (syms.isEmpty()) return false
+        val json = Ci.io { Core.take(Core.lib.cz_quotes(syms)) } ?: return true
         val o = JSONObject(json)
         quotes = quotes + o.keys().asSequence().associateWith { k -> o.getJSONArray(k).let { it.getDouble(0) to it.getDouble(1) } }
+        return rows.any { !it.section && it.symbol !in quotes }
     }
 
     /** `extras` false: the bars aren't loaded yet (cz_chart_load fetches the extras with them). */
@@ -403,9 +405,13 @@ fun App(model: ChartModel, extra: (String) -> String?) {
     // Live quotes and tick flashes (Stream.kt); the one-shot fetch fills in rows the stream hasn't quoted yet.
     // Debug hook: flash=SYMBOL keeps that watchlist row's flash lit.
     StreamEffect(model, demo, extra("flash"), extra("ext_demo"))
-    LaunchedEffect(Unit) {
-        if (demo) return@LaunchedEffect
-        while (true) { delay(15_000); model.refreshQuotes(); delay(45_000) }
+    // After the list changes or the app comes back to the front, and again every minute only while a row is still
+    // unquoted; nothing in the background.
+    val front = appForeground.value
+    LaunchedEffect(model.rows, front) {
+        if (demo || !front) return@LaunchedEffect
+        delay(15_000)
+        while (model.refreshQuotes()) delay(60_000)
     }
     // Settings sync through a picked folder (Sync.kt). Debug hook: sync_demo=1.
     SyncEffect(model, extra("sync_demo") != null)

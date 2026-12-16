@@ -271,6 +271,7 @@ public sealed partial class MainWindow : Window
 
     private void FillQuotes(string? json)
     {
+        if (json != null) SourceLabelQuoted();
         json ??= lastQuotes;
         if (json == null) return;
         lastQuotes = json;

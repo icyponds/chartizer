@@ -15,8 +15,9 @@ use std::rc::Rc;
 
 thread_local! {
     static RUNNING: Cell<bool> = const { Cell::new(false) };
-    /// The local files' stamp after the last pass, and a newer one waiting a tick to settle (the debounce).
-    static STAMP: RefCell<(String, Option<String>)> = const { RefCell::new((String::new(), None)) };
+    /// The core's count of saves and notices (chartizer_core::userfile::wait) when the last pass ended: the pass's own
+    /// writes don't start another.
+    static PASS_DONE: Cell<u64> = const { Cell::new(0) };
     /// Updates the Settings page's status line (while it is open).
     static ON_STATUS: RefCell<Option<Rc<dyn Fn(&Value)>>> = const { RefCell::new(None) };
 }
@@ -40,41 +41,56 @@ fn notify(s: &Value) {
     }
 }
 
-/// At start: a first pass when on, then the timers.
+/// At start: a first pass when on; then a pass two seconds after the local files were last saved (the core says when:
+/// `userfile::wait`, no timer while nothing is saved) and every two minutes. The same wait shows the user-file
+/// notices (a damaged file moved aside, a save that failed) as they come.
 pub fn init(state: &Shared, ui: &Rc<Ui>) {
-    STAMP.with(|s| s.borrow_mut().0 = call(json!({"fn": "syncStamp"}))["stamp"].as_str().unwrap_or("").to_string());
     run(state, ui);
-    {
-        // A local save: synced once the files have been still for a tick (2–4 s).
-        let (state, ui) = (state.clone(), ui.clone());
-        glib::timeout_add_seconds_local(2, move || {
-            if status()["enabled"] != true {
-                return glib::ControlFlow::Continue;
+    glib::spawn_future_local(async move {
+        let wait = |since: u64, secs: u64| gio::spawn_blocking(move || chartizer_core::userfile::wait(since, std::time::Duration::from_secs(secs)));
+        let mut since = chartizer_core::userfile::events();
+        loop {
+            let Ok(n) = wait(since, 600).await else { break };
+            show_notices();
+            if n == since {
+                continue;
             }
-            let now = call(json!({"fn": "syncStamp"}))["stamp"].as_str().unwrap_or("").to_string();
-            let due = STAMP.with(|s| {
-                let mut s = s.borrow_mut();
-                if now == s.0 {
-                    s.1 = None;
-                    false
-                } else if s.1.as_deref() == Some(now.as_str()) {
-                    true
-                } else {
-                    s.1 = Some(now);
-                    false
+            since = n;
+            // A local save: synced once the files have been still for two seconds.
+            loop {
+                let Ok(m) = wait(since, 2).await else { return };
+                show_notices();
+                if m == since {
+                    break;
                 }
-            });
-            if due {
-                run(&state, &ui);
+                since = m;
             }
-            glib::ControlFlow::Continue
-        });
-    }
-    let (state, ui) = (state.clone(), ui.clone());
-    glib::timeout_add_seconds_local(120, move || {
-        run(&state, &ui);
+            if since > PASS_DONE.with(Cell::get) && status()["enabled"] == true {
+                if let Some((s, u)) = crate::windows::all().into_iter().next() {
+                    run(&s, &u);
+                }
+            }
+        }
+    });
+    glib::timeout_add_seconds_local(120, || {
+        if let Some((s, u)) = crate::windows::all().into_iter().next() {
+            run(&s, &u);
+        }
         glib::ControlFlow::Continue
     });
+}
+
+/// The user-file notices so far, as toasts that stay until closed, in the window in front (else the first).
+fn show_notices() {
+    let notices = chartizer_core::userfile::take_notices();
+    if notices.is_empty() {
+        return;
+    }
+    let tabs = crate::windows::all();
+    let Some((_, ui)) = tabs.iter().find(|(_, u)| u.window.is_active() && crate::windows::is_shown(u)).or(tabs.first()) else { return };
+    for n in notices {
+        ui.toast.add_toast(adw::Toast::builder().title(glib::markup_escape_text(&n)).timeout(0).build());
+    }
 }
 
 /// One pass (off the main thread: the folder may be on a network drive), then the changed files read back in.
@@ -87,9 +103,7 @@ pub fn run(state: &Shared, ui: &Rc<Ui>) {
     glib::spawn_future_local(async move {
         let r = crate::ci::blocking(move || chartizer_ffi::call(&json!({"fn": "syncNow", "localDir": dir}))).await.unwrap_or(Value::Null);
         RUNNING.with(|x| x.set(false));
-        if let Some(s) = r["stamp"].as_str() {
-            STAMP.with(|x| *x.borrow_mut() = (s.to_string(), None));
-        }
+        PASS_DONE.with(|p| p.set(chartizer_core::userfile::events()));
         let names: Vec<String> = r["reload"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect();
         reload(&state, &ui, &names);
         notify(&r);

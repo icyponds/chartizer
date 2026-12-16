@@ -337,3 +337,33 @@ fn an_app_that_reads_its_own_sync_folder_hands_the_copy_in() {
     assert_eq!(userfile::load_for_shell(&g, true).1, None);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn a_save_or_a_notice_wakes_the_waiter_and_nothing_else_does() {
+    let _t = turn();
+    let d = temp("wait");
+    std::fs::create_dir_all(&d).unwrap();
+    let n = userfile::events();
+    // (Other tests in this binary may save meanwhile, so "nothing happened" isn't asserted here.)
+    assert!(userfile::wait(n, std::time::Duration::from_millis(30)) >= n);
+    // A save from another thread wakes it at once.
+    let p = d.join("watchlists.json");
+    let saver = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        userfile::save(&p, r#"{"watchlists":[]}"#).unwrap();
+    });
+    let t = std::time::Instant::now();
+    let m = userfile::wait(n, std::time::Duration::from_secs(20));
+    saver.join().unwrap();
+    assert!(m > n && t.elapsed() < std::time::Duration::from_secs(10));
+    // A count already behind answers at once.
+    assert_eq!(userfile::wait(n, std::time::Duration::from_secs(20)), userfile::events());
+    // A damaged file's notice counts too.
+    let bad = d.join("layouts.json");
+    std::fs::write(&bad, "{ cut sho").unwrap();
+    let before = userfile::events();
+    let _ = userfile::load(&bad);
+    assert!(userfile::events() > before);
+    let _ = userfile::take_notices();
+    let _ = std::fs::remove_dir_all(&d);
+}

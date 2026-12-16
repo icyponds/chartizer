@@ -84,16 +84,22 @@ pub fn init() {
             let r = call(json!({"fn": "brokerTick"}));
             store_saves(&r);
             let next = r["nextTick"].as_f64().unwrap_or(60.0).clamp(1.0, 600.0);
-            let until = std::time::Instant::now() + std::time::Duration::from_secs_f64(next);
-            while std::time::Instant::now() < until && !TICK_NOW.swap(false, std::sync::atomic::Ordering::Relaxed) {
-                std::thread::sleep(std::time::Duration::from_millis(500));
-            }
+            // Asleep until then, or until `tick_now` (no wake-ups in between).
+            let g = TICK_NOW.lock().unwrap_or_else(|e| e.into_inner());
+            let (mut g, _) = TICK_WAKE.wait_timeout_while(g, std::time::Duration::from_secs_f64(next), |now| !*now).unwrap_or_else(|e| e.into_inner());
+            *g = false;
         }
     });
 }
 
 /// Set to run the keep-alive's next tick at once (a gateway reconnect just started).
-static TICK_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TICK_NOW: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+static TICK_WAKE: std::sync::Condvar = std::sync::Condvar::new();
+
+fn tick_now() {
+    *TICK_NOW.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    TICK_WAKE.notify_all();
+}
 
 /// The credentials the core changed (`saves`), into the keyring. Called off the UI thread or spawns one.
 fn store_saves(r: &Value) {
@@ -159,9 +165,14 @@ pub fn reconnect_bar(open_settings: Rc<dyn Fn()>) -> gtk::Revealer {
     };
     poll();
     {
-        let poll = poll.clone();
+        // Until the bar's tab closes (each tab has its own bar); nothing asked while its window is minimised.
+        let (poll, w) = (poll.clone(), rev.downgrade());
         glib::timeout_add_seconds_local(3, move || {
-            poll();
+            let Some(rev) = w.upgrade() else { return glib::ControlFlow::Break };
+            let Some(win) = rev.root().and_downcast::<gtk::Window>() else { return glib::ControlFlow::Break };
+            if !win.is_suspended() {
+                poll();
+            }
             glib::ControlFlow::Continue
         });
     }
@@ -196,7 +207,7 @@ pub fn reconnect_bar(open_settings: Rc<dyn Fn()>) -> gtk::Revealer {
                         finish.set_visible(true);
                         code.grab_focus();
                     }
-                    Some("auto") => TICK_NOW.store(true, std::sync::atomic::Ordering::Relaxed),
+                    Some("auto") => tick_now(),
                     _ => open_settings(),
                 }
             });
@@ -537,7 +548,7 @@ fn broker_row(r: &Value, l: &Value, ui: &Rc<Ui>, open: &Rc<RefCell<Option<String
                     code.set_visible(true);
                 }
                 if v["finish"] == "auto" {
-                    TICK_NOW.store(true, std::sync::atomic::Ordering::Relaxed);
+                    tick_now();
                 }
                 say(v["prompt"].as_str().unwrap_or(""));
             });

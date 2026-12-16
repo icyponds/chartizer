@@ -4,12 +4,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 
@@ -37,21 +34,31 @@ fun writeUser(f: File, text: String) {
     call(JSONObject().put("fn", "swift.userFileSave").put("path", f.path).put("text", text))
 }
 
-/** Shows the notices (a damaged file moved aside, a save that failed) in a dialog, checked every two seconds. */
+/** The notices not yet closed (a damaged file moved aside, a save that failed), as `userFileWait` takes them. */
+val fileNotices = mutableStateOf(listOf<String>())
+
+/** Waits off the main thread up to `ms` for a save or a notice after `since` (null: answers at once) and answers the
+ *  core's count then (unchanged: nothing happened); the notices it takes go to [fileNotices]. Sync.kt's watcher calls
+ *  it in a loop, so nothing runs while nothing is saved. */
+suspend fun userFileWait(since: Long?, ms: Long): Long {
+    val r = withContext(Dispatchers.IO) {
+        val req = JSONObject().put("fn", "swift.userFileWait").put("ms", ms)
+        if (since != null) req.put("since", since)
+        call(req)?.let { runCatching { JSONObject(it) }.getOrNull() }
+    }
+    val a = r?.optJSONArray("notices")
+    if (a != null && a.length() > 0) fileNotices.value = fileNotices.value + List(a.length()) { a.getString(it) }
+    return r?.optLong("events", since ?: 0L) ?: (since ?: 0L)
+}
+
+/** Shows the notices (a damaged file moved aside, a save that failed) in a dialog. */
 @Composable
 fun FileNotices() {
-    var shown by remember { mutableStateOf(listOf<String>()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            val a = call(JSONObject().put("fn", "swift.userFileNotices"))?.let { runCatching { JSONObject(it).getJSONArray("notices") }.getOrNull() }
-            if (a != null && a.length() > 0) shown = shown + List(a.length()) { a.getString(it) }
-            delay(2000)
-        }
-    }
+    val shown = fileNotices.value
     if (shown.isNotEmpty()) {
         AlertDialog(
-            onDismissRequest = { shown = emptyList() },
-            confirmButton = { TextButton(onClick = { shown = emptyList() }) { Text("OK") } },
+            onDismissRequest = { fileNotices.value = emptyList() },
+            confirmButton = { TextButton(onClick = { fileNotices.value = emptyList() }) { Text("OK") } },
             title = { Text("Your files") },
             text = { Text(shown.joinToString("\n\n")) },
         )

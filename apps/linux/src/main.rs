@@ -103,13 +103,6 @@ pub(crate) fn user_write(p: impl AsRef<std::path::Path>, text: impl AsRef<str>) 
     let _ = chartizer_core::userfile::save(p.as_ref(), text.as_ref());
 }
 
-/// Shows the user-file notices (a damaged file moved aside, a save that failed) as toasts that stay until closed.
-fn show_file_notices(ui: &Ui) {
-    for n in chartizer_core::userfile::take_notices() {
-        ui.toast.add_toast(adw::Toast::builder().title(glib::markup_escape_text(&n)).timeout(0).build());
-    }
-}
-
 pub(crate) fn random_bytes() -> [u8; 16] {
     use std::hash::{BuildHasher, Hasher};
     let mut out = [0u8; 16];
@@ -445,10 +438,11 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
     // Chart.
     let area = gtk::DrawingArea::builder().hexpand(true).vexpand(true).focusable(true).build();
     {
-        let state = state.clone();
+        let (state, key) = (state.clone(), windows::key(&state));
         area.set_draw_func(move |_, cr, w, h| {
             let mut st = state.borrow_mut();
             grid::paint(&mut st, cr, w as f64, h as f64);
+            feeds::source_label_check(&st, key);
         });
     }
     let legend = gtk::Label::builder().xalign(0.0).halign(gtk::Align::Start).valign(gtk::Align::Start).margin_start(10).margin_top(6).build();
@@ -538,13 +532,6 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
     page.set_title("Chartizer");
 
     let ui = Rc::new(Ui { area: area.clone(), legend: legend.clone(), list: list.clone(), toast, window: window.clone(), list_button: list_button.clone(), list_tabs, legend_box: legend_box.clone(), tf, scale: scale_capsule, type_drop: type_drop.clone(), syncing: Default::default(), refresh_studies: RefCell::new(None), compare_chips: compare_chips.clone(), compare_list: gtk::Box::new(gtk::Orientation::Vertical, 2), refresh_tools: RefCell::new(None), split: split.clone(), search: search.clone(), actions: actions.clone(), shortcuts, tabs: tabs.clone(), breakpoint: bp });
-    {
-        let ui = ui.clone();
-        glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
-            show_file_notices(&ui);
-            glib::ControlFlow::Continue
-        });
-    }
     // "Reconnect <broker>" when a broker has ended a sign-in (sources.rs; the core decides when and which).
     {
         let (state, weak) = (state.clone(), Rc::downgrade(&ui));
@@ -1023,8 +1010,13 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
     }
     // Light / dark follows the system.
     {
-        let (state, ui) = (state.clone(), ui.clone());
+        // Weak: the style manager outlives the tab, which mustn't be kept (or redrawn) once closed.
+        let (state, ui) = (Rc::downgrade(&state), Rc::downgrade(&ui));
         adw::StyleManager::default().connect_dark_notify(move |_| {
+            let (Some(state), Some(ui)) = (state.upgrade(), ui.upgrade()) else { return };
+            if !windows::all().iter().any(|(s, _)| Rc::ptr_eq(s, &state)) {
+                return;
+            }
             apply_theme(&mut state.borrow_mut());
             fill_list(&state, &ui);
             ui.area.queue_draw();
@@ -1057,14 +1049,20 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
     lists::list_symbols_hook(&state);
     fill_list(&state, &ui);
     {
-        // Quotes poll faster while the window is in front.
-        let (state, ui) = (state.clone(), ui.clone());
-        window.connect_is_active_notify(move |_| lists::stream_set(&state, &ui));
-    }
-    {
-        // Minimised or shown again: the stream stops or starts asking.
-        let (state, ui) = (state.clone(), ui.clone());
-        window.connect_suspended_notify(move |_| lists::stream_set(&state, &ui));
+        // Quotes poll faster while the window is in front; minimised or shown again, the stream stops or starts
+        // asking. Weak: a tab closed in a window that stays open isn't kept by the window's handlers.
+        let restream = {
+            let (state, ui) = (Rc::downgrade(&state), Rc::downgrade(&ui));
+            move || {
+                let (Some(state), Some(ui)) = (state.upgrade(), ui.upgrade()) else { return };
+                if windows::all().iter().any(|(s, _)| Rc::ptr_eq(s, &state)) {
+                    lists::stream_set(&state, &ui);
+                }
+            }
+        };
+        let r = restream.clone();
+        window.connect_is_active_notify(move |_| r());
+        window.connect_suspended_notify(move |_| restream());
     }
     window.present();
     tabs.set_selected_page(&page);

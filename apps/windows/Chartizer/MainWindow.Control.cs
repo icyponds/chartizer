@@ -315,8 +315,9 @@ public sealed partial class MainWindow
             if (sync["reload"] is JsonArray files)
             {
                 ReloadSynced(files.Select(f => (string?)f ?? "").Where(f => f.Length > 0).ToHashSet());
-                syncStamp = (string?)SyncCall(new JsonObject { ["fn"] = "syncStamp" })?["stamp"] ?? syncStamp;
-                syncPendingStamp = null;
+                var (done, notices) = UserFileWait(null, 0);
+                syncPassDone = done;
+                ShowFileNotices(notices);
             }
             syncShow?.Invoke(SyncCall(new JsonObject { ["fn"] = "syncStatus" }));
         }

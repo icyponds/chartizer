@@ -20,11 +20,12 @@ public sealed partial class MainWindow
     private static void WriteUser(string path, string text) =>
         Call(new { fn = "swift.userFileSave", path, text });
 
-    /// <summary>Shows the notices (a damaged file moved aside, a save that failed) in a bar that stays until closed.</summary>
-    private void ShowFileNotices()
+    /// <summary>Shows the notices (a damaged file moved aside, a save that failed; userFileWait takes them) in a bar that
+    /// stays until closed.</summary>
+    private void ShowFileNotices(List<string> notices)
     {
-        if (Call(new { fn = "swift.userFileNotices" })?["notices"] is not JsonArray a || a.Count == 0) return;
-        var text = string.Join("\n\n", a.Select(n => (string?)n));
+        if (notices.Count == 0) return;
+        var text = string.Join("\n\n", notices);
         var bar = fileBar;
         if (bar == null)
         {

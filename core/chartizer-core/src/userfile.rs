@@ -13,7 +13,8 @@
 //!   the file's sync base is forgotten, so the next pass merges this device's fresh file with the folder's instead of
 //!   taking it as this device having deleted everything.
 //! - Saving writes a temporary file next to the target and renames it over, so the file is always whole; a save that
-//!   fails leaves a notice too. Each app shows the notices (`take_notices`, `userFileNotices` over the C ABI).
+//!   fails leaves a notice too. Each app shows the notices (`take_notices`, `userFileNotices` over the C ABI), waiting
+//!   for them off its UI thread (`wait`, `userFileWait`), which also says when a save happened (for sync).
 //! - Nothing piles up: only the newest damaged copy of each file is kept (an older one goes when a new one is set
 //!   aside), and at start (the first read in a folder) set-asides older than `ASIDE_DAYS` days, by the date in their
 //!   name, are deleted, as are temporary files a crash left between write and rename (`.<name>.tmp`, untouched for a
@@ -49,6 +50,9 @@ impl Loaded {
 }
 
 static NOTICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// How many saves and notices there have been, for `wait`.
+static EVENTS: Mutex<u64> = Mutex::new(0);
+static EVENT: std::sync::Condvar = std::sync::Condvar::new();
 /// Files that didn't read and couldn't be moved aside: not to be written over.
 static HELD: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
 /// Files whose last save failed (its notice given).
@@ -277,16 +281,41 @@ pub fn save(path: &Path, text: &str) -> std::io::Result<()> {
         }
         Err(e) => {
             if failing.insert(path.to_path_buf()) {
-                NOTICES.lock().unwrap().push(format!("Couldn't save {}: {e}", file_name(path)));
+                notice(format!("Couldn't save {}: {e}", file_name(path)));
             }
         }
     }
+    bump();
     r
 }
 
 /// The notices since the last call (files moved aside or held, saves that failed), for the app to show.
 pub fn take_notices() -> Vec<String> {
     std::mem::take(&mut *NOTICES.lock().unwrap())
+}
+
+fn notice(text: String) {
+    NOTICES.lock().unwrap().push(text);
+    bump();
+}
+
+fn bump() {
+    *EVENTS.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    EVENT.notify_all();
+}
+
+/// How many saves and notices there have been so far (`wait`'s count).
+pub fn events() -> u64 {
+    *EVENTS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Blocks until a save or a notice comes after `since` (a count `events` or an earlier `wait` gave), or `timeout`
+/// passes, and answers the count then (unchanged: nothing happened). The shells wait on it off their UI thread to show
+/// the notices and to sync a local save, instead of checking every few seconds (`userFileWait` over the C ABI).
+pub fn wait(since: u64, timeout: std::time::Duration) -> u64 {
+    let g = EVENTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (g, _) = EVENT.wait_timeout_while(g, timeout, |n| *n == since).unwrap_or_else(|e| e.into_inner());
+    *g
 }
 
 fn file_name(p: &Path) -> String {
@@ -327,11 +356,11 @@ fn stamp() -> String {
 static ASKED: Mutex<Option<std::collections::HashMap<PathBuf, PathBuf>>> = Mutex::new(None);
 
 fn notice_aside(path: &Path, kept: &Path) {
-    NOTICES.lock().unwrap().push(format!("{} couldn't be read, so Chartizer started without it. The damaged file was kept as {} in the same folder.", file_name(path), file_name(kept)));
+    notice(format!("{} couldn't be read, so Chartizer started without it. The damaged file was kept as {} in the same folder.", file_name(path), file_name(kept)));
 }
 
 fn notice_restored(path: &Path, kept: &Path) {
-    NOTICES.lock().unwrap().push(format!("{} couldn't be read, so Chartizer restored it from your sync folder. The damaged file was kept as {} in the same folder.", file_name(path), file_name(kept)));
+    notice(format!("{} couldn't be read, so Chartizer restored it from your sync folder. The damaged file was kept as {} in the same folder.", file_name(path), file_name(kept)));
 }
 
 fn damaged(path: &Path, shell_restore: bool) -> (Loaded, Option<&'static str>) {
@@ -339,7 +368,7 @@ fn damaged(path: &Path, shell_restore: bool) -> (Loaded, Option<&'static str>) {
     if let Err(e) = std::fs::rename(path, &to) {
         let mut held = HELD.lock().unwrap();
         if held.get_or_insert_with(HashSet::new).insert(path.to_path_buf()) {
-            NOTICES.lock().unwrap().push(format!("{} couldn't be read ({e}). Chartizer won't save over it until it is fixed or moved.", file_name(path)));
+            notice(format!("{} couldn't be read ({e}). Chartizer won't save over it until it is fixed or moved.", file_name(path)));
         }
         return (Loaded::Damaged(None), None);
     }

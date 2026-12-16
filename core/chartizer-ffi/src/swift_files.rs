@@ -23,7 +23,7 @@ const FNS: &[&str] = &[
     "strategiesLoad", "strategiesText", "strategySave", "strategyDelete", "portfoliosLoad", "portfoliosText", "portfolioName",
     "themesText", "themeUniqueName", "themeNormalize", "themeExport", "themeBuiltins", "themeApply", "themeColors",
     "pfEditor", "pfNormalize", "pfLookup", "pfRows", "pfValue", "pfBook", "pfSymbolName",
-    "userFileRead", "userFileRestore", "userFileSave", "userFileNotices", "userFilesAside", "userFilesAsideRemove",
+    "userFileRead", "userFileRestore", "userFileSave", "userFileNotices", "userFileWait", "userFilesAside", "userFilesAsideRemove",
 ];
 
 fn known(f: &str) -> bool {
@@ -52,6 +52,17 @@ fn run(f: &str, v: &Value) -> R {
             Err(e) => json!({ "error": e.to_string() }),
         }),
         "userFileNotices" => Ok(json!({ "notices": userfile::take_notices() })),
+        // Blocks (off the UI thread) until a save or a notice comes after "since" (a count an earlier answer gave) or
+        // "ms" pass (at most ten minutes): {"events": the count now (unchanged: nothing happened), "notices": [...]
+        // taken}; without "since" it answers at once. The apps show the notices and sync a local save with it instead
+        // of checking every few seconds.
+        "userFileWait" => {
+            let n = match v["since"].as_u64() {
+                Some(since) => userfile::wait(since, std::time::Duration::from_millis(v["ms"].as_u64().unwrap_or(60_000).min(600_000))),
+                None => userfile::events(),
+            };
+            Ok(json!({ "events": n, "notices": userfile::take_notices() }))
+        }
         // Damaged files kept aside in the app's folder ("dir"): Settings' line ("1 damaged file kept aside") and its
         // Remove (after the person confirms). Not in AI control: removing them is destructive, like clearing the cache.
         "userFilesAside" | "userFilesAsideRemove" => {

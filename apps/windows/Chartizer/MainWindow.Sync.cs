@@ -12,11 +12,11 @@ namespace Chartizer;
 /// folder), CHARTIZER_SYNC=1 (on for this run), CHARTIZER_POPUP=sync (Settings scrolled to Sync).</summary>
 public sealed partial class MainWindow
 {
-    private readonly DispatcherTimer syncStampTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly DispatcherTimer syncTimer = new() { Interval = TimeSpan.FromMinutes(2) };
     private bool syncRunning;
-    private string syncStamp = "";
-    private string? syncPendingStamp;
+    /// <summary>The core's count of saves and notices (userFileWait) when the last pass ended: the pass's own writes
+    /// don't start another.</summary>
+    private ulong syncPassDone;
     /// <summary>Updates the Sync section of the open Settings dialog.</summary>
     private Action<JsonNode?>? syncShow;
     private bool syncScrollIntoView;
@@ -29,22 +29,47 @@ public sealed partial class MainWindow
 
     private void InitSync()
     {
-        syncStamp = (string?)SyncCall(new JsonObject { ["fn"] = "syncStamp" })?["stamp"] ?? "";
-        // A local save: synced once the files have been still for a tick (2–4 s). The same tick shows the notices of
-        // the user's files (ShowFileNotices).
-        syncStampTimer.Tick += (_, _) =>
-        {
-            ShowFileNotices();
-            if ((bool?)SyncCall(new JsonObject { ["fn"] = "syncStatus" })?["enabled"] != true) return;
-            var now = (string?)SyncCall(new JsonObject { ["fn"] = "syncStamp" })?["stamp"] ?? "";
-            if (now == syncStamp) { syncPendingStamp = null; return; }
-            if (now == syncPendingStamp) RunSync();
-            else syncPendingStamp = now;
-        };
-        syncStampTimer.Start();
+        _ = WatchUserFiles();
         syncTimer.Tick += (_, _) => RunSync();
         syncTimer.Start();
         RunSync();
+    }
+
+    /// <summary>A local save: synced once the files have been still for two seconds. The core says when a save (or a
+    /// notice of the user's files, shown here: ShowFileNotices) happens (userFileWait, off the UI thread), so nothing
+    /// runs while nothing is saved.</summary>
+    private async Task WatchUserFiles()
+    {
+        var since = UserFileWait(null, 0).Events;
+        while (true)
+        {
+            var (n, notices) = await Task.Run(() => UserFileWait(since, 600_000));
+            ShowFileNotices(notices);
+            if (n == since) continue;
+            since = n;
+            while (true)
+            {
+                var (m, more) = await Task.Run(() => UserFileWait(since, 2000));
+                ShowFileNotices(more);
+                if (m == since) break;
+                since = m;
+            }
+            if (since > syncPassDone && (bool?)SyncCall(new JsonObject { ["fn"] = "syncStatus" })?["enabled"] == true) RunSync();
+        }
+    }
+
+    /// <summary>Waits up to <paramref name="ms"/> for a save or a notice after <paramref name="since"/> (null: answers at
+    /// once): the count then, and the notices taken.</summary>
+    private static (ulong Events, List<string> Notices) UserFileWait(ulong? since, int ms)
+    {
+        var req = new JsonObject { ["fn"] = "swift.userFileWait", ["ms"] = ms };
+        if (since is { } s) req["since"] = s;
+        JsonNode? r = null;
+        try { r = JsonNode.Parse(Native.Call(req.ToJsonString())); } catch (Exception) { }
+        var notices = r?["notices"] is JsonArray a ? a.Select(n => (string?)n ?? "").Where(n => n.Length > 0).ToList() : new List<string>();
+        ulong events = since ?? 0;
+        try { if (r?["events"] is JsonNode e) events = e.GetValue<ulong>(); } catch (Exception) { }
+        return (events, notices);
     }
 
     /// <summary>One pass off the UI thread (the folder may be on a network drive), then the changed files read back in.</summary>
@@ -58,7 +83,9 @@ public sealed partial class MainWindow
             syncRunning = false;
             JsonNode? r = null;
             try { r = JsonNode.Parse(t.Result); } catch (Exception) { }
-            if ((string?)r?["stamp"] is { } s) { syncStamp = s; syncPendingStamp = null; }
+            var (done, notices) = UserFileWait(null, 0);
+            syncPassDone = done;
+            ShowFileNotices(notices);
             var names = r?["reload"]?.AsArray().Select(n => (string?)n ?? "").ToHashSet() ?? new HashSet<string>();
             ReloadSynced(names);
             syncShow?.Invoke(r);

@@ -98,7 +98,10 @@ fun FeedChip(model: ChartModel, demo: Boolean) {
 @Composable
 private fun perpLine(model: ChartModel, sym: String, demo: Boolean, version: Int): String? {
     var line by remember(sym, version) { mutableStateOf<String?>(null) }
-    LaunchedEffect(sym, version) {
+    // Asked only while the app is in front (again at once when it comes back).
+    val front = appForeground.value
+    LaunchedEffect(sym, version, front) {
+        if (!front) return@LaunchedEffect
         val target = Ci.io {
             if (!isCryptoSymbol(sym)) sym
             else call(JSONObject().put("fn", "cryptoFeeds").put("symbol", sym))?.let { runCatching { JSONObject(it) }.getOrNull() }
@@ -174,19 +177,21 @@ fun IndexFeedChip(model: ChartModel, demo: Boolean, openAtStart: Boolean = false
 /** The chart's source label, bottom left of the chart, always shown (the Mac's SourceLabel): one rule for every symbol,
  *  the core's source::label: "Yahoo · pre-market", "E*TRADE · after hours · Yahoo history" (the live quote's source,
  *  the freshest, and the session that source reports; the history's source when it differs), a crypto symbol's
- *  exchange market, an index name's market in use. Nothing for a formula or a portfolio. Refreshed every 2 seconds
- *  with no network (the core keeps what served the last poll). */
+ *  exchange market, an index name's market in use. Nothing for a formula or a portfolio. Refreshed with no network
+ *  (the core keeps what served the last poll) when the chart changes or the stream brings its symbol a quote, at most
+ *  once a second: never on a timer. */
 @Composable
 fun SourceLabel(model: ChartModel, modifier: Modifier = Modifier) {
     val sym = remember(model.version, model.active) { Core.take(Core.lib.cz_chart_symbol(model.handle)) ?: "" }
     var label by remember(sym) { mutableStateOf<String?>(null) }
     LaunchedEffect(sym) {
-        while (true) {
+        // (snapshotFlow hands a slow collector only the latest change.)
+        snapshotFlow { model.version to model.quotes[sym] }.collect {
             label = Ci.io {
                 call(JSONObject().put("fn", "sourceLabel").put("symbol", sym))?.let { runCatching { JSONObject(it) }.getOrNull() }
                     ?.let { if (it.isNull("label")) null else it.optString("label") }
             }
-            delay(2_000)
+            delay(1_000)
         }
     }
     label?.let {

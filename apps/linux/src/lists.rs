@@ -684,6 +684,8 @@ pub fn start_stream(state: &Shared, ui: &Rc<Ui>) {
 
 /// One answer of the stream: new quotes into the rows, then the flashes.
 fn apply(state: &Shared, ui: &Rc<Ui>, r: &Value) {
+    let quoted: Vec<String> = r["quotes"].as_object().map(|q| q.keys().cloned().collect()).unwrap_or_default();
+    crate::feeds::source_label_quoted(&quoted);
     let mut changed = vec![];
     {
         let mut st = state.borrow_mut();

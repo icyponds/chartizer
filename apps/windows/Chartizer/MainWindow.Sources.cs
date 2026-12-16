@@ -153,8 +153,13 @@ public sealed partial class MainWindow
         }).ContinueWith(_ => Task.Run(KeepAlive));
     }
 
-    /// <summary>Set to run the keep-alive's next tick at once (a gateway reconnect just started).</summary>
-    private static volatile bool tickNow;
+    /// <summary>Released to run the keep-alive's next tick at once (a gateway reconnect just started).</summary>
+    private static readonly SemaphoreSlim tickNow = new(0, 1);
+
+    private static void TickNow()
+    {
+        try { tickNow.Release(); } catch (SemaphoreFullException) { }
+    }
 
     /// <summary>The keep-alive (E*TRADE's renewal, IBKR's tickle, a gateway reconnect noticed): at start, then as often
     /// as the core says. Off the UI thread: it may wait for the network.</summary>
@@ -164,9 +169,8 @@ public sealed partial class MainWindow
         {
             var r = BrokerCall(new JsonObject { ["fn"] = "brokerTick" });
             StoreSaves(r);
-            var until = DateTime.UtcNow.AddSeconds(Math.Clamp((double?)r?["nextTick"] ?? 60, 1, 600));
-            while (DateTime.UtcNow < until && !tickNow) await Task.Delay(500);
-            tickNow = false;
+            // Asleep until then, or until TickNow (no wake-ups in between).
+            await tickNow.WaitAsync(TimeSpan.FromSeconds(Math.Clamp((double?)r?["nextTick"] ?? 60, 1, 600)));
         }
     }
 
@@ -249,7 +253,7 @@ public sealed partial class MainWindow
                         code.Visibility = finish.Visibility = Visibility.Visible;
                         code.Focus(FocusState.Programmatic);
                         break;
-                    case "auto": tickNow = true; break;
+                    case "auto": TickNow(); break;
                     default: _ = OpenDataSources(); break;
                 }
             }));
@@ -527,7 +531,7 @@ public sealed partial class MainWindow
                 if ((string?)v?["error"] is { } e) { Say(e); return; }
                 if ((string?)v?["authorizeUrl"] is { } u) await Windows.System.Launcher.LaunchUriAsync(new Uri(u));
                 if ((string?)v?["finish"] == "paste") { code.Visibility = Visibility.Visible; finish.Visibility = Visibility.Visible; }
-                if ((string?)v?["finish"] == "auto") tickNow = true;
+                if ((string?)v?["finish"] == "auto") TickNow();
                 Say((string?)v?["prompt"] ?? "");
             });
         };
