@@ -41,6 +41,20 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
             let (ok, out) = chartizer_data::stream::tick_guard(p, num(&v["ref"]), v["crypto"].as_bool().unwrap_or(false), &mut held);
             Ok(json!({ "ok": ok, "out": out, "held": held.iter().map(|x| hex(*x)).collect::<Vec<_>>() }))
         }
+        // Which quotes are due (pace.rs): `{"symbols","active"}` → `{"due": [...], "nextMs": ms until the next is due, or
+        // null for none}`; the ones returned count as asked.
+        "paceDue" => {
+            let syms: Vec<String> = v["symbols"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect();
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+            let (due, next) = chartizer_data::pace::due(&syms, v["active"].as_bool().unwrap_or(true), now);
+            let ms = next.is_finite().then(|| ((next - now).max(0.0) * 1000.0).ceil() as u64);
+            Ok(json!({ "due": due, "nextMs": ms }))
+        }
+        // Whether a symbol's market is open now by its source's periods (unknown: open).
+        "paceOpen" => {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+            Ok(json!({ "open": chartizer_data::pace::is_open(st(&v["symbol"]), now) }))
+        }
         // The websockets stay URLSession's; their messages are built and read here.
         "streamSubscribe" => {
             let venue = Venue::from_code(st(&v["venue"]))?;

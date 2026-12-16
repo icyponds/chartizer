@@ -594,8 +594,10 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
     r
 }
 
-/// Live quotes (`chartizer_data::stream`): `{"fn":"streamSet","symbols":[…],"active"?:true,"demo"?:false,"flash"?:true}`
-/// keeps those symbols live (websocket trades for crypto, polling for the rest) → `{"ok":true}`;
+/// Live quotes (`chartizer_data::stream`): `{"fn":"streamSet","symbols":[…],"active"?:true,"visible"?:true,"demo"?:false,"flash"?:true}`
+/// keeps those symbols live (websocket trades for crypto, polling for the rest at pace.rs's pace; `visible` false: a
+/// minimised or hidden window, nothing asked or streamed) → `{"ok":true}`; `{"fn":"streamWait","ms"?:30000}` blocks until
+/// something changed (or `ms` passed) and answers like `streamPoll` (shells loop on it off the UI thread);
 /// `{"fn":"streamPoll"}` → `{"quotes":{"SYM":[price, previousClose, ext or null, extLabel ("pre" / "post") or null]},"flash":{"SYM":"up"|"down"},"streaming":[…],
 /// "style":{"up","down","strength","half","stepMs"}}` (call a few times a second; flash a row's background in `up` /
 /// `down` at `strength` opacity for `stepMs`, then at `strength × half` for `stepMs`, then clear);
@@ -611,10 +613,12 @@ fn stream_call(v: &serde_json::Value) -> serde_json::Value {
             if let Some(f) = v["flash"].as_bool() {
                 stream::set_flash_enabled(f);
             }
-            stream::set_symbols(&syms, v["active"].as_bool().unwrap_or(true), v["demo"].as_bool().unwrap_or(false));
+            stream::set_symbols_visible(&syms, v["active"].as_bool().unwrap_or(true), v["visible"].as_bool().unwrap_or(true), v["demo"].as_bool().unwrap_or(false));
             json!({"ok": true})
         }
         "streamPoll" => stream::poll(),
+        // Blocks (call it off the UI thread) until a quote or a flash changed, or `ms` passed: then `streamPoll`'s answer.
+        "streamWait" => stream::wait(std::time::Duration::from_millis(v["ms"].as_u64().unwrap_or(30_000).min(600_000))),
         "streamInject" => {
             if let Some(p) = v["price"].as_f64() {
                 stream::inject(&sym, p, v["previousClose"].as_f64());

@@ -1,0 +1,208 @@
+//! When to ask for a symbol's quote again (every platform: the Mac and iPhone's Store.refreshQuotes through `paceDue`,
+//! the other shells' quote poller in stream.rs).
+//!
+//! As often as before (`FRONT` while the app is in front, `BACK` behind it) while the symbol's market is open, by the
+//! source's own trading periods (Yahoo's `currentTradingPeriod` / `tradingPeriods`, noted with each quote): no table of
+//! hours. Once the source's periods say the market is closed, and the last answer didn't move the price, the next ask is
+//! at the next period's start, rechecked at least every `CLOSED_RECHECK` (the source's periods roll to the next day
+//! some time after the close, and a later recheck picks the new ones up). A session counts as open for `CLOSE_GRACE`
+//! past its end, for the closing prints that come after it. A price that moved at the last ask keeps the symbol at
+//! the open cadence whatever the periods say (a broker quoting the overnight session). Symbols without periods (crypto,
+//! FRED, CNBC, formulas of such) keep the open cadence.
+
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+/// Seconds between asks while the symbol's market is open: the app in front, and behind other apps.
+pub const FRONT: f64 = 5.0;
+pub const BACK: f64 = 30.0;
+/// The longest wait while closed.
+pub const CLOSED_RECHECK: f64 = 1800.0;
+/// How long a session stays open past its end (closing prints, the official close).
+pub const CLOSE_GRACE: f64 = 900.0;
+
+/// A symbol's trading periods as its source gives them (start, end in seconds since 1970): the sessions in which its
+/// price can move (the regular one, plus pre- and post-market for symbols that have them).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Hours {
+    pub periods: Vec<(f64, f64)>,
+    /// The regular session(s) among them (a quote asked inside one needs no extended-hours bars).
+    pub regular: Vec<(f64, f64)>,
+}
+
+impl Hours {
+    /// Whether `t` falls in a period, or within `CLOSE_GRACE` after one ends.
+    pub fn open_at(&self, t: f64) -> bool {
+        self.periods.iter().any(|(a, b)| t >= *a && t < *b + CLOSE_GRACE)
+    }
+    /// The first period start after `t`.
+    pub fn next_start(&self, t: f64) -> Option<f64> {
+        self.periods.iter().map(|p| p.0).filter(|a| *a > t).fold(None, |m, a| Some(m.map_or(a, |m: f64| m.min(a))))
+    }
+    pub fn in_regular(&self, t: f64) -> bool {
+        self.regular.iter().any(|(a, b)| t >= *a && t < *b)
+    }
+}
+
+/// When to ask again after an ask at `last`: `every` later while open (or when the periods are unknown, or the price
+/// moved at that ask), else at the next period's start, at most `CLOSED_RECHECK` later and never sooner than `every`.
+pub fn next_ask(hours: Option<&Hours>, last: f64, moved: bool, every: f64) -> f64 {
+    let open = last + every;
+    let Some(h) = hours.filter(|h| !h.periods.is_empty()) else { return open };
+    if moved || h.open_at(last) {
+        return open;
+    }
+    let recheck = last + CLOSED_RECHECK;
+    h.next_start(last).map_or(recheck, |s| s.min(recheck)).max(open)
+}
+
+#[derive(Default)]
+struct Track {
+    hours: Option<Hours>,
+    /// When the symbol was last asked for.
+    asked: Option<f64>,
+    /// The last price seen, and whether the latest answer moved it.
+    price: Option<f64>,
+    moved: bool,
+}
+
+fn table() -> &'static Mutex<HashMap<String, Track>> {
+    static T: OnceLock<Mutex<HashMap<String, Track>>> = OnceLock::new();
+    T.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The source's trading periods for a symbol (with its quote).
+pub fn note_hours(symbol: &str, hours: Hours) {
+    if let Ok(mut t) = table().lock() {
+        t.entry(symbol.to_string()).or_default().hours = Some(hours);
+    }
+}
+
+/// A price answered for a symbol (its newest, extended hours included).
+pub fn note_price(symbol: &str, price: f64) {
+    if !price.is_finite() {
+        return;
+    }
+    if let Ok(mut t) = table().lock() {
+        let e = t.entry(symbol.to_string()).or_default();
+        e.moved = e.price.is_some_and(|p| p != price);
+        e.price = Some(price);
+    }
+}
+
+/// The noted periods of a symbol.
+pub fn hours(symbol: &str) -> Option<Hours> {
+    table().lock().ok().and_then(|t| t.get(symbol).and_then(|e| e.hours.clone()))
+}
+
+/// Whether a symbol's market is open now by its source's periods (unknown counts as open): the shells reload an
+/// intraday chart's bars each minute only then.
+pub fn is_open(symbol: &str, now: f64) -> bool {
+    let leaves = leaves(symbol);
+    let Ok(t) = table().lock() else { return true };
+    leaves.iter().any(|s| t.get(s).and_then(|e| e.hours.as_ref()).is_none_or(|h| h.periods.is_empty() || h.open_at(now)))
+}
+
+/// Whether `now` is inside the symbol's regular session by its noted periods (false when unknown).
+pub fn in_regular(symbol: &str, now: f64) -> bool {
+    table().lock().ok().and_then(|t| t.get(symbol).and_then(|e| e.hours.as_ref().map(|h| h.in_regular(now)))).unwrap_or(false)
+}
+
+/// The plain symbols a symbol's quote comes from: a formula's tickers, else itself.
+fn leaves(symbol: &str) -> Vec<String> {
+    match chartizer_core::expr::Expr::parse(symbol) {
+        Some(e) => {
+            let s = e.symbols();
+            if s.is_empty() { vec![symbol.to_string()] } else { s }
+        }
+        None => vec![symbol.to_string()],
+    }
+}
+
+/// When each symbol is due: the earliest of its leaves (a formula moves when any of its tickers does).
+fn due_at(t: &HashMap<String, Track>, symbol: &str, every: f64) -> f64 {
+    leaves(symbol)
+        .iter()
+        .map(|s| match t.get(s) {
+            Some(Track { asked: Some(a), hours, moved, .. }) => next_ask(hours.as_ref(), *a, *moved, every),
+            _ => f64::NEG_INFINITY,
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// The symbols due an ask at `now` (marked as asked), and when the next of the rest is due (seconds since 1970;
+/// infinity for none). `active`: the app is in front (`FRONT`), else `BACK`.
+pub fn due(symbols: &[String], active: bool, now: f64) -> (Vec<String>, f64) {
+    let every = if active { FRONT } else { BACK };
+    let Ok(mut t) = table().lock() else { return (symbols.to_vec(), now + every) };
+    let mut out = vec![];
+    let mut next = f64::INFINITY;
+    for s in symbols {
+        let at = due_at(&t, s, every);
+        if at <= now + 0.25 {
+            out.push(s.clone());
+        } else {
+            next = next.min(at);
+        }
+    }
+    for s in &out {
+        for l in leaves(s) {
+            t.entry(l).or_default().asked = Some(now);
+        }
+    }
+    if !out.is_empty() {
+        // The ones just asked come round again too.
+        for s in &out {
+            next = next.min(due_at(&t, s, every));
+        }
+    }
+    (out, next)
+}
+
+/// Forgets every symbol's asks (tests; a broker change that should ask everything again).
+pub fn reset_asks() {
+    if let Ok(mut t) = table().lock() {
+        for e in t.values_mut() {
+            e.asked = None;
+        }
+    }
+}
+
+/// Yahoo's trading periods in a chart answer's meta: `currentTradingPeriod` and `tradingPeriods` (per day). The
+/// regular periods always; pre- and post-market too with `ext` (a symbol with an extended session that Yahoo says has
+/// pre/post-market data).
+pub fn yahoo_hours(meta: &serde_json::Map<String, serde_json::Value>, ext: bool) -> Hours {
+    use crate::net::swift_num;
+    let ext = ext && meta.get("hasPrePostMarketData").and_then(serde_json::Value::as_bool) != Some(false);
+    let mut h = Hours::default();
+    let add = |k: &str, p: &serde_json::Value, h: &mut Hours| {
+        if let (Some(a), Some(b)) = (swift_num(&p["start"]), swift_num(&p["end"])) {
+            if b > a && !h.periods.contains(&(a, b)) {
+                h.periods.push((a, b));
+                if k == "regular" {
+                    h.regular.push((a, b));
+                }
+            }
+        }
+    };
+    for k in ["pre", "regular", "post"] {
+        if k != "regular" && !ext {
+            continue;
+        }
+        if let Some(p) = meta.get("currentTradingPeriod").map(|c| &c[k]) {
+            add(k, p, &mut h);
+        }
+        if let Some(days) = meta.get("tradingPeriods").and_then(|t| t.get(k)).and_then(serde_json::Value::as_array) {
+            for p in days.iter().flat_map(|d| d.as_array().cloned().unwrap_or_else(|| vec![d.clone()])) {
+                add(k, &p, &mut h);
+            }
+        }
+    }
+    // A daily answer's `tradingPeriods` is a list of the regular sessions alone.
+    if let Some(days) = meta.get("tradingPeriods").and_then(serde_json::Value::as_array) {
+        for p in days.iter().flat_map(|d| d.as_array().cloned().unwrap_or_else(|| vec![d.clone()])) {
+            add("regular", &p, &mut h);
+        }
+    }
+    h
+}

@@ -193,6 +193,15 @@ pub fn leaf_quotes(symbols0: &[String], r: Route, notes: &mut Notes) -> HashMap<
             out.entry(k).or_insert(q);
         }
     }
+    // Whether each price moved since the last answer (pace.rs: a moving price keeps the open cadence).
+    for (k, q) in &out {
+        let newest = match (q.ext, q.ext_time, q.time) {
+            (Some(e), Some(et), Some(t)) if et > t => e,
+            (Some(e), Some(_), None) => e,
+            _ => q.price,
+        };
+        crate::pace::note_price(k, newest);
+    }
     out
 }
 

@@ -1,0 +1,109 @@
+//! When quotes are asked for again (pace.rs): the open cadence while the source's periods say the market is open, the
+//! next session's start while they say it's closed, and the stream's `wait` (no network).
+
+mod common;
+use chartizer_data::pace::{self, next_ask, yahoo_hours, Hours, BACK, CLOSED_RECHECK, CLOSE_GRACE, FRONT};
+use chartizer_data::stream;
+use common::fixture;
+use std::time::{Duration, Instant};
+
+/// AAPL's saved answer: pre 04:00, regular 09:30–16:00, post until 20:00 New York time, on one day.
+fn aapl() -> Hours {
+    let v = chartizer_data::net::json(&fixture("yahoo-quotes", "aapl-15m.json")).unwrap();
+    yahoo_hours(v["chart"]["result"][0]["meta"].as_object().unwrap(), true)
+}
+
+#[test]
+fn periods_from_yahoo() {
+    let h = aapl();
+    let (pre, close, post_end) = (1796979600.0, 1797022800.0, 1797037200.0);
+    assert_eq!(h.periods.len(), 3);
+    assert_eq!(h.regular, vec![(1796999400.0, close)]);
+    assert!(h.in_regular(close - 1.0) && !h.in_regular(close));
+    // Without the extended session only the regular period counts.
+    let v = chartizer_data::net::json(&fixture("yahoo-quotes", "aapl-15m.json")).unwrap();
+    let plain = yahoo_hours(v["chart"]["result"][0]["meta"].as_object().unwrap(), false);
+    assert_eq!(plain.periods, vec![(1796999400.0, close)]);
+    // An index that Yahoo says has no pre/post-market: regular only, even asked with the extended session.
+    let v = chartizer_data::net::json(&fixture("yahoo-quotes", "gspc.json")).unwrap();
+    assert_eq!(yahoo_hours(v["chart"]["result"][0]["meta"].as_object().unwrap(), true).periods.len(), 1);
+    assert!(h.open_at(pre) && h.open_at(post_end + CLOSE_GRACE - 1.0) && !h.open_at(post_end + CLOSE_GRACE));
+}
+
+#[test]
+fn open_markets_keep_the_cadence() {
+    let h = aapl();
+    for t in [1796979600.0, 1797000000.0, 1797030000.0, 1797037200.0 + 60.0] {
+        assert_eq!(next_ask(Some(&h), t, false, FRONT), t + FRONT, "open at {t}");
+        assert_eq!(next_ask(Some(&h), t, false, BACK), t + BACK);
+    }
+    // No periods (crypto, FRED): always the cadence.
+    assert_eq!(next_ask(None, 100.0, false, FRONT), 105.0);
+    assert_eq!(next_ask(Some(&Hours::default()), 100.0, false, FRONT), 105.0);
+}
+
+#[test]
+fn a_closed_market_waits_for_the_next_session() {
+    let h = aapl();
+    let (pre, post_end) = (1796979600.0, 1797037200.0);
+    // The night before: the next ask is at the pre-market's start (rechecked every CLOSED_RECHECK until then).
+    let night = pre - 600.0;
+    assert_eq!(next_ask(Some(&h), night, false, FRONT), pre);
+    let early = pre - 5.0 * 3600.0;
+    assert_eq!(next_ask(Some(&h), early, false, FRONT), early + CLOSED_RECHECK);
+    // After the post-market (and its grace): no next period known in this answer, so a recheck.
+    let late = post_end + CLOSE_GRACE + 10.0;
+    assert_eq!(next_ask(Some(&h), late, false, FRONT), late + CLOSED_RECHECK);
+    // A price that moved at the last ask keeps the open cadence (a broker's overnight quotes).
+    assert_eq!(next_ask(Some(&h), late, true, FRONT), late + FRONT);
+    // Never sooner than the cadence.
+    assert_eq!(next_ask(Some(&h), pre - 1.0, false, FRONT), pre - 1.0 + FRONT);
+}
+
+#[test]
+fn due_symbols_and_the_next_wake() {
+    let h = aapl();
+    let pre = 1796979600.0;
+    pace::note_hours("PACE.A", h.clone());
+    pace::note_price("PACE.A", 10.0);
+    // Asked once (never before: due at once), then not again until the next session.
+    let t = pre - 1200.0;
+    let (due, next) = pace::due(&["PACE.A".into(), "PACE.B".into()], true, t);
+    assert_eq!(due, vec!["PACE.A".to_string(), "PACE.B".to_string()]);
+    assert_eq!(next, t + FRONT, "PACE.B has no periods: the cadence");
+    let (due, next) = pace::due(&["PACE.A".into()], true, t + 60.0);
+    assert!(due.is_empty());
+    assert_eq!(next, pre);
+    let (due, _) = pace::due(&["PACE.A".into()], true, pre);
+    assert_eq!(due, vec!["PACE.A".to_string()]);
+    // A formula is due when any of its tickers is.
+    let (due, _) = pace::due(&["PACE.A/PACE.B".into()], true, pre + 10.0);
+    assert_eq!(due, vec!["PACE.A/PACE.B".to_string()]);
+}
+
+#[test]
+fn wait_returns_on_a_change_only() {
+    stream::set_symbols(&["WAIT1".into()], true, true);
+    stream::inject("WAIT1", 10.0, Some(9.0));
+    let p = stream::wait(Duration::from_secs(5));
+    assert_eq!(p["quotes"]["WAIT1"][0], 10.0);
+    // Nothing new: it waits the whole time.
+    let t = Instant::now();
+    stream::wait(Duration::from_millis(300));
+    assert!(t.elapsed() >= Duration::from_millis(290));
+    // A change from another thread ends the wait at once.
+    let h = std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(100));
+        stream::inject("WAIT1", 10.5, None);
+    });
+    let t = Instant::now();
+    let p = stream::wait(Duration::from_secs(10));
+    h.join().unwrap();
+    assert!(t.elapsed() < Duration::from_secs(5));
+    assert_eq!(p["quotes"]["WAIT1"][0], 10.5);
+    // The same price again is no change.
+    stream::inject("WAIT1", 10.5, None);
+    let t = Instant::now();
+    stream::wait(Duration::from_millis(200));
+    assert!(t.elapsed() >= Duration::from_millis(190));
+}

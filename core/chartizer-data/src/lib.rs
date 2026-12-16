@@ -26,6 +26,7 @@ pub mod hyperliquid;
 pub mod index;
 pub mod logos;
 pub mod net;
+pub mod pace;
 pub mod portfolio;
 pub mod router;
 pub mod source;
@@ -359,9 +360,16 @@ fn yahoo_regular_session(meta: &serde_json::Map<String, Value>, t: f64) -> Optio
 
 /// A symbol's Yahoo quote (with its pre/post-market trade for US stocks and ETFs) and what the answer says about it.
 pub fn yahoo_quote_meta(symbol: &str) -> Result<(Quote, QuoteMeta), DataError> {
-    let ext = symbols::has_extended_session(symbol, now());
+    let t = now();
+    let has_ext = symbols::has_extended_session(symbol, t);
+    // Inside the regular session (by the periods Yahoo gave last time) the extended-hours bars add nothing: the plain
+    // answer is a quarter the size.
+    let ext = has_ext && !pace::in_regular(symbol, t.t);
     let r = if ext { chart(symbol, "1d", "15m", true)? } else { chart(symbol, "1d", "1d", false)? };
     note_currency(symbol, &r["meta"]);
+    if let Some(m) = r["meta"].as_object() {
+        pace::note_hours(symbol, pace::yahoo_hours(m, has_ext));
+    }
     parse_yahoo_quote(&r, ext).ok_or_else(|| DataError::BadResponse(format!("No price for {symbol}")))
 }
 
