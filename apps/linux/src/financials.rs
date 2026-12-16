@@ -519,7 +519,7 @@ fn dividends(f: &Rc<Financials>, data: Rc<(Vec<ChartEvent>, Vec<Split>)>, dark: 
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
     let v = fin_view::dividends_parts(f, &data.0, &data.1, false, 0, 0, 10, 600.0, dark, None, now).0;
     if let Some(e) = v["empty"].as_str() {
-        root.append(&adw::StatusPage::builder().icon_name("office-calendar-symbolic").title(e).build());
+        root.append(&adw::StatusPage::builder().icon_name("x-office-calendar-symbolic").title(e).build());
         return root;
     }
     let stats = gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).min_children_per_line(2).max_children_per_line(5).column_spacing(12).row_spacing(12).homogeneous(true).build();
