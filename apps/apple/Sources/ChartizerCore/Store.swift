@@ -204,7 +204,10 @@ final class Store {
         }
         // CHARTIZER_DO=a,b,c sets up states a tap would reach (Simulator checks without touch input):
         // lists (sample Futures / Crypto / Macro lists), collapse:SECTION, type:<chart type>, log, pct, invert, noauto,
-        // zoom:<bars>, layout:<name>, strategy:<preset>, undo (a change so undo shows; runs after load). Applied 3 s after launch.
+        // zoom:<bars>, layout:<name>, strategy:<preset>, undo (a change so undo shows; runs after load), redo (a change
+        // undone, so redo shows), reset (Reset to defaults), magnet (magnet mode on), tool:<drawing tool prefix>,
+        // cell:<k> (grid cell k live), tf:<interval> (the live chart's timeframe: its own in a grid), sync (sync on and
+        // one pass, CHARTIZER_SYNC_DIR). Applied 3 s after launch, in order.
         if let actions = env["CHARTIZER_DO"]?.split(separator: ",").map(String.init) {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(3))
@@ -231,6 +234,13 @@ final class Store {
                     case "zoom": if let z = Double(arg), let sym = self.selectedSymbol { self.zoomBars[sym] = z; self.priceScaleVersion += 1 }
                     case "undo": self.autoScale.toggle(); try? await Task.sleep(for: .seconds(1.2)); self.autoScale.toggle()
                     case "layout": self.saveLayoutAs(arg)
+                    case "magnet": MagnetState.shared.mode = true
+                    case "tool": self.activeTool = DrawingTool.allCases.first { $0.rawValue.lowercased().hasPrefix(arg.lowercased()) }
+                    case "cell": if let k = Int(arg) { self.activate(window: Store.mainWindowID, cell: k) }
+                    case "tf": if let i = Interval(rawValue: arg) { self.interval = i }
+                    case "redo": self.autoScale.toggle(); try? await Task.sleep(for: .seconds(1.2)); self.undoUserChange()
+                    case "reset": try? await Task.sleep(for: .seconds(1)); self.resetToDefaults()
+                    case "sync": LocalPrefs.shared.set(true, forKey: "sync.enabled"); CloudSync.shared.syncNow()
                     case "strategy":
                         // After the options sheet loaded its chain (CHARTIZER_SHEET=options).
                         try? await Task.sleep(for: .seconds(2))

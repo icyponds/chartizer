@@ -313,6 +313,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val extra = { k: String -> intent.getStringExtra(k)?.takeIf { it.isNotEmpty() } }
+        // Debug hooks read by the core from the environment (CI captures): offline=1 (CHARTIZER_OFFLINE: no network,
+        // the cache's last copy), fake_fresh=<broker id>[:stale] (CHARTIZER_FAKE_FRESH: a made-up broker quote for the
+        // freshest-quote rule). Set before the core's first request.
+        extra("offline")?.let { runCatching { android.system.Os.setenv("CHARTIZER_OFFLINE", it, true) } }
+        extra("fake_fresh")?.let { runCatching { android.system.Os.setenv("CHARTIZER_FAKE_FRESH", it, true) } }
+        // net_log=1: CHARTIZER_NET_LOG, a line per request the core sends, in files/net.log (quiet-when-idle checks).
+        extra("net_log")?.let { runCatching { android.system.Os.setenv("CHARTIZER_NET_LOG", java.io.File(filesDir, "net.log").path, true) } }
         setContent {
             val ctx = LocalContext.current
             // Debug hooks: raw_prefs=<json> writes those keys into prefs.json first; panel_search=1 opens a panel's
@@ -377,6 +384,10 @@ fun App(model: ChartModel, extra: (String) -> String?) {
         model.restoreGrid(extra("grid"), demo, this, extra("grid_sizes"))
         // Debug hook: scale=invert,log,percent,noauto,stretch (the price axis dragged 120 points), after the load.
         extra("scale")?.let { model.applyScaleHook(it, demo, this) }
+        // Debug hooks: pan=<points> scrolls the chart as a finger dragging that far (positive shows older bars);
+        // cell_tf=<k>:<interval> makes grid chart k live and gives it that timeframe (its own in a grid).
+        extra("pan")?.toDoubleOrNull()?.let { dx -> Ci.delay(800); model.edit { Core.lib.cz_chart_pan(it, dx) }; model.saveZoom() }
+        extra("cell_tf")?.split(":")?.takeIf { it.size == 2 }?.let { (k, iv) -> Ci.delay(1500); k.toIntOrNull()?.let { model.activate(it) }; model.load(null, iv, demo) }
         // Debug hook: pane_drag=<dy> drags the first indicator pane's price axis by dy points (down squeezes), as a
         // finger would, once the chart is drawn.
         extra("pane_drag")?.toDoubleOrNull()?.let { dy ->
@@ -479,7 +490,9 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
             (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { !it.optBoolean("overlay") }?.optString("id")?.let { "st:$it" } } else selectHook
         if (key != null) model.selectSeries(key)
     }
-    var drawing by remember { mutableStateOf(drawDemo) }
+    // Debug hook: popup=draw-tools opens the drawing tools with magnet on and the more-tools menu open.
+    var drawing by remember { mutableStateOf(drawDemo || popup == "draw-tools") }
+    LaunchedEffect(Unit) { if (popup == "draw-tools") { model.cmd("magnet", "on" to true); model.afterSettingsChange() } }
     var settingsPage by remember { mutableIntStateOf(when (popup) { "studies" -> 0; "averages" -> 1; else -> -1 }) }
     // Debug hook: popup=timeframes opens the timeframe picker.
     var tfPicker by remember { mutableStateOf(popup == "timeframes") }
@@ -491,9 +504,11 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
         Ci.delay(500)
         model.cmd("demoEvents")
         model.refresh()
-        if (eventsHook == "card") {
+        // events=card-dividend: the latest dividend's card.
+        if (eventsHook?.startsWith("card") == true) {
+            val kind = if (eventsHook == "card-dividend") "dividend" else "earnings"
             val spots = model.cmd("eventSpots")?.let { org.json.JSONArray(it) } ?: return@LaunchedEffect
-            eventCard = (spots.length() - 1 downTo 0).map { spots.getJSONObject(it) }.firstOrNull { it.optString("kind") == "earnings" }
+            eventCard = (spots.length() - 1 downTo 0).map { spots.getJSONObject(it) }.firstOrNull { it.optString("kind") == kind }
         }
     }
     var layoutMenu by remember { mutableStateOf(popup == "layouts") }
@@ -660,7 +675,7 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
             }
             if (model.version >= 0 && model.cells.size <= 1) SourceLabel(model, Modifier.align(Alignment.BottomStart).padding(start = 14.dp, end = 96.dp, bottom = labelBottom.dp))
             SelectionBar(model, Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp))
-            if (drawing) DrawingTools(model, Modifier.align(Alignment.CenterStart).padding(start = 6.dp))
+            if (drawing) DrawingTools(model, Modifier.align(Alignment.CenterStart).padding(start = 6.dp), moreOpen = popup == "draw-tools")
             if (query.isNotBlank()) SearchResults(model, query, demo, Modifier.align(Alignment.TopCenter), onFirst = { firstHit = it }) { sym ->
                 query = ""
                 if (sym != null) scope.launch { model.load(sym, null, demo) }
@@ -682,11 +697,11 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
     // Debug hook: popup=financials, financials-overview | -estimates | -dividends | -statements, financials-annual.
     // Debug hook: popup=options, or options:<preset name>.
     // Hooks after the preset, separated by "|": save=<name> (saves it and opens Saved), zoom=<factor> (the payoff
-    // zoomed around the spot); popup=options-columns opens the Columns choice.
+    // zoomed around the spot), presets=1 (the Strategies menu open); popup=options-columns opens the Columns choice.
     if (options) {
         val parts = popup?.takeIf { it.startsWith("options:") }?.substringAfter(":")?.split("|")
         val hooks = parts?.drop(1)?.associate { it.substringBefore("=") to it.substringAfter("=") } ?: emptyMap()
-        OptionsSheet(model, demo, parts?.firstOrNull()?.ifEmpty { null }, popup == "options-columns", hooks["save"], hooks["zoom"]?.toDoubleOrNull()) { options = false }
+        OptionsSheet(model, demo, parts?.firstOrNull()?.ifEmpty { null }, popup == "options-columns", hooks["save"], hooks["zoom"]?.toDoubleOrNull(), hooks["presets"] != null) { options = false }
     }
     if (portfolios) PortfoliosSheet(model, onChart = { sym -> portfolios = false; scope.launch { model.load(sym, null, false) } }, startEditing = popup == "portfolio-edit") { portfolios = false }
     if (curve) CurveSheet(model, demo, extraOverlays) { curve = false }

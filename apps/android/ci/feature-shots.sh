@@ -25,6 +25,15 @@ shot() { # name, extras…: captured once the app says it has settled (Ci.kt, wa
   timeout 30 adb shell am force-stop $APP
 }
 q() { printf "'%s'" "$1"; } # quoted for the device's shell
+keep() { # name, extras…: like shot, but the app's data from the shots before stays (no pm clear): its cache, settings
+  local name=$1; shift
+  local tag="$name-$RANDOM"
+  echo "shot $name (data kept)"
+  timeout 40 adb shell am start -n $APP/.MainActivity --es demo 1 --es ci_ready "$tag" "$@" >/dev/null || echo "  start timed out"
+  bash apps/android/ci/wait-ready.sh "$tag" 45 || true
+  timeout 30 adb exec-out screencap -p > "$OUT/$name.png" || echo "  screencap timed out"
+  timeout 30 adb shell am force-stop $APP
+}
 
 OPS='[{"op":"newList","name":"Swing trades","id":"B0000000-0000-4000-8000-000000000001"},{"op":"addSection","name":"Semis"},{"op":"add","symbol":"NVDA","section":"SEMIS"},{"op":"add","symbol":"AMD"},{"op":"add","symbol":"TSM"},{"op":"addSection","name":"Energy"},{"op":"add","symbol":"XOM"},{"op":"add","symbol":"USOIL"}]'
 SET='{"studies":[{"id":"A","kind":"Bollinger Bands","params":[20,2],"colorHex":"#7E57C2"},{"id":"B","kind":"RSI","params":[9],"colorHex":"#E91E63","style":{"source":"hl2"}}],"movingAverages":[{"id":"1","kind":"EMA","length":21,"colorHex":"#FF9800"},{"id":"2","kind":"HMA","length":55,"colorHex":"#00897B","width":2},{"id":"3","kind":"SMA","length":200,"colorHex":"#212121"}]}'
@@ -92,6 +101,8 @@ shot watchlist-collapsed --es tab watchlist --es watchlist_ops "$(q "$OPS")" --e
 # Watchlist badges: D (delayed: Tokyo, London) and EOD (FRED) beside the names, a post-market price under AAPL's.
 BADGES='[{"op":"newList","name":"Badges","id":"B0000000-0000-4000-8000-000000000004"},{"op":"add","symbol":"AAPL"},{"op":"add","symbol":"7203.T"},{"op":"add","symbol":"VOD.L"},{"op":"add","symbol":"FRED:SOFR"},{"op":"add","symbol":"US10Y"}]'
 shot watchlist-badges --es tab watchlist --es watchlist_ops "$(q "$BADGES")" --es ext_demo AAPL
+# The same rows with live quotes (demo off): 7203.T, VOD.L and US10Y each with a price.
+shot watchlist-badges-live --es demo "$(q '')" --es tab watchlist --es watchlist_ops "$(q "$BADGES")"
 # Chart style saved with the chart's settings: an area chart with a thick pink line and a heavy fill; thin bars.
 shot style-area --es interval D --es settings "$(q '{"chartStyle":{"type":"Area","areaOpacity":0.5,"lineWidth":3,"lineColor":"#E91E63"}}')"
 shot style-thin-candles --es interval D --es settings "$(q '{"chartStyle":{"type":"Candles","thickness":0.25,"monoBars":false,"upBody":"#2962FF","downBody":"#FF9800"}}')"
@@ -158,3 +169,81 @@ shot search-unrate --es search unrate
 shot settings-builtins --es popup studies
 shot volume-removed --es interval D --es studies "$(q '-Vol,RSI')"
 shot volume-and-averages-removed --es interval D --es studies "$(q '-Vol,-MA')"
+# README claims not seen yet (2026-12-16 validation), named <claim>-<what> (claim -> capture table: android.yml).
+LIVE=(--es demo "$(q '')" --es demo_fallback 1)
+# C2: a 1-minute chart; C3: auto scale off with the price axis stretched; C7: the own zone's second row on live bars.
+shot c2-tf-1m "${LIVE[@]}" --es symbol "$(q 'COINBASE:BTCUSD')" --es interval 1m
+shot c3-stretch-auto-off --es interval D --es scale "$(q 'noauto,stretch')"
+shot c7-tz-tokyo-live "${LIVE[@]}" --es symbol AAPL --es interval 15m --es prefs "$(q '{"chart.timeZone":"Asia/Tokyo","chart.showLocalTime":true}')"
+# C10: the source label on a formula chart and on the price pane under indicator panes.
+shot c10-formula-label "${LIVE[@]}" --es symbol "$(q '(NVDA+AMD)/2')" --es interval D
+shot c10-label-price-pane "${LIVE[@]}" --es symbol AAPL --es interval D --es studies "$(q 'RSI,MACD')"
+# C12: a moving average's line selected (as a tap on it does): its Remove / Hide bar.
+shot c12-select-line --es interval D --es settings "$(q "$SET")" --es select_series "$(q 'ma:1')"
+# C13: a light theme from another family.
+shot c13-light-solar --es prefs "$(q '{"appearance":"light","lightTheme":"solar"}')"
+# I2: the eight moving-average types, on the chart and in their settings.
+MA8='{"movingAverages":[{"id":"1","kind":"SMA","length":10,"colorHex":"#2962FF"},{"id":"2","kind":"EMA","length":20,"colorHex":"#FF9800"},{"id":"3","kind":"WMA","length":30,"colorHex":"#E91E63"},{"id":"4","kind":"HMA","length":40,"colorHex":"#00897B"},{"id":"5","kind":"VWMA","length":50,"colorHex":"#7E57C2"},{"id":"6","kind":"SMMA","length":60,"colorHex":"#795548"},{"id":"7","kind":"DEMA","length":70,"colorHex":"#43A047"},{"id":"8","kind":"TEMA","length":80,"colorHex":"#F44336"}]}'
+shot i2-ma-8-types --es interval D --es settings "$(q "$MA8")"
+shot i2-ma-8-settings --es interval D --es settings "$(q "$MA8")" --es popup averages
+# I4: a fixed-period profile alone; I5: net dollar volume's settings (venues, wash-trading filter).
+shot i4-fixed-period "${LIVE[@]}" --es symbol SPY --es interval D --es studies VP
+shot i5-net-volume-settings "${LIVE[@]}" --es symbol "$(q 'COINBASE:BTCUSD')" --es interval D --es studies "$(q 'Net $ Vol')" --es popup studies
+# S1: Deribit (DVOL); S3 / S8: index names and their markets; P1: a portfolio charted as PF:NAME.
+shot s1-deribit-dvol "${LIVE[@]}" --es symbol DVOL --es interval D
+for ix in US30 US2000 JP225 KR200; do
+  c=S3; [ "$ix" = JP225 ] || [ "$ix" = KR200 ] && c=S8
+  shot "$(echo $c | tr A-Z a-z)-${ix,,}-feeds" "${LIVE[@]}" --es symbol $ix --es interval 1h --es popup index-feed
+done
+shot p1-pf-chart "${LIVE[@]}" --es symbol "$(q 'PF:SIXTY_FORTY')" --es interval D
+# S5: a broker's sign-in ended (a dummy E*TRADE credential, never stored): the Reconnect bar and Settings; the
+# freshest quote: a made-up E*TRADE quote newer than Yahoo's wins ("E*TRADE · after hours · Yahoo history"), an older one loses.
+shot s5-signin-ended-prompt --es fake_ended etrade
+shot s5-signin-ended-settings --es tab settings --es popup data-sources --es fake_ended etrade
+shot s5-freshest-broker --es demo "$(q '')" --es symbol AAPL --es interval D --es fake_fresh etrade
+shot s5-freshest-yahoo --es demo "$(q '')" --es symbol AAPL --es interval D --es fake_fresh "$(q 'etrade:stale')"
+# S6: the cache, data kept between these: live charts and AAPL's financials fill it; then with no network the
+# financials show the copy kept; then Settings' cache line (read when Settings opens) is no longer "0 KB".
+shot s6-cache-fill-aapl --es demo "$(q '')" --es symbol AAPL --es interval D
+keep s6-cache-fill-msft --es demo "$(q '')" --es symbol MSFT --es interval D
+keep s6-cache-fill-btc --es demo "$(q '')" --es symbol "$(q 'COINBASE:BTCUSD')" --es interval 1h
+keep s6-cache-online-financials --es demo "$(q '')" --es symbol AAPL --es popup financials-overview
+keep s6-cache-offline-financials --es demo "$(q '')" --es offline 1 --es symbol AAPL --es popup financials-overview
+keep s6-cache-size --es demo "$(q '')" --es tab settings --es popup sync
+# T4: a damaged watchlists.json moved aside (kept, never written over) and the person told.
+timeout 30 adb shell pm clear $APP >/dev/null
+printf '{"version":1,"watchlists":[' > /tmp/damaged-watchlists.json
+timeout 30 adb push /tmp/damaged-watchlists.json /data/local/tmp/damaged-watchlists.json >/dev/null && adb shell chmod 644 /data/local/tmp/damaged-watchlists.json
+timeout 30 adb shell "run-as $APP sh -c 'mkdir -p files && cat /data/local/tmp/damaged-watchlists.json > files/watchlists.json'" || echo "  run-as failed"
+keep t4-damaged-kept-aside --es tab watchlist
+keep t4-damaged-settings-line --es tab settings --es popup sync
+timeout 30 adb shell "run-as $APP ls -la files" > "$OUT/t4-damaged-files.txt" 2>&1 || true
+# Bugs under repair, so the next run shows them fixed: QQQ's logo in a light watchlist, the 12M chart's dividend
+# bubbles on live bars, FRED search, the grid legend (grid-2x2), 7203.T / VOD.L / US10Y prices (watchlist-badges-live).
+QQQ='[{"op":"newList","name":"Logos light","id":"B0000000-0000-4000-8000-000000000006"},{"op":"add","symbol":"QQQ"},{"op":"add","symbol":"SPY"},{"op":"add","symbol":"IWM"}]'
+shot qqq-logo-light --es demo "$(q '')" --es tab watchlist --es watchlist_ops "$(q "$QQQ")" --es prefs "$(q '{"appearance":"light"}')"
+shot tf-12m-live "${LIVE[@]}" --es symbol SPY --es interval 12M
+shot search-unemployment --es demo "$(q '')" --es search "$(q 'unemployment rate')"
+# Gaps closed with small extras (MainActivity.kt, Drawing.kt, Options.kt): C4 pan (pan=<points>: older bars in view);
+# C5 a 2x2 grid whose second chart has its own timeframe (cell_tf); C11 the latest dividend's card; D1 the drawing
+# tools with magnet on and the other tools listed (popup=draw-tools); I1 an indicator's levels in its settings; F3 the
+# strategy presets menu (the count in the log: strategy-presets.txt).
+shot c4-panned --es interval D --es pan 400
+shot c5-grid-own-timeframe --es interval D --es grid 2x2 --es cell_tf "1:1h"
+shot c11-dividend-card "${LIVE[@]}" --es symbol AAPL --es interval D --es events card-dividend
+shot d1-magnet-11-tools --es popup draw-tools
+shot i1-levels-edit --es studies RSI --es popup studies
+timeout 10 adb logcat -c || true
+shot f3-strategy-presets --es popup "$(q 'options:Iron condor|presets=1')"
+timeout 10 adb logcat -d -s Chartizer:I | grep 'strategy presets' > "$OUT/f3-strategy-presets.txt" || true
+# S7: quiet when idle. A live 1m BTC chart with the core's request log on (net_log): requests in 60 s in front, then
+# in 60 s after Home (the app in the background), counted from files/net.log; the second should be 0 or near it.
+timeout 30 adb shell pm clear $APP >/dev/null
+timeout 40 adb shell am start -n $APP/.MainActivity --es demo "$(q '')" --es net_log 1 --es symbol "$(q 'COINBASE:BTCUSD')" --es interval 1m >/dev/null || true
+count() { timeout 20 adb shell "run-as $APP cat files/net.log" 2>/dev/null | wc -l | tr -d ' '; }
+sleep 60; a=$(count)
+timeout 30 adb exec-out screencap -p > "$OUT/s7-idle-chart.png" || true
+timeout 10 adb shell input keyevent KEYCODE_HOME; sleep 5; b=$(count); sleep 60; c=$(count)
+{ echo "requests in the first 60 s on the chart: $a"; echo "in the 60 s after 5 s in the background: $((c - b))"
+  timeout 20 adb shell "run-as $APP cat files/net.log" 2>/dev/null | tail -20; } > "$OUT/s7-idle-requests.txt"
+timeout 30 adb shell am force-stop $APP

@@ -2,7 +2,7 @@ name: Windows app
 on:
   push:
     branches: [main, "work/**"]
-    paths: ["core/**", "apps/windows/**", "build.sh", ".github/workflows/windows.yml"]
+    paths: ["core/**", "apps/windows/**", "build.sh", "scripts/readme-claims.py", ".github/workflows/windows.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -103,7 +103,7 @@ jobs:
           Get-Content "shots\perp-funding.png.header.txt" -ErrorAction SilentlyContinue | Write-Host
           # Menus and flyouts are popups outside a XAML capture: take those from the desktop, once the app has written
           # CHARTIZER_READY (its data loaded, its debug hooks done: Ci.cs; 60 s at most) instead of after a fixed time.
-          function Desktop($name, $vars) {
+          function Desktop($name, $vars, $wait = 0) {
             Remove-Item env:CHARTIZER_SCREENSHOT -ErrorAction SilentlyContinue
             foreach ($k in $vars.Keys) { Set-Item "env:$k" $vars[$k] }
             $ready = "$env:RUNNER_TEMP\ready-$name"
@@ -114,6 +114,7 @@ jobs:
             while (-not (Test-Path $ready) -and $clock.Elapsed.TotalSeconds -lt 60 -and -not $p.HasExited) { Start-Sleep -Milliseconds 100 }
             if (Test-Path $ready) { Write-Host "$name ready after $([int]$clock.Elapsed.TotalSeconds) s" } else { Write-Host "::warning::$name not ready after $([int]$clock.Elapsed.TotalSeconds) s" }
             Remove-Item env:CHARTIZER_READY
+            if ($wait -gt 0) { Start-Sleep $wait }
             Add-Type -AssemblyName System.Windows.Forms, System.Drawing
             $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
             $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
@@ -232,11 +233,102 @@ jobs:
           Desktop "search-eurusd" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SEARCH = "eurusd"; CHARTIZER_POPUP = "none" }
           Desktop "search-us10y" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SEARCH = "us10y"; CHARTIZER_POPUP = "none" }
           Desktop "search-unrate" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SEARCH = "unrate"; CHARTIZER_POPUP = "none" }
+          # README claims not seen yet (2026-12-16 validation): named <claim>-<what>; the claim -> capture table is in
+          # the header of the "README claims" step below.
+          # C12: a moving average's line selected (the same selection a click makes), drawn stronger.
+          Shot "c12-select-line" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SETTINGS = $set; CHARTIZER_SELECT_SERIES = "ma:1" }
+          Desktop "c12-line-menu" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SETTINGS = $set; CHARTIZER_CHART_MENU = "scan" }
+          Remove-Item "$env:APPDATA\Chartizer\chart.json" -ErrorAction SilentlyContinue
+          # S5: a broker's sign-in ended (a dummy E*TRADE credential, never stored): the Reconnect bar and Settings; the
+          # freshest quote: a made-up E*TRADE quote newer than Yahoo's wins (label "E*TRADE · after hours · Yahoo history"),
+          # an older one loses.
+          Desktop "s5-signin-ended-prompt" @{ CHARTIZER_DEMO = "1"; CHARTIZER_FAKE_ENDED = "etrade" }
+          Desktop "s5-signin-ended-settings" @{ CHARTIZER_DEMO = "1"; CHARTIZER_FAKE_ENDED = "etrade"; CHARTIZER_POPUP = "data-sources" }
+          Desktop "s5-freshest-broker" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "D"; CHARTIZER_FAKE_FRESH = "etrade" } 12
+          Desktop "s5-freshest-yahoo" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "D"; CHARTIZER_FAKE_FRESH = "etrade:stale" } 12
+          # S6: the cache. Live charts and AAPL's financials fill it; then with no network (CHARTIZER_OFFLINE) the
+          # financials show the copy kept; the cache line (size, 200 MB limit) after them.
+          Shot "s6-cache-fill-chart" @{ CHARTIZER_SYMBOL = "MSFT"; CHARTIZER_INTERVAL = "D" }
+          Desktop "s6-cache-online-financials" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_POPUP = "financials"; CHARTIZER_FIN_TAB = "overview" } 5
+          Desktop "s6-cache-offline-financials" @{ CHARTIZER_OFFLINE = "1"; CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_POPUP = "financials"; CHARTIZER_FIN_TAB = "overview" } 3
+          Desktop "s6-cache-size" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_POPUP = "sync" }
+          # T4: a damaged watchlists.json is moved aside (kept, never written over) and the person told.
+          New-Item -ItemType Directory -Force "$env:APPDATA\Chartizer" | Out-Null
+          '{"version":1,"watchlists":[{"id":' | Set-Content "$env:APPDATA\Chartizer\watchlists.json"
+          Desktop "t4-damaged-kept-aside" @{ CHARTIZER_DEMO = "1" }
+          Desktop "t4-damaged-settings-line" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "sync" }
+          Get-ChildItem "$env:APPDATA\Chartizer" | Format-Table Name, Length | Out-String | Tee-Object shots\t4-damaged-files.txt | Write-Host
+          Remove-Item "$env:APPDATA\Chartizer\watchlists*.json" -ErrorAction SilentlyContinue
+          # Bugs under repair, so the next run shows them fixed: QQQ's logo in a light watchlist (qqq-logo-light), Fib
+          # labels clear of the drawing rail (drawings), the payoff chart not clipped (options-agent-built), the grid
+          # legend (grid-2x2), the 12M dividend bubbles (tf-12m), the formula's and price pane's source label (formula,
+          # btc-daily-studies), the own zone's time row (tz-tokyo-15m), real AAPL earnings (events-aapl), FRED search.
+          $qqq = '[{"op":"newList","name":"Logos light","id":"B0000000-0000-4000-8000-000000000006"},{"op":"add","symbol":"QQQ"},{"op":"add","symbol":"SPY"},{"op":"add","symbol":"IWM"}]'
+          Shot "qqq-logo-light" @{ CHARTIZER_SYMBOL = "QQQ"; CHARTIZER_INTERVAL = "D"; CHARTIZER_WATCHLIST_OPS = $qqq; CHARTIZER_PREFS = '{"appearance":"light"}' }
+          Remove-Item "$env:APPDATA\Chartizer\watchlists.json" -ErrorAction SilentlyContinue
+          Desktop "search-unemployment" @{ CHARTIZER_SEARCH = "unemployment rate"; CHARTIZER_POPUP = "none" } 3
           Get-ChildItem shots
           $crashes = Get-ChildItem shots -Filter *.crash.txt
           if ($script:failed) { exit 1 }
           if ($crashes) { $crashes | ForEach-Object { Write-Host "::error::$($_.Name)"; Get-Content $_.FullName | Select-Object -First 8 }; exit 1 }
           Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2} -MaxEvents 6 -ErrorAction SilentlyContinue | Format-List TimeCreated, ProviderName, Message | Out-String -Width 300 | Write-Host
+      - name: README claims (AI control read-backs, live data)
+        shell: pwsh
+        working-directory: apps/windows/Chartizer
+        # README "Features" claim -> capture in the windows-screenshots artifact (claims/ = scripts/readme-claims.py:
+        # claims.txt has a PASS / FAIL line per check with what the app answered, claims.json the full answers).
+        #   C1 13 chart types      claims: C1 list-chart-types, c1-type-*.png (each type drawn)
+        #   C2 24 timeframes       claims: C2 timeframes-24, c2-tf-1m.png; timeframes-custom.png
+        #   C3 scales, stretch     claims: c3-scale-{log,percent,invert}.png, c3-stretch-auto-off.png
+        #   C4 pan, zoom kept      claims: c4-panned-zoomed.png, c4-zoom-kept-weekly.png; spy-weekly.png (crosshair)
+        #   C5 grid, own tf, layouts  claims: c5-grid-own-timeframe.png, C5 layout-saved
+        #   C7 own-zone 2nd row    claims: c7-tz-tokyo-own-zone-row.png; tz-tokyo-15m.png
+        #   C10 source label       claims: c10-formula-label.png, c10-label-price-pane-with-rsi.png; formula.png
+        #   C11 events + details   claims: C11 events-aapl, c11-event-card.png; events-card.png
+        #   C12 select, visual order  c12-select-line.png, c12-line-menu.png, pane-menu.png; claims: c12-visual-order-volume-front.png
+        #   C13 themes, editor, export/import  claims: c13-dark-midnight.png, c13-light-solar.png, c13-custom-theme-export-import.png, C13 follow-system; theme-editor.png
+        #   I1 inputs, levels      claims: i1-rsi-levels-edited.png
+        #   I2 8 MAs, volume       claims: i2-ma-8-types.png, i2-volume-hidden.png, i2-volume-back.png
+        #   I5 net $ volume        claims: I5 net-volume-venues (venues, wash filter), i5-net-volume-pane.png
+        #   I6 indicator default   claims: I6 rsi-default-saved
+        #   D1 11 tools, magnet    claims: D1 drawing-tools-11, d1-magnet-trend-line.png; draw-more-checked.png
+        #   S1 free sources        claims: S1 source-* (Yahoo … FRED; FRED needs a key here)
+        #   S3 / S8 index names    claims: S3 feeds-us30/us2000, s3-chart-us30.png, s3-chart-us2000.png, S8 feeds-jp225/kr200, s8-chart-*.png
+        #   S5 freshest; sign-in   s5-freshest-broker.png, s5-freshest-yahoo.png, s5-signin-ended-prompt.png, s5-signin-ended-settings.png; claims: s5-freshest-broker-label.png
+        #   S6 cache               s6-cache-online-financials.png, s6-cache-offline-financials.png, s6-cache-size.png
+        #   F3 35 presets, saved   claims: F3 presets-35, F3 strategy-saved
+        #   P1 PF: chart           claims: p1-pf-chart.png
+        #   T2 redo                claims: t2-undo-redo.png
+        #   T4 damaged files       t4-damaged-kept-aside.png, t4-damaged-settings-line.png, t4-damaged-files.txt
+        #   W3 search (FRED)       claims: W3 search-*; search-unrate.png, search-unemployment.png
+        #   S7 quiet when idle     claims/s7-idle-requests.txt (CHARTIZER_NET_LOG: requests shown vs minimised)
+        run: |
+          $exe = Get-ChildItem -Recurse -Filter Chartizer.exe bin | Select-Object -First 1
+          New-Item -ItemType Directory -Force shots\claims | Out-Null
+          Remove-Item "$env:APPDATA\Chartizer\prefs.json", "$env:APPDATA\Chartizer\chart.json", "$env:APPDATA\Chartizer\grid.json" -ErrorAction SilentlyContinue
+          $env:CHARTIZER_MCP = "1"; $env:CHARTIZER_FAKE_FRESH = "etrade"
+          $p = Start-Process $exe.FullName -PassThru
+          $pipe = "\\.\pipe\chartizer-control-$env:USERNAME"
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $pipe); $i++) { Start-Sleep 1 }
+          Start-Sleep 5
+          python ..\..\..\scripts\readme-claims.py --mcp ..\..\..\core\target\release\chartizer-mcp.exe --out shots\claims --platform windows
+          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::readme-claims ended early" }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          # S7: quiet when idle. A live 1m BTC chart with the core's request log (CHARTIZER_NET_LOG): requests in 60 s
+          # shown, then in 60 s minimised (ShowWindow SW_MINIMIZE on its window); the second should be 0 or near it.
+          Remove-Item Env:CHARTIZER_MCP, Env:CHARTIZER_FAKE_FRESH -ErrorAction SilentlyContinue
+          $log = "$env:RUNNER_TEMP\s7-net.log"; Remove-Item $log -ErrorAction SilentlyContinue
+          $env:CHARTIZER_NET_LOG = $log; $env:CHARTIZER_SYMBOL = "COINBASE:BTCUSD"; $env:CHARTIZER_INTERVAL = "1m"
+          $p = Start-Process $exe.FullName -PassThru
+          function Lines { if (Test-Path $log) { (Get-Content $log | Measure-Object -Line).Lines } else { 0 } }
+          Start-Sleep 60; $a = Lines
+          Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int c);'
+          $p.Refresh(); [W.U]::ShowWindow($p.MainWindowHandle, 6) | Out-Null
+          Start-Sleep 5; $b = Lines; Start-Sleep 60; $c = Lines
+          @("requests in the first 60 s shown: $a", "in the 60 s after 5 s minimised: $($c - $b)") + @(Get-Content $log -Tail 20 -ErrorAction SilentlyContinue) | Tee-Object shots\claims\s7-idle-requests.txt
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Remove-Item Env:CHARTIZER_NET_LOG, Env:CHARTIZER_SYMBOL, Env:CHARTIZER_INTERVAL -ErrorAction SilentlyContinue
+          $global:LASTEXITCODE = 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
