@@ -805,10 +805,29 @@ pub extern "C" fn cz_search(query: *const c_char, watchlist: *const c_char, onli
     out(serde_json::Value::Array(hits.iter().map(|h| h.to_json()).collect()).to_string())
 }
 
-/// The draw list for a `width` × `height` chart (points), as JSON.
+/// The draw list for a `width` × `height` chart (points), as JSON. The chart first takes its symbol's live quote
+/// from the stream (`live_quote`).
 #[no_mangle]
 pub extern "C" fn cz_chart_render(h: *mut Session, width: f64, height: f64) -> *mut c_char {
-    out(with(h, |c| session::ops_json(&c.render(width, height))).unwrap_or_else(|| "[]".into()))
+    out(with(h, |c| {
+        live_quote(c);
+        session::ops_json(&c.render(width, height))
+    })
+    .unwrap_or_else(|| "[]".into()))
+}
+
+/// Gives a chart its symbol's latest quote from the live stream (chartizer_data::stream: the watchlist's and the
+/// chart's symbols), for the extended-hours price line: Linux calls it before each render, cz_chart_render does.
+pub fn live_quote(c: &mut Session) {
+    let sym = c.symbol.clone();
+    let q = chartizer_data::stream::quote(&sym).map(|q| chartizer_core::symbols::LiveQuote {
+        price: q.price,
+        time: q.time,
+        ext: q.ext,
+        ext_time: q.ext_time,
+        session: q.session.map(str::to_string),
+    });
+    c.set_live_quote(&sym, q);
 }
 
 /// Picker contents as JSON: `{"intervals":[…],"types":[…],"studies":[[short,name],…]}`.

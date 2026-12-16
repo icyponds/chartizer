@@ -89,6 +89,12 @@ public sealed partial class MainWindow
     /// earnings card.</summary>
     private void EventsDebug()
     {
+        // CHARTIZER_EXT_LINE=1: an after-hours quote on the chart (the extended-hours price line).
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CHARTIZER_EXT_LINE")))
+        {
+            Cmd(new { cmd = "demoExtended" });
+            Canvas.Invalidate();
+        }
         var hook = Environment.GetEnvironmentVariable("CHARTIZER_EVENTS");
         if (!demo && string.IsNullOrEmpty(hook)) return;
         lock (chartLock) Native.Render(chart, Canvas.ActualWidth, Canvas.ActualHeight);

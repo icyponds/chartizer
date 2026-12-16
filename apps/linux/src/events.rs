@@ -10,6 +10,10 @@ use std::rc::Rc;
 
 /// Loads the active chart's earnings and dividends when its symbol changed (CHARTIZER_EVENTS=demo: generated ones).
 pub fn fetch(state: &Shared, ui: &Rc<Ui>) {
+    // Debug hook: CHARTIZER_EXT_LINE=1 gives the chart an after-hours quote (the extended-hours price line, CI screenshots).
+    if env("CHARTIZER_EXT_LINE").is_some() {
+        state.borrow_mut().s.command(&json!({"cmd":"demoExtended"}));
+    }
     let (symbol, have) = {
         let st = state.borrow();
         (st.s.symbol.clone(), st.s.events_symbol.clone())

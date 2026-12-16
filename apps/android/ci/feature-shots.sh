@@ -50,6 +50,7 @@ shot search-btc-venues --es search btc
 shot grid-sheet --es popup grid
 shot layouts-menu --es popup layouts
 shot events-card --es events card
+shot extended-line --es symbol AAPL --es interval D --es ext_line 1
 shot financials-eps --es popup financials
 shot financials-overview --es popup financials-overview
 shot financials-annual --es popup financials-annual

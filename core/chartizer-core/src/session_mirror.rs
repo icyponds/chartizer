@@ -52,7 +52,8 @@ impl Session {
 /// `quarterly` ([[end, is estimate, eps, consensus]]), `fine` (the intervals of the finer bars it has),
 /// `priceScale` (the saved stretch and shift of a fixed price range, or null), `selectedSeries` (its key, or null),
 /// `selectedDrawing` (its id, or null), `zone` / `secondZone` (zone ids the times are labelled in), `clock12`,
-/// `activeTool` / `pending` (placing a drawing), `magnetActive` (the setting or ⌘ held) and `accent` ([r, g, b, a]).
+/// `activeTool` / `pending` (placing a drawing), `magnetActive` (the setting or ⌘ held), `accent` ([r, g, b, a]) and
+/// `quote` (the chart symbol's live quote, `{price, time, ext, extTime, session}` or null).
     /// Then recomputes once.
     pub fn mirror(&mut self, v: &Value) {
         if let Some(s) = v["symbol"].as_str() {
@@ -80,7 +81,13 @@ impl Session {
         if let Some(a) = v["layers"].as_array() {
             self.prefs.layers = a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
         }
-        if let Ok(t) = serde_json::from_value::<crate::theme::ChartTheme>(v["theme"].clone()) {
+        if let Ok(mut t) = serde_json::from_value::<crate::theme::ChartTheme>(v["theme"].clone()) {
+            // The Swift theme doesn't carry the extended-hours line's color: a built-in's comes from here.
+            if t.extended.is_empty() {
+                if let Some(b) = crate::theme::builtin().iter().find(|b| b.id == t.id) {
+                    t.extended = b.extended.clone();
+                }
+            }
             self.chart.theme = t;
         }
         if v["style"].is_object() {
@@ -182,6 +189,11 @@ impl Session {
         }
         if let Some(u) = v["utcSessions"].as_bool() {
             self.utc_override = Some(u);
+        }
+        // The Store's live quote of the chart's symbol (null: none), for the extended-hours price line.
+        if let Some(q) = v.get("quote") {
+            let sym = self.symbol.clone();
+            self.set_live_quote(&sym, crate::symbols::LiveQuote::from_json(q));
         }
         if let Some(m) = v["magnetActive"].as_bool() {
             self.chart.magnet = m;

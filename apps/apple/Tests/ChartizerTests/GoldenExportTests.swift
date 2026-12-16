@@ -537,7 +537,12 @@ final class GoldenExportTests: XCTestCase {
     func testChartBasics() throws {
         try XCTSkipIf(out == nil, "set GOLDEN_OUT to write goldens")
         let enc = JSONEncoder(); enc.outputFormatting = [.sortedKeys]
-        let themes = try JSONSerialization.jsonObject(with: enc.encode(ChartTheme.builtIn))
+        // With each theme's extended-hours line color, which the core keeps beside ChartTheme (BuiltInThemes.extended).
+        var themes = try JSONSerialization.jsonObject(with: enc.encode(ChartTheme.builtIn))
+        if var list = themes as? [[String: Any]] {
+            for i in list.indices { if let id = list[i]["id"] as? String, let e = BuiltInThemes.extended[id] { list[i]["extended"] = e } }
+            themes = list
+        }
         let families = ChartTheme.builtInFamilies.map { ["id": $0.id, "name": $0.name, "light": $0.light.id, "dark": $0.dark.id] }
         let style = try JSONSerialization.jsonObject(with: enc.encode(ChartStyle()))
         var custom = ChartStyle(); custom.upBody = "#123456"; custom.lineColor = "#000000"; custom.downColor = "#abcdef"; custom.type = .hlcArea

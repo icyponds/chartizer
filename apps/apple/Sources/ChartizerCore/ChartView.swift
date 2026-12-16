@@ -127,6 +127,8 @@ struct ChartView: View {
     /// (stretch 2 = twice the price span, shift 0.1 = middle raised by a tenth of it). Rebuilt from these after a
     /// change of symbol or timeframe; reported when a drag or pinch on the price axis ends.
     var savedPriceScale: PriceScale? = nil
+    /// The symbol's live quote: the core draws its extended-hours price as a dotted line on daily and longer charts.
+    var quote: Quote? = nil
     var onPriceScaleChange: (PriceScale?) -> Void = { _ in }
     /// Indicator panes stretched on their axis (Study.paneScale); `onPaneScale` saves a pane's.
     var onPaneScale: (UUID, Double?) -> Void = { _, _ in }
@@ -821,8 +823,18 @@ struct ChartView: View {
                         events: events, nextEarnings: nextEarnings, quarterly: fin?.quarterly ?? [], fine: fineBars,
                         priceScale: savedPriceScale, selectedSeries: selectedSeries, selectedDrawing: selected,
                         zone: chartCalendar.timeZone, secondZone: secondZone, activeTool: activeTool, pending: pending,
-                        magnetActive: MagnetState.shared.active, utcSessions: utcSessions)
+                        magnetActive: MagnetState.shared.active, utcSessions: utcSessions, quote: liveQuote)
     }
+
+    /// The quote handed to the core. Debug hook: CHARTIZER_FAKE_EXT=<percent> stands in an after-hours quote that
+    /// far above the last close (captures of the extended-hours price line).
+    private var liveQuote: Quote? {
+        guard let pct = Self.fakeExt, let last = bars.last else { return quote }
+        let t = last.time.timeIntervalSince1970
+        return Quote(price: last.close, previousClose: last.open, ext: (last.close * (1 + pct / 100) * 100).rounded() / 100, extLabel: "post",
+                     time: t, extTime: t + 3600, session: "post")
+    }
+    private static let fakeExt: Double? = ProcessInfo.processInfo.environment["CHARTIZER_FAKE_EXT"].flatMap(Double.init)
 
     private func drawCore(_ ctx: GraphicsContext, plot: CGRect, panes: [CGFloat]) {
         let core: CoreChart = core
