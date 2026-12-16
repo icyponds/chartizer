@@ -335,6 +335,7 @@ public sealed partial class MainWindow : Window
         _ = LoadEventsAfter(chart);
         RefreshDrawTools();
         RefreshCompares();
+        LoadMissingCompares();
         SyncFeedButton();
         BuildIntervalChips();
         if (symbol != null || interval != null) FollowActive();

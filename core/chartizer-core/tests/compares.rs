@@ -42,3 +42,29 @@ fn compares_switch_to_percent_and_round_trip() {
     s.set_bars(demo_bars(200, 1, Interval::W1));
     assert_eq!(s.missing_compares(), vec!["DIA".to_string()]);
 }
+
+/// The chip's change and the price axis tag's percent are one number (they disagreed on Windows: the chip counted
+/// the bars in view from the right, the tag from the frame's first bar), and a compare that failed to load says so.
+#[test]
+fn chip_change_matches_axis_tag_and_failures_show() {
+    let mut s = Session::new(false);
+    s.interval = Interval::D1;
+    s.set_bars(demo_bars(600, 1, Interval::D1));
+    s.add_compare("QQQ");
+    s.add_compare("NVDA/AMD");
+    s.set_compare_bars("QQQ", demo_bars(600, 2, Interval::D1));
+    s.render(900.0, 600.0);
+    let f = s.chart.frame(s.chart.plot_rect(900.0, 600.0)).unwrap();
+    let (_, tag) = chartizer_core::chart::compare_tag(&f, &s.chart.compares[0].values).expect("tag in view");
+    let c = s.command(&json!({"cmd":"compares"}));
+    let chip = c["compares"][0]["change"].as_f64().unwrap();
+    assert!((chip - tag).abs() < 1e-9, "chip {chip} tag {tag}");
+    assert_eq!(c["compares"][0]["changeText"], format!("{chip:+.2}%"));
+    assert_eq!(c["compares"][1]["changeText"], "loading…");
+    s.set_compare_error("NVDA/AMD", "Too many requests");
+    let c = s.command(&json!({"cmd":"compares"}));
+    assert_eq!((c["compares"][1]["changeText"].as_str(), c["compares"][1]["error"].as_str()), (Some("unavailable"), Some("Too many requests")));
+    assert_eq!(s.missing_compares(), vec!["NVDA/AMD".to_string()], "tried again at the next load");
+    s.set_compare_bars("NVDA/AMD", demo_bars(600, 3, Interval::D1));
+    assert!(s.command(&json!({"cmd":"compares"}))["compares"][1]["error"].is_null());
+}

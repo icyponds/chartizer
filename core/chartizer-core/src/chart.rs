@@ -1279,6 +1279,14 @@ pub fn compare_base(line: &[f64], start: usize, end: usize) -> Option<f64> {
     (start..end).find(|i| *i < line.len() && !line[*i].is_nan()).map(|i| line[i])
 }
 
+/// A compare line's change in percent from its first value in view (bars start..end) to its last value: the compare
+/// chip's number, and the price axis tag's in percent mode (`compare_tag`).
+pub fn compare_change(line: &[f64], start: usize, end: usize) -> Option<f64> {
+    let base = compare_base(line, start, end)?;
+    let last = line.iter().rev().find(|v| !v.is_nan())?;
+    (base != 0.0).then(|| (last / base - 1.0) * 100.0)
+}
+
 /// A compare line's last-value tag on the price axis: its y and the value it shows (the last value, or in percent mode
 /// the percent from its base), when inside the plot.
 pub fn compare_tag(f: &Frame, line: &[f64]) -> Option<(f64, f64)> {

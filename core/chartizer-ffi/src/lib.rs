@@ -338,9 +338,19 @@ fn load_compares(c: &mut Session, demo: bool) {
             })
         })
         .collect();
+    // A fetch that failed (several at once can be refused for a moment) is tried once more, alone; still failing,
+    // the compare is marked so its chip says so instead of "loading…" for good.
     for h in handles {
-        if let Ok((sym, Ok(b))) = h.join() {
-            c.set_compare_bars(&sym, b);
+        let Ok((sym, b)) = h.join() else { continue };
+        let b = match b {
+            Ok(b) if !b.is_empty() => Ok(b),
+            _ if demo => b,
+            _ => chartizer_data::bars(&sym, iv, eth),
+        };
+        match b {
+            Ok(b) if !b.is_empty() => c.set_compare_bars(&sym, b),
+            Ok(_) => c.set_compare_error(&sym, "No data"),
+            Err(e) => c.set_compare_error(&sym, &e.to_string()),
         }
     }
 }

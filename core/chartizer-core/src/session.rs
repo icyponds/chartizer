@@ -148,6 +148,8 @@ pub struct Session {
     pub compare_symbols: Vec<String>,
     pub compare_bars: std::collections::HashMap<String, Vec<Bar>>,
     compare_interval: Option<Interval>,
+    /// Compares whose bars failed to load at `compare_interval`, with the error (the chip says so, not "loading…").
+    compare_errors: std::collections::HashMap<String, String>,
     /// The % scale was switched on by the first compare (and goes off with the last).
     /// Comparing switched the scale to % (it goes back when the last compare goes).
     pub percent_from_compare: bool,
@@ -215,6 +217,7 @@ impl Session {
             compare_symbols: vec![],
             compare_bars: Default::default(),
             compare_interval: None,
+            compare_errors: Default::default(),
             percent_from_compare: false,
             locked: false,
             events: vec![],
@@ -445,6 +448,7 @@ impl Session {
         self.sync_drawings();
         if self.compare_interval != Some(self.interval) {
             self.compare_bars.clear();
+            self.compare_errors.clear();
             self.compare_interval = Some(self.interval);
         }
         self.apply_time_zone();
@@ -1351,6 +1355,7 @@ impl Session {
         if let Some(a) = v.get("compareSymbols").and_then(Value::as_array) {
             let syms: Vec<String> = a.iter().filter_map(|s| s.as_str().map(str::to_uppercase)).collect();
             self.compare_bars.retain(|k, _| syms.contains(k));
+            self.compare_errors.retain(|k, _| syms.contains(k));
             self.compare_symbols = syms;
         }
         let o = &mut self.chart.options;
@@ -1385,6 +1390,7 @@ impl Session {
     pub fn remove_compare(&mut self, sym: &str) {
         self.compare_symbols.retain(|s| s != sym);
         self.compare_bars.remove(sym);
+        self.compare_errors.remove(sym);
         if self.compare_symbols.is_empty() && self.percent_from_compare {
             self.chart.options.percent = false;
             self.percent_from_compare = false;
@@ -1414,24 +1420,39 @@ impl Session {
     pub fn set_compare_bars(&mut self, sym: &str, bars: Vec<Bar>) {
         if self.compare_symbols.iter().any(|s| s == sym) {
             self.compare_bars.insert(sym.to_string(), bars);
+            self.compare_errors.remove(sym);
             self.recompute();
+        }
+    }
+
+    /// A compare whose bars didn't load (network, no data): its chip shows that instead of "loading…" until a later
+    /// load (the next symbol or timeframe, `loadCompares`) brings them.
+    pub fn set_compare_error(&mut self, sym: &str, error: &str) {
+        if self.compare_symbols.iter().any(|s| s == sym) && !self.compare_bars.contains_key(sym) {
+            self.compare_errors.insert(sym.to_string(), error.to_string());
         }
     }
 
     fn compares_json(&self) -> Value {
         let n = self.chart.bars.len();
+        // The bars in view as the chart draws them (the frame the price axis's compare tags use), so the chip's change
+        // and the tag's percent are one number; before the first layout, the visible count from the right.
+        let view = self.frame().map(|f| (f.start, f.end)).unwrap_or((n.saturating_sub(self.chart.visible_count.ceil() as usize), n));
         json!({
             "compares": self.compare_symbols.iter().enumerate().map(|(k, s)| {
                 let line = self.chart.compares.iter().find(|c| &c.name == s);
-                // Change over the visible range, as the legend chip shows it.
-                let change = line.and_then(|l| {
-                    let start = n.saturating_sub(self.chart.visible_count.ceil() as usize);
-                    let first = l.values.get(start..)?.iter().find(|v| !v.is_nan())?;
-                    let last = l.values.iter().rev().find(|v| !v.is_nan())?;
-                    Some((last / first - 1.0) * 100.0)
-                });
+                let change = line.and_then(|l| crate::chart::compare_change(&l.values, view.0, view.1));
+                let loaded = self.compare_bars.contains_key(s);
+                let error = (!loaded).then(|| self.compare_errors.get(s)).flatten();
+                // The chip's text, the same on every shell.
+                let text = match (change, loaded, error) {
+                    (Some(c), _, _) => format!("{c:+.2}%"),
+                    (None, true, _) => "–".into(),
+                    (None, false, Some(_)) => "unavailable".into(),
+                    (None, false, None) => "loading…".into(),
+                };
                 json!({"symbol": s, "display": display(s), "color": COMPARE_COLORS[k % COMPARE_COLORS.len()],
-                       "loaded": self.compare_bars.contains_key(s), "change": change})
+                       "loaded": loaded, "change": change, "changeText": text, "error": error})
             }).collect::<Vec<_>>(),
             "percent": self.chart.options.percent,
             "log": self.chart.options.log,
