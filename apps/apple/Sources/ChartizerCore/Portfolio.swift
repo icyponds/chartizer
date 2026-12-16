@@ -282,6 +282,23 @@ enum PortfolioEditor {
         }
     }
 
+    /// "Bought on" as the date picker shows it: the calendar day the start names (the core's `start_day`: a start at
+    /// midnight UTC is that day wherever this device is), at this device's midnight.
+    static func startDate(_ start: Date) -> Date {
+        guard let day = RustCore.call("pfStartDay", ["start": start.timeIntervalSince1970])?["day"] as? String else { return start }
+        let p = day.split(separator: "-").compactMap { Int($0) }
+        guard p.count == 3 else { return start }
+        return Calendar.current.date(from: DateComponents(year: p[0], month: p[1], day: p[2])) ?? start
+    }
+
+    /// The start saved for a day picked here: that calendar day's midnight UTC (as AI control and every shell save it).
+    static func start(picked d: Date) -> Date {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: d)
+        let day = String(format: "%04d-%02d-%02d", c.year ?? 1970, c.month ?? 1, c.day ?? 1)
+        guard let t = RustCore.call("pfStartDay", ["day": day])?["start"] as? Double else { return d }
+        return Date(timeIntervalSince1970: t)
+    }
+
     /// "12345.67 (+23.46 %)": the value now and the return since the start.
     static func valueLine(_ v: Double, start: Double) -> String {
         RustCore.call("pfValue", ["value": RustCore.hex(v), "start": RustCore.hex(start)])?["text"] as? String ?? ""

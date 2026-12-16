@@ -103,9 +103,20 @@ fn event_card_picks_the_bubble_the_mac_would() {
     let r = event_card(&spots, &json!({"date": "2026-01-23", "type": "earnings"}), t0);
     assert_eq!(r["spot"]["x"], 100.0);
     let r = event_card(&spots, &json!({"date": "2026-03-01"}), t0);
-    assert_eq!(r, json!({"spot": null, "shown": "not found on screen"}));
+    assert_eq!(r["spot"], Value::Null);
+    assert_eq!(
+        r["missing"],
+        "No earnings or dividend bubble in view within 4 days of 2026-03-01; in view: earnings 2026-01-21, dividend 2026-01-23, next earnings 2026-04-21"
+    );
+    let r = event_card(&spots, &json!({"date": "2026-01-26", "type": "earnings"}), t0);
+    assert_eq!(r["missing"], "No earnings bubble in view within 4 days of 2026-01-26; in view: earnings 2026-01-21, dividend 2026-01-23, next earnings 2026-04-21");
     let r = event_card(&spots, &json!({"type": "next_earnings"}), t0 + 109.0 * day);
     assert_eq!(r["shown"], "next earnings 2026-04-21");
+    // The next-earnings bubble anywhere in view, however far ahead it is.
+    let r = event_card(&spots, &json!({"type": "next_earnings"}), t0);
+    assert_eq!(r["shown"], "next earnings 2026-04-21", "{r}");
+    let r = event_card(&json!([]), &json!({"type": "next_earnings"}), t0);
+    assert_eq!(r["missing"], "No next earnings bubble in view; none is in view (scroll or zoom the chart, or check get_events)");
     // On a live chart's bubbles (the session's own eventSpots).
     let mut s = Session::new(false);
     s.interval = Interval::D1;

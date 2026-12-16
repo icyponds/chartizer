@@ -18,11 +18,11 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
 }
 
 const FNS: &[&str] = &[
-    "wlLoad", "wlSave", "wlDefaults", "wlApply", "wlSections", "syncPlan", "syncMerge", "syncExport", "syncImport", "syncFiles",
+    "wlLoad", "wlSave", "wlDefaults", "wlApply", "wlSections", "syncPlan", "syncMerge", "syncExport", "syncImport", "syncImportFile", "syncFiles",
     "layoutsText", "layoutsApply", "sameSetup", "gridNormalized", "gridMoved", "gridEqual", "gridPresets", "gridName",
     "strategiesLoad", "strategiesText", "strategySave", "strategyDelete", "portfoliosLoad", "portfoliosText", "portfolioName",
     "themesText", "themeUniqueName", "themeNormalize", "themeExport", "themeBuiltins", "themeApply", "themeColors",
-    "pfEditor", "pfNormalize", "pfLookup", "pfRows", "pfValue", "pfBook", "pfSymbolName",
+    "pfEditor", "pfNormalize", "pfLookup", "pfRows", "pfValue", "pfBook", "pfSymbolName", "pfStartDay",
     "userFileRead", "userFileRestore", "userFileSave", "userFileNotices", "userFileWait", "userFilesAside", "userFilesAsideRemove",
 ];
 
@@ -104,6 +104,9 @@ fn run(f: &str, v: &Value) -> R {
             Ok(json!({"text": sync::export_bundle(&files)}))
         }
         "syncImport" => sync::import_bundle(st(&v["text"])).map(|f| json!({"files": f.iter().map(|(n, t)| json!([n, t])).collect::<Vec<_>>()})).ok_or_else(|| "Not a Chartizer settings file".to_string()),
+        // One file of an export merged into this device's copy: `{"name","local"?,"remote"}` → `{"text": what to write | null
+        // when nothing changes}` (sync::import_file).
+        "syncImportFile" => sync::import_file(st(&v["name"]), v["local"].as_str(), st(&v["remote"])).map(|t| json!({"text": t})).map_err(|e| e.to_string()),
         "syncFiles" => Ok(json!({"files": sync::FILES.iter().map(|(n, lo)| json!([n, lo])).collect::<Vec<_>>()})),
         "layoutsText" => Ok(json!({"text": ly::swift_layouts_text(&parsed(&v["contents"])?)})),
         "layoutsApply" => {
@@ -206,6 +209,12 @@ fn run(f: &str, v: &Value) -> R {
             let (val, start) = (crate::swift_call::num(&v["value"])?, crate::swift_call::num(&v["start"])?);
             Ok(json!({"text": pf::value_line(val, start), "gain": if start > 0.0 { crate::swift_call::hex((val / start - 1.0) * 100.0) } else { Value::Null }}))
         }
+        // A portfolio's start as a calendar day: `{"start": seconds}` → `{"day": "YYYY-MM-DD"}` (portfolios::start_day,
+        // in this device's zone), or `{"day"}` → `{"start"}` (that day's midnight UTC, as every editor saves it).
+        "pfStartDay" => match v["day"].as_str() {
+            Some(d) => Ok(json!({"start": pfs::parse_date(&json!(d)).ok_or("day as YYYY-MM-DD")?})),
+            None => Ok(json!({"day": pfs::start_day(crate::swift_call::num(&v["start"])?, chartizer_core::timezones::local_zone())})),
+        },
         "pfBook" => Ok(json!({"name": pf::book_name(st(&v["symbol"]))})),
         "pfSymbolName" => Ok(json!({"r": pf::Portfolio::symbol_name(st(&v["name"]))})),
         other => Err(format!("unknown fn swift.{other}")),

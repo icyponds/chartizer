@@ -53,7 +53,15 @@ struct SettingsSectionContent: View {
     let section: SettingsSection
     @StateVar private var flashTicks = LocalPrefs.shared.bool("flashTicks")
     @StateVar private var secContact = LocalPrefs.shared.string("secContact")
-    @StateVar private var aiControl = LocalPrefs.shared.bool("aiControl")
+    /// The switch shows whether the AI-control server is running (as on Linux and Windows), not only what was saved.
+    @StateVar private var aiControl = SettingsSectionContent.aiControlOn
+    static var aiControlOn: Bool {
+        #if os(macOS)
+        ControlServer.shared.isRunning
+        #else
+        false
+        #endif
+    }
 
     /// Data Sources: the brokers, the free sources, FRED's optional key, the cache.
     @ViewBuilder private var dataSections: some View {
@@ -114,7 +122,11 @@ struct SettingsSectionContent: View {
             #if os(macOS)
             Section {
                 Toggle("Allow AI control (MCP)", isOn: $aiControl)
-                    .onChange(of: aiControl) { _, v in LocalPrefs.shared.set(v, forKey: "aiControl"); ControlServer.shared.setEnabled(v) }
+                    .onChange(of: aiControl) { _, v in
+                        guard v != ControlServer.shared.isRunning else { return }
+                        LocalPrefs.shared.set(v, forKey: "aiControl"); ControlServer.shared.setEnabled(v)
+                    }
+                    .onAppear { aiControl = ControlServer.shared.isRunning }
             } footer: {
                 Text("Lets an AI agent on this Mac (Claude Code, Claude Desktop…) use every Chartizer feature through the chartizer-mcp tool. Local only: a socket in Application Support/Chartizer that only your user can open.")
             }

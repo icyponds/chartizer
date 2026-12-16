@@ -173,8 +173,8 @@ pub fn iso8601(t: f64) -> String {
     Utc.timestamp_opt(t.floor() as i64, 0).single().map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_default()
 }
 
-/// A date as ISO-8601 (with or without fractional seconds or an offset), "YYYY-MM-DD" (midnight in this device's zone)
-/// or unix seconds.
+/// A date as ISO-8601 (with or without fractional seconds or an offset), "YYYY-MM-DD" (that day's midnight UTC: a
+/// start is a calendar day, `start_day`) or unix seconds.
 pub fn parse_date(v: &Value) -> Option<f64> {
     if let Some(n) = v.as_f64() {
         return Some(n);
@@ -184,8 +184,26 @@ pub fn parse_date(v: &Value) -> Option<f64> {
         return Some(d.timestamp() as f64 + d.timestamp_subsec_nanos() as f64 / 1e9);
     }
     let d = NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()?;
-    let tz = crate::timezones::local_zone();
-    Some(crate::model::day_start(d, tz) as f64)
+    Some(utc_day_start(d))
+}
+
+/// Midnight UTC of a calendar day: how every shell and AI control save a portfolio's start ("Bought on").
+pub fn utc_day_start(d: NaiveDate) -> f64 {
+    Utc.from_utc_datetime(&d.and_hms_opt(0, 0, 0).unwrap_or_default()).timestamp() as f64
+}
+
+/// The calendar day a portfolio's start names ("YYYY-MM-DD", what every editor shows as "Bought on"): a start at
+/// midnight UTC (AI control's and every editor's since) is that UTC day wherever the device is, so New York doesn't
+/// show the day before; any other time (a start saved by an older editor: midnight on that device, or a year back
+/// to the second) is the day it falls on in `tz`, the zone it was picked in.
+pub fn start_day(t: f64, tz: chrono_tz::Tz) -> String {
+    let secs = t.floor() as i64;
+    let at = Utc.timestamp_opt(secs, 0).single().unwrap_or_default();
+    if secs.rem_euclid(86_400) == 0 {
+        at.format("%Y-%m-%d").to_string()
+    } else {
+        at.with_timezone(&tz).format("%Y-%m-%d").to_string()
+    }
 }
 
 /// portfolios.json: the saved portfolios in order.
@@ -598,6 +616,7 @@ pub fn view(
         "saved": file.by_id(&p.id).is_some(),
         "start": p.start,
         "startIso": iso8601(p.start),
+        "startDay": start_day(p.start, crate::timezones::local_zone()),
         "startValue": p.start_value,
         "rebalance": p.rebalance.name(),
         "rebalanceOptions": Rebalance::ALL.iter().map(|r| {

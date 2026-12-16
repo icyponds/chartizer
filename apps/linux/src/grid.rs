@@ -183,6 +183,7 @@ pub fn paint(st: &mut crate::State, cr: &cairo::Context, w: f64, h: f64) {
             cr.set_source_rgba(c, c, c, 1.0);
             cr.move_to(10.0, 20.0);
             let _ = cr.show_text(&s.legend());
+            source_tag(cr, s, f, dark);
         }
         let _ = cr.restore();
     }
@@ -213,6 +214,37 @@ pub fn paint(st: &mut crate::State, cr: &cairo::Context, w: f64, h: f64) {
         cr.rectangle(f.0 + 1.0, f.1 + 1.0, f.2 - 2.0, f.3 - 2.0);
         let _ = cr.stroke();
     }
+}
+
+/// A grid's other charts' source labels, where the active one's sits (feeds::chart_source_label): bottom left of the
+/// chart, above the time axis and the lowest row of event bubbles, clear of the drawing strip at the area's left edge;
+/// a capsule like the active one's. The text is the core's rule for the chart's own symbol (feeds::cell_source_label:
+/// what the core already knows, no request).
+fn source_tag(cr: &cairo::Context, s: &Session, f: (f64, f64, f64, f64), dark: bool) {
+    let Some(text) = crate::feeds::cell_source_label(&s.symbol) else { return };
+    cr.set_font_size(11.0);
+    let Ok(ext) = cr.text_extents(&text) else { return };
+    let (h, left) = (20.0, if f.0 < 1.0 { 60.0 } else { 10.0 });
+    let w = (ext.x_advance() + 20.0).min((f.2 - left - 10.0).max(0.0));
+    let y = f.3 - s.chart.time_axis_height() - chartizer_core::events::LABEL_CLEARANCE - h;
+    if w < 30.0 || y < 0.0 {
+        return;
+    }
+    let bg = if dark { 0.16 } else { 0.98 };
+    cr.new_sub_path();
+    cr.arc(left + w - h / 2.0, y + h / 2.0, h / 2.0, -std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2);
+    cr.arc(left + h / 2.0, y + h / 2.0, h / 2.0, std::f64::consts::FRAC_PI_2, 3.0 * std::f64::consts::FRAC_PI_2);
+    cr.close_path();
+    cr.set_source_rgba(bg, bg, bg, 0.85);
+    let _ = cr.fill();
+    let c = if dark { 0.85 } else { 0.15 };
+    cr.set_source_rgba(c, c, c, 0.7);
+    let _ = cr.save();
+    cr.rectangle(left + 10.0, y, w - 20.0, h);
+    cr.clip();
+    cr.move_to(left + 10.0, y + 14.0);
+    let _ = cr.show_text(&text);
+    let _ = cr.restore();
 }
 
 /// Puts the legend and compare chips over the active chart, and the header controls in step with it.

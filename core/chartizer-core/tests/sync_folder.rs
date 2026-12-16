@@ -284,3 +284,34 @@ fn unreachable_folder_is_an_error() {
     assert!(r.error.is_some());
     assert!(!dev.join("no-such-drive").exists());
 }
+
+/// Settings export, then import of that fresh export: nothing changes, whatever way the files here were written (the
+/// Mac's files keep "0.15" where the merge writes 0.14999999999999999, keys in their own order, other spacing). A real
+/// difference still comes in, the file's value winning, and device-only keys stay this device's.
+#[test]
+fn reimporting_a_fresh_export_changes_nothing() {
+    let dev = temp("reimport");
+    let settings = "{\n  \"chartStyle\" : {\n    \"thickness\" : 0.7,\n    \"areaOpacity\" : 0.15\n  },\n  \"symbol\" : \"AAPL\",\n  \"interval\" : \"D\"\n}";
+    let layouts = "{\"layouts\":[{\"name\":\"L1\",\"style\":{\"areaOpacity\":0.15}}],\"current\":\"L1\"}";
+    let prefs = "{\n  \"aiControl\" : true,\n  \"flashTicks\" : false\n}";
+    std::fs::write(dev.join(local_name("settings.json")), settings).unwrap();
+    std::fs::write(dev.join("layouts.json"), layouts).unwrap();
+    std::fs::write(dev.join("prefs.json"), prefs).unwrap();
+    let export = sync::export_dir(&dev);
+    assert_eq!(sync::import_dir(&dev, &export).unwrap(), Vec::<String>::new(), "a round trip changes no file");
+    assert_eq!(std::fs::read_to_string(dev.join("layouts.json")).unwrap(), layouts, "and rewrites none");
+    // One file by itself, as the Mac imports.
+    assert_eq!(sync::import_file("settings.json", Some(settings), &sync::import_bundle(&export).unwrap().iter().find(|f| f.0 == "settings.json").unwrap().1).unwrap(), None);
+    assert_eq!(sync::import_file("watchlists.json", None, "{}").unwrap().as_deref(), Some("{}"), "a file not here yet is taken as is");
+    // A real change: the file's value comes in; this device's own keys (aiControl) stay.
+    let other: Value = serde_json::from_str(&sync::export_bundle(&[
+        ("prefs.json".into(), "{\"aiControl\": false, \"flashTicks\": true}".into()),
+        ("settings.json".into(), settings.into()),
+    ]))
+    .unwrap();
+    let changed = sync::import_dir(&dev, &other.to_string()).unwrap();
+    assert_eq!(changed, vec!["prefs.json".to_string()]);
+    let p = get(&dev, "prefs.json");
+    assert_eq!(p["flashTicks"], json!(true));
+    assert_eq!(p["aiControl"], json!(true), "device-only");
+}

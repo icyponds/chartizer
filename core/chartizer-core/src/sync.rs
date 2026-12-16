@@ -656,6 +656,21 @@ pub fn import_bundle(text: &str) -> Option<Vec<(String, String)>> {
     Some(FILES.iter().filter_map(|(name, _)| files.get(*name).map(|x| (name.to_string(), crate::swift_json::serialization(x)))).collect())
 }
 
+/// One file of an exported document merged into this device's copy (`local`; None or blank when there is none here):
+/// the text to write, or None when the import changes nothing. "Nothing" is the same JSON however each side wrote it
+/// (key order, spacing, a number's digits: 0.15 and 0.14999999999999999 are one double), so re-importing a fresh export
+/// changes no file. Every import (the Mac's, `import_dir`, AI control's import_settings) goes through here; the file's
+/// values win where both sides set one, and each file's device-only keys stay this device's.
+pub fn import_file(name: &str, local: Option<&str>, remote: &str) -> serde_json::Result<Option<String>> {
+    match local.filter(|l| !l.trim().is_empty()) {
+        None => Ok(Some(remote.to_string())),
+        Some(l) => {
+            let merged = merge_json(None, l, remote, false, local_only(name))?;
+            Ok((!equal_text(Some(&merged), Some(l))).then_some(merged))
+        }
+    }
+}
+
 /// "Export settings…" for the apps that keep their files in `dir` under `local_name`s (Linux, Windows, Android): the
 /// same document as the Mac's `CloudSync.exportBundle`.
 pub fn export_dir(dir: &Path) -> String {
@@ -672,16 +687,8 @@ pub fn import_dir(dir: &Path, text: &str) -> Result<Vec<String>, String> {
     let mut changed = vec![];
     for (name, remote) in files {
         let p = dir.join(local_name(&name));
-        let merged = match std::fs::read_to_string(&p) {
-            Ok(local) => {
-                let m = merge_json(None, &local, &remote, false, local_only(&name)).map_err(|e| e.to_string())?;
-                if m == local {
-                    continue;
-                }
-                m
-            }
-            Err(_) => remote,
-        };
+        let local = std::fs::read_to_string(&p).ok();
+        let Some(merged) = import_file(&name, local.as_deref(), &remote).map_err(|e| e.to_string())? else { continue };
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         write_atomic(&p, &merged).map_err(|e| e.to_string())?;
         changed.push(name);

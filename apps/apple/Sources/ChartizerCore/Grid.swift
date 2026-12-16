@@ -650,11 +650,31 @@ struct GridCellView: View {
     @Environment(\.legendClearance) private var legendClearance
     @StateVar private var cellFrame: CGRect = .zero
     /// The corner tag (bottom left, about 30 pt tall) moves right only when it sits beside the drawing tools.
-    private var cornerInset: CGFloat {
-        let r = legendClearance
-        guard r != .zero, cellFrame.maxY - 30 < r.maxY + 2, cellFrame.maxY > r.minY - 2 else { return 0 }
+    private var cornerInset: CGFloat { inset(bottom: 0, height: 30) }
+
+    /// How far right something at the cell's bottom left (`bottom` above the cell's bottom edge, `height` tall) moves to
+    /// clear the drawing tools.
+    private func inset(bottom: CGFloat, height: CGFloat) -> CGFloat {
+        let r = legendClearance, lo = cellFrame.maxY - bottom
+        guard r != .zero, lo - height < r.maxY + 2, lo > r.minY - 2 else { return 0 }
         return max(0, r.maxX - cellFrame.minX)
     }
+
+    /// Each chart of a grid has its own source label (the core's rule for its symbol), where the single chart has it:
+    /// bottom left, above the time axis and the lowest row of event bubbles (the 24 pt axis + events.rs
+    /// LABEL_CLEARANCE). The last chart (bottom right in every layout) has the window's scale switches on that row:
+    /// its label stops short of them, as the single chart's does.
+    @ViewBuilder private func sourceTag(_ sym: String, live: Bool, last: Bool) -> some View {
+        if multi, !sym.isEmpty {
+            CellSourceTag(symbol: sym, live: live)
+            #if os(macOS)
+            .padding(.leading, 10 + inset(bottom: 46, height: 22)).padding(.trailing, last ? 240 : 10).padding(.bottom, 46)
+            #else
+            .padding(.leading, 10).padding(.trailing, last ? 170 : 10).padding(.bottom, 46)
+            #endif
+        }
+    }
+
     @Environment(Store.self) private var store
     let windowID: UUID
     let index: Int
@@ -719,6 +739,7 @@ struct GridCellView: View {
                 .padding(.leading, cornerInset)
             }
         }
+        .overlay(alignment: .bottomLeading) { sourceTag(sym, live: isLive, last: index == (st?.cells.count ?? 1) - 1) }
         .clipped()
         .overlay {
             if multi && isActive {
@@ -1053,5 +1074,40 @@ struct NewWindowButton: View {
         Button("New Tab") { openWindow(value: store.newTabState()) }
             .keyboardShortcut("t")
         #endif
+    }
+}
+
+/// A grid chart's source label in its capsule, shown once the core has a label for the symbol (it has one after the
+/// first routed request that served it). The live chart's crypto symbol or index name keeps SourceLabel's Feed menu;
+/// every other chart shows the core's text: a lookup, no request of its own.
+private struct CellSourceTag: View {
+    let symbol: String
+    let live: Bool
+    @StateVar private var text: String?
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            Color.clear.frame(width: 1, height: 1)
+            if let text {
+                Group {
+                    if live, SymbolMap.cryptoProduct(symbol) != nil || IndexCFD.family(symbol) != nil { SourceLabel(symbol: symbol) }
+                    else { Text(text).lineLimit(1).truncationMode(.middle) }
+                }
+                .foregroundStyle(.secondary)
+                #if os(macOS)
+                .font(.caption).padding(.horizontal, 10).padding(.vertical, 4).glassCapsule()
+                #else
+                .font(.caption2).padding(.horizontal, 8).padding(.vertical, 3).glassCapsule()
+                #endif
+            }
+        }
+        // Until the core has one (the symbol's first load is under way), look again every 2 s; then every 5 s, as the
+        // session the quote's source reports changes (pre-market, after hours). A lookup in the core, no request.
+        .task(id: symbol) {
+            while !Task.isCancelled {
+                text = SourceLabel.text(symbol)
+                try? await Task.sleep(for: .seconds(text == nil ? 2 : 5))
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: BrokerHub.changed)) { _ in text = SourceLabel.text(symbol) }
     }
 }

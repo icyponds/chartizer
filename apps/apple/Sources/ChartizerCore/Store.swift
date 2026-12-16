@@ -91,7 +91,10 @@ final class Store {
     var showFuturesNames = LocalPrefs.shared.bool("watchlist.futuresNames") {
         didSet { LocalPrefs.shared.set(showFuturesNames, forKey: "watchlist.futuresNames") }
     }
+    /// The event card open on the live chart ("dividend 2026-11-12"; get_state's event_card).
     @ObservationIgnored var eventCardShown: String?
+    /// The live chart's answer to the last show_event_card: ["shown": what it opened] or ["missing": why nothing].
+    @ObservationIgnored var eventCardReply: [String: String]?
     var movingAverages: [MovingAverage] = [] { willSet { noteUserChange() } didSet { save() } }
     /// The Volume indicator is on the live chart (saved in settings.json as `"volume": false` when removed).
     var volumeOn: Bool = Defaults.volume { willSet { if newValue != volumeOn { noteUserChange() } } didSet { if oldValue != volumeOn { scheduleUISave() } } }
@@ -955,7 +958,12 @@ final class Store {
             chartWindows[w].sync = GridSync(); chartWindows[w].showWatchlist = Defaults.showWatchlist
         }
         setPreset(.single)
+        // AI control stays as the person set it: only they turn it on or off (Settings → AI Control, which also
+        // turns it off with its own Reset). An agent's reset_to_defaults leaves the server it talks through running,
+        // and the switch must keep saying so.
+        let aiControl = LocalPrefs.shared.bool("aiControl")
         LocalPrefs.shared.reset()
+        if aiControl != Defaults.aiControl { LocalPrefs.shared.set(aiControl, forKey: "aiControl") }
         // Every broker off (the shipped state; connections are kept, and a connected one is switched on again by hand).
         BrokerHub.shared.resetSwitches()
         MagnetState.shared.mode = Defaults.magnetMode

@@ -215,22 +215,27 @@ enum AppCommands {
             if p == "search", let q = a.optString("query") { s.searchText = q.uppercased() }
             if let t = a.optString("tab") { LocalPrefs.shared.set(t, forKey: "fin.tab") }
             if p == "search" { s.showSearch = true } else if p == "settings" { s.settingsOpenRequest += 1 }
+            // Options without a symbol: on the builder's strategy (an agent's build_strategy for another symbol with
+            // open false), as the Linux and Windows windows open on it.
+            if p == "options", a.optString("symbol") == nil { OptionsCommands.showOptions(s); return p }
             s.panelRequest = PanelRequest(name: p)
             return p
         })
         c.append(AppCommand(name: "show_event_card") { (s: Store, a: CommandArgs) async throws -> Any in
-            if a.bool("hide") == true { s.eventCardRequest = EventCardRequest(date: Date(), kind: nil, hide: true); return "closed" }
-            let kind: EventDetailView.Kind? = switch a.optString("type") { case "earnings": .earnings; case "dividend": .dividend; case "next_earnings": .upcoming; default: nil }
-            var date = Date()
+            if a.bool("hide") == true { s.eventCardRequest = EventCardRequest(hide: true); return "closed" }
+            var args: [String: String] = [:]
             if let d = a.optString("date") {
                 let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.timeZone = TimeZone(identifier: "UTC")
-                guard let p = f.date(from: d) else { throw ControlError("Date as YYYY-MM-DD") }
-                date = p
-            } else if kind != .upcoming { throw ControlError("Give a date (or type next_earnings)") }
-            s.eventCardShown = nil
-            s.eventCardRequest = EventCardRequest(date: date, kind: kind)
-            try await Task.sleep(for: .milliseconds(300))
-            return s.eventCardShown ?? "not found on screen"
+                guard f.date(from: d) != nil else { throw ControlError("Date as YYYY-MM-DD") }
+                args["date"] = d
+            } else if a.optString("type") != "next_earnings" { throw ControlError("Give a date (or type next_earnings)") }
+            if let t = a.optString("type") { args["type"] = t }
+            s.eventCardReply = nil
+            s.eventCardRequest = EventCardRequest(args: args)
+            // The live chart answers on its next update: what it opened, or why nothing (the bubbles in view).
+            for _ in 0..<40 where s.eventCardReply == nil { try await Task.sleep(for: .milliseconds(50)) }
+            if let shown = s.eventCardReply?["shown"] { return shown }
+            throw ControlError(s.eventCardReply?["missing"] ?? "No chart to show the card on: open a chart with earnings or dividends")
         })
         c.append(AppCommand(name: "reset_to_defaults") { (s: Store, _: CommandArgs) async throws -> Any in
             s.resetToDefaults(); return "reset"

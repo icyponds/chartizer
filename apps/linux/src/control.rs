@@ -711,7 +711,11 @@ fn shell(front: &Shared, front_ui: &Rc<Ui>, name: &str, args: &Value) -> Value {
                 let pop = crate::events::card(ui, sp, fx + sp["x"].as_f64().unwrap_or(0.0), fy + sp["y"].as_f64().unwrap_or(0.0));
                 EVENT_CARD.with(|c| *c.borrow_mut() = Some(pop.downgrade()));
             }
-            ok(pick["shown"].clone())
+            // None meant: the core says why and which bubbles are in view.
+            match pick["missing"].as_str() {
+                Some(why) => err(why),
+                None => ok(pick["shown"].clone()),
+            }
         }
         "open_settings" => {
             let open = SETTINGS.with(|s| s.borrow().as_ref().and_then(|w| w.upgrade()));

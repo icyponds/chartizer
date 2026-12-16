@@ -145,9 +145,11 @@ public sealed partial class MainWindow
             rules.ColumnDefinitions.Add(new ColumnDefinition());
             rules.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             rules.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var startIso = ((string?)v["startIso"] ?? "");
+            // The start is a calendar day (the core's startDay: a start at midnight UTC is that day in every zone),
+            // shown at this machine's midnight so the picker doesn't move it to the day before west of UTC.
+            var startDay = ((string?)v["startDay"] ?? "");
             var start = new CalendarDatePicker { Header = "Start date", HorizontalAlignment = HorizontalAlignment.Stretch };
-            if (DateTimeOffset.TryParse(startIso, out var sd)) start.Date = sd;
+            if (DateTime.TryParseExact(startDay, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var sd)) start.Date = new DateTimeOffset(sd);
             start.DateChanged += (_, e) => { if (e.NewDate is DateTimeOffset d && !syncing) { Edit(new JsonObject { ["op"] = "set", ["id"] = id, ["start"] = d.ToString("yyyy-MM-dd") }); Render(); } };
             var sv = new NumberBox { Header = "Starting value", Value = (double?)v["startValue"] ?? 10000, Minimum = 1, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact, SmallChange = 1000 };
             sv.ValueChanged += (_, e) => { if (!double.IsNaN(e.NewValue) && e.NewValue != e.OldValue) { Edit(new JsonObject { ["op"] = "set", ["id"] = id, ["startValue"] = e.NewValue }); Render(); } };

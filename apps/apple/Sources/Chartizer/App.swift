@@ -1139,7 +1139,9 @@ struct DetailView: View {
     private var floatingControls: some View {
         HStack(alignment: .bottom, spacing: 8) {
             let sym = store.selectedSymbol
-            let source = sym.flatMap(SourceLabel.text) != nil
+            // A grid's charts each show their own (GridCellView.sourceTag).
+            let grid = (store.chartWindows.first { $0.id == windowID }?.cells.count ?? 1) > 1
+            let source = !grid && sym.flatMap(SourceLabel.text) != nil
             if source || (store.error != nil && !store.bars.isEmpty) {
                 HStack(spacing: 6) {
                     if source, let sym { SourceLabel(symbol: sym).foregroundStyle(.secondary) }
@@ -1185,6 +1187,8 @@ struct SettingsView: View {
         .confirmationDialog("Reset all settings to defaults?", isPresented: $confirmReset) {
             Button("Reset", role: .destructive) {
                 store.resetToDefaults()
+                // The person's own Reset: AI control goes back to its default too (off), the switch and the server.
+                LocalPrefs.shared.set(nil, forKey: "aiControl")
                 ControlServer.shared.setEnabled(Defaults.aiControl)
                 store.showFuturesNames = Defaults.showFuturesNames
                 store.toolRailCollapsed = Defaults.toolRailCollapsed

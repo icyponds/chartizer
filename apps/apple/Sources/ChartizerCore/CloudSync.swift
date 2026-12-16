@@ -271,16 +271,18 @@ import SwiftUI
         var changed: [String] = []
         let files0 = Self.files
         for f in files where f.count == 2 {
-            let name = f[0], rd = Data(f[1].utf8)
-            let localOnly = files0.first { $0.name == name }?.localOnly ?? []
+            let name = f[0]
+            guard files0.contains(where: { $0.name == name }) else { continue }
             let u = localDir.appendingPathComponent(name)
-            let merged: Data
-            if let ld = try? Data(contentsOf: u) {
-                merged = try Self.mergeJSON(base: nil, local: ld, remote: rd, localNewer: false, localOnly: localOnly)
-                if merged == ld { continue }
-            } else { merged = rd }
+            // The core merges and says whether anything changes (the same JSON however it's written: sync::import_file).
+            var req: [String: Any] = ["name": name, "remote": f[1]]
+            if let ld = try? Data(contentsOf: u) { req["local"] = String(decoding: ld, as: UTF8.self) }
+            guard let r = RustCore.call("syncImportFile", req) else {
+                throw NSError(domain: "Chartizer", code: 3, userInfo: [NSLocalizedDescriptionKey: "\(name) isn't JSON"])
+            }
+            guard let merged = r["text"] as? String else { continue }
             try FileManager.default.createDirectory(at: localDir, withIntermediateDirectories: true)
-            try merged.write(to: u, options: .atomic)
+            try Data(merged.utf8).write(to: u, options: .atomic)
             changed.append(name)
         }
         return changed

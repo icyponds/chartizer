@@ -184,7 +184,11 @@ struct PortfolioView: View {
             #endif
             Section(startTitle) {
                 TextField("Name", text: $draft.name)
-                LabeledContent("Bought on") { DateField(date: $draft.start) }
+                LabeledContent("Bought on") {
+                    // A calendar day: shown as the day it names, saved as that day's midnight UTC (PortfolioEditor).
+                    DateField(date: Binding(get: { PortfolioEditor.startDate(draft.start) },
+                                            set: { draft.start = PortfolioEditor.start(picked: $0) }))
+                }
                 LabeledContent("Starting value") {
                     TextField("", value: $draft.startValue, format: .number).multilineTextAlignment(.trailing)
                     #if os(iOS)

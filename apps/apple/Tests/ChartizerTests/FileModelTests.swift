@@ -616,7 +616,15 @@ final class FileModelTests: XCTestCase {
     func check(_ area: String, _ answers: [String: String]) {
         guard let rec = FileFixtures.load(area) else { return XCTFail("no recorded Swift answers for \(area)") }
         XCTAssertEqual(Set(rec.keys), Set(answers.keys), "\(area): cases")
-        let bad = answers.filter { rec[$0.key] != FileFixtures.fnv($0.value) }.map(\.key).sorted()
+        // Deliberate changes since the recording (fixtures/file-models/<area>.changed.json): per case the answer's digest
+        // after the change, with why and the commit. Those answers are pinned as exactly as the recorded ones; a case
+        // listed there that matches the recording again is a difference too.
+        let changed = FileFixtures.changes(area)
+        let bad = answers.filter { k, v in
+            let h = FileFixtures.fnv(v)
+            if let c = changed[k] { return c["h"] != h || rec[k] == h }
+            return rec[k] != h
+        }.map(\.key).sorted()
         XCTAssertEqual(bad, [], "\(area): differs from the Swift answers")
     }
 
