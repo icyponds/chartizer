@@ -27,6 +27,12 @@ enum FileFixtures {
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: String] }
     }
 
+    /// The cases of `area` changed on purpose since the recording: case → ["h": digest now, "why", "commit"].
+    static func changes(_ area: String) -> [String: [String: String]] {
+        (try? Data(contentsOf: dir.appendingPathComponent("\(area).changed.json")))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: [String: String]] } ?? [:]
+    }
+
     static func save(_ area: String, _ d: [String: String]) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         if let data = try? JSONSerialization.data(withJSONObject: d, options: [.prettyPrinted, .sortedKeys]) {
