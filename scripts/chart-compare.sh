@@ -55,10 +55,15 @@ SWIFT
   swiftc -O -o "$DIFF" "$OUT/pxdiff.swift" || exit 2
 fi
 
+sock() { # copy: its control socket, where test-copy.sh put it (a short one in /tmp for a long checkout path)
+  local s="$ROOT/.test-copies/$1/data/control.sock"
+  if (( ${#s} >= 100 )); then s="/tmp/chartizer-local.chartizer.tc-$1.sock"; fi
+  echo "$s"
+}
 mcp() { # copy tool json
   printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"chart-compare","version":"1"}}}' \
     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\"arguments\":$3}}" \
-    | CHARTIZER_SOCKET="$ROOT/.test-copies/$1/data/control.sock" "$ROOT/.test-copies/$1/Chartizer.app/Contents/MacOS/chartizer-mcp" >"$OUT/$1.answer" 2>/dev/null
+    | CHARTIZER_SOCKET="$(sock "$1")" "$ROOT/.test-copies/$1/Chartizer.app/Contents/MacOS/chartizer-mcp" >"$OUT/$1.answer" 2>/dev/null
 }
 start() { # copy app symbol interval
   "$TC" stop "$1" >/dev/null 2>&1; rm -rf "${OUT:?}/$1"

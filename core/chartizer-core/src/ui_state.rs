@@ -129,7 +129,7 @@ fn ma_label(m: &Value) -> String {
     s
 }
 
-/// Store.firstRunReport: `state` holds symbol, interval, movingAverages, studies (kinds), watchlists (`[name, symbols…]`
+/// Store.firstRunReport: `state` holds symbol, interval, movingAverages, studies (kinds), volume, watchlists (`[name, symbols…]`
 /// each), appearance, lightTheme, darkTheme, chartStyle, the five scale switches, chartTimeZone, showLocalTime,
 /// rightMargin and layerOrder; `default_lists` the first-run watchlists in the same shape.
 pub fn first_run_report(state: &Value, default_lists: &[Vec<String>]) -> Value {
@@ -151,6 +151,9 @@ pub fn first_run_report(state: &Value, default_lists: &[Vec<String>]) -> Value {
           describe_strings(&mas.iter().map(ma_label).collect::<Vec<_>>()));
     let studies = strings(&state["studies"]);
     check("indicators", studies.is_empty(), describe_strings(&studies));
+    // The Volume indicator (on when the state doesn't say).
+    let vol = state["volume"].as_bool().unwrap_or(true);
+    check("volume", Some(vol) == p["volume"].as_bool(), vol.to_string());
     let lists: Vec<Vec<String>> = state["watchlists"].as_array().map(|a| a.iter().map(strings).collect()).unwrap_or_default();
     check("watchlists", lists == default_lists, describe_strings(&lists.iter().map(|l| l.first().cloned().unwrap_or_default()).collect::<Vec<_>>()));
     let s = |k: &str| state[k].as_str().unwrap_or("").to_string();
@@ -295,7 +298,7 @@ static UI_STATE: T = T::Obj(&[
     ("watchlistWidth", T::Double, OPT), ("studies", T::Arr(&STUDY), OPT), ("symbol", T::Str, OPT), ("interval", T::Enum(intervals), OPT),
     ("movingAverages", T::Arr(&AVERAGE), OPT), ("provider", T::Enum(providers), OPT), ("chartStyle", T::Lenient, OPT),
     ("theme", T::Str, OPT), ("appearance", T::Enum(appearances), OPT), ("lightTheme", T::Str, OPT), ("darkTheme", T::Str, OPT),
-    ("zoom", T::Map(&DOUBLE), OPT),
+    ("zoom", T::Map(&DOUBLE), OPT), ("volume", T::Bool, OPT),
 ]);
 
 /// ChartStyle's fields and their types (its defaults: `chart_style_default`).
@@ -380,6 +383,10 @@ pub fn overlay_settings(file: &str, new: &Value) -> String {
         if m.get(k).is_none_or(Value::is_null) {
             m.insert(k.into(), d);
         }
+    }
+    // The Volume indicator on: no key, as the Mac writes it (Store.UIState's optional `volume`, saved only when off).
+    if m.get("volume").is_some_and(|v| v.as_bool() != Some(false)) {
+        m.remove("volume");
     }
     settings_text(&Value::Object(m))
 }

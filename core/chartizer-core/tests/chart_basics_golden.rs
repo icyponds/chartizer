@@ -11,8 +11,11 @@ fn themes_and_styles_match_swift() {
     assert_eq!(theme::builtin().len(), t["themes"].as_array().unwrap().len());
     assert_eq!(theme::families().len(), 8);
     // Round trip: what the Rust structs write is what Swift wrote.
+    // `extended` (the extended-hours price line's color) is read from themes.json but not written by ChartTheme.
     for (rt, st) in theme::builtin().iter().zip(t["themes"].as_array().unwrap()) {
-        assert_eq!(&serde_json::to_value(rt).unwrap(), st, "{}", rt.id);
+        let mut w = serde_json::to_value(rt).unwrap();
+        w["extended"] = Value::String(rt.extended.clone());
+        assert_eq!(&w, st, "{}", rt.id);
     }
     assert_eq!(serde_json::to_value(ChartStyle::default()).unwrap(), g["style"]);
     let custom: ChartStyle = serde_json::from_value(g["custom"].clone()).unwrap();

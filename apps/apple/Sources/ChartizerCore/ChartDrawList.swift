@@ -61,6 +61,8 @@ final class CoreChart {
         var theme: ChartTheme
         var layers: [String]
         var hidden: Set<String>
+        /// The Volume indicator is on.
+        var volume: Bool = true
         var events: [ChartEvent]
         var nextEarnings: Date?
         var quarterly: [FinPeriod]
@@ -79,6 +81,8 @@ final class CoreChart {
         var magnetActive: Bool
         /// 24-hour markets start VWAP sessions at 00:00 UTC (crypto, market caps, perpetual-backed index names).
         var utcSessions: Bool
+        /// The symbol's live quote (the extended-hours price line on daily and longer charts).
+        var quote: Quote? = nil
     }
 
     /// The accent color (dots on points placed by touch), as the painter resolves it.
@@ -100,6 +104,7 @@ final class CoreChart {
         var hidden: Set<String>, events: [Event], nextEarnings: Date?, quarterly: [Quarter], fine: Set<Interval>
         var priceScale: PriceScale?, selectedSeries: String?, selectedDrawing: UUID?, zone: TimeZone, secondZone: TimeZone?
         var activeTool: DrawingTool?, pending: [ChartPoint], magnetActive: Bool, utcSessions: Bool, prefs: Int
+        var quote: Quote?
 
         init(_ i: Input, prefs: Int) {
             symbol = i.symbol; interval = i.interval; compares = i.compares.map(\.symbol); averages = i.averages
@@ -112,6 +117,7 @@ final class CoreChart {
             fine = Set(i.fine.keys); priceScale = i.priceScale; selectedSeries = i.selectedSeries
             selectedDrawing = i.selectedDrawing; zone = i.zone; secondZone = i.secondZone; activeTool = i.activeTool
             pending = i.pending; magnetActive = i.magnetActive; utcSessions = i.utcSessions; self.prefs = prefs
+            quote = i.quote
         }
     }
     private var key: Key?
@@ -194,6 +200,13 @@ final class CoreChart {
         (try? JSONEncoder().encode(v)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
     }
 
+    /// The quote as the session's mirror takes it (`{price, time, ext, extTime, session}`), or null.
+    private static func quoteJSON(_ q: Quote?) -> String {
+        guard let q, q.price.isFinite else { return "null" }
+        func n(_ x: Double?) -> String { x.flatMap { $0.isFinite ? "\($0)" : nil } ?? "null" }
+        return "{\"price\":\(q.price),\"time\":\(n(q.time)),\"ext\":\(n(q.ext)),\"extTime\":\(n(q.extTime)),\"session\":\(q.session.map { json($0) } ?? "null")}"
+    }
+
     private static func stateText(_ i: Input, prefs: String) -> String {
         let o = i.options
         let events = i.events.map { (e: ChartEvent) -> String in
@@ -201,7 +214,7 @@ final class CoreChart {
         }
         let settings = "{\"studies\":\(json(i.studies)),\"movingAverages\":\(json(i.averages)),\"drawings\":\(json(i.drawings)),"
             + "\"compareSymbols\":\(json(i.compares.map(\.symbol))),\"logScale\":\(o.log),\"percentScale\":\(o.percent),"
-            + "\"inverted\":\(o.inverted),\"autoScale\":\(o.autoScale)}"
+            + "\"inverted\":\(o.inverted),\"autoScale\":\(o.autoScale),\"volume\":\(i.volume)}"
         var s = "{\"symbol\":\(json(i.symbol)),\"interval\":\(json(i.interval.rawValue)),\"prefs\":\(prefs),"
         s += "\"settings\":\(settings),\"theme\":\(json(i.theme)),\"style\":\(json(i.style)),\"layers\":\(json(i.layers)),"
         s += "\"hidden\":\(json(i.hidden.sorted())),\"events\":[\(events.joined(separator: ","))],"
@@ -215,7 +228,8 @@ final class CoreChart {
         s += "\"selectedDrawing\":\(i.selectedDrawing.map { json($0.uuidString) } ?? "null"),"
         s += "\"zone\":\(json(i.zone.identifier)),\"secondZone\":\(i.secondZone.map { json($0.identifier) } ?? "null"),\"clock12\":\(clock12),"
         s += "\"activeTool\":\(i.activeTool.map { json($0.rawValue) } ?? "null"),\"pending\":\(json(i.pending)),"
-        s += "\"magnetActive\":\(i.magnetActive),\"utcSessions\":\(i.utcSessions),\"accent\":\(accent)}"
+        s += "\"magnetActive\":\(i.magnetActive),\"utcSessions\":\(i.utcSessions),\"accent\":\(accent),"
+        s += "\"quote\":\(quoteJSON(i.quote))}"
         return s
     }
 

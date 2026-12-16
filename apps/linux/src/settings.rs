@@ -76,7 +76,52 @@ fn fill_studies_into(state: &Shared, ui: &Rc<Ui>, page: &adw::PreferencesPage, g
         clear(&page, &mut groups.borrow_mut());
         let list = state.borrow_mut().s.command(&json!({"cmd":"studies"}));
         let items = list.as_array().cloned().unwrap_or_default();
-        if items.is_empty() {
+        // The moving averages and the volume, while on the chart: shown or hidden, and removed, like any indicator.
+        let builtins: Vec<Value> = state.borrow().s.builtins_json().as_array().cloned().unwrap_or_default().into_iter().filter(|b| b["on"] == true).collect();
+        for b in &builtins {
+            let key = b["key"].as_str().unwrap_or_default().to_string();
+            let g = adw::PreferencesGroup::builder()
+                .title(b["title"].as_str().unwrap_or_default())
+                .description(if key == "ma" { "Each average is set on the Moving averages page." } else { "Volume bars at the bottom of the price chart (removed, the price uses the space)." })
+                .build();
+            let remove = gtk::Button::builder().icon_name("user-trash-symbolic").css_classes(["flat"]).tooltip_text("Remove indicator").build();
+            g.set_header_suffix(Some(&remove));
+            let shown = adw::SwitchRow::builder().title("Shown").active(b["hidden"] != true).build();
+            {
+                let (state, ui, key) = (state.clone(), ui.clone(), key.clone());
+                shown.connect_active_notify(move |r| {
+                    {
+                        let mut st = state.borrow_mut();
+                        st.s.prefs.set_hidden(&key, !r.is_active());
+                        st.s.recompute();
+                    }
+                    crate::prefs::save(&state);
+                    ui.area.queue_draw();
+                });
+            }
+            g.add(&shown);
+            {
+                let (state, ui, key, page2, groups2) = (state.clone(), ui.clone(), key.clone(), page.clone(), groups.clone());
+                remove.connect_clicked(move |_| {
+                    let prefs = {
+                        let mut st = state.borrow_mut();
+                        let hidden = st.s.prefs.hidden.clone();
+                        st.s.set_builtin(&key, false, None);
+                        hidden != st.s.prefs.hidden
+                    };
+                    if prefs {
+                        crate::prefs::save(&state);
+                    }
+                    save(&state);
+                    crate::grid::sync_ui(&state, &ui);
+                    let (state, ui, page, groups) = (state.clone(), ui.clone(), page2.clone(), groups2.clone());
+                    glib::idle_add_local_once(move || fill_studies_into(&state, &ui, &page, &groups));
+                });
+            }
+            page.add(&g);
+            groups.borrow_mut().push(g);
+        }
+        if items.is_empty() && builtins.is_empty() {
             let g = adw::PreferencesGroup::builder().title("No indicators").description("Add indicators from the Indicators menu; their inputs, colors and sources are set here.").build();
             page.add(&g);
             groups.borrow_mut().push(g);

@@ -19,6 +19,8 @@ pub mod defaults {
     pub const EXTENDED_HOURS: bool = true;
     pub const EXT_HOURS_COLOR: &str = "";
     pub const EXT_HOURS_OPACITY: f64 = 8.0;
+    /// The extended-hours price as a dotted line with its tag on daily and longer charts.
+    pub const EXT_PRICE_LINE: bool = true;
     pub const FLASH_TICKS: bool = true;
     /// Plain name under futures symbols in the watchlist ("Corn · Dec 2026").
     pub const SHOW_FUTURES_NAMES: bool = true;
@@ -66,6 +68,7 @@ pub fn shipped() -> Value {
         "settingsSection": SETTINGS_SECTION,
         "interval": crate::session::defaults::INTERVAL.name(),
         "movingAverages": mas,
+        "volume": crate::session::defaults::VOLUME,
         "locked": false, "logScale": false, "percentScale": false, "inverted": false, "autoScale": true,
         "extendedHours": EXTENDED_HOURS,
         "flashTicks": FLASH_TICKS,
@@ -93,6 +96,7 @@ pub fn shipped() -> Value {
         "toolRailCollapsed": TOOL_RAIL_COLLAPSED,
         "extHoursColor": EXT_HOURS_COLOR,
         "extHoursOpacity": EXT_HOURS_OPACITY,
+        "extPriceLine": EXT_PRICE_LINE,
         "layerOrder": [],
         "chartTimeZone": TIME_ZONE,
         "showLocalTime": SHOW_LOCAL_TIME,
@@ -149,6 +153,7 @@ pub const KEYS: &[(&str, Kind)] = &[
     ("chart.eth", Kind::Bool),
     ("chart.extHoursColor", Kind::Str),
     ("chart.extHoursOpacity", Kind::Number),
+    ("chart.extPriceLine", Kind::Bool),
     ("chart.hidden", Kind::Strings),
     ("chart.layers", Kind::Strings),
     ("chart.rightMargin", Kind::Int),
@@ -195,6 +200,7 @@ pub fn default_of(key: &str) -> Value {
         "chart.eth" => json!(EXTENDED_HOURS),
         "chart.extHoursColor" => json!(EXT_HOURS_COLOR),
         "chart.extHoursOpacity" => json!(EXT_HOURS_OPACITY),
+        "chart.extPriceLine" => json!(EXT_PRICE_LINE),
         "chart.rightMargin" => json!(RIGHT_MARGIN),
         "chart.showLocalTime" => json!(SHOW_LOCAL_TIME),
         "chart.timeZone" => json!(TIME_ZONE),
@@ -351,6 +357,8 @@ pub struct Prefs {
     /// Shading of extended hours: "" for the theme's tint, and its opacity in percent.
     pub ext_hours_color: String,
     pub ext_hours_opacity: f64,
+    /// "chart.extPriceLine": the extended-hours price line on daily and longer charts.
+    pub ext_price_line: bool,
     /// The email SEC EDGAR requests carry (earnings dates, filings); sent to SEC only.
     pub sec_contact: String,
     pub flash_ticks: bool,
@@ -380,6 +388,7 @@ impl Default for Prefs {
             extended_hours: EXTENDED_HOURS,
             ext_hours_color: EXT_HOURS_COLOR.into(),
             ext_hours_opacity: EXT_HOURS_OPACITY,
+            ext_price_line: EXT_PRICE_LINE,
             sec_contact: String::new(),
             flash_ticks: FLASH_TICKS,
             show_futures_names: SHOW_FUTURES_NAMES,
@@ -426,6 +435,9 @@ impl Prefs {
         }
         if let Some(o) = v.get("chart.extHoursOpacity").and_then(Value::as_f64) {
             self.ext_hours_opacity = o.clamp(0.0, 100.0);
+        }
+        if let Some(x) = b("chart.extPriceLine") {
+            self.ext_price_line = x;
         }
         if let Some(c) = s("secContact") {
             self.sec_contact = c.trim().to_string();
@@ -486,6 +498,7 @@ impl Prefs {
             "chart.eth": self.extended_hours,
             "chart.extHoursColor": self.ext_hours_color,
             "chart.extHoursOpacity": self.ext_hours_opacity,
+            "chart.extPriceLine": self.ext_price_line,
             "secContact": self.sec_contact,
             "flashTicks": self.flash_ticks,
             "watchlist.futuresNames": self.show_futures_names,

@@ -77,6 +77,11 @@ jobs:
           # Volume profiles (visible range and fixed period) and net dollar volume (venue sums), live data.
           Shot "volume-profile" @{ CHARTIZER_SYMBOL = "SPY"; CHARTIZER_INTERVAL = "D"; CHARTIZER_STUDIES = "VPVR,VP" }
           Shot "net-volume" @{ CHARTIZER_SYMBOL = "COINBASE:BTCUSD"; CHARTIZER_INTERVAL = "D"; CHARTIZER_STUDIES = 'Net $ Vol' }
+          # The volume and the moving averages are indicators: removed, the price takes the volume's band.
+          Shot "volume-removed" @{ CHARTIZER_DEMO = "1"; CHARTIZER_STUDIES = "-Vol,RSI" }
+          Shot "volume-and-averages-removed" @{ CHARTIZER_DEMO = "1"; CHARTIZER_STUDIES = "-Vol,-MA" }
+          # Both added back (by short name, as the Indicators menu does), for the shots after these.
+          Shot "volume-and-averages-added" @{ CHARTIZER_DEMO = "1"; CHARTIZER_STUDIES = "Vol,MA" }
           # Futures names under the symbols ("Corn · Dec 2026"); the watchlist goes back to the default after.
           $fut = '[{"op":"newList","name":"Futures","id":"B0000000-0000-4000-8000-000000000002"},{"op":"add","symbol":"ZC1!"},{"op":"add","symbol":"ZCZ26"},{"op":"add","symbol":"CL2!"},{"op":"add","symbol":"ES1!"},{"op":"add","symbol":"GC1!"},{"op":"add","symbol":"SPY"}]'
           Shot "futures-names" @{ CHARTIZER_DEMO = "1"; CHARTIZER_WATCHLIST_OPS = $fut }
@@ -183,6 +188,7 @@ jobs:
           Desktop "layouts-menu" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "layouts" }
           Remove-Item "$env:APPDATA\Chartizer\layouts.json" -ErrorAction SilentlyContinue
           Desktop "events-card" @{ CHARTIZER_DEMO = "1"; CHARTIZER_EVENTS = "card" }
+          Desktop "extended-line" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "D"; CHARTIZER_EXT_LINE = "1" }
           Desktop "prefs" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "prefs" }
           Desktop "chart-style" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "style"; CHARTIZER_PREFS = '{"chart.extHoursColor":"#2962FF","chart.extHoursOpacity":30}' }
           Desktop "theme-editor" @{ CHARTIZER_DEMO = "1"; CHARTIZER_THEME_DEMO = "1"; CHARTIZER_POPUP = "theme-edit" }

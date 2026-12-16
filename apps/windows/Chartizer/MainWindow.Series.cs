@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml.Input;
 namespace Chartizer;
 
 /// <summary>Lines, volume, profiles and compares on the price chart (ChartView's seriesHit and its menus): a click
-/// selects what's under it (drawn stronger), Delete removes it (the volume is hidden); the chart's right-click menu
+/// selects what's under it (drawn stronger), Delete removes it (the volume and the moving averages too); the chart's right-click menu
 /// has Visual order for what's under the pointer and Arrange all (front to back), with Reset order. The hit test, the
 /// order and the moves are the core's (seriesAt, selectSeries, removeSeries, layers, moveLayer); the order is
 /// prefs.json "chart.layers", as on the Mac.</summary>
@@ -44,7 +44,8 @@ public sealed partial class MainWindow
         Canvas.Invalidate();
     }
 
-    /// <summary>Removes a series (the volume is hidden instead); false when nothing was removed.</summary>
+    /// <summary>Removes a series (the volume and the moving averages are indicators: removed too); false when nothing
+    /// was removed.</summary>
     private bool RemoveSeries(string key)
     {
         var r = Cmd(new { cmd = "removeSeries", key });
@@ -133,7 +134,7 @@ public sealed partial class MainWindow
         }
         if (hit != null)
         {
-            var rm = new MenuFlyoutItem { Text = hit == "volume" ? "Hide volume" : $"Remove {SeriesTitle(hit, items)}" };
+            var rm = new MenuFlyoutItem { Text = hit == "volume" ? "Remove volume" : $"Remove {SeriesTitle(hit, items)}" };
             rm.Click += (_, _) => RemoveSeries(hit);
             menu.Items.Add(rm);
         }

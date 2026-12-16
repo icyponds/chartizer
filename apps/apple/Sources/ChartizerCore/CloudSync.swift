@@ -315,6 +315,8 @@ extension Store {
             if tz != chartTimeZone { chartTimeZone = tz }
             let sl = LocalPrefs.shared.bool("chart.showLocalTime")
             if sl != showLocalTime { showLocalTime = sl }
+            let ep = LocalPrefs.shared.bool("chart.extPriceLine")
+            if ep != extPriceLine { extPriceLine = ep }
             let rm = LocalPrefs.shared.int("chart.rightMargin")
             if rm != rightMargin { rightMargin = rm }
             collapsedSections = Set(LocalPrefs.shared.strings("watchlist.collapsed"))

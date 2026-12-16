@@ -76,6 +76,11 @@ pub struct ChartTheme {
     pub profile_outline: String,
     pub poc: String,
     pub value_area: String,
+    /// The extended-hours price line and its tag on daily and longer charts (chart.rs): the built-in themes' (and the
+    /// Swift chart's mirrored theme). Read, never written: custom themes and every answer that holds a theme keep
+    /// the shape they had, and a custom theme gets `extended_color`'s fallback.
+    #[serde(default, skip_serializing)]
+    pub extended: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -116,6 +121,18 @@ impl ChartTheme {
     /// Extended-hours shading: a quiet warm gray, lighter on dark themes.
     pub fn session_tint(&self) -> &'static str {
         if self.dark { "#C9BBA8" } else { "#8A7A66" }
+    }
+
+    /// The extended-hours price line's color: the theme's, else an amber that differs from every built-in last-price
+    /// color (custom themes made before the token).
+    pub fn extended_color(&self) -> &str {
+        if !self.extended.is_empty() {
+            &self.extended
+        } else if self.dark {
+            "#FFA726"
+        } else {
+            "#E07B00"
+        }
     }
 
     /// The family's id: every family has a light and a dark variant.
@@ -547,6 +564,9 @@ impl ChartTheme {
 impl CustomTheme {
     /// Variant ids follow the family id (`<id>-light`, `<id>-dark`) so `ChartTheme::family` finds the family.
     pub fn normalize(&mut self) {
+        // Not saved with custom themes (see ChartTheme::extended): the same fallback before and after a reload.
+        self.light.extended.clear();
+        self.dark.extended.clear();
         self.light.id = format!("{}-light", self.id);
         self.light.dark = false;
         self.light.name = format!("{} Light", self.name);

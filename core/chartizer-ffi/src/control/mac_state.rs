@@ -72,6 +72,7 @@ fn state(ctx: &mut Ctx) -> R {
         "chart_style": snap["style"],
         "indicators": indicators,
         "moving_averages": averages_answer(s),
+        "volume": s.volume,
         "hidden": hidden,
         "compares": s.compare_symbols,
         "toggles": toggles(s),
@@ -81,5 +82,6 @@ fn state(ctx: &mut Ctx) -> R {
         "grid": shell["grid"], "event_card": shell["event_card"], "windows": shell["windows"], "zoom_bars": shell["zoom_bars"],
         "options": shell["options"],
         "last_bar": last,
+        "extended_price": s.extended_json(),
     }))
 }

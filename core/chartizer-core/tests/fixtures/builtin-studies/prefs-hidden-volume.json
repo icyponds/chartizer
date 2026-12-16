@@ -1,0 +1,6 @@
+{
+  "chart.hidden" : [
+    "volume"
+  ],
+  "chart.rightMargin" : 6
+}

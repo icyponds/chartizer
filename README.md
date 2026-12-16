@@ -75,7 +75,7 @@ shortcuts); most of it is on Linux, Windows and Android too, as [docs/parity.md]
   bar (6 by default; Settings, `set_zoom` `right_margin`)
 - Click a line on the chart (a moving average, an indicator, a compare), a volume bar, a volume profile or an
   indicator pane, or its legend line, to select it: it's drawn bolder and its legend line is outlined. Delete removes it
-  (volume is hidden), Esc deselects, ⌘Z brings it back. On iPhone tap it, then Remove
+  (the volume and the moving averages too: they are indicators, added back from the indicator picker), Esc deselects, ⌘Z brings it back. On iPhone tap it, then Remove
 - Visual order: right-click what you want to move (a line, the volume, a profile, a legend line; long-press on
   iPhone) → Visual order: <it> → Bring to front / Bring forward / Send backward / Send to back. Nothing under the
   pointer means the price. "Arrange all" lists everything on the price chart front to back, grouped like the legend
@@ -408,6 +408,9 @@ The agent gets one tool for each feature:
 - **Reading:** chart state, bars, quotes, events, financials, analyst estimates (`get_estimates`), futures curves, symbol search, screenshots.
 - **Changing:** symbol, timeframe, chart type and style, scale toggles, indicators and their panes (`list_panes`, `move_pane`,
   the price chart included), moving averages,
+  the moving averages and the volume as indicators like the others (`list_indicator_types` lists them as
+  `ma` and `volume`; `remove_indicator` takes them off, the volume's band going to the price; `add_indicator` puts them
+  back, the averages as your default set; `update_indicator` with `visible` hides or shows them; each step undoable),
   compares, drawings, layouts, watchlists and sections, panels, preferences, reset to defaults.
 - **Options:** `get_option_expiries`, `get_option_chain`, `get_greeks` (price/IV/greeks from inputs),
   `build_strategy` (preset or legs), `list_strategy_presets`, `apply_preset`, `add_option_leg`, `remove_option_leg`, `get_payoff`, `save_strategy`,
@@ -431,6 +434,9 @@ The agent gets one tool for each feature:
 - **Timeframes:** `get_timeframes` (the picker's groups, the starred ones and the current one); `set_preferences` stars them.
 - **Zoom:** `get_zoom`, `set_zoom` (candle width in points per bar, saved per chart, the same on every timeframe).
 - **Scroll:** `pan_chart` (by a number of bars, past the first or last bar into empty space, or back to the latest).
+- **Extended-hours price line:** on daily and longer charts, when the quote's newest price is a pre-market,
+  after-hours or overnight one, `get_state` shows it as `extended_price` (`{"price", "session", "shown"}`, or null);
+  `set_setting` with section `chart`, key `extended_price_line` (true/false; undoable) shows or hides the line.
 - **Drawing:** `set_magnet_mode` (snap points to high, low, open or close; `get_state` shows `magnet_mode`).
 - **Crypto feeds:** `list_crypto_feeds`, `set_crypto_feed`, `get_perp_stats` (`describe_symbol` shows the bar sources).
 - **Index sources:** `list_index_feeds`, `set_index_feed` (`perp`, `futures`, `cash` or `automatic`) for CFD-style index names

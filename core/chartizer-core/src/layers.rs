@@ -27,9 +27,10 @@ pub fn rank(key: &str, studies: &[LayerStudy]) -> i32 {
     }
 }
 
-/// The keys present on a chart, in shipped order.
-pub fn present(studies: &[LayerStudy], has_averages: bool, compares: &[String]) -> Vec<String> {
-    let mut keys = vec!["volume".to_string(), "price".to_string()];
+/// The keys present on a chart, in shipped order (the volume only while the Volume indicator is on).
+pub fn present(studies: &[LayerStudy], has_averages: bool, has_volume: bool, compares: &[String]) -> Vec<String> {
+    let mut keys = if has_volume { vec!["volume".to_string()] } else { vec![] };
+    keys.push("price".to_string());
     if has_averages {
         keys.push("ma".into());
     }
@@ -101,7 +102,8 @@ mod tests {
     #[test]
     fn shipped_order_and_moves() {
         let st: Vec<LayerStudy> = vec![("b", StudyKind::Bb), ("v", StudyKind::VpVisible)];
-        let p = present(&st, true, &["MSFT".into()]);
+        let p = present(&st, true, true, &["MSFT".into()]);
+        assert_eq!(present(&st, false, false, &[]), ["st:v", "price", "st:b", "drawings"]);
         assert_eq!(p, ["volume", "st:v", "price", "ma", "st:b", "cmp:MSFT", "drawings"]);
         assert_eq!(moved(&[], "st:v", "front", &p, &st).unwrap().last().unwrap(), "st:v");
         assert!(moved(&[], "volume", "back", &p, &st).is_none());

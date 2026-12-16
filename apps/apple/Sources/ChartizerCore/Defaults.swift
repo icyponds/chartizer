@@ -31,6 +31,8 @@ enum Defaults {
         }
     }
     static let studies: [Study] = []
+    /// The Volume indicator is on a new chart (an indicator like the others: it can be removed and added back).
+    static let volume: Bool = core["volume"] as? Bool ?? true
     static let chartStyle: ChartStyle = {
         guard let o = core["chartStyle"], let d = try? JSONSerialization.data(withJSONObject: o) else { return ChartStyle() }
         return (try? JSONDecoder().decode(ChartStyle.self, from: d)) ?? ChartStyle()
@@ -84,6 +86,8 @@ enum Defaults {
     /// (overnight is a little stronger).
     static let extHoursColor = s("extHoursColor")
     static let extHoursOpacity = n("extHoursOpacity")
+    /// The extended-hours price as a dotted line with its own tag on daily and longer charts.
+    static let extPriceLine = b("extPriceLine")
     /// Visual order on the price chart (Layers.swift): empty is the shipped order.
     static let layerOrder = list("layerOrder")
     /// Time zone of the chart's times: the symbol's exchange (crypto in UTC). See ChartTimeZone.

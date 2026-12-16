@@ -358,6 +358,12 @@ pub fn inject_ext(symbol: &str, ext: f64, label: &str) {
     }
 }
 
+/// The latest quote of `symbol` the stream holds (None before its first one): what a chart's extended-hours price
+/// line reads on the shells that keep their quotes here.
+pub fn quote(symbol: &str) -> Option<Quote> {
+    shared().lock().ok()?.board.quotes.get(symbol.trim()).cloned()
+}
+
 /// Debug hook: a flash on `symbol` now (CI screenshots of the flash).
 pub fn force_flash(symbol: &str, up: bool) {
     if let Ok(mut s) = shared().lock() {

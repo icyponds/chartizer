@@ -135,6 +135,9 @@ fn themes_file_matches_swift_shape() {
     let g = golden_themes();
     let mut light = g.iter().find(|t| t["id"] == "synthwave-light").unwrap().clone();
     let mut dark = g.iter().find(|t| t["id"] == "synthwave").unwrap().clone();
+    // Swift's ChartTheme has no `extended` (themes.json's built-ins do; the core keeps it beside the theme).
+    light.as_object_mut().unwrap().remove("extended");
+    dark.as_object_mut().unwrap().remove("extended");
     light["id"] = json!("custom-1a2b3c4d-light");
     light["name"] = json!("Neon Light");
     light["background"] = json!("#FAFAFA");

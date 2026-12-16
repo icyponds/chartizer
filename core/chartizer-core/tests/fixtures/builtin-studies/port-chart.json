@@ -1,0 +1,28 @@
+{
+  "autoScale" : true,
+  "chartStyle" : {
+    "type" : "Candles"
+  },
+  "compareSymbols" : [
+
+  ],
+  "drawings" : {
+
+  },
+  "inverted" : false,
+  "locked" : false,
+  "logScale" : false,
+  "magnet" : false,
+  "movingAverages" : [
+    {
+      "colorHex" : "#7FE85A",
+      "id" : "E9000000-0000-4000-8000-000000000001",
+      "kind" : "EMA",
+      "length" : 20
+    }
+  ],
+  "percentScale" : false,
+  "studies" : [
+
+  ]
+}

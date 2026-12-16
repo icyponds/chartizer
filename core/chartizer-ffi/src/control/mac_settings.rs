@@ -106,7 +106,7 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
                 return Err(format!("{key} can only be changed by the person in Settings"));
             }
             let x = match key.as_str() {
-                "flash_ticks" | "show_futures_names" | "show_local_time" | "icloud_sync" => json!(more::truthy(a)?),
+                "flash_ticks" | "show_futures_names" | "show_local_time" | "extended_price_line" | "icloud_sync" => json!(more::truthy(a)?),
                 "mode" => {
                     let m = a.str("value").map(|m| m.to_lowercase()).filter(|m| ["system", "light", "dark"].contains(&m.as_str())).ok_or("value: system, light or dark")?;
                     json!(m)

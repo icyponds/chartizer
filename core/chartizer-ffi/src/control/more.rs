@@ -830,7 +830,7 @@ fn layer_studies(s: &Session) -> Vec<lay::LayerStudy<'_>> {
 }
 
 fn layers_present(s: &Session) -> Vec<String> {
-    lay::present(&layer_studies(s), !s.averages.is_empty(), &s.compare_symbols)
+    lay::present(&layer_studies(s), !s.averages.is_empty(), s.volume, &s.compare_symbols)
 }
 
 fn layers_resolve(order: &[String], present: &[String], s: &Session) -> Vec<String> {
@@ -957,6 +957,7 @@ pub(super) fn entries() -> Vec<(&'static str, &'static str, String, bool)> {
         ("chart", "time_zone", "exchange, utc, local or an IANA zone id".into(), true),
         ("chart", "show_local_time", "Also show this device's time zone on the time axis (true/false)".into(), true),
         ("chart", "right_margin", "Empty bars between the last candle and the price axis (0–50)".into(), true),
+        ("chart", "extended_price_line", "Extended-hours price line: on daily and longer charts, the pre-market / after-hours / overnight price as a dotted line with its own tag (true/false)".into(), true),
         ("data", "broker_order", "Brokers first to last (list); missing ones go last".into(), true),
         ("data", "brokers_off", "Brokers that are off (list); one that isn't connected is always off".into(), true),
         ("data", "broker_status", "Each broker's connection (read-only: connecting needs the person's own keys, in Settings)".into(), false),
@@ -981,6 +982,7 @@ fn setting_value(ctx: &Ctx, key: &str) -> Value {
         "time_zone" => json!(p.time_zone),
         "show_local_time" => json!(p.show_local_time),
         "right_margin" => json!(p.right_margin),
+        "extended_price_line" => json!(p.ext_price_line),
         "broker_order" => json!(broker::order().iter().map(|b| b.id()).collect::<Vec<_>>()),
         "brokers_off" => json!(broker::off_now().iter().map(|b| b.id()).collect::<Vec<_>>()),
         "broker_status" => Value::Object(broker::BrokerId::ALL.iter().map(|b| (b.id().to_string(), json!(broker::status(*b).label(now())))).collect()),
@@ -1049,6 +1051,7 @@ fn settings(ctx: &mut Ctx, name: &str, a: &Args) -> R {
         "flash_ticks" => p["flashTicks"] = json!(truthy(a)?),
         "show_futures_names" => p["watchlist.futuresNames"] = json!(truthy(a)?),
         "show_local_time" => p["chart.showLocalTime"] = json!(truthy(a)?),
+        "extended_price_line" => p["chart.extPriceLine"] = json!(truthy(a)?),
         "mode" => {
             let v = a.str("value").map(|v| v.to_lowercase()).filter(|v| ["system", "light", "dark"].contains(&v.as_str())).ok_or("value: system, light or dark")?;
             p["appearance"] = json!(v);

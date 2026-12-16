@@ -44,7 +44,9 @@ owner's say, never as a test step; the Swift package is `apps/apple`
 - Use `@StateVar` (alias of SwiftUI `State`) for view state.
 - Debug hooks for window captures: `CHARTIZER_SYMBOL`, `CHARTIZER_INTERVAL`, `CHARTIZER_LIST`, `CHARTIZER_SYMBOL_SEQ`, `CHARTIZER_POPOVER` (style, timezone, grid, ma or an indicator short name: those settings in a window of their own),
   `CHARTIZER_CURVE`, `CHARTIZER_DRAW_RANGES=n` (n overlapping date & price ranges on the latest bars), `CHARTIZER_THEME_EDIT=<custom theme id>` (the theme editor open in the style settings), `CHARTIZER_HOVER=x,y` (the chart's crosshair at that point), `CHARTIZER_DO=a,b` (iOS checks without touch: lists, collapse:SECTION, type:<chart type>, log, pct, invert, noauto, zoom:<bars>, undo, edit), `CHARTIZER_FAKE_APPEARANCE=<file holding dark or light>` (stands in for the system's mode; post
-  AppleInterfaceThemeChangedNotification to apply a change), `CHARTIZER_WINDOW_STATE=shown|minimized|hidden` (a test copy shows itself, minimises its windows or
+  AppleInterfaceThemeChangedNotification to apply a change), `CHARTIZER_FAKE_EXT=<percent>` (an after-hours quote that
+  far above the last close: the extended-hours price line on daily and longer charts; `CHARTIZER_EXT_LINE=1` on Linux and
+  Windows, extra `ext_line` on Android), `CHARTIZER_WINDOW_STATE=shown|minimized|hidden` (a test copy shows itself, minimises its windows or
   hides the app `CHARTIZER_WINDOW_AFTER` seconds after launch, default 20: for checking that nothing is fetched,
   streamed or drawn while no chart can be seen, Platform.chartsShowing; `scripts/idle-wakeups.sh <app> [shown|minimized|hidden]`
   measures a copy's CPU and wake-ups a second and fails above a budget, not in CI). Test in a copy made by `scripts/test-copy.sh` (below) so the real settings aren't touched.

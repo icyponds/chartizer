@@ -127,7 +127,13 @@ public sealed partial class MainWindow : Window
         foreach (var (shortName, name) in studies)
         {
             var item = new ToggleMenuFlyoutItem { Text = name, Tag = shortName };
-            item.Click += (_, _) => { lock (chartLock) Native.cz_chart_toggle_study(chart, shortName, item.IsChecked ? 1 : 0); SaveChartSettings(); Canvas.Invalidate(); LoadExtras(); };
+            item.Click += (_, _) =>
+            {
+                lock (chartLock) Native.cz_chart_toggle_study(chart, shortName, item.IsChecked ? 1 : 0);
+                // The moving averages and the volume (built in): removing one forgets that it was hidden.
+                if (shortName is "MA" or "Vol") SaveHiddenFromChart();
+                SaveChartSettings(); Canvas.Invalidate(); LoadExtras();
+            };
             StudiesMenu.Items.Add(item);
         }
         SyncStudiesMenu();

@@ -74,7 +74,8 @@ extension Store {
         let magnet: Bool = MagnetState.shared.mode, log: Bool = logScale, pct: Bool = percentScale
         t += "\"magnet\":\(magnet),\"logScale\":\(log),\"percentScale\":\(pct),"
         let inv: Bool = inverted, auto: Bool = autoScale
-        t += "\"inverted\":\(inv),\"autoScale\":\(auto)},"
+        let vol: Bool = volumeOn
+        t += "\"inverted\":\(inv),\"autoScale\":\(auto),\"volume\":\(vol)},"
         t += "\"style\":\(CoreChart.json(chartStyle)),\"layers\":\(CoreChart.json(layerOrder)),"
         let hidden: String = CoreChart.json(hiddenSeries.sorted())
         let lock: Bool = locked, fromCompare: Bool = percentFromCompare
@@ -103,6 +104,7 @@ extension Store {
         if let v = changed("interval") as? String, let i = Interval(rawValue: v) { interval = i }
         if let v = changed("settings", "studies"), let x = decode(v, as: [Study].self) { studies = x }
         if let v = changed("settings", "movingAverages"), let x = decode(v, as: [MovingAverage].self) { movingAverages = x }
+        if let v = changed("settings", "volume") as? Bool { volumeOn = v }
         if let v = changed("settings", "compareSymbols") as? [String] { compareSymbols = v }
         if let v = changed("settings", "drawings") as? [String: Any], let sym = selectedSymbol {
             let x: [Drawing] = decode(v[sym] ?? [Any](), as: [Drawing].self) ?? []
@@ -121,6 +123,7 @@ extension Store {
         if let v = changed("prefs", "chart.timeZone") as? String { chartTimeZone = v }
         if let v = changed("prefs", "chart.showLocalTime") as? Bool { showLocalTime = v }
         if let v = changed("prefs", "chart.rightMargin") as? Int { rightMargin = v }
+        if let v = changed("prefs", "chart.extPriceLine") as? Bool { extPriceLine = v }
         // What the core wrote into prefs.json beside the session's own settings (the visual order).
         if let text = changes["prefsFile"] as? String, let d = text.data(using: .utf8),
            let m = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {
@@ -226,8 +229,10 @@ extension Store {
             chartWindows[i] = restored
         }
         if let w = windowIndex(liveWindow), !chartWindows[w].cells.indices.contains(chartWindows[w].active) { chartWindows[w].active = 0 }
-        let c = CoreChart(dark: false)
-        let before: [String: Any] = c.sessionSnapshot(chartState()), after: [String: Any] = c.sessionSnapshot(text)
+        // A session each: prefs.json keys missing from one state (never set, so at their default) mustn't keep the
+        // other's value.
+        let before: [String: Any] = CoreChart(dark: false).sessionSnapshot(chartState())
+        let after: [String: Any] = CoreChart(dark: false).sessionSnapshot(text)
         take(before, after, changes: [:])
         if layerOrder != s.layers { layerOrder = s.layers }
         scheduleGridSave()

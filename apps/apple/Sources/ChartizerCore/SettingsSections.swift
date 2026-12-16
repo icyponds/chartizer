@@ -97,6 +97,10 @@ struct SettingsSectionContent: View {
                 TimeZoneSettingRow()
                 Stepper("Right margin: \(store.rightMargin) bars", value: $store.rightMargin, in: 0...50)
                     .help("Empty space between the last candle and the price axis when a chart opens or goes back to the latest bar")
+                Toggle("Extended-hours price line", isOn: $store.extPriceLine)
+                    .help("On daily and longer charts, the pre-market, after-hours or overnight price as a dotted line with its own tag")
+            } footer: {
+                Text("Extended-hours price line: on daily and longer charts, the latest pre-market, after-hours or overnight price as a dotted line with its own tag. The candle keeps the regular close.")
             }
         case .data:
             dataSections

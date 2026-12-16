@@ -271,7 +271,7 @@ extension Store {
         applyingCell = true
         defer { applyingCell = false }
         chartStyle = c.chartStyle; studies = c.studies; movingAverages = Store.dedupedAverages(c.movingAverages)
-        hiddenSeries = Set(c.hidden); layerOrder = c.layers ?? []
+        hiddenSeries = Set(c.hidden); layerOrder = c.layers ?? []; volumeOn = c.volume ?? true
         if let cs = c.compares, cs != compareSymbols { compareSymbols = cs; compareBars = [:] }
         logScale = c.logScale; percentScale = c.percentScale; inverted = c.inverted; autoScale = c.autoScale
         if let s = c.symbol, s != selectedSymbol {
@@ -750,6 +750,7 @@ struct GridCellView: View {
         return ChartView(
             symbol: sym, bars: bars, interval: iv,
             averages: isLive ? store.movingAverages : (cell?.movingAverages ?? []),
+            volume: isLive ? store.volumeOn : (cell?.volume ?? true),
             events: isLive ? store.events : feed.events,
             compares: compares.enumerated().map { k, s in
                 CompareSeries(symbol: s, bars: cmpBars[s] ?? [], colorHex: compareColors[k % compareColors.count])
@@ -785,6 +786,8 @@ struct GridCellView: View {
             openingEarnings: isLive ? store.nextEarnings : feed.nextEarnings,
             onZoomChange: { w in store.setZoomWidth(w, cell: cellID) },
             savedPriceScale: store.priceScale(cellID),
+            // Only where the core can draw its extended-hours line: an intraday chart isn't redrawn on every quote.
+            quote: iv.isIntraday ? nil : store.cell(sym).quote,
             onPriceScaleChange: { p in store.setPriceScale(p, cell: cellID) },
             onPaneScale: { id, k in if isLive, let i = store.studies.firstIndex(where: { $0.id == id }) { store.studies[i].paneScale = k } })
     }
