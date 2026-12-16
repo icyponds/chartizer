@@ -56,6 +56,8 @@ jobs:
           script: |
             mkdir -p apps/android/shots
             adb install -r apps/android/app/build/outputs/apk/debug/app-debug.apk
+            # No "isn't responding" dialogs (the emulator's launcher raised one over every shot of the last runs).
+            adb shell settings put global hide_error_dialogs 1
             adb shell am start -n io.github.chartizer/.MainActivity --es symbol SPY --es interval W --es hover 200,250 --es demo_fallback 1 --es ci_ready spy-weekly ; bash apps/android/ci/wait-ready.sh spy-weekly 60 ; adb exec-out screencap -p > apps/android/shots/spy-weekly.png
             adb shell am force-stop io.github.chartizer
             adb shell am start -n io.github.chartizer/.MainActivity --es symbol COINBASE:BTCUSD --es interval D --es studies BB,RSI --es demo_fallback 1 --es ci_ready btc-daily-studies ; bash apps/android/ci/wait-ready.sh btc-daily-studies 60 ; adb exec-out screencap -p > apps/android/shots/btc-daily-studies.png

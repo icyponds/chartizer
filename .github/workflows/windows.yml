@@ -219,6 +219,20 @@ jobs:
           Desktop "sync-settings" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SYNC = "1"; CHARTIZER_SYNC_DIR = "$env:RUNNER_TEMP\czsync"; CHARTIZER_POPUP = "sync" }
           # Settings > Data sources: the brokers, nothing connected (demo mode never reads the Credential Manager).
           Desktop "data-sources" @{ CHARTIZER_DEMO = "1"; CHARTIZER_POPUP = "data-sources" }
+          # README features: two more chart types, log and percent scale, the 12-month timeframe, the time axis in
+          # another zone with the runner's own as a second row (intraday), another index name's sources, a crypto
+          # coin's exchanges and the search across FX, bonds and economic data.
+          Shot "type-heikin-ashi" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SETTINGS = '{"chartStyle":{"type":"Heikin-Ashi"}}' }
+          Shot "type-baseline" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SETTINGS = '{"chartStyle":{"type":"Baseline"}}' }
+          Shot "scale-log" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SCALE = "log" }
+          Shot "scale-percent" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SCALE = "percent" }
+          Shot "tf-12m" @{ CHARTIZER_SYMBOL = "SPY"; CHARTIZER_INTERVAL = "12M" }
+          Shot "tz-tokyo-15m" @{ CHARTIZER_SYMBOL = "AAPL"; CHARTIZER_INTERVAL = "15m"; CHARTIZER_PREFS = '{"chart.timeZone":"Asia/Tokyo","chart.showLocalTime":true}' }
+          Desktop "index-feed-us500" @{ CHARTIZER_SYMBOL = "US500"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_POPUP = "feed" }
+          Desktop "crypto-feed-menu" @{ CHARTIZER_SYMBOL = "COINBASE:BTCUSD"; CHARTIZER_INTERVAL = "1h"; CHARTIZER_POPUP = "feed" }
+          Desktop "search-eurusd" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SEARCH = "eurusd"; CHARTIZER_POPUP = "none" }
+          Desktop "search-us10y" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SEARCH = "us10y"; CHARTIZER_POPUP = "none" }
+          Desktop "search-unrate" @{ CHARTIZER_DEMO = "1"; CHARTIZER_SEARCH = "unrate"; CHARTIZER_POPUP = "none" }
           Get-ChildItem shots
           $crashes = Get-ChildItem shots -Filter *.crash.txt
           if ($script:failed) { exit 1 }
