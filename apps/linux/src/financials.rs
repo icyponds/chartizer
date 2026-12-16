@@ -103,7 +103,7 @@ fn fill(win: &adw::Window, tb: &adw::ToolbarView, switcher: &adw::ViewSwitcher, 
     stack.add_titled_with_icon(&scrolled(&overview(&f, dark)), Some("overview"), "Overview", "view-grid-symbolic");
     stack.add_titled_with_icon(&scrolled(&earnings(&f, dark)), Some("earnings"), "Earnings", "view-paged-symbolic");
     stack.add_titled_with_icon(&scrolled(&estimates(&f, dark)), Some("estimates"), "Estimates", "x-office-presentation-symbolic");
-    stack.add_titled_with_icon(&scrolled(&dividends(&f, Rc::new((divs, splits)), dark)), Some("dividends"), "Dividends", "office-calendar-symbolic");
+    stack.add_titled_with_icon(&scrolled(&dividends(&f, Rc::new((divs, splits)), dark)), Some("dividends"), "Dividends", "x-office-calendar-symbolic");
     stack.add_titled_with_icon(&scrolled(&statements(&f)), Some("statements"), "Statements", "view-list-symbolic");
     let fin_tab = env("CHARTIZER_FIN_TAB");
     match was.as_deref().or(tab).or(fin_tab.as_deref()) {

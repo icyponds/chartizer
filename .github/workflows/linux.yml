@@ -121,7 +121,7 @@ jobs:
           assert text(21)["watchlist_shown"] is False
           assert text(22)[0]["showing"] == 1
           assert text(23)["window"] == 2, text(23)
-          for i in (24, 25, 26, 27, 28, 30):
+          for i in (24, 25, 26, 27, 30):
               ok(i)
           w = text(29)
           assert len(w) == 2 and w[0]["layout"] and w[0]["watchlist_shown"] is False, w
@@ -201,6 +201,30 @@ jobs:
           gj = json.load(open(os.environ["XDG_CONFIG_HOME"] + "/chartizer/grid.json"))
           assert "tabs" not in gj, gj
           print("MCP OK")
+          PY
+          # show_event_card, both answers on a known chart (demo AAPL daily: earnings and dividend bubbles in view). A date
+          # no bubble is near is a plain error listing the bubbles in view; the first one listed then opens.
+          init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'
+          { echo "$init"; call 2 select_tab '{"window":1}'; call 3 set_grid '{"rows":1,"cols":1}'; call 4 set_symbol '{"symbol":"AAPL"}'
+            call 5 set_timeframe '{"timeframe":"D"}'; sleep 3; call 6 show_event_card '{"type":"dividend","date":"1990-01-02"}'; } \
+            | ../../core/target/release/chartizer-mcp > ev1.out
+          spot=$(python3 - <<'PY'
+          import json, re
+          r = {m["id"]: m for m in map(json.loads, open("ev1.out"))}
+          res = r[6]["result"]
+          assert res.get("isError"), ("a bubble far from any event opened", res)
+          m = re.search(r"in view: (earnings|dividend) (\d{4}-\d\d-\d\d)", res["content"][0]["text"])
+          assert m, ("the miss should list the bubbles in view", res)
+          print(json.dumps({"type": m.group(1), "date": m.group(2)}))
+          PY
+          )
+          { echo "$init"; call 2 show_event_card "$spot"; call 3 show_event_card '{"hide":true}'; } | ../../core/target/release/chartizer-mcp > ev2.out
+          python3 - <<'PY'
+          import json
+          r = {m["id"]: m for m in map(json.loads, open("ev2.out"))}
+          assert not r[2]["result"].get("isError"), ("a bubble in view didn't open", r[2])
+          assert not r[3]["result"].get("isError"), r[3]
+          print("show_event_card:", r[2]["result"]["content"][0]["text"])
           PY
           pkill -f target/release/chartizer || true
       - name: Screenshots
