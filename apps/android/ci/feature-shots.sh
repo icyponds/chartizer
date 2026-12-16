@@ -140,6 +140,19 @@ shot menu-type-check --es popup type-menu
 shot menu-layouts-check --es popup layouts
 # The chart style sheet once the app is up (the first shot can catch the launch screen).
 shot style-sheet-full --es popup style
+# README features: two more chart types, log and percent scale, the 12-month timeframe, the time axis in another
+# zone with the emulator's own as a second row (intraday), another index name's sources and the search across FX,
+# bonds and economic data.
+shot type-heikin-ashi --es interval D --es settings "$(q '{"chartStyle":{"type":"Heikin-Ashi"}}')"
+shot type-baseline --es interval D --es settings "$(q '{"chartStyle":{"type":"Baseline"}}')"
+shot scale-log --es interval D --es scale log
+shot scale-percent --es interval D --es scale percent
+shot tf-12m --es symbol SPY --es interval 12M
+shot tz-tokyo-15m --es symbol AAPL --es interval 15m --es prefs "$(q '{"chart.timeZone":"Asia/Tokyo","chart.showLocalTime":true}')"
+shot index-feed-menu-us500 --es symbol US500 --es interval 1h --es popup index-feed
+shot search-eurusd --es search eurusd
+shot search-us10y --es search us10y
+shot search-unrate --es search unrate
 # The volume and the moving averages are indicators: their cards in the indicator settings (Shown, Remove); then
 # removed, the price takes the volume's band. Last: these shots save the chart without them.
 shot settings-builtins --es popup studies

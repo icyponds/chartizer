@@ -28,5 +28,41 @@ REPORT="$DATA/Documents/selftest.json"
 [ -f "$REPORT" ] || { echo "FAIL: the app wrote no selftest.json (did it crash?)"; exit 1; }
 if grep -q '"ok" : true' "$REPORT"; then echo "iOS smoke test: OK (first-run defaults match, 4 tabs open)"
 else echo "FAIL: first-run state differs from the shipped defaults:"; cat "$REPORT"; status=1; fi
+# With KEEP_SCREENS, the README's features too (after the first-run check, so they don't change it): each a fresh
+# launch with debug hooks (CLAUDE.md), name then KEY=VALUE pairs for the app.
+shot() {
+  name=$1; shift; vars=""
+  for kv in "$@"; do vars="$vars SIMCTL_CHILD_$kv"; done
+  env $vars xcrun simctl launch --terminate-running-process "$DEV" "$BID" >/dev/null || echo "$name did not launch"
+  sleep 10
+  xcrun simctl io "$DEV" screenshot "$OUT/$name.png" >/dev/null 2>&1 || echo "no screen for $name"
+}
+if [ -n "$KEEP_SCREENS" ]; then
+  shot type-heikin-ashi CHARTIZER_TAB=chart CHARTIZER_DO=type:heikin
+  shot type-baseline CHARTIZER_TAB=chart CHARTIZER_DO=type:baseline
+  shot scale-log CHARTIZER_TAB=chart CHARTIZER_DO=log
+  shot scale-percent CHARTIZER_TAB=chart CHARTIZER_DO=pct
+  shot tf-12m CHARTIZER_TAB=chart CHARTIZER_SYMBOL=SPY CHARTIZER_INTERVAL=12M
+  shot aapl-15m CHARTIZER_TAB=chart CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=15m
+  shot btc-chart CHARTIZER_TAB=chart CHARTIZER_SYMBOL=COINBASE:BTCUSD CHARTIZER_INTERVAL=1h
+  shot us500-chart CHARTIZER_TAB=chart CHARTIZER_SYMBOL=US500 CHARTIZER_INTERVAL=1h
+  shot compare-formula CHARTIZER_TAB=chart CHARTIZER_COMPARE=MSFT,NVDA/AMD
+  shot studies-vwap-rsi CHARTIZER_TAB=chart CHARTIZER_SYMBOL=SPY CHARTIZER_INTERVAL=1h CHARTIZER_STUDIES=VWAP,VPVR,RSI
+  shot sheet-indicators CHARTIZER_TAB=chart CHARTIZER_SHEET=indicators
+  shot sheet-ma CHARTIZER_TAB=chart CHARTIZER_SHEET=ma
+  shot sheet-study CHARTIZER_TAB=chart CHARTIZER_STUDIES=RSI CHARTIZER_SHEET=study
+  shot sheet-style CHARTIZER_TAB=chart CHARTIZER_SHEET=style
+  shot sheet-financials CHARTIZER_TAB=chart CHARTIZER_SYMBOL=AAPL CHARTIZER_SHEET=financials
+  shot sheet-options-strategy CHARTIZER_TAB=chart CHARTIZER_SYMBOL=AAPL CHARTIZER_SHEET=options CHARTIZER_OPTIONS_PAGE=strategy CHARTIZER_DO=strategy:iron_condor
+  shot sheet-curve CHARTIZER_TAB=chart CHARTIZER_SYMBOL=CL1! CHARTIZER_SHEET=curve
+  shot sheet-portfolio CHARTIZER_TAB=chart CHARTIZER_SHEET=portfolio
+  shot search-eurusd CHARTIZER_TAB=search CHARTIZER_QUERY=eurusd
+  shot search-us10y CHARTIZER_TAB=search CHARTIZER_QUERY=us10y
+  shot search-unrate CHARTIZER_TAB=search CHARTIZER_QUERY=unrate
+  shot settings-chart CHARTIZER_TAB=settings CHARTIZER_SETTINGS_PAGE=chart
+  shot settings-data CHARTIZER_TAB=settings CHARTIZER_SETTINGS_PAGE=data
+  shot settings-sync CHARTIZER_TAB=settings CHARTIZER_SETTINGS_PAGE=sync
+  shot settings-appearance CHARTIZER_TAB=settings CHARTIZER_SETTINGS_PAGE=appearance
+fi
 [ -n "$KEEP_SCREENS" ] && { mkdir -p "$KEEP_SCREENS"; cp "$OUT"/*.png "$KEEP_SCREENS"/; echo "Screens in $KEEP_SCREENS"; }
 exit $status

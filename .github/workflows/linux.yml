@@ -331,6 +331,20 @@ jobs:
           # Settings > Sync > Import…: a file from another device brings its list in (merged, nothing dropped).
           echo '{"chartizer":1,"files":{"watchlists.json":{"version":1,"watchlists":[{"id":"D0000000-0000-4000-8000-000000000001","name":"Imported","symbols":["###FROM FILE","AMD","AVGO"]}]}}}' > $RUNNER_TEMP/import.json
           screen settings-imported CHARTIZER_DEMO=1 CHARTIZER_IMPORT=$RUNNER_TEMP/import.json
+          # README features: two more chart types, log and percent scale, the 12-month timeframe, the time axis in
+          # another zone with the runner's own as a second row (intraday), another index name's sources, a crypto
+          # coin's exchanges and the search across FX, bonds and economic data.
+          run type-heikin-ashi CHARTIZER_DEMO=1 CHARTIZER_SETTINGS='{"chartStyle":{"type":"Heikin-Ashi"}}'
+          run type-baseline CHARTIZER_DEMO=1 CHARTIZER_SETTINGS='{"chartStyle":{"type":"Baseline"}}'
+          run scale-log CHARTIZER_DEMO=1 CHARTIZER_SCALE=log
+          run scale-percent CHARTIZER_DEMO=1 CHARTIZER_SCALE=percent
+          run tf-12m CHARTIZER_SYMBOL=SPY CHARTIZER_INTERVAL=12M
+          run tz-tokyo-15m CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=15m CHARTIZER_PREFS='{"chart.timeZone":"Asia/Tokyo","chart.showLocalTime":true}'
+          SCREEN_SIZE=1920x1080 screen index-feed-us500 CHARTIZER_DEMO=1 CHARTIZER_SYMBOL=US500 CHARTIZER_POPUP=feed
+          SCREEN_SIZE=1920x1080 screen crypto-feed-menu CHARTIZER_DEMO=1 CHARTIZER_SYMBOL=COINBASE:BTCUSD CHARTIZER_POPUP=feed
+          screen search-eurusd CHARTIZER_DEMO=1 CHARTIZER_SEARCH=eurusd
+          screen search-us10y CHARTIZER_DEMO=1 CHARTIZER_SEARCH=us10y
+          screen search-unrate CHARTIZER_DEMO=1 CHARTIZER_SEARCH=unrate
           ls -la shots
           test -s shots/demo-offline.png
       - uses: actions/upload-artifact@v4
