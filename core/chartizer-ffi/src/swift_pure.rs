@@ -387,7 +387,7 @@ fn layers(v: &Value) -> R {
     let studies: Vec<lay::LayerStudy> = raw.iter().map(|(i, k)| (i.as_str(), *k)).collect();
     let (order, present) = (strs(&v["order"]), strs(&v["present"]));
     Ok(match st(&v["op"]) {
-        "present" => json!({ "r": lay::present(&studies, flag(&v["averages"]), &strs(&v["compares"])) }),
+        "present" => json!({ "r": lay::present(&studies, flag(&v["averages"]), v["volume"].as_bool().unwrap_or(true), &strs(&v["compares"])) }),
         "resolve" => json!({ "r": lay::resolve(&order, &present, &studies) }),
         "moved" => json!({ "r": lay::moved(&order, st(&v["key"]), st(&v["move"]), &present, &studies) }),
         "title" => json!({ "r": lay::title(st(&v["key"]), &studies) }),

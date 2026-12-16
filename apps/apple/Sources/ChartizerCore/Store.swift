@@ -80,6 +80,8 @@ final class Store {
     }
     @ObservationIgnored var eventCardShown: String?
     var movingAverages: [MovingAverage] = [] { willSet { noteUserChange() } didSet { save() } }
+    /// The Volume indicator is on the live chart (saved in settings.json as `"volume": false` when removed).
+    var volumeOn: Bool = Defaults.volume { willSet { if newValue != volumeOn { noteUserChange() } } didSet { if oldValue != volumeOn { scheduleUISave() } } }
 
     /// The same average twice (an earlier sync merged two devices' default sets) is kept once.
     /// The list without averages equal to an earlier one but for the id (ui_state.rs `deduped_averages`).
@@ -485,6 +487,27 @@ final class Store {
         if let i = studies.firstIndex(where: { $0.id == id }) { studies[i].paneHeight = h }
     }
     func removeStudy(_ id: UUID) { studies.removeAll { $0.id == id }; hiddenSeries.remove("st:\(id)") }
+
+    /// The built-in indicators ("ma": the moving-average set, "volume"), on the chart or not; added and removed like
+    /// any indicator (session.rs `set_builtin`): the averages come back as your saved set, else the shipped one, and
+    /// removing one forgets that it was hidden.
+    func hasBuiltin(_ key: String) -> Bool { key == "ma" ? !movingAverages.isEmpty : volumeOn }
+    func addBuiltin(_ key: String) {
+        guard !hasBuiltin(key) else { return }
+        if key == "ma" {
+            let set = IndicatorDefaults.startingAverages
+            movingAverages = set.isEmpty ? Defaults.movingAverages : set
+        } else { volumeOn = true }
+    }
+    func removeBuiltin(_ key: String) {
+        guard hasBuiltin(key) else { return }
+        let keys = key == "ma" ? ["ma"] + movingAverages.map { "ma:\($0.id)" } : [key]
+        if key == "ma" { movingAverages = [] } else { volumeOn = false }
+        if keys.contains(where: hiddenSeries.contains) {
+            hiddenSeries.subtract(keys)
+            LocalPrefs.shared.set(Array(hiddenSeries), forKey: "chart.hidden")
+        }
+    }
     var compareSymbols: [String] = [] {
         willSet { noteUserChange() }
         didSet {
@@ -747,6 +770,8 @@ final class Store {
         var lightTheme: String?
         var darkTheme: String?
         var zoom: [String: Double]?
+        /// The Volume indicator: nil (on) or false (removed); files from before it could be removed have none.
+        var volume: Bool?
     }
     @ObservationIgnored private var uiLoaded = false
     var uiLoadedForUndo: Bool { uiLoaded }
@@ -762,6 +787,7 @@ final class Store {
             compareSymbols = u.compareSymbols
             percentScale = u.percentScale
             studies = u.studies ?? Defaults.studies
+            volumeOn = u.volume ?? true
             if let v = u.symbol { selectedSymbol = v }
             if let v = u.interval { interval = v }
             if let v = u.movingAverages { movingAverages = Self.dedupedAverages(v) }
@@ -786,6 +812,7 @@ final class Store {
         if percentScale != u.percentScale { percentScale = u.percentScale }
         if drawings != u.drawings { drawings = u.drawings }
         if let v = u.studies, studies != v { studies = v }
+        if volumeOn != (u.volume ?? true) { volumeOn = u.volume ?? true }
         if let v = u.movingAverages.map(Self.dedupedAverages), movingAverages != v { movingAverages = v }
         if let v = u.chartStyle, chartStyle != v { chartStyle = v }
         applyAppearance(u)
@@ -865,7 +892,8 @@ final class Store {
                         compareSymbols: compareSymbols, drawings: drawings, watchlistWidth: savedWatchlistWidth.map(Double.init),
                         studies: studies, symbol: selectedSymbol, interval: interval, movingAverages: movingAverages,
                         provider: provider, chartStyle: chartStyle, theme: chartTheme,
-                        appearance: appearance, lightTheme: lightTheme, darkTheme: darkTheme, zoom: zoomBars.isEmpty ? nil : zoomBars)
+                        appearance: appearance, lightTheme: lightTheme, darkTheme: darkTheme, zoom: zoomBars.isEmpty ? nil : zoomBars,
+                        volume: volumeOn ? nil : false)
         guard let t = Self.settingsText(u) else { return }
         try? FileManager.default.createDirectory(at: Self.settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         UserFile.write(Data(t.utf8), to: Self.settingsURL)
@@ -904,13 +932,13 @@ final class Store {
         didSet { if oldValue != layerOrder { LocalPrefs.shared.set(layerOrder, forKey: "chart.layers") } }
     }
     /// The live chart's layer keys in shipped order.
-    var presentLayers: [String] { Layers.present(studies: studies, hasAverages: !movingAverages.isEmpty, compares: compareSymbols) }
+    var presentLayers: [String] { Layers.present(studies: studies, hasAverages: !movingAverages.isEmpty, hasVolume: volumeOn, compares: compareSymbols) }
     /// The live chart's layers back to front.
     var resolvedLayers: [String] { Layers.resolve(layerOrder, present: presentLayers, studies: studies) }
     /// Moves a layer of the live chart; false when it can't move that way.
     @discardableResult func moveLayer(_ key: String, _ move: LayerMove) -> Bool {
         guard let o = Layers.moved(layerOrder, key: key, move, present: presentLayers, studies: studies) else { return false }
-        layerOrder = o == Layers.present(studies: studies, hasAverages: !movingAverages.isEmpty, compares: compareSymbols) ? [] : o
+        layerOrder = o == presentLayers ? [] : o
         return true
     }
 

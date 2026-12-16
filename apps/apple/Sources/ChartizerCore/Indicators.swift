@@ -132,6 +132,13 @@ struct IndicatorPicker: View {
     var onEditMAs: () -> Void = {}
     @StateVar private var query = ""
 
+    /// The built-in indicators (the moving-average set and the volume) the search matches: key, name, short name.
+    private var builtinMatches: [(key: String, name: String, short: String)] {
+        let all = [("ma", "Moving averages", "MA"), ("volume", "Volume", "Vol")]
+        let q = query.lowercased().trimmingCharacters(in: .whitespaces)
+        return all.filter { q.isEmpty || $0.1.lowercased().contains(q) || $0.2.lowercased().contains(q) }.map { (key: $0.0, name: $0.1, short: $0.2) }
+    }
+
     private var matches: [StudyKind] {
         let q = query.lowercased().trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return StudyKind.allCases }
@@ -144,7 +151,7 @@ struct IndicatorPicker: View {
     /// The phone: a full-height list with search, what's on the chart (tap to edit, swipe to remove), then the library.
     var body: some View {
         List {
-            if query.isEmpty {
+            if query.isEmpty, !store.studies.isEmpty || store.hasBuiltin("ma") || store.hasBuiltin("volume") {
                 Section("On the chart") {
                     ForEach(store.studies) { st in
                         NavigationLink {
@@ -153,18 +160,45 @@ struct IndicatorPicker: View {
                         } label: { LabeledContent(st.title, value: st.kind.overlay ? "price chart" : "pane") }
                         .swipeActions { Button("Remove", role: .destructive) { removeAfterEditing { store.removeStudy(st.id) } } }
                     }
-                    NavigationLink {
-                        MovingAverageEditor(isHidden: { store.hiddenSeries.contains("ma:\($0)") }, toggleHidden: { store.toggleHidden("ma:\($0)") })
-                            .navigationTitle("Moving averages").navigationBarTitleDisplayMode(.inline)
-                    } label: { LabeledContent("Moving averages", value: "\(store.movingAverages.count)") }
+                    if store.hasBuiltin("ma") {
+                        NavigationLink {
+                            MovingAverageEditor(isHidden: { store.hiddenSeries.contains("ma:\($0)") }, toggleHidden: { store.toggleHidden("ma:\($0)") })
+                                .navigationTitle("Moving averages").navigationBarTitleDisplayMode(.inline)
+                        } label: { LabeledContent("Moving averages", value: "\(store.movingAverages.count)") }
+                        .swipeActions { Button("Remove", role: .destructive) { removeAfterEditing { store.removeBuiltin("ma") } } }
+                    }
+                    if store.hasBuiltin("volume") {
+                        LabeledContent("Volume", value: "price chart")
+                            .swipeActions { Button("Remove", role: .destructive) { store.removeBuiltin("volume") } }
+                    }
                 }
             }
+            phoneBuiltins()
             phoneSection("On the price chart", matches.filter(\.overlay))
             phoneSection("Below the chart", matches.filter { !$0.overlay })
         }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search indicators")
         .navigationTitle("Indicators").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+    }
+
+    /// The moving averages and the volume, to add back once removed.
+    @ViewBuilder private func phoneBuiltins() -> some View {
+        if !builtinMatches.isEmpty {
+            Section("Moving averages and volume") {
+                ForEach(builtinMatches, id: \.key) { b in
+                    Button { store.addBuiltin(b.key) } label: {
+                        HStack {
+                            Text(b.name).foregroundStyle(.primary)
+                            Spacer()
+                            if store.hasBuiltin(b.key) { Text("added").font(.caption).foregroundStyle(.secondary) }
+                            Image(systemName: "plus.circle").foregroundStyle(.tint)
+                        }
+                    }
+                    .disabled(store.hasBuiltin(b.key))
+                }
+            }
+        }
     }
 
     @ViewBuilder private func phoneSection(_ title: String, _ kinds: [StudyKind]) -> some View {
@@ -202,7 +236,7 @@ struct IndicatorPicker: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    if query.isEmpty {
+                    if query.isEmpty, store.hasBuiltin("ma") {
                         NavigationLink {
                             MovingAverageEditor(isHidden: { store.hiddenSeries.contains("ma:\($0)") }, toggleHidden: { store.toggleHidden("ma:\($0)") })
                             .navigationTitle("Moving averages").navigationBarTitleDisplayMode(.inline)
@@ -210,12 +244,20 @@ struct IndicatorPicker: View {
                         .buttonStyle(.plain)
                     }
                     #else
-                    if query.isEmpty {
+                    if query.isEmpty, store.hasBuiltin("ma") {
                         Button { onEditMAs() } label: {
                             row("Moving averages…", detail: "\(store.movingAverages.count) on chart")
                         }.buttonStyle(.plain)
                     }
                     #endif
+                    if !builtinMatches.isEmpty {
+                        Text("Moving averages and volume").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 6)
+                        ForEach(builtinMatches, id: \.key) { b in
+                            Button { store.addBuiltin(b.key) } label: {
+                                row(b.name, detail: store.hasBuiltin(b.key) ? "added" : b.short)
+                            }.buttonStyle(.plain)
+                        }
+                    }
                     section("On the price chart", matches.filter(\.overlay))
                     section("Below the chart", matches.filter { !$0.overlay })
                 }

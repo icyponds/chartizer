@@ -229,10 +229,9 @@ pub extern "C" fn cz_chart_set_studies(h: *mut Session, shorts: *const c_char) {
 #[no_mangle]
 pub extern "C" fn cz_chart_toggle_study(h: *mut Session, short: *const c_char, on: i32) {
     let v = s(short);
+    // The built-in ones (MA, Vol) too.
     with(h, |c| {
-        if let Some(k) = StudyKind::ALL.iter().find(|k| k.short() == v) {
-            c.toggle_study(*k, on != 0)
-        }
+        c.toggle_short(&v, on != 0);
     });
 }
 
@@ -830,13 +829,14 @@ pub fn live_quote(c: &mut Session) {
     c.set_live_quote(&sym, q);
 }
 
-/// Picker contents as JSON: `{"intervals":[…],"types":[…],"studies":[[short,name],…]}`.
+/// Picker contents as JSON: `{"intervals":[…],"types":[…],"studies":[[short,name],…]}` (the built-in moving averages
+/// and volume first).
 #[no_mangle]
 pub extern "C" fn cz_catalog() -> *mut c_char {
     let v = serde_json::json!({
         "intervals": session::PICKER_INTERVALS.iter().map(|i| i.name()).collect::<Vec<_>>(),
         "types": ChartType::ALL.iter().map(|t| t.name()).collect::<Vec<_>>(),
-        "studies": session::pickable_studies().map(|k| [k.short(), k.name()]).collect::<Vec<_>>(),
+        "studies": session::BUILTIN_STUDIES.iter().map(|(_, short, name)| [*short, *name]).chain(session::pickable_studies().map(|k| [k.short(), k.name()])).collect::<Vec<_>>(),
     });
     out(v.to_string())
 }

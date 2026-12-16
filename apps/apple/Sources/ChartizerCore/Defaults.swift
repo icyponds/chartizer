@@ -31,6 +31,8 @@ enum Defaults {
         }
     }
     static let studies: [Study] = []
+    /// The Volume indicator is on a new chart (an indicator like the others: it can be removed and added back).
+    static let volume: Bool = core["volume"] as? Bool ?? true
     static let chartStyle: ChartStyle = {
         guard let o = core["chartStyle"], let d = try? JSONSerialization.data(withJSONObject: o) else { return ChartStyle() }
         return (try? JSONDecoder().decode(ChartStyle.self, from: d)) ?? ChartStyle()

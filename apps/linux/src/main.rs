@@ -1,7 +1,7 @@
 //! Chartizer for Linux: GTK 4 and libadwaita on the shared Rust core. The chart is the core's draw list painted with
 //! Cairo; everything around it (header bar, sidebar, menus) is native libadwaita.
 //!
-//! Debug hooks: CHARTIZER_SYMBOL, CHARTIZER_INTERVAL, CHARTIZER_STUDIES (short names, comma-separated),
+//! Debug hooks: CHARTIZER_SYMBOL, CHARTIZER_INTERVAL, CHARTIZER_STUDIES (short names, comma-separated; -Vol / -MA take the volume / the averages off),
 //! CHARTIZER_DEMO=1 (generated bars, no network), CHARTIZER_SCREENSHOT=<file.png> (saves the window once the chart
 //! has loaded and the app has settled, ci.rs, then quits; CHARTIZER_SCREENSHOT_DELAY=ms: at least that long after the
 //! bars), CHARTIZER_READY=<file> (written once settled), CHARTIZER_HOVER=x,y (a crosshair for screenshots), CHARTIZER_DARK=1, CHARTIZER_MCP=1 (the AI
@@ -676,6 +676,31 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
     }
     ind_box.append(&ind_settings);
     ind_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    // The moving averages and the volume first: indicators like the others, on (checked) until removed.
+    let builtin_checks: Rc<RefCell<Vec<(&'static str, gtk::CheckButton)>>> = Rc::default();
+    for (key, _, name) in session::BUILTIN_STUDIES {
+        let cb = gtk::CheckButton::builder().label(name).active(state.borrow().s.has_builtin(key)).margin_start(10).margin_end(10).build();
+        builtin_checks.borrow_mut().push((key, cb.clone()));
+        let (state, ui) = (state.clone(), ui.clone());
+        cb.connect_toggled(move |b| {
+            if ui.syncing.get() {
+                return;
+            }
+            let prefs = {
+                let mut st = state.borrow_mut();
+                let hidden = st.s.prefs.hidden.clone();
+                st.s.set_builtin(key, b.is_active(), None);
+                hidden != st.s.prefs.hidden
+            };
+            if prefs {
+                crate::prefs::save(&state);
+            }
+            settings::save(&state);
+            ui.area.queue_draw();
+        });
+        ind_box.append(&cb);
+    }
+    ind_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let study_checks: Rc<RefCell<Vec<(chartizer_core::indicators::StudyKind, gtk::CheckButton)>>> = Rc::default();
     for kind in session::pickable_studies() {
         let on = state.borrow().s.studies.iter().any(|s| s.study.kind == kind);
@@ -698,9 +723,12 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
     }
 
     {
-        let (state, ui2, checks) = (state.clone(), ui.clone(), study_checks.clone());
+        let (state, ui2, checks, builtins) = (state.clone(), ui.clone(), study_checks.clone(), builtin_checks.clone());
         *ui.refresh_studies.borrow_mut() = Some(Rc::new(move || {
             ui2.syncing.set(true);
+            for (k, cb) in builtins.borrow().iter() {
+                cb.set_active(state.borrow().s.has_builtin(k));
+            }
             for (k, cb) in checks.borrow().iter() {
                 cb.set_active(state.borrow().s.studies.iter().any(|s| s.study.kind == *k));
             }

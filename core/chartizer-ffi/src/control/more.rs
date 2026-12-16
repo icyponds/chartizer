@@ -830,7 +830,7 @@ fn layer_studies(s: &Session) -> Vec<lay::LayerStudy<'_>> {
 }
 
 fn layers_present(s: &Session) -> Vec<String> {
-    lay::present(&layer_studies(s), !s.averages.is_empty(), &s.compare_symbols)
+    lay::present(&layer_studies(s), !s.averages.is_empty(), s.volume, &s.compare_symbols)
 }
 
 fn layers_resolve(order: &[String], present: &[String], s: &Session) -> Vec<String> {

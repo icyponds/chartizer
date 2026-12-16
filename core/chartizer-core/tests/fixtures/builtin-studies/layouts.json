@@ -1,0 +1,33 @@
+{
+  "current" : "C1000000-0000-4000-8000-000000000001",
+  "includeSymbol" : false,
+  "layouts" : [
+    {
+      "autoScale" : true,
+      "chartStyle" : {
+        "type" : "Candles"
+      },
+      "extendedHours" : true,
+      "hidden" : [
+        "volume"
+      ],
+      "id" : "C1000000-0000-4000-8000-000000000001",
+      "interval" : "D",
+      "inverted" : false,
+      "logScale" : false,
+      "movingAverages" : [
+        {
+          "colorHex" : "#7FE85A",
+          "id" : "E2000000-0000-4000-8000-000000000001",
+          "kind" : "EMA",
+          "length" : 20
+        }
+      ],
+      "name" : "Swing",
+      "percentScale" : false,
+      "studies" : [
+
+      ]
+    }
+  ]
+}

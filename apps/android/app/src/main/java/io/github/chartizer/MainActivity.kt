@@ -234,6 +234,8 @@ class ChartModel(dark: Boolean, val filesDir: File) {
 
     fun toggleStudy(short: String, on: Boolean) {
         edit { Core.lib.cz_chart_toggle_study(it, short, if (on) 1 else 0) }
+        // The moving averages and the volume (built in): removing one forgets that it was hidden.
+        if (short.uppercase() in setOf("MA", "VOL")) syncHiddenPref()
         afterSettingsChange()
         if (on) loadExtrasLater()
     }
@@ -257,6 +259,8 @@ class ChartModel(dark: Boolean, val filesDir: File) {
     /** The indicators on the chart as the core describes them (Session::command "studies"). */
     var studyInfo by mutableStateOf(org.json.JSONArray())
     var averages by mutableStateOf(org.json.JSONArray())
+    /** The moving averages and the volume: on the chart or not, hidden, their titles (Session::command "builtins"). */
+    var builtins by mutableStateOf(org.json.JSONArray())
     /** Drawing tool, magnet and selection (Session::command "drawState"). */
     var drawState by mutableStateOf(JSONObject())
     /** Compare symbols with colors and changes, and the scale (Session::command "compares"). */
@@ -282,7 +286,9 @@ class ChartModel(dark: Boolean, val filesDir: File) {
         }
         cmd("studies")?.let { studyInfo = org.json.JSONArray(it) }
         cmd("averages")?.let { averages = org.json.JSONArray(it) }
-        studies = (0 until studyInfo.length()).map { studyInfo.getJSONObject(it).getString("short").uppercase() }.toSet()
+        cmd("builtins")?.let { builtins = org.json.JSONArray(it) }
+        studies = (0 until studyInfo.length()).map { studyInfo.getJSONObject(it).getString("short").uppercase() }.toSet() +
+            (0 until builtins.length()).map { builtins.getJSONObject(it) }.filter { it.optBoolean("on") }.map { it.getString("short").uppercase() }
         cmd("drawState")?.let { drawState = JSONObject(it) }
         cmd("compares")?.let { compares = JSONObject(it) }
         refresh()

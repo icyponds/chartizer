@@ -11,7 +11,6 @@ import androidx.compose.material.icons.filled.FlipToFront
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -55,7 +54,8 @@ fun ChartModel.seriesTitle(key: String): String {
     return key.removePrefix("cmp:")
 }
 
-/** Removes it (the volume is hidden), saving the chart and, for the volume, prefs.json. */
+/** Removes it (the volume and the moving averages are indicators: removed too), saving the chart and, when it was
+ *  hidden, prefs.json. */
 fun ChartModel.removeSeries(key: String) {
     val r = cmd("removeSeries", "key" to key)?.let { JSONObject(it) } ?: return
     selectedSeries = null
@@ -66,6 +66,17 @@ fun ChartModel.removeSeries(key: String) {
 private fun ChartModel.hiddenNow(): JSONArray =
     commandOn(handle, JSONObject().put("cmd", "prefs"))?.optJSONArray("chart.hidden") ?: JSONArray()
 
+/** prefs.json "chart.hidden" from the chart's (after a built-in indicator was removed). */
+fun ChartModel.syncHiddenPref() = setPref(JSONObject().put("chart.hidden", hiddenNow()))
+
+/** Shows or hides a built-in indicator ("ma", "volume"), saved in prefs.json "chart.hidden". */
+fun ChartModel.setBuiltinShown(key: String, shown: Boolean) {
+    val now = hiddenNow()
+    val next = JSONArray((0 until now.length()).map { now.getString(it) }.filter { it != key } + if (shown) emptyList() else listOf(key))
+    setPref(JSONObject().put("chart.hidden", next))
+    afterSettingsChange()
+}
+
 /** A move ("front", "forward", "backward", "back"), or Reset order; saved in prefs.json chart.layers. */
 fun ChartModel.moveLayer(key: String?, move: String?) {
     val o = if (key == null) JSONObject().put("cmd", "moveLayer").put("reset", true) else JSONObject().put("cmd", "moveLayer").put("key", key).put("move", move)
@@ -73,7 +84,7 @@ fun ChartModel.moveLayer(key: String?, move: String?) {
     if (r.optBoolean("ok")) setPref(JSONObject().put("chart.layers", r.optJSONArray("layers") ?: JSONArray()))
 }
 
-/** The selection's bar over the chart: its name, Visual order, Remove (Hide for the volume) and Deselect. */
+/** The selection's bar over the chart: its name, Visual order, Remove and Deselect. */
 @Composable
 fun SelectionBar(model: ChartModel, modifier: Modifier = Modifier) {
     val key = model.selectedSeries ?: return
@@ -88,9 +99,9 @@ fun SelectionBar(model: ChartModel, modifier: Modifier = Modifier) {
                 VisualOrderMenu(model, if (key.startsWith("ma:")) "ma" else key, order) { order = false }
             }
             TextButton(onClick = { model.removeSeries(key) }) {
-                Icon(if (key == "volume") Icons.Filled.VisibilityOff else Icons.Filled.Delete, null)
+                Icon(Icons.Filled.Delete, null)
                 Spacer(Modifier.width(4.dp))
-                Text(if (key == "volume") "Hide" else "Remove")
+                Text("Remove")
             }
             IconButton(onClick = { model.selectSeries(null) }) { Icon(Icons.Filled.Close, "Deselect") }
         }

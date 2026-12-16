@@ -18,6 +18,8 @@ struct FirstRunState {
     var showLocalTime: Bool
     var rightMargin: Int
     var layerOrder: [String]
+    /// The Volume indicator is on.
+    var volume = true
 }
 
 extension Store {
@@ -26,7 +28,7 @@ extension Store {
                                           watchlists: watchlists, appearance: appearance, lightTheme: lightTheme, darkTheme: darkTheme,
                                           chartStyle: chartStyle, logScale: logScale, percentScale: percentScale, inverted: inverted,
                                           autoScale: autoScale, extendedHours: extendedHours, chartTimeZone: chartTimeZone,
-                                          showLocalTime: showLocalTime, rightMargin: rightMargin, layerOrder: layerOrder))
+                                          showLocalTime: showLocalTime, rightMargin: rightMargin, layerOrder: layerOrder, volume: volumeOn))
     }
 
     /// ui_state.rs `first_run_report`: each check against the shipped defaults, and the differences.
@@ -39,6 +41,7 @@ extension Store {
             "showLocalTime": s.showLocalTime, "rightMargin": s.rightMargin, "layerOrder": s.layerOrder,
         ]
         state["symbol"] = s.symbol
+        if !s.volume { state["volume"] = false }
         state["movingAverages"] = s.movingAverages.map { (m: MovingAverage) -> [String: Any] in
             var d: [String: Any] = ["kind": m.kind.rawValue, "length": m.length, "colorHex": m.colorHex]
             d["source"] = m.source?.rawValue; d["offset"] = m.offset

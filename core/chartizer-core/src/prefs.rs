@@ -68,6 +68,7 @@ pub fn shipped() -> Value {
         "settingsSection": SETTINGS_SECTION,
         "interval": crate::session::defaults::INTERVAL.name(),
         "movingAverages": mas,
+        "volume": crate::session::defaults::VOLUME,
         "locked": false, "logScale": false, "percentScale": false, "inverted": false, "autoScale": true,
         "extendedHours": EXTENDED_HOURS,
         "flashTicks": FLASH_TICKS,

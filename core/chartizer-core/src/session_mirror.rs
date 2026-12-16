@@ -168,6 +168,11 @@ impl Session {
             if s["movingAverages"].is_array() {
                 self.set_averages(&s["movingAverages"]);
             }
+            match s["volume"].as_bool() {
+                Some(b) => self.volume = b,
+                None if s["studies"].is_array() => self.volume = true,
+                None => {}
+            }
             if let Some(d) = s["drawings"].as_array() {
                 self.chart.drawings = d.iter().filter_map(crate::drawings::Drawing::from_json).collect();
                 self.drawings.insert(self.symbol.clone(), self.chart.drawings.clone());
