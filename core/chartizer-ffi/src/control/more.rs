@@ -1392,9 +1392,8 @@ fn bundle(ctx: &mut Ctx, name: &str, a: &Args) -> R {
     let mut changed = vec![];
     for (f, remote) in files {
         let local_path = dir.join(sync::local_name(&f));
-        let local = chartizer_core::userfile::read(&local_path).unwrap_or_default();
-        let merged = if local.trim().is_empty() { remote.clone() } else { sync::merge_json(None, &local, &remote, true, sync::local_only(&f)).map_err(|e| e.to_string())? };
-        if !sync::equal_text(Some(&merged), Some(&local)) {
+        let local = chartizer_core::userfile::read(&local_path);
+        if let Some(merged) = sync::import_file(&f, local.as_deref(), &remote).map_err(|e| e.to_string())? {
             chartizer_core::userfile::save(&local_path, &merged).map_err(|e| e.to_string())?;
             changed.push(f);
         }

@@ -18,7 +18,7 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
 }
 
 const FNS: &[&str] = &[
-    "wlLoad", "wlSave", "wlDefaults", "wlApply", "wlSections", "syncPlan", "syncMerge", "syncExport", "syncImport", "syncFiles",
+    "wlLoad", "wlSave", "wlDefaults", "wlApply", "wlSections", "syncPlan", "syncMerge", "syncExport", "syncImport", "syncImportFile", "syncFiles",
     "layoutsText", "layoutsApply", "sameSetup", "gridNormalized", "gridMoved", "gridEqual", "gridPresets", "gridName",
     "strategiesLoad", "strategiesText", "strategySave", "strategyDelete", "portfoliosLoad", "portfoliosText", "portfolioName",
     "themesText", "themeUniqueName", "themeNormalize", "themeExport", "themeBuiltins", "themeApply", "themeColors",
@@ -104,6 +104,9 @@ fn run(f: &str, v: &Value) -> R {
             Ok(json!({"text": sync::export_bundle(&files)}))
         }
         "syncImport" => sync::import_bundle(st(&v["text"])).map(|f| json!({"files": f.iter().map(|(n, t)| json!([n, t])).collect::<Vec<_>>()})).ok_or_else(|| "Not a Chartizer settings file".to_string()),
+        // One file of an export merged into this device's copy: `{"name","local"?,"remote"}` → `{"text": what to write | null
+        // when nothing changes}` (sync::import_file).
+        "syncImportFile" => sync::import_file(st(&v["name"]), v["local"].as_str(), st(&v["remote"])).map(|t| json!({"text": t})).map_err(|e| e.to_string()),
         "syncFiles" => Ok(json!({"files": sync::FILES.iter().map(|(n, lo)| json!([n, lo])).collect::<Vec<_>>()})),
         "layoutsText" => Ok(json!({"text": ly::swift_layouts_text(&parsed(&v["contents"])?)})),
         "layoutsApply" => {
