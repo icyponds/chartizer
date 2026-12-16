@@ -202,37 +202,51 @@ pub fn pane_intervals(v: &Value) -> Result<Value, String> {
     Ok(json!({"intervals": iv, "own": own, "shared": shared}))
 }
 
-/// show_event_card on a shell: the bubble meant among the active chart's `eventSpots` (the session's), as the Mac's
-/// chart picks it (of the type asked, the nearest to the date, within 4 days; next_earnings without a date: the nearest
-/// to now). `args` are the checked ones (`validate`). Answers {"spot": the bubble or null, "shown": what the Mac
-/// answers ("earnings 2026-01-29", "not found on screen")}.
+/// show_event_card on a shell: the bubble meant among the active chart's `eventSpots` (the session's; the Mac passes
+/// its own chart's bubbles the same way), of the type asked, the nearest to the date, within 4 days; next_earnings
+/// without a date: the next-earnings bubble wherever it is in view. `args` are the checked ones (`validate`). Answers
+/// {"spot": the bubble, "shown": "earnings 2026-01-29"}, or {"spot": null, "missing": why, for the agent: which bubbles
+/// are in view} when none is meant (the shell answers that as an error).
 pub fn event_card(spots: &Value, args: &Value, now: f64) -> Value {
     let kind = match args["type"].as_str() {
         Some("next_earnings") => Some("upcoming"),
         Some(k) => Some(k),
         None => None,
     };
+    let dated = args["date"].as_str().is_some();
     // The Mac reads the date as midnight UTC.
     let at = args["date"].as_str().and_then(|d| parse_time(&json!(d))).unwrap_or(now);
     let day = |t: f64| iso(t)[..10].to_string();
-    let best = spots
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|s| kind.is_none_or(|k| s["kind"] == k))
-        .filter_map(|s| s["time"].as_f64().map(|t| (s, t)))
+    let name = |k: Option<&str>| match k {
+        Some("dividend") => "dividend",
+        Some("upcoming") => "next earnings",
+        _ => "earnings",
+    };
+    let all: Vec<(&Value, f64)> = spots.as_array().into_iter().flatten().filter_map(|s| s["time"].as_f64().map(|t| (s, t))).collect();
+    let best = all
+        .iter()
+        .filter(|(s, _)| kind.is_none_or(|k| s["kind"] == k))
         .min_by(|a, b| (a.1 - at).abs().total_cmp(&(b.1 - at).abs()))
-        .filter(|(_, t)| (t - at).abs() < 4.0 * 86_400.0 || day(*t) == day(at));
+        .filter(|(_, t)| (kind == Some("upcoming") && !dated) || (t - at).abs() < 4.0 * 86_400.0 || day(*t) == day(at));
     match best {
-        Some((s, t)) => {
-            let k = match s["kind"].as_str() {
-                Some("dividend") => "dividend",
-                Some("upcoming") => "next earnings",
-                _ => "earnings",
+        Some((s, t)) => json!({"spot": s, "shown": format!("{} {}", name(s["kind"].as_str()), day(*t))}),
+        None => {
+            let what = match kind {
+                Some(k) => format!("{} bubble", name(Some(k))),
+                None => "earnings or dividend bubble".into(),
             };
-            json!({"spot": s, "shown": format!("{k} {}", day(t))})
+            let near = if kind == Some("upcoming") && !dated { String::new() } else { format!(" within 4 days of {}", day(at)) };
+            let mut seen: Vec<String> = all.iter().map(|(s, t)| format!("{} {}", name(s["kind"].as_str()), day(*t))).collect();
+            seen.dedup();
+            let shown = if seen.is_empty() {
+                "none is in view (scroll or zoom the chart, or check get_events)".to_string()
+            } else {
+                let n = seen.len();
+                let list = if n > 8 { format!("{} … {}", seen[..4].join(", "), seen[n - 4..].join(", ")) } else { seen.join(", ") };
+                format!("in view: {list}")
+            };
+            json!({"spot": null, "missing": format!("No {what} in view{near}; {shown}")})
         }
-        None => json!({"spot": null, "shown": "not found on screen"}),
     }
 }
 

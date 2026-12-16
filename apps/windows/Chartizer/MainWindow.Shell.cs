@@ -201,7 +201,9 @@ public sealed partial class MainWindow
                     var off = cells.Count > 1 && active < frames.Count ? frames[active] : new Windows.Foundation.Rect();
                     eventFly = EventCard(spot, (double)spot["x"]! + off.X, (double)spot["y"]! + off.Y);
                 }
-                return ShellOk(pick?["shown"]?.DeepClone() ?? "not found on screen");
+                // None meant: the core says why and which bubbles are in view.
+                if ((string?)pick?["missing"] is string why) return ControlError(why);
+                return ShellOk(pick?["shown"]?.DeepClone() ?? "");
             }
             case "open_settings":
             {

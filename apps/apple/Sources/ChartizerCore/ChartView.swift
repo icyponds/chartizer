@@ -371,13 +371,22 @@ struct ChartView: View {
         .onChange(of: store.eventCardRequest) { _, r in
             guard paneEditable, let r else { return }
             if r.hide { eventPopover = nil; return }
-            guard let f = frame(ref.plot) else { return }
-            let cal = Calendar(identifier: .gregorian)
-            eventPopover = markerSpots(f, ref.plot).filter { r.kind == nil || $0.kind == r.kind }
-                .min { abs($0.date.timeIntervalSince(r.date)) < abs($1.date.timeIntervalSince(r.date)) }
-                .flatMap { abs($0.date.timeIntervalSince(r.date)) < 4 * 86400 || cal.isDate($0.date, inSameDayAs: r.date) ? $0 : nil }
-            if eventPopover == nil { store.eventCardShown = "not found on screen" }
+            guard let f = frame(ref.plot) else { store.eventCardReply = ["missing": "The chart isn't drawn yet: try again"]; return }
+            // The core picks the bubble (control::event_card, as on Linux and Windows): of the type asked, the nearest
+            // to the date within 4 days; next_earnings without a date: that bubble wherever it is in view.
+            let spots = markerSpots(f, ref.plot)
+            let items: [[String: Any]] = spots.enumerated().map { k, p in
+                ["kind": p.kind == .dividend ? "dividend" : p.kind == .upcoming ? "upcoming" : "earnings", "time": p.date.timeIntervalSince1970, "i": k]
+            }
+            let pick = RustCore.call("eventCard", ["spots": items, "args": r.args])
+            if let k = (pick?["spot"] as? [String: Any])?["i"] as? Int, spots.indices.contains(k) {
+                eventPopover = spots[k]
+                store.eventCardReply = ["shown": pick?["shown"] as? String ?? ""]
+            } else {
+                store.eventCardReply = ["missing": pick?["missing"] as? String ?? "No earnings or dividend bubble in view"]
+            }
         }
+        // The card open now (get_state's event_card): closed by a click or Esc too.
         .onChange(of: eventPopover) { _, p in
             guard paneEditable else { return }
             store.eventCardShown = p.map { "\($0.kind == .dividend ? "dividend" : $0.kind == .upcoming ? "next earnings" : "earnings") \($0.date.formatted(.iso8601.year().month().day()))" }

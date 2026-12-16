@@ -50,6 +50,11 @@ fn dispatch(f: &str, v: &Value) -> R {
         "exprCombine" => expr_combine(v),
         "analyze" => analyze(v),
         "portfolioBuild" => portfolio_build(v),
+        // show_event_card: the bubble meant among the chart's (control::event_card, as Linux and Windows pick it).
+        "eventCard" => {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+            Ok(crate::control::event_card(&v["spots"], &v["args"], now))
+        }
         // The book "PF:" symbols chart through the router (PortfolioBook.set): `{"text"}` (portfolios.json's text).
         "portfoliosSet" => {
             let f = chartizer_core::portfolios::PortfoliosFile::parse_swift(st(&v["text"])).ok_or("text")?;

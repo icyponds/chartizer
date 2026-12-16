@@ -91,7 +91,10 @@ final class Store {
     var showFuturesNames = LocalPrefs.shared.bool("watchlist.futuresNames") {
         didSet { LocalPrefs.shared.set(showFuturesNames, forKey: "watchlist.futuresNames") }
     }
+    /// The event card open on the live chart ("dividend 2026-11-12"; get_state's event_card).
     @ObservationIgnored var eventCardShown: String?
+    /// The live chart's answer to the last show_event_card: ["shown": what it opened] or ["missing": why nothing].
+    @ObservationIgnored var eventCardReply: [String: String]?
     var movingAverages: [MovingAverage] = [] { willSet { noteUserChange() } didSet { save() } }
     /// The Volume indicator is on the live chart (saved in settings.json as `"volume": false` when removed).
     var volumeOn: Bool = Defaults.volume { willSet { if newValue != volumeOn { noteUserChange() } } didSet { if oldValue != volumeOn { scheduleUISave() } } }
