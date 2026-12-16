@@ -488,17 +488,33 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
     overlay.add_overlay(&scale_capsule.widget);
 
     let header = adw::HeaderBar::new();
-    header.pack_start(&search);
+    // The header's left-hand controls in one row that scrolls sideways when the window is short of room: the header's
+    // minimum width then stays below the window's, so the window never lays its content out wider than itself (a
+    // window with breakpoints ignores its content's minimum size and clips what's wider: the price axis and its tags
+    // went past the right edge at 1360 px).
+    let start = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let start_scroll = gtk::ScrolledWindow::builder()
+        .child(&start)
+        .hscrollbar_policy(gtk::PolicyType::External)
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_width(true)
+        .propagate_natural_height(true)
+        .min_content_width(48)
+        .build();
+    header.pack_start(&start_scroll);
+    // No window title in the middle, which would take width from the controls (the window manager still has it).
+    header.set_show_title(false);
+    start.append(&search);
     let tf_box = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     // The chips scroll sideways when the header is short of room, so the buttons after them stay on screen.
     let chips_scroll = gtk::ScrolledWindow::builder().child(&tf.chips).hscrollbar_policy(gtk::PolicyType::External).vscrollbar_policy(gtk::PolicyType::Never).propagate_natural_width(true).min_content_width(120).build();
     tf_box.append(&chips_scroll);
     tf_box.append(&tf.picker);
-    header.pack_start(&tf_box);
-    header.pack_start(&type_drop);
-    header.pack_start(&ind_btn);
+    start.append(&tf_box);
+    start.append(&type_drop);
+    start.append(&ind_btn);
     let settings_btn = gtk::Button::builder().icon_name("emblem-system-symbolic").tooltip_text("Indicator and moving average settings").build();
-    header.pack_start(&settings_btn);
+    start.append(&settings_btn);
     let content = adw::ToolbarView::new();
     content.add_top_bar(&header);
     content.set_content(Some(&overlay));
@@ -545,11 +561,11 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
     timeframes::install(&state, &ui);
     scale::install(&state, &ui);
     let style_btn = style::button(&state, &ui);
-    header.pack_start(&style_btn);
+    start.append(&style_btn);
     let compare_btn = compare::button(&state, &ui);
-    header.pack_start(&compare_btn);
+    start.append(&compare_btn);
     let feed_btn = feeds::button(&state, &ui);
-    header.pack_start(&feed_btn);
+    start.append(&feed_btn);
     let layout_btn = grid::layout_button(&state, &ui);
     let grid_btn = grid::grid_button(&state, &ui);
     // The primary menu: Settings (Ctrl+,).

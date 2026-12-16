@@ -181,3 +181,41 @@ fn theme_colors_and_the_debug_hook() {
     m.mirror(&json!({"theme": classic}));
     assert_eq!(m.chart.theme.extended_color(), "#FF9800");
 }
+
+/// The last-price and "Extended …" tags end at the chart's right edge, whatever its width: the extended tag, wider than
+/// the price axis, grows left into the plot (the shells show the whole draw list only when their chart view is as wide
+/// as the size they render it at; a Linux window laid out wider than itself cut both tags).
+#[test]
+fn tags_stay_inside_the_chart() {
+    use chartizer_core::chart::{measure_text, Anchor, Face, Seg, Weight, AXIS_WIDTH};
+    let mut s = session(Interval::D1);
+    s.set_live_quote("AVGO", Some(quote(Some("post"))));
+    for w in [1360.0, 1098.0, 760.0, 420.0] {
+        let ops = s.render(w, 600.0);
+        let (mut tags, mut right) = (0, 0.0f64);
+        for o in &ops {
+            match o {
+                Op::Fill { path, .. } => {
+                    for g in path {
+                        if let Seg::Rect(r) = g {
+                            right = right.max(r.x + r.w);
+                        }
+                    }
+                }
+                Op::Text { text, x, size, weight, face, anchor: Anchor::Leading, .. } if text.starts_with("Extended ") || text == "349.95" => {
+                    tags += 1;
+                    let end = x + measure_text(text, *size, *weight, *face).0;
+                    assert!(end <= w - 6.0 + 1e-9, "{w}: {text} ends at {end}");
+                    if text.starts_with("Extended ") {
+                        let tw = measure_text(text, *size, Weight::Semibold, Face::Digits).0 + 12.0;
+                        assert!(tw > AXIS_WIDTH, "the label is wider than the axis, so the tag grows into the plot");
+                        assert!((x - 6.0 - (w - tw)).abs() < 1e-9, "{w}: the extended tag ends at the right edge");
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(tags, 2, "{w}: both tags drawn");
+        assert!(right <= w + 1e-9, "{w}: a fill ends at {right}");
+    }
+}
