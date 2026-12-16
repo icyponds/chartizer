@@ -1,78 +1,28 @@
 #!/bin/bash
-# Builds the Mac app (the Swift package in apps/apple) into ./dist/Chartizer.app, or into $CHARTIZER_DIST/Chartizer.app
-# when that is set (a scratch folder, so a test build doesn't replace an installed copy).
-#   ./build.sh --install   builds in a temporary folder and moves the app to /Applications/Chartizer.app (replacing
-#                          the one there; refused while it is running), leaving no copy in the project.
-# Needs Xcode Command Line Tools (xcode-select --install) and, for the Rust core
-# (required: the platform-neutral logic, core/), rustup with the macOS targets (scripts/build-rust-core.sh says
-# which are missing).
+# Builds one of the apps: each app's own script (apps/<app>/build.sh) does the work with its platform's usual tools,
+# the same commands CI runs (.github/workflows), and says what is missing when this machine can't build it.
+#   ./build.sh mac [--install]   the Mac app → dist/Chartizer.app (apps/apple/build.sh). --install builds in a temporary
+#                                folder and installs /Applications/Chartizer.app (refused while it runs), no copy left
+#                                in the project: the way to update the Mac app.
+#   ./build.sh ios [sim]         the iPhone / iPad app → dist/Chartizer-iOS.ipa, unsigned; sim: dist/Chartizer-iOS-sim.app
+#                                (apps/apple/build-ios.sh)
+#   ./build.sh linux [--check]   the Linux app → apps/linux/target/release/chartizer (apps/linux/build.sh)
+#   ./build.sh windows           the Windows app, on Windows (Git Bash) → apps/windows/Chartizer/bin/… (apps/windows/build.sh)
+#   ./build.sh android           the Android app → apps/android/app/build/outputs/apk/debug/app-debug.apk (apps/android/build.sh)
+# CHARTIZER_DIST=<dir> puts the mac and ios builds in <dir> instead of dist (a test build in a scratch folder).
+# ./clean.sh removes build output the same way.
 set -euo pipefail
 cd "$(dirname "$0")"
-PKG=apps/apple
-BUILD=$PKG/.build
-INSTALL=0
-case "${1:-}" in
-  --install) INSTALL=1 ;;
-  "") ;;
-  *) echo "usage: ./build.sh [--install]" >&2; exit 2 ;;
+usage() {
+  sed -n '4,12p' "$0" | sed 's/^# \{0,1\}//' >&2
+}
+app=${1:-}
+case $app in
+  mac) shift; exec apps/apple/build.sh "$@" ;;
+  ios) shift; exec apps/apple/build-ios.sh "$@" ;;
+  linux|windows|android) shift; exec "apps/$app/build.sh" "$@" ;;
+  -h|--help) usage; exit 0 ;;
+  "") echo "usage: ./build.sh mac|ios|linux|windows|android [options]" >&2; usage; exit 2 ;;
+  --install) echo "error: ./build.sh needs the app first: ./build.sh mac --install" >&2; exit 2 ;;
+  *) echo "error: unknown app '$app'" >&2; echo "usage: ./build.sh mac|ios|linux|windows|android [options]" >&2; usage; exit 2 ;;
 esac
-DEST=/Applications/Chartizer.app
-if [[ $INSTALL == 1 ]]; then
-  if pgrep -qf "^$DEST/Contents/MacOS/Chartizer( |$)"; then
-    echo "error: $DEST is running: quit Chartizer, then run ./build.sh --install again." >&2
-    exit 1
-  fi
-  DIST=$(mktemp -d "${TMPDIR:-/tmp}/chartizer-install.XXXXXX")
-  trap 'rm -rf "$DIST"' EXIT
-else
-  DIST=${CHARTIZER_DIST:-dist}
-fi
-if [[ "${CHARTIZER_RUST_CORE:-}" == "0" ]]; then
-  echo "error: CHARTIZER_RUST_CORE=0 (the Swift-only app) is gone: the app needs the Rust core." >&2
-  exit 1
-fi
-scripts/build-rust-core.sh macos
-swift build -c release --arch arm64 --disable-index-store --package-path "$PKG" --scratch-path "$BUILD"
-APP=$DIST/Chartizer.app
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$PKG/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
-cp "$BUILD/release/Chartizer" "$APP/Contents/MacOS/Chartizer"
-strip -x "$APP/Contents/MacOS/Chartizer" || true
-# SwiftPM records the deployment target as the SDK version too, which makes macOS run the app in its compatibility
-# look (no Liquid Glass). Record the SDK it was really built with.
-SDKV=$(xcrun --show-sdk-version)
-vtool -set-build-version macos 14.0 "$SDKV" -replace -output "$APP/Contents/MacOS/Chartizer" "$APP/Contents/MacOS/Chartizer"
-# The MCP bridge for AI agents is the Rust one (core/chartizer-mcp), the same as on Linux and Windows.
-MCP_TARGET=${CARGO_TARGET_DIR:-$PWD/core/target}
-env -u SDKROOT MACOSX_DEPLOYMENT_TARGET=14.0 PATH="$HOME/.cargo/bin:$PATH" \
-  cargo build -q --release --manifest-path core/Cargo.toml -p chartizer-mcp --target aarch64-apple-darwin
-cp "$MCP_TARGET/aarch64-apple-darwin/release/chartizer-mcp" "$APP/Contents/MacOS/chartizer-mcp"
-strip -x "$APP/Contents/MacOS/chartizer-mcp" || true
-cat > "$APP/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Chartizer</string>
-  <key>CFBundleIdentifier</key><string>local.chartizer</string>
-  <key>CFBundleExecutable</key><string>Chartizer</string>
-  <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
-  <key>NSHighResolutionCapable</key><true/>
-</dict></plist>
-PLIST
-codesign --force -s - "$APP"
-du -sh "$APP"
-if [[ $INSTALL == 1 ]]; then
-  if pgrep -qf "^$DEST/Contents/MacOS/Chartizer( |$)"; then
-    echo "error: Chartizer was opened during the build: quit it, then run ./build.sh --install again." >&2
-    exit 1
-  fi
-  rm -rf "$DEST"
-  ditto "$APP" "$DEST"
-  echo "Installed $DEST"
-else
-  echo "Built $APP"
-fi

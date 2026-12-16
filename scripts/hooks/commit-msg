@@ -7,16 +7,17 @@
 root=$(git rev-parse --show-toplevel)
 staged=$(git diff --cached --name-only)
 msg=$(grep -v '^#' "$1")
-# Each shell's UI: "<platform>|<path regex>". The Mac's MCP server (Control.swift, *Commands.swift) isn't UI; the code
-# shared by the Mac and the iPhone apps counts for both.
+# Each shell's UI: "<platform>|<path regex>". The Mac's MCP server (Control.swift, *Commands.swift) and each app's
+# build and clean scripts (apps/<app>/build.sh, clean.sh) aren't UI; the code shared by the Mac and the iPhone apps
+# counts for both.
 touched=""
 has() { echo "$staged" | grep -E "$1" | grep -qvE "$2"; }
 has '^apps/apple/Sources/Chartizer/' 'Control\.swift$|Commands\.swift$' && touched="$touched Mac"
 has '^apps/apple/Sources/ChartizerCore/' '^$' && touched="$touched Mac iPhone"
 has '^apps/apple/Sources/ChartizerMobile/' '^$' && touched="$touched iPhone"
-has '^apps/linux/' '^$' && touched="$touched Linux"
-has '^apps/windows/' '^$' && touched="$touched Windows"
-has '^apps/android/' '^$' && touched="$touched Android"
+has '^apps/linux/' '^apps/linux/(build|clean)\.sh$' && touched="$touched Linux"
+has '^apps/windows/' '^apps/windows/(build|clean)\.sh$' && touched="$touched Windows"
+has '^apps/android/' '^apps/android/(build|clean)\.sh$' && touched="$touched Android"
 touched=$(echo $touched | tr ' ' '\n' | sort -u | tr '\n' ' ' | sed 's/ $//')
 n=$(echo "$touched" | wc -w | tr -d ' ')
 if [ "$n" -gt 0 ] && [ "$n" -lt 5 ]; then

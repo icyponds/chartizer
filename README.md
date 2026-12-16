@@ -159,13 +159,13 @@ Build (needs Xcode with the iOS platform, `brew install xcodegen`, and rustup wi
 [Build](#build); the Xcode project builds the Rust core in a build phase):
 
 ```sh
-./build-ios.sh          # unsigned dist/Chartizer-iOS.ipa, for sideloading
-./build-ios.sh sim      # dist/Chartizer-iOS-sim.app for the simulator
+./build.sh ios          # unsigned dist/Chartizer-iOS.ipa, for sideloading
+./build.sh ios sim      # dist/Chartizer-iOS-sim.app for the simulator
 ```
 
 Install on your phone, either way:
 
-- **Xcode** (simplest): run `./build-ios.sh` once (it generates `apps/apple/ios/ChartizerMobile.xcodeproj`), open that project,
+- **Xcode** (simplest): run `./build.sh ios` once (it generates `apps/apple/ios/ChartizerMobile.xcodeproj`), open that project,
   select the ChartizerMobile target → Signing & Capabilities → Team: your Apple ID (a free "Personal Team" works),
   plug in the phone, pick it as the destination and press Run. On the phone, turn on Settings → Privacy & Security →
   Developer Mode, and trust your developer profile under Settings → General → VPN & Device Management.
@@ -199,6 +199,23 @@ Every app needs Rust ([rustup](https://rustup.rs)): the core is compiled into ea
 (`.github/workflows/`: `apple.yml`, `linux.yml`, `windows.yml`, `android.yml`, plus `core.yml` for the core's
 tests) and uploads downloadable builds and screenshots.
 
+From the repository root, `./build.sh <app>` builds one app and `./clean.sh <app>` removes its build output. Each app's
+folder has its own `build.sh` and `clean.sh` (`apps/apple` also `build-ios.sh`), which run that platform's usual tools,
+the same commands as CI, and say what is missing when this machine can't build it:
+
+```sh
+./build.sh mac [--install]   # Mac app (apps/apple/build.sh)
+./build.sh ios [sim]         # iPhone / iPad app (apps/apple/build-ios.sh)
+./build.sh linux [--check]   # Linux app (apps/linux/build.sh); --check: cargo check only, also on a Mac
+./build.sh windows           # Windows app, on Windows from Git Bash (apps/windows/build.sh)
+./build.sh android           # Android app (apps/android/build.sh)
+./clean.sh mac|ios|apple|linux|windows|android|core|all   # removes that build output inside the project, prints the space freed
+```
+
+`./build.sh` and `./clean.sh` with no argument print their usage. `./clean.sh` removes only regenerable output inside
+the repository (never the installed app, your settings or anything tracked by git); `core` is `core/target`, `all`
+is every app, the core and `dist`.
+
 ### Mac and iPhone
 
 The Swift package is `apps/apple`; the scripts run from the repository root. Requires macOS 14+, the Swift toolchain
@@ -210,15 +227,15 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aar
 ```
 
 ```sh
-./build.sh          # builds dist/Chartizer.app (builds the Rust core first: scripts/build-rust-core.sh)
-./build.sh --install   # builds and moves it to /Applications/Chartizer.app (refused while Chartizer runs); no copy left in dist
-CHARTIZER_DIST=/tmp/out ./build.sh   # the same as the first, into /tmp/out/Chartizer.app (./build-ios.sh takes it too)
-./clean.sh          # removes apps/apple/.build, apps/apple/build, the generated iOS project and dist (not /Applications)
+./build.sh mac          # builds dist/Chartizer.app (builds the Rust core first: scripts/build-rust-core.sh)
+./build.sh mac --install   # builds and moves it to /Applications/Chartizer.app (refused while Chartizer runs); no copy left in dist
+CHARTIZER_DIST=/tmp/out ./build.sh mac   # the same as the first, into /tmp/out/Chartizer.app (./build.sh ios takes it too)
+./clean.sh apple        # removes apps/apple/.build, apps/apple/build, the generated iOS project, the Apple Rust targets' output and the apps in dist (not /Applications)
 open dist/Chartizer.app
 ```
 
 `swift build --package-path apps/apple` / `swift test --package-path apps/apple` need
-`apps/apple/build/rust/ChartizerFFI.xcframework` (made by `scripts/build-rust-core.sh macos` or `./build.sh`) and stop
+`apps/apple/build/rust/ChartizerFFI.xcframework` (made by `scripts/build-rust-core.sh macos` or `./build.sh mac`) and stop
 with a message saying so when it is missing. The Swift code is the shell (views, windows, menus, platform services)
 over the core.
 
@@ -226,9 +243,10 @@ over the core.
 
 ```sh
 sudo apt install libgtk-4-dev libadwaita-1-dev     # or your distribution's GTK 4 and libadwaita packages
-cd apps/linux && cargo build --release              # target/release/chartizer
-cd ../../core && cargo build --release -p chartizer-mcp   # the AI-control bridge, shipped beside the app
+./build.sh linux    # apps/linux/target/release/chartizer, and core/target/release/chartizer-mcp (the AI-control bridge, shipped beside the app)
 ```
+
+It runs `cargo build --release` in `apps/linux`, then `cargo build --release -p chartizer-mcp` in `core`.
 
 CI also packages an AppImage and a tarball (`linux.yml`).
 
@@ -237,10 +255,12 @@ CI also packages an AppImage and a tarball (`linux.yml`).
 Needs Visual Studio's MSBuild with the Windows App SDK (or the .NET 8 SDK) and Rust:
 
 ```sh
-cd core && cargo build --release -p chartizer-ffi -p chartizer-mcp   # chartizer_ffi.dll, chartizer-mcp.exe
-cd ../apps/windows/Chartizer
-msbuild Chartizer.csproj /restore /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64
+./build.sh windows    # from Git Bash: apps/windows/Chartizer/bin/…/Chartizer.exe
 ```
+
+It runs `cargo build --release -p chartizer-ffi -p chartizer-mcp` in `core` (chartizer_ffi.dll, chartizer-mcp.exe),
+then `msbuild Chartizer.csproj -restore -p:Configuration=Release -p:Platform=x64 -p:RuntimeIdentifier=win-x64` in
+`apps/windows/Chartizer` (MSBuild from PATH, or found through Visual Studio's vswhere).
 
 The app is unpackaged and self-contained; CI uploads it as a zip (`windows.yml`). Windows draws flag emoji as two
 letters, so the app bundles the flags it can show as small images (`Assets/Flags`, [THIRD_PARTY.md](THIRD_PARTY.md)).
@@ -250,9 +270,12 @@ letters, so the app bundles the flags it can show as small images (`Assets/Flags
 Needs the Android SDK and NDK, Gradle and `cargo install cargo-ndk`:
 
 ```sh
-cd core && cargo ndk -t arm64-v8a -t x86_64 -P 28 -o ../apps/android/app/src/main/jniLibs build --release -p chartizer-ffi
-cd ../apps/android && gradle assembleDebug       # app/build/outputs/apk/debug/
+./build.sh android    # apps/android/app/build/outputs/apk/debug/app-debug.apk
 ```
+
+It runs `cargo ndk -t arm64-v8a -t x86_64 -P 28 -o ../apps/android/app/src/main/jniLibs build --release -p chartizer-ffi`
+in `core`, then `gradle --no-daemon assembleDebug` in `apps/android` (`ANDROID_HOME` and `ANDROID_NDK_HOME`, or
+Android Studio's default SDK folder).
 
 ### Checks
 

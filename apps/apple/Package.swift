@@ -3,13 +3,13 @@ import PackageDescription
 import Foundation
 
 // The platform-neutral logic runs on the Rust core (core/ at the repository root), linked from
-// build/rust/ChartizerFFI.xcframework in this package (apps/apple), which scripts/build-rust-core.sh makes (./build.sh runs it first). It is required: most of that logic has no Swift copy.
+// build/rust/ChartizerFFI.xcframework in this package (apps/apple), which scripts/build-rust-core.sh makes (./build.sh mac runs it first). It is required: most of that logic has no Swift copy.
 let root = Context.packageDirectory
 guard FileManager.default.fileExists(atPath: root + "/build/rust/ChartizerFFI.xcframework/Info.plist") else {
     fatalError("""
 
         build/rust/ChartizerFFI.xcframework is missing: the app needs the Rust core (core/).
-        From the repository root: scripts/build-rust-core.sh macos (needs rustup and the Apple targets it names), or run ./build.sh.
+        From the repository root: scripts/build-rust-core.sh macos (needs rustup and the Apple targets it names), or run ./build.sh mac.
 
         """)
 }

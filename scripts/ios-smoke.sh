@@ -1,11 +1,11 @@
 #!/bin/sh
 # iOS smoke test: a fresh install on a new, throwaway simulator must start with the shipped defaults (the same as the
 # Mac: Defaults.swift, LocalWatchlists.defaults) and open each tab. Builds the simulator app first unless SKIP_BUILD=1;
-# the app is taken from $CHARTIZER_DIST (default dist), where ./build-ios.sh sim puts it.
+# the app is taken from $CHARTIZER_DIST (default dist), where ./build.sh ios sim puts it.
 # Usage: scripts/ios-smoke.sh [device type, default "iPhone 18 Pro"]
 cd "$(dirname "$0")/.." || exit 1
 set -e
-[ "$SKIP_BUILD" = 1 ] || ./build-ios.sh sim >/dev/null 2>&1 || { echo "FAIL: the iOS simulator app did not build (./build-ios.sh sim)"; exit 1; }
+[ "$SKIP_BUILD" = 1 ] || ./build.sh ios sim >/dev/null 2>&1 || { echo "FAIL: the iOS simulator app did not build (./build.sh ios sim)"; exit 1; }
 APP=${CHARTIZER_DIST:-dist}/Chartizer-iOS-sim.app; BID=io.github.icypools.chartizer
 [ -d "$APP" ] || { echo "No $APP"; exit 1; }
 RT=$(xcrun simctl list runtimes | grep -o 'com.apple.CoreSimulator.SimRuntime.iOS-[0-9-]*' | tail -1)

@@ -3,16 +3,25 @@
 A charting app on one Rust core (`core/`) with five native apps: Mac and iPhone (SwiftUI, `apps/apple`), Linux
 (GTK 4 / libadwaita, `apps/linux`), Windows (WinUI 3, `apps/windows`) and Android (Compose, `apps/android`). The core
 has the logic; each app is a native shell over it. What each platform has: `docs/parity.md`. Build the Mac app with
-`./build.sh` (produces `dist/Chartizer.app`; for a test build set `CHARTIZER_DIST=<scratch dir>`, which
-`./build-ios.sh` takes too). The owner's installed copy is `/Applications/Chartizer.app`, put there by
-`./build.sh --install` (builds in a temporary folder, refused while it runs, leaves no copy in the project): only on the
-owner's say, never as a test step; the Swift package is `apps/apple`
-(`swift test --package-path apps/apple`).
+`./build.sh mac` (produces `dist/Chartizer.app`; for a test build set `CHARTIZER_DIST=<scratch dir>`, which
+`./build.sh ios` takes too). The owner's installed copy is `/Applications/Chartizer.app`, put there by
+`./build.sh mac --install` (builds in a temporary folder, refused while it runs, leaves no copy in the project): only on
+the owner's say, never as a test step (`CHARTIZER_INSTALL_DIR=<scratch dir>` installs there instead of /Applications,
+for testing the install itself); the Swift package is `apps/apple` (`swift test --package-path apps/apple`).
+Building and cleaning: `./build.sh mac|ios|linux|windows|android [options]` and
+`./clean.sh mac|ios|apple|linux|windows|android|core|all` (no argument: usage) run each app's own `build.sh` /
+`clean.sh` in its folder (`apps/apple/build.sh`, `apps/apple/build-ios.sh`, `apps/apple/clean.sh`, `apps/linux/…`,
+`apps/windows/…`, `apps/android/…`), which use the same commands as the app's CI workflow and say what is missing
+on a machine without that platform's tools (`./build.sh linux --check` type-checks the Linux app on a Mac). The clean
+scripts remove only regenerable output inside the repository (scripts/clean-lib.sh refuses anything outside it or
+tracked by git) and print the space freed; CI's workflows call `./build.sh <app>` too, so keep the scripts and the
+workflows in step.
 
 ## Layout
 
 - `core/`: the Rust core (Cargo workspace, below). `apps/linux`, `apps/windows`, `apps/android`: the other shells,
-  each painting the core's chart draw list with its own 2D API.
+  each painting the core's chart draw list with its own 2D API. Each app folder (`apps/apple` too) holds its
+  `build.sh` and `clean.sh`; the root `build.sh` / `clean.sh` only dispatch to them.
 - `apps/apple/Sources/ChartizerCore`: code shared by the Mac and iOS apps (data feeds, models, Store, charts, financials,
   options, curves, agent undo state). Must compile for both: platform differences go through `Platform.swift`
   or `#if os(macOS)`.
@@ -27,10 +36,10 @@ owner's say, never as a test step; the Swift package is `apps/apple`
   stays the Store's; the watchlist, layout, theme, portfolio and settings commands go the same way, without a chart
   too: `runOnFiles`, `takeFiles`; the undo tools run on the core's edit history, `runOnHistory`). SwiftPM builds it
   as one module together with ChartizerCore, so nothing needs `public`.
-- `core/chartizer-mcp`: the stdio bridge for MCP clients (Rust; `./build.sh` puts it in the app bundle as
+- `core/chartizer-mcp`: the stdio bridge for MCP clients (Rust; `./build.sh mac` puts it in the app bundle as
   `Contents/MacOS/chartizer-mcp`; the Linux and Windows builds ship the same binary).
 - `apps/apple/Sources/ChartizerMobile`: the iOS app's shell (tab bar: watchlists, chart, search, settings). Project in
-  `apps/apple/ios/project.yml` (XcodeGen); `./build-ios.sh` builds an unsigned .ipa, `./build-ios.sh sim` a simulator app.
+  `apps/apple/ios/project.yml` (XcodeGen); `./build.sh ios` builds an unsigned .ipa, `./build.sh ios sim` a simulator app.
   Debug hooks: `CHARTIZER_TAB=chart|search|settings`, `CHARTIZER_SHEET=options|financials|curve|indicators|style|portfolio|ma|study`, `CHARTIZER_SETTINGS_PAGE=<section>`, `CHARTIZER_OPTIONS_PAGE=strategy`, `CHARTIZER_SCROLL=bottom`, `CHARTIZER_UITEST=<file>` (state probe for UI tests), `CHARTIZER_FAKE_TICKS=1` (pass them with
   `SIMCTL_CHILD_` in front to `xcrun simctl launch`). iOS has no MCP server.
 
@@ -61,7 +70,7 @@ owner's say, never as a test step; the Swift package is `apps/apple`
 - AI-control answers: `scripts/control-compare.py both <socket a> <socket b> <dir>` drives two test copies (old and new
   build, started at the same time) through the same ~270 calls (every command, bad and missing arguments, errors) and
   compares the answers (numbers within 2 % for live data; run-to-run ids masked); `record` / `compare` keep one run.
-- Linked against the macOS 26+ SDK (build.sh records it with vtool), a copy launched in the background (`open -g`)
+- Linked against the macOS 26+ SDK (apps/apple/build.sh records it with vtool), a copy launched in the background (`open -g`)
   opens no window until it gets a reopen event: `osascript -e 'tell application id "<bundle id>" to reopen'`.
 - Test copies go through `scripts/test-copy.sh` only: `start <name> [app] [-- KEY=VALUE …]` copies the built app
   (default `dist/Chartizer.app`, never the installed one; it builds nothing) to `.test-copies/<name>/` (gitignored) with bundle id
@@ -150,7 +159,7 @@ once per clone: the commit-msg hook refuses a commit that changes the UI of some
 (`apps/apple/Sources/Chartizer` other than the MCP server, `apps/apple/Sources/ChartizerCore` for Mac and iPhone, `apps/apple/Sources/ChartizerMobile`,
 `apps/linux`, `apps/windows`, `apps/android`) without a `Parity: …` line; when it touches one shell only, that line
 must name the other platforms or a docs/parity.md exception changed in the same commit. Core, docs, CI and script
-changes need no line. The commit and push hooks run check-dod. `scripts/ios-ui-tests.sh` runs the gesture UI tests
+changes (the apps' `build.sh` / `clean.sh` included) need no line. The commit and push hooks run check-dod. `scripts/ios-ui-tests.sh` runs the gesture UI tests
 (apps/apple/ios/UITests: long-press menus, layouts, drawing, pinch zoom, axis stretch, payoff zoom, broker help, tick flash) on a
 throwaway simulator; `SHOTS=<dir>` keeps their screenshots. `scripts/ios-smoke.sh` installs the iOS app on a fresh
 throwaway simulator, checks its first-run state against the shipped defaults (debug hook `CHARTIZER_SELFTEST=1`) and
@@ -172,7 +181,7 @@ opens each tab.
   each row's cell shares); Android takes them as intent extras) and uploads downloadable builds.
 - Mac and iOS run on the same Rust core, which is required (`apps/apple/Sources/ChartizerCore/RustCore.swift`, RustCorePure.swift):
   `scripts/build-rust-core.sh` builds `apps/apple/build/rust/ChartizerFFI.xcframework` (static, needs rustup + the Apple targets;
-  skips slices whose sources didn't change), `./build.sh` and the Xcode project's "Rust core" build phase run it,
+  skips slices whose sources didn't change), `./build.sh mac` and the Xcode project's "Rust core" build phase run it,
   apps/apple/Package.swift stops with a message when it is missing. No platform-neutral logic has a Swift copy left (bars,
   indicators, MAs, VWAP, symbol rules, instruments, time zones, futures names, option math and strategies, option chain
   parsing and pricing, the strategy builder (presets, legs) and the options view's logic (chain table, payoff chart numbers), formula values, magnet, the price chart's visual order (layers.rs, which the core's draw list follows too), the chart's viewport (viewport.rs: bars in view, auto-fit and price scales, zoom / pan / price-axis gestures; ChartViewport.swift), the chart's axes and crosshair (axis.rs: price and time labels, the crosshair's bar and price tag, the grid sync bar; in the core's draw list), the legend's numbers (legend.rs: the bar read, its change, compare values; `cz_legend_values`), drawings' geometry and edits (drawings.rs: time ↔ bar index, outlines, hit tests matching Core Graphics' stroke, handle and body drags; ChartDrawings.swift, `cz_drawing`; the tests reach `cz_chart_axes`, `cz_pane_scale` and the outlines through apps/apple/Tests/ChartizerTests/ChartWrappers.swift), compare lines and event bars (chart.rs `align_compare` / `compare_tag`, events.rs `index_events`; ChartSeries.swift), indicator panes (panes.rs: heights, positions, the pane under a point, value scales; ChartPanes.swift), symbol search, financials parsing and merging (Swift only fetches), the

@@ -2,7 +2,7 @@ name: Windows app
 on:
   push:
     branches: [main, "work/**"]
-    paths: ["core/**", "apps/windows/**", ".github/workflows/windows.yml"]
+    paths: ["core/**", "apps/windows/**", "build.sh", ".github/workflows/windows.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,13 +18,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
-      - name: Rust core DLL
-        working-directory: core
-        run: cargo build --release -p chartizer-ffi -p chartizer-mcp
       - uses: microsoft/setup-msbuild@v2
-      - name: Build
-        working-directory: apps/windows/Chartizer
-        run: msbuild Chartizer.csproj /restore /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /v:minimal
+      # apps/windows/build.sh: the Rust core DLL and chartizer-mcp (cargo, in core), then msbuild Chartizer.csproj
+      # (Release, x64, win-x64).
+      - name: Build (Rust core DLL and app)
+        shell: bash
+        run: ./build.sh windows
       - name: Screenshots
         shell: pwsh
         working-directory: apps/windows/Chartizer

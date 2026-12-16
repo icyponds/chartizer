@@ -1,2 +1,4 @@
 # Fixtures and goldens are compared byte for byte: keep LF on every checkout (Windows CI too).
 core/** text=auto eol=lf
+# Shell scripts too: bash on Windows (Git Bash, ./build.sh windows in CI) refuses CRLF.
+*.sh text eol=lf

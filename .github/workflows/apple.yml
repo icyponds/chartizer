@@ -8,7 +8,7 @@ name: Mac and iOS
 on:
   push:
     branches: [main, "work/**"]
-    paths: ["apps/apple/**", "core/**", "build.sh", "build-ios.sh", "scripts/**", ".github/workflows/apple.yml"]
+    paths: ["apps/apple/**", "core/**", "build.sh", "scripts/**", ".github/workflows/apple.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -53,7 +53,7 @@ jobs:
       - name: Definition of done
         run: scripts/check-dod.sh
       - name: Mac app
-        run: ./build.sh && ls -la dist
+        run: ./build.sh mac && ls -la dist
       - name: Mac app size budget
         run: scripts/size-budget.sh dist/Chartizer.app
 
@@ -85,7 +85,7 @@ jobs:
           [ "${{ steps.rustlib.outputs.cache-hit }}" = true ] && find apps/apple/build/rust -type f -exec touch {} + && echo "Rust core from the cache"
           scripts/build-rust-core.sh ios-simulator
       - name: iOS app (simulator)
-        run: ./build-ios.sh sim
+        run: ./build.sh ios sim
       - name: iOS smoke test
         run: |
           DT=$(xcrun simctl list devicetypes | grep -o '^iPhone [0-9]* Pro (' | tail -1 | sed 's/ ($//')

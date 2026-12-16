@@ -2,7 +2,7 @@
 # Test copies of the Mac app that keep everything they write inside this checkout and leave nothing under ~/Library.
 #
 #   scripts/test-copy.sh start <name> [app path] [-- KEY=VALUE ...]
-#       Copies the app (default: dist/Chartizer.app from ./build.sh; builds nothing) to .test-copies/<name>/Chartizer.app
+#       Copies the app (default: dist/Chartizer.app from ./build.sh mac; builds nothing) to .test-copies/<name>/Chartizer.app
 #       with bundle id local.chartizer.tc-<name>, signs it ad hoc, turns on AI control in its own prefs.json and
 #       launches it hidden (CHARTIZER_HIDDEN=1) with CHARTIZER_DATA_DIR=.test-copies/<name>/data plus any KEY=VALUE
 #       debug hooks. Prints its pid and control socket; drive it with
@@ -48,7 +48,7 @@ socket_of() {
 # Copies, re-identifies and signs the app; writes the copy's prefs.json. Sets APP, DATA, SOCK, BID.
 prepare() {
   local name=$1 src=${2:-$ROOT/dist/Chartizer.app}
-  [[ -d "$src/Contents/MacOS" ]] || die "no app at $src (run ./build.sh, or pass an app path)"
+  [[ -d "$src/Contents/MacOS" ]] || die "no app at $src (run ./build.sh mac, or pass an app path)"
   BID=$(bid_of "$name")
   [[ -z "$(pid_of "$name")" ]] || die "$name is already running (scripts/test-copy.sh stop $name)"
   APP="$TC/$name/Chartizer.app"; DATA="$TC/$name/data"; SOCK=$(socket_of "$name")

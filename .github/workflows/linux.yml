@@ -2,7 +2,7 @@ name: Linux app
 on:
   push:
     branches: [main, "work/**"]
-    paths: ["core/**", "apps/linux/**", ".github/workflows/linux.yml"]
+    paths: ["core/**", "apps/linux/**", "build.sh", ".github/workflows/linux.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,12 +22,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/linux
-      - name: Build
-        working-directory: apps/linux
-        run: cargo build --release
-      - name: Build chartizer-mcp
-        working-directory: core
-        run: cargo build --release -p chartizer-mcp
+      # apps/linux/build.sh: cargo build --release in apps/linux, then chartizer-mcp in core.
+      - name: Build (app and chartizer-mcp)
+        run: ./build.sh linux
       - name: AI control (MCP)
         working-directory: apps/linux
         env:

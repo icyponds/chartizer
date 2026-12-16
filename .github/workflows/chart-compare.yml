@@ -35,7 +35,11 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Build both apps
         run: |
-          for v in old new; do (cd $v && scripts/build-rust-core.sh macos && CHARTIZER_DIST="$GITHUB_WORKSPACE/apps-$v" ./build.sh); done
+          # Commits from before apps/apple/build.sh (the per-app build scripts) take ./build.sh without the app.
+          for v in old new; do
+            (cd $v && scripts/build-rust-core.sh macos && if [ -f apps/apple/build.sh ]; then app=mac; else app=; fi \
+              && CHARTIZER_DIST="$GITHUB_WORKSPACE/apps-$v" ./build.sh $app)
+          done
           ls apps-old apps-new
       - name: Compare
         env:
