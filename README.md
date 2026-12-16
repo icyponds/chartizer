@@ -12,22 +12,26 @@ toolkit, so it looks and behaves like a native app there:
 
 | Platform | App | Toolkit | Look |
 |---|---|---|---|
-| Mac (macOS 14+) | `apps/apple` (Swift package) | SwiftUI | Liquid Glass on macOS 26, materials before |
+| Mac (macOS 14+, Apple silicon) | `apps/apple` (Swift package) | SwiftUI | Liquid Glass on macOS 26, materials before |
 | iPhone and iPad (iOS 17+) | `apps/apple/ios` (XcodeGen project) | SwiftUI | Liquid Glass on iOS 26 |
 | Linux | `apps/linux` (Rust) | GTK 4 + libadwaita | GNOME / Adwaita |
 | Windows 10 / 11 | `apps/windows` (C#) | WinUI 3, Win2D | Fluent, Mica |
 | Android 9+ | `apps/android` (Kotlin) | Jetpack Compose | Material 3 |
 
 Every feature lands on all five in the same change, unless a platform is left out for a recorded reason.
-[docs/parity.md](docs/parity.md) lists every feature and where it stands on each platform.
-By design, AI control is on the Mac, Linux and Windows only, and Interactive Brokers needs a computer.
+[docs/parity.md](docs/parity.md) lists every feature, where it stands on each platform and the reason for each
+exception (all of them on the phones, listed under [Features](#features)).
 
 ## Features
 
-Every feature is on all five apps: Mac, iPhone and iPad, Linux, Windows and Android. The exceptions, all on the
-phones: no several windows or window tabs, no keyboard shortcuts, no AI control, no Interactive Brokers (its gateway
-runs on a computer), up to 4 charts per window on the iPhone (6 on the iPad), and on the iPhone the drawing tools
-don't fold to one button. Each app uses its platform's own design. [docs/parity.md](docs/parity.md) has the full table; [docs/features.md](docs/features.md) has the details.
+Every feature is meant to be on all five apps: Mac, iPhone and iPad, Linux, Windows and Android. The deliberate
+exceptions, all on the phones: no several windows or window tabs, no keyboard shortcuts, no AI control, no Interactive
+Brokers (its gateway runs on a computer), up to 4 charts per window on the iPhone (6 on the iPad), and on the iPhone
+the drawing tools don't fold to one button. Each app uses its platform's own design.
+
+Checked so far (December 2026): the list below was seen working in the Mac app; on the iPhone, Linux, Windows and
+Android it is being checked against screenshots and tests, and any line not seen working there will be marked here.
+[docs/parity.md](docs/parity.md) has the full table; [docs/features.md](docs/features.md) has the details.
 
 **Charts**
 - 13 chart types: candles, bars, line, area, baseline, Heikin-Ashi and more
@@ -96,14 +100,16 @@ don't fold to one button. Each app uses its platform's own design. [docs/parity.
 
 ## iPhone and iPad
 
-The iOS app (iOS 17+) shares the Mac app's data feeds, charts, financials, options and futures curves
-(`apps/apple/Sources/ChartizerCore`), with a tab bar: **Watchlists**, **Chart**, **Search**, **Settings**. From a chart, the
-buttons at the top open options, financials and the futures curve; the sliders button has indicators, chart type and
-style, and scale options. Pinch to zoom, drag to pan, long-press a watchlist row for more, swipe to remove.
-Settings and watchlists are saved on the device. There is no AI control on the iPhone (nor on Android): the
-owner's decision, so the app adds no new way into the phone.
+The iOS app (iOS 17+, iPhone and iPad) shares the Mac app's Swift code for data, charts, financials, options and
+futures curves (`apps/apple/Sources/ChartizerCore`) and the same Rust core, with a tab bar: **Watchlists**, **Chart**,
+**Search**, **Settings**. From a chart, the buttons at the top open the futures curve, the options chain, financials or
+the portfolio, when the symbol has them; the sliders button has undo and redo, indicators, chart type, grid and
+layouts, chart style, compare, portfolios and invert, and the buttons on the chart switch percent, log, extended
+hours and auto scale. Pinch to zoom, drag to pan, long-press a watchlist row for more, swipe to remove. Settings and
+watchlists are saved on the device. There is no AI control on the iPhone (nor on Android): a phone app gets no new
+way in.
 
-Build (needs Xcode with the iOS platform, `brew install xcodegen`, and rustup with the iOS targets: see
+Build (needs Xcode 26 or later with the iOS platform, `brew install xcodegen`, and rustup with the iOS targets: see
 [Build](#build); the Xcode project builds the Rust core in a build phase):
 
 ```sh
@@ -124,13 +130,15 @@ renew it. Your watchlists and settings stay on the phone.
 
 ## Sync between devices
 
-Settings → **Sync via iCloud Drive** (off by default) keeps watchlists, layouts, option strategies, chart settings and
-preferences the same on every device, through the folder iCloud Drive/Chartizer. On iPhone, pick that folder once in
-the Files picker. On Linux, Windows and Android, Settings → Sync syncs through a folder you pick (Dropbox, OneDrive,
-Syncthing, a mounted iCloud Drive …), with the same files and format, so all five can share one folder. It needs no paid developer account. Each device keeps its own copy, so it works offline; changes are
-merged item by item (a symbol added on one device and another removed on the other both count) and a copy of the
+Settings → **Sync via iCloud Drive** (off by default) keeps watchlists, layouts, option strategies, portfolios, custom
+themes, chart settings and preferences the same on every device, through the folder iCloud Drive/Chartizer. On
+iPhone, pick that folder once in the Files picker. On Linux, Windows and Android, Settings → Sync syncs through a
+folder you pick (Dropbox, OneDrive, Syncthing, a mounted iCloud Drive …), with the same files and format, so all five
+can share one folder. It needs no paid developer account. Each device keeps its own copy, so it works offline; changes
+are merged item by item (a symbol added on one device and another removed on the other both count) and a copy of the
 previous version is kept as `<file>.bak` in the folder. What a screen shows (symbol, timeframe, window sizes, tabs)
-stays per device. **Export settings…** / **Import…** (Mac and iPhone) do the same through a single file.
+stays per device, and so does the AI-control switch. **Export settings…** / **Import…** (on all five) do the same
+through a single file.
 
 A copy that doesn't read (cut short by a crash or a full disk, half synced) is never taken from the folder or sent to
 it. If one of your own files doesn't read when Chartizer opens it and sync is on, it is restored from the folder's
@@ -144,8 +152,10 @@ never a damaged copy kept aside, a temporary file or a `.bak`.
 ## Build
 
 Every app needs Rust ([rustup](https://rustup.rs)): the core is compiled into each of them. CI builds all five
-(`.github/workflows/`: `apple.yml`, `linux.yml`, `windows.yml`, `android.yml`, plus `core.yml` for the core's
-tests) and uploads downloadable builds and screenshots.
+(`.github/workflows/`: `apple.yml`, `linux.yml`, `windows.yml`, `android.yml`, plus `core.yml` for the core's tests on
+Linux, Windows and macOS, and `chart-compare.yml`, run by hand, to compare two builds' charts). Linux, Windows and
+Android upload downloadable builds and screenshots; the Mac and iPhone jobs build unsigned and upload the iOS
+screenshots.
 
 From the repository root, `./build.sh <app>` builds one app and `./clean.sh <app>` removes its build output. Each app's
 folder has its own `build.sh` and `clean.sh` (`apps/apple` also `build-ios.sh`), which run that platform's usual tools,
@@ -166,9 +176,10 @@ is every app, the core and `dist`.
 
 ### Mac and iPhone
 
-The Swift package is `apps/apple`; the scripts run from the repository root. Requires macOS 14+, the Swift toolchain
-(Xcode or Command Line Tools; Xcode and `brew install xcodegen` for the iPhone app, see
-[iPhone and iPad](#iphone-and-ipad)) and rustup with the Apple targets (the core is linked in as a static library):
+The Swift package is `apps/apple`; the scripts run from the repository root. The Mac app runs on macOS 14+ (Apple
+silicon); building it needs the macOS 26 SDK or later (Xcode 26+, or its Command Line Tools; Xcode and
+`brew install xcodegen` for the iPhone app, see [iPhone and iPad](#iphone-and-ipad)) and rustup with the Apple targets
+(the core is linked in as a static library):
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
@@ -189,6 +200,8 @@ over the core.
 
 ### Linux
 
+Needs GTK 4.12+ and libadwaita 1.5+ (Ubuntu 24.04 or newer, as in CI) and Rust:
+
 ```sh
 sudo apt install libgtk-4-dev libadwaita-1-dev     # or your distribution's GTK 4 and libadwaita packages
 ./build.sh linux    # apps/linux/target/release/chartizer, and core/target/release/chartizer-mcp (the AI-control bridge, shipped beside the app)
@@ -200,7 +213,8 @@ CI also packages an AppImage and a tarball (`linux.yml`).
 
 ### Windows
 
-Needs Visual Studio's MSBuild with the Windows App SDK (or the .NET 8 SDK) and Rust:
+Needs Windows 10 (2004) or later, Visual Studio 2022 or its Build Tools (MSBuild, the .NET 8 SDK) and Rust; the Windows
+App SDK and Win2D come from NuGet (`/restore`):
 
 ```sh
 ./build.sh windows    # from Git Bash: apps/windows/Chartizer/bin/…/Chartizer.exe
@@ -215,7 +229,9 @@ letters, so the app bundles the flags it can show as small images (`Assets/Flags
 
 ### Android
 
-Needs the Android SDK and NDK, Gradle and `cargo install cargo-ndk`:
+Needs JDK 17, the Android SDK and NDK (`ANDROID_NDK_HOME`), Gradle (CI uses 8.11.1; there is no wrapper) and
+`cargo install cargo-ndk`, with the Rust targets `aarch64-linux-android` and `x86_64-linux-android`
+(`rustup target add …`):
 
 ```sh
 ./build.sh android    # apps/android/app/build/outputs/apk/debug/app-debug.apk
@@ -238,17 +254,22 @@ a commit that changes the UI of some platforms but not all five needs a `Parity:
 All free; quotes may be delayed depending on the exchange. The same feeds on every platform (the core's
 chartizer-data).
 
-- Yahoo Finance: stock, ETF, index, futures and FX bars and quotes; estimates; dividends
-- SEC EDGAR: reported financials (10-Q / 10-K) and earnings dates
+- Yahoo Finance: stock, ETF, index, futures and FX bars and quotes; symbol search; option chains; estimates; dividends
+- SEC EDGAR: reported financials (10-Q / 10-K) and earnings dates. SEC answers only clients that give a contact
+  email: enter yours under Settings → Data Sources (it is sent to SEC only); without it there are no SEC financials or
+  earnings dates
 - Nasdaq: consensus EPS forecasts for later quarters and years
-- CNBC: government bond yields
+- CNBC: government bond yields (FRED or Yahoo when CNBC is down)
+- EIA: the second-month WTI settlement, which stands in for Yahoo's front-month crude oil on its expiry days
 - FRED (St. Louis Fed): economic series. Optional free API key (Settings → Data Sources; request one at
   fredaccount.stlouisfed.org/apikeys). The Mac and iPhone use FRED's free download first and the key's API only when
   that fails; on Linux, Windows and Android FRED blocks the free download, so FRED series need the key there. The key
   stays in the device's secure store.
 - Coinbase, Kraken, OKX, Binance, Hyperliquid (public market data): crypto bars and live ticks, perpetuals with
   funding and open interest
+- CoinMarketCap, CoinGecko, DefiLlama: crypto market caps and dominance (TOTAL, BTC.D and the like)
 - Deribit: DVOL, BTC and ETH options
+- Ticker logos: Financial Modeling Prep and Parqet (stocks), CoinCap (crypto)
 - Optionally your own brokerage accounts (below)
 
 Chartizer is a personal tool, not financial advice. Respect each source's terms of use.
@@ -268,16 +289,18 @@ Data Sources → Cache** shows its size and **Clear cache** empties it (settings
 ### Brokerage accounts (optional)
 
 Connect the brokerage accounts you have in **Settings → Data Sources**, on every platform. Interactive Brokers is
-first by default (Mac, Linux and Windows: its gateway runs on a computer), then Schwab, E*TRADE, tastytrade, Tradier and Alpaca; move them in any order. For stocks, ETFs and indices,
-each kind of data (quotes, chart history, option chains, symbol search) comes from the first connected broker, in the
-order you set, that offers it and carries the symbol; Yahoo fills in the rest, and the chart says which source served
-what ("E*TRADE quotes · Yahoo history"). Every broker is off until it is connected: its switch stays off and can't be
-used until you connect it with your keys or sign-in (the gear), which switches it on; disconnecting turns it off, and
-Reset to defaults switches every broker off (connections are kept). A broker that isn't connected makes no network
-request at all. Market data only: Chartizer never calls an order or account endpoint. Keys and
-sign-ins are kept in this device's secure store (Keychain, libsecret, Windows Credential Manager, Android Keystore),
-never in settings files, sync or the repository. None of them has
-been tried with a live account yet; each is built from its API reference and tested against recorded responses.
+first by default (Mac, Linux and Windows: its gateway runs on a computer), then Schwab, E*TRADE, tastytrade, Tradier
+and Alpaca; move them in any order. For stocks, ETFs and indices, each kind of data (quotes, chart history, option
+chains, symbol search) comes from the first connected broker, in the order you set, that offers it and carries the
+symbol; Yahoo fills in the rest, and the chart says which source served what ("E*TRADE quotes · Yahoo history").
+Every broker is off until it is connected: its switch stays off and can't be used until you connect it with your keys
+or sign-in (the gear), which switches it on; disconnecting turns it off, and Reset to defaults switches every broker
+off (connections are kept). A broker that isn't connected makes no network request at all. Market data only:
+Chartizer never calls an order, trade, position or balance endpoint (the one account call is IBKR's account list,
+which its gateway requires before it serves market data). Keys and sign-ins are kept in this device's secure store
+(Keychain, the Secret Service on Linux, Windows Credential Manager, an Android Keystore key), never in settings files,
+sync or the repository. None of them has been tried with a live account yet; each is built from its API reference
+and tested against recorded responses.
 
 **Freshest quote wins.** For a symbol a broker carries, Yahoo's quote is fetched as well, and the one whose newest
 trade or quote is latest is shown, judged from each source's own timestamp (E*TRADE's `timeOfLastTrade` /
@@ -300,7 +323,7 @@ price on the bar its trade falls in, by the trade's own time).
 | Schwab | real-time | yes, 20 years daily | chains | your app key and secret, then a browser sign-in; about every 7 days (Reconnect) |
 | Tradier | real-time | yes | chains with greeks | API access token |
 | Alpaca | IEX on the free plan (SIP if you pay) | yes | — | API key ID and secret |
-| Interactive Brokers (Mac, Linux, Windows) | your IBKR subscriptions | yes | — (Yahoo) | IBKR's Client Portal Gateway running on the Mac, signed in at https://localhost:5000 in the browser |
+| Interactive Brokers (Mac, Linux, Windows) | your IBKR subscriptions | yes | — (Yahoo) | IBKR's Client Portal Gateway running on the same computer, signed in at https://localhost:5000 in the browser |
 
 **When a sign-in ends.** Chartizer never stores or types your broker password, and never automates a broker's login
 page: you sign in on the broker's own page, in your browser. What it does instead: while the app runs it keeps sign-ins
@@ -348,12 +371,12 @@ Desktop only, since the gateway runs on the computer. Each broker's ⓘ in Setti
 ## AI control (MCP)
 
 On the Mac, Linux and Windows, Chartizer can be driven by an AI agent such as Claude Code or Claude Desktop through
-the Model Context Protocol. It is off by default. The iPhone and Android have no AI control (the owner's decision:
-no new way into the phone).
+the Model Context Protocol. It is off by default. The iPhone and Android have no AI control (no new way into the
+phone).
 
 1. In Chartizer, open Settings and turn on **Allow AI control (MCP)** (Settings → AI Control on the Mac; saved as
-   `aiControl` in prefs.json elsewhere; Reset to defaults turns it off). The app then listens on a local channel only
-   your user account can open. Nothing listens on the network:
+   `aiControl` in prefs.json, per device, never synced; Reset to defaults turns it off). The app then listens on a
+   local channel only your user account can open. Nothing listens on the network:
    - Mac: the socket `~/Library/Application Support/Chartizer/control.sock`
    - Linux: `$XDG_RUNTIME_DIR/chartizer/control.sock` (else `~/.config/chartizer/control.sock`; mode 0600 in a 0700
      folder)
@@ -440,10 +463,13 @@ control (MCP)" drives the Linux and Windows apps through them.
 ## Privacy
 
 - API keys, broker sign-ins and the FRED key are kept only in the operating system's secure store: the Keychain on
-  the Mac and iPhone, libsecret (Secret Service) on Linux, Credential Manager on Windows, an Android Keystore key on
-  Android. Never in settings files, sync, exports, AI control or the repository.
-- Market data only: Chartizer never calls an order or account endpoint of a broker.
+  the Mac and iPhone, the Secret Service (GNOME Keyring, KWallet) on Linux, Credential Manager on Windows, an Android
+  Keystore key on Android. Never in settings files, sync, exports, AI control or the repository.
+- Market data only: Chartizer never calls a broker's order, trade, position or balance endpoints (IBKR's gateway
+  needs its account list read first; nothing else of the account is asked).
 - AI control is off by default and local to your user account; nothing listens on the network.
+- The contact email for SEC is sent to SEC only. It is a setting in `prefs.json`, so it goes with that file into sync
+  and settings exports; AI control sees only whether it is set.
 - Settings, watchlists and layouts stay on the device unless you turn on sync (your own iCloud Drive or folder).
 - A damaged settings file is restored only from your own sync folder, and only while sync is on.
 
@@ -461,6 +487,7 @@ everywhere (Linux, Windows and Android keep `settings.json` as `chart.json`):
 - `watchlists.json`: your watchlists
 - `strategies.json`: saved option strategies
 - `portfolios.json`, `themes.json`: portfolios and custom themes
+- `windows.json` (Mac and iPhone) or `grid.json` (Linux, Windows, Android): the windows and chart grids; not synced
 
 A file that can't be read is never written over: Chartizer moves it aside as `<name>-damaged-<date and time>.json`
 in the same folder, tells you, and starts from the defaults for that file (or from your sync folder's copy, see
