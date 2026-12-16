@@ -140,6 +140,7 @@ pub(crate) fn reload(state: &Shared, ui: &Rc<Ui>, names: &[String]) {
     if has("prefs.json") {
         if let Some(v) = read("prefs.json").and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
             crate::prefs::apply_all(state, &v);
+            crate::prefs::load_study_defaults(state);
             crate::prefs::apply_appearance(state);
             crate::prefs::refresh_dependents(state, ui);
         }

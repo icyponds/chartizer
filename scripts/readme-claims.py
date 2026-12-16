@@ -355,7 +355,7 @@ def main():
         rsi = [s for s in st["indicators"] if s.get("short") == "RSI"]
         need(rsi and "9" in json.dumps(rsi[0]), short(rsi))
         return rsi
-    check("I6", "rsi-default-saved", i6)
+    both("I6", "rsi-default-saved", i6)
     try:
         m.call("update_indicator", {"id": "RSI", "reset": "shipped"})
         m.call("remove_indicator", {"id": "RSI"})

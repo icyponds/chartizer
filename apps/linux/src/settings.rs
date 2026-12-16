@@ -130,8 +130,18 @@ fn fill_studies_into(state: &Shared, ui: &Rc<Ui>, page: &adw::PreferencesPage, g
             let id = st["id"].as_str().unwrap_or_default().to_string();
             let g = adw::PreferencesGroup::builder().title(crate::esc(st["kind"].as_str().unwrap_or_default())).build();
             let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            let reset = gtk::Button::builder().label("Reset").css_classes(["flat"]).tooltip_text("Back to the defaults").build();
+            // "Save as my default", and Reset to my default / to the shipped default (DefaultButtons on the Mac).
+            let saved = state.borrow_mut().s.command(&json!({"cmd":"studyDefault","id":id}))["saved"] == true;
+            let save_default = gtk::Button::builder().label("Save as my default").css_classes(["flat"]).tooltip_text("New indicators of this kind start with these settings").build();
+            let to_mine = gtk::Button::builder().label("To my default").css_classes(["flat"]).visible(saved).build();
+            let to_shipped = gtk::Button::builder().label("To shipped default").css_classes(["flat"]).build();
+            let menu = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            menu.append(&to_mine);
+            menu.append(&to_shipped);
+            let popover = gtk::Popover::builder().child(&menu).build();
+            let reset = gtk::MenuButton::builder().label("Reset").css_classes(["flat"]).tooltip_text("Back to your default or the shipped one").popover(&popover).build();
             let remove = gtk::Button::builder().icon_name("user-trash-symbolic").css_classes(["flat"]).tooltip_text("Remove indicator").build();
+            actions.append(&save_default);
             actions.append(&reset);
             actions.append(&remove);
             g.set_header_suffix(Some(&actions));
@@ -176,13 +186,24 @@ fn fill_studies_into(state: &Shared, ui: &Rc<Ui>, page: &adw::PreferencesPage, g
             profile_rows(state, ui, &id, &st, &g);
             net_volume_rows(state, ui, &id, &st, &g);
             {
-                let (state, ui, id, page2, groups2) = (state.clone(), ui.clone(), id.clone(), page.clone(), groups.clone());
-                reset.connect_clicked(move |_| {
-                    cmd(&state, &ui, json!({"cmd":"updateStudy","id":id,"reset":true}));
-                    {
-                        let (state, ui, page, groups) = (state.clone(), ui.clone(), page2.clone(), groups2.clone());
-                        glib::idle_add_local_once(move || fill_studies_into(&state, &ui, &page, &groups));
-                    }
+                let (state, ui, id) = (state.clone(), ui.clone(), id.clone());
+                let to_mine2 = to_mine.clone();
+                save_default.connect_clicked(move |b| {
+                    let r = state.borrow_mut().s.command(&json!({"cmd":"saveStudyDefault","id":id}));
+                    crate::prefs::set_study_defaults(&state, &r["defaults"]);
+                    b.set_label("Saved");
+                    to_mine2.set_visible(true);
+                    ui.area.queue_draw();
+                });
+            }
+            for (button, to) in [(&to_mine, "mine"), (&to_shipped, "shipped")] {
+                let (state, ui, id, page2, groups2, popover) = (state.clone(), ui.clone(), id.clone(), page.clone(), groups.clone(), popover.clone());
+                button.connect_clicked(move |_| {
+                    popover.popdown();
+                    let r = cmd(&state, &ui, json!({"cmd":"resetStudy","id":id,"to":to}));
+                    crate::prefs::set_study_defaults(&state, &r["defaults"]);
+                    let (state, ui, page, groups) = (state.clone(), ui.clone(), page2.clone(), groups2.clone());
+                    glib::idle_add_local_once(move || fill_studies_into(&state, &ui, &page, &groups));
                 });
             }
             {

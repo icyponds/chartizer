@@ -39,6 +39,7 @@ fun ChartModel.loadPrefs(extra: String?, popup: String? = null) {
     loadCustomThemes()
     readUser(prefsFile)?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { applyPrefsAll(it) }
     extra?.let { e -> runCatching { JSONObject(e) }.getOrNull()?.let { applyPrefsAll(it) } }
+    loadStudyDefaults()
     if (popup == "theme-demo" || popup == "theme-edit") customThemeDemo()
     applyPrefsAll(JSONObject())
     loadCollapsed()
@@ -67,6 +68,20 @@ fun ChartModel.setCollapsed(next: Set<String>) {
 fun ChartModel.toggleCollapsed(section: String) {
     val k = "$listId|$section"
     setCollapsed(if (k in collapsed) collapsed - k else collapsed + k)
+}
+
+/** prefs.json "indicator.defaults" (the saved default per indicator kind, "Save as my default") into every chart; none
+ *  when the file has no such key. At start and after a sync. */
+fun ChartModel.loadStudyDefaults() {
+    applyPrefsAll(JSONObject().put("indicator.defaults", (rawPref("indicator.defaults") as? JSONObject) ?: JSONObject.NULL))
+}
+
+/** Writes the saved defaults a saveStudyDefault / resetStudy answer gives (none removes the key, as the Mac does) and
+ *  gives them to every chart, so new indicators there start from them too. */
+fun ChartModel.setStudyDefaults(answer: String?) {
+    val d = answer?.let { runCatching { JSONObject(it) }.getOrNull() }?.optJSONObject("defaults")
+    setRawPref("indicator.defaults", d)
+    applyPrefsAll(JSONObject().put("indicator.defaults", d ?: JSONObject.NULL))
 }
 
 /** Writes such a key (null removes it), keeping the rest of the file. */
@@ -195,6 +210,8 @@ fun SettingsScreen(model: ChartModel, demo: Boolean, startOnZones: Boolean = fal
             Box(Modifier.fillMaxWidth().padding(top = 24.dp), contentAlignment = Alignment.Center) {
                 OutlinedButton(onClick = {
                     model.cmd("resetPrefs")?.let { model.applyPrefsAll(JSONObject(it)) }
+                    // The saved indicator defaults go too (IndicatorDefaults.clearAll).
+                    model.setStudyDefaults(null)
                     model.setCollapsed(emptySet())
                     model.setRailFolded(false)
                     model.resetSync()

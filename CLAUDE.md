@@ -219,3 +219,8 @@ opens each tab.
   settings.json is read and written by ui_state.rs (Swift's decoder's rules; Swift builds `Store.UIState` from the
   core's normalized text), with the first-run report and indicator templates (SettingsModelTests, SettingsReadTests).
   The other platforms save it as chart.json in the Mac's encoding (`sync::overlay`).
+  The saved indicator defaults ("Save as my default", prefs.json "indicator.defaults") are read into each session with
+  the prefs (`Prefs::indicator_defaults`, not written back by `merge_into`): new indicators start from them
+  (`Session::new_study`); the Linux, Windows and Android shells run `studyDefault` / `saveStudyDefault` / `resetStudy`
+  and write the key the answer gives themselves. CI captures seed one with `CHARTIZER_PREFS` (Linux, Windows) or the
+  `raw_prefs` extra (Android).

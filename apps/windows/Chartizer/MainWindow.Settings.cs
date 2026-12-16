@@ -190,11 +190,29 @@ public sealed partial class MainWindow
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             head.Children.Add(new TextBlock { Text = (string?)st["kind"], Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"], VerticalAlignment = VerticalAlignment.Center });
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-            var reset = new Button { Content = "Reset" };
-            reset.Click += (_, _) => { Cmd(new { cmd = "updateStudy", id, reset = true }); Changed(); rebuild(); };
+            // "Save as my default", and Reset to my default / to the shipped default (DefaultButtons on the Mac).
+            var hasSaved = (bool?)Cmd(new { cmd = "studyDefault", id })?["saved"] == true;
+            var saveDefault = new Button { Content = "Save as my default" };
+            ToolTipService.SetToolTip(saveDefault, "New indicators of this kind start with these settings");
+            var resetMenu = new MenuFlyout();
+            var toMine = new MenuFlyoutItem { Text = "To my default", Visibility = hasSaved ? Visibility.Visible : Visibility.Collapsed };
+            var toShipped = new MenuFlyoutItem { Text = "To shipped default" };
+            resetMenu.Items.Add(toMine);
+            resetMenu.Items.Add(toShipped);
+            var reset = new DropDownButton { Content = "Reset", Flyout = resetMenu };
+            saveDefault.Click += (_, _) =>
+            {
+                SetStudyDefaults(Cmd(new { cmd = "saveStudyDefault", id })?["defaults"]);
+                saveDefault.Content = "Saved";
+                toMine.Visibility = Visibility.Visible;
+            };
+            void ResetTo(string to) { SetStudyDefaults(Cmd(new { cmd = "resetStudy", id, to })?["defaults"]); Changed(); rebuild(); }
+            toMine.Click += (_, _) => ResetTo("mine");
+            toShipped.Click += (_, _) => ResetTo("shipped");
             var remove = new Button { Content = new FontIcon { Glyph = "", FontSize = 14 } };
             ToolTipService.SetToolTip(remove, "Remove indicator");
             remove.Click += (_, _) => { Cmd(new { cmd = "removeStudy", id }); Changed(true); rebuild(); };
+            actions.Children.Add(saveDefault);
             actions.Children.Add(reset);
             actions.Children.Add(remove);
             Grid.SetColumn(actions, 1);

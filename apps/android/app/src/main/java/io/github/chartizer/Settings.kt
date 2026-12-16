@@ -118,9 +118,9 @@ private fun StudiesPage(model: ChartModel) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(st.getString("kind"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                         ColorChoice(st.optString("color")) { update("color" to it) }
-                        TextButton(onClick = { update("reset" to true) }) { Text("Reset") }
                         IconButton(onClick = { model.cmd("removeStudy", "id" to id); model.afterSettingsChange() }) { Icon(Icons.Filled.Delete, "Remove indicator") }
                     }
+                    DefaultButtons(model, id)
                     val params = st.getJSONArray("params")
                     val values = remember(st.toString()) { DoubleArray(params.length()) { params.getJSONObject(it).getDouble("value") } }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -149,6 +149,38 @@ private fun StudiesPage(model: ChartModel) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** "Save as my default", and Reset to my default / to the shipped default, the same in every indicator's card
+ *  (DefaultButtons on the Mac and iPhone): new indicators of this kind start from the saved default. */
+@Composable
+private fun DefaultButtons(model: ChartModel, id: String) {
+    var hasSaved by remember(id) { mutableStateOf(model.cmd("studyDefault", "id" to id)?.let { JSONObject(it).optBoolean("saved") } == true) }
+    var saved by remember(id) { mutableStateOf(false) }
+    var menu by remember(id) { mutableStateOf(false) }
+    fun reset(to: String) {
+        menu = false
+        val r = model.cmd("resetStudy", "id" to id, "to" to to)
+        model.setStudyDefaults(r)
+        hasSaved = r?.let { JSONObject(it).optBoolean("saved") } == true
+        if (to == "shipped") saved = false
+        model.afterSettingsChange()
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(onClick = {
+            model.setStudyDefaults(model.cmd("saveStudyDefault", "id" to id))
+            saved = true
+            hasSaved = true
+        }) { Text(if (saved) "Saved" else "Save as my default") }
+        Spacer(Modifier.width(8.dp))
+        Box {
+            TextButton(onClick = { menu = true }) { Text("Reset") }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (hasSaved) DropdownMenuItem(text = { Text("To my default") }, onClick = { reset("mine") })
+                DropdownMenuItem(text = { Text("To shipped default") }, onClick = { reset("shipped") })
             }
         }
     }

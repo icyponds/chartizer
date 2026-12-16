@@ -299,6 +299,11 @@ jobs:
           SET='{"studies":[{"id":"A","kind":"Bollinger Bands","params":[20,2],"colorHex":"#7E57C2"},{"id":"B","kind":"RSI","params":[9],"colorHex":"#E91E63","style":{"source":"hl2"}}],"movingAverages":[{"id":"1","kind":"EMA","length":21,"colorHex":"#FF9800"},{"id":"2","kind":"HMA","length":55,"colorHex":"#00897B","width":2},{"id":"3","kind":"SMA","length":200,"colorHex":"#212121"}]}'
           screen settings-studies CHARTIZER_DEMO=1 CHARTIZER_SETTINGS="$SET" CHARTIZER_POPUP=studies
           screen settings-averages CHARTIZER_DEMO=1 CHARTIZER_SETTINGS="$SET" CHARTIZER_POPUP=averages
+          # I6: a saved default for RSI (Length 21, pink; prefs.json "indicator.defaults" in the Mac's encoding): a new RSI
+          # starts from it, and its settings show Save as my default and Reset (to my default / to the shipped default).
+          I6='{"indicator.defaults":{"RSI":"{\"colorHex\":\"#E91E63\",\"id\":\"D0000000-0000-4000-8000-000000000001\",\"kind\":\"RSI\",\"params\":[21]}"}}'
+          screen i6-save-default CHARTIZER_DEMO=1 CHARTIZER_PREFS="$I6" CHARTIZER_STUDIES=RSI CHARTIZER_POPUP=studies
+          run i6-default-on-chart CHARTIZER_DEMO=1 CHARTIZER_PREFS="$I6" CHARTIZER_STUDIES=RSI
           # The moving averages and the volume in the indicator list (Shown, Remove), the volume hidden.
           screen settings-builtins CHARTIZER_DEMO=1 CHARTIZER_PREFS='{"chart.hidden":["volume"]}' CHARTIZER_POPUP=studies
           # VWAP anchored to the week with ±1σ and ±2σ bands: its settings rows, and the chart.
@@ -429,7 +434,7 @@ jobs:
         #   I2 8 MAs, volume       claims: i2-ma-8-types.png, i2-volume-hidden.png, i2-volume-back.png
         #   I4 profiles            claims: i4-profiles.png; volume-profile.png
         #   I5 net $ volume        claims: I5 net-volume-venues (venues, wash filter), i5-net-volume-pane.png
-        #   I6 indicator default   claims: I6 rsi-default-saved
+        #   I6 indicator default   claims: i6-rsi-default-saved.png; i6-save-default.png (the buttons), i6-default-on-chart.png
         #   D1 11 tools, magnet    claims: D1 drawing-tools-11, d1-magnet-trend-line.png
         #   S1 free sources        claims: S1 source-* (Yahoo … FRED; FRED needs a key here)
         #   S3 / S8 index names    claims: S3 feeds-us30/us2000, s3-chart-us30.png, s3-chart-us2000.png, S8 feeds-jp225/kr200, s8-chart-*.png

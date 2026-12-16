@@ -108,6 +108,7 @@ public sealed partial class MainWindow
         if (names.Contains("prefs.json") && File.Exists(PrefsPath))
         {
             try { if (JsonNode.Parse(ReadUser(PrefsPath) ?? "null") is JsonObject p) ApplyPrefsAll(p); } catch (JsonException) { }
+            LoadStudyDefaults();
             ApplyAppearance();
             WatchlistPrefsChanged();
             BuildIntervalChips();

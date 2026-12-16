@@ -149,6 +149,7 @@ fun ChartModel.reloadSynced(names: Set<String>) {
     if ("prefs.json" in names) {
         val f = File(filesDir, "prefs.json")
         readUser(f)?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { applyPrefsAll(it) }
+        loadStudyDefaults()
         loadCollapsed()
     }
     if ("chart.json" in names) loadSettings(null)

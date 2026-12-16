@@ -631,7 +631,8 @@ impl Session {
     pub fn toggle_study(&mut self, kind: StudyKind, on: bool) {
         if on {
             if !self.studies.iter().any(|s| s.study.kind == kind) {
-                self.studies.push(StudyRecord::new(kind, new_id()));
+                let r = self.new_study(kind);
+                self.studies.push(r);
             }
         } else {
             self.studies.retain(|s| s.study.kind != kind);
@@ -654,9 +655,60 @@ impl Session {
         self.studies = shorts
             .split(',')
             .filter_map(|k| StudyKind::ALL.iter().find(|x| x.short().eq_ignore_ascii_case(k.trim())))
-            .map(|k| StudyRecord::new(*k, new_id()))
+            .map(|k| self.new_study(*k))
             .collect();
         self.recompute();
+    }
+
+    /// The person's saved default for an indicator kind ("Save as my default", prefs "indicator.defaults").
+    pub fn study_default(&self, kind: StudyKind) -> Option<StudyRecord> {
+        let t = self.prefs.indicator_defaults.get(kind.name())?.as_str()?;
+        StudyRecord::from_json(&serde_json::from_str(t).ok()?)
+    }
+
+    /// A new indicator of a kind: the saved default if there is one (Store.newStudy), else as shipped; a fresh id.
+    pub fn new_study(&self, kind: StudyKind) -> StudyRecord {
+        let mut r = StudyRecord::new(kind, new_id());
+        if let Some(d) = self.study_default(kind) {
+            r.study = d.study;
+            r.extra = d.extra;
+        }
+        r
+    }
+
+    /// The saved defaults as prefs.json keeps them: the map, or null when there are none (the key is then removed).
+    fn study_defaults_value(&self) -> Value {
+        if self.prefs.indicator_defaults.is_empty() { Value::Null } else { Value::Object(self.prefs.indicator_defaults.clone()) }
+    }
+
+    /// "Save as my default": indicator `id`'s settings become the default for new indicators of its kind (without its
+    /// id, pane height and side, or a VWAP's date anchor). The answer's `defaults` goes to prefs.json "indicator.defaults".
+    pub fn save_study_default(&mut self, id: &str) -> Value {
+        let Some(r) = self.studies.iter().find(|s| s.id == id) else { return json!({"error": "no such indicator"}) };
+        let kind = r.study.kind;
+        let t = crate::ui_state::indicator_template(&r.to_json(), &new_id());
+        self.prefs.indicator_defaults.insert(kind.name().to_string(), json!(t));
+        json!({"kind": kind.name(), "saved": true, "defaults": self.study_defaults_value()})
+    }
+
+    /// The indicator's Reset menu: "mine" puts back the saved default (else the shipped settings), "shipped" the shipped
+    /// settings and forgets the saved default. The answer's `defaults` goes to prefs.json "indicator.defaults".
+    pub fn reset_study(&mut self, id: &str, to: &str) -> Value {
+        let Some(kind) = self.studies.iter().find(|s| s.id == id).map(|s| s.study.kind) else { return json!({"error": "no such indicator"}) };
+        if to == "shipped" {
+            self.prefs.indicator_defaults.remove(kind.name());
+        }
+        let def = self.study_default(kind);
+        if let Some(r) = self.studies.iter_mut().find(|s| s.id == id) {
+            r.reset();
+            // Over the shipped settings; what belongs to this chart (pane height, side, stretch) stays.
+            if let Some(d) = def {
+                r.study = d.study;
+                r.extra.extend(d.extra);
+            }
+        }
+        self.recompute();
+        json!({"kind": kind.name(), "saved": self.study_default(kind).is_some(), "defaults": self.study_defaults_value()})
     }
 
     /// Whether a built-in indicator ("ma", "volume") is on the chart.
@@ -741,8 +793,9 @@ impl Session {
     }
 
     /// Adds an indicator (several of a kind are allowed, as in the Mac app); returns its id.
+    /// It starts from the person's saved default for its kind, if any.
     pub fn add_study(&mut self, kind: StudyKind) -> String {
-        let r = StudyRecord::new(kind, new_id());
+        let r = self.new_study(kind);
         let id = r.id.clone();
         self.studies.push(r);
         self.recompute();
@@ -821,6 +874,7 @@ impl Session {
 
     /// One command from a shell, as JSON `{"cmd": …, …}`; returns the JSON answer (`{"error": …}` when unknown).
     /// Commands: studies, addStudy {kind, averages?}, removeStudy {id}, updateStudy {id, params?, color?, source?, reset?},
+    /// studyDefault {id}, saveStudyDefault {id}, resetStudy {id, to: mine|shipped},
     /// builtins, averages, setAverages {averages}, resetAverages, maKinds, settings, applySettings {settings},
     /// hoverTime, syncTime {time}. The built-in indicators go through addStudy (kind "Volume", "Moving averages" or
     /// their short names; `averages`: the person's saved set for the averages) and removeStudy (id "volume", "ma").
@@ -852,6 +906,14 @@ impl Session {
                 self.update_study(id, v);
                 self.studies_json()
             }
+            // The three actions of every indicator's settings (DefaultButtons on the Mac and iPhone): whether its kind has
+            // a saved default, save this one as it, reset to it ("mine") or to the shipped settings ("shipped").
+            "studyDefault" => {
+                let kind = self.studies.iter().find(|s| s.id == id).map(|s| s.study.kind);
+                json!({"saved": kind.is_some_and(|k| self.study_default(k).is_some())})
+            }
+            "saveStudyDefault" => self.save_study_default(id),
+            "resetStudy" => self.reset_study(id, v["to"].as_str().unwrap_or("mine")),
             "averages" => self.averages_json(),
             "setAverages" => {
                 self.set_averages(v.get("averages").unwrap_or(&Value::Null));

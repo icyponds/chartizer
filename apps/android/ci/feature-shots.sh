@@ -189,6 +189,11 @@ shot i2-ma-8-settings --es interval D --es settings "$(q "$MA8")" --es popup ave
 # I4: a fixed-period profile alone; I5: net dollar volume's settings (venues, wash-trading filter).
 shot i4-fixed-period "${LIVE[@]}" --es symbol SPY --es interval D --es studies VP
 shot i5-net-volume-settings "${LIVE[@]}" --es symbol "$(q 'COINBASE:BTCUSD')" --es interval D --es studies "$(q 'Net $ Vol')" --es popup studies
+# I6: a saved default for RSI (Length 21, pink; prefs.json "indicator.defaults" in the Mac's encoding, written by
+# raw_prefs): a new RSI starts from it, and its card shows Save as my default and Reset (to my default / to shipped).
+I6='{"indicator.defaults":{"RSI":"{\"colorHex\":\"#E91E63\",\"id\":\"D0000000-0000-4000-8000-000000000001\",\"kind\":\"RSI\",\"params\":[21]}"}}'
+shot i6-save-default --es interval D --es raw_prefs "$(q "$I6")" --es studies RSI --es popup studies
+shot i6-default-on-chart --es interval D --es raw_prefs "$(q "$I6")" --es studies RSI
 # S1: Deribit (DVOL); S3 / S8: index names and their markets; P1: a portfolio charted as PF:NAME.
 shot s1-deribit-dvol "${LIVE[@]}" --es symbol DVOL --es interval D
 for ix in US30 US2000 JP225 KR200; do

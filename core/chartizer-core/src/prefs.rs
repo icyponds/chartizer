@@ -372,6 +372,12 @@ pub struct Prefs {
     /// Read here but not in `to_json`: the visual-order commands write the key themselves (removed when empty, as
     /// the Mac does).
     pub layers: Vec<String>,
+    /// "indicator.defaults": the person's saved default per indicator kind ("Save as my default"), kind name → the
+    /// study's template as JSON text (ui_state::indicator_template). New indicators of that kind start from it. Read
+    /// here but not in `to_json`: the shells write the key themselves with the map `saveStudyDefault` / `resetStudy`
+    /// answer (removed when empty, as the Mac does), so a stale copy never overwrites another device's or AI
+    /// control's save.
+    pub indicator_defaults: Map<String, Value>,
 }
 
 impl Default for Prefs {
@@ -395,6 +401,7 @@ impl Default for Prefs {
             favorite_intervals: FAVORITE_INTERVALS.iter().map(|s| s.to_string()).collect(),
             hidden: vec![],
             layers: vec![],
+            indicator_defaults: Map::new(),
         }
     }
 }
@@ -453,6 +460,12 @@ impl Prefs {
         }
         if let Some(a) = v.get("chart.layers").and_then(Value::as_array) {
             self.layers = a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
+        }
+        // An object replaces the saved defaults (string entries only); null forgets them all.
+        match v.get("indicator.defaults") {
+            Some(Value::Object(o)) => self.indicator_defaults = o.iter().filter(|(_, t)| t.is_string()).map(|(k, t)| (k.clone(), t.clone())).collect(),
+            Some(Value::Null) => self.indicator_defaults.clear(),
+            _ => {}
         }
         if let Some(a) = v.get("tf.favorites").and_then(Value::as_array) {
             // As the Mac reads it: every timeframe the list names, in the picker's order (unknown names dropped).

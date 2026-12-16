@@ -461,6 +461,8 @@ fn apply(state: &Shared, ui: &Rc<Ui>, ch: &Value) {
         crate::draw_tools::set_folded(on);
     }
     if ch["prefsFile"].is_string() {
+        // update_indicator's save_as_default / reset write the saved indicator defaults there.
+        crate::prefs::load_study_defaults(state);
         crate::fill_list(state, ui);
     }
     if ch["prefs"] == true || ch["themes"].is_string() {

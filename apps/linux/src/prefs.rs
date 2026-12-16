@@ -36,6 +36,28 @@ pub fn load(state: &Shared) {
     apply_appearance(state);
 }
 
+/// prefs.json "indicator.defaults" (the saved default per indicator kind, "Save as my default") into every chart;
+/// none when the file has no such key. After a sync or an AI-control change of the file.
+pub fn load_study_defaults(state: &Shared) {
+    let v = crate::user_read(path()).and_then(|t| chartizer_core::prefs::parse_file(&t)).and_then(|mut m| m.remove("indicator.defaults")).unwrap_or(Value::Null);
+    apply_all(state, &json!({"indicator.defaults": v}));
+}
+
+/// Writes the saved defaults a `saveStudyDefault` / `resetStudy` answer gives (null removes the key, as the Mac does)
+/// and gives them to every chart, so new indicators there start from them too.
+pub fn set_study_defaults(state: &Shared, defaults: &Value) {
+    let mut m = crate::user_read(path()).and_then(|t| chartizer_core::prefs::parse_file(&t)).unwrap_or_default();
+    if defaults.is_object() {
+        m.insert("indicator.defaults".into(), defaults.clone());
+    } else {
+        m.remove("indicator.defaults");
+    }
+    let _ = std::fs::create_dir_all(config_dir());
+    crate::user_write(path(), chartizer_core::prefs::file_text(&m));
+    apply_all(state, &json!({"indicator.defaults": defaults}));
+    crate::undo::changed();
+}
+
 pub fn save(state: &Shared) {
     let d = config_dir();
     let _ = std::fs::create_dir_all(&d);
@@ -246,6 +268,8 @@ pub(crate) fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>)
         btn.connect_clicked(move |_| {
             let v = state.borrow_mut().s.command(&json!({"cmd":"resetPrefs"}));
             apply_all(&state, &v);
+            // The saved indicator defaults go too (IndicatorDefaults.clearAll).
+            set_study_defaults(&state, &Value::Null);
             crate::control::set_enabled(false);
             crate::sync::reset();
             crate::sources::reset();

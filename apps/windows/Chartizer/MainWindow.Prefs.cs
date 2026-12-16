@@ -65,6 +65,19 @@ public sealed partial class MainWindow
         WriteUser(PrefsPath, file.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 
+    /// <summary>prefs.json "indicator.defaults" (the saved default per indicator kind, "Save as my default") into every
+    /// chart; none when the file has no such key. At start, after a sync and after AI control changed the file.</summary>
+    private void LoadStudyDefaults() => ApplyPrefsAll(new JsonObject { ["indicator.defaults"] = FilePref("indicator.defaults") });
+
+    /// <summary>Writes the saved defaults a saveStudyDefault / resetStudy answer gives (null removes the key, as the Mac
+    /// does) and gives them to every chart, so new indicators there start from them too.</summary>
+    private void SetStudyDefaults(JsonNode? defaults)
+    {
+        var d = defaults is JsonObject ? defaults.DeepClone() : null;
+        SetFilePref("indicator.defaults", d);
+        ApplyPrefsAll(new JsonObject { ["indicator.defaults"] = d?.DeepClone() });
+    }
+
     /// <summary>A prefs.json key the shell keeps itself (not in the session's prefs), or null.</summary>
     private static JsonNode? FilePref(string key)
     {
@@ -260,6 +273,8 @@ public sealed partial class MainWindow
             ResetSync();
             ResetDataSources();
             ApplyPrefsAll(reset);
+            // The saved indicator defaults go too (IndicatorDefaults.clearAll).
+            SetStudyDefaults(null);
             SetPref(new JsonObject());
             SetToolRailFolded(false);
             Load(null, null);
