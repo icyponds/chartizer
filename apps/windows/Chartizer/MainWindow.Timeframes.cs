@@ -61,15 +61,54 @@ public sealed partial class MainWindow
         IntervalMore.Content = chip ? null : current;
     }
 
-    /// <summary>Hides the chips when the header's controls wouldn't fit beside the caption buttons.</summary>
+    /// <summary>The header's buttons that move into the "More" menu when the window is too narrow, last first, with
+    /// the menu's text and what they open.</summary>
+    private (Button Button, string Text, string Glyph, Action Open)[] OverflowItems() => new (Button, string, string, Action)[]
+    {
+        (ChartSettingsButton, "Indicator settings", "\uE9E9", () => OpenChartSettings(0)),
+        (FinancialsButton, "Financials", "\uE9D2", () => _ = OpenFinancials()),
+        (CurveButton, "Futures curve", "\uE9D9", () => _ = OpenCurve()),
+        (OptionsButton, "Options", "\uE8FD", () => _ = OpenOptions()),
+        (PortfoliosButton, "Portfolios", "\uE821", () => _ = OpenPortfolios()),
+        (PrefsButton, "Settings", "\uE713", () => _ = OpenPrefs()),
+    };
+
+    /// <summary>Fits the header's controls beside the caption buttons: the timeframe chips go first, then the panel
+    /// buttons move, from the last, into the "More" menu (at 1024 px the header ran under the caption buttons).</summary>
     private void FitHeader(double width)
     {
         if (width <= 0) { UpdateIntervalLabel(); return; }
+        var items = OverflowItems();
+        foreach (var it in items) it.Button.Visibility = Visibility.Visible;
+        OverflowButton.Visibility = Visibility.Collapsed;
         IntervalChips.Visibility = Visibility.Visible;
-        Controls.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
         var room = width - SideColumn.Width.Value - TitleBar.Padding.Right - Controls.Margin.Left - 8;
-        intervalChipsFit = Controls.DesiredSize.Width <= room;
+        double Needed()
+        {
+            Controls.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            return Controls.DesiredSize.Width;
+        }
+        intervalChipsFit = Needed() <= room;
         IntervalChips.Visibility = intervalChipsFit ? Visibility.Visible : Visibility.Collapsed;
+        var moved = 0;
+        if (!intervalChipsFit && Needed() > room)
+        {
+            OverflowButton.Visibility = Visibility.Visible;
+            for (var k = items.Length - 1; k >= 0 && Needed() > room; k--)
+            {
+                items[k].Button.Visibility = Visibility.Collapsed;
+                moved++;
+            }
+        }
+        if (moved == 0) OverflowButton.Visibility = Visibility.Collapsed;
+        OverflowMenu.Items.Clear();
+        foreach (var it in items.Where(i => i.Button.Visibility == Visibility.Collapsed))
+        {
+            var mi = new MenuFlyoutItem { Text = it.Text, Icon = new FontIcon { Glyph = it.Glyph } };
+            var open = it.Open;
+            mi.Click += (_, _) => open();
+            OverflowMenu.Items.Add(mi);
+        }
         UpdateIntervalLabel();
     }
 
