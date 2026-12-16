@@ -97,7 +97,8 @@ def main():
     ap.add_argument("--platform", default=sys.platform)
     ap.add_argument("--scenario", default="all", help="all (every claim), or one capture for a copy started with its own "
                     "debug hooks: signin-ended (CHARTIZER_FAKE_ENDED), fill-cache, offline-financials (CHARTIZER_OFFLINE), "
-                    "theme-editor (a custom theme made; start the next copy with CHARTIZER_THEME_EDIT=<its id>)")
+                    "theme-editor (a custom theme made; start the next copy with CHARTIZER_THEME_EDIT=<its id>), "
+                    "select (CHARTIZER_SELECT=line)")
     o = ap.parse_args()
     os.makedirs(o.out, exist_ok=True)
     m = Mcp(o.mcp)
@@ -169,6 +170,9 @@ def main():
         elif sc == "theme-editor":
             # C13: the custom theme editor (open in the copy's style settings by CHARTIZER_THEME_EDIT).
             check("C13", "theme-editor", lambda: shot("C13", "theme-editor", 4))
+        elif sc == "select":
+            # C12: a line selected as a click would (a copy started with CHARTIZER_SELECT=line, Mac).
+            check("C12", "select-line", lambda: shot("C12", "select-line", 3))
         elif sc == "make-theme":
             def made():
                 t = m.call("create_theme", {"name": "CI editor theme", "from": "solar"})

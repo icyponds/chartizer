@@ -71,7 +71,7 @@ jobs:
         #                            same CHARTIZER_CACHE_DIR): s6-offline-window-*.png (the Financials window)
         #   A1 off by default        a1-off-by-default.txt (a copy with fresh prefs has no control socket)
         #   W3 FRED search           claims: W3 search-unrate / search-fred-unrate / search-unemployment-rate
-        # Not covered here: C12 click-to-select (no Mac debug hook; the Mac's visual order is read back).
+        #   C12 click-to-select      c12-select-line.png (CHARTIZER_SELECT=line), claims-select.txt
         continue-on-error: true
         timeout-minutes: 30
         env:
@@ -120,6 +120,10 @@ jobs:
             claims --scenario theme-editor
             scripts/test-copy.sh stop ci-editor
           fi
+          # C12: click-to-select, as a click would (CHARTIZER_SELECT=line: the front-most line at a recent bar).
+          copy ci-select CHARTIZER_SYMBOL=SPY CHARTIZER_INTERVAL=D CHARTIZER_SELECT=line
+          claims --scenario select
+          scripts/test-copy.sh stop ci-select
           scripts/test-copy.sh clean
           ls -la "$OUT"
       - uses: actions/upload-artifact@v4
@@ -161,7 +165,7 @@ jobs:
       - name: iOS smoke test
         # README "Features" claim -> capture in the ios-screenshots artifact (scripts/ios-smoke.sh, KEEP_SCREENS):
         #   C1 13 chart types   chart.png, type-heikin-ashi, type-baseline, aapl-15m (line), c1-type-{bars,hollow,volume,step,area,hlc,col,high}
-        #                       (Line with markers: not captured)
+        #                       c1-type-line-markers
         #   C2 timeframes       tf-12m, c2-tf-1m        C3 scales   scale-log, scale-percent, c3-scale-inverted, c3-auto-off
         #   C4 crosshair, zoom  c4-crosshair, c4-zoomed C5 grid     c5-grid-2x2 (also the grid legend fix)
         #   C7 time axis        aapl-15m (15m labels fix), studies-vwap-rsi
@@ -176,8 +180,13 @@ jobs:
         #   F1 five tabs        sheet-financials, f1-financials-{overview,estimates,dividends,statements}
         #   F2 options chain    f2-options-chain        T4 damaged files  t4-damaged-kept-aside, t4-damaged-settings-line, t4-damaged-files.txt
         #   W3 search (FRED)    search-unrate, search-unemployment; 12M dividend bubbles fix: tf-12m
-        # Not captured on the iPhone (no touch-free hook): C11 earnings details, C12 click-to-select, C5 own timeframe per
-        # chart, D1 magnet, P1 / P2 portfolios charted and listed, T1..T3 actions run, S7 quiet when idle.
+        #   C11 event cards     c11-earnings-card, c11-dividend-card (CHARTIZER_CARD)
+        #   C12 click-to-select c12-select-line (CHARTIZER_SELECT=line)
+        #   C5 own timeframe    c5-grid-own-timeframe (CHARTIZER_DO=cell:1,tf:1h)
+        #   D1 magnet, tools    d1-magnet-tool (CHARTIZER_DO=magnet,tool:trend)
+        #   P1 / P2 portfolios  p1-pf-chart, p2-portfolio-list (seeded portfolios.json)
+        #   T1 reset  t1-reset-defaults   T2 undo/redo  t2-undo-redo   T3 sync  t3-sync-pass, t3-sync-folder.txt
+        #   S7 quiet when idle  s7-idle-chart, s7-idle-requests.txt (CHARTIZER_NET_LOG lines on the chart vs in the background)
         run: |
           DT=$(xcrun simctl list devicetypes | grep -o '^iPhone [0-9]* Pro (' | tail -1 | sed 's/ ($//')
           echo "Device type: $DT"

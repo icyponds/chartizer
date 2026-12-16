@@ -224,3 +224,26 @@ QQQ='[{"op":"newList","name":"Logos light","id":"B0000000-0000-4000-8000-0000000
 shot qqq-logo-light --es demo "$(q '')" --es tab watchlist --es watchlist_ops "$(q "$QQQ")" --es prefs "$(q '{"appearance":"light"}')"
 shot tf-12m-live "${LIVE[@]}" --es symbol SPY --es interval 12M
 shot search-unemployment --es demo "$(q '')" --es search "$(q 'unemployment rate')"
+# Gaps closed with small extras (MainActivity.kt, Drawing.kt, Options.kt): C4 pan (pan=<points>: older bars in view);
+# C5 a 2x2 grid whose second chart has its own timeframe (cell_tf); C11 the latest dividend's card; D1 the drawing
+# tools with magnet on and the other tools listed (popup=draw-tools); I1 an indicator's levels in its settings; F3 the
+# strategy presets menu (the count in the log: strategy-presets.txt).
+shot c4-panned --es interval D --es pan 400
+shot c5-grid-own-timeframe --es interval D --es grid 2x2 --es cell_tf "1:1h"
+shot c11-dividend-card "${LIVE[@]}" --es symbol AAPL --es interval D --es events card-dividend
+shot d1-magnet-11-tools --es popup draw-tools
+shot i1-levels-edit --es studies RSI --es popup studies
+timeout 10 adb logcat -c || true
+shot f3-strategy-presets --es popup "$(q 'options:Iron condor|presets=1')"
+timeout 10 adb logcat -d -s Chartizer:I | grep 'strategy presets' > "$OUT/f3-strategy-presets.txt" || true
+# S7: quiet when idle. A live 1m BTC chart with the core's request log on (net_log): requests in 60 s in front, then
+# in 60 s after Home (the app in the background), counted from files/net.log; the second should be 0 or near it.
+timeout 30 adb shell pm clear $APP >/dev/null
+timeout 40 adb shell am start -n $APP/.MainActivity --es demo "$(q '')" --es net_log 1 --es symbol "$(q 'COINBASE:BTCUSD')" --es interval 1m >/dev/null || true
+count() { timeout 20 adb shell "run-as $APP cat files/net.log" 2>/dev/null | wc -l | tr -d ' '; }
+sleep 60; a=$(count)
+timeout 30 adb exec-out screencap -p > "$OUT/s7-idle-chart.png" || true
+timeout 10 adb shell input keyevent KEYCODE_HOME; sleep 5; b=$(count); sleep 60; c=$(count)
+{ echo "requests in the first 60 s on the chart: $a"; echo "in the 60 s after 5 s in the background: $((c - b))"
+  timeout 20 adb shell "run-as $APP cat files/net.log" 2>/dev/null | tail -20; } > "$OUT/s7-idle-requests.txt"
+timeout 30 adb shell am force-stop $APP

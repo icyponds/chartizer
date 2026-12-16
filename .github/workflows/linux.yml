@@ -440,6 +440,7 @@ jobs:
         #   T1 reset               claims: T1 reset-to-defaults; T2 redo: t2-undo-redo.png; T3 sync: T3 sync-status
         #   T4 damaged files       t4-damaged-kept-aside.png, t4-damaged-settings-line.png, t4-damaged-files.txt
         #   A1 off by default      claims/a1-off-by-default.txt
+        #   S7 quiet when idle     claims/s7-idle-requests.txt (CHARTIZER_NET_LOG: requests shown vs minimised, openbox + xdotool)
         #   W3 search (FRED)       claims: W3 search-*; search-unrate.png, search-unemployment.png
         run: |
           mkdir -p shots/claims
@@ -457,6 +458,20 @@ jobs:
           sleep 5
           timeout 1200 python3 ../../scripts/readme-claims.py --mcp ../../core/target/release/chartizer-mcp --out shots/claims --platform linux || echo "::warning::readme-claims ended early"
           pkill -f target/release/chartizer || true
+          # S7: quiet when idle. A live 1m BTC chart with the core's request log (CHARTIZER_NET_LOG), on a display
+          # with a window manager (openbox: minimising needs one): requests in 60 s shown, then in 60 s minimised
+          # (xdotool); the second should be 0 or near it.
+          sudo apt-get install -y --no-install-recommends openbox xdotool >/dev/null 2>&1 || true
+          unset CHARTIZER_SOCKET; export XDG_CONFIG_HOME=$RUNNER_TEMP/czidle
+          Xvfb :79 -screen 0 1440x900x24 & xv=$!; sleep 1; DISPLAY=:79 openbox & ob=$!; sleep 1
+          log=$RUNNER_TEMP/s7-net.log; rm -f "$log"
+          DISPLAY=:79 CHARTIZER_NET_LOG="$log" CHARTIZER_SYMBOL=COINBASE:BTCUSD CHARTIZER_INTERVAL=1m dbus-run-session ./target/release/chartizer & s7=$!
+          n() { [ -f "$log" ] && wc -l < "$log" | tr -d ' ' || echo 0; }
+          sleep 60; a=$(n)
+          DISPLAY=:79 xdotool search --sync --onlyvisible --class chartizer windowminimize %@ || echo "xdotool minimise failed"
+          sleep 5; b=$(n); sleep 60; c=$(n)
+          { echo "requests in the first 60 s shown: $a"; echo "in the 60 s after 5 s minimised: $((c - b))"; tail -20 "$log" 2>/dev/null; } | tee shots/claims/s7-idle-requests.txt
+          kill $s7 $ob $xv 2>/dev/null || true; wait $s7 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

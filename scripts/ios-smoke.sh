@@ -120,6 +120,35 @@ l["background"]="#FFF8E1"; print(json.dumps([{"id": "custom-ci", "name": "CI the
   shot t4-damaged-kept-aside CHARTIZER_DATA_DIR="$d"
   shot t4-damaged-settings-line CHARTIZER_TAB=settings CHARTIZER_SETTINGS_PAGE=data CHARTIZER_DATA_DIR="$d"
   ls -la "$d" > "$OUT/t4-damaged-files.txt" 2>&1 || true
+  # Gaps closed with CHARTIZER_DO / CHARTIZER_SELECT / CHARTIZER_CARD (Store.swift, ChartView.swift):
+  shot c1-type-line-markers CHARTIZER_TAB=chart "CHARTIZER_DO=type:line with"
+  WAIT=12 shot c11-earnings-card CHARTIZER_TAB=chart CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=D CHARTIZER_CARD=earnings
+  WAIT=12 shot c11-dividend-card CHARTIZER_TAB=chart CHARTIZER_SYMBOL=AAPL CHARTIZER_INTERVAL=D CHARTIZER_CARD=dividend
+  WAIT=12 shot c12-select-line CHARTIZER_TAB=chart CHARTIZER_SYMBOL=SPY CHARTIZER_INTERVAL=D CHARTIZER_SELECT=line
+  # C5: a 2x2 grid whose second chart has its own timeframe (1h while the others follow D).
+  WAIT=14 shot c5-grid-own-timeframe CHARTIZER_TAB=chart CHARTIZER_GRID=2x2 CHARTIZER_INTERVAL=D CHARTIZER_DO=cell:1,tf:1h
+  # D1: magnet on, the trend line tool picked (the drawing bar shows both).
+  shot d1-magnet-tool CHARTIZER_TAB=chart CHARTIZER_DO=magnet,tool:trend
+  # P1 / P2: a seeded portfolio (the core's portfolios.json fixture) charted as PF:NAME, and the portfolio sheet.
+  d=$(seed pf "portfolios.json=$(cat core/chartizer-core/tests/portfolios_swift.json)")
+  WAIT=20 shot p1-pf-chart CHARTIZER_TAB=chart CHARTIZER_SYMBOL=PF:INCOME_GROWTH CHARTIZER_INTERVAL=D CHARTIZER_DATA_DIR="$d"
+  shot p2-portfolio-list CHARTIZER_TAB=chart CHARTIZER_SYMBOL=PF:INCOME_GROWTH CHARTIZER_SHEET=portfolio CHARTIZER_DATA_DIR="$d"
+  # T1: log and auto off, then Reset to defaults (the chart back to the shipped scale); T2: a change undone, redo
+  # offered; T3: sync on with a scratch folder, one pass (the files written there are listed).
+  d=$(seed reset); shot t1-reset-defaults CHARTIZER_TAB=chart CHARTIZER_DATA_DIR="$d" CHARTIZER_DO=log,noauto,reset
+  shot t2-undo-redo CHARTIZER_TAB=chart CHARTIZER_DO=redo
+  d=$(seed sync); mkdir -p "$d/folder"
+  shot t3-sync-pass CHARTIZER_TAB=settings CHARTIZER_SETTINGS_PAGE=sync CHARTIZER_DATA_DIR="$d" CHARTIZER_SYNC_DIR="$d/folder" CHARTIZER_DO=sync
+  ls -la "$d/folder" > "$OUT/t3-sync-folder.txt" 2>&1 || true
+  # S7: quiet when idle: requests logged (CHARTIZER_NET_LOG, a line per request) over 60 s on the chart, then over
+  # 60 s with the app in the background (Home): the second count should be 0 or near it.
+  d=$(seed idle)
+  WAIT=20 shot s7-idle-chart CHARTIZER_TAB=chart CHARTIZER_SYMBOL=COINBASE:BTCUSD CHARTIZER_INTERVAL=1m CHARTIZER_DATA_DIR="$d" CHARTIZER_NET_LOG="$d/net.log"
+  sleep 40; a=$(wc -l < "$d/net.log" 2>/dev/null || echo 0)
+  xcrun simctl launch "$DEV" com.apple.Preferences >/dev/null 2>&1 || true
+  sleep 5; b=$(wc -l < "$d/net.log" 2>/dev/null || echo 0); sleep 60; c=$(wc -l < "$d/net.log" 2>/dev/null || echo 0)
+  printf 'requests in the first 60 s on the chart: %s\nin the 60 s after 5 s in the background: %s\n' "$a" $((c - b)) > "$OUT/s7-idle-requests.txt"
+  tail -20 "$d/net.log" >> "$OUT/s7-idle-requests.txt" 2>/dev/null || true
 fi
 [ -n "$KEEP_SCREENS" ] && { mkdir -p "$KEEP_SCREENS"; cp "$OUT"/*.png "$KEEP_SCREENS"/; cp "$OUT"/*.txt "$KEEP_SCREENS"/ 2>/dev/null || true; echo "Screens in $KEEP_SCREENS"; }
 exit $status
