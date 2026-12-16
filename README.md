@@ -86,6 +86,12 @@ shortcuts); most of it is on Linux, Windows and Android too, as [docs/parity.md]
   future (live from a connected broker that carries it, otherwise Yahoo, 10 minutes late) or the cash index. They're
   different series (funding, basis), so a chart shows one and the label says which; automatic is futures with such a
   broker, else the perpetual, else the cash index. The same menu adds one source as its own watchlist row.
+- Nikkei 225 and KOSPI 200 index names the same way: JP225 (JPN225, NIKKEI225) and KR200 (KOSPI200). Their sources, in
+  that order and automatic first: the Hyperliquid perpetual (trade.xyz JP225 / KR200, live around the clock; they trade
+  only a few times an hour, so the quote and the last bar are the venue's mark price, the history its trade candles),
+  the CME NKD future (Nikkei only: live from a connected broker that carries it, otherwise Yahoo, 10 minutes late)
+  and the cash index (Nikkei 225 from Yahoo, KOSPI 200 from CNBC, both 20 minutes late). The plain names keep their
+  meaning: NIKKEI / NI225 / ^N225 the cash Nikkei 225, KOSPI / ^KS11 the KOSPI Composite.
 - Date & price range labels move out of the way: past the end the range points to, else the other end, inside, or
   stepped further out, never over another range's label, a drawing's label, the legend or the drawing tools.
 - Dividends tab: dividends per share by quarter or by year (the current year marked YTD), special dividends flagged.
@@ -270,7 +276,7 @@ chartizer-data).
 - Yahoo Finance: stock, ETF, index, futures and FX bars and quotes; estimates; dividends
 - SEC EDGAR: reported financials (10-Q / 10-K) and earnings dates
 - Nasdaq: consensus EPS forecasts for later quarters and years
-- CNBC: government bond yields
+- CNBC: government bond yields, the KOSPI 200 cash index (Yahoo keeps only days of its history)
 - FRED (St. Louis Fed): economic series. Optional free API key (Settings → Data Sources; request one at
   fredaccount.stlouisfed.org/apikeys). The Mac and iPhone use FRED's free download first and the key's API only when
   that fails; on Linux, Windows and Android FRED blocks the free download, so FRED series need the key there. The key
@@ -440,7 +446,7 @@ The agent gets one tool for each feature:
 - **Drawing:** `set_magnet_mode` (snap points to high, low, open or close; `get_state` shows `magnet_mode`).
 - **Crypto feeds:** `list_crypto_feeds`, `set_crypto_feed`, `get_perp_stats` (`describe_symbol` shows the bar sources).
 - **Index sources:** `list_index_feeds`, `set_index_feed` (`perp`, `futures`, `cash` or `automatic`) for CFD-style index names
-  (NAS100, US500, US30, US2000 …); `get_perp_stats` works on an index showing its perpetual. `watchlist_add` takes `after`.
+  (NAS100, US500, US30, US2000, JP225, KR200 …); `get_perp_stats` works on an index showing its perpetual. `watchlist_add` takes `after`.
 - **Sync:** `sync_status`, `sync_now`, `set_sync_enabled`, `export_settings`, `import_settings`.
 - **Tabs:** `list_tabs`, `new_tab`, `select_tab`, `close_tab`.
 - **Charts and windows:** grid layout, active chart, per-chart symbol and timeframe, shared timeframe, sync options,

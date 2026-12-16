@@ -7,7 +7,8 @@ import SwiftUI
 /// - the CME front-month future: live from a connected broker that carries it, otherwise Yahoo, 10 minutes late;
 /// - the cash index: Yahoo, during US hours.
 /// The pick is saved per symbol in prefs.json ("index.feeds", so it syncs). Without one: futures when a connected
-/// broker carries them, else the perpetual, else the cash index. One source per chart: they're never spliced together.
+/// broker carries them, else the perpetual, else the cash index (Nikkei 225 and KOSPI 200: the perpetual first, quoted
+/// at its mark price). One source per chart: they're never spliced together.
 /// The families, the pick's rules, the titles and the freshness line are the Rust core's (chartizer_core::feeds,
 /// symbols.rs); Swift reads the saved pick and asks BrokerHub whether a connected broker carries the future.
 enum IndexCFD {
@@ -31,19 +32,21 @@ enum IndexCFD {
         var kinds: [Kind] { Kind.allCases.filter { symbol($0) != nil } }
     }
 
-    private static let table: (families: [Family], hip3: [(String, String)]) = {
+    private static let table: (families: [Family], hip3: [(String, String)], markQuoted: Set<String>) = {
         let r = RustCore.call("indexFamilies", [:]) ?? [:]
         let fams: [Family] = ((r["families"] as? [[String: Any]]) ?? []).map { f in
             Family(name: f["name"] as? String ?? "", aliases: f["aliases"] as? [String] ?? [], cash: f["cash"] as? String ?? "",
                    futures: f["futures"] as? String, perp: f["perp"] as? String)
         }
         let hip3: [(String, String)] = ((r["hip3"] as? [[String]]) ?? []).compactMap { $0.count == 2 ? ($0[0], $0[1]) : nil }
-        return (fams, hip3)
+        return (fams, hip3, Set((r["markQuoted"] as? [String]) ?? []))
     }()
 
     /// HIP-3 market → the base it's listed under in CryptoDirectory (HYPERLIQUID:<base>USD.P).
     static var hip3Perps: [(String, String)] { table.hip3 }
     static var families: [Family] { table.families }
+    /// HIP-3 markets quoted at their mark price (they trade a few times an hour): polled, not streamed trade by trade.
+    static var markQuoted: Set<String> { table.markQuoted }
 
     private static let memoLock = NSLock()
     nonisolated(unsafe) private static var memo: [String: Int] = [:]

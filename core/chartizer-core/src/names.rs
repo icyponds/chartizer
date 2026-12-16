@@ -61,6 +61,10 @@ pub fn describe(symbol: &str, now: Now) -> Option<(String, Option<String>, Optio
         let k = if f.perp.is_some() { symbols::IndexKind::Perp } else { symbols::IndexKind::Cash };
         return Some((f.name.to_string(), Some(symbols::index_source_title(f, k)), None));
     }
+    // The cash indices CNBC serves (no Yahoo answer names them).
+    if let Some(i) = symbols::CNBC_INDICES.iter().find(|i| symbols::cnbc_index(symbol) == Some(i.1)) {
+        return Some((i.4.to_string(), Some(i.3.to_string()), None));
+    }
     cached(symbol).map(|(n, e)| (n, e, None))
 }
 

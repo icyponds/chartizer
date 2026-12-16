@@ -127,7 +127,10 @@ pub fn kind(raw: &str, now: Now) -> LogoKind {
     if is_bond(sym) && BOND_PREFIX.contains(&&sym[..2]) {
         return LogoKind::Flag(flag(&sym[..2]));
     }
-    if US_INDICES.contains(&sym) || index_family(&u).is_some() {
+    if let Some(f) = index_family(&u) {
+        return LogoKind::Flag(flag(f.country));
+    }
+    if US_INDICES.contains(&sym) {
         return LogoKind::Flag(flag("US"));
     }
     if let Some((_, cc)) = COUNTRY_INDICES.iter().find(|(s, _)| *s == sym) {

@@ -571,6 +571,7 @@ pub fn events(symbol: &str, contact: &str) -> Vec<chartizer_core::events::ChartE
     let other_source = symbols::cap_series(symbol).is_some()
         || symbols::crypto_product(symbol).is_some()
         || symbols::cnbc_symbol(symbol).is_some()
+        || symbols::cnbc_index(symbol).is_some()
         || symbols::fred_series(symbol).is_some()
         || symbols::dvol_currency(symbol).is_some()
         || symbols::unsupported(symbol);

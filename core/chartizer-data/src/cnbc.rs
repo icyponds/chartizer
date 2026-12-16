@@ -1,5 +1,6 @@
-//! CNBC: government bond yields with real OHLC (every US tenor, the foreign
-//! 10-years, China's), free, no key. Bars kept a minute per symbol and resolution.
+//! CNBC: government bond yields with real OHLC (every US tenor, the foreign 10-years, China's) and the cash indices
+//! Yahoo keeps too little of (`symbols::CNBC_INDICES`: KOSPI 200), free, no key. Bars kept a minute per symbol and
+//! resolution.
 
 use crate::{net, DataError, Quote};
 use chartizer_core::bars::resample;
@@ -36,7 +37,7 @@ pub fn parse_quotes(body: &[u8], pairs: &[(String, String)]) -> HashMap<String, 
     let pct = |v: Option<&Value>| -> Option<f64> {
         let v = v?;
         match v {
-            Value::String(s) => net::swift_double(&s.replace('%', "")),
+            Value::String(s) => net::swift_double(&s.replace(['%', ','], "")),
             _ => net::swift_num(v),
         }
     };
@@ -88,10 +89,24 @@ fn fetch(sym: &str, tf: &str, start: f64) -> Result<Arc<Vec<Bar>>, DataError> {
     Ok(b)
 }
 
-/// A bond yield's bars: intraday from 5-minute or hourly bars (about 3 months), daily and weekly since 1980.
+/// A bond yield's bars: intraday from 5-minute or hourly bars (about 3 months), daily and weekly since 1980. A cash
+/// index's (`symbols::cnbc_index`): the same, with its hourly bars on the hour and the day under way (which CNBC's daily
+/// bars leave out until it closes) made from its hourly bars.
 pub fn bars(symbol: &str, interval: Interval) -> Result<Vec<Bar>, DataError> {
-    let Some(sym) = symbols::cnbc_symbol(symbol) else { return Ok(vec![]) };
     let tz = chrono_tz::America::New_York;
+    if let Some(sym) = symbols::cnbc_index(symbol) {
+        // CNBC's hourly bars start at the requested start's minute: ask from a whole hour.
+        let start = ((net::now() - 95.0 * 86_400.0) / 3600.0).floor() * 3600.0;
+        if let Some(m) = interval.minutes() {
+            let tf = if m % 60 == 0 { "1H" } else { "5M" };
+            return Ok(resample(&fetch(sym, tf, start)?, interval, tz));
+        }
+        let days = fetch(sym, "1D", 315_532_800.0)?;
+        let hours = fetch(sym, "1H", start).unwrap_or_default();
+        let zone = chartizer_core::timezones::exchange_zone(symbol);
+        return Ok(resample(&with_day_under_way(&days, &hours, zone), interval, tz));
+    }
+    let Some(sym) = symbols::cnbc_symbol(symbol) else { return Ok(vec![]) };
     if let Some(m) = interval.minutes() {
         let tf = if m % 60 == 0 { "1H" } else { "5M" };
         return Ok(resample(&fetch(&sym, tf, net::now() - 95.0 * 86_400.0)?, interval, tz));
@@ -100,9 +115,40 @@ pub fn bars(symbol: &str, interval: Interval) -> Result<Vec<Bar>, DataError> {
     Ok(resample(&fetch(&sym, tf, 315_532_800.0)?, interval, tz))
 }
 
+/// CNBC's daily bars (stamped at midnight New York of the trading day) and, after the last of them, a bar for each
+/// later trading day (in the exchange's zone `zone`) from the hourly bars: the open of its first hour, the close of its
+/// last, the extremes between.
+pub fn with_day_under_way(days: &[Bar], hours: &[Bar], zone: chrono_tz::Tz) -> Vec<Bar> {
+    use chrono::TimeZone;
+    let ny = chrono_tz::America::New_York;
+    let date = |t: f64, z: chrono_tz::Tz| z.timestamp_opt(t as i64, 0).single().map(|d| d.date_naive());
+    let mut out = days.to_vec();
+    let last = days.last().and_then(|b| date(b.time, ny));
+    for h in hours {
+        let Some(d) = date(h.time, zone) else { continue };
+        if last.is_some_and(|l| d <= l) {
+            continue;
+        }
+        let Some(t) = d.and_hms_opt(0, 0, 0).and_then(|m| ny.from_local_datetime(&m).earliest()).map(|m| m.timestamp() as f64) else { continue };
+        match out.last_mut() {
+            Some(b) if b.time == t => {
+                b.high = max2(b.high, h.high);
+                b.low = min2(b.low, h.low);
+                b.close = h.close;
+                b.volume += h.volume;
+            }
+            _ => out.push(Bar { time: t, ..*h }),
+        }
+    }
+    out
+}
+
 /// Quotes for the symbols CNBC carries, in one request.
 pub fn quotes(symbols_in: &[String]) -> HashMap<String, Quote> {
-    let pairs: Vec<(String, String)> = symbols_in.iter().filter_map(|s| symbols::cnbc_symbol(s).map(|c| (s.clone(), c))).collect();
+    let pairs: Vec<(String, String)> = symbols_in
+        .iter()
+        .filter_map(|s| symbols::cnbc_symbol(s).or_else(|| symbols::cnbc_index(s).map(String::from)).map(|c| (s.clone(), c)))
+        .collect();
     if pairs.is_empty() {
         return HashMap::new();
     }

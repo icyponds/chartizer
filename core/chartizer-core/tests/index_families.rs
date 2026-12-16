@@ -1,0 +1,118 @@
+//! The Nikkei 225 and KOSPI 200 index names (JP225, KR200 …): their sources in the owner's order (the perpetual, then
+//! the future, then the cash index), names, titles, flags and delays; and the plain names that stay what they were
+//! (NIKKEI / NI225 / ^N225 the cash Nikkei, KOSPI / ^KS11 the KOSPI Composite).
+
+use chartizer_core::feeds::{self, FeedDelay};
+use chartizer_core::futures::Now;
+use chartizer_core::logo::{self, LogoKind};
+use chartizer_core::symbols::{self as sm, IndexKind, INDEX_FAMILIES};
+
+fn now() -> Now {
+    Now::new(1_797_400_000.0, chrono_tz::America::New_York)
+}
+
+fn fam(raw: &str) -> &'static str {
+    sm::index_family(raw).map(|f| f.name).unwrap_or("-")
+}
+
+#[test]
+fn names_and_aliases() {
+    for raw in ["JP225", "jp225", "JPN225", "NIKKEI225", "JP225USD", "OANDA:JP225USD", "PEPPERSTONE:JPN225", "CAPITALCOM:JP225"] {
+        assert_eq!(fam(raw), "Nikkei 225", "{raw}");
+    }
+    for raw in ["KR200", "kr200", "KOSPI200", "KR200USD", "FOREXCOM:KR200"] {
+        assert_eq!(fam(raw), "KOSPI 200", "{raw}");
+    }
+    // Not index names: the plain names, the cash symbols, the perpetual itself, other exchanges' prefixes.
+    for raw in ["NIKKEI", "NI225", "^N225", "TVC:NI225", "KOSPI", "^KS11", "KRX:KOSPI", "^KS200", "NKD1!", "HYPERLIQUID:JP225USD.P", "JP225.P", "KRX:KR200"] {
+        assert_eq!(fam(raw), "-", "{raw}");
+    }
+    // The canonical names (first alias) the owner's watchlist rows use.
+    let names: Vec<(&str, &str)> = INDEX_FAMILIES.iter().map(|f| (f.name, f.aliases[0])).collect();
+    assert_eq!(&names[4..], [("Nikkei 225", "JP225"), ("KOSPI 200", "KR200")]);
+    // Index names, not crypto pairs.
+    for raw in ["JP225", "JP225USD", "KR200", "KR200USD"] {
+        assert_eq!(sm::crypto_product(raw), None, "{raw}");
+    }
+}
+
+#[test]
+fn plain_names_keep_their_meaning() {
+    let n = now();
+    for (raw, y) in [("NIKKEI", "^N225"), ("NI225", "^N225"), ("^N225", "^N225"), ("KOSPI", "^KS11"), ("^KS11", "^KS11")] {
+        assert_eq!(sm::yahoo(raw, n), y, "{raw}");
+        assert_eq!(feeds::index_effective(raw, Some("perp"), false), None, "{raw} has no picker");
+    }
+    assert_eq!(feeds::feed_delay("NIKKEI", None, n), Some(FeedDelay::Delayed { minutes: 20, source: "Yahoo/Osaka".into() }));
+    assert_eq!(feeds::feed_delay("KOSPI", None, n), Some(FeedDelay::Delayed { minutes: 20, source: "Yahoo/KRX".into() }));
+    assert_eq!(logo::kind("NIKKEI", n), LogoKind::Flag("🇯🇵".into()));
+    assert_eq!(logo::kind("KOSPI", n), LogoKind::Flag("🇰🇷".into()));
+    // KOSPI Composite stays on Yahoo; only KOSPI 200's cash symbol goes to CNBC.
+    assert_eq!(sm::cnbc_index("^KS11"), None);
+    assert_eq!(sm::cnbc_symbol("^KS200"), None, "not a bond");
+}
+
+#[test]
+fn sources_in_order() {
+    let nk = sm::index_family("JP225").unwrap();
+    assert_eq!(nk.kinds(), [IndexKind::Perp, IndexKind::Futures, IndexKind::Cash]);
+    assert_eq!([nk.perp, nk.futures, Some(nk.cash)], [Some("HYPERLIQUID:JP225USD.P"), Some("NKD1!"), Some("^N225")]);
+    let ks = sm::index_family("KR200").unwrap();
+    assert_eq!(ks.kinds(), [IndexKind::Perp, IndexKind::Cash]);
+    assert_eq!([ks.perp, ks.futures, Some(ks.cash)], [Some("HYPERLIQUID:KR200USD.P"), None, Some("^KS200")]);
+    // Automatic: the perpetual, even with a connected broker carrying the future (the US families take the future then).
+    for live in [false, true] {
+        assert_eq!(feeds::index_automatic(nk, live), IndexKind::Perp);
+        assert_eq!(feeds::index_automatic(ks, live), IndexKind::Perp);
+    }
+    assert_eq!(feeds::index_automatic(sm::index_family("NAS100").unwrap(), true), IndexKind::Futures);
+    assert_eq!(feeds::index_automatic(sm::index_family("NAS100").unwrap(), false), IndexKind::Perp);
+    // The pick, if the family has it.
+    assert_eq!(feeds::index_effective("JP225", None, true), Some("HYPERLIQUID:JP225USD.P"));
+    assert_eq!(feeds::index_effective("JP225", Some("futures"), false), Some("NKD1!"));
+    assert_eq!(feeds::index_effective("JP225", Some("cash"), false), Some("^N225"));
+    assert_eq!(feeds::index_effective("KR200", Some("futures"), false), Some("HYPERLIQUID:KR200USD.P"), "no future: automatic");
+    assert_eq!(feeds::index_effective("KOSPI200", Some("cash"), false), Some("^KS200"));
+    // The perpetuals are listed Hyperliquid markets, quoted at their mark price.
+    assert!(sm::HIP3_PERPS.contains(&("xyz:JP225", "JP225")) && sm::HIP3_PERPS.contains(&("xyz:KR200", "KR200")));
+    assert!(sm::hip3_mark_quoted("xyz:JP225") && sm::hip3_mark_quoted("xyz:KR200"));
+    assert!(!sm::hip3_mark_quoted("xyz:XYZ100") && !sm::hip3_mark_quoted("xyz:SP500") && !sm::hip3_mark_quoted("BTC"));
+}
+
+#[test]
+fn titles_freshness_and_flags() {
+    let n = now();
+    let nk = sm::index_family("JP225").unwrap();
+    let ks = sm::index_family("KR200").unwrap();
+    let t = |f, k| sm::index_source_title(f, k);
+    assert_eq!(t(nk, IndexKind::Perp), "Hyperliquid perp (trade.xyz JP225, mark price)");
+    assert_eq!(t(nk, IndexKind::Futures), "CME NKD futures");
+    assert_eq!(t(nk, IndexKind::Cash), "Nikkei 225 cash index");
+    assert_eq!(t(ks, IndexKind::Perp), "Hyperliquid perp (trade.xyz KR200, mark price)");
+    assert_eq!(t(ks, IndexKind::Cash), "KOSPI 200 cash index");
+    assert_eq!(t(sm::index_family("NAS100").unwrap(), IndexKind::Perp), "Hyperliquid perp (trade.xyz XYZ100)", "unchanged");
+    let fr = |f, k, via| feeds::index_freshness(f, k, via, n);
+    assert_eq!(fr(nk, IndexKind::Perp, None), "live");
+    assert_eq!(fr(nk, IndexKind::Futures, None), "10-min delayed (Yahoo/CME)");
+    assert_eq!(fr(nk, IndexKind::Futures, Some("Schwab")), "live via Schwab");
+    assert_eq!(fr(nk, IndexKind::Cash, None), "20-min delayed (Yahoo/Osaka)");
+    assert_eq!(fr(ks, IndexKind::Perp, None), "live");
+    assert_eq!(fr(ks, IndexKind::Cash, None), "20-min delayed (CNBC/KRX)");
+    // The index names' own badges are their market's.
+    assert_eq!(feeds::feed_delay("JP225", feeds::index_effective("JP225", None, false), n), None);
+    assert_eq!(feeds::feed_delay("KR200", Some("^KS200"), n), Some(FeedDelay::Delayed { minutes: 20, source: "CNBC/KRX".into() }));
+    assert_eq!(sm::cnbc_index("^ks200"), Some(".KS200"));
+    // Their flags, and the US families' still the US one.
+    for (raw, f) in [("JP225", "🇯🇵"), ("JPN225", "🇯🇵"), ("KR200", "🇰🇷"), ("KOSPI200", "🇰🇷"), ("NAS100", "🇺🇸"), ("US30", "🇺🇸"), ("SPX", "🇺🇸")] {
+        assert_eq!(logo::kind(raw, n), LogoKind::Flag(f.into()), "{raw}");
+    }
+    // A watchlist row's name: the index and its automatic source.
+    let d = chartizer_core::names::describe("JP225", n).unwrap();
+    assert_eq!((d.0.as_str(), d.1.as_deref()), ("Nikkei 225", Some("Hyperliquid perp (trade.xyz JP225, mark price)")));
+    let d = chartizer_core::names::describe("KR200", n).unwrap();
+    assert_eq!(d.0, "KOSPI 200");
+    let d = chartizer_core::names::describe("^KS200", n).unwrap();
+    assert_eq!((d.0.as_str(), d.1.as_deref()), ("KOSPI 200 Index", Some("KRX")));
+    // Exchange time zone of the KOSPI 200 cash index.
+    assert_eq!(chartizer_core::timezones::exchange_zone_at("^KS200", n, &|_| false), chrono_tz::Asia::Seoul);
+}

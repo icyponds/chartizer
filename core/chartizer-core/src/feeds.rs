@@ -90,6 +90,9 @@ pub fn feed_delay(raw: &str, effective: Option<&str>, now: Now) -> Option<FeedDe
             _ => FeedDelay::delayed(5, "CoinMarketCap"),
         });
     }
+    if let Some(i) = symbols::CNBC_INDICES.iter().find(|i| symbols::cnbc_index(raw) == Some(i.1)) {
+        return Some(FeedDelay::delayed(i.2, &format!("CNBC/{}", i.3)));
+    }
     if symbols::cnbc_symbol(raw).is_some() {
         return None;
     }
@@ -112,8 +115,12 @@ pub fn feed_delay(raw: &str, effective: Option<&str>, now: Now) -> Option<FeedDe
 }
 
 /// What automatic picks: futures when a connected broker carries them (`futures_live`), else the perpetual, else the
-/// cash index.
+/// cash index; for a family whose perpetual comes first (`perp_first`: Nikkei 225, KOSPI 200) the perpetual, else
+/// the futures, else the cash index.
 pub fn index_automatic(f: &IndexFamily, futures_live: bool) -> IndexKind {
+    if f.perp_first && f.perp.is_some() {
+        return IndexKind::Perp;
+    }
     if futures_live && f.futures.is_some() {
         return IndexKind::Futures;
     }

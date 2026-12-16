@@ -197,7 +197,14 @@ fn cache_path() -> Option<std::path::PathBuf> {
 
 fn read_cache() -> Option<(Directory, f64)> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(cache_path()?).ok()?).ok()?;
-    let d = Directory::from_json(&v["markets"]);
+    let mut d = Directory::from_json(&v["markets"]);
+    // The HIP-3 perpetuals the index names use are listed whatever the cached list (one saved before a market was
+    // added there still has them).
+    if let Some(m) = d.markets.get_mut(&Venue::Hyperliquid).filter(|m| !m.is_empty()) {
+        for (coin, base) in chartizer_core::symbols::HIP3_PERPS {
+            m.entry(format!("{base}/USD.P")).or_insert_with(|| coin.to_string());
+        }
+    }
     d.is_loaded().then(|| (d, v["fetched"].as_f64().unwrap_or(0.0)))
 }
 

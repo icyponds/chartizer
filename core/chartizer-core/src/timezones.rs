@@ -57,6 +57,7 @@ pub fn exchange_zone_at(symbol: &str, now: Now, perp: &dyn Fn(&str) -> bool) -> 
     let index = [
         ("^N225", "Asia/Tokyo"),
         ("^KS11", "Asia/Seoul"),
+        ("^KS200", "Asia/Seoul"),
         ("^FTSE", "Europe/London"),
         ("^GDAXI", "Europe/Berlin"),
         ("^FCHI", "Europe/Paris"),

@@ -209,10 +209,13 @@ final class GoldenSymbolsTests: XCTestCase {
             return d
         }
 
-        let titles = IndexCFD.families.flatMap { fam in
+        // Nikkei 225 and KOSPI 200 came after the recording (checked in the core's tests/index_families.rs): the
+        // export stays as recorded.
+        let recordedFamilies = IndexCFD.families.filter { !["Nikkei 225", "KOSPI 200"].contains($0.name) }
+        let titles = recordedFamilies.flatMap { fam in
             IndexCFD.Kind.allCases.map { ["family": fam.name, "kind": $0.rawValue, "title": IndexCFD.sourceTitle(fam, $0)] }
         }
-        let families = IndexCFD.families.map { fam -> [String: Any] in
+        let families = recordedFamilies.map { fam -> [String: Any] in
             ["name": fam.name, "kinds": fam.kinds.map(\.rawValue),
              "symbols": IndexCFD.Kind.allCases.map { Self.o(fam.symbol($0)) }]
         }

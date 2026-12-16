@@ -53,7 +53,7 @@ fn source(s: &str) -> Source {
         Source::Cap
     } else if symbols::crypto_product(s).is_some() {
         Source::Crypto
-    } else if symbols::cnbc_symbol(s).is_some() {
+    } else if symbols::cnbc_symbol(s).is_some() || symbols::cnbc_index(s).is_some() {
         Source::Cnbc
     } else if symbols::fred_series(s).is_some() {
         Source::Fred
@@ -188,6 +188,12 @@ pub fn leaf_quotes(symbols0: &[String], r: Route, notes: &mut Notes) -> HashMap<
     });
     let (mut out, n) = yahoo;
     notes.extend(n);
+    // The cash indices CNBC serves: their names, as Yahoo's quotes would note them.
+    for i in symbols::CNBC_INDICES {
+        for s in symbols0.iter().filter(|s| symbols::cnbc_index(s) == Some(i.1)) {
+            notes.names.push((s.clone(), Some(i.4.into()), Some(i.3.into()), Some(i.5.into())));
+        }
+    }
     for part in parts {
         for (k, q) in part {
             out.entry(k).or_insert(q);
