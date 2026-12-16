@@ -468,7 +468,7 @@ extension BrokerHub {
                     let r = await self.routed("brokerHubTick", ["mobile": BrokerHub.mobile])
                     self.keepAlive.next((r?["nextTick"] as? NSNumber)?.doubleValue ?? 60)
                 }
-                try? await Task.sleep(for: .seconds(1))
+                await self.keepAlive.sleepUntilDue()
             }
         }
     }
@@ -484,7 +484,21 @@ final class KeepAliveClock: @unchecked Sendable {
     private var at = Date.distantPast
     func start() -> Bool { lock.withLock { let first = !started; started = true; return first } }
     func due() -> Bool { lock.withLock { Date() >= at } }
-    func next(_ seconds: Double) { lock.withLock { at = Date().addingTimeInterval(max(0, seconds)) } }
+    private var sleeper: Task<Void, Never>?
+    func next(_ seconds: Double) {
+        let s = lock.withLock { at = Date().addingTimeInterval(max(0, seconds)); return sleeper }
+        s?.cancel()
+    }
+    /// Sleeps until the next tick is due (woken early by `next`): no wake-ups in between.
+    func sleepUntilDue() async {
+        let t = lock.withLock { () -> Task<Void, Never> in
+            let wait = max(0.05, at.timeIntervalSinceNow)
+            let t = Task<Void, Never> { try? await Task.sleep(for: .seconds(wait)) }
+            sleeper = t
+            return t
+        }
+        await t.value
+    }
 }
 
 extension BrokerHub {

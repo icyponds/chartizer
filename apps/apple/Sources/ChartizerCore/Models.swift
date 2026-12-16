@@ -1,6 +1,6 @@
 import Foundation
 
-struct Bar: Sendable {
+struct Bar: Sendable, Equatable {
     let time: Date
     let open: Double
     let high: Double
@@ -9,8 +9,8 @@ struct Bar: Sendable {
     let volume: Double
 }
 
-struct ChartEvent: Sendable {
-    enum Kind: Sendable { case dividend, earnings }
+struct ChartEvent: Sendable, Equatable {
+    enum Kind: Sendable, Equatable { case dividend, earnings }
     let time: Date
     let kind: Kind
     let value: Double?      // dividend amount or reported EPS

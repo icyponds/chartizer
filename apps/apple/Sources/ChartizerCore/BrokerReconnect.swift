@@ -18,9 +18,11 @@ struct BrokerReconnectPrompt: ViewModifier {
             .task {
                 BrokerHub.shared.startKeepAlive()
                 Self.fakeEndedIfAsked()
+                // The hub posts BrokerHub.changed when a sign-in ends (the keep-alive notices within a minute); the
+                // slow check covers a prompt that changes with the clock alone.
                 while !Task.isCancelled {
                     refresh()
-                    try? await Task.sleep(for: .seconds(5))
+                    try? await Task.sleep(for: .seconds(60))
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: BrokerHub.changed)) { _ in refresh() }

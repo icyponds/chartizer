@@ -25,7 +25,7 @@ import SwiftUI
     private(set) var lastError: String?
     private(set) var lastChanges: [String] = []
     weak var store: Store?
-    private var timer: Timer?
+    private var timer: Task<Void, Never>?
     private var scopedURL: URL?
 
     var enabled: Bool { LocalPrefs.shared.bool("sync.enabled") }
@@ -95,13 +95,20 @@ import SwiftUI
 
     private func begin() {
         guard folder != nil else { state = .needsFolder; return }
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in MainActor.assumeIsolated { _ = CloudSync.shared.syncNow() } }
+        timer?.cancel()
         syncNow()
+        // Every 5 s while the app is in front; in the background every 2 minutes, and at once when it comes back.
+        timer = Task { @MainActor in
+            while !Task.isCancelled {
+                await Platform.pause(active: 5, inactive: 120)
+                guard !Task.isCancelled else { return }
+                _ = CloudSync.shared.syncNow()
+            }
+        }
     }
 
     private func stop() {
-        timer?.invalidate(); timer = nil
+        timer?.cancel(); timer = nil
         state = .off
     }
 

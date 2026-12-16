@@ -29,7 +29,7 @@ enum UserFile {
     }
 }
 
-/// Shows `UserFile.notices` as they come (checked every two seconds), in a banner over the top of the window that
+/// Shows `UserFile.notices` as they come (checked every two seconds while the app is in front, else when it comes back), in a banner over the top of the window that
 /// stays until closed. A banner rather than an alert: nothing is presented (no presentation modifier on the root
 /// view, whose menus and sheets stay as they were) until there is something to say.
 struct UserFileNotices: ViewModifier {
@@ -41,7 +41,7 @@ struct UserFileNotices: ViewModifier {
                 while !Task.isCancelled {
                     let n = UserFile.notices()
                     if !n.isEmpty { shown += n }
-                    try? await Task.sleep(for: .seconds(2))
+                    await Platform.pause(active: 2, inactive: 120)
                 }
             }
             .overlay(alignment: .top) {

@@ -142,4 +142,18 @@ extension RustCore {
         guard let r = call("tickGuard", a), let ok = r["ok"] as? Bool, let out = r["out"] as? Bool else { return nil }
         return (ok, out, ((r["held"] as? [Any]) ?? []).compactMap { RustCore.num($0) })
     }
+
+    /// The symbols whose quotes are due now by the core's pace (pace.rs), counted as asked, and the seconds until the
+    /// next of the others is due (infinity for none).
+    static func paceDue(_ symbols: [String], active: Bool) -> ([String], Double) {
+        guard let r = call("paceDue", ["symbols": symbols, "active": active]) else { return (symbols, 5) }
+        let due = (r["due"] as? [String]) ?? symbols
+        let next = (r["nextMs"] as? NSNumber).map { $0.doubleValue / 1000 } ?? .infinity
+        return (due, next)
+    }
+
+    /// Whether a symbol's market is open now by its source's trading periods (unknown: open).
+    static func paceOpen(_ symbol: String) -> Bool {
+        (call("paceOpen", ["symbol": symbol])?["open"] as? Bool) ?? true
+    }
 }

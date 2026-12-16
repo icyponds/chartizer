@@ -87,6 +87,7 @@ against the code of each shell on 2026-12-14.
 | Several windows, window tabs | ✓ | n/a | ✓ | ✓ | n/a | Mac; Linux 2026-12-14 CI; Windows 2026-12-14 CI | n/a: a phone app has one window |
 | AI control (MCP server, `chartizer-mcp`), off by default, Undo notice | ✓ | n/a | ✓ | ✓ | n/a | 2026-12-14 tests | n/a: the owner decided the iPhone and Android have no AI control: "no new way into the phone" (a phone app can't host a server other apps reach without opening it to every app on the device). Keys, sign-ins and the AI-control switch stay unreachable |
 | AI control: window and grid commands, and undoing them | ✓ | n/a | ✓ | ✓ | n/a | 2026-12-14 tests; Linux 2026-12-14 CI; Windows 2026-12-14 CI | n/a: no AI control on phones |
+| Quiet when idle: quotes paced by each market's own trading periods (a closed market asked again at its next session, an open one as often as before), nothing fetched or streamed while no chart can be seen, the live stream waking on change | ✓ | ✓ | ✓ | ✓ | ✓ | 2026-12-15 Mac measured, core tests (pace.rs, stream.rs), Swift tests; Linux cargo check; iPhone, Windows, Android: shared code / CI | The rule is the core's (chartizer-data pace.rs, from Yahoo's `currentTradingPeriod`; no market times in the code). Mac and iPhone: the Store's refresh loop asks `paceDue`; Linux, Windows and Android: the core's stream poller paces itself and the shells wait on `streamWait` instead of polling every 250 ms, passing `visible` with `streamSet` |
 
 ## Open items
 

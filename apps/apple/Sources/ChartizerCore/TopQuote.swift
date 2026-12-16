@@ -38,3 +38,24 @@ struct TopQuote: View {
         .lineLimit(1).fixedSize()
     }
 }
+
+/// A TopQuote for measuring its width off screen: it is given the price only when the text's shape changes (digits
+/// count, signs, the extended-hours part), not with every tick, so the copies don't lay out again with each price.
+struct TopQuoteMeasure: View {
+    let cell: QuoteCell
+    let detail: Int
+    @StateVar private var copy = QuoteCell()
+
+    var body: some View {
+        TopQuote(cell: copy, detail: detail)
+            .onChange(of: Self.shape(cell.quote), initial: true) { copy.quote = cell.quote }
+    }
+
+    /// The quote's texts with every digit as 0: equal shapes have equal widths (the digits are monospaced).
+    static func shape(_ q: Quote?) -> String {
+        guard let q else { return "" }
+        var t = fmt(q.price) + "|" + fmtChange(q.change, price: q.price) + String(format: " (%+.2f%%)", q.changePercent)
+        if let e = q.ext, let l = q.extLabel, let p = q.extChangePercent { t += "|" + l + fmt(e) + String(format: "%+.2f%%", p) }
+        return String(t.map { $0.isNumber ? "0" : $0 })
+    }
+}

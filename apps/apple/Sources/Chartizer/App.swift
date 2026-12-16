@@ -901,10 +901,7 @@ struct DetailView: View {
         ToolbarItem(placement: .primaryAction) {
             if let s = store.selectedSymbol { TopQuote(cell: store.cell(s), detail: quoteDetail).padding(.leading, 12).padding(.trailing, 6) }
         }
-        ToolbarItem(placement: .primaryAction) {
-            Button { Task { await store.reloadAll() } } label: { Image(systemName: "arrow.clockwise") }
-                .tip(store.lastUpdate.map { "Reload · updated \($0.formatted(date: .omitted, time: .standard))" } ?? "Reload")
-        }
+        ToolbarItem(placement: .primaryAction) { ReloadButton() }
     }
 
     private var leftGroups: some View {
@@ -928,7 +925,7 @@ struct DetailView: View {
             }
             if let s = store.selectedSymbol {
                 ForEach(0..<3, id: \.self) { d in
-                    TopQuote(cell: store.cell(s), detail: d).padding(.leading, 12).padding(.trailing, 6).fixedSize()
+                    TopQuoteMeasure(cell: store.cell(s), detail: d).padding(.leading, 12).padding(.trailing, 6).fixedSize()
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { quoteWidths[d] = $0 }
                 }
             }
@@ -1323,6 +1320,16 @@ struct WatchColumns<A: View, B: View, C: View>: View {
 /// Quit always works (Dock, ⌘Q, the app menu, an AppleEvent): AppKit refuses to terminate while a sheet is attached
 /// ("User canceled"), so open sheets, popovers and modal sessions are closed first. State is saved on the
 /// willTerminate notification (Store).
+/// The toolbar's Reload button. Its tooltip says when quotes last came, so it alone redraws with each quote refresh
+/// (the window around it doesn't).
+struct ReloadButton: View {
+    @Environment(Store.self) private var store
+    var body: some View {
+        Button { Task { await store.reloadAll() } } label: { Image(systemName: "arrow.clockwise") }
+            .tip(store.lastUpdate.map { "Reload · updated \($0.formatted(date: .omitted, time: .standard))" } ?? "Reload")
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Test copies (CHARTIZER_DATA_DIR / CHARTIZER_HIDDEN) keep URL loading off ~/Library.
@@ -1331,19 +1338,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // "User canceled" while a sheet is open, before asking this delegate. Handle it here instead.
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleQuit(_:reply:)),
                                                      forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEQuitApplication))
+        // A toolbar item that holds several controls gets the first control's tooltip for all of them; each control
+        // carries its own (`tip`), so the item's is cleared.
+        // SwiftUI sets the item's tooltip again when it updates the toolbar, so it is cleared after each window update
+        // (no timer: nothing runs while nothing changes).
+        NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: .main) { n in
+            MainActor.assumeIsolated {
+                // Only items wide enough to hold a group of controls (a single button keeps its own tooltip).
+                for item in (n.object as? NSWindow)?.toolbar?.items ?? [] where item.toolTip != nil && (item.view?.frame.width ?? 0) > 120 {
+                    item.toolTip = nil
+                }
+            }
+        }
         // Debug hook for test copies: CHARTIZER_HIDDEN=1 runs without a Dock icon, never comes to the front, and
         // keeps every window below the desktop picture, where nobody sees or clicks it. Window captures
         // (`screencapture -l`, which needs the window on a screen) and the MCP screenshot still work.
-        // A toolbar item that holds several controls gets the first control's tooltip for all of them; each control
-        // carries its own (`tip`), so the item's is cleared.
-        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
-            MainActor.assumeIsolated {
-                // Only items wide enough to hold a group of controls (a single button keeps its own tooltip).
-                for w in NSApp.windows { for item in w.toolbar?.items ?? [] where item.toolTip != nil && (item.view?.frame.width ?? 0) > 120 {
-                    item.toolTip = nil
-                } }
-            }
-        }
         if ProcessInfo.processInfo.environment["CHARTIZER_HIDDEN"] == "1" {
             NSApp.setActivationPolicy(.accessory)
             let below = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 1)
@@ -1351,7 +1360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // timer catches anything else.
             let push: @Sendable (Any) -> Void = { _ in
                 MainActor.assumeIsolated {
-                    for w in NSApp.windows {
+                    for w in NSApp.windows where !w.isMiniaturized {
                         // Back on the screen if it's off every screen (a display was unplugged): captures need it there.
                         if let vis = NSScreen.main?.visibleFrame, !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(w.frame) }) {
                             w.setFrameOrigin(NSPoint(x: vis.minX + 40, y: vis.maxY - w.frame.height - 40))
@@ -1367,7 +1376,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for n in [NSWindow.didUpdateNotification, NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
                 NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { push($0) }
             }
-            Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { push($0) }
+            // CHARTIZER_PUSH_EVERY=<s> spaces that timer out (scripts/idle-wakeups.sh: its ten wake-ups a second
+            // would hide the app's own).
+            let every = Double(ProcessInfo.processInfo.environment["CHARTIZER_PUSH_EVERY"] ?? "") ?? 0.1
+            Timer.scheduledTimer(withTimeInterval: max(0.1, every), repeats: true) { push($0) }
+            // Debug hook for checking what runs while no chart can be seen (Platform.chartsShowing):
+            // CHARTIZER_WINDOW_STATE=shown|minimized|hidden, 20 s after launch (CHARTIZER_WINDOW_AFTER=<s>), shows the
+            // app (a test copy starts hidden), minimises its windows or hides the app.
+            if let state = ProcessInfo.processInfo.environment["CHARTIZER_WINDOW_STATE"] {
+                let after = Double(ProcessInfo.processInfo.environment["CHARTIZER_WINDOW_AFTER"] ?? "") ?? 20
+                DispatchQueue.main.asyncAfter(deadline: .now() + after) {
+                    switch state {
+                    case "minimized": NSApp.unhide(nil); NSApp.windows.filter { $0.isVisible && $0.styleMask.contains(.miniaturizable) }.forEach { $0.miniaturize(nil) }
+                    case "hidden": NSApp.unhide(nil); NSApp.hide(nil)
+                    default: NSApp.unhide(nil)
+                    }
+                }
+            }
         }
     }
 

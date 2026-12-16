@@ -18,6 +18,19 @@ private struct Settings: Codable {
     var provider: ProviderKind
 }
 
+/// The live chart's bars with the newest bar's every move (Store.bars changes only with their shape). Only the live
+/// chart reads it (LiveBarsReader), so a price tick redraws the chart alone.
+@MainActor @Observable final class LiveBars {
+    var bars: [Bar] = []
+
+    /// Moves the newest bar; nothing is written (no redraw) when it is the same. Returns whether it moved.
+    @discardableResult func moveNewest(_ b: Bar) -> Bool {
+        guard let last = bars.last, last != b else { return false }
+        bars[bars.count - 1] = b
+        return true
+    }
+}
+
 @MainActor @Observable
 final class Store {
     var watchlists: [Watchlist] = [] { willSet { noteUserChange() } didSet { save() } }
@@ -105,7 +118,16 @@ final class Store {
     /// Live crypto over websocket; REST polling only refreshes the daily-change baseline for those symbols.
     @ObservationIgnored private let cryptoStream = CryptoStream()
     @ObservationIgnored private var cryptoBaselineAt = Date.distantPast
-    var bars: [Bar] = []
+    /// The live chart's bars. Read through `bars`, they change for views only when their shape does (a load, a new
+    /// candle); the newest bar's moves with each price (`setNewest`) go to `live` alone, which only the live chart
+    /// reads, so a tick redraws the chart without re-rendering the views around it.
+    var bars: [Bar] {
+        get { _ = barsShape; return barStore }
+        set { barStore = newValue; barsShape &+= 1; live.bars = newValue }
+    }
+    @ObservationIgnored private var barStore: [Bar] = []
+    private var barsShape = 0
+    let live = LiveBars()
     var events: [ChartEvent] = []
     var barsSymbol: String?
     /// The timeframe of `bars` (the chart keeps showing the previous one while a new timeframe loads).
@@ -114,6 +136,7 @@ final class Store {
     var nextEarnings: Date?
     var error: String?
     var loading = false
+    /// When quotes last came (the Reload button's tooltip, ReloadButton: the only view that reads it).
     var lastUpdate: Date?
 
     @ObservationIgnored private var loaded = false
@@ -124,6 +147,11 @@ final class Store {
     var undoVersion = 0
     var loadedForUndo: Bool { loaded && uiLoadedForUndo }
     @ObservationIgnored private var timer: Task<Void, Never>?
+    /// The refresh loop's current sleep (cancelled to wake it: `wakeRefresh`).
+    @ObservationIgnored private var refreshSleep: Task<Void, Never>?
+    /// Whether a chart can be seen (Platform.chartsShowing), as last checked; nothing is fetched or streamed while not.
+    @ObservationIgnored private(set) var chartsShowing = true
+    @ObservationIgnored private var lastActive = true
     @ObservationIgnored private var lastFullBarLoad = Date.distantPast
 
     var currentList: Watchlist? { watchlists.first { $0.id == selectedListID } ?? watchlists.first }
@@ -530,12 +558,13 @@ final class Store {
     }
 
     func loadBars() async {
-        guard let sym = selectedSymbol else { bars = []; return }
-        loading = true
-        defer { loading = false }
+        guard let sym = selectedSymbol else { if !bars.isEmpty { bars = [] }; return }
         let iv = interval, dp = dataProvider
         let newSymbol = sym != barsSymbol
         let newView = newSymbol || iv != barsInterval || bars.isEmpty
+        // The spinner is for a chart without bars yet; a refresh of the same chart changes nothing on screen.
+        if newView, !loading { loading = true }
+        defer { if loading { loading = false } }
         // A new symbol or timeframe paints once, from the final data (FirstPaint): the previous chart stays up while
         // the bars load, and the events, the next earnings date and the live price back by then go in the same paint.
         let evTask: Task<[ChartEvent]?, Never>? = newSymbol ? Task { try? await dp.events(symbol: sym) } : nil
@@ -592,11 +621,19 @@ final class Store {
     /// Puts a symbol's bars on the chart, the live price merged into the newest (one rule: patchLastBar's), in one
     /// change so the chart draws them once.
     private func show(_ b: [Bar], _ sym: String, _ iv: Interval, nextEarnings ne: Date?, events ev: [ChartEvent]?) {
-        bars = livePatched(b, sym, iv)
-        barsSymbol = sym
-        barsInterval = iv
-        nextEarnings = ne
-        if let ev { events = ev }
+        let p = livePatched(b, sym, iv)
+        // A refresh that brought nothing new changes nothing (no redraw).
+        if p != barStore || sym != barsSymbol || iv != barsInterval { bars = p }
+        if barsSymbol != sym { barsSymbol = sym }
+        if barsInterval != iv { barsInterval = iv }
+        if nextEarnings != ne { nextEarnings = ne }
+        if let ev, ev != events { events = ev }
+    }
+
+    /// Moves the newest bar (each price): to `live` only, the views around the chart don't change.
+    private func setNewest(_ b: Bar) {
+        guard !barStore.isEmpty, live.moveNewest(b) else { return }
+        barStore[barStore.count - 1] = b
     }
 
     /// The bars with the newest one moved to the live price (RustCore.liveClose: the extended-hours price inside an
@@ -610,7 +647,10 @@ final class Store {
         return out
     }
 
-    func refreshQuotes() async {
+    /// Fetches the quotes of the shown list, the charts and their compares (streamed crypto pairs only for their daily
+    /// baseline). `paced`: only those the core's pace says are due (pace.rs: as often as before while a symbol's market
+    /// is open, at its next session while closed); returns the seconds until the next is due.
+    @discardableResult func refreshQuotes(paced: Bool = false) async -> Double {
         var syms = (currentList?.symbols ?? []).filter { !$0.hasPrefix("###") }
         if let s = selectedSymbol, !syms.contains(s) { syms.append(s) }
         for s in gridSymbols.sorted() where !syms.contains(s) && Expr.parse(s) == nil { syms.append(s) }
@@ -623,19 +663,27 @@ final class Store {
                 return Date().timeIntervalSince(t) < 60 && quotes[s] != nil
             }
         }
-        guard !syms.isEmpty else { return }
+        var next = Double.infinity
+        if paced {
+            (syms, next) = RustCore.paceDue(syms, active: Platform.appActive)
+            if cryptoStream.streaming { next = min(next, 300 - Date().timeIntervalSince(cryptoBaselineAt)) }
+        }
+        guard !syms.isEmpty else { return next }
         do {
             let q = try await dataProvider.quotes(symbols: syms).filter { acceptPrice($0.key, $0.value.price) }
-            quotes.merge(q) { _, new in new }
+            if q.contains(where: { quotes[$0.key] != $0.value }) { quotes.merge(q) { _, new in new } }
             lastUpdate = Date()
             patchLastBar()
+            if error != nil { error = nil }
         } catch {
-            self.error = error.localizedDescription
+            if self.error != error.localizedDescription { self.error = error.localizedDescription }
         }
+        return next
     }
 
     /// Every crypto pair in any watchlist, plus the chart and its compares.
     func updateCryptoSubscriptions() {
+        guard chartsShowing else { cryptoStream.setPairs([]); return }
         var all = Set(watchlists.flatMap(\.symbols)).union(gridSymbols)
         if let s = selectedSymbol { all.insert(s) }
         all.formUnion(compareSymbols)
@@ -650,7 +698,8 @@ final class Store {
         for s in symbols {
             guard let p = CryptoDirectory.shared.resolveLive(s), let t = ticks[p.key], acceptPrice(s, t.price) else { continue }
             let prev = quotes[s]?.previousClose ?? t.price
-            quotes[s] = Quote(price: t.price, previousClose: prev)
+            let nq = Quote(price: t.price, previousClose: prev)
+            if quotes[s] != nq { quotes[s] = nq }
             guard s == selectedSymbol, s == barsSymbol, barsInterval == interval, Expr.parse(s) == nil, let last = bars.last else { continue }
             let rolls: Bool
             if let m = interval.minutes { rolls = t.time >= last.time.addingTimeInterval(Double(m * 60)) }
@@ -664,8 +713,8 @@ final class Store {
                 } else { start = utc.startOfDay(for: t.time) }
                 bars.append(Bar(time: start, open: t.price, high: t.price, low: t.price, close: t.price, volume: t.size))
             } else {
-                bars[bars.count - 1] = Bar(time: last.time, open: last.open, high: max(last.high, t.price),
-                                           low: min(last.low, t.price), close: t.price, volume: last.volume + t.size)
+                setNewest(Bar(time: last.time, open: last.open, high: max(last.high, t.price),
+                              low: min(last.low, t.price), close: t.price, volume: last.volume + t.size))
             }
         }
     }
@@ -693,25 +742,58 @@ final class Store {
     /// Moves the newest bar with the latest quote so the chart ticks between full reloads: with the pre- / post-market
     /// price when that bar is a pre- / post-market one (the core's rule, symbols.rs `live_close`).
     private func patchLastBar() {
-        guard let sym = barsSymbol, sym == selectedSymbol, let iv = barsInterval, quotes[sym] != nil, let last = bars.last else { return }
-        let p = livePatched(bars, sym, iv)
-        if let n = p.last, n.close != last.close || n.high != last.high || n.low != last.low { bars = p }
+        guard let sym = barsSymbol, sym == selectedSymbol, let iv = barsInterval, quotes[sym] != nil, !barStore.isEmpty else { return }
+        if let n = livePatched(barStore, sym, iv).last { setNewest(n) }
     }
 
+    /// The refresh loop: it sleeps until the next quote is due (the core's pace), the intraday chart's next minute
+    /// while its market is open, or a change wakes it (`wakeRefresh`: the symbols, the app's focus, a window shown or
+    /// hidden). While no chart can be seen it fetches and streams nothing.
     private func startTimer() {
-        timer = Task { [weak self] in
-            while !Task.isCancelled {
-                let active = Platform.appActive
-                try? await Task.sleep(for: .seconds(active ? 5 : 30))
-                guard let self else { return }
-                await self.refreshQuotes()
-                self.refreshFeeds()
-                // Intraday bars: full refresh each minute so new candles appear.
-                if self.interval.isIntraday, Date().timeIntervalSince(self.lastFullBarLoad) > 60 {
-                    await self.loadBars()
-                }
+        for n in Platform.showingChanged {
+            NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.showingChanged() }
             }
         }
+        timer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            while !Task.isCancelled {
+                guard let self else { return }
+                let wait = await self.refreshTick()
+                let t = Task<Void, Never> { try? await Task.sleep(for: .seconds(wait)) }
+                self.refreshSleep = t
+                await t.value
+            }
+        }
+    }
+
+    /// One pass of the refresh loop; returns the seconds until the next.
+    private func refreshTick() async -> Double {
+        guard chartsShowing else { return 3600 }
+        updateCryptoSubscriptions()
+        var next = await refreshQuotes(paced: true)
+        refreshFeeds()
+        if gridHasOtherCharts { next = min(next, 60) }
+        // Intraday bars: a full refresh each minute so new candles appear, while the symbol's market is open.
+        if interval.isIntraday, let s = selectedSymbol, RustCore.paceOpen(s) {
+            let due = 60 - Date().timeIntervalSince(lastFullBarLoad)
+            if due <= 0 { await loadBars(); next = min(next, 60) } else { next = min(next, due + 0.5) }
+        }
+        return min(max(next, 0.25), 3600)
+    }
+
+    /// Wakes the refresh loop for a pass now.
+    func wakeRefresh() { refreshSleep?.cancel() }
+
+    /// A window was shown, hidden, minimised or covered, or the app's focus changed.
+    func showingChanged() {
+        let now = Platform.chartsShowing, active = Platform.appActive
+        guard now != chartsShowing || active != lastActive else { return }
+        let back = now && !chartsShowing
+        chartsShowing = now; lastActive = active
+        if !now { cryptoStream.setPairs([]) }
+        if back { cryptoBaselineAt = .distantPast }
+        wakeRefresh()
     }
 
     // MARK: Watchlist editing

@@ -426,6 +426,11 @@ extension Store {
         for k in cellFeeds.keys where !keep.contains(k) { cellFeeds[k] = nil }
     }
 
+    /// Whether a shown window has charts other than the live one (refreshFeeds reloads them each minute).
+    var gridHasOtherCharts: Bool {
+        chartWindows.contains { st in !hiddenWindows.contains(st.id) && st.cells.indices.contains { !isLive(st.id, $0) } }
+    }
+
     /// Symbols on every chart in every window (quotes and crypto streams cover them all).
     var gridSymbols: Set<String> {
         Set(chartWindows.flatMap { $0.cells.flatMap { [$0.symbol].compactMap { $0 } + ($0.compares ?? []) } })
@@ -599,6 +604,13 @@ struct ChartGridView: View {
     private func moved(_ v: [Double], at k: Int, by d: Double) -> [Double] { Self.moved(v, at: k, by: d) }
 }
 
+/// Reads the live chart's bars with their newest bar's moves (Store.live), so only what it builds redraws on a tick.
+private struct LiveBarsReader<Content: View>: View {
+    let live: LiveBars
+    @ViewBuilder let content: ([Bar]) -> Content
+    var body: some View { content(live.bars) }
+}
+
 /// Crosshair and visible-range sharing between the charts of one window (not saved).
 @MainActor @Observable final class GridLiveSync {
     var crossTime: Date?
@@ -671,8 +683,14 @@ struct GridCellView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                chart(isLive: isLive, cell: cell, feed: feed, sym: sym, iv: iv, bars: bars)
-                    .id("\(cellID)-\(sym)-\(iv.rawValue)")
+                Group {
+                    if isLive {
+                        LiveBarsReader(live: store.live) { b in chart(isLive: true, cell: cell, feed: feed, sym: sym, iv: iv, bars: b) }
+                    } else {
+                        chart(isLive: false, cell: cell, feed: feed, sym: sym, iv: iv, bars: bars)
+                    }
+                }
+                .id("\(cellID)-\(sym)-\(iv.rawValue)")
             }
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cellFrame = $0 }
@@ -924,6 +942,16 @@ struct WindowTracker: NSViewRepresentable {
     @MainActor static func nsWindow(_ id: UUID) -> NSWindow? { registry[id]?.w }
     @MainActor static func id(of w: NSWindow?) -> UUID? { guard let w else { return nil }; return registry.first { $0.value.w === w }?.key }
     @MainActor static func keyWindowID() -> UUID? { id(of: NSApp.keyWindow) ?? id(of: NSApp.mainWindow) }
+    @MainActor private static var attachedAny = false
+    /// Whether a chart window is on screen and not minimised (and, with `occlusion`, not covered by other windows).
+    /// True before the first window is attached (the launch's loads).
+    @MainActor static func anyShowing(occlusion: Bool, visibility: Bool = true) -> Bool {
+        guard attachedAny else { return true }
+        return registry.values.contains { b in
+            guard let w = b.w else { return false }
+            return (!visibility || w.isVisible) && !w.isMiniaturized && (!occlusion || w.occlusionState.contains(.visible))
+        }
+    }
 
     /// Records which windows are tabs of one another (the user can drag tabs in and out), for windows.json.
     @MainActor static func syncTabGroups(_ store: Store) {
@@ -947,6 +975,8 @@ struct WindowTracker: NSViewRepresentable {
                 return
             }
             WindowTracker.registry[id] = Weak(w)
+            WindowTracker.attachedAny = true
+            store.showingChanged()
             // The app reopens its windows and tabs itself (windows.json); AppKit's own restoration would double them.
             w.isRestorable = false
             w.tabbingIdentifier = "ChartizerChart"
