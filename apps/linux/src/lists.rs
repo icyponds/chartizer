@@ -515,10 +515,13 @@ pub struct RowWidgets {
 }
 
 /// The pre / post-market line under the price ("pre 231.40"), hidden when the quote has none.
-pub fn set_ext(l: &gtk::Label, q: &Quote) {
+pub fn set_ext(l: &gtk::Label, q: &Quote, dark: bool) {
     match (q.ext, q.ext_label) {
         (Some(e), Some(label)) => {
-            l.set_label(&format!("{label} {}", fmt(e)));
+            // "post 814.25 +0.63%": the move against the day's close, in the up / down color.
+            let pc = if q.price != 0.0 { (e - q.price) / q.price * 100.0 } else { 0.0 };
+            let c = if pc >= 0.0 { if dark { "#4CC2A8" } else { "#089981" } } else if dark { "#F7707B" } else { "#F23645" };
+            l.set_markup(&format!("{label} {} <span foreground=\"{c}\">{pc:+.2}%</span>", fmt(e)));
             l.set_visible(true);
         }
         _ => l.set_visible(false),
@@ -780,7 +783,7 @@ fn update_rows(state: &Shared, _ui: &Rc<Ui>, syms: &[String]) {
         ROWS.with(|r| {
             for w in r.borrow().get(sym).into_iter().flatten() {
                 w.price.set_label(&fmt(q.price));
-                set_ext(&w.ext, &q);
+                set_ext(&w.ext, &q, dark);
                 w.change.set_markup(&change_markup(&q, dark));
                 w.subtitle.set_label(&sub);
                 w.subtitle.set_visible(!sub.is_empty());

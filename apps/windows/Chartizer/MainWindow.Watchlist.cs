@@ -348,6 +348,7 @@ public sealed partial class MainWindow
                 r.Price = "—";
                 r.Change = "";
                 r.Ext = why;
+                r.ExtChange = "";
             }
     }
 

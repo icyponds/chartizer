@@ -120,9 +120,9 @@ struct ChartView: View {
     /// until the first width is saved.
     var savedZoom: Double? = nil
     var legacyBars: Double? = nil
-    /// The next earnings date known when the chart opened (Store.nextEarnings, CellFeed.nextEarnings): the view opens
-    /// with room for it (the core's earnings_room) and the E marker shows from the first paint. The financials loaded
-    /// later never move the view.
+    /// The next earnings date known when the chart opened (Store.nextEarnings, CellFeed.nextEarnings): its marker is
+    /// placed from the first paint, past the last candle. The default view doesn't make room for it (the owner's rule:
+    /// a future bubble shows when the chart is panned or zoomed out to it).
     var openingEarnings: Date? = nil
     var onZoomChange: ((Double) -> Void)? = nil
     /// Price scale with auto off, saved per chart: the range's height and middle relative to the auto-fitted range
@@ -1002,7 +1002,6 @@ struct ChartView: View {
         debugSelectHooks()
         recompute(); installScrollMonitor(); watchMenus()
         restoreZoom()
-        openWithEarningsRoom()
         // The plot's width is known after the first layout.
         DispatchQueue.main.async { restoreZoom() }
     }
@@ -1085,14 +1084,6 @@ struct ChartView: View {
     /// The next earnings date: the financials' once loaded, else the one the chart opened with.
     private var nextEarnings: Date? { fin.map(\.nextEarnings) ?? openingEarnings }
 
-    /// Leaves room past the last candle so the next earnings date shows: only as the chart opens (a shift once it's on
-    /// screen made the chart jump on a symbol switch).
-    private func openWithEarningsRoom() {
-        guard let next = openingEarnings, rightOffset == homeOffset, !bars.isEmpty else { return }
-        let o = ChartViewport.earningsRoom(home: homeOffset, ahead: index(of: next) - Double(bars.count - 1), count: visibleCount)
-        if o != rightOffset { setView(offset: o) }
-    }
-
     /// Screen positions of every E / D marker (past events stacked above the time axis, plus the next earnings date).
     /// E / D bubbles along the bottom of the plot. Bubbles that would overlap (same bar, or bars a few pixels apart
     /// at this zoom) stack upwards, each still centered on its own bar, so every one stays fully visible and clickable.
@@ -1129,7 +1120,14 @@ struct ChartView: View {
 
     /// The event's card: above its bubble, outlined in the bubble's color, with a tail pointing at it. It stays
     /// inside the price plot; near an edge the card shifts and the tail stays on the bubble.
-    @ViewBuilder private func eventCard(_ p: EventPop, plot: CGRect) -> some View {
+    @ViewBuilder private func eventCard(_ open: EventPop, plot: CGRect) -> some View {
+        // Where the bubble is now: the card follows it as the chart pans or zooms, and hides while it is out of view.
+        if let p = frame(plot).flatMap({ markerSpots($0, plot).first { $0.kind == open.kind && $0.date == open.date } }) {
+            eventCardBody(p, plot: plot)
+        }
+    }
+
+    @ViewBuilder private func eventCardBody(_ p: EventPop, plot: CGRect) -> some View {
         let w = cardSize.width, h = cardSize.height, tail: CGFloat = 7
         let x = min(max(p.anchor.x - w / 2, plot.minX + 4), max(plot.maxX - w - 4, plot.minX + 4))
         let y = max(p.anchor.y - Self.markerR - 4 - tail - h, plot.minY + 4)

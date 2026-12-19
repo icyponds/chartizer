@@ -208,7 +208,12 @@ private fun QuoteRow(model: ChartModel, r: Row, onClick: () -> Unit, onLongClick
                 Column(horizontalAlignment = Alignment.End) {
                     Text(price, fontFamily = FontFamily.Monospace, color = if (lit) tint else Color.Unspecified)
                     ext?.let { (e, l) ->
-                        Text("$l ${Core.take(Core.lib.cz_format_price(e)) ?: ""}", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // "post 814.25 +0.63%": the move against the day's close, colored.
+                        val xc = if (q.first != 0.0) (e - q.first) / q.first * 100 else 0.0
+                        Row {
+                            Text("$l ${Core.take(Core.lib.cz_format_price(e)) ?: ""} ", fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("%+.2f%%".format(xc), fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = if (xc >= 0) Color(0xFF089981) else Color(0xFFF23645))
+                        }
                     }
                     Surface(color = if (pc >= 0) Color(0xFF089981) else Color(0xFFF23645), shape = MaterialTheme.shapes.small) {
                         Text("%+.2f%%".format(pc), color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp))

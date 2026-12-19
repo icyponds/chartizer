@@ -2,7 +2,6 @@
 //! the newest price, and the room for the next earnings date is decided once, when the chart opens.
 use chartizer_core::model::{Bar, Interval};
 use chartizer_core::session::{demo_bars, Session};
-use chartizer_core::viewport::earnings_room;
 
 fn session(symbol: &str) -> Session {
     let mut s = Session::new(false);
@@ -47,16 +46,4 @@ fn a_new_symbol_or_timeframe_opens_at_home() {
     s.interval = Interval::D1;
     s.set_bars(demo_bars(300, 7, Interval::D1));
     assert_eq!((s.chart.visible_count, s.chart.right_offset), home);
-}
-
-#[test]
-fn earnings_room_only_for_a_date_just_past_the_latest_bar() {
-    // 20 bars ahead on a 150-bar view (within 30 %): the date shows with 3 bars to spare.
-    assert_eq!(earnings_room(-6.0, 20.0, 150.0), -23.0);
-    // Closer than the margin already leaves: home.
-    assert_eq!(earnings_room(-6.0, 2.0, 150.0), -6.0);
-    // Too far ahead, in the past, or unknown: home.
-    assert_eq!(earnings_room(-6.0, 60.0, 150.0), -6.0);
-    assert_eq!(earnings_room(-6.0, -5.0, 150.0), -6.0);
-    assert_eq!(earnings_room(-6.0, f64::NAN, 150.0), -6.0);
 }

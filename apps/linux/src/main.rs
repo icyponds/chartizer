@@ -427,7 +427,7 @@ pub(crate) fn fill_list(state: &Shared, ui: &Rc<Ui>) {
         let chg = gtk::Label::builder().xalign(1.0).width_chars(8).css_classes(["numeric"]).build();
         if let Some(q) = st.quotes.get(s) {
             price.set_label(&fmt(q.price));
-            lists::set_ext(&ext, q);
+            lists::set_ext(&ext, q, dark);
             chg.set_markup(&lists::change_markup(q, dark));
         } else {
             lists::show_missing(s, &price, &ext);
@@ -605,7 +605,9 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
             let body = adw::ToolbarView::new();
             body.add_top_bar(&bar);
             body.set_content(Some(&tabs));
-            let window = adw::ApplicationWindow::builder().application(app).title("Chartizer").default_width(1360).default_height(860).width_request(360).height_request(400).content(&body).build();
+            // Never narrower than the toolbar needs (741 px): a narrower window clipped it and libadwaita warned
+            // "AdwToolbarView exceeds AdwBreakpointBin width" on every layout.
+            let window = adw::ApplicationWindow::builder().application(app).title("Chartizer").default_width(1360).default_height(860).width_request(760).height_request(400).content(&body).build();
             let bp = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 760sp").unwrap());
             window.add_breakpoint(bp.clone());
             (window, tabs, bp)

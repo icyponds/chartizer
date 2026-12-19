@@ -560,6 +560,9 @@ struct WatchRow: View {
                     } else if let n = subtitle {
                         // Yields, economic series, crypto, indices, spreads: what the ticker is.
                         Text(n).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                    } else if quote?.ext != nil, quote?.extLabel != nil {
+                        // The pre / post line under the price runs under the ticker: the ticker stays on the price's line.
+                        Text(" ").font(.system(size: 9))
                     }
                 }
             }
@@ -568,7 +571,11 @@ struct WatchRow: View {
             VStack(alignment: .trailing, spacing: 0) {
                 Text(quote.map { fmt($0.price) } ?? "–").tickFlash(cell.flash)
                 if let q = quote, let e = q.ext, let l = q.extLabel {
-                    Text("\(l) \(fmt(e))").font(.system(size: 9)).foregroundStyle(.secondary)
+                    // "post 814.25 +0.63%": the move against the day's close, colored.
+                    (Text("\(l) \(fmt(e)) ").foregroundStyle(.secondary)
+                     + Text(String(format: "%+.2f%%", q.extChangePercent ?? 0))
+                        .foregroundStyle((q.extChangePercent ?? 0) >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645")))
+                        .font(.system(size: 9)).fixedSize()
                 }
             }
             .monospacedDigit().lineLimit(1)
@@ -898,6 +905,8 @@ struct DetailView: View {
         } else {
             ToolbarItem(placement: .navigation) { leftGroups }
         }
+        // The quote and reload stay at the window's right edge whatever the groups on the left take.
+        if #available(macOS 26, *) { ToolbarSpacer(.flexible) }
         ToolbarItem(placement: .primaryAction) {
             if let s = store.selectedSymbol { TopQuote(cell: store.cell(s), detail: quoteDetail).padding(.leading, 12).padding(.trailing, 6) }
         }

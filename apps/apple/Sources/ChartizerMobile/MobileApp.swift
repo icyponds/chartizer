@@ -292,7 +292,10 @@ struct MobileWatchRow: View {
             VStack(alignment: .trailing, spacing: 1) {
                 Text(q.map { fmt($0.price) } ?? "–").font(.body.monospacedDigit()).tickFlash(cell.flash)
                 if let q, let e = q.ext, let l = q.extLabel {
-                    Text("\(l) \(fmt(e))").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    (Text("\(l) \(fmt(e)) ").foregroundStyle(.secondary)
+                     + Text(String(format: "%+.2f%%", q.extChangePercent ?? 0))
+                        .foregroundStyle((q.extChangePercent ?? 0) >= 0 ? Color(hex: "#089981") : Color(hex: "#F23645")))
+                        .font(.caption2.monospacedDigit())
                 }
             }
             Text(q.map { String(format: "%+.2f%%", $0.changePercent) } ?? "")

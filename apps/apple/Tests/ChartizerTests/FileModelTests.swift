@@ -625,6 +625,11 @@ final class FileModelTests: XCTestCase {
             if let c = changed[k] { return c["h"] != h || rec[k] == h }
             return rec[k] != h
         }.map(\.key).sorted()
+        // FILE_MODELS_DIFFS=<dir>: the differing cases' digests as <area>.json there, for declaring a deliberate change.
+        if !bad.isEmpty, let d = ProcessInfo.processInfo.environment["FILE_MODELS_DIFFS"] {
+            let o = Dictionary(uniqueKeysWithValues: bad.map { ($0, FileFixtures.fnv(answers[$0] ?? "")) })
+            try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]).write(to: URL(fileURLWithPath: d).appendingPathComponent("\(area).json"))
+        }
         XCTAssertEqual(bad, [], "\(area): differs from the Swift answers")
     }
 

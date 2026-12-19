@@ -19,11 +19,4 @@ final class FirstPaintTests: XCTestCase {
         XCTAssertLessThan(ContinuousClock.now - start, .milliseconds(1000))
         t.cancel()
     }
-
-    func testEarningsRoomIsTheCoreRule() {
-        XCTAssertEqual(ChartViewport.earningsRoom(home: -6, ahead: 20, count: 150), -23)
-        XCTAssertEqual(ChartViewport.earningsRoom(home: -6, ahead: 2, count: 150), -6)
-        XCTAssertEqual(ChartViewport.earningsRoom(home: -6, ahead: 60, count: 150), -6)
-        XCTAssertEqual(ChartViewport.earningsRoom(home: -6, ahead: -1, count: 150), -6)
-    }
 }

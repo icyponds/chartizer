@@ -30,8 +30,12 @@ fn flag(cc: &str) -> String {
 
 const US_INDICES: [&str; 19] =
     ["SPX", "NDX", "DJI", "RUT", "IXIC", "SPX500", "NAS100", "US30", "ES1!", "NQ1!", "YM1!", "RTY1!", "DXY", "ZT1!", "ZF1!", "ZN1!", "ZB1!", "UB1!", "TNX"];
-const COUNTRY_INDICES: [(&str, &str); 9] =
-    [("NIKKEI", "JP"), ("NI225", "JP"), ("KOSPI", "KR"), ("DAX", "DE"), ("UKX", "GB"), ("CAC40", "FR"), ("HSI", "HK"), ("SX5E", "EU"), ("STOXX50E", "EU")];
+/// Country indices by their names here and by Yahoo's own tickers (^N225, ^KS11: typed or found in search).
+const COUNTRY_INDICES: [(&str, &str); 26] = [
+    ("NIKKEI", "JP"), ("NI225", "JP"), ("KOSPI", "KR"), ("DAX", "DE"), ("UKX", "GB"), ("CAC40", "FR"), ("HSI", "HK"), ("SX5E", "EU"), ("STOXX50E", "EU"),
+    ("^N225", "JP"), ("^KS11", "KR"), ("^KS200", "KR"), ("^KQ11", "KR"), ("^GDAXI", "DE"), ("^FTSE", "GB"), ("^FCHI", "FR"), ("^HSI", "HK"),
+    ("^STOXX50E", "EU"), ("^GSPC", "US"), ("^NDX", "US"), ("^DJI", "US"), ("^RUT", "US"), ("^IXIC", "US"), ("^SSEC", "CN"), ("^BSESN", "IN"), ("^NSEI", "IN"),
+];
 const BOND_PREFIX: [&str; 14] = ["US", "DE", "JP", "GB", "IT", "FR", "CN", "ES", "CA", "AU", "KR", "IN", "BR", "CH"];
 
 /// The symbols of a formula in the order they appear (first leg first), each once.
@@ -212,6 +216,9 @@ mod tests {
         assert_eq!(k("DE10Y"), LogoKind::Flag("🇩🇪".into()));
         assert_eq!(k("NAS100"), LogoKind::Flag("🇺🇸".into()));
         assert_eq!(k("DAX"), LogoKind::Flag("🇩🇪".into()));
+        assert_eq!(k("^N225"), LogoKind::Flag("🇯🇵".into()));
+        assert_eq!(k("^KS11"), LogoKind::Flag("🇰🇷".into()));
+        assert_eq!(k("^KS200"), LogoKind::Flag("🇰🇷".into()));
         assert_eq!(k("VIX"), LogoKind::Symbol("volatility", "waveform.path.ecg", "#7E57C2"));
         assert_eq!(k("CL1!"), LogoKind::Symbol("oil", "drop.fill", "#3E2723"));
         assert_eq!(k("ZCZ26"), LogoKind::Symbol("grain", "leaf.fill", "#7CB342"));

@@ -242,7 +242,8 @@ private struct SourceText: View {
     let symbol: String
     @StateVar private var text: String?
     var body: some View {
-        Group { if let text { Text(text).lineLimit(1).truncationMode(.middle) } }
+        // Never an empty pill: before the first refresh (the state is filled on appear) the text is read here.
+        Group { if let t = text ?? SourceLabel.text(symbol), !t.isEmpty { Text(t).lineLimit(1).truncationMode(.middle) } }
             .onAppear { text = SourceLabel.text(symbol) }
             .onChange(of: symbol) { _, s in text = SourceLabel.text(s) }
             .onReceive(NotificationCenter.default.publisher(for: BrokerHub.changed)) { _ in text = SourceLabel.text(symbol) }

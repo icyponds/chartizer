@@ -56,6 +56,11 @@ public sealed class Row : INotifyPropertyChanged
         set { if (ext == value) return; ext = value; Changed(nameof(Ext)); Changed(nameof(ExtVisibility)); }
     }
     public Visibility ExtVisibility => ext.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    private string extChange = "";
+    private Brush? extBrush;
+    /// <summary>"+0.63%": the pre- or post-market price against the day's close, in the up / down color.</summary>
+    public string ExtChange { get => extChange; set { if (extChange == value) return; extChange = value; Changed(nameof(ExtChange)); } }
+    public Brush? ExtBrush { get => extBrush; set { extBrush = value; Changed(nameof(ExtBrush)); } }
     /// <summary>The tick flash's tint behind the row (null: none).</summary>
     public Brush? FlashBrush { get => flashBrush; set { flashBrush = value; Changed(nameof(FlashBrush)); } }
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -295,6 +300,9 @@ public sealed partial class MainWindow : Window
             var a = q.GetArrayLength();
             r.Ext = a > 3 && q[2].ValueKind == JsonValueKind.Number && q[3].ValueKind == JsonValueKind.String
                 ? $"{q[3].GetString()} {Native.FormatPrice(q[2].GetDouble())}" : "";
+            var xc = r.Ext.Length > 0 && price != 0 ? (q[2].GetDouble() - price) / price * 100 : 0;
+            r.ExtChange = r.Ext.Length > 0 ? " " + (xc >= 0 ? "+" : "") + xc.ToString("0.00") + "%" : "";
+            r.ExtBrush = xc >= 0 ? up : down;
         }
         ShowMissing();
     }

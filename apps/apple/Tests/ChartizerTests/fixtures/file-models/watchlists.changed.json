@@ -1,0 +1,72 @@
+{
+  "apply.131": {
+    "commit": "dev 2026-12-19",
+    "h": "fca0f117bc3d100f",
+    "why": "One row per instrument (owner, 2026-12-19): a list keeps the first name of a continuous future (USOIL, CL1!) and drops a later one, on read and on add"
+  },
+  "apply.133": {
+    "commit": "dev 2026-12-19",
+    "h": "18b9ad1032efbb65",
+    "why": "One row per instrument (owner, 2026-12-19): a list keeps the first name of a continuous future (USOIL, CL1!) and drops a later one, on read and on add"
+  },
+  "apply.82": {
+    "commit": "dev 2026-12-19",
+    "h": "71db3891bc5336d1",
+    "why": "One row per instrument (owner, 2026-12-19): a list keeps the first name of a continuous future (USOIL, CL1!) and drops a later one, on read and on add"
+  },
+  "apply.84": {
+    "commit": "dev 2026-12-19",
+    "h": "42eea447a66fc45c",
+    "why": "One row per instrument (owner, 2026-12-19): a list keeps the first name of a continuous future (USOIL, CL1!) and drops a later one, on read and on add"
+  },
+  "edit.131": {
+    "commit": "dev 2026-12-19",
+    "h": "f2d299e701fca8d6",
+    "why": "One row per instrument (owner, 2026-12-19): a list keeps the first name of a continuous future (USOIL, CL1!) and drops a later one, on read and on add"
+  },
+  "edit.82": {
+    "commit": "dev 2026-12-19",
+    "h": "6eae2c56243b14a5",
+    "why": "One row per instrument (owner, 2026-12-19): a list keeps the first name of a continuous future (USOIL, CL1!) and drops a later one, on read and on add"
+  },
+  "edit.84": {
+    "commit": "dev 2026-12-19",
+    "h": "a811db69fa573109",
+    "why": "One row per instrument (owner, 2026-12-19): a list keeps the first name of a continuous future (USOIL, CL1!) and drops a later one, on read and on add"
+  },
+  "load.46": {
+    "commit": "dev 2026-12-19",
+    "h": "f19180b15c94eda6",
+    "why": "One row per instrument (owner, 2026-12-19): a list keeps the first name of a continuous future (USOIL, CL1!) and drops a later one, on read and on add"
+  },
+  "load.75": {
+    "commit": "dev 2026-12-19",
+    "h": "9813100d0977e15e",
+    "why": "One row per instrument (owner, 2026-12-19): a list keeps the first name of a continuous future (USOIL, CL1!) and drops a later one, on read and on add"
+  },
+  "load.78": {
+    "commit": "dev 2026-12-19",
+    "h": "35950addf72cf5f6",
+    "why": "One row per instrument (owner, 2026-12-19): a list keeps the first name of a continuous future (USOIL, CL1!) and drops a later one, on read and on add"
+  },
+  "save.131": {
+    "commit": "dev 2026-12-19",
+    "h": "cf4247e76b7735d4",
+    "why": "One row per instrument (owner, 2026-12-19): a list keeps the first name of a continuous future (USOIL, CL1!) and drops a later one, on read and on add"
+  },
+  "save.133": {
+    "commit": "dev 2026-12-19",
+    "h": "64199086e9a67879",
+    "why": "One row per instrument (owner, 2026-12-19): a list keeps the first name of a continuous future (USOIL, CL1!) and drops a later one, on read and on add"
+  },
+  "save.82": {
+    "commit": "dev 2026-12-19",
+    "h": "e1e4320c9c216004",
+    "why": "One row per instrument (owner, 2026-12-19): a list keeps the first name of a continuous future (USOIL, CL1!) and drops a later one, on read and on add"
+  },
+  "save.84": {
+    "commit": "dev 2026-12-19",
+    "h": "e9aaa683ec44ece8",
+    "why": "One row per instrument (owner, 2026-12-19): a list keeps the first name of a continuous future (USOIL, CL1!) and drops a later one, on read and on add"
+  }
+}

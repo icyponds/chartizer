@@ -41,8 +41,6 @@ enum ChartViewport {
 
     static func clampOffset(_ o: Double, count: Double, n: Int) -> Double { one(2, 3, o, count, Double(n)) ?? o }
 
-    /// Where a chart opens when its next earnings date is `ahead` bars past the last candle (the core's earnings_room).
-    static func earningsRoom(home: Double, ahead: Double, count: Double) -> Double { one(13, 3, home, ahead, count) ?? home }
 
     /// A fixed range as a stretch and shift of the auto-fitted one.
     static func priceScale(manual m: Range, auto a: Range) -> PriceScale? {

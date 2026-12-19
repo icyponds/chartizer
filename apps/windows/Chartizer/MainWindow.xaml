@@ -119,9 +119,10 @@
                         <Grid Padding="4,6" ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
+                                <!-- Room for a whole ticker ("COINBASE" names aside): the price column gives way first. -->
+                                <ColumnDefinition Width="*" MinWidth="84" />
                                 <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="66" />
+                                <ColumnDefinition Width="62" />
                             </Grid.ColumnDefinitions>
                             <!-- The ticker's logo (MainWindow.Logos.cs); a section header has the collapse chevron here. -->
                             <ContentPresenter Content="{x:Bind Logo, Mode=OneWay}" VerticalAlignment="Center" />
@@ -138,8 +139,11 @@
                             <StackPanel Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center">
                                 <TextBlock Text="{x:Bind Price, Mode=OneWay}" HorizontalAlignment="Right" />
                                 <!-- Pre- / post-market price under the last one. -->
-                                <TextBlock Text="{x:Bind Ext, Mode=OneWay}" Visibility="{x:Bind ExtVisibility, Mode=OneWay}" FontSize="10" HorizontalAlignment="Right"
-                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Visibility="{x:Bind ExtVisibility, Mode=OneWay}">
+                                    <TextBlock Text="{x:Bind Ext, Mode=OneWay}" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <!-- Its move against the day's close, colored. -->
+                                    <TextBlock Text="{x:Bind ExtChange, Mode=OneWay}" FontSize="10" Foreground="{x:Bind ExtBrush, Mode=OneWay}" />
+                                </StackPanel>
                             </StackPanel>
                             <TextBlock Grid.Column="3" Text="{x:Bind Change, Mode=OneWay}" Foreground="{x:Bind ChangeBrush, Mode=OneWay}" HorizontalAlignment="Right" VerticalAlignment="Center" />
                         </Grid>
