@@ -7,7 +7,7 @@ name: Mac and iOS
 # sources, so a change that leaves core/ alone doesn't rebuild them.
 on:
   push:
-    branches: [main, "work/**"]
+    branches: [main]
     paths: ["apps/apple/**", "core/**", "build.sh", "scripts/**", ".github/workflows/apple.yml"]
   workflow_dispatch:
 permissions:

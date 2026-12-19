@@ -14,7 +14,7 @@
 #       (~/Library/{Application Support,Caches,HTTPStorages,Preferences,Saved Application State,WebKit}, the
 #       per-user cache / temp folders, its Launch Services record).
 #   scripts/test-copy.sh clean
-#       Stops every copy in .test-copies and removes ~/Library leftovers of tc- copies that aren't running.
+#       Stops every copy in .test-copies (folders with a bundle-id file; anything else there is left alone) and removes ~/Library leftovers of tc- copies that aren't running.
 #   scripts/test-copy.sh list
 #
 # Only bundle ids local.chartizer.tc-<name> are ever touched: never the installed app (local.chartizer).
@@ -136,7 +136,8 @@ running_bid() { lsappinfo find "bundleid=$1" 2>/dev/null | grep -q ASN; }
 clean() {
   local d
   if [[ -d "$TC" ]]; then
-    for d in "$TC"/*/; do [[ -d "$d" ]] && stop "$(basename "$d")"; done
+    # Only real copies (prepare writes bundle-id): other folders someone keeps here, such as evidence, stay.
+    for d in "$TC"/*/; do [[ -f "${d}bundle-id" ]] && stop "$(basename "$d")"; done
   fi
   # Leftovers of copies whose folder is gone (only tc- ids, and only when no such app is running).
   local p bid
@@ -152,7 +153,7 @@ clean() {
 
 list() {
   [[ -d "$TC" ]] || return 0
-  local d n; for d in "$TC"/*/; do [[ -d "$d" ]] || continue; n=$(basename "$d"); echo "$n pid=$(pid_of "$n") socket=$(socket_of "$n")"; done
+  local d n; for d in "$TC"/*/; do [[ -f "${d}bundle-id" ]] || continue; n=$(basename "$d"); echo "$n pid=$(pid_of "$n") socket=$(socket_of "$n")"; done
 }
 
 cmd=${1:-}; shift || true

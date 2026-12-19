@@ -177,6 +177,11 @@ opens each tab.
   (`chartizer_ffi`, flags as ints, strings freed with `cz_free`), `chartizer-raster` a PNG painter for the draw list.
 - `apps/linux` (GTK 4 / libadwaita, Rust), `apps/windows` (WinUI 3 / Mica, C# over the C ABI), `apps/android`
   (Compose / Material 3, Kotlin over JNA). Each paints the core's chart draw list with its own 2D API.
+- Branches and CI (the owner's rule, 2026-12-16): all work happens on the `dev` branch (worktree `.worktrees/dev`),
+  tested locally (cargo, the Swift tests, the iPhone gesture tests, `./build.sh linux --check`, the Android and
+  Windows builds where the tools exist, test copies) and pushed for backup; no workflow runs there. The workflows
+  trigger on `main` and by hand only. `main` is fast-forwarded from `dev` at most a couple of times a day, and that
+  push is the one CI run; if it goes red, fix forward on `dev`.
 - CI: `.github/workflows/apple.yml` runs the Swift tests, builds both Apple apps and runs the iOS smoke and gesture
   tests; `.github/workflows/{core,linux,windows,android}.yml` builds each app, takes screenshots (debug hooks
   `CHARTIZER_SCREENSHOT`, `CHARTIZER_DEMO`, `CHARTIZER_SYMBOL`, `CHARTIZER_INTERVAL`, `CHARTIZER_STUDIES`,
