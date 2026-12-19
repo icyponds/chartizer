@@ -422,3 +422,47 @@ fn golden_keys_labels_and_quarters() {
         assert_eq!(up.upcoming_quarter().map(|p| p.key.as_str()), g["upcoming"][i].as_str(), "upcoming at {t}");
     }
 }
+
+/// A listing Yahoo has no statements or statistics for (005930.KS): the last four reported quarters give the trailing
+/// EPS and P/E, next fiscal year's consensus the forward EPS, the trailing year's dividends the yield when the forward
+/// rate annualizes a one-off payment, and the release's revenue fills the reported quarters.
+#[test]
+fn fills_what_a_non_us_listing_lacks() {
+    let q = |date: &str, eps: f64| json!({"quarter": {"raw": d(date)}, "epsActual": {"raw": eps}, "epsEstimate": {"raw": eps}});
+    let r = json!({
+        "price": {"regularMarketPrice": {"raw": 178100.0}, "currency": "KRW"},
+        "summaryDetail": {"forwardPE": {"raw": 2.3675}, "dividendRate": {"raw": 18404.0}, "dividendYield": {"raw": 0.1058},
+                          "trailingAnnualDividendRate": {"raw": 5913.0}, "trailingAnnualDividendYield": {"raw": 0.0332}},
+        "defaultKeyStatistics": {},
+        "earningsHistory": {"history": [q("2025-12-31", 2909.0), q("2026-03-31", 7123.0), q("2026-06-30", 10849.0), q("2026-09-30", 11462.0)]},
+        "earnings": {"financialsChart": {"quarterly": [{"revenue": {"raw": 93.8e12}}, {"revenue": {"raw": 133.0e12}}, {"revenue": {"raw": 171.5e12}}, {"revenue": {"raw": 195.3e12}}]}},
+        "earningsTrend": {"trend": [{"period": "+1y", "endDate": "2027-12-31", "earningsEstimate": {"avg": {"raw": 75226.19}}}]},
+    });
+    let mut f = parse_summary(&r);
+    assert_eq!(f.trailing_eps, Some(32343.0));
+    assert!((f.trailing_pe.unwrap() - 178100.0 / 32343.0).abs() < 1e-9);
+    assert_eq!(f.forward_eps, Some(75226.19));
+    assert_eq!((f.dividend_rate, f.dividend_yield), (Some(5913.0), Some(0.0332)));
+    fill_from_releases(&mut f);
+    let revs: Vec<Option<f64>> = f.quarterly.iter().filter(|p| !p.is_estimate).map(|p| p.revenue).collect();
+    assert_eq!(revs, vec![Some(93.8e12), Some(133.0e12), Some(171.5e12), Some(195.3e12)]);
+}
+
+#[test]
+fn a_one_off_dividend_is_not_annualized() {
+    use chartizer_core::events::{ChartEvent, EventKind};
+    let now = d("2026-12-19");
+    let div = |day: &str, v: f64| ChartEvent { time: d(day), kind: EventKind::Dividend, value: Some(v), estimate: None };
+    let hist = vec![div("2025-09-29", 370.0), div("2025-12-29", 566.0), div("2026-03-30", 372.0), div("2026-06-29", 374.0), div("2026-09-29", 4601.0)];
+    let mut f = Financials { dividend_rate: Some(18404.0), dividend_yield: Some(0.1058), ..Default::default() };
+    settle_dividend_rate(&mut f, &hist, now);
+    assert_eq!(f.dividend_rate, Some(5913.0));
+    assert!((f.dividend_yield.unwrap() - 0.1058 * 5913.0 / 18404.0).abs() < 1e-12);
+    // A regular payer's rate (four equal payments, one raised) stays.
+    let mut g = Financials { dividend_rate: Some(3.92), dividend_yield: Some(0.0089), ..Default::default() };
+    settle_dividend_rate(&mut g, &[div("2026-02-19", 0.91), div("2026-05-21", 0.91), div("2026-08-20", 0.91), div("2026-11-19", 0.98)], now);
+    assert_eq!((g.dividend_rate, g.dividend_yield), (Some(3.92), Some(0.0089)));
+    // The declared dividend still ahead.
+    assert_eq!(chartizer_core::events::upcoming_dividend(Some(now + 86_400.0), Some(3.92), 4, now), Some((now + 86_400.0, Some(0.98))));
+    assert_eq!(chartizer_core::events::upcoming_dividend(Some(now - 86_400.0), Some(3.92), 4, now), None);
+}

@@ -65,6 +65,18 @@
       "h" : "59839eae963a1593",
       "n" : 1500,
       "why" : "Overlapping event bubbles of a kind merge into the latest (c2cf3a0): merged ones get MERGED_Y and no hit"
+    },
+    "fin.fanPoints" : {
+      "commit" : "dev-2026-12-19",
+      "h" : "1c92fa33b3b0e857",
+      "n" : 2952,
+      "why" : "Listings Yahoo has no statistics or statements for (005930.KS): trailing EPS and P\/E from the last four reported quarters, forward EPS from next year's consensus, release revenue fills the reported quarters (2026-12-19)"
+    },
+    "fin.groups" : {
+      "commit" : "dev-2026-12-19",
+      "h" : "d74100bb65f415df",
+      "n" : 4428,
+      "why" : "Listings Yahoo has no statistics or statements for (005930.KS): trailing EPS and P\/E from the last four reported quarters, forward EPS from next year's consensus, release revenue fills the reported quarters (2026-12-19)"
     }
   },
   "now" : 1797193751,

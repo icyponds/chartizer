@@ -651,6 +651,11 @@ pub fn events(symbol: &str, contact: &str) -> Vec<chartizer_core::events::ChartE
             let sym = symbol.to_string();
             let nasdaq = std::thread::spawn(move || nasdaq_earnings(&sym));
             let mut out = yahoo_events(symbol);
+            // The declared dividend still ahead, for a symbol that pays them (one more Yahoo request, with the
+            // history's 12 hours).
+            if let Some(d) = upcoming_dividend(symbol, &out, now().t) {
+                out.push(d);
+            }
             out.extend(merge_earnings(sec.join().unwrap_or_default(), nasdaq.join().unwrap_or_default()));
             out.sort_by(|a, b| a.time.total_cmp(&b.time));
             match stale {
@@ -843,6 +848,19 @@ pub fn parse_nasdaq_earnings(v: &Value) -> Vec<chartizer_core::events::ChartEven
         .collect();
     out.sort_by(|a, b| a.time.total_cmp(&b.time));
     out
+}
+
+/// The declared dividend whose ex-date is still ahead (Yahoo's calendar: `exDividendDate` after `now`), with the
+/// amount a payment comes to: the yearly rate over the payments of the last year. None for a symbol whose history
+/// has no dividend in the last 400 days, or when nothing is declared.
+fn upcoming_dividend(symbol: &str, history: &[chartizer_core::events::ChartEvent], now: f64) -> Option<chartizer_core::events::ChartEvent> {
+    use chartizer_core::events::{ChartEvent, EventKind};
+    let paid = |days: f64| history.iter().filter(|e| e.kind == EventKind::Dividend && e.time <= now && e.time > now - days * 86_400.0).count();
+    if paid(400.0) == 0 {
+        return None;
+    }
+    let f = fin_summary(&symbols::yahoo(symbol, self::now())).ok()?;
+    chartizer_core::events::upcoming_dividend(f.ex_dividend_date, f.dividend_rate, paid(365.0), now).map(|(time, value)| ChartEvent { time, kind: EventKind::Dividend, value, estimate: None })
 }
 
 /// Earnings report days from Nasdaq (the last four quarters, with EPS and consensus): asked with no contact address,
@@ -1152,8 +1170,12 @@ pub fn financials(symbol: &str, sec_contact: &str) -> Result<chartizer_core::fin
     let summary = summary.join().ok().and_then(Result::ok);
     let sec = filings.join().unwrap_or_default();
     let forecasts = forecasts.join().unwrap_or_default();
-    let f = assemble(summary, ts, sec, &forecasts)
+    let mut f = assemble(summary, ts, sec, &forecasts)
         .ok_or_else(|| DataError::BadResponse(format!("No financial data for {}", symbols::display(symbol))))?;
+    // A forward rate several times what was paid (a one-off payment annualized): what was paid.
+    if f.dividend_rate.is_some() {
+        chartizer_core::financials::settle_dividend_rate(&mut f, &dividends(symbol).0, now().t);
+    }
     if let Some(file) = fin_file(&sym) {
         cache::write(&file, serde_json::json!({"fetched": now().t, "f": f.to_json()}).to_string().as_bytes());
     }

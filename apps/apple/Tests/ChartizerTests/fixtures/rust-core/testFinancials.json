@@ -21,6 +21,20 @@
       "n" : 260
     }
   },
+  "changed" : {
+    "fin.assemble" : {
+      "commit" : "dev-2026-12-19",
+      "h" : "b780277aa7c3cae2",
+      "n" : 260,
+      "why" : "Listings Yahoo has no statistics or statements for (005930.KS): trailing EPS and P\/E from the last four reported quarters, forward EPS from next year's consensus, release revenue fills the reported quarters (2026-12-19)"
+    },
+    "fin.summaryNasdaq" : {
+      "commit" : "dev-2026-12-19",
+      "h" : "7b60eee9e6164eff",
+      "n" : 260,
+      "why" : "Listings Yahoo has no statistics or statements for (005930.KS): trailing EPS and P\/E from the last four reported quarters, forward EPS from next year's consensus, release revenue fills the reported quarters (2026-12-19)"
+    }
+  },
   "now" : 1797191826,
   "zone" : "America\/New_York"
 }

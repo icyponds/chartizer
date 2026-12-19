@@ -28,7 +28,7 @@ fun EventCard(spot: JSONObject, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                when (kind) { "dividend" -> "Dividend"; "upcoming" -> "Next earnings"; else -> "Earnings" },
+                when { kind == "dividend" && spot.optBoolean("ahead") -> "Upcoming dividend"; kind == "dividend" -> "Dividend"; kind == "upcoming" -> "Next earnings"; else -> "Earnings" },
                 style = MaterialTheme.typography.titleLarge, color = hex(spot.optString("color")), fontWeight = FontWeight.SemiBold,
             )
             Text(

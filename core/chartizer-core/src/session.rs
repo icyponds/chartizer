@@ -1567,6 +1567,7 @@ impl Session {
         self.event_slots = placed.iter().map(|(b, e)| (*b, e.estimate.unwrap_or(0.0) as usize)).collect();
         // The bubbles are an indicator the person can switch off ("chart.events").
         self.chart.events_on = self.prefs.events;
+        self.chart.future_events = self.events.iter().filter(|e| e.kind == crate::events::EventKind::Dividend && e.time > now).cloned().collect();
         if !self.prefs.events {
             self.event_slots.clear();
         }

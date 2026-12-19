@@ -33,7 +33,7 @@ public sealed partial class MainWindow
         var panel = new StackPanel { Spacing = 6, Width = 240 };
         panel.Children.Add(new TextBlock
         {
-            Text = kind switch { "dividend" => "Dividend", "upcoming" => "Next earnings", _ => "Earnings" },
+            Text = kind switch { "dividend" when (bool?)spot["ahead"] == true => "Upcoming dividend", "dividend" => "Dividend", "upcoming" => "Next earnings", _ => "Earnings" },
             Style = (Style)Application.Current.Resources["SubtitleTextBlockStyle"],
             Foreground = new SolidColorBrush(Hex((string?)spot["color"])),
         });

@@ -404,6 +404,15 @@ pub fn parse_summary(r: &Value) -> Financials {
     f.dividend_pay_date = raw(cal, "dividendDate");
     f.dividend_yield = raw(sd, "dividendYield").or_else(|| raw(sd, "trailingAnnualDividendYield"));
     f.dividend_rate = raw(sd, "dividendRate").or_else(|| raw(sd, "trailingAnnualDividendRate"));
+    // Yahoo's forward rate is the latest payment times the payments a year: after a one-off payment (Samsung's
+    // special dividend) it reads several times what was paid. More than twice the trailing year's: the trailing
+    // year's rate and yield, which are what was paid.
+    if let (Some(fwd), Some(tr), Some(ty)) = (raw(sd, "dividendRate"), raw(sd, "trailingAnnualDividendRate"), raw(sd, "trailingAnnualDividendYield")) {
+        if tr > 0.0 && ty > 0.0 && fwd > 2.0 * tr {
+            f.dividend_rate = Some(tr);
+            f.dividend_yield = Some(ty);
+        }
+    }
     f.payout_ratio = raw(sd, "payoutRatio");
 
     // Last 4 quarters: adjusted EPS actual vs. consensus.
@@ -428,10 +437,28 @@ pub fn parse_summary(r: &Value) -> Financials {
         let mut p = FinPeriod::estimate(end);
         p.eps_est = est(&t["earningsEstimate"]);
         p.rev_est = est(&t["revenueEstimate"]);
+        // Yahoo's forward P/E is the price over next fiscal year's consensus: that is the forward EPS when the
+        // statistics have none (non-US listings such as 005930.KS).
+        if period == "+1y" && f.forward_eps.is_none() {
+            f.forward_eps = p.eps_est.as_ref().and_then(|e| e.avg);
+        }
         if period.ends_with('q') {
             f.quarterly.push(p);
         } else if period.ends_with('y') {
             f.annual.push(p);
+        }
+    }
+    // Trailing EPS and P/E the statistics leave out (non-US listings): the last four reported quarters' EPS, and
+    // the price over it.
+    if f.trailing_eps.is_none() {
+        let last4: Vec<f64> = f.quarterly.iter().filter(|q| !q.is_estimate).filter_map(|q| q.eps_actual).collect();
+        if last4.len() == 4 {
+            f.trailing_eps = Some(last4.iter().sum());
+        }
+    }
+    if f.trailing_pe.is_none() {
+        if let (Some(px), Some(e)) = (raw(price, "regularMarketPrice"), f.trailing_eps.filter(|e| *e > 0.0)) {
+            f.trailing_pe = Some(px / e);
         }
     }
     f
@@ -678,6 +705,23 @@ pub fn merge(f: &mut Financials, ts: &Series) {
     }
 }
 
+/// Yahoo's forward dividend rate is the latest payment times the payments a year, so after a one-off payment (a
+/// special dividend, as Samsung's) it reads several times what is paid. When it is more than twice what was paid over
+/// the last year (`dividends`: the history, any order), the rate becomes that sum and the yield is scaled with it.
+pub fn settle_dividend_rate(f: &mut Financials, dividends: &[crate::events::ChartEvent], now: f64) {
+    let paid: f64 = dividends
+        .iter()
+        .filter(|e| e.kind == crate::events::EventKind::Dividend && e.time <= now && e.time > now - 366.0 * DAY)
+        .filter_map(|e| e.value)
+        .sum();
+    if let (Some(rate), true) = (f.dividend_rate, paid > 0.0) {
+        if rate > 2.0 * paid {
+            f.dividend_yield = f.dividend_yield.map(|y| y * paid / rate);
+            f.dividend_rate = Some(paid);
+        }
+    }
+}
+
 /// Quarters reported in an earnings release but not yet filed: revenue from the release. The release's quarters line
 /// up with the latest reported quarters; that is only trusted when the quarters both sources have agree within 1%.
 /// A fiscal year whose 4 quarters are then all known but whose annual report isn't filed gets their sum.
@@ -701,7 +745,10 @@ pub fn fill_from_releases(f: &mut Financials) {
             matches += 1;
         }
     }
-    if matches == 0 {
+    // Nothing to check against: fine when no reported quarter has a filed revenue at all (Yahoo has no statement
+    // series for many non-US listings) and the release covers exactly the reported quarters; otherwise not trusted.
+    let none_filed = reported.iter().all(|&i| f.quarterly[i].revenue.is_none());
+    if matches == 0 && !(none_filed && reported.len() == rel.len()) {
         return;
     }
     for (&i, &v) in tail.iter().zip(&rel) {

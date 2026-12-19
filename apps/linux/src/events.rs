@@ -67,6 +67,7 @@ pub fn card(ui: &Rc<Ui>, spot: &Value, x: f64, y: f64) -> gtk::Popover {
     let kind = spot["kind"].as_str().unwrap_or("");
     let date = spot["date"].as_str().unwrap_or("");
     let title = match kind {
+        "dividend" if spot["ahead"].as_bool() == Some(true) => "Upcoming dividend",
         "dividend" => "Dividend",
         "upcoming" => "Next earnings",
         _ => "Earnings",

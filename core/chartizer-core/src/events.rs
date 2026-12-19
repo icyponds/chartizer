@@ -79,7 +79,7 @@ impl Spot {
             "kind": self.kind.name(), "time": self.time, "date": day_label(self.time), "value": self.value,
             "estimate": self.estimate, "x": self.x, "y": self.y, "color": format!("#{:02X}{:02X}{:02X}",
                 (self.color.r * 255.0).round() as u8, (self.color.g * 255.0).round() as u8, (self.color.b * 255.0).round() as u8),
-            "title": self.title(), "merged": self.merged,
+            "title": self.title(), "merged": self.merged, "ahead": self.kind == EventKind::Dividend && self.time > now_secs(),
         })
     }
 
@@ -92,11 +92,24 @@ impl Spot {
             n => format!(" (+{n} earlier)"),
         };
         match self.kind {
+            EventKind::Dividend if self.time > now_secs() => format!("Upcoming dividend · ex {d}"),
             EventKind::Dividend => format!("Dividend · ex {d}{more}"),
             EventKind::Upcoming => format!("Next earnings · {d}"),
             EventKind::Earnings => format!("Earnings · {d}{more}"),
         }
     }
+}
+
+/// The declared dividend still ahead: the ex-date when it is after `now`, and what a payment comes to (the yearly
+/// `rate` over the `paid_last_year` payments, when that is 1 to 12 of them).
+pub fn upcoming_dividend(ex_date: Option<f64>, rate: Option<f64>, paid_last_year: usize, now: f64) -> Option<(f64, Option<f64>)> {
+    let t = ex_date.filter(|t| *t > now)?;
+    let amount = rate.filter(|r| *r > 0.0 && (1..=12).contains(&paid_last_year)).map(|r| (r / paid_last_year as f64 * 10_000.0).round() / 10_000.0);
+    Some((t, amount))
+}
+
+fn now_secs() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
 /// "Mar 3 '25" in New York time (OptionDays.label).
@@ -274,6 +287,15 @@ impl Chart {
                 if x > plot.x && x < plot.max_x() {
                     let e = ChartEvent { time: next, kind: EventKind::Upcoming, value: None, estimate: None };
                     items.push(Spot { kind: e.kind, time: next, value: None, estimate: None, x, y: 0.0, color: self.event_color(&e), merged: 0 });
+                }
+            }
+        }
+        // Declared dividends still ahead: drawn at their date once the chart is panned or zoomed out to it.
+        if let Some(last) = self.bars.last().filter(|_| self.events_on) {
+            for e in self.future_events.iter().filter(|e| e.time > last.time) {
+                let x = f.x(crate::drawings::index_of(&self.bars, e.time));
+                if x > plot.x && x < plot.max_x() {
+                    items.push(Spot { kind: e.kind, time: e.time, value: e.value, estimate: e.estimate, x, y: 0.0, color: self.event_color(e), merged: 0 });
                 }
             }
         }

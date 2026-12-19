@@ -251,7 +251,7 @@ struct EventDetailView: View {
     }
 
     @ViewBuilder private var dividend: some View {
-        Text("Dividend").font(.headline).foregroundStyle(accent)
+        Text(date > Date() ? "Upcoming dividend" : "Dividend").font(.headline).foregroundStyle(accent)
         Divider()
         row("Ex-dividend date", day(date))
         row("Amount per share", amount.map { String(format: "%.4g", $0) } ?? "n/a")
