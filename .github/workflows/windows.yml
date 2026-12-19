@@ -19,6 +19,11 @@ jobs:
         with:
           workspaces: core
       - uses: microsoft/setup-msbuild@v2
+      # The NuGet packages the app restores (Windows App SDK and friends), by the project file's hash.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ hashFiles('apps/windows/**/*.csproj') }}
       # apps/windows/build.sh: the Rust core DLL and chartizer-mcp (cargo, in core), then msbuild Chartizer.csproj
       # (Release, x64, win-x64).
       - name: Build (Rust core DLL and app)

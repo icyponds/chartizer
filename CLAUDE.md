@@ -182,8 +182,9 @@ opens each tab.
   Windows builds where the tools exist, test copies) and pushed for backup; no workflow runs there. The workflows
   trigger on `main` and by hand only. `main` is fast-forwarded from `dev` at most a couple of times a day, and that
   push is the one CI run; if it goes red, fix forward on `dev`.
-- CI: `.github/workflows/apple.yml` runs the Swift tests, builds both Apple apps and runs the iOS smoke and gesture
-  tests; `.github/workflows/{core,linux,windows,android}.yml` builds each app, takes screenshots (debug hooks
+- CI: `.github/workflows/apple.yml` runs the Swift tests, builds both Apple apps and runs the iOS smoke test on a
+  push; the iOS gesture tests run there nightly and by hand only (run `scripts/ios-ui-tests.sh` on the Mac before a
+  push to main); the core's cargo tests run on Linux and Windows (the Mac's run is local); `.github/workflows/{core,linux,windows,android}.yml` builds each app, takes screenshots (debug hooks
   `CHARTIZER_SCREENSHOT`, `CHARTIZER_DEMO`, `CHARTIZER_SYMBOL`, `CHARTIZER_INTERVAL`, `CHARTIZER_STUDIES`,
   `CHARTIZER_HOVER`, `CHARTIZER_DARK`, `CHARTIZER_GRID=RxC` with `CHARTIZER_GRID_SIZES=0.7,0.3;0.4,0.6` (row shares, then
   each row's cell shares); Android takes them as intent extras, plus `pan=<points>`, `cell_tf=<k>:<interval>` (grid chart k
