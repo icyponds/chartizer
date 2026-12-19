@@ -1082,7 +1082,7 @@ struct ChartView: View {
     }
 
     /// The next earnings date: the financials' once loaded, else the one the chart opened with.
-    private var nextEarnings: Date? { fin.map(\.nextEarnings) ?? openingEarnings }
+    private var nextEarnings: Date? { store.showEvents ? fin.map(\.nextEarnings) ?? openingEarnings : nil }
 
     /// Screen positions of every E / D marker (past events stacked above the time axis, plus the next earnings date).
     /// E / D bubbles along the bottom of the plot. Bubbles that would overlap (same bar, or bars a few pixels apart

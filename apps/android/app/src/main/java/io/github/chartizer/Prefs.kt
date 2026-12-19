@@ -160,6 +160,13 @@ fun SettingsScreen(model: ChartModel, demo: Boolean, startOnZones: Boolean = fal
         }
         item {
             ListItem(
+                headlineContent = { Text("Earnings and dividend bubbles") },
+                supportingContent = { Text("The E and D bubbles along the bottom of the chart (also in Indicators)") },
+                trailingContent = { Switch(p.optBoolean("chart.events", true), { model.setPref(JSONObject().put("chart.events", it)) }) },
+            )
+        }
+        item {
+            ListItem(
                 headlineContent = { Text("Extended-hours price line") },
                 supportingContent = { Text("Daily and longer charts: the pre-market / after-hours price as a dotted line with its own tag") },
                 trailingContent = { Switch(p.optBoolean("chart.extPriceLine", true), { model.setPref(JSONObject().put("chart.extPriceLine", it)) }) },

@@ -78,6 +78,11 @@ final class Store {
         didSet { LocalPrefs.shared.set(extHoursOpacity, forKey: "chart.extHoursOpacity") }
     }
     /// The extended-hours price line on daily and longer charts (the core draws it from prefs.json).
+    /// The earnings and dividend bubbles on every chart ("chart.events"): switched like an indicator (the indicator
+    /// picker's "Earnings & dividends", Settings → Chart).
+    var showEvents = LocalPrefs.shared.bool("chart.events") {
+        didSet { if oldValue != showEvents { LocalPrefs.shared.set(showEvents, forKey: "chart.events") } }
+    }
     var extPriceLine = LocalPrefs.shared.bool("chart.extPriceLine") {
         didSet { if oldValue != extPriceLine { LocalPrefs.shared.set(extPriceLine, forKey: "chart.extPriceLine") } }
     }
@@ -532,16 +537,17 @@ final class Store {
     /// The built-in indicators ("ma": the moving-average set, "volume"), on the chart or not; added and removed like
     /// any indicator (session.rs `set_builtin`): the averages come back as your saved set, else the shipped one, and
     /// removing one forgets that it was hidden.
-    func hasBuiltin(_ key: String) -> Bool { key == "ma" ? !movingAverages.isEmpty : volumeOn }
+    func hasBuiltin(_ key: String) -> Bool { key == "ma" ? !movingAverages.isEmpty : key == "events" ? showEvents : volumeOn }
     func addBuiltin(_ key: String) {
         guard !hasBuiltin(key) else { return }
         if key == "ma" {
             let set = IndicatorDefaults.startingAverages
             movingAverages = set.isEmpty ? Defaults.movingAverages : set
-        } else { volumeOn = true }
+        } else if key == "events" { showEvents = true } else { volumeOn = true }
     }
     func removeBuiltin(_ key: String) {
         guard hasBuiltin(key) else { return }
+        if key == "events" { showEvents = false; return }
         let keys = key == "ma" ? ["ma"] + movingAverages.map { "ma:\($0.id)" } : [key]
         if key == "ma" { movingAverages = [] } else { volumeOn = false }
         if keys.contains(where: hiddenSeries.contains) {
@@ -973,6 +979,7 @@ final class Store {
         appearance = Defaults.appearance; lightTheme = Defaults.lightTheme; darkTheme = Defaults.darkTheme
         extHoursColor = Defaults.extHoursColor; extHoursOpacity = Defaults.extHoursOpacity
         extPriceLine = Defaults.extPriceLine
+        showEvents = Defaults.chartEvents
         zoomBars = [:]
         compareBars = [:]
         if let w = windowIndex(liveWindow) {

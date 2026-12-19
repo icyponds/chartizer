@@ -776,6 +776,19 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
         });
         ind_box.append(&cb);
     }
+    // The earnings and dividend bubbles: switched like an indicator (prefs.json "chart.events").
+    let events_check = gtk::CheckButton::builder().label("Earnings & dividends").active(state.borrow().s.prefs.events).margin_start(10).margin_end(10).build();
+    {
+        let (state, ui) = (state.clone(), ui.clone());
+        events_check.connect_toggled(move |b| {
+            if ui.syncing.get() || state.borrow().s.prefs.events == b.is_active() {
+                return;
+            }
+            crate::prefs::set(&state, &ui, serde_json::json!({"chart.events": b.is_active()}));
+            ui.area.queue_draw();
+        });
+    }
+    ind_box.append(&events_check);
     ind_box.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let study_checks: Rc<RefCell<Vec<(chartizer_core::indicators::StudyKind, gtk::CheckButton)>>> = Rc::default();
     for kind in session::pickable_studies() {
@@ -802,6 +815,7 @@ pub(crate) fn build_tab(app: &adw::Application, from: Option<&Shared>, host: Opt
         let (state, ui2, checks, builtins) = (state.clone(), ui.clone(), study_checks.clone(), builtin_checks.clone());
         *ui.refresh_studies.borrow_mut() = Some(Rc::new(move || {
             ui2.syncing.set(true);
+            events_check.set_active(state.borrow().s.prefs.events);
             for (k, cb) in builtins.borrow().iter() {
                 cb.set_active(state.borrow().s.has_builtin(k));
             }

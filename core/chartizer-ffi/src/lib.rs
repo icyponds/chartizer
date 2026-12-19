@@ -716,7 +716,20 @@ fn portfolio_call(v: &serde_json::Value) -> serde_json::Value {
         }
         "portfolioEdit" => {
             let mut new = file.clone();
-            match new.apply(&v["op"]) {
+            // "new" with "watchlist" (a list's name or id): the portfolio holds that list's symbols, equally
+            // weighted, and takes its name unless one is given.
+            let mut op = v["op"].clone();
+            if let Some(want) = op["watchlist"].as_str().map(str::to_string) {
+                let lists = v["watchlists"].as_str().and_then(chartizer_core::watchlist::WatchlistFile::parse);
+                let Some(l) = lists.as_ref().and_then(|f| f.watchlists.iter().find(|l| l.id.eq_ignore_ascii_case(&want) || l.name.eq_ignore_ascii_case(want.trim()))) else {
+                    return json!({"file": file.to_json(), "changed": false, "id": Value::Null, "watchlists": Value::Null, "error": format!("No watchlist {want}")});
+                };
+                op["symbols"] = json!(l.symbols);
+                if op["name"].as_str().is_none_or(|n| n.trim().is_empty()) {
+                    op["name"] = json!(l.name);
+                }
+            }
+            match new.apply(&op) {
                 Ok(id) => {
                     let changed = new != file;
                     if changed {

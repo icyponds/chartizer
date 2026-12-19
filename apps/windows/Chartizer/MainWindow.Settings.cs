@@ -53,6 +53,8 @@ public sealed partial class MainWindow
         // The moving averages and the volume, while on the chart.
         foreach (var b in Cmd(new { cmd = "builtins" })?.AsArray() ?? new JsonArray())
             if ((bool?)b?["on"] == true) on.Add((string?)b?["short"]);
+        // The earnings and dividend bubbles (prefs.json "chart.events"), switched like an indicator.
+        if ((bool?)Cmd(new { cmd = "prefs" })?["chart.events"] ?? true) on.Add("Events");
         foreach (var item in StudiesMenu.Items.OfType<ToggleMenuFlyoutItem>()) item.IsChecked = on.Contains(item.Tag as string);
     }
 

@@ -173,7 +173,8 @@ struct OptionChainView: View {
                             }
                             .padding(.horizontal, 3)
                         }
-                        let sel = o.chain.map { OptionDays.sameDay($0.expiry, e) } ?? false
+                        // The chosen expiry (marked as soon as it is clicked, while its chain loads), else the chain's.
+                        let sel = (o.expiry ?? o.chain?.expiry).map { OptionDays.sameDay($0, e) } ?? false
                         Button {
                             Task { await store.loadOptionChain(symbol: o.chain?.symbol, expiry: e) }
                         } label: {
@@ -424,8 +425,8 @@ struct StrategyBuilderView: View {
     /// Column widths of the legs table; narrower on a phone so a row fits 375–440 pt.
     private struct LegCols { var qty, type, strike, expiry, price, iv: CGFloat }
     private var cols: LegCols {
-        Platform.isPhone ? LegCols(qty: 64, type: 32, strike: 54, expiry: 52, price: 48, iv: 46)
-                         : LegCols(qty: 64, type: 46, strike: 70, expiry: 66, price: 64, iv: 52)
+        Platform.isPhone ? LegCols(qty: 72, type: 32, strike: 54, expiry: 58, price: 48, iv: 46)
+                         : LegCols(qty: 76, type: 46, strike: 70, expiry: 66, price: 64, iv: 52)
     }
 
     private func legs(_ o: OptionsState) -> some View {
@@ -445,19 +446,24 @@ struct StrategyBuilderView: View {
                 HStack(spacing: 6) {
                     HStack(spacing: 2) {
                         Button { bump(i, -1) } label: { Image(systemName: "minus") }.buttonStyle(.borderless)
-                        Text("\(l.quantity > 0 ? "+" : "")\(l.quantity)").monospacedDigit().frame(width: 30)
+                        Text("\(l.quantity > 0 ? "+" : "")\(l.quantity)").monospacedDigit().lineLimit(1).fixedSize().frame(minWidth: 30)
                             .foregroundStyle(l.quantity > 0 ? Color(hex: "#089981") : Color(hex: "#F23645"))
                         Button { bump(i, 1) } label: { Image(systemName: "plus") }.buttonStyle(.borderless)
                     }
                     .padding(.horizontal, 4).padding(.vertical, 1)
-                    .glassCapsule(interactive: true, tint: (l.quantity > 0 ? Color(hex: "#089981") : Color(hex: "#F23645")).opacity(0.5))
-                    .frame(width: c.qty, alignment: .leading)
+                    // Plain glass like the app's other controls (the quantity's color says long or short); wide enough
+                    // for "+100" shares.
+                    .glassCapsule(interactive: true)
+                    .frame(minWidth: c.qty, alignment: .leading)
                     Text(l.kind.name).lineLimit(1).minimumScaleFactor(0.8).frame(width: c.type, alignment: .leading)
                     Group {
                         if l.kind == .underlying { Text("") } else { strikeMenu(i, l, o) }
                     }
                     .frame(width: c.strike, alignment: .trailing)
-                    Text(l.kind == .underlying ? "" : OptionDays.label(l.expiry)).lineLimit(1).minimumScaleFactor(0.75).frame(width: c.expiry, alignment: .trailing)
+                    Group {
+                        if l.kind == .underlying { Text("") } else { expiryMenu(i, l, o) }
+                    }
+                    .frame(width: c.expiry, alignment: .trailing)
                     TextField("", value: Binding(get: { l.price }, set: { if o.strategy.legs.indices.contains(i) { o.strategy.legs[i].price = $0 } }),
                               format: .number.precision(.fractionLength(2)))
                         .multilineTextAlignment(.trailing).frame(width: c.price).textFieldStyle(.roundedBorder)
@@ -476,14 +482,44 @@ struct StrategyBuilderView: View {
     }
 
     private func strikeMenu(_ i: Int, _ l: OptionLeg, _ o: OptionsState) -> some View {
-        // Without a chain (futures), offer round strikes around the leg.
-        let ks = o.chain?.strikes ?? Self.roundStrikes(around: l.strike, spot: o.spot)
+        // The strikes the chain table shows (its ± N strikes or All setting), plus the leg's own. Without a chain
+        // (futures), round strikes around the leg.
+        var ks: [Double]
+        if let c = o.chain {
+            ks = OptionChainView.tableLayout(c, columns: o.columns, strikeCount: o.strikeCount, allStrikes: o.allStrikes, twoSidedOnly: o.twoSidedOnly).shown
+            if !ks.contains(l.strike) { ks = (ks + [l.strike]).sorted() }
+        } else {
+            ks = Self.roundStrikes(around: l.strike, spot: o.spot)
+        }
         return Menu(fmt(l.strike)) {
-            ForEach(ks.filter { abs($0 - l.strike) <= max(o.spot * 0.15, 1) }, id: \.self) { k in
+            ForEach(ks, id: \.self) { k in
                 Button(fmt(k)) { setStrike(i, k) }
             }
         }
         .borderlessMenu().fixedSize()
+        .help("Strike: the strikes the chain shows")
+    }
+
+    /// The leg's expiry, picked from the chain's expiries (a leg can sit on another expiry than the chain shown:
+    /// calendars and diagonals).
+    private func expiryMenu(_ i: Int, _ l: OptionLeg, _ o: OptionsState) -> some View {
+        let exps = o.chain?.expiries ?? []
+        return Menu(OptionDays.label(l.expiry)) {
+            ForEach(exps, id: \.self) { e in
+                Button("\(OptionDays.label(e))  ·  \(OptionDays.dte(e))d") { setExpiry(i, e) }
+            }
+        }
+        .borderlessMenu().fixedSize().disabled(exps.isEmpty)
+        .help("Expiry of this leg")
+    }
+
+    private func setExpiry(_ i: Int, _ e: Date) {
+        let o = store.options
+        guard o.strategy.legs.indices.contains(i) else { return }
+        var leg = o.strategy.legs[i]
+        leg.expiry = e
+        // Priced again at the same strike: the chain's quote when it shows that expiry, else the model's price.
+        o.strategy.legs[i] = StrategyBuild.settingStrike(leg, leg.strike, o.strategy, chain: o.chain, spot: o.spot, now: Date())
     }
 
     static func roundStrikes(around k: Double, spot: Double) -> [Double] { StrategyBuild.roundStrikes(around: k, spot: spot) }
@@ -511,7 +547,9 @@ struct StrategyBuilderView: View {
             HStack {
                 Text("IV change").foregroundStyle(.secondary).lineLimit(1).fixedSize().frame(minWidth: 64, alignment: .leading)
                 Slider(value: Binding(get: { o.ivShift }, set: { o.ivShift = ($0 * 20).rounded() / 20 }), in: -0.5...0.5)
-                Text(String(format: "%+.0f%%", o.ivShift * 100)).monospacedDigit().frame(width: 70, alignment: .trailing)
+                // "0%" for none, never "-0%" (the core's iv_shift_text).
+                let pct = (o.ivShift * 100).rounded()
+                Text(pct == 0 ? "0%" : (pct < 0 ? "−" : "+") + String(format: "%.0f%%", abs(pct))).monospacedDigit().frame(width: 70, alignment: .trailing)
             }
         }
         .font(.callout)

@@ -202,6 +202,16 @@ pub(crate) fn fill(dialog: &adw::PreferencesDialog, state: &Shared, ui: &Rc<Ui>)
         });
     }
     time.add(&eth);
+    let events = adw::SwitchRow::builder().use_markup(false)
+        .title("Earnings and dividend bubbles")
+        .subtitle("The E and D bubbles along the bottom of the chart (also in the indicator picker)")
+        .active(p["chart.events"].as_bool().unwrap_or(true))
+        .build();
+    {
+        let (state, ui) = (state.clone(), ui.clone());
+        events.connect_active_notify(move |r| set(&state, &ui, json!({"chart.events": r.is_active()})));
+    }
+    time.add(&events);
     let ext_line = adw::SwitchRow::builder().use_markup(false)
         .title("Extended-hours price line")
         .subtitle("Daily and longer charts: the pre-market / after-hours price as a dotted line with its own tag")

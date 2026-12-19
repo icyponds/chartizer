@@ -69,6 +69,59 @@ pub fn money(v: Option<f64>) -> String {
     }
 }
 
+/// The IV change's label: "+10%", "−5%", and "0%" for none (never "-0%").
+pub fn iv_shift_text(shift: f64) -> String {
+    let p = (shift * 100.0).round();
+    if p == 0.0 { "0%".into() } else { format!("{}{}%", if p < 0.0 { "−" } else { "+" }, p.abs()) }
+}
+
+/// "3,487.71", "97,451": `v` (not negative) with `decimals` and thousands separators.
+pub fn grouped(v: f64, decimals: usize) -> String {
+    let t = printf_f(v, decimals, false);
+    let (whole, frac) = t.split_once('.').map_or((t.as_str(), ""), |(a, b)| (a, b));
+    let mut out = String::new();
+    for (k, c) in whole.chars().enumerate() {
+        if k > 0 && (whole.len() - k) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if frac.is_empty() { out } else { format!("{out}.{frac}") }
+}
+
+/// A P&L in the hover readout: "+$97,451", "−$135,000", "+$12.50" (cents under $100), "$0".
+pub fn signed_money(v: f64) -> String {
+    let a = v.abs();
+    let t = grouped(a, if a >= 100.0 { 0 } else { 2 });
+    if t.trim_matches(|c| c == '0' || c == '.').is_empty() {
+        return "$0".into();
+    }
+    format!("{}${t}", if v < 0.0 { "−" } else { "+" })
+}
+
+/// The hover readout's text: "Price $3,487.71 · At expiry +$97,451 · On date +$135,000".
+pub fn readout_text(price: f64, at_expiry: f64, at_date: f64) -> String {
+    format!("Price ${} · At expiry {} · On date {}", grouped(price.abs(), 2), signed_money(at_expiry), signed_money(at_date))
+}
+
+/// The payoff chart's P&L axis labels, all in one form: whole dollars with separators ("−1,500", "0", "2,500"),
+/// cents on every label when the step is under a dollar, or every label in thousands / millions with the same
+/// decimals once the range reaches 100 000 ("−250K", "0", "500K").
+pub fn pnl_labels(values: &[f64], step: f64) -> Vec<String> {
+    let top = values.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let (unit, suffix) = if top >= 100_000_000.0 { (1e6, "M") } else if top >= 100_000.0 { (1e3, "K") } else { (1.0, "") };
+    let s = step / unit;
+    let decimals = if s >= 1.0 || s <= 0.0 { 0 } else if s >= 0.1 { 1 } else { 2 };
+    values
+        .iter()
+        .map(|v| {
+            let t = grouped(v.abs() / unit, decimals);
+            let zero = t.trim_matches(|c| c == '0' || c == '.').is_empty();
+            if zero { "0".into() } else { format!("{}{t}{suffix}", if *v < 0.0 { "−" } else { "" }) }
+        })
+        .collect()
+}
+
 /// Axis labels of the payoff chart: "−1.2K", "350.00".
 pub fn compact_signed(v: f64) -> String {
     format!("{}{}", if v < 0.0 { "−" } else { "" }, compact_money(v.abs()))
@@ -604,7 +657,7 @@ pub fn pnl_range_of(at_expiry: &[f64], at_date: &[f64], view: Option<&PayoffView
 /// Axis ticks: value and label.
 pub type Ticks = Vec<(f64, String)>;
 
-/// Round ticks on both axes of the payoff chart with their labels (P&L: `compact_signed`, prices: `fmt`).
+/// Round ticks on both axes of the payoff chart with their labels (P&L: `pnl_labels`, prices: `fmt`).
 pub fn payoff_ticks(lo: f64, hi: f64, x0: f64, x1: f64) -> (Ticks, Ticks) {
     // Repeated addition, as Swift steps; a step too small to move the value stops at 10 000 ticks.
     fn walk(from: f64, to: f64, step: f64, label: fn(f64) -> String) -> Ticks {
@@ -616,7 +669,13 @@ pub fn payoff_ticks(lo: f64, hi: f64, x0: f64, x1: f64) -> (Ticks, Ticks) {
         }
         out
     }
-    (walk(lo, hi, nice_step((hi - lo) / 5.0), compact_signed), walk(x0, x1, nice_step((x1 - x0) / 5.0), fmt))
+    let ystep = nice_step((hi - lo) / 5.0);
+    let mut ys = walk(lo, hi, ystep, compact_signed);
+    let labels = pnl_labels(&ys.iter().map(|t| t.0).collect::<Vec<_>>(), ystep);
+    for (t, l) in ys.iter_mut().zip(labels) {
+        t.1 = l;
+    }
+    (ys, walk(x0, x1, nice_step((x1 - x0) / 5.0), fmt))
 }
 
 /// The hover readout at `fraction` of the width: price, P&L at expiry and on the date at the nearest curve point.
@@ -628,7 +687,7 @@ pub fn payoff_readout(prices: &[f64], at_expiry: &[f64], at_date: &[f64], fracti
     let (x0, x1) = (prices[0], prices[prices.len() - 1]);
     let px = x0 + fraction * (x1 - x0);
     let i = (((px - x0) / (x1 - x0) * (prices.len() - 1) as f64).round() as i64).clamp(0, n as i64 - 1) as usize;
-    format!("{}   expiry {}   date {}", fmt(prices[i]), compact_signed(at_expiry[i]), compact_signed(at_date[i]))
+    readout_text(prices[i], at_expiry[i], at_date[i])
 }
 
 /// The price range zoomed by `factor` (<1 zooms in) around `price`.
@@ -705,11 +764,15 @@ pub fn payoff_ops(a: &StrategyAnalysis, spot: f64, view: Option<&PayoffView>, w:
     let mut ops = vec![];
     // Grid and P&L labels (round values).
     let ystep = nice_step((hi - lo) / 5.0);
+    let mut ys = vec![];
     let mut v = (lo / ystep).ceil() * ystep;
-    while v <= hi && ystep > 0.0 {
-        ops.push(Op::Stroke { path: vec![Seg::Move(rect.x, fy(v)), Seg::Line(rect.max_x(), fy(v))], color: sec.opacity(0.12), width: 0.5, dash: vec![] });
-        ops.push(text(compact_signed(if v.abs() < ystep * 1e-9 { 0.0 } else { v }), 4.0, fy(v), Anchor::Leading, 9.0, sec));
+    while v <= hi && ystep > 0.0 && ys.len() < 10_000 {
+        ys.push(if v.abs() < ystep * 1e-9 { 0.0 } else { v });
         v += ystep;
+    }
+    for (v, label) in ys.iter().zip(pnl_labels(&ys, ystep)) {
+        ops.push(Op::Stroke { path: vec![Seg::Move(rect.x, fy(*v)), Seg::Line(rect.max_x(), fy(*v))], color: sec.opacity(0.12), width: 0.5, dash: vec![] });
+        ops.push(text(label, 4.0, fy(*v), Anchor::Leading, 9.0, sec));
     }
     let xstep = nice_step((x1 - x0) / 5.0);
     let mut x = (x0 / xstep).ceil() * xstep;
@@ -746,7 +809,7 @@ pub fn payoff_ops(a: &StrategyAnalysis, spot: f64, view: Option<&PayoffView>, w:
         let n = a.prices.len();
         let i = (((px - x0) / (x1 - x0) * (n - 1) as f64).round().max(0.0) as usize).min(n - 1);
         ops.push(Op::Stroke { path: vec![Seg::Move(hx, rect.y), Seg::Line(hx, rect.max_y())], color: sec.opacity(0.5), width: 1.0, dash: vec![] });
-        let t = format!("{}   expiry {}   date {}", fmt(a.prices[i]), compact_signed(a.at_expiry[i]), compact_signed(a.at_date[i]));
+        let t = readout_text(a.prices[i], a.at_expiry[i], a.at_date[i]);
         ops.push(Op::Text { text: t, x: rect.x + 6.0, y: rect.y + 8.0, anchor: Anchor::Leading, size: 10.0, weight: Weight::Regular, face: Face::Mono, color: pri });
     }
     ops.push(Op::Unclip);
@@ -800,7 +863,7 @@ pub fn payoff(s: &OptionStrategy, spot: f64, now: f64, date: f64, iv_shift: f64,
         "note": format!("Position greeks in dollars per contract set (× {}). {model} at {:.2}% risk-free; probability log-normal at the legs' average IV.", s.multiplier as i64, s.rate * 100.0),
         "expiry": a.expiry, "expiryLabel": a.expiry.map(oc::label),
         "date": date, "dateLabel": if days == 0.0 { "Today".to_string() } else { oc::label(date) }, "daysForward": days, "maxDays": max_days,
-        "ivShift": iv_shift, "ivShiftText": format!("{:+.0}%", iv_shift * 100.0),
+        "ivShift": iv_shift, "ivShiftText": iv_shift_text(iv_shift),
         "spot": spot, "width": w, "height": h,
         "rect": [payoff_rect(w, h).x, payoff_rect(w, h).y, payoff_rect(w, h).w, payoff_rect(w, h).h],
         "priceRange": [a.prices.first(), a.prices.last()], "pnlRange": [lo, hi],

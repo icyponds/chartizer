@@ -125,6 +125,7 @@ extension Store {
         if let v = changed("prefs", "chart.showLocalTime") as? Bool { showLocalTime = v }
         if let v = changed("prefs", "chart.rightMargin") as? Int { rightMargin = v }
         if let v = changed("prefs", "chart.extPriceLine") as? Bool { extPriceLine = v }
+        if let v = changed("prefs", "chart.events") as? Bool { showEvents = v }
         // What the core wrote into prefs.json beside the session's own settings (the visual order).
         if let text = changes["prefsFile"] as? String, let d = text.data(using: .utf8),
            let m = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {

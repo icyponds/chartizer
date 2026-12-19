@@ -972,6 +972,7 @@ pub(super) fn entries() -> Vec<(&'static str, &'static str, String, bool)> {
         ("chart", "show_local_time", "Also show this device's time zone on the time axis (true/false)".into(), true),
         ("chart", "right_margin", "Empty bars between the last candle and the price axis (0–50)".into(), true),
         ("chart", "extended_price_line", "Extended-hours price line: on daily and longer charts, the pre-market / after-hours / overnight price as a dotted line with its own tag (true/false)".into(), true),
+        ("chart", "event_bubbles", "Earnings and dividend bubbles on the chart (true/false)".into(), true),
         ("data", "broker_order", "Brokers first to last (list); missing ones go last".into(), true),
         ("data", "brokers_off", "Brokers that are off (list); one that isn't connected is always off".into(), true),
         ("data", "broker_status", "Each broker's connection (read-only: connecting needs the person's own keys, in Settings)".into(), false),
@@ -997,6 +998,7 @@ fn setting_value(ctx: &Ctx, key: &str) -> Value {
         "show_local_time" => json!(p.show_local_time),
         "right_margin" => json!(p.right_margin),
         "extended_price_line" => json!(p.ext_price_line),
+        "event_bubbles" => json!(p.events),
         "broker_order" => json!(broker::order().iter().map(|b| b.id()).collect::<Vec<_>>()),
         "brokers_off" => json!(broker::off_now().iter().map(|b| b.id()).collect::<Vec<_>>()),
         "broker_status" => Value::Object(broker::BrokerId::ALL.iter().map(|b| (b.id().to_string(), json!(broker::status(*b).label(now())))).collect()),
@@ -1066,6 +1068,7 @@ fn settings(ctx: &mut Ctx, name: &str, a: &Args) -> R {
         "show_futures_names" => p["watchlist.futuresNames"] = json!(truthy(a)?),
         "show_local_time" => p["chart.showLocalTime"] = json!(truthy(a)?),
         "extended_price_line" => p["chart.extPriceLine"] = json!(truthy(a)?),
+        "event_bubbles" => p["chart.events"] = json!(truthy(a)?),
         "mode" => {
             let v = a.str("value").map(|v| v.to_lowercase()).filter(|v| ["system", "light", "dark"].contains(&v.as_str())).ok_or("value: system, light or dark")?;
             p["appearance"] = json!(v);

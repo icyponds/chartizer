@@ -187,8 +187,44 @@ private fun OptionsBody(model: ChartModel, demo: Boolean, symbol: String, startS
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(l.optString("quantityText"), Modifier.width(36.dp), color = optColor(l.optString("quantityColor")), fontWeight = FontWeight.SemiBold)
                                 Column(Modifier.weight(1f)) {
-                                    Text("${l.optString("kindName")} ${l.optString("strikeText")}")
-                                    Text("${l.optString("expiryLabel")} · ${l.optString("priceText")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    // Tap the strike or the expiry to move the leg: the strikes the chain shows, the
+                                    // chain's expiries. The core prices the leg again (no price or IV sent).
+                                    val opt = l.optString("kind") != "U"
+                                    var pick by remember(i, legs.length()) { mutableStateOf("") }
+                                    fun setLeg(key: String, v: Double) {
+                                        val out = JSONArray()
+                                        for (k in 0 until legs.length()) {
+                                            val from = legs.getJSONObject(k)
+                                            val o = JSONObject().put("kind", from.opt("kind")).put("quantity", from.opt("quantity")).put("strike", from.opt("strike")).put("expiry", from.opt("expiry"))
+                                            if (k == i) o.put(key, v) else o.put("price", from.opt("price")).put("iv", from.opt("iv"))
+                                            out.put(o)
+                                        }
+                                        strategy = JSONObject().put("name", m.optJSONObject("strategy")?.optString("name") ?: "Custom").put("legs", out)
+                                    }
+                                    Box {
+                                        TextButton(onClick = { pick = "strike" }, enabled = opt, contentPadding = PaddingValues(0.dp)) {
+                                            Text("${l.optString("kindName")} ${l.optString("strikeText")}", color = MaterialTheme.colorScheme.onSurface)
+                                        }
+                                        DropdownMenu(pick == "strike", { pick = "" }) {
+                                            val rows = c.optJSONArray("rows") ?: JSONArray()
+                                            for (k in 0 until rows.length()) {
+                                                val r = rows.getJSONObject(k)
+                                                DropdownMenuItem(text = { Text(r.optString("strikeText")) }, onClick = { pick = ""; setLeg("strike", r.optDouble("strike")) })
+                                            }
+                                        }
+                                    }
+                                    Box {
+                                        TextButton(onClick = { pick = "expiry" }, enabled = opt, contentPadding = PaddingValues(0.dp)) {
+                                            Text("${l.optString("expiryLabel")} · ${l.optString("priceText")}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        DropdownMenu(pick == "expiry", { pick = "" }) {
+                                            val es = c.optJSONArray("expiries") ?: JSONArray()
+                                            for (k in 0 until es.length()) {
+                                                val e = es.getJSONObject(k)
+                                                DropdownMenuItem(text = { Text("${e.optString("label")} (${e.optString("dteText")})") }, onClick = { pick = ""; setLeg("expiry", e.optDouble("t")) })
+                                            }
+                                        }
+                                    }
                                 }
                                 IconButton(onClick = {
                                     val s = strategy ?: return@IconButton

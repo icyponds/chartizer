@@ -44,6 +44,21 @@ fn now() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
+/// A watchlist's rows as a portfolio's holdings: each symbol once, equally weighted (percent, two decimals, rounded down). Section
+/// headers, portfolios and repeats are left out.
+pub fn equal_holdings(symbols: &[String]) -> Vec<(String, f64)> {
+    let mut syms: Vec<String> = vec![];
+    for x in symbols.iter().map(|x| x.trim().to_uppercase()) {
+        let skip = x.is_empty() || watchlist::section(&x).is_some() || x.starts_with(portfolio::PREFIX) || x.starts_with(portfolio::GEO_PREFIX);
+        if !skip && !syms.contains(&x) {
+            syms.push(x);
+        }
+    }
+    // Rounded down, so the longs never add up to more than 100 %.
+    let w = (10_000.0 / syms.len().max(1) as f64).floor() / 100.0;
+    syms.into_iter().map(|s| (s, w)).collect()
+}
+
 impl SavedPortfolio {
     /// A new portfolio as the editor starts one: SPY 60 % and TLT 40 %, bought a year ago.
     pub fn new(id: String, name: &str, now: f64) -> SavedPortfolio {
@@ -355,7 +370,18 @@ impl PortfoliosFile {
                 if self.index(&pid).is_some() {
                     return Err(format!("A portfolio with id {pid} exists"));
                 }
-                self.portfolios.push(SavedPortfolio::new(pid.clone(), &name, now()));
+                let mut p = SavedPortfolio::new(pid.clone(), &name, now());
+                // "symbols" (a watchlist's rows): the portfolio holds each once, equally weighted, instead of the
+                // starting SPY / TLT. Section headers, other portfolios and repeats are left out.
+                if let Some(list) = op.get("symbols").and_then(Value::as_array) {
+                    let syms: Vec<String> = list.iter().filter_map(Value::as_str).map(String::from).collect();
+                    let hs = equal_holdings(&syms);
+                    if hs.is_empty() {
+                        return Err("That watchlist has no symbols to hold.".into());
+                    }
+                    p.holdings = hs.into_iter().map(|(symbol, weight)| SavedHolding { id: watchlist::new_id(), holding: Holding { symbol, weight, short: false, currency: None } }).collect();
+                }
+                self.portfolios.push(p);
                 Ok(Some(pid))
             }
             "save" => {
@@ -721,5 +747,21 @@ mod name_tests {
         assert!(!g.name_taken(&c2, None) && c2 != c, "{c2}");
         let n = g.new_name(long);
         assert!(!g.name_taken(&n, None), "{n}");
+    }
+}
+
+#[cfg(test)]
+mod from_watchlist_tests {
+    use super::*;
+
+    #[test]
+    fn a_watchlist_becomes_equal_holdings() {
+        let rows: Vec<String> = ["###TECH", "aapl", "MSFT", "AAPL", "PF:MINE", " nvda "].iter().map(|s| s.to_string()).collect();
+        assert_eq!(equal_holdings(&rows), vec![("AAPL".to_string(), 33.33), ("MSFT".to_string(), 33.33), ("NVDA".to_string(), 33.33)]);
+        let mut f = PortfoliosFile { portfolios: vec![] };
+        let id = f.apply(&json!({"op": "new", "name": "Tech", "symbols": rows})).unwrap().unwrap();
+        let p = f.by_id(&id).unwrap();
+        assert_eq!(p.holdings.iter().map(|h| h.holding.symbol.as_str()).collect::<Vec<_>>(), ["AAPL", "MSFT", "NVDA"]);
+        assert!(f.apply(&json!({"op": "new", "symbols": ["###ONLY"]})).is_err());
     }
 }

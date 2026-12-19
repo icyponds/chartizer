@@ -92,6 +92,7 @@ A line not yet seen working everywhere says where it was seen.
 **Portfolios**
 - Portfolios charted as symbols (`PF:NAME`): weights, long and short, rebalancing, dividends, other currencies
   *(seen on: Mac)*
+- A new portfolio from a watchlist: its symbols, equally weighted, then edited like any other
 - A portfolio list with returns and each holding's P&L *(seen on: Windows, Android)*
 
 **Settings and sync**
@@ -412,7 +413,8 @@ The agent gets one tool for each feature:
   history and options, and `source_label`: the chart's source label as the app shows it bottom left of the chart,
   e.g. "Yahoo · pre-market", "E*TRADE · after hours · Yahoo history", "Coinbase · BTC/USD · spot · live"), `set_data_sources` (order, on / off: only a connected broker can be switched on),
   `disconnect_broker`. Connecting and reconnecting need your keys and sign-in, in the app only.
-- **Portfolios:** `list_portfolios`, `create_portfolio`, `update_portfolio`, `delete_portfolio`,
+- **Portfolios:** `list_portfolios`, `create_portfolio` (`from_watchlist` holds a watchlist's symbols, equally
+  weighted), `update_portfolio`, `delete_portfolio`,
   `get_portfolio_series` (value, drifted weights, P&L, rebalances, the geometric index, optionally net dollar volume);
   `get_net_volume` for any symbol or portfolio (venues counted and filtered); `add_indicator` / `update_indicator` take
   the Net Dollar Volume options (`mode`, `all_venues`, `perps`, `filter_outliers`, `exclude_venues`); `open_panel` with `portfolio`.
@@ -423,6 +425,8 @@ The agent gets one tool for each feature:
 - **Extended-hours price line:** on daily and longer charts, when the quote's newest price is a pre-market,
   after-hours or overnight one, `get_state` shows it as `extended_price` (`{"price", "session", "shown"}`, or null);
   `set_setting` with section `chart`, key `extended_price_line` (true/false; undoable) shows or hides the line.
+  `set_setting` with section `chart`, key `event_bubbles` (true/false; undoable) shows or hides the earnings and
+  dividend bubbles, as the indicator picker's "Earnings & dividends" does.
 - **Drawing:** `set_magnet_mode` (snap points to high, low, open or close; `get_state` shows `magnet_mode`).
 - **Crypto feeds:** `list_crypto_feeds`, `set_crypto_feed`, `get_perp_stats` (`describe_symbol` shows the bar sources).
 - **Index sources:** `list_index_feeds`, `set_index_feed` (`perp`, `futures`, `cash` or `automatic`) for CFD-style index names

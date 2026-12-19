@@ -251,6 +251,8 @@ pub struct Chart {
     /// Earnings and dividends by bar (events::index_events), and the next earnings date.
     pub event_index: Vec<(usize, crate::events::ChartEvent)>,
     pub next_earnings: Option<f64>,
+    /// The earnings and dividend bubbles are on (prefs "chart.events"); off, the upcoming-earnings bubble goes too.
+    pub events_on: bool,
     /// Volume profile studies (drawn behind the price, over the volume).
     pub profiles: Vec<ProfileLayer>,
     /// The price chart's layers back to front (crate::layers keys, resolved); empty: the shipped order.
@@ -448,6 +450,7 @@ impl Chart {
             magnet: false,
             event_index: vec![],
             next_earnings: None,
+            events_on: true,
             profiles: vec![],
             layers: vec![],
         }

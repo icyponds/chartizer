@@ -180,14 +180,47 @@ public sealed partial class MainWindow
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
                 row.ColumnDefinitions.Add(new ColumnDefinition());
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 var qty = new TextBlock { Text = (string)l["quantityText"]!, FontWeight = FontWeights.SemiBold, Foreground = HexBrush((string)l["quantityColor"]!), VerticalAlignment = VerticalAlignment.Center };
                 var iv = (string?)l["ivText"] is { Length: > 0 } ivt ? $"  ·  IV {ivt}%" : "";
                 var desc = new TextBlock { Text = $"{(string)l["kindName"]!} {(string)l["strikeText"]!}   {(string)l["expiryLabel"]!}  ·  {(string)l["priceText"]!}{iv}", VerticalAlignment = VerticalAlignment.Center };
                 var idx = i;
+                // The leg's strike and expiry, picked from what the chain lists (the strikes its table shows, its
+                // expiries). The core prices the leg again (no price or IV sent).
+                if ((string?)l["kind"] != "U")
+                {
+                    var strike = (double?)l["strike"] ?? 0;
+                    var ks = (c["rows"] as JsonArray ?? new JsonArray()).Where(r => r?["strike"] != null).Select(r => ((double)r!["strike"]!, (string?)r["strikeText"] ?? "")).ToList();
+                    if (!ks.Any(k => k.Item1 == strike)) { ks.Add((strike, (string?)l["strikeText"] ?? "")); ks.Sort((a, b) => a.Item1.CompareTo(b.Item1)); }
+                    var es = exps.Where(e => e?["t"] != null).Select(e => ((double)e!["t"]!, (string?)e["label"] ?? "")).ToList();
+                    var day = (string?)l["expiryDay"];
+                    var picks = new[] { ("strike", ks, ks.FindIndex(k => k.Item1 == strike), "Strike", 2), ("expiry", es, exps.ToList().FindIndex(e => (string?)e?["day"] == day), "Expiry of this leg", 3) };
+                    foreach (var (which, items, sel, tip, col) in picks)
+                    {
+                        if (items.Count == 0) continue;
+                        var cb = new ComboBox { MinWidth = 84, VerticalAlignment = VerticalAlignment.Center };
+                        foreach (var it in items) cb.Items.Add(it.Item2);
+                        cb.SelectedIndex = sel;
+                        ToolTipService.SetToolTip(cb, tip);
+                        cb.SelectionChanged += (_, _) =>
+                        {
+                            if (syncing || cb.SelectedIndex < 0 || cb.SelectedIndex == sel) return;
+                            if (strategy?["legs"] is JsonArray a && idx < a.Count && a[idx] is JsonObject leg)
+                            {
+                                leg[which] = items[cb.SelectedIndex].Item1;
+                                leg.Remove("price"); leg.Remove("iv");
+                                _ = Refresh();
+                            }
+                        };
+                        Grid.SetColumn(cb, col);
+                        row.Children.Add(cb);
+                    }
+                }
                 var rm = new Button { Content = new FontIcon { Glyph = "", FontSize = 12 }, Padding = new Thickness(6) };
                 ToolTipService.SetToolTip(rm, "Remove this leg");
                 rm.Click += (_, _) => { strategy?["legs"]?.AsArray().RemoveAt(idx); _ = Refresh(); };
-                Grid.SetColumn(desc, 1); Grid.SetColumn(rm, 2);
+                Grid.SetColumn(desc, 1); Grid.SetColumn(rm, 4);
                 row.Children.Add(qty); row.Children.Add(desc); row.Children.Add(rm);
                 legs.Children.Add(row);
             }

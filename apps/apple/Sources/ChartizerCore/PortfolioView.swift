@@ -115,6 +115,8 @@ struct PortfolioView: View {
             Divider()
             HStack(spacing: 4) {
                 Button { newPortfolio() } label: { Image(systemName: "plus").frame(width: 22, height: 20) }.help("New portfolio")
+                Menu { fromWatchlistItems } label: { Image(systemName: "list.bullet.rectangle").frame(width: 22, height: 20) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("New portfolio from a watchlist")
                 Button { if let s = saved { duplicate(s) } } label: { Image(systemName: "plus.square.on.square").frame(width: 22, height: 20) }
                     .help("Duplicate").disabled(saved == nil)
                 Button { confirmDelete = true } label: { Image(systemName: "minus").frame(width: 22, height: 20) }.help("Delete").disabled(saved == nil)
@@ -129,6 +131,7 @@ struct PortfolioView: View {
     private var portfolioMenu: some View {
         Menu {
             Button { newPortfolio() } label: { Label("New Portfolio", systemImage: "plus") }
+            Menu { fromWatchlistItems } label: { Label("New from Watchlist", systemImage: "list.bullet.rectangle") }
             if let s = saved {
                 Button { duplicate(s) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
                 Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
@@ -323,6 +326,23 @@ struct PortfolioView: View {
             draft = p
             compareGeo = store.selectedSymbol == p.symbol && store.compareSymbols.contains(p.geoSymbol)
             showNetVolume = store.selectedSymbol == p.symbol && store.studies.contains { $0.kind == .netVolume }
+        }
+    }
+
+    /// A new portfolio holding a watchlist's symbols, equally weighted (the core's equal_holdings); edited and saved
+    /// like any new one.
+    private func newPortfolio(from list: Watchlist) {
+        let hs = ((RustCore.call("pfFromSymbols", ["symbols": list.symbols])?["holdings"] as? [[String: Any]]) ?? [])
+            .compactMap { h in (h["symbol"] as? String).map { Holding(symbol: $0, weight: (h["weight"] as? NSNumber)?.doubleValue ?? 0) } }
+        guard !hs.isEmpty else { return }
+        selected = nil
+        draft = Portfolio(name: store.newPortfolioName(list.name), holdings: hs)
+    }
+
+    /// "From watchlist": the lists that hold symbols (not the Portfolios list itself).
+    @ViewBuilder private var fromWatchlistItems: some View {
+        ForEach(store.watchlists.filter { l in l.symbols.contains { !$0.hasPrefix("PF:") && !$0.hasPrefix("PFGEO:") && !$0.hasPrefix("###") } }) { l in
+            Button(l.name) { newPortfolio(from: l) }
         }
     }
 

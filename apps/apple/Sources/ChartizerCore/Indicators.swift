@@ -134,7 +134,7 @@ struct IndicatorPicker: View {
 
     /// The built-in indicators (the moving-average set and the volume) the search matches: key, name, short name.
     private var builtinMatches: [(key: String, name: String, short: String)] {
-        let all = [("ma", "Moving averages", "MA"), ("volume", "Volume", "Vol")]
+        let all = [("ma", "Moving averages", "MA"), ("volume", "Volume", "Vol"), ("events", "Earnings & dividends", "Events")]
         let q = query.lowercased().trimmingCharacters(in: .whitespaces)
         return all.filter { q.isEmpty || $0.1.lowercased().contains(q) || $0.2.lowercased().contains(q) }.map { (key: $0.0, name: $0.1, short: $0.2) }
     }
@@ -151,7 +151,7 @@ struct IndicatorPicker: View {
     /// The phone: a full-height list with search, what's on the chart (tap to edit, swipe to remove), then the library.
     var body: some View {
         List {
-            if query.isEmpty, !store.studies.isEmpty || store.hasBuiltin("ma") || store.hasBuiltin("volume") {
+            if query.isEmpty, !store.studies.isEmpty || store.hasBuiltin("ma") || store.hasBuiltin("volume") || store.hasBuiltin("events") {
                 Section("On the chart") {
                     ForEach(store.studies) { st in
                         NavigationLink {
@@ -171,6 +171,10 @@ struct IndicatorPicker: View {
                         LabeledContent("Volume", value: "price chart")
                             .swipeActions { Button("Remove", role: .destructive) { store.removeBuiltin("volume") } }
                     }
+                    if store.hasBuiltin("events") {
+                        LabeledContent("Earnings & dividends", value: "bubbles")
+                            .swipeActions { Button("Remove", role: .destructive) { store.removeBuiltin("events") } }
+                    }
                 }
             }
             phoneBuiltins()
@@ -185,7 +189,7 @@ struct IndicatorPicker: View {
     /// The moving averages and the volume, to add back once removed.
     @ViewBuilder private func phoneBuiltins() -> some View {
         if !builtinMatches.isEmpty {
-            Section("Moving averages and volume") {
+            Section("Moving averages, volume and events") {
                 ForEach(builtinMatches, id: \.key) { b in
                     Button { store.addBuiltin(b.key) } label: {
                         HStack {
@@ -251,10 +255,11 @@ struct IndicatorPicker: View {
                     }
                     #endif
                     if !builtinMatches.isEmpty {
-                        Text("Moving averages and volume").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 6)
+                        Text("Moving averages, volume and events").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 6)
                         ForEach(builtinMatches, id: \.key) { b in
-                            Button { store.addBuiltin(b.key) } label: {
-                                row(b.name, detail: store.hasBuiltin(b.key) ? "added" : b.short)
+                            // The bubbles have no legend row to remove them from: a click here takes them off again.
+                            Button { if b.key == "events", store.hasBuiltin(b.key) { store.removeBuiltin(b.key) } else { store.addBuiltin(b.key) } } label: {
+                                row(b.name, detail: store.hasBuiltin(b.key) ? (b.key == "events" ? "on · click to remove" : "added") : b.short)
                             }.buttonStyle(.plain)
                         }
                     }

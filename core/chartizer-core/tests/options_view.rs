@@ -189,7 +189,7 @@ fn payoff_stats_and_draw_list() {
     assert_eq!(v["rows"].as_array().unwrap().len(), 9);
     let t = texts(&ops);
     assert!(t.iter().any(|x| x == "At expiry") && t.iter().any(|x| x == "On date"));
-    assert!(t.iter().any(|x| x.contains("expiry ") && x.contains("date ")), "hover readout");
+    assert!(t.iter().any(|x| x.starts_with("Price $") && x.contains(" · At expiry ") && x.contains(" · On date ")), "hover readout");
     assert!(t.iter().any(|x| x.starts_with('−')), "negative P&L labels");
     let strokes = ops.iter().filter(|o| matches!(o, Op::Stroke { .. })).count();
     assert!(strokes > 6);
@@ -389,4 +389,16 @@ fn every_preset_builds_from_an_overnight_chain() {
     let k: Vec<f64> = ic.legs.iter().map(|l| l.strike).collect();
     assert!(k[0] < k[1] && k[1] < c.underlying && c.underlying < k[2] && k[2] < k[3], "long put < short put < spot < short call < long call: {k:?}");
     assert_eq!(ic.legs.iter().map(|l| (l.kind, l.quantity)).collect::<Vec<_>>(), vec![(LegKind::Put, 1), (LegKind::Put, -1), (LegKind::Call, -1), (LegKind::Call, 1)]);
+}
+
+#[test]
+fn readout_and_axis_labels_read_alike() {
+    use chartizer_core::options_view::{pnl_labels, readout_text, signed_money};
+    assert_eq!(readout_text(3487.71, 97451.2, 135000.0), "Price $3,487.71 · At expiry +$97,451 · On date +$135,000");
+    assert_eq!(signed_money(-12.5), "−$12.50");
+    assert_eq!(signed_money(-0.0), "$0");
+    assert_eq!(pnl_labels(&[-50.0, 0.0, 50.0, 100.0, 1500.0], 50.0), ["−50", "0", "50", "100", "1,500"]);
+    assert_eq!(pnl_labels(&[-0.5, 0.0, 0.5], 0.5), ["−0.5", "0", "0.5"]);
+    assert_eq!(pnl_labels(&[-250000.0, 0.0, 250000.0, 500000.0], 250000.0), ["−250K", "0", "250K", "500K"]);
+    assert_eq!(pnl_labels(&[0.0, 50000.0, 100000.0], 50000.0), ["0", "50K", "100K"]);
 }

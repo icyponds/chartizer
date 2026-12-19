@@ -775,7 +775,7 @@ struct GridCellView: View {
             symbol: sym, bars: bars, interval: iv,
             averages: isLive ? store.movingAverages : (cell?.movingAverages ?? []),
             volume: isLive ? store.volumeOn : (cell?.volume ?? true),
-            events: isLive ? store.events : feed.events,
+            events: store.showEvents ? (isLive ? store.events : feed.events) : [],
             compares: compares.enumerated().map { k, s in
                 CompareSeries(symbol: s, bars: cmpBars[s] ?? [], colorHex: compareColors[k % compareColors.count])
             },

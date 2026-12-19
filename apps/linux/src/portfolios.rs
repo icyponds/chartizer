@@ -46,6 +46,9 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
     let header = adw::HeaderBar::new();
     let new_btn = gtk::Button::builder().icon_name("list-add-symbolic").tooltip_text("New portfolio").build();
     header.pack_start(&new_btn);
+    // New from a watchlist: its symbols, equally weighted.
+    let from_btn = gtk::MenuButton::builder().icon_name("view-list-symbolic").tooltip_text("New portfolio from a watchlist").build();
+    header.pack_start(&from_btn);
     let chart_btn = gtk::Button::builder().label("Chart").css_classes(["suggested-action"]).tooltip_text("Chart this portfolio").build();
     header.pack_end(&chart_btn);
     let more = gtk::MenuButton::builder().icon_name("view-more-symbolic").tooltip_text("Duplicate or delete").build();
@@ -128,6 +131,23 @@ pub fn open(state: &Shared, ui: &Rc<Ui>) {
             edit(&state, &ui, &ed, json!({"op": "new"}));
             r();
         });
+    }
+    {
+        let pop = gtk::Popover::new();
+        let b = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let names: Vec<String> = state.borrow().lists.watchlists.iter().filter(|l| !chartizer_core::portfolios::equal_holdings(&l.symbols).is_empty()).map(|l| l.name.clone()).collect();
+        for name in names {
+            let item = gtk::Button::builder().label(&name).css_classes(["flat"]).build();
+            let (state, ui, ed, r, pop2) = (state.clone(), ui.clone(), ed.clone(), r.clone(), pop.clone());
+            item.connect_clicked(move |_| {
+                pop2.popdown();
+                edit(&state, &ui, &ed, json!({"op": "new", "watchlist": name}));
+                r();
+            });
+            b.append(&item);
+        }
+        pop.set_child(Some(&b));
+        from_btn.set_popover(Some(&pop));
     }
     {
         let (state, ui, ed, win) = (state.clone(), ui.clone(), ed.clone(), win.clone());

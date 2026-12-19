@@ -566,6 +566,10 @@ extension Store {
         let seq = o.requestSeq
         o.loading = true; o.error = nil
         defer { if seq == o.requestSeq { o.loading = false } }
+        // The expiry asked for is the chosen one from now on: its pill is marked at once, and a refresh that starts
+        // while it loads asks for it too (a refresh used to ask for the old expiry and win, so the first click on a
+        // pill seemed to do nothing).
+        if let expiry { o.expiry = expiry }
         if o.strategy.symbol != sym { o.strategy = OptionStrategy(symbol: sym); o.daysForward = 0; o.ivShift = 0 }
         if case .futures = OptionVenue.of(sym) {
             o.chain = nil

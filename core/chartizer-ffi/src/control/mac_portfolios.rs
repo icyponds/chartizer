@@ -132,6 +132,15 @@ fn exec(ctx: &mut Ctx, name: &str, a: &Args) -> R {
             let mut p = SavedPortfolio::new(watchlist::new_id(), &n, now);
             p.holdings.clear();
             p.start = a_year_before(now);
+            // from_watchlist: the list's symbols, equally weighted (holdings, when given too, replace them).
+            if let Some(want) = a.str("from_watchlist") {
+                let lists = ctx.lists();
+                let l = lists.watchlists.iter().find(|l| l.name.eq_ignore_ascii_case(want.trim()) || l.id.eq_ignore_ascii_case(want.trim())).ok_or_else(|| format!("No watchlist {want}"))?;
+                p.holdings = chartizer_core::portfolios::equal_holdings(&l.symbols)
+                    .into_iter()
+                    .map(|(symbol, weight)| SavedHolding { id: watchlist::new_id(), holding: Holding { symbol, weight, short: false, currency: None } })
+                    .collect();
+            }
             apply(a, &mut p)?;
             let out = info(&p, state);
             if a.bool("chart") == Some(true) {

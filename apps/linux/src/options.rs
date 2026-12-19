@@ -732,6 +732,47 @@ fn apply(sh: &Shared2) {
             .subtitle(crate::esc(&format!("{}  ·  {}{}", l["expiryLabel"].as_str().unwrap_or(""), l["priceText"].as_str().unwrap_or(""), l["ivText"].as_str().filter(|s| !s.is_empty()).map(|s| format!("  ·  IV {s}%")).unwrap_or_default())))
             .use_markup(true)
             .build();
+        // The leg's strike and expiry, picked from what the chain lists (the strikes its table shows; a leg may sit on
+        // another expiry than the chain's: calendars). The core prices the leg again (no price or IV sent).
+        if l["kind"].as_str() != Some("U") {
+            let strike = l["strike"].as_f64().unwrap_or(0.0);
+            let mut ks: Vec<(f64, String)> = c["rows"].as_array().into_iter().flatten().filter_map(|r| Some((r["strike"].as_f64()?, r["strikeText"].as_str()?.to_string()))).collect();
+            if !ks.iter().any(|k| k.0 == strike) {
+                ks.push((strike, l["strikeText"].as_str().unwrap_or("").to_string()));
+                ks.sort_by(|a, b| a.0.total_cmp(&b.0));
+            }
+            let es: Vec<(f64, String)> = c["expiries"].as_array().into_iter().flatten().filter_map(|e| Some((e["t"].as_f64()?, e["label"].as_str()?.to_string()))).collect();
+            let day = l["expiryDay"].as_str().unwrap_or("").to_string();
+            let es_sel = c["expiries"].as_array().and_then(|a| a.iter().position(|e| e["day"].as_str() == Some(day.as_str())));
+            for (which, items, sel, tip) in [("strike", ks.clone(), ks.iter().position(|k| k.0 == strike), "Strike"), ("expiry", es, es_sel, "Expiry of this leg")] {
+                if items.is_empty() {
+                    continue;
+                }
+                let names: Vec<&str> = items.iter().map(|k| k.1.as_str()).collect();
+                let dd = gtk::DropDown::builder().model(&gtk::StringList::new(&names)).valign(gtk::Align::Center).tooltip_text(tip).build();
+                if let Some(k) = sel {
+                    dd.set_selected(k as u32);
+                }
+                let sh2 = sh.clone();
+                dd.connect_selected_notify(move |d| {
+                    let Some(v) = items.get(d.selected() as usize).map(|k| k.0) else { return };
+                    {
+                        let mut st = sh2.0.borrow_mut();
+                        let Some(leg) = st.strategy["legs"].as_array_mut().and_then(|a| a.get_mut(i)) else { return };
+                        if leg[which].as_f64() == Some(v) {
+                            return;
+                        }
+                        leg[which] = json!(v);
+                        if let Some(o) = leg.as_object_mut() {
+                            o.remove("price");
+                            o.remove("iv");
+                        }
+                    }
+                    refresh(&sh2);
+                });
+                row.add_suffix(&dd);
+            }
+        }
         let rm = gtk::Button::builder().icon_name("user-trash-symbolic").tooltip_text("Remove this leg").valign(gtk::Align::Center).css_classes(["flat"]).build();
         let sh2 = sh.clone();
         rm.connect_clicked(move |_| {

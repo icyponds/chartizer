@@ -60,7 +60,10 @@ public sealed partial class MainWindow
         left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         left.RowDefinitions.Add(new RowDefinition());
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        tools.Children.Add(newBtn); tools.Children.Add(dupBtn); tools.Children.Add(delBtn);
+        // New from a watchlist: its symbols, equally weighted (the core resolves the list).
+        var fromBtn = new Button { Content = new FontIcon { Glyph = "\uE8FD", FontSize = 12 } };
+        ToolTipService.SetToolTip(fromBtn, "New portfolio from a watchlist");
+        tools.Children.Add(newBtn); tools.Children.Add(fromBtn); tools.Children.Add(dupBtn); tools.Children.Add(delBtn);
         left.Children.Add(tools);
         Grid.SetRow(list, 1);
         left.Children.Add(list);
@@ -193,6 +196,24 @@ public sealed partial class MainWindow
 
         list.SelectionChanged += (_, _) => { if (!syncing && list.SelectedItem is StackPanel sp) { id = (string)sp.Tag; Render(); } };
         newBtn.Click += (_, _) => { Edit(new JsonObject { ["op"] = "new" }); Render(); };
+        fromBtn.Click += (_, _) =>
+        {
+            var menu = new MenuFlyout();
+            try
+            {
+                foreach (var l in JsonNode.Parse(watchlistJson)?["watchlists"]?.AsArray() ?? new JsonArray())
+                {
+                    var name = (string?)l?["name"] ?? "";
+                    var any = (l?["symbols"] as JsonArray)?.Any(x => (string?)x is string t && !t.StartsWith("###") && !t.StartsWith("PF:") && !t.StartsWith("PFGEO:")) ?? false;
+                    if (!any) continue;
+                    var item = new MenuFlyoutItem { Text = name };
+                    item.Click += (_, _) => { Edit(new JsonObject { ["op"] = "new", ["watchlist"] = name }); Render(); };
+                    menu.Items.Add(item);
+                }
+            }
+            catch (System.Text.Json.JsonException) { }
+            if (menu.Items.Count > 0) menu.ShowAt(fromBtn);
+        };
         dupBtn.Click += (_, _) => { Edit(new JsonObject { ["op"] = "duplicate", ["id"] = id }); Render(); };
         delBtn.Click += (_, _) =>
         {

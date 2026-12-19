@@ -215,6 +215,8 @@ fn run(f: &str, v: &Value) -> R {
             Some(d) => Ok(json!({"start": pfs::parse_date(&json!(d)).ok_or("day as YYYY-MM-DD")?})),
             None => Ok(json!({"day": pfs::start_day(crate::swift_call::num(&v["start"])?, chartizer_core::timezones::local_zone())})),
         },
+        // A watchlist's rows as equally weighted holdings (portfolios::equal_holdings).
+        "pfFromSymbols" => Ok(json!({"holdings": chartizer_core::portfolios::equal_holdings(&strings(&v["symbols"])).into_iter().map(|(s, w)| json!({"symbol": s, "weight": w})).collect::<Vec<_>>()})),
         "pfBook" => Ok(json!({"name": pf::book_name(st(&v["symbol"]))})),
         "pfSymbolName" => Ok(json!({"r": pf::Portfolio::symbol_name(st(&v["name"]))})),
         other => Err(format!("unknown fn swift.{other}")),

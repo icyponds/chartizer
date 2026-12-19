@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
@@ -66,7 +67,23 @@ fun PortfoliosSheet(model: ChartModel, onChart: (String) -> Unit, startEditing: 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (editing) v?.optString("name") ?: "Portfolio" else "Portfolios", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 if (editing) TextButton(onClick = { editing = false }) { Text("Done") }
-                else IconButton(onClick = { edit(JSONObject().put("op", "new")); editing = true }) { Icon(Icons.Filled.Add, "New portfolio") }
+                else {
+                    // New from a watchlist: its symbols, equally weighted (the core resolves the list).
+                    var fromMenu by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { fromMenu = true }) { Icon(Icons.AutoMirrored.Filled.List, "New portfolio from a watchlist") }
+                        DropdownMenu(fromMenu, { fromMenu = false }) {
+                            val lists = runCatching { JSONObject(model.watchlistJson).optJSONArray("watchlists") }.getOrNull() ?: JSONArray()
+                            for (k in 0 until lists.length()) {
+                                val l = lists.getJSONObject(k)
+                                val syms = l.optJSONArray("symbols") ?: JSONArray()
+                                val any = (0 until syms.length()).any { val t = syms.optString(it); !t.startsWith("###") && !t.startsWith("PF:") && !t.startsWith("PFGEO:") }
+                                if (any) DropdownMenuItem(text = { Text(l.optString("name")) }, onClick = { fromMenu = false; edit(JSONObject().put("op", "new").put("watchlist", l.optString("name"))); editing = true })
+                            }
+                        }
+                    }
+                    IconButton(onClick = { edit(JSONObject().put("op", "new")); editing = true }) { Icon(Icons.Filled.Add, "New portfolio") }
+                }
             }
             error?.let { Text(it, color = pfColor("#F23645"), fontSize = 13.sp) }
             if (v == null || v.has("error")) { Text("No portfolios yet. Add one with +.", color = MaterialTheme.colorScheme.onSurfaceVariant); return@Column }

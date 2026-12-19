@@ -734,6 +734,9 @@ fun ChartScreen(model: ChartModel, demo: Boolean, popup: String? = null, drawDem
                 TextButton(onClick = { studySheet = false; settingsPage = 0 }) { Text("Settings") }
             }
             FlowRow(Modifier.padding(horizontal = 16.dp).padding(bottom = 32.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // The earnings and dividend bubbles: switched like an indicator (prefs.json "chart.events").
+                val bubbles = model.prefs.optBoolean("chart.events", true)
+                FilterChip(selected = bubbles, onClick = { model.setPref(JSONObject().put("chart.events", !bubbles)) }, label = { Text("Earnings & dividends") })
                 model.studyList.forEach { (short, name) ->
                     val on = short.uppercase() in model.studies
                     FilterChip(selected = on, onClick = {

@@ -219,3 +219,21 @@ fn tags_stay_inside_the_chart() {
         assert!(right <= w + 1e-9, "{w}: a fill ends at {right}");
     }
 }
+
+/// The earnings and dividend bubbles are switched like an indicator: prefs.json "chart.events".
+#[test]
+fn event_bubbles_switch_off_and_back() {
+    use chartizer_core::events::{ChartEvent, EventKind};
+    let mut s = Session::new(false);
+    s.symbol = "AAPL".into();
+    s.interval = Interval::D1;
+    s.set_bars(demo_bars(300, 7, Interval::D1));
+    let t = s.chart.bars[s.chart.bars.len() - 30].time;
+    s.set_events("AAPL", vec![ChartEvent { time: t, kind: EventKind::Dividend, value: Some(0.25), estimate: None }], None);
+    assert!(!s.chart.event_index.is_empty());
+    s.apply_prefs(&serde_json::json!({"chart.events": false}));
+    assert!(s.chart.event_index.is_empty(), "no bubbles while off");
+    assert_eq!(s.prefs.to_json()["chart.events"], serde_json::json!(false));
+    s.apply_prefs(&serde_json::json!({"chart.events": true}));
+    assert!(!s.chart.event_index.is_empty());
+}

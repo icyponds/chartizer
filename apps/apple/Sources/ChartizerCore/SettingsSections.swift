@@ -105,6 +105,8 @@ struct SettingsSectionContent: View {
                 TimeZoneSettingRow()
                 Stepper("Right margin: \(store.rightMargin) bars", value: $store.rightMargin, in: 0...50)
                     .help("Empty space between the last candle and the price axis when a chart opens or goes back to the latest bar")
+                Toggle("Earnings and dividend bubbles", isOn: $store.showEvents)
+                    .help("The E and D bubbles along the bottom of the chart; also in the indicator picker as Earnings & dividends")
                 Toggle("Extended-hours price line", isOn: $store.extPriceLine)
                     .help("On daily and longer charts, the pre-market, after-hours or overnight price as a dotted line with its own tag")
             } footer: {

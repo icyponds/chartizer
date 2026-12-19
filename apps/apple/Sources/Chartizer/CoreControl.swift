@@ -222,7 +222,7 @@ enum CoreControl {
         return ["flash_ticks": LocalPrefs.shared.bool("flashTicks"), "show_futures_names": s.showFuturesNames,
                 "mode": s.appearance.rawValue, "light_theme": s.lightTheme, "dark_theme": s.darkTheme,
                 "time_zone": s.chartTimeZone, "show_local_time": s.showLocalTime, "right_margin": s.rightMargin,
-                "extended_price_line": s.extPriceLine,
+                "extended_price_line": s.extPriceLine, "event_bubbles": s.showEvents,
                 "broker_order": hub.order.map(\.rawValue), "brokers_off": BrokerID.allCases.filter { !hub.isOn($0) }.map(\.rawValue).sorted(),
                 "broker_status": status, "sec_contact_set": !LocalPrefs.shared.string("secContact").isEmpty,
                 "fred_key_set": FREDKey.isSet, "icloud_sync": CloudSync.shared.enabled,
@@ -248,6 +248,7 @@ enum CoreControl {
         if let v = m["show_local_time"] as? Bool { s.showLocalTime = v }
         if let v = m["right_margin"] as? Int { s.rightMargin = v }
         if let v = m["extended_price_line"] as? Bool { s.extPriceLine = v }
+        if let v = m["event_bubbles"] as? Bool { s.showEvents = v }
         if let v = m["broker_order"] as? [String] { BrokerHub.shared.order = v.compactMap(BrokerID.init(rawValue:)) }
         if let v = m["brokers_off"] as? [String] { BrokerHub.shared.disabled = Set(v.compactMap(BrokerID.init(rawValue:))) }
         if let v = m["icloud_sync"] as? Bool { CloudSync.shared.setEnabled(v) }

@@ -268,7 +268,7 @@ impl Chart {
                 items.push(Spot { kind: e.kind, time: e.time, value: e.value, estimate: e.estimate, x: f.x(*i as f64), y: 0.0, color: self.event_color(e), merged: 0 });
             }
         }
-        if let (Some(next), Some(last)) = (self.next_earnings, self.bars.last()) {
+        if let (Some(next), Some(last)) = (self.next_earnings.filter(|_| self.events_on), self.bars.last()) {
             if next > last.time {
                 let x = f.x(crate::drawings::index_of(&self.bars, next));
                 if x > plot.x && x < plot.max_x() {

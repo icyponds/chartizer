@@ -21,6 +21,8 @@ pub mod defaults {
     pub const EXT_HOURS_OPACITY: f64 = 8.0;
     /// The extended-hours price as a dotted line with its tag on daily and longer charts.
     pub const EXT_PRICE_LINE: bool = true;
+    /// The earnings and dividend bubbles on the chart.
+    pub const EVENTS: bool = true;
     pub const FLASH_TICKS: bool = true;
     /// Plain name under futures symbols in the watchlist ("Corn · Dec 2026").
     pub const SHOW_FUTURES_NAMES: bool = true;
@@ -97,6 +99,7 @@ pub fn shipped() -> Value {
         "extHoursColor": EXT_HOURS_COLOR,
         "extHoursOpacity": EXT_HOURS_OPACITY,
         "extPriceLine": EXT_PRICE_LINE,
+        "chartEvents": EVENTS,
         "layerOrder": [],
         "chartTimeZone": TIME_ZONE,
         "showLocalTime": SHOW_LOCAL_TIME,
@@ -151,6 +154,7 @@ pub enum Kind {
 pub const KEYS: &[(&str, Kind)] = &[
     ("aiControl", Kind::Bool),
     ("chart.eth", Kind::Bool),
+    ("chart.events", Kind::Bool),
     ("chart.extHoursColor", Kind::Str),
     ("chart.extHoursOpacity", Kind::Number),
     ("chart.extPriceLine", Kind::Bool),
@@ -198,6 +202,7 @@ pub fn default_of(key: &str) -> Value {
     match key {
         "aiControl" => json!(AI_CONTROL),
         "chart.eth" => json!(EXTENDED_HOURS),
+        "chart.events" => json!(EVENTS),
         "chart.extHoursColor" => json!(EXT_HOURS_COLOR),
         "chart.extHoursOpacity" => json!(EXT_HOURS_OPACITY),
         "chart.extPriceLine" => json!(EXT_PRICE_LINE),
@@ -359,6 +364,8 @@ pub struct Prefs {
     pub ext_hours_opacity: f64,
     /// "chart.extPriceLine": the extended-hours price line on daily and longer charts.
     pub ext_price_line: bool,
+    /// "chart.events": the earnings and dividend bubbles, switched like an indicator.
+    pub events: bool,
     /// The email SEC EDGAR requests carry (earnings dates, filings); sent to SEC only.
     pub sec_contact: String,
     pub flash_ticks: bool,
@@ -395,6 +402,7 @@ impl Default for Prefs {
             ext_hours_color: EXT_HOURS_COLOR.into(),
             ext_hours_opacity: EXT_HOURS_OPACITY,
             ext_price_line: EXT_PRICE_LINE,
+            events: EVENTS,
             sec_contact: String::new(),
             flash_ticks: FLASH_TICKS,
             show_futures_names: SHOW_FUTURES_NAMES,
@@ -445,6 +453,9 @@ impl Prefs {
         }
         if let Some(x) = b("chart.extPriceLine") {
             self.ext_price_line = x;
+        }
+        if let Some(x) = b("chart.events") {
+            self.events = x;
         }
         if let Some(c) = s("secContact") {
             self.sec_contact = c.trim().to_string();
@@ -512,6 +523,7 @@ impl Prefs {
             "chart.extHoursColor": self.ext_hours_color,
             "chart.extHoursOpacity": self.ext_hours_opacity,
             "chart.extPriceLine": self.ext_price_line,
+            "chart.events": self.events,
             "secContact": self.sec_contact,
             "flashTicks": self.flash_ticks,
             "watchlist.futuresNames": self.show_futures_names,

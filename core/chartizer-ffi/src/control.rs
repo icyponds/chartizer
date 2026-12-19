@@ -1639,7 +1639,11 @@ fn portfolio_cmd(ctx: &mut Ctx, name: &str, a: &Args) -> R {
                 return Err(format!("There's already a portfolio {n}: use update_portfolio"));
             }
             let id = watchlist::new_id();
-            ops.push(json!({"op": "new", "id": id, "name": n}));
+            let mut op = json!({"op": "new", "id": id, "name": n});
+            if let Some(l) = a.str("from_watchlist") {
+                op["watchlist"] = json!(l);
+            }
+            ops.push(op);
             id
         }
         "update_portfolio" | "delete_portfolio" => find(&file, &a.need("name")?)?,

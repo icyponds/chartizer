@@ -456,6 +456,10 @@
           "description" : "Pay dividends into cash (total return)",
           "type" : "boolean"
         },
+        "from_watchlist" : {
+          "description" : "A watchlist's name: hold its symbols, equally weighted (instead of holdings)",
+          "type" : "string"
+        },
         "holdings" : {
           "description" : "Holdings: [{symbol, weight (percent of the starting value), side: long|short, currency (only to override what its quotes say)}]; a negative weight is a short",
           "items" : {

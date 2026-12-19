@@ -129,6 +129,9 @@ public sealed partial class MainWindow : Window
         settingsItem.Click += (_, _) => OpenChartSettings(0);
         StudiesMenu.Items.Add(settingsItem);
         StudiesMenu.Items.Add(new MenuFlyoutSeparator());
+        var bubbles = new ToggleMenuFlyoutItem { Text = "Earnings & dividends", Tag = "Events" };
+        bubbles.Click += (_, _) => SetPref(new JsonObject { ["chart.events"] = bubbles.IsChecked });
+        StudiesMenu.Items.Add(bubbles);
         foreach (var (shortName, name) in studies)
         {
             var item = new ToggleMenuFlyoutItem { Text = name, Tag = shortName };

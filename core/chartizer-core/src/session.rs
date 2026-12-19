@@ -290,7 +290,11 @@ impl Session {
     pub fn apply_prefs(&mut self, v: &Value) {
         let margin = self.prefs.right_margin;
         let shading = self.chart.ext_session;
+        let bubbles = self.prefs.events;
         self.prefs.apply(v);
+        if bubbles != self.prefs.events {
+            self.recompute();
+        }
         self.apply_theme();
         self.apply_time_zone();
         // The extended-hours shading (its color, opacity or the theme's tint) is worked out in recompute.
@@ -1561,6 +1565,11 @@ impl Session {
             self.events.iter().enumerate().map(|(i, e)| crate::events::ChartEvent { estimate: Some(i as f64), ..e.clone() }).collect();
         let placed = crate::events::index_events(&self.chart.bars, &tagged, now.max(self.chart.bars.last().map(|b| b.time).unwrap_or(0.0)));
         self.event_slots = placed.iter().map(|(b, e)| (*b, e.estimate.unwrap_or(0.0) as usize)).collect();
+        // The bubbles are an indicator the person can switch off ("chart.events").
+        self.chart.events_on = self.prefs.events;
+        if !self.prefs.events {
+            self.event_slots.clear();
+        }
         self.chart.event_index = self.event_slots.iter().filter_map(|&(b, j)| Some((b, self.events.get(j)?.clone()))).collect();
         let intraday = self.interval.is_intraday();
         // (New York for `now`: the zone only matters for futures' years, and asking the system for this device's costs a
