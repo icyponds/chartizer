@@ -623,7 +623,41 @@ pub fn yahoo_hits(v: &Value, now: Now) -> Option<Vec<SearchHit>> {
     Some(out)
 }
 
-/// The full search from what was fetched, in Swift's order: built-ins, the continuous future in front, the named
+/// Orders search results (the owner's rule, 2026-12-19): the symbol typed exactly first, then stocks and ETFs, then
+/// futures, indexes and the other listed instruments, then crypto and perpetuals; inside a group by how well the
+/// hit matches (symbol starts with the query, a word of the name starts with it, anything else). The sort is stable,
+/// so the sources' own order (Yahoo's relevance, FRED's popularity) breaks ties.
+pub fn rank(hits: &mut [SearchHit], q: &str) {
+    let lq = trim_spaces(q).to_lowercase();
+    if lq.is_empty() {
+        return;
+    }
+    let key = |h: &SearchHit| -> (u8, u8) {
+        let disp = symbols::display(&h.symbol).to_lowercase();
+        let sym = h.symbol.to_lowercase();
+        // "BTC" typed: COINBASE:BTCUSD is not the symbol itself; "AAPL" or "CL1!" is.
+        if disp == lq || sym == lq {
+            return (0, 0);
+        }
+        let group = match h.kind.as_str() {
+            "" | "stock" | "ETF" | "fund" | "equity" => 1,
+            "crypto" | "perp" => 3,
+            _ => 2,
+        };
+        let bare = sym.rsplit(':').next().unwrap_or(&sym);
+        let quality = if disp.starts_with(&lq) || bare.starts_with(&lq) {
+            0
+        } else if h.name.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&lq)) || h.name.to_lowercase().starts_with(&lq) {
+            1
+        } else {
+            2
+        };
+        (group, quality)
+    };
+    hits.sort_by_cached_key(key);
+}
+
+/// The full search from what was fetched, ranked (`rank`); before ranking in Swift's order: built-ins, the continuous future in front, the named
 /// watchlist symbols, crypto, FRED's own series search (with a key), then Yahoo's hits (a hit without a name takes a
 /// later one's).
 pub fn assemble(
@@ -633,6 +667,7 @@ pub fn assemble(
     crypto: Vec<SearchHit>,
     fred: Vec<SearchHit>,
     yahoo: Vec<SearchHit>,
+    q: &str,
 ) -> Vec<SearchHit> {
     let mut out: Vec<SearchHit> = vec![];
     for h in builtin {
@@ -646,5 +681,6 @@ pub fn assemble(
     for h in watchlist.into_iter().chain(crypto).chain(fred).chain(yahoo) {
         add_hit(&mut out, h);
     }
+    rank(&mut out, q);
     out
 }

@@ -68,7 +68,7 @@ fn the_swift_search_steps_keep_swifts_order() {
     assert!(matches(" \t ", &["A".into()], now()).watchlist.is_empty());
     let c = chartizer_core::search::continuous_hit("6E2!", &json!({"chart": {"result": [{"meta": {"exchangeName": "CME"}}]}}), now()).unwrap();
     assert_eq!(c.name, "6E continuous futures");
-    let out = assemble(vec![], Some(c), vec![], vec![], vec![], vec![]);
+    let out = assemble(vec![], Some(c), vec![], vec![], vec![], vec![], "6E2!");
     assert_eq!(out[0].symbol, "6E2!");
 }
 
@@ -101,4 +101,23 @@ fn economic_data_found_offline() {
     }
     // Stocks are unaffected.
     assert!(!search_local("aapl", &[], now()).iter().any(|h| h.kind == "econ"));
+}
+
+#[test]
+fn results_rank_exact_then_stocks_then_futures_then_crypto() {
+    use chartizer_core::search::{rank, SearchHit};
+    let h = |s: &str, n: &str, k: &str| SearchHit { symbol: s.into(), name: n.into(), exchange: String::new(), kind: k.into() };
+    let mut v = vec![
+        h("COINBASE:MUUSD", "MU / US Dollar", "crypto"),
+        h("MU1!", "Mu futures", "futures"),
+        h("HYPERLIQUID:MUUSD.P", "MU / USD perpetual", "perp"),
+        h("AMUB", "Something with Mu in it", "ETF"),
+        h("MUB", "iShares National Muni Bond", "ETF"),
+        h("^MUX", "Mu index", "index"),
+        h("MU", "Micron Technology", "stock"),
+        h("MUFG", "Mitsubishi UFJ", "stock"),
+    ];
+    rank(&mut v, " mu ");
+    let order: Vec<&str> = v.iter().map(|h| h.symbol.as_str()).collect();
+    assert_eq!(order, ["MU", "MUB", "MUFG", "AMUB", "MU1!", "^MUX", "COINBASE:MUUSD", "HYPERLIQUID:MUUSD.P"]);
 }

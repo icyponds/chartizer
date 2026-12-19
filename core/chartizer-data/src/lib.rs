@@ -510,6 +510,7 @@ pub fn search(q: &str, watchlist: &[String], online: bool) -> Vec<chartizer_core
     }
     if !online || raw.is_empty() {
         fred::mark_needs_key(&mut out);
+        chartizer_core::search::rank(&mut out, raw);
         return out;
     }
     let uq = raw.to_uppercase();
@@ -522,6 +523,7 @@ pub fn search(q: &str, watchlist: &[String], online: bool) -> Vec<chartizer_core
     }
     if chartizer_core::expr::Expr::parse(raw).is_some() {
         fred::mark_needs_key(&mut out);
+        chartizer_core::search::rank(&mut out, raw);
         return out;
     }
     // FRED's own series search, with the person's key (economic data beyond the curated list).
@@ -545,6 +547,7 @@ pub fn search(q: &str, watchlist: &[String], online: bool) -> Vec<chartizer_core
         }
     }
     fred::mark_needs_key(&mut out);
+    chartizer_core::search::rank(&mut out, raw);
     out
 }
 

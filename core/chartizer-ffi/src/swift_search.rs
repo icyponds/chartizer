@@ -67,5 +67,5 @@ fn search_assemble(v: &Value) -> R {
         .collect();
     let yahoo = body(&v["yahoo"]).and_then(|b| sr::yahoo_hits(&b, n)).unwrap_or_default();
     let fred = hits(&v["fred"]);
-    Ok(json!({ "r": hits_json(&sr::assemble(hits(&v["builtin"]), cont, hits(&v["watchlist"]), crypto, fred, yahoo)) }))
+    Ok(json!({ "r": hits_json(&sr::assemble(hits(&v["builtin"]), cont, hits(&v["watchlist"]), crypto, fred, yahoo, st(&v["q"]))) }))
 }
