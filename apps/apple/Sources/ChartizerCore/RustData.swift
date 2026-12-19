@@ -145,8 +145,8 @@ extension RustCore {
 
     /// The symbols whose quotes are due now by the core's pace (pace.rs), counted as asked, and the seconds until the
     /// next of the others is due (infinity for none).
-    static func paceDue(_ symbols: [String], active: Bool) -> ([String], Double) {
-        guard let r = call("paceDue", ["symbols": symbols, "active": active]) else { return (symbols, 5) }
+    static func paceDue(_ symbols: [String], charts: [String] = [], active: Bool) -> ([String], Double) {
+        guard let r = call("paceDue", ["symbols": symbols, "charts": charts, "active": active]) else { return (symbols, 5) }
         let due = (r["due"] as? [String]) ?? symbols
         let next = (r["nextMs"] as? NSNumber).map { $0.doubleValue / 1000 } ?? .infinity
         return (due, next)

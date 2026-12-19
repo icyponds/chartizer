@@ -109,7 +109,10 @@ pub fn bars(symbol: &str, interval: Interval) -> Result<Vec<Bar>, DataError> {
     let Some(sym) = symbols::cnbc_symbol(symbol) else { return Ok(vec![]) };
     if let Some(m) = interval.minutes() {
         let tf = if m % 60 == 0 { "1H" } else { "5M" };
-        return Ok(resample(&fetch(&sym, tf, net::now() - 95.0 * 86_400.0)?, interval, tz));
+        // From a whole hour, as for the indices: CNBC's bars start at the requested start's minute (asked at 10:02,
+        // the hourly bars came stamped 02:02, 04:02 …).
+        let start = ((net::now() - 95.0 * 86_400.0) / 3600.0).floor() * 3600.0;
+        return Ok(resample(&fetch(&sym, tf, start)?, interval, tz));
     }
     let tf = if interval.weeks().is_some() { "1W" } else { "1D" };
     Ok(resample(&fetch(&sym, tf, 315_532_800.0)?, interval, tz))

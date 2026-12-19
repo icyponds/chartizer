@@ -35,16 +35,16 @@
   },
   "changed" : {
     "search.assemble" : {
-      "commit" : "e65d115",
-      "h" : "bd4c2794687d90e0",
+      "commit" : "dev 2026-12-19",
+      "h" : "67176ee136d51a2c",
       "n" : 3168,
-      "why" : "Economic data in symbol search (e65d115): the curated FRED series are offered as FRED:<ID> hits"
+      "why" : "Search ranking (owner, 2026-12-19): exact symbol, stocks and ETFs, futures and indexes, crypto and perps"
     },
     "search.assembleCont" : {
-      "commit" : "e65d115",
-      "h" : "d5fec9afbf497121",
+      "commit" : "dev 2026-12-19",
+      "h" : "69678308074d8bc1",
       "n" : 2376,
-      "why" : "Economic data in symbol search (e65d115): the curated FRED series are offered as FRED:<ID> hits"
+      "why" : "Search ranking (owner, 2026-12-19): exact symbol, stocks and ETFs, futures and indexes, crypto and perps"
     },
     "search.local" : {
       "commit" : "e65d115",

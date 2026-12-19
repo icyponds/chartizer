@@ -603,7 +603,9 @@ pub fn call(v: &serde_json::Value) -> serde_json::Value {
     r
 }
 
-/// Live quotes (`chartizer_data::stream`): `{"fn":"streamSet","symbols":[…],"active"?:true,"visible"?:true,"demo"?:false,"flash"?:true}`
+/// Live quotes (`chartizer_data::stream`): `{"fn":"streamSet","symbols":[…],"charts"?:[the symbols charts show: kept
+/// live at the chart's pace; streamPoll's "charts" lists those whose quote changed, redraw the charts then],"collapsed"?:[section
+/// names: with the list's "###SECTION" headers among `symbols`, the rows under these aren't quoted or streamed],"active"?:true,"visible"?:true,"demo"?:false,"flash"?:true}`
 /// keeps those symbols live (websocket trades for crypto, polling for the rest at pace.rs's pace; `visible` false: a
 /// minimised or hidden window, nothing asked or streamed) → `{"ok":true}`; `{"fn":"streamWait","ms"?:30000}` blocks until
 /// something changed (or `ms` passed) and answers like `streamPoll` (shells loop on it off the UI thread);
@@ -623,7 +625,11 @@ fn stream_call(v: &serde_json::Value) -> serde_json::Value {
             if let Some(f) = v["flash"].as_bool() {
                 stream::set_flash_enabled(f);
             }
-            stream::set_symbols_visible(&syms, v["active"].as_bool().unwrap_or(true), v["visible"].as_bool().unwrap_or(true), v["demo"].as_bool().unwrap_or(false));
+            // The list as it is (headers included) with its collapsed sections: their rows aren't quoted or streamed.
+            let collapsed: Vec<String> = v["collapsed"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            let syms = chartizer_core::watchlist::open_symbols(&syms, &collapsed);
+            let charts: Vec<String> = v["charts"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_uppercase())).collect()).unwrap_or_default();
+            stream::set_symbols_charts(&syms, &charts, v["active"].as_bool().unwrap_or(true), v["visible"].as_bool().unwrap_or(true), v["demo"].as_bool().unwrap_or(false));
             json!({"ok": true})
         }
         "streamPoll" => stream::poll(),
@@ -841,7 +847,11 @@ pub fn live_quote(c: &mut Session) {
         ext_time: q.ext_time,
         session: q.session.map(str::to_string),
     });
+    let time = q.as_ref().and_then(|q| q.time);
     c.set_live_quote(&sym, q);
+    // The newest bar follows the quote (live.rs); nothing happens without a new price.
+    let now = chartizer_data::net::now();
+    c.apply_live(now, chartizer_data::pace::live_rules(&sym, time, c.prefs.extended_hours, now));
 }
 
 /// Picker contents as JSON: `{"intervals":[…],"types":[…],"studies":[[short,name],…]}` (the built-in moving averages

@@ -19,6 +19,22 @@ extension RustCore {
         return num(call("liveClose", a)?["r"]) ?? q.price
     }
 
+    /// What a live quote does to a chart's newest bar (the core's live.rs, one rule on every platform): nothing, the
+    /// bar moved, or the next bar started. A price never goes into a bar that has ended.
+    enum LiveStep { case none, move(Bar), add(Bar) }
+    static func liveStep(last: Bar, symbol: String, interval: Interval, quote q: Quote, eth: Bool, volume: Double = 0) -> LiveStep {
+        var quote: [String: Any] = ["price": q.price]
+        if let e = q.ext { quote["ext"] = e }
+        if let t = q.time { quote["time"] = t }
+        if let t = q.extTime { quote["extTime"] = t }
+        if let s = q.session { quote["session"] = s }
+        let a: [String: Any] = ["bar": enc([last]), "symbol": symbol, "interval": interval.rawValue, "eth": eth, "quote": quote, "volume": volume]
+        guard let r = call("liveStep", a) else { return .none }
+        if let b = bars(r["move"])?.first { return .move(b) }
+        if let b = bars(r["add"])?.first { return .add(b) }
+        return .none
+    }
+
     static func periodStart(_ t: Date, _ p: Interval, utc: Bool) -> Date? {
         var out = 0.0
         let rc = p.rawValue.withCString { cz_period_start(t.timeIntervalSince1970, $0, utc ? 1 : 0, &out) }

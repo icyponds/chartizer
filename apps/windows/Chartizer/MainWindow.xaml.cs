@@ -332,6 +332,9 @@ public sealed partial class MainWindow : Window
         AppWindow.Title = $"{Native.Display(Native.Symbol(chart))} · {Native.Interval(chart)}";
         if (tabGroup != null) RefreshTabStrips();
         Canvas.Invalidate();
+        // The chart's symbol is kept live whether or not the watchlist has it.
+        barsLoadedAt = DateTime.UtcNow;
+        RefreshQuotes();
         // Demo data has no fetched events: generated ones for the new bars, as at start (the same as Linux).
         if (demo) { lock (chartLock) CommandOn(chart, new { cmd = "demoEvents" }); Canvas.Invalidate(); }
         else _ = LoadEventsAfter(chart);

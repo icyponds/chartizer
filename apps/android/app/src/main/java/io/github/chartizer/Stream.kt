@@ -65,6 +65,8 @@ private fun ChartModel.applyStream(r: JSONObject) {
         flashes = next
     }
     r.optJSONObject("style")?.let { s -> if (s.toString() != flashStyle.toString()) flashStyle = s }
+    // A chart's symbol ticked: the charts redraw (the core moves the newest bar or starts the next).
+    if ((r.optJSONArray("charts")?.length() ?: 0) > 0) chartTicks++
 }
 
 /**
@@ -75,13 +77,29 @@ private fun ChartModel.applyStream(r: JSONObject) {
  */
 @Composable
 fun StreamEffect(model: ChartModel, demo: Boolean, flashHook: String?, extHook: String? = null) {
-    val symbols = model.rows.filter { !it.section }.map { it.symbol }
+    // The list with its headers and the collapsed sections' names: the core leaves their rows out (nothing is asked
+    // or streamed for a collapsed section until it is expanded).
+    val symbols = model.rows.map { it.symbol }
+    val collapsed = model.sections.filter { model.isCollapsed(it) }
+    // The charts' symbols: kept live at the chart's pace whether or not a row shows them.
+    val charts = remember(model.version, model.active, model.cells.size) {
+        if (!model.lock.tryLock()) null else try { model.cells.mapNotNull { Core.take(Core.lib.cz_chart_symbol(it)) }.filter { it.isNotEmpty() }.distinct() } finally { model.lock.unlock() }
+    } ?: model.chartSymbols
+    model.chartSymbols = charts
     val flashOn = model.prefs.optBoolean("flashTicks", true)
     val active = appForeground.value
-    LaunchedEffect(symbols, flashOn, active) {
+    LaunchedEffect(symbols, collapsed, charts, flashOn, active) {
         withContext(Dispatchers.IO) {
-            call(JSONObject().put("fn", "streamSet").put("symbols", JSONArray(symbols)).put("active", active).put("visible", active).put("demo", demo).put("flash", flashOn))
+            call(JSONObject().put("fn", "streamSet").put("symbols", JSONArray(symbols)).put("collapsed", JSONArray(collapsed)).put("charts", JSONArray(charts))
+                .put("active", active).put("visible", active).put("demo", demo).put("flash", flashOn))
         }
+    }
+    // A chart tick redraws the charts, and an intraday chart whose bars are a minute old reloads them quietly
+    // (volumes, corrections), keeping the view: only on a tick, so nothing runs while prices stand still.
+    LaunchedEffect(model.chartTicks) {
+        if (model.chartTicks == 0) return@LaunchedEffect
+        model.refresh()
+        if (!demo) model.reloadIfStale()
     }
     // Read only while the app is in front: the core keeps the latest quotes, so the first read on return has them
     // all; the ticks seen while away don't flash then.

@@ -1975,6 +1975,26 @@ impl Session {
         }
     }
 
+    /// Moves the chart's newest bar with its live quote, or starts the next bar (live.rs: never into an ended bar).
+    /// Returns whether the bars changed. The Linux, Windows and Android shells' charts tick through here; the Mac and
+    /// iPhone keep their bars in the Store and ask `liveStep`.
+    pub fn apply_live(&mut self, now: f64, rules: crate::live::Rules) -> bool {
+        let Some((sym, q)) = self.live_quote.clone() else { return false };
+        if self.quote_pinned || !sym.eq_ignore_ascii_case(self.symbol.trim()) || self.bars_for != self.extras_key() {
+            return false;
+        }
+        let tz = crate::timezones::exchange_zone(&self.symbol);
+        let n = self.chart.bars.len();
+        if !crate::live::apply(&mut self.chart.bars, self.interval, tz, &q, now, 0.0, rules) {
+            return false;
+        }
+        if self.chart.bars.len() != n {
+            self.chart.right_offset = crate::viewport::clamp_offset(self.chart.right_offset, self.chart.visible_count, self.chart.bars.len());
+        }
+        self.recompute();
+        true
+    }
+
     /// The chart's extended-hours price and its session (symbols::extended_price on the chart's symbol and
     /// timeframe), whether or not the line is shown.
     pub fn extended_quote(&self) -> Option<(f64, Option<String>)> {

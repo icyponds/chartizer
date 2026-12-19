@@ -187,8 +187,17 @@ pub fn parse_quotes(v: &Value, _now: f64) -> HashMap<String, Quote> {
             continue;
         }
         let status = d["quoteStatus"].as_str().unwrap_or("");
-        let mut q = Quote { price: last, previous_close: num(&all["previousClose"]).unwrap_or(last), ..Default::default() };
-        q.time = time_of(&all["timeOfLastTrade"]).or_else(|| time_of(&d["dateTimeUTC"]));
+        // The day's change against the last close: E*TRADE's own (lastTrade - changeClose) when it gives one, since
+        // its previousClose can already be today's close after hours (the row then read +0.00%).
+        let prev = match num(&all["changeClose"]).filter(|c| c.is_finite() && *c != 0.0 && *c < last) {
+            Some(c) => last - c,
+            None => num(&all["previousClose"]).unwrap_or(last),
+        };
+        let mut q = Quote { price: last, previous_close: prev, ..Default::default() };
+        // When the price traded. The answer's own time (dateTimeUTC: when it was quoted) stands in only while the
+        // market it is from is trading; once E*TRADE says closed it would make an old price look new for ever.
+        let live = matches!(status, "REALTIME" | "INDICATIVE_REALTIME" | "EH_REALTIME" | "EH_BEFORE_OPEN");
+        q.time = time_of(&all["timeOfLastTrade"]).or_else(|| time_of(&d["dateTimeUTC"]).filter(|_| live));
         // The extended-hours quote: "ehQuote" in E*TRADE's reference (inside All), "ExtendedHourQuoteDetail" in its
         // model's name; both are read.
         let eh = [&all["ehQuote"], &all["ExtendedHourQuoteDetail"]].into_iter().find(|x| x.is_object());
@@ -196,7 +205,7 @@ pub fn parse_quotes(v: &Value, _now: f64) -> HashMap<String, Quote> {
         if let Some(eh) = eh.filter(|_| ah) {
             if let Some(ext) = num(&eh["lastPrice"]).filter(|x| *x > 0.0) {
                 q.ext = Some(ext);
-                q.ext_time = time_of(&eh["timeOfLastTrade"]).or_else(|| time_of(&d["dateTimeUTC"]));
+                q.ext_time = time_of(&eh["timeOfLastTrade"]).or_else(|| time_of(&d["dateTimeUTC"]).filter(|_| live));
                 q.ext_label = ext_session(status, q.time, q.ext_time);
             }
         }

@@ -49,22 +49,39 @@ fn start_of_day(t: f64, tz: Tz) -> f64 {
     crate::model::day_start(d, tz) as f64
 }
 
-/// Groups bars into this timeframe's buckets. Intraday buckets start at each day's first bar (09:30 for US stocks,
-/// 00:00 UTC for crypto). Safe to apply to bars already at the target size.
+/// The start of the intraday period `t` falls in, on the clock of `tz`: periods of `mins` minutes counted from local
+/// midnight (1h: 09:00, 10:00; 4h: 08:00, 12:00; 15m: :00, :15, :30, :45), whatever minute the source's bars or a
+/// trade carry. Every sub-day timeframe divides a day, so the same wall-clock times come round each day.
+pub fn period_start(t: f64, mins: i64, tz: Tz) -> f64 {
+    use chrono::Offset;
+    let step = (mins.max(1) * 60) as f64;
+    let off = local(t, tz).offset().fix().local_minus_utc() as f64;
+    ((t + off) / step).floor() * step - off
+}
+
+/// Groups bars into this timeframe's buckets. Intraday buckets are clock-aligned (`period_start`) and each bar is
+/// stamped at its period's start. Safe to apply to bars already at the target size.
 pub fn resample(bars: &[Bar], interval: Interval, tz: Tz) -> Vec<Bar> {
     if bars.len() <= 1 {
         return bars.to_vec();
     }
-    let mut day_start: Option<(f64, f64)> = None;
-    let mut key = |t: f64| -> i64 {
-        if let Some(mins) = interval.minutes() {
-            let day = start_of_day(t, tz);
-            if day_start.map(|d| d.0) != Some(day) {
-                day_start = Some((day, t));
+    if let Some(mins) = interval.minutes() {
+        let mut out: Vec<Bar> = Vec::with_capacity(bars.len());
+        for b in bars {
+            let start = period_start(b.time, mins, tz);
+            match out.last_mut() {
+                Some(l) if l.time == start => {
+                    l.high = max2(l.high, b.high);
+                    l.low = min2(l.low, b.low);
+                    l.close = b.close;
+                    l.volume += b.volume;
+                }
+                _ => out.push(Bar { time: start, ..*b }),
             }
-            let since = ((t - day_start.unwrap().1) / 60.0) as i64;
-            return (day / 60.0) as i64 + since / mins;
         }
+        return out;
+    }
+    let key = |t: f64| -> i64 {
         if interval.weeks().is_some() {
             let d = local(t, tz).date_naive();
             let monday = d - chrono::Duration::days(d.weekday().num_days_from_monday() as i64);

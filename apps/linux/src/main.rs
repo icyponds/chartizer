@@ -196,9 +196,45 @@ impl Ui {
     }
 }
 
+thread_local! {
+    /// When each window's chart last took a full set of bars (by its state's address).
+    static LOADED_AT: RefCell<std::collections::HashMap<usize, std::time::Instant>> = RefCell::new(Default::default());
+}
+
+/// An intraday chart whose market is open takes fresh bars a minute after its last load (volumes, corrections and
+/// bars the live price didn't make), without the "loading…" text and keeping the view. Called on a chart tick, so
+/// nothing runs while prices stand still.
+pub(crate) fn reload_if_stale(state: &Shared, ui: &Rc<Ui>) {
+    let key = Rc::as_ptr(state) as usize;
+    let (symbol, interval, eth, token) = {
+        let st = state.borrow();
+        (st.s.symbol.clone(), st.s.interval, st.s.prefs.extended_hours, st.loading)
+    };
+    let due = LOADED_AT.with(|l| l.borrow().get(&key).is_some_and(|t| t.elapsed() >= std::time::Duration::from_secs(60)));
+    if !due || !interval.is_intraday() || env("CHARTIZER_DEMO").is_some() || !chartizer_data::pace::is_open(&symbol, chartizer_data::net::now()) {
+        return;
+    }
+    LOADED_AT.with(|l| l.borrow_mut().insert(key, std::time::Instant::now()));
+    let (state, ui) = (state.clone(), ui.clone());
+    glib::spawn_future_local(async move {
+        let s2 = symbol.clone();
+        let Ok(Ok(bars)) = gio::spawn_blocking(move || chartizer_data::bars(&s2, interval, eth)).await else { return };
+        let mut st = state.borrow_mut();
+        if st.loading != token || st.s.symbol != symbol || st.s.interval != interval || bars.is_empty() {
+            return;
+        }
+        st.s.set_bars(bars);
+        drop(st);
+        ui.area.queue_draw();
+    });
+}
+
 pub(crate) fn load(state: &Shared, ui: &Rc<Ui>) {
     grid::follow(state, ui);
     feeds::sync(state);
+    // The chart's symbol is kept live whether or not the watchlist has it.
+    lists::stream_set(state, ui);
+    LOADED_AT.with(|l| l.borrow_mut().insert(Rc::as_ptr(state) as usize, std::time::Instant::now()));
     let (symbol, interval, token) = {
         let mut st = state.borrow_mut();
         st.loading += 1;

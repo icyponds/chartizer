@@ -19,6 +19,10 @@ final class BrokerRoutingTests: XCTestCase {
 
     static let creds: [BrokerID: [String: String]] = [.tradier: ["token": "fake-token"], .alpaca: ["keyID": "fake-key-id", "secret": "fake-secret"]]
 
+    /// The expiry the recording's chain has (the fake brokers' first, 2026-12-18): asked for by date, so the test
+    /// doesn't turn on the day it runs ("the nearest expiry" moved on once that day passed).
+    static let recordedExpiry = Date(timeIntervalSince1970: 1_797_627_600)
+
     /// The free feed: fixed answers, every request noted.
     final class Free: DataProvider, @unchecked Sendable {
         private let lock = NSLock()
@@ -97,7 +101,7 @@ final class BrokerRoutingTests: XCTestCase {
                 case "chain":
                     let sym = c["symbol"] as! String
                     symbols.insert(sym)
-                    o["result"] = (await hub.optionChain(sym, expiry: nil, rate: 0.04)).map(BrokerRecordTests.enc) ?? NSNull()
+                    o["result"] = (await hub.optionChain(sym, expiry: Self.recordedExpiry, rate: 0.04)).map(BrokerRecordTests.enc) ?? NSNull()
                 default:
                     o["result"] = BrokerRecordTests.enc(await hub.search(c["query"] as! String))
                 }

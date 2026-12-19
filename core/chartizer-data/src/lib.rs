@@ -116,14 +116,16 @@ fn num(v: &Value) -> Option<f64> {
 /// The range and interval to ask Yahoo for, for a chart timeframe.
 pub fn yahoo_request(interval: Interval) -> (&'static str, &'static str) {
     if let Some(m) = interval.minutes() {
-        let base = [1, 2, 5, 15, 30, 60].into_iter().filter(|s| m % s == 0).max().unwrap_or(1);
+        let base = [1, 2, 5, 15, 30].into_iter().filter(|s| m % s == 0).max().unwrap_or(1);
         return match base {
             1 => ("7d", "1m"),
             2 => ("7d", "2m"),
             5 => ("60d", "5m"),
             15 => ("60d", "15m"),
-            30 => ("60d", "30m"),
-            _ => ("730d", "60m"),
+            // Hourly and longer sub-day timeframes too: Yahoo's own 60-minute bars start on the half hour for
+            // markets that open on one (09:30, 10:30 …), and clock hours (09:00, 10:00) can't be made from them.
+            // The 60-minute bars only fill in the history before the 30-minute ones (`with_older_hours`).
+            _ => ("60d", "30m"),
         };
     }
     match interval {
@@ -265,12 +267,46 @@ pub fn yahoo_raw(symbol: &str, interval: Interval, extended: bool) -> Result<(Ve
     let r = chart(symbol, range, iv, interval.is_intraday() && extended)?;
     note_currency(symbol, &r["meta"]);
     let mut out = parse_yahoo_bars(&r);
+    if iv == "30m" && interval.minutes().is_some_and(|m| m % 60 == 0) {
+        out = with_older_hours(symbol, extended, out);
+    }
     if iv == "1d" && symbols::yahoo(symbol, now()).ends_with("=X") {
         out = fix_fx_daily_closes(&out, num(&r["meta"]["regularMarketPrice"]));
     }
     Ok((out, r["meta"]["currency"].as_str().map(String::from)))
 }
 
+
+/// Yahoo's 60-minute bars (two years) in front of its 30-minute ones (60 days), for the hourly and longer sub-day
+/// timeframes: the recent bars are exact clock hours made from half hours; the older ones are Yahoo's own hours, which
+/// for a market that opens on the half hour run 09:30-10:30 and are shown at the clock hour they start in. The older
+/// part doesn't change, so it is kept for six hours per symbol.
+fn with_older_hours(symbol: &str, extended: bool, recent: Vec<Bar>) -> Vec<Bar> {
+    type Memo = HashMap<(String, bool), (f64, std::sync::Arc<Vec<Bar>>)>;
+    static OLD: OnceLock<Mutex<Memo>> = OnceLock::new();
+    let memo = OLD.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = (symbol.to_string(), extended);
+    let held = memo.lock().ok().and_then(|m| m.get(&key).filter(|(t, _)| net::now() - t < 6.0 * 3600.0).map(|(_, b)| b.clone()));
+    let old = match held {
+        Some(b) => b,
+        None => {
+            let Ok(r) = chart(symbol, "730d", "60m", extended) else { return recent };
+            let b = std::sync::Arc::new(parse_yahoo_bars(&r));
+            if let Ok(mut m) = memo.lock() {
+                if m.len() > 64 {
+                    m.clear();
+                }
+                m.insert(key, (net::now(), b.clone()));
+            }
+            b
+        }
+    };
+    let Some(first) = recent.first().map(|b| b.time) else { return old.to_vec() };
+    // Whole hours only: an old hour that reaches into the first recent one stays out.
+    let mut out: Vec<Bar> = old.iter().filter(|b| b.time + 3600.0 <= first).copied().collect();
+    out.extend(recent);
+    out
+}
 
 /// What a Yahoo quote answer says besides the price: the name, the exchange and the currency (for the watchlist
 /// subtitles and the legend).
@@ -368,7 +404,11 @@ pub fn yahoo_quote_meta(symbol: &str) -> Result<(Quote, QuoteMeta), DataError> {
     let r = if ext { chart(symbol, "1d", "15m", true)? } else { chart(symbol, "1d", "1d", false)? };
     note_currency(symbol, &r["meta"]);
     if let Some(m) = r["meta"].as_object() {
-        pace::note_hours(symbol, pace::yahoo_hours(m, has_ext));
+        // A future trades nearly round the clock from Sunday evening to Friday afternoon; Yahoo's periods for one
+        // are the calendar day, which left Sunday evening and the hour after midnight counted as closed.
+        let y = symbols::yahoo(symbol, t);
+        let future = y.ends_with("=F") || [".NYM", ".CME", ".CBT", ".CMX"].iter().any(|x| y.ends_with(x));
+        pace::note_hours(symbol, if future { index::futures_hours(t.t) } else { pace::yahoo_hours(m, has_ext) });
     }
     parse_yahoo_quote(&r, ext).ok_or_else(|| DataError::BadResponse(format!("No price for {symbol}")))
 }

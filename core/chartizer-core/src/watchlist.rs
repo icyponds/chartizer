@@ -14,6 +14,21 @@ pub struct Watchlist {
 /// The "Portfolios" list's fixed id (kept up to date by the app; read-only in the watchlist).
 pub const PORTFOLIOS_ID: &str = "0F0F0F0F-0000-4000-8000-00000000F0F0";
 
+/// The rows of a list that show (the tickers outside collapsed sections; headers left out): only these are quoted
+/// and streamed (the owner's rule: a collapsed section fetches when it is expanded). `collapsed`: section names.
+pub fn open_symbols(symbols: &[String], collapsed: &[String]) -> Vec<String> {
+    let mut hidden = false;
+    let mut out = vec![];
+    for s in symbols {
+        match section(s) {
+            Some(name) => hidden = collapsed.iter().any(|c| c.eq_ignore_ascii_case(&name)),
+            None if !hidden => out.push(s.clone()),
+            None => {}
+        }
+    }
+    out
+}
+
 /// A section header row ("###STOCKS").
 pub fn section(s: &str) -> Option<&str> {
     s.strip_prefix("###")

@@ -27,6 +27,12 @@ const CHANGED: &[(&str, &str)] = &[
     ("blurbs ibkr.steps[3]:", "keep-alive and Reconnect"),
     ("blurbs schwab.blurb:", "Reconnect prompt"),
     ("blurbs schwab.steps[3]:", "Reconnect prompt"),
+    // Sub-day bars sit on the clock (owner 2026-12-16: "1h: 9:00, 10:00 not 10:30; 2/4/6/12h"): the hours made from
+    // a broker's finer bars start at :00, not at the session's first bar.
+    ("tradier.bars.1h.result[0][0]", "clock-aligned hours"),
+    ("tradier.bars.4h.result[0][0]", "clock-aligned hours"),
+    ("schwab.bars.4h.result[0][0]", "clock-aligned hours"),
+    ("schwab.bars.4h.result[1][0]", "clock-aligned hours"),
 ];
 
 /// Drops the deliberate changes from `diffs`; an entry of `CHANGED` for this test that no longer differs is itself a

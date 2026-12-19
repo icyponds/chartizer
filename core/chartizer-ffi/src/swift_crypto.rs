@@ -46,7 +46,8 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
         "paceDue" => {
             let syms: Vec<String> = v["symbols"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect();
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
-            let (due, next) = chartizer_data::pace::due(&syms, v["active"].as_bool().unwrap_or(true), now);
+            let charts: Vec<String> = v["charts"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect();
+            let (due, next) = chartizer_data::pace::due_with(&syms, &charts, v["active"].as_bool().unwrap_or(true), now, &chartizer_data::broker::quoted_by_broker);
             let ms = next.is_finite().then(|| ((next - now).max(0.0) * 1000.0).ceil() as u64);
             Ok(json!({ "due": due, "nextMs": ms }))
         }

@@ -21,6 +21,14 @@
       "n" : 1
     }
   },
+  "changed" : {
+    "resample" : {
+      "commit" : "dev 2026-12-19",
+      "h" : "7b8abea8b7eb7a5c",
+      "n" : 576,
+      "why" : "Sub-day bars on the clock (owner, 2026-12-19): an hour bar starts on the hour, not at the session's 9:30"
+    }
+  },
   "now" : 1797175252,
   "zone" : "America\/New_York"
 }

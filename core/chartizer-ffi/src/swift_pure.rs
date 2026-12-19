@@ -21,6 +21,23 @@ pub fn dispatch(f: &str, v: &Value) -> Option<R> {
                 opt_num(&v["ext"])?, opt_num(&v["extTime"])?);
             Ok(json!({ "r": hex(r) }))
         })(),
+        // What a live quote does to a chart's newest bar (live.rs, with the symbol's trading periods from pace.rs):
+        // {"bar": one bar, "symbol", "interval", "eth", "quote": {"price","time"?,"ext"?,"extTime"?,"session"?},
+        // "volume"?, "now"?} → {"r": null} (nothing), {"move": bar} or {"add": bar}.
+        "liveStep" => (|| {
+            let bars = crate::swift_call::dec_bars(&v["bar"])?;
+            let last = bars.last().ok_or("liveStep: no bar")?;
+            let q = chartizer_core::symbols::LiveQuote::from_json(&v["quote"]).ok_or("liveStep: no price")?;
+            let sym = st(&v["symbol"]);
+            let now = v["now"].as_f64().unwrap_or_else(chartizer_data::net::now);
+            let rules = chartizer_data::pace::live_rules(sym, q.time, flag(&v["eth"]), now);
+            let tz = tzs::exchange_zone(sym);
+            Ok(match chartizer_core::live::step(last, interval(&v["interval"])?, tz, &q, now, v["volume"].as_f64().unwrap_or(0.0), rules) {
+                chartizer_core::live::Step::None => json!({ "r": null }),
+                chartizer_core::live::Step::Move(b) => json!({ "move": crate::swift_call::enc_bars(&[b]) }),
+                chartizer_core::live::Step::Add(b) => json!({ "add": crate::swift_call::enc_bars(&[b]) }),
+            })
+        })(),
         "tzZone" => tz_zone(v),
         "tzValid" => Ok(json!({ "r": tzs::is_valid(st(&v["setting"])) })),
         "tzOffset" => Ok(json!({ "r": tzs::offset_label(int(&v["secs"]).unwrap_or(0)) })),

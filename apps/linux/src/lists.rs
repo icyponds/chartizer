@@ -205,6 +205,7 @@ pub fn toggle_collapsed(state: &Shared, ui: &Rc<Ui>, section: &str) {
     let k = collapse_key(state, section);
     if HOOK_COLLAPSED.with(|h| h.borrow_mut().remove(&k)) {
         fill_list(state, ui);
+        stream_set(state, ui);
         return;
     }
     let mut m = prefs_map();
@@ -223,6 +224,8 @@ pub fn toggle_collapsed(state: &Shared, ui: &Rc<Ui>, section: &str) {
     crate::user_write(crate::config_dir().join("prefs.json"), chartizer_core::prefs::file_text(&m));
     crate::undo::changed();
     fill_list(state, ui);
+    // An expanded section's rows are asked for now; a collapsed one's stop.
+    stream_set(state, ui);
 }
 
 /// Debug hook: CHARTIZER_COLLAPSE=SEMIS,… collapses those sections of the shown list for this run.
@@ -626,15 +629,28 @@ fn list_symbols(state: &Shared) -> Vec<String> {
 /// (Re)subscribes the stream to the watchlist: at start, when the list changes, when the window comes to the front
 /// or goes behind, and when the flash setting changes.
 pub fn stream_set(state: &Shared, ui: &Rc<Ui>) {
-    let syms = list_symbols(state);
+    // The list with its headers and the collapsed sections' names: the core leaves their rows out (nothing is asked
+    // or streamed for a collapsed section until it is expanded). The charts' symbols stay live at the chart's pace.
+    let (syms, collapsed, charts) = {
+        let st = state.borrow();
+        let id = st.lists.current().id.clone();
+        let collapsed: Vec<String> = collapsed().into_iter().filter_map(|k| k.strip_prefix(&format!("{id}|")).map(str::to_string)).collect();
+        let mut charts = vec![st.s.symbol.clone()];
+        for c in &st.grid.cells {
+            if !charts.contains(&c.symbol) {
+                charts.push(c.symbol.clone());
+            }
+        }
+        (st.lists.current().symbols.clone(), collapsed, charts)
+    };
     let demo = env("CHARTIZER_DEMO").is_some();
     let flash = state.borrow().s.prefs.flash_ticks;
     LAST_FLASH.with(|f| f.set(Some(flash)));
     // A minimised (suspended) or hidden window asks for nothing and streams nothing until it shows again.
     let visible = !ui.window.is_suspended();
-    chartizer_ffi::call(&json!({"fn":"streamSet","symbols":syms,"active":ui.window.is_active(),"visible":visible,"demo":demo,"flash":flash}));
+    chartizer_ffi::call(&json!({"fn":"streamSet","symbols":syms,"collapsed":collapsed,"charts":charts,"active":ui.window.is_active(),"visible":visible,"demo":demo,"flash":flash}));
     if demo {
-        seed_demo(&syms);
+        seed_demo(&list_symbols(state));
     }
 }
 
@@ -713,6 +729,14 @@ fn apply(state: &Shared, ui: &Rc<Ui>, r: &Value) {
                 st.quotes.insert(sym.clone(), Quote { price, previous_close: prev, ext, ext_label, ..Default::default() });
                 changed.push(sym.clone());
             }
+        }
+    }
+    // A chart's symbol ticked: the chart redraws (the core moves its newest bar or starts the next, live.rs), and an
+    // intraday chart whose bars are a minute old reloads them quietly.
+    if r["charts"].as_array().is_some_and(|c| !c.is_empty()) {
+        for (st, u) in crate::windows::all() {
+            u.area.queue_draw();
+            crate::reload_if_stale(&st, &u);
         }
     }
     if !changed.is_empty() {

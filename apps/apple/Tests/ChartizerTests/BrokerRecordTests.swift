@@ -269,6 +269,11 @@ final class BrokerRecordTests: XCTestCase {
         ("blurbs ibkr.steps[3]:", "keep-alive and Reconnect"),
         ("blurbs schwab.blurb:", "Reconnect prompt"),
         ("blurbs schwab.steps[3]:", "Reconnect prompt"),
+        // Sub-day bars start on the clock (an hour bar on the hour, not at the session's 9:30).
+        ("tradier.bars.1h.result[0][0]:", "clock-aligned bars"),
+        ("tradier.bars.4h.result[0][0]:", "clock-aligned bars"),
+        ("schwab.bars.4h.result[0][0]:", "clock-aligned bars"),
+        ("schwab.bars.4h.result[1][0]:", "clock-aligned bars"),
     ]
 
     /// `diffs` without those starting with a `changed` entry; an entry that no longer differs is itself a difference.

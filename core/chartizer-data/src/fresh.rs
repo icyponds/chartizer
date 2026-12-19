@@ -7,6 +7,7 @@
 //!   take turns.
 //! - A source that fails, has expired (not connected) or returns nothing has no candidate and loses; one whose
 //!   timestamp stops moving loses as soon as another's moves ahead, and wins again once its own moves ahead.
+//! - A source that says its market is closed gets no tolerance: it wins only when no other source is newer.
 //! - A quote without a timestamp can't be judged: it keeps its place by priority (as before the rule).
 //! - Back-off: a source whose timestamp hasn't advanced over `STALE_POLLS` polls is asked only every 2nd, 4th, …
 //!   up to every `MAX_SKIPPED_POLLS + 1`th poll for that symbol, and its last quote stands in meanwhile; the first
@@ -94,7 +95,16 @@ impl Tracker {
 /// ties within `TOLERANCE_SECS` going to the higher priority. Returns its index.
 pub fn pick(candidates: &[Option<Quote>]) -> Option<usize> {
     let newest = candidates.iter().flatten().filter_map(Quote::newest).fold(f64::NEG_INFINITY, f64::max);
-    candidates.iter().position(|c| c.is_some_and(|q| q.newest().is_none_or(|t| t >= newest - TOLERANCE_SECS)))
+    let near = |q: &Quote| q.newest().is_none_or(|t| t >= newest - TOLERANCE_SECS);
+    // The tolerance is for sources that are trading (so two live ones don't take turns). A source that says its
+    // market is closed isn't live: it keeps its place only when nothing else is newer. (After 8 PM E*TRADE held 809
+    // against Yahoo's later 812, seconds apart.)
+    let live = |q: &Quote| q.session != Some("closed");
+    if let Some(i) = candidates.iter().position(|c| c.is_some_and(|q| near(&q) && live(&q))) {
+        return Some(i);
+    }
+    let strictly = candidates.iter().position(|c| c.is_some_and(|q| q.newest().is_some_and(|t| t >= newest)));
+    strictly.or_else(|| candidates.iter().position(|c| c.is_some_and(|q| near(&q))))
 }
 
 /// One poll for a symbol that several sources serve, in priority order: each source's answer this poll is noted

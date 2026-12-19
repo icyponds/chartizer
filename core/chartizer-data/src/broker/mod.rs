@@ -1103,6 +1103,11 @@ pub fn sources(symbol: &str) -> HashMap<&'static str, String> {
     with_hub(|h| h.served.get(&symbol.to_uppercase()).cloned().unwrap_or_default())
 }
 
+/// Whether a connected broker gave `symbol`'s last quote (pace.rs asks those more often: one batched request).
+pub fn quoted_by_broker(symbol: &str) -> bool {
+    sources(symbol).get("quotes").is_some_and(|q| q != "Yahoo")
+}
+
 /// "Yahoo · pre-market", "Schwab · after hours" or "E*TRADE · after hours · Yahoo history", for the chart's source
 /// label of a stock, ETF, index or future (the routed symbols; `crate::source::label` covers every symbol): the live
 /// quote's source (the freshest, fresh.rs) and the session of its newest price as that source gives it (none when it
@@ -1166,6 +1171,11 @@ pub fn route_quotes_by(symbols: &[String]) -> HashMap<String, (BrokerId, Quote)>
         if map.is_empty() {
             continue;
         }
+        // Inside the broker's request limits, whatever the pace asks for: over budget, this poll goes to the next
+        // broker or Yahoo.
+        if !quote_budget(b) {
+            continue;
+        }
         let keys: Vec<String> = map.keys().cloned().collect();
         let r = quotes(b, &ctx, &keys);
         note_saves(b, &ctx);
@@ -1191,6 +1201,37 @@ pub fn route_quotes_by(symbols: &[String]) -> HashMap<String, (BrokerId, Quote)>
         out.extend(got.into_iter().map(|(s, q)| (s, (b, q))));
     }
     out
+}
+
+/// Quote requests allowed to a broker in an hour, kept under what each publishes or is known to allow
+/// (E*TRADE's market calls: 4 a second and 14,000 an hour by its developer guide; Schwab: 120 a minute; IBKR's
+/// snapshot: 10 a second; tastytrade publishes no number and asks for "reasonable" use). One request carries a whole
+/// batch of symbols (E*TRADE: 50).
+fn quote_limit(b: BrokerId) -> usize {
+    match b {
+        BrokerId::Etrade | BrokerId::Tastytrade => 12_000,
+        BrokerId::Ibkr => 18_000,
+        _ => 5_400,
+    }
+}
+
+/// Whether one more quote request to `b` fits its hourly limit now (counted when it does). The pace (pace.rs) keeps
+/// the asks a second low; this is the cap on a long session with many windows.
+fn quote_budget(b: BrokerId) -> bool {
+    use std::collections::VecDeque;
+    use std::time::{Duration, Instant};
+    static SENT: OnceLock<Mutex<HashMap<&'static str, VecDeque<Instant>>>> = OnceLock::new();
+    let Ok(mut m) = SENT.get_or_init(Default::default).lock() else { return true };
+    let q = m.entry(b.id()).or_default();
+    let now = Instant::now();
+    while q.front().is_some_and(|t| now.duration_since(*t) > Duration::from_secs(3600)) {
+        q.pop_front();
+    }
+    if q.len() >= quote_limit(b) {
+        return false;
+    }
+    q.push_back(now);
+    true
 }
 
 /// The source that served `symbol`'s quote and the session of its newest price (from the source's own fields), for

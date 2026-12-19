@@ -16,6 +16,23 @@ use std::sync::{Mutex, OnceLock};
 /// Seconds between asks while the symbol's market is open: the app in front, and behind other apps.
 pub const FRONT: f64 = 5.0;
 pub const BACK: f64 = 30.0;
+/// The app in front, a symbol a chart shows: from a connected broker (one request, well inside the brokers' limits:
+/// E*TRADE's market calls allow several a second), and from the free feeds (a request per symbol, kept gentler).
+pub const CHART_BROKER: f64 = 1.0;
+pub const CHART_FREE: f64 = 2.0;
+/// The app in front, a watchlist row a connected broker quotes (one batched request for up to 50 rows).
+pub const ROW_BROKER: f64 = 3.0;
+
+/// Seconds between asks for `symbol`: `chart`: a chart shows it; `brokered`: a connected broker gave its last quote.
+pub fn cadence(active: bool, chart: bool, brokered: bool) -> f64 {
+    match (active, chart, brokered) {
+        (false, _, _) => BACK,
+        (true, true, true) => CHART_BROKER,
+        (true, true, false) => CHART_FREE,
+        (true, false, true) => ROW_BROKER,
+        (true, false, false) => FRONT,
+    }
+}
 /// The longest wait while closed.
 pub const CLOSED_RECHECK: f64 = 1800.0;
 /// How long a session stays open past its end (closing prints, the official close).
@@ -108,6 +125,22 @@ pub fn in_regular(symbol: &str, now: f64) -> bool {
     table().lock().ok().and_then(|t| t.get(symbol).and_then(|e| e.hours.as_ref().map(|h| h.in_regular(now)))).unwrap_or(false)
 }
 
+/// How a live quote may move `symbol`'s chart (chartizer_core::live): the regular price starts new bars only inside
+/// the regular session by the source's own periods (always for a symbol without periods: crypto, FX and the like);
+/// a price without a trade time counts as traded now while the market is open. `price_time`: when the regular price
+/// traded. `extended`: the chart shows extended hours.
+pub fn live_rules(symbol: &str, price_time: Option<f64>, extended: bool, now: f64) -> chartizer_core::live::Rules {
+    // A formula follows its tickers: any of them trading lets it move.
+    let known: Vec<Hours> = leaves(symbol).iter().filter_map(|s| hours(s).filter(|h| !h.periods.is_empty())).collect();
+    let all_known = known.len() == leaves(symbol).len();
+    let at = price_time.unwrap_or(now);
+    chartizer_core::live::Rules {
+        extended,
+        regular_rolls: !all_known || known.iter().any(|h| if h.regular.is_empty() { h.open_at(at) } else { h.in_regular(at) }),
+        untimed_is_now: !all_known || known.iter().any(|h| h.periods.iter().any(|(a, b)| now >= *a && now < *b)),
+    }
+}
+
 /// The plain symbols a symbol's quote comes from: a formula's tickers, else itself.
 fn leaves(symbol: &str) -> Vec<String> {
     match chartizer_core::expr::Expr::parse(symbol) {
@@ -133,13 +166,19 @@ fn due_at(t: &HashMap<String, Track>, symbol: &str, every: f64) -> f64 {
 /// The symbols due an ask at `now` (marked as asked), and when the next of the rest is due (seconds since 1970;
 /// infinity for none). `active`: the app is in front (`FRONT`), else `BACK`.
 pub fn due(symbols: &[String], active: bool, now: f64) -> (Vec<String>, f64) {
-    let every = if active { FRONT } else { BACK };
-    let Ok(mut t) = table().lock() else { return (symbols.to_vec(), now + every) };
+    due_with(symbols, &[], active, now, &|_| false)
+}
+
+/// `due` with the symbols charts show (`charts`: asked more often, `cadence`) and which symbols a connected broker
+/// quotes (`brokered`).
+pub fn due_with(symbols: &[String], charts: &[String], active: bool, now: f64, brokered: &dyn Fn(&str) -> bool) -> (Vec<String>, f64) {
+    let every = |s: &String| cadence(active, charts.contains(s), brokered(s));
+    let Ok(mut t) = table().lock() else { return (symbols.to_vec(), now + FRONT) };
     let mut out = vec![];
     let mut next = f64::INFINITY;
     for s in symbols {
-        let at = due_at(&t, s, every);
-        if at <= now + 0.25 {
+        let at = due_at(&t, s, every(s));
+        if at <= now + 0.1 {
             out.push(s.clone());
         } else {
             next = next.min(at);
@@ -150,11 +189,9 @@ pub fn due(symbols: &[String], active: bool, now: f64) -> (Vec<String>, f64) {
             t.entry(l).or_default().asked = Some(now);
         }
     }
-    if !out.is_empty() {
-        // The ones just asked come round again too.
-        for s in &out {
-            next = next.min(due_at(&t, s, every));
-        }
+    // The ones just asked come round again too.
+    for s in &out {
+        next = next.min(due_at(&t, s, every(s)));
     }
     (out, next)
 }

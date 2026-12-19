@@ -230,6 +230,10 @@ impl Board {
 struct Shared {
     board: Board,
     symbols: Vec<String>,
+    /// The symbols charts show (asked more often, pace.rs `cadence`; always among `symbols`).
+    charts: Vec<String>,
+    /// Chart symbols whose quote changed since the last `poll`: the shell redraws its charts for them.
+    chart_ticks: HashSet<String>,
     active: bool,
     /// A window shows the symbols (false: nothing is asked or streamed until it does again).
     visible: bool,
@@ -250,6 +254,8 @@ fn shared() -> &'static Arc<Mutex<Shared>> {
         Arc::new(Mutex::new(Shared {
             board: Board::new(),
             symbols: vec![],
+            charts: vec![],
+            chart_ticks: HashSet::new(),
             active: true,
             visible: true,
             changed: 0,
@@ -295,10 +301,25 @@ pub fn set_symbols(symbols: &[String], active: bool, demo: bool) {
 /// `set_symbols` with whether a window shows them: a minimised or hidden window (`visible` false) asks for nothing
 /// and streams nothing; showing it again asks for what is due at once.
 pub fn set_symbols_visible(symbols: &[String], active: bool, visible: bool, demo: bool) {
-    let syms: Vec<String> = symbols.iter().filter(|s| !s.starts_with("###") && !s.trim().is_empty()).map(|s| s.trim().to_string()).collect();
+    set_symbols_charts(symbols, &[], active, visible, demo)
+}
+
+/// `set_symbols_visible` with the symbols the charts show (`charts`: the chart in front, grid charts and compares):
+/// they are kept live whether or not a watchlist row shows them, asked at the chart's pace, and a change to one is
+/// reported in `poll`'s "charts" so the shell redraws.
+pub fn set_symbols_charts(symbols: &[String], charts: &[String], active: bool, visible: bool, demo: bool) {
+    let clean = |v: &[String]| -> Vec<String> { v.iter().filter(|s| !s.starts_with("###") && !s.trim().is_empty()).map(|s| s.trim().to_string()).collect() };
+    let charts = clean(charts);
+    let mut syms = clean(symbols);
+    for c in &charts {
+        if !syms.contains(c) {
+            syms.push(c.clone());
+        }
+    }
     {
         let Ok(mut s) = shared().lock() else { return };
-        if !(s.symbols == syms && s.active == active && s.visible == visible && s.generation > 0) {
+        if !(s.symbols == syms && s.charts == charts && s.active == active && s.visible == visible && s.generation > 0) {
+            s.charts = charts;
             s.symbols = syms;
             s.active = active;
             s.visible = visible;
@@ -336,6 +357,9 @@ pub fn inject(symbol: &str, price: f64, previous_close: Option<f64>) {
         }
         let prev = previous_close.or_else(|| s.board.quotes.get(symbol).map(|q| q.previous_close)).unwrap_or(price);
         if s.board.set(symbol, Quote { price, previous_close: prev, ..Default::default() }, Instant::now()) {
+            if s.charts.iter().any(|c| c == symbol) {
+                s.chart_ticks.insert(symbol.to_string());
+            }
             s.bump();
         }
     }
@@ -391,6 +415,7 @@ pub fn wait(timeout: Duration) -> Value {
 fn poll_locked(s: &mut Shared) -> Value {
     s.delivered = s.changed;
     let flashes = s.board.take_flashes();
+    let chart_ticks: Vec<String> = std::mem::take(&mut s.chart_ticks).into_iter().collect();
     let mut quotes = serde_json::Map::new();
     for sym in &s.symbols {
         if let Some(q) = s.board.quotes.get(sym) {
@@ -406,6 +431,7 @@ fn poll_locked(s: &mut Shared) -> Value {
         "missing": missing,
         "flash": flashes.iter().filter(|(k, _)| s.symbols.contains(k)).map(|(k, up)| (k.clone(), json!(if *up { "up" } else { "down" }))).collect::<serde_json::Map<_, _>>(),
         "streaming": streaming,
+        "charts": chart_ticks,
         "style": {"up": flash::UP, "down": flash::DOWN, "strength": flash::STRENGTH, "half": flash::HALF, "stepMs": flash::STEP_MS},
     })
 }
@@ -434,7 +460,8 @@ fn poller() {
             }
             let quiet = |x: &String| s.last_tick.get(x).is_none_or(|t| now.duration_since(*t) > Duration::from_secs(60));
             let paced: Vec<String> = if visible { syms.iter().filter(|x| !s.streamed.contains_key(*x) || quiet(x)).cloned().collect() } else { vec![] };
-            let (mut want, next_due) = crate::pace::due(&paced, active, t);
+            let charts = s.charts.clone();
+            let (mut want, next_due) = crate::pace::due_with(&paced, &charts, active, t, &crate::broker::quoted_by_broker);
             if baseline {
                 for x in &streamed {
                     if !want.contains(x) {
@@ -461,8 +488,11 @@ fn poller() {
                 let now = Instant::now();
                 let mut changed = false;
                 for (k, q) in got {
-                    if s.board.accept(&k, q.price) {
-                        changed |= s.board.set(&k, q, now);
+                    if s.board.accept(&k, q.price) && s.board.set(&k, q, now) {
+                        changed = true;
+                        if s.charts.contains(&k) {
+                            s.chart_ticks.insert(k);
+                        }
                     }
                 }
                 if changed {
@@ -521,7 +551,12 @@ fn record_tick(v: Venue, id: &str, price: f64) {
             continue;
         }
         let prev = s.board.quotes.get(&sym).map(|q| q.previous_close).unwrap_or(price);
-        changed |= s.board.set(&sym, Quote { price, previous_close: prev, ..Default::default() }, now);
+        if s.board.set(&sym, Quote { price, previous_close: prev, time: Some(wall()), ..Default::default() }, now) {
+            changed = true;
+            if s.charts.contains(&sym) {
+                s.chart_ticks.insert(sym.clone());
+            }
+        }
         s.last_tick.insert(sym, now);
     }
     if changed {

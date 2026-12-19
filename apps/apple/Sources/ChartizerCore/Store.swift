@@ -676,22 +676,22 @@ final class Store {
         barStore[barStore.count - 1] = b
     }
 
-    /// The bars with the newest one moved to the live price (RustCore.liveClose: the extended-hours price inside an
-    /// extended-hours bar, else the regular one).
+    /// The bars with the live price on them (RustCore.liveStep, the core's rule): the newest bar moved while its
+    /// period runs, the next bar started when the price is from a later one, nothing for a price older than the bars.
     private func livePatched(_ b: [Bar], _ sym: String, _ iv: Interval) -> [Bar] {
         guard let q = quotes[sym], let last = b.last else { return b }
-        let p = q.ext == nil ? q.price : RustCore.liveClose(barTime: last.time, barMinutes: iv.minutes, quote: q)
-        guard p != last.close || p > last.high || p < last.low else { return b }
-        var out = b
-        out[out.count - 1] = Bar(time: last.time, open: last.open, high: max(last.high, p), low: min(last.low, p), close: p, volume: last.volume)
-        return out
+        switch RustCore.liveStep(last: last, symbol: sym, interval: iv, quote: q, eth: extendedHours) {
+        case .none: return b
+        case .move(let n): var out = b; out[out.count - 1] = n; return out
+        case .add(let n): return b + [n]
+        }
     }
 
     /// Fetches the quotes of the shown list, the charts and their compares (streamed crypto pairs only for their daily
     /// baseline). `paced`: only those the core's pace says are due (pace.rs: as often as before while a symbol's market
     /// is open, at its next session while closed); returns the seconds until the next is due.
     @discardableResult func refreshQuotes(paced: Bool = false) async -> Double {
-        var syms = (currentList?.symbols ?? []).filter { !$0.hasPrefix("###") }
+        var syms = openListSymbols
         if let s = selectedSymbol, !syms.contains(s) { syms.append(s) }
         for s in gridSymbols.sorted() where !syms.contains(s) && Expr.parse(s) == nil { syms.append(s) }
         updateCryptoSubscriptions()
@@ -705,7 +705,10 @@ final class Store {
         }
         var next = Double.infinity
         if paced {
-            (syms, next) = RustCore.paceDue(syms, active: Platform.appActive)
+            // The charts' symbols come round faster than the rows (the core's cadence, pace.rs).
+            var charts = Array(gridSymbols)
+            if let s = selectedSymbol { charts.append(s) }
+            (syms, next) = RustCore.paceDue(syms, charts: charts, active: Platform.appActive)
             if cryptoStream.streaming { next = min(next, 300 - Date().timeIntervalSince(cryptoBaselineAt)) }
         }
         guard !syms.isEmpty else { return next }
@@ -721,10 +724,23 @@ final class Store {
         return next
     }
 
-    /// Every crypto pair in any watchlist, plus the chart and its compares.
+    /// The shown list's rows outside collapsed sections: only these are quoted and streamed (a collapsed section
+    /// fetches when it is expanded).
+    var openListSymbols: [String] {
+        guard let l = currentList else { return [] }
+        var hidden = false
+        var out: [String] = []
+        for s in l.symbols {
+            if s.hasPrefix("###") { hidden = isCollapsed(String(s.dropFirst(3))) } else if !hidden { out.append(s) }
+        }
+        return out
+    }
+
+    /// The crypto pairs that show: the shown list's open rows, the charts and their compares (not every pair of
+    /// every watchlist).
     func updateCryptoSubscriptions() {
         guard chartsShowing else { cryptoStream.setPairs([]); return }
-        var all = Set(watchlists.flatMap(\.symbols)).union(gridSymbols)
+        var all = Set(openListSymbols).union(gridSymbols)
         if let s = selectedSymbol { all.insert(s) }
         all.formUnion(compareSymbols)
         cryptoStream.setPairs(Set(all.compactMap { CryptoDirectory.shared.resolveLive($0) }))
@@ -733,28 +749,18 @@ final class Store {
     /// Websocket ticks (coalesced, ≤4/s): update quotes and the chart's last candle, rolling to a new candle
     /// when a tick falls past the current one's end.
     private func applyCryptoTicks(_ ticks: [String: CryptoStream.Tick]) {
-        var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
-        let symbols = Set(watchlists.flatMap(\.symbols) + [selectedSymbol].compactMap { $0 } + compareSymbols).union(gridSymbols)
+        let symbols = Set(openListSymbols + [selectedSymbol].compactMap { $0 } + compareSymbols).union(gridSymbols)
         for s in symbols {
             guard let p = CryptoDirectory.shared.resolveLive(s), let t = ticks[p.key], acceptPrice(s, t.price) else { continue }
             let prev = quotes[s]?.previousClose ?? t.price
             let nq = Quote(price: t.price, previousClose: prev)
             if quotes[s] != nq { quotes[s] = nq }
             guard s == selectedSymbol, s == barsSymbol, barsInterval == interval, Expr.parse(s) == nil, let last = bars.last else { continue }
-            let rolls: Bool
-            if let m = interval.minutes { rolls = t.time >= last.time.addingTimeInterval(Double(m * 60)) }
-            else if interval == .d1 { rolls = !utc.isDate(t.time, inSameDayAs: last.time) }
-            else { rolls = false }
-            if rolls {
-                var start = t.time
-                if let m = interval.minutes {
-                    let step = Double(m * 60)
-                    start = last.time.addingTimeInterval((t.time.timeIntervalSince(last.time) / step).rounded(.down) * step)
-                } else { start = utc.startOfDay(for: t.time) }
-                bars.append(Bar(time: start, open: t.price, high: t.price, low: t.price, close: t.price, volume: t.size))
-            } else {
-                setNewest(Bar(time: last.time, open: last.open, high: max(last.high, t.price),
-                              low: min(last.low, t.price), close: t.price, volume: last.volume + t.size))
+            let trade = Quote(price: t.price, previousClose: prev, time: t.time.timeIntervalSince1970)
+            switch RustCore.liveStep(last: last, symbol: s, interval: interval, quote: trade, eth: extendedHours, volume: t.size) {
+            case .none: break
+            case .move(let n): setNewest(n)
+            case .add(let n): bars.append(n)
             }
         }
     }
@@ -783,7 +789,12 @@ final class Store {
     /// price when that bar is a pre- / post-market one (the core's rule, symbols.rs `live_close`).
     private func patchLastBar() {
         guard let sym = barsSymbol, sym == selectedSymbol, let iv = barsInterval, quotes[sym] != nil, !barStore.isEmpty else { return }
-        if let n = livePatched(barStore, sym, iv).last { setNewest(n) }
+        guard let last = barStore.last, let q = quotes[sym] else { return }
+        switch RustCore.liveStep(last: last, symbol: sym, interval: iv, quote: q, eth: extendedHours) {
+        case .none: break
+        case .move(let n): setNewest(n)
+        case .add(let n): bars.append(n)
+        }
     }
 
     /// The refresh loop: it sleeps until the next quote is due (the core's pace), the intraday chart's next minute
@@ -1057,6 +1068,8 @@ final class Store {
         let k = "\(currentList?.id.uuidString ?? "")|\(section)"
         if collapsedSections.contains(k) { collapsedSections.remove(k) } else { collapsedSections.insert(k) }
         LocalPrefs.shared.set(Array(collapsedSections), forKey: "watchlist.collapsed")
+        // An expanded section's rows are asked for now.
+        wakeRefresh()
     }
 
     /// Symbol / Last / Chg% column widths.

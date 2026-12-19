@@ -195,8 +195,29 @@ class ChartModel(dark: Boolean, val filesDir: File) {
         refresh()
     }
 
+    /** Bumped when a chart's symbol ticks (Stream.kt), the symbols the charts show, and when the chart last took a
+     *  full set of bars. */
+    var chartTicks by mutableIntStateOf(0)
+    var chartSymbols = listOf<String>()
+    private var barsLoadedAt = System.currentTimeMillis()
+
+    /** An intraday chart whose market is open takes fresh bars a minute after its last load, without the loading
+     *  state and keeping the view. */
+    suspend fun reloadIfStale() {
+        if (loading || System.currentTimeMillis() - barsLoadedAt < 60_000 || !(interval.endsWith("m") || interval.endsWith("h"))) return
+        barsLoadedAt = System.currentTimeMillis()
+        val h = handle
+        Ci.io {
+            val sym = lock.withLock { Core.take(Core.lib.cz_chart_symbol(h)) ?: "" }
+            val open = runCatching { JSONObject(Core.take(Core.lib.cz_call(JSONObject().put("fn", "swift.paceOpen").put("symbol", sym).toString())) ?: "{}").optBoolean("open", true) }.getOrDefault(true)
+            if (open && h == handle && !loading) lock.withLock { Core.take(Core.lib.cz_chart_load(h, "", "", 0)) }
+        }
+        refresh()
+    }
+
     suspend fun load(symbol: String?, iv: String?, demo: Boolean) {
         loading = true
+        barsLoadedAt = System.currentTimeMillis()
         if (symbol != null) selectedSeries = null
         if (iv != null) interval = iv
         val err = Ci.io { lock.withLock { Core.take(Core.lib.cz_chart_load(handle, symbol ?: "", iv ?: "", if (demo) 1 else 0)) } }

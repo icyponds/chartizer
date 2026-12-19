@@ -357,7 +357,16 @@ public sealed partial class MainWindow
         if (!IsMainWindow) { OpenWindows.FirstOrDefault(w => w.IsMainWindow)?.RefreshQuotes(); return; }
         var syms = new JsonArray(rows.Where(r => !r.IsSection).Select(r => (JsonNode?)JsonValue.Create(r.Symbol)).ToArray());
         var flash = flashPref;
-        var req = new JsonObject { ["fn"] = "streamSet", ["symbols"] = syms, ["active"] = windowActive, ["visible"] = windowShown, ["demo"] = demo, ["flash"] = flash };
+        // The symbols every window's charts show: kept live at the chart's pace whether or not a row shows them. (A
+        // window whose chart is loading holds its lock: its symbols come with the call at the end of that load.)
+        var charts = new JsonArray();
+        foreach (var w in OpenWindows)
+        {
+            if (!Monitor.TryEnter(w.chartLock)) continue;
+            try { foreach (var h in w.cells) { var c = Native.Symbol(h); if (c.Length > 0 && !charts.Any(x => (string?)x == c)) charts.Add(c); } }
+            finally { Monitor.Exit(w.chartLock); }
+        }
+        var req = new JsonObject { ["fn"] = "streamSet", ["symbols"] = syms, ["charts"] = charts, ["active"] = windowActive, ["visible"] = windowShown, ["demo"] = demo, ["flash"] = flash };
         var key = req.ToJsonString();
         if (key == streamKey) return;
         streamKey = key;
@@ -365,10 +374,39 @@ public sealed partial class MainWindow
         if (!flash) ClearFlashes();
     }
 
+    /// <summary>When the chart last took a full set of bars.</summary>
+    private DateTime barsLoadedAt = DateTime.UtcNow;
+
+    /// <summary>An intraday chart whose market is open takes fresh bars a minute after its last load (volumes,
+    /// corrections), without the "loading…" text and keeping the view. Called on a chart tick, so nothing runs while
+    /// prices stand still.</summary>
+    private async void ReloadIfStale()
+    {
+        if (demo || (DateTime.UtcNow - barsLoadedAt).TotalSeconds < 60 || !Monitor.TryEnter(chartLock)) return;
+        string sym, iv;
+        try { sym = Native.Symbol(chart); iv = Native.Interval(chart); }
+        finally { Monitor.Exit(chartLock); }
+        if (!(iv.EndsWith('m') || iv.EndsWith('h'))) return;
+        barsLoadedAt = DateTime.UtcNow;
+        var (token, handle) = (loadToken, chart);
+        var open = await Task.Run(() =>
+        {
+            try { return (bool?)JsonNode.Parse(Native.Call(new JsonObject { ["fn"] = "swift.paceOpen", ["symbol"] = sym }.ToJsonString()))?["open"] ?? true; }
+            catch { return true; }
+        });
+        if (!open || token != loadToken || handle != chart) return;
+        await Task.Run(() => { lock (chartLock) { if (token == loadToken && handle == chart) Native.Load(handle, "", "", false); } });
+        if (token == loadToken) Canvas.Invalidate();
+    }
+
     private void ApplyStream(string text)
     {
         if (JsonNode.Parse(text) is not JsonObject r) return;
         if (r["style"] is JsonObject st) flashStyle = st;
+        // A chart's symbol ticked: the charts redraw (the core moves the newest bar or starts the next), and an
+        // intraday chart whose bars are a minute old reloads them quietly.
+        if (r["charts"] is JsonArray ticked && ticked.Count > 0)
+            foreach (var w in OpenWindows) { w.Canvas.Invalidate(); w.ReloadIfStale(); }
         if (r["quotes"] is JsonObject q && q.Count > 0)
         {
             var json = q.ToJsonString();

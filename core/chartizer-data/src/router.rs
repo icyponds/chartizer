@@ -158,7 +158,13 @@ pub fn leaf_quotes(symbols0: &[String], r: Route, notes: &mut Notes) -> HashMap<
         }
         let mut out = leaf_quotes(&ask, r, notes);
         for (s, e) in index {
-            if let Some(q) = out.get(e).cloned() {
+            if let Some(mut q) = out.get(e).cloned() {
+                // An index name on a perpetual: the day's change from the futures session's open (index.rs).
+                if symbols::is_perp(e) {
+                    if let Some(p) = index::session_reference(e).filter(|p| *p > 0.0) {
+                        q.previous_close = p;
+                    }
+                }
                 out.insert(s, q);
             }
         }
@@ -226,7 +232,30 @@ fn stocks_quotes(syms: &[String], r: Route) -> (HashMap<String, Quote>, Notes) {
     // The brokers' quotes, then Yahoo's for the rest and, where a broker answered, Yahoo's too (unless Yahoo is
     // backing off for that symbol): the freshest wins (fresh.rs).
     let brokered = if r.brokers { broker::route_quotes_by(syms) } else { HashMap::new() };
-    let ask: Vec<String> = syms.iter().filter(|s| !brokered.contains_key(*s) || fresh::with(|t| t.due(s, YAHOO))).cloned().collect();
+    // Yahoo's second opinion on a symbol a broker is quoting live comes at most every `YAHOO_CHECK_SECS` (the broker
+    // is asked every second for the chart in front; Yahoo isn't): its last quote stands in between. A broker that
+    // says closed, or whose price is older than the tolerance, is checked against Yahoo on every poll.
+    let now = crate::net::now();
+    let ask: Vec<String> = syms
+        .iter()
+        .filter(|s| match brokered.get(*s) {
+            None => true,
+            Some((_, bq)) => {
+                let live = bq.session != Some("closed") && bq.newest().is_some_and(|t| now - t < fresh::TOLERANCE_SECS);
+                let waited = yahoo_checked().lock().ok().is_none_or(|m| m.get(*s).is_none_or(|t| now - t >= YAHOO_CHECK_SECS));
+                (!live || waited) && fresh::with(|t| t.due(s, YAHOO))
+            }
+        })
+        .cloned()
+        .collect();
+    if let Ok(mut m) = yahoo_checked().lock() {
+        if m.len() > 2000 {
+            m.clear();
+        }
+        for s in ask.iter().filter(|s| brokered.contains_key(*s)) {
+            m.insert(s.clone(), now);
+        }
+    }
     let asked: std::collections::HashSet<String> = ask.iter().cloned().collect();
     let mut yahoo: HashMap<String, Quote> = HashMap::new();
     for (s, (q, m)) in spawn_map(ask, |s| yahoo_quote_meta(s).ok()) {
@@ -257,6 +286,14 @@ fn stocks_quotes(syms: &[String], r: Route) -> (HashMap<String, Quote>, Notes) {
             Some((1, q)) => (YAHOO, q),
             _ => (b.title(), bq),
         };
+        // The day's change: a broker whose "previous close" is already today's close (price == previous close, the
+        // row read +0.00% after hours) takes Yahoo's previous close when Yahoo has a real one.
+        let mut q = q;
+        if q.previous_close == q.price {
+            if let Some(y) = yahoo.get(s).filter(|y| y.previous_close != y.price && y.previous_close > 0.0) {
+                q.previous_close = y.previous_close;
+            }
+        }
         broker::note_quote(s, source, q.session);
         out.insert(s.clone(), q);
     }
@@ -264,6 +301,13 @@ fn stocks_quotes(syms: &[String], r: Route) -> (HashMap<String, Quote>, Notes) {
 }
 
 const YAHOO: &str = "Yahoo";
+/// Seconds between Yahoo checks of a symbol a broker is quoting live.
+const YAHOO_CHECK_SECS: f64 = 15.0;
+
+fn yahoo_checked() -> &'static std::sync::Mutex<HashMap<String, f64>> {
+    static M: std::sync::OnceLock<std::sync::Mutex<HashMap<String, f64>>> = std::sync::OnceLock::new();
+    M.get_or_init(Default::default)
+}
 
 /// Debug hook `CHARTIZER_FAKE_FRESH=<broker id>[:stale]` (CI captures of the freshest-quote rule; no account, no
 /// credential, nothing saved): every stock, ETF or index quote also gets a made-up answer from that broker, built from

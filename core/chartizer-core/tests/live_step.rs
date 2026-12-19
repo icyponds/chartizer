@@ -1,0 +1,108 @@
+//! The live price on the newest bar (live.rs): never into an ended bar, new bars at clock-aligned starts, every
+//! sub-day timeframe tracking the newest price, daily bars locked at the close.
+
+use chartizer_core::live::{apply, step, Rules, Step};
+use chartizer_core::symbols::LiveQuote;
+use chartizer_core::{Bar, Interval};
+use chrono::TimeZone;
+use chrono_tz::America::New_York as NY;
+
+/// 2026-12-15 (a Tuesday) at h:m New York.
+fn ny(h: u32, m: u32) -> f64 {
+    NY.with_ymd_and_hms(2026, 12, 15, h, m, 0).unwrap().timestamp() as f64
+}
+
+fn bar(t: f64, c: f64) -> Bar {
+    Bar { time: t, open: c, high: c + 1.0, low: c - 1.0, close: c, volume: 10.0 }
+}
+
+const STOCK: Rules = Rules { extended: true, regular_rolls: false, untimed_is_now: false };
+const OPEN: Rules = Rules { extended: true, regular_rolls: true, untimed_is_now: true };
+
+fn post(price: f64, ext: f64, at: f64) -> LiveQuote {
+    LiveQuote { price, time: Some(ny(16, 0) + 1.0), ext: Some(ext), ext_time: Some(at), session: Some("post".into()) }
+}
+
+#[test]
+fn a_stale_last_bar_never_takes_a_later_price() {
+    // The owner's wick: cached 15m bars end at 11:45, the app opens at 9 PM and the first quote is the post price.
+    let last = bar(ny(11, 45), 801.0);
+    let q = post(809.0, 814.25, ny(19, 58));
+    let s = step(&last, Interval::M15, NY, &q, ny(21, 0), 0.0, STOCK);
+    assert_eq!(s, Step::Add(Bar { time: ny(19, 45), open: 814.25, high: 814.25, low: 814.25, close: 814.25, volume: 0.0 }));
+    // Extended hours off: the regular close is hours past the bar; nothing is drawn until the reload.
+    assert_eq!(step(&last, Interval::M15, NY, &q, ny(21, 0), 0.0, Rules { extended: false, ..STOCK }), Step::None);
+    // A quote without any time, market closed: the ended bar stays as it is.
+    let untimed = LiveQuote { price: 809.0, ..Default::default() };
+    assert_eq!(step(&last, Interval::M15, NY, &untimed, ny(21, 0), 0.0, STOCK), Step::None);
+    // A trade older than the bar changes nothing.
+    assert_eq!(step(&bar(ny(19, 45), 814.0), Interval::M15, NY, &post(809.0, 813.0, ny(19, 40)), ny(21, 0), 0.0, STOCK), Step::None);
+}
+
+#[test]
+fn every_sub_day_timeframe_tracks_the_after_hours_price() {
+    let q = post(123.28, 123.66, ny(17, 12));
+    for (iv, last, start) in [
+        (Interval::M5, ny(15, 55), ny(17, 10)),
+        (Interval::H1, ny(15, 0), ny(17, 0)),
+        (Interval::H4, ny(12, 0), ny(16, 0)),
+        (Interval::H12, ny(12, 0), ny(12, 0)),
+    ] {
+        let mut b = vec![bar(last, 123.28)];
+        assert!(apply(&mut b, iv, NY, &q, ny(17, 12), 0.0, STOCK), "{}", iv.name());
+        let n = b.last().unwrap();
+        assert_eq!((n.time, n.close), (start, 123.66), "{}", iv.name());
+    }
+    // The next trade in the same hour moves that bar; its open stays.
+    let mut b = vec![bar(ny(15, 0), 123.28)];
+    apply(&mut b, Interval::H1, NY, &q, ny(17, 12), 0.0, STOCK);
+    apply(&mut b, Interval::H1, NY, &post(123.28, 124.0, ny(17, 40)), ny(17, 40), 0.0, STOCK);
+    assert_eq!(b.len(), 2);
+    assert_eq!((b[1].open, b[1].high, b[1].close), (123.66, 124.0, 124.0));
+}
+
+#[test]
+fn regular_prints_roll_only_in_session_and_the_close_belongs_to_the_last_bar() {
+    let last = bar(ny(15, 0), 100.0);
+    let close = LiveQuote { price: 100.4, time: Some(ny(16, 0) + 2.0), ..Default::default() };
+    assert_eq!(step(&last, Interval::H1, NY, &close, ny(16, 1), 0.0, STOCK), Step::Move(Bar { close: 100.4, ..last }));
+    let live = LiveQuote { price: 100.4, time: Some(ny(10, 31)), ..Default::default() };
+    let s = step(&bar(ny(10, 15), 100.0), Interval::M15, NY, &live, ny(10, 31), 0.0, OPEN);
+    assert_eq!(s, Step::Add(Bar { time: ny(10, 30), open: 100.4, high: 100.4, low: 100.4, close: 100.4, volume: 0.0 }));
+    // Crypto and the like: no time on the quote, always trading.
+    let s = step(&bar(ny(10, 0), 100.0), Interval::H1, NY, &LiveQuote { price: 99.0, ..Default::default() }, ny(11, 5), 2.0, OPEN);
+    assert_eq!(s, Step::Add(Bar { time: ny(11, 0), open: 99.0, high: 99.0, low: 99.0, close: 99.0, volume: 2.0 }));
+    // Nothing new: no change, so no redraw.
+    assert_eq!(step(&last, Interval::H1, NY, &LiveQuote { price: 100.0, time: Some(ny(15, 30)), ..Default::default() }, ny(15, 30), 0.0, OPEN), Step::None);
+}
+
+#[test]
+fn daily_bars_lock_at_the_close_and_roll_on_a_new_day() {
+    let day = bar(ny(9, 30), 100.0);
+    let q = post(100.5, 103.0, ny(17, 0));
+    assert_eq!(step(&day, Interval::D1, NY, &q, ny(17, 0), 0.0, STOCK), Step::Move(Bar { close: 100.5, ..day }));
+    let next = LiveQuote { price: 101.0, time: Some(ny(9, 31) + 86_400.0), ..Default::default() };
+    assert_eq!(step(&day, Interval::D1, NY, &next, ny(9, 31) + 86_400.0, 0.0, STOCK), Step::None, "not in session by the source");
+    let s = step(&day, Interval::D1, NY, &next, ny(9, 31) + 86_400.0, 0.0, OPEN);
+    assert_eq!(s, Step::Add(Bar { time: day.time + 86_400.0, open: 101.0, high: 101.0, low: 101.0, close: 101.0, volume: 0.0 }));
+    let week = step(&day, Interval::W1, NY, &next, ny(9, 31) + 86_400.0, 0.0, OPEN);
+    assert_eq!(week, Step::Move(Bar { close: 101.0, ..day }));
+}
+
+#[test]
+fn resampled_bars_sit_on_the_clock() {
+    use chartizer_core::bars::{period_start, resample};
+    let half: Vec<Bar> = [(9, 30), (10, 0), (10, 30), (11, 0), (15, 30), (16, 0)].iter().map(|(h, m)| bar(ny(*h, *m), 50.0)).collect();
+    let h1 = resample(&half, Interval::H1, NY);
+    assert_eq!(h1.iter().map(|b| b.time).collect::<Vec<_>>(), [ny(9, 0), ny(10, 0), ny(11, 0), ny(15, 0), ny(16, 0)]);
+    assert_eq!(h1[1].volume, 20.0);
+    let h4 = resample(&half, Interval::H4, NY);
+    assert_eq!(h4.iter().map(|b| b.time).collect::<Vec<_>>(), [ny(8, 0), ny(12, 0), ny(16, 0)]);
+    // A source's bars stamped off the clock (CNBC's hours came at :02) land on it.
+    assert_eq!(period_start(ny(2, 2), 60, NY), ny(2, 0));
+    assert_eq!(period_start(ny(10, 44) + 59.0, 45, NY), ny(10, 30));
+    // India's half-hour zone: hours on its own clock.
+    let k = chrono_tz::Asia::Kolkata;
+    let t = k.with_ymd_and_hms(2026, 12, 15, 9, 15, 0).unwrap().timestamp() as f64;
+    assert_eq!(period_start(t, 60, k), t - 900.0);
+}

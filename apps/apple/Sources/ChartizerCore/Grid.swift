@@ -757,15 +757,14 @@ struct GridCellView: View {
         }
     }
 
-    /// The live price merged into the newest bar by the live chart's rule (RustCore.liveClose).
+    /// The live price on the cell's bars by the live chart's rule (RustCore.liveStep).
     private func patched(_ b: [Bar], _ sym: String, _ iv: Interval) -> [Bar] {
         guard let q = store.cell(sym).quote, let last = b.last, Expr.parse(sym) == nil else { return b }
-        let p = q.ext == nil ? q.price : RustCore.liveClose(barTime: last.time, barMinutes: iv.minutes, quote: q)
-        guard p != last.close else { return b }
-        var out = b
-        out[out.count - 1] = Bar(time: last.time, open: last.open, high: max(last.high, p), low: min(last.low, p),
-                                 close: p, volume: last.volume)
-        return out
+        switch RustCore.liveStep(last: last, symbol: sym, interval: iv, quote: q, eth: store.extendedHours) {
+        case .none: return b
+        case .move(let n): var out = b; out[out.count - 1] = n; return out
+        case .add(let n): return b + [n]
+        }
     }
 
     private func chart(isLive: Bool, cell: ChartLayout?, feed: CellFeed, sym: String, iv: Interval, bars: [Bar]) -> ChartView {
