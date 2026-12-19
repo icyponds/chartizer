@@ -1,7 +1,7 @@
 # Technical follow-ups
 
 Open work that isn't a missing feature on a platform (those are the "Open items" in `docs/parity.md`). Carried
-over from the port (`docs/port-plan.md`).
+over from the port to one Rust core (finished 2026-12-14; its step-by-step log is in git history).
 
 ## AI control
 
@@ -27,3 +27,9 @@ over from the port (`docs/port-plan.md`).
   instead of the server's ETag / Last-Modified (a changed image is still caught by the hash).
 - The 200 MB cap is fixed (no setting).
 - SEC's company_tickers.json (~1 MB, once per run) isn't kept on disk.
+
+## Sync
+
+- Settings sync through iCloud Drive as plain files (CloudSync.swift), which works with a free Apple ID. With a paid
+  Apple Developer account it could move to CloudKit: automatic, no folder to pick on iPhone, and push updates instead
+  of polling every few seconds.

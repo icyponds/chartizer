@@ -358,29 +358,7 @@ needs reconnecting (`list_data_sources`, `sign_in`) but can't reconnect it.
 | Tradier | nothing (token lasts until regenerated) | — | — | paste the new token |
 | Alpaca | nothing (keys last until regenerated) | — | — | paste the new keys |
 
-**Connecting E*TRADE**
-
-1. Sign in to your E*TRADE account on the web. Open developer.etrade.com → *Getting Started* and request API keys
-   (the key page is us.etrade.com/etx/ris/apikey once signed in). You get a **sandbox** key at once; the **production**
-   key needs E*TRADE's API agreement to be signed and is usually issued within a few business days.
-2. For real-time quotes, accept E*TRADE's **real-time market data agreement for non-professional subscribers** when the
-   key page or E*TRADE asks (Customer Service → Market Data if it doesn't). Without it quotes are delayed; the option
-   chain's source line says "(real-time)" or "(delayed)".
-3. In Chartizer: Settings → Data Sources → E*TRADE's gear. Paste the consumer key and consumer secret (tick *Sandbox*
-   only for sandbox keys, which return test data), then **Sign in at E*TRADE…**.
-4. Your browser opens E*TRADE's page: sign in there (Chartizer never sees your password), press **Accept**, and copy the
-   short code it shows. Paste it into *Code from E*TRADE* and press **Finish**. The row turns green: "Connected".
-5. E*TRADE ends every sign-in at midnight Eastern time (see *When a sign-in ends* below): the next time you open
-   Chartizer it shows **Reconnect E*TRADE**; one click opens E*TRADE's page, and you paste the code it shows.
-
-**Others:** tastytrade: my.tastytrade.com → Manage → My Profile → API → OAuth Applications → New, scope *read* only,
-then *Create Grant* for a refresh token. Schwab: developer.schwab.com → create an app (Market Data Production) with
-callback `https://127.0.0.1`; when it's "Ready For Use", enter its key and secret, sign in, and paste the address the
-browser ends on (`https://127.0.0.1/?code=…`, which doesn't load: that's expected). Tradier: Settings → API Access →
-token. Alpaca: dashboard → API keys. Interactive Brokers (IBKR Pro): download IBKR's Client Portal Gateway (needs
-Java), start it with `bin/run.sh root/conf.yaml`, sign in at https://localhost:5000 in your browser (accept the
-certificate warning), then press Connect in Chartizer; its self-signed certificate is trusted for localhost only.
-Desktop only, since the gateway runs on the computer. Each broker's ⓘ in Settings shows these steps.
+**Connecting a broker.** The steps for each broker (where to get its keys, what to paste, what to expect) are in the app: Settings → Data Sources → the broker's ⓘ.
 
 ## AI control (MCP)
 
