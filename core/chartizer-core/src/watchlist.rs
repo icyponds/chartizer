@@ -83,7 +83,10 @@ pub fn uuid_from(bytes: [u8; 16]) -> String {
 
 impl WatchlistFile {
     pub fn parse(json: &str) -> Option<WatchlistFile> {
-        let f: WatchlistFile = serde_json::from_str(json).ok()?;
+        let mut f: WatchlistFile = serde_json::from_str(json).ok()?;
+        for w in &mut f.watchlists {
+            w.symbols = one_row_each(std::mem::take(&mut w.symbols));
+        }
         if f.watchlists.is_empty() { None } else { Some(f) }
     }
     /// As the Mac app writes it (Swift's `JSONEncoder`, `.prettyPrinted`, properties in declaration order).
@@ -94,6 +97,35 @@ impl WatchlistFile {
 
 // MARK: - Editing (WatchlistEdit.swift and Store's list editing). Sections are "###NAME" rows; a section holds every
 // ticker below its header until the next header.
+
+/// The continuous future two names of one instrument share (USOIL and CL1! are both "CL=F"; GOLD and GC1!), or None
+/// for a symbol that isn't a name of one. Such names read the same contract from the same sources, so a list shows
+/// the instrument once.
+pub fn instrument_key(symbol: &str) -> Option<String> {
+    let u = symbol.to_uppercase();
+    let u = u.rsplit(':').next().unwrap_or("");
+    if let Some(y) = crate::symbols::yahoo_alias(u).filter(|y| y.ends_with("=F")) {
+        return Some(y.to_string());
+    }
+    u.strip_suffix("1!").filter(|r| !r.is_empty()).map(|r| format!("{r}=F"))
+}
+
+/// A list's rows with one row per instrument: a later name of a future already in the list is dropped (the first
+/// stays where it is).
+pub fn one_row_each(symbols: Vec<String>) -> Vec<String> {
+    let mut seen: Vec<String> = Vec::new();
+    symbols
+        .into_iter()
+        .filter(|s| match instrument_key(s) {
+            Some(k) if seen.contains(&k) => false,
+            Some(k) => {
+                seen.push(k);
+                true
+            }
+            None => true,
+        })
+        .collect()
+}
 
 pub fn is_header(s: &str) -> bool {
     s.starts_with("###")
@@ -124,7 +156,8 @@ impl Watchlist {
 
     /// Adds a ticker at the end of a section, or at the very end when `section` is None. No duplicates.
     pub fn add(&mut self, symbol: &str, section: Option<&str>) {
-        if symbol.is_empty() || self.symbols.iter().any(|s| s == symbol) {
+        let key = instrument_key(symbol);
+        if symbol.is_empty() || self.symbols.iter().any(|s| s == symbol || (key.is_some() && instrument_key(s) == key)) {
             return;
         }
         match section.and_then(|n| self.end_of_section(n)) {
@@ -330,7 +363,7 @@ fn list_from(v: &Value) -> Option<Watchlist> {
     Some(Watchlist {
         id: swift_uuid(v.get("id")?.as_str()?)?,
         name: v.get("name")?.as_str()?.to_string(),
-        symbols: v.get("symbols")?.as_array()?.iter().map(|s| s.as_str().map(String::from)).collect::<Option<Vec<_>>>()?,
+        symbols: one_row_each(v.get("symbols")?.as_array()?.iter().map(|s| s.as_str().map(String::from)).collect::<Option<Vec<_>>>()?),
     })
 }
 
